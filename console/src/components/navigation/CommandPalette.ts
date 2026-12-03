@@ -6,10 +6,12 @@ import React from "react";
 
 import { canonicalNavPath } from "../../lib/routes.ts";
 import { Icon } from "../icons/Icon.ts";
+import { LoadingSpinner } from "../status/LoadingSpinner.ts";
 import { MUTED_META_CLASS, MUTED_TEXT_CLASS } from "../ui/text-classes.ts";
 import { NavigationLink } from "./NavigationLink.ts";
 import {
     chatgptLookupResult,
+    executionLookupResults,
     isSearchDestinationMatch,
     isSearchSource,
     type SearchDestination,
@@ -201,6 +203,7 @@ export function CommandPalette({ activeSection }: CommandPaletteProperties): Rea
     const [recordData, setRecordData] = React.useState<readonly SearchDestination[]>([]);
     const [recordsLoaded, setRecordsLoaded] = React.useState(false);
     const [recordStatus, setRecordStatus] = React.useState("");
+    const [recordsLoading, setRecordsLoading] = React.useState(false);
     const triggerReference = React.useRef<HTMLButtonElement | null>(null);
     /**
   Whether the palette closed because the operator chose a destination.
@@ -240,7 +243,8 @@ export function CommandPalette({ activeSection }: CommandPaletteProperties): Rea
         const controller = new AbortController();
 
         async function loadRecords(): Promise<void> {
-            setRecordStatus("Loading search records.");
+            setRecordStatus("");
+            setRecordsLoading(true);
             try {
                 const response = await fetch("/api/console/search", {
                     signal: controller.signal
@@ -271,6 +275,8 @@ export function CommandPalette({ activeSection }: CommandPaletteProperties): Rea
                 if (controller.signal.aborted) return;
                 setRecordStatus(searchFailureMessage(["endpoint"]));
                 setRecordsLoaded(false);
+            } finally {
+                setRecordsLoading(false);
             }
         }
 
@@ -298,6 +304,7 @@ export function CommandPalette({ activeSection }: CommandPaletteProperties): Rea
 
     const shown = React.useMemo(
         () => [
+            ...executionLookupResults(query),
             ...(chatgptLookup?.kind === "lookup"
                 ? [
                       {
@@ -418,7 +425,7 @@ export function CommandPalette({ activeSection }: CommandPaletteProperties): Rea
             "aria-live": "polite",
             "data-search-record-status": "true"
         },
-        recordStatus
+        recordsLoading ? React.createElement(LoadingSpinner, { label: "Loading search records", size: 14 }) : recordStatus
     );
 
     /**

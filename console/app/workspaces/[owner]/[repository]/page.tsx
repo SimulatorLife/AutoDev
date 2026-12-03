@@ -91,7 +91,7 @@ export default async function WorkspaceDetailPage({
 
     return React.createElement(
         ConsolePageShell,
-        { section },
+        { section, breadcrumbs: [{ label: section, href: "/workspaces" }, { label: workspace.id }] },
         React.createElement(WorkspaceDetailView, {
             workspace,
             approval: approvalResult.kind === "ok" ? approvalResult.data.approval : null,

@@ -5,6 +5,8 @@ import { SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { PAGE_SECTION_STACK_CLASS } from "../../components/layout/PageBody.ts";
 import { DETAIL_PANEL_CLASS, NESTED_PANEL_CLASS } from "../../components/layout/Panel.ts";
 import { NOT_OBSERVED_LABEL } from "../../components/status/StatusBadge.ts";
+import { DataTable } from "../../components/tables/DataTable.ts";
+import { liveSessionColumns, type UsageActiveSessionIdentity } from "../usage/UsageView.ts";
 import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
 import { MONO_META_CLASS, MUTED_META_CLASS, NUMERIC_VALUE_CLASS } from "../../components/ui/text-classes.ts";
 import type { OverviewData, OverviewFailures, OverviewLiveActivity, OverviewProviderVerdicts, OverviewRead } from "./overview-types.ts";
@@ -48,11 +50,11 @@ function sourceNotice(read: Exclude<OverviewRead<unknown>, { readonly status: "o
         read.message,
         " ",
         h("span", { className: MONO_META_CLASS }, read.code),
-        ". No value is shown until the source reports one."
+        "."
     );
 }
 
-function section(id: string, title: string, body: React.ReactNode, detail?: string): React.JSX.Element {
+function section(id: string, title: string, body: React.ReactNode): React.JSX.Element {
     return h(
         "section",
         {
@@ -69,68 +71,83 @@ function section(id: string, title: string, body: React.ReactNode, detail?: stri
             },
             title
         ),
-        detail === undefined ? null : h("p", { className: MUTED_META_CLASS }, detail),
         body
     );
 }
 
 function liveActivityBody(data: OverviewLiveActivity): React.JSX.Element {
     const { activeSessions, liveAgents } = data;
+    const identities = activeSessions.sessionIdentities;
     const unattributed = activeSessions.unattributedLiveActivityCount;
+    const sessionCount = activeSessions.identifiedSessionCount;
+    const sessionCountLabel = count(sessionCount);
+    const identityCountLabel = count(identities?.length);
+    const runningAgentCountLabel = count(liveAgents?.count);
+    const subagentThreadCountLabel = count(activeSessions.activeSubagentThreads);
+    const inFlightRequestCountLabel = count(activeSessions.inFlightRequests);
+    const isIncomplete = unattributed !== null && unattributed > 0;
     return h(
         React.Fragment,
         null,
         facts([
-            fact("Active runtime sessions", count(activeSessions.activeSessions)),
-            fact("Identified sessions", count(activeSessions.identifiedSessionCount), "Source-confirmed IDs only"),
-            fact("Running agents", count(liveAgents?.count)),
-            fact("Subagent threads", count(activeSessions.activeSubagentThreads)),
-            fact("In-flight requests", count(activeSessions.inFlightRequests)),
-            fact("Unattributed live activity", count(unattributed), "Activity records without a session ID")
+            fact("Sessions", sessionCount === null ? NOT_OBSERVED_LABEL : isIncomplete ? `${sessionCountLabel}+` : sessionCountLabel),
+            fact("Running agents", runningAgentCountLabel),
+            fact("Subagent threads", subagentThreadCountLabel),
+            fact("In-flight requests", inFlightRequestCountLabel)
         ]),
-        h(
-            "p",
-            { className: MUTED_META_CLASS },
-            "These are separate measurements and are not added together.",
-            unattributed !== null && unattributed > 0 ? " Live activity without a session ID exists, so no total session count is available." : null,
-            activeSessions.lifecycle === "draining" ? " The Runtime is draining." : null
-        )
+        activeSessions.lifecycle === "draining" ? h("p", { className: "text-sm text-warning" }, "Runtime draining") : null,
+        isIncomplete ? h("p", { className: "text-sm text-warning" }, "Some activity has no session ID.") : null,
+        activeSessions.sessionIdentitiesPartial
+            ? h("p", { className: "text-sm text-warning" }, `Showing ${identityCountLabel} of ${sessionCountLabel} sessions.`)
+            : null,
+        identities === null
+            ? h("p", { className: MUTED_META_CLASS }, "Session list unavailable.")
+            : identities.length === 0
+              ? h("p", { className: MUTED_META_CLASS }, isIncomplete ? "No session IDs observed." : "No active sessions.")
+              : h(DataTable<UsageActiveSessionIdentity>, {
+                    data: identities,
+                    columns: liveSessionColumns(null, false),
+                    keyExtractor: (session) => session.sessionId,
+                    emptyMessage: "No active sessions.",
+                    label: "Active sessions"
+                })
     );
 }
 
-const QUOTA_EVIDENCE_NOTE: Readonly<Record<OverviewProviderVerdicts["quotaEvidence"], string | undefined>> = {
-    fresh: "From fresh quota readings",
-    partial: "Fresh readings only; some quota readings are stale or unreadable",
-    stale: "No fresh quota reading; exhaustion not observed",
-    invalid: "Quota report timestamp invalid; exhaustion not observed",
-    missing: "No quota report observed"
-};
-
 function providersBody(data: OverviewProviderVerdicts): React.JSX.Element {
+    const total = count(data.total);
+    const ready = count(data.ready);
+    const quotaExhausted = count(data.quotaExhausted);
+    const notObserved = count(data.notObserved);
+    const unavailable = count(data.unavailable);
+    const needsAttention = count(data.needsAttention);
     return h(
         React.Fragment,
         null,
         facts([
-            fact("Providers", count(data.total)),
-            fact("Ready", count(data.ready)),
-            fact("Quota exhausted", count(data.quotaExhausted), QUOTA_EVIDENCE_NOTE[data.quotaEvidence]),
-            fact("Not observed", count(data.notObserved), "No health evidence yet"),
-            fact("Unavailable", count(data.unavailable), "Failing or cooling down"),
-            fact("Needs attention", count(data.needsAttention), "Disabled or misconfigured")
-        ]),
-        h("p", { className: MUTED_META_CLASS }, "Each provider counts once, under its single Providers verdict.")
+            fact("Providers", total),
+            fact("Ready", ready),
+            fact("Quota exhausted", quotaExhausted, data.quotaEvidence === "partial" ? "Partial data" : undefined),
+            fact("Not observed", notObserved),
+            fact("Unavailable", unavailable),
+            fact("Needs attention", needsAttention)
+        ])
     );
 }
 
 function failuresBody(data: OverviewFailures): React.JSX.Element {
+    const scannedSessions = count(data.scannedSessions);
+    const failingSessionCount = count(data.failingSessionCount);
+    const toolFailures = count(data.toolFailures);
+    const routerFailures = count(data.routerFailures);
     return h(
         React.Fragment,
         null,
         facts([
-            fact("Sessions scanned", count(data.scannedSessions), `Newest ${data.scanLimit} rollout sessions at most, by write time`),
-            fact("Sessions with failures", count(data.failingSessionCount)),
-            fact("Tool failures", count(data.toolFailures)),
-            fact("Router failures", count(data.routerFailures))
+            fact("Sessions scanned", scannedSessions),
+            fact("Sessions with failures", failingSessionCount),
+            fact("Tool failures", toolFailures),
+            fact("Router failures", routerFailures)
         ]),
         data.failingSessions.length === 0
             ? h("p", { className: MUTED_META_CLASS }, "No failures in the scanned sessions.")
@@ -155,23 +172,22 @@ function failuresBody(data: OverviewFailures): React.JSX.Element {
 }
 
 function telemetryBody(metrics: UsageMetricsData): React.JSX.Element {
+    const logicalRequests = count(metrics.logicalRequests);
+    const physicalAttempts = count(metrics.physicalAttempts);
+    const failedAttempts = count(metrics.failedAttempts);
+    const mcpErrors = count(metrics.mcpErrors);
+    const p95Latency = metrics.p95LatencyMs === null ? NOT_OBSERVED_LABEL : `${Math.round(metrics.p95LatencyMs).toLocaleString("en-US")} ms`;
+    const estimatedCost = metrics.estimatedCostUsd === null ? NOT_OBSERVED_LABEL : `$${metrics.estimatedCostUsd.toFixed(2)}`;
     return h(
         React.Fragment,
         null,
         facts([
-            fact("Logical requests", count(metrics.logicalRequests)),
-            fact("Provider attempts", count(metrics.physicalAttempts)),
-            fact("Failed attempts", count(metrics.failedAttempts)),
-            fact("MCP errors", count(metrics.mcpErrors)),
-            fact(
-                "P95 latency",
-                metrics.p95LatencyMs === null ? NOT_OBSERVED_LABEL : `${Math.round(metrics.p95LatencyMs).toLocaleString("en-US")} ms`
-            ),
-            fact(
-                "Estimated cost",
-                metrics.estimatedCostUsd === null ? NOT_OBSERVED_LABEL : `$${metrics.estimatedCostUsd.toFixed(2)}`,
-                "Pricing-catalog estimate"
-            )
+            fact("Logical requests", logicalRequests),
+            fact("Provider attempts", physicalAttempts),
+            fact("Failed attempts", failedAttempts),
+            fact("MCP errors", mcpErrors),
+            fact("P95 latency", p95Latency),
+            fact("Estimated cost", estimatedCost)
         ])
     );
 }
@@ -187,19 +203,9 @@ export function OverviewSignals({ data }: { readonly data: OverviewData }): Reac
     return h(
         "div",
         { className: PAGE_SECTION_STACK_CLASS, "data-overview-signals": "" },
-        section("live", "Live activity", sourceBody(data.liveActivity, liveActivityBody), "Current Runtime state."),
-        section("providers", "Provider verdicts", sourceBody(data.providers, providersBody), "Current Providers verdicts."),
-        section(
-            "failures",
-            "Recent failures",
-            sourceBody(data.failures, failuresBody),
-            "Bounded scan of the newest rollout sessions by write time, not a time window."
-        ),
-        section(
-            "telemetry",
-            "Telemetry, last 24 hours",
-            sourceBody(data.telemetry, telemetryBody),
-            "Fixed 24-hour window; cached, so it may be up to 5 minutes old."
-        )
+        section("live", "Active sessions", sourceBody(data.liveActivity, liveActivityBody)),
+        section("providers", "Providers", sourceBody(data.providers, providersBody)),
+        section("failures", "Recent failures", sourceBody(data.failures, failuresBody)),
+        section("telemetry", "Telemetry, last 24 hours", sourceBody(data.telemetry, telemetryBody))
     );
 }

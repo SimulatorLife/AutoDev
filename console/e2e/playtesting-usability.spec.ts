@@ -283,7 +283,7 @@ test("visual Play can Watch its exact pending session after a refreshed active-r
     await expect(pending).toBeVisible();
     await expect(pending).toContainText("Session Initializing");
     await expect(pending).toContainText(expectedEpisodeId);
-    await expect(pending).toContainText("Waiting for initial frames and telemetry");
+    await expect(pending.getByRole("status", { name: "Waiting for initial frames and telemetry" })).toBeVisible();
 
     const unavailable = await request.post(`${FIXTURE_BASE_URL}/fixture/readiness?unavailable=on`);
     expect(unavailable.ok()).toBe(true);

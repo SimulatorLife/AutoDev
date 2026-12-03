@@ -54,7 +54,7 @@ test("a ChatGPT UUID or canonical URL links to the Usage session lookup, never a
     for (const query of [uuid, `https://chatgpt.com/c/${uuid}`]) {
         const result = chatgptLookupResult(query);
         assert.equal(result?.kind, "lookup");
-        assert.equal(result?.kind === "lookup" ? result.path : "", `/usage?sessionId=${uuid}`);
+        assert.equal(result?.kind === "lookup" ? result.path : "", `/usage?${new URLSearchParams({ sessionId: query }).toString()}`);
     }
     assert.equal(chatgptLookupResult("codex"), null);
 });

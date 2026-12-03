@@ -5,7 +5,6 @@ import { CALLOUT_ACCENT_CLASS, CALLOUT_ERROR_CLASS, CALLOUT_WARNING_CLASS } from
 import { EntityTitle, SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { PageBody } from "../../components/layout/PageBody.ts";
 import { DETAIL_PANEL_CLASS } from "../../components/layout/Panel.ts";
-import { Breadcrumbs } from "../../components/navigation/Breadcrumbs.ts";
 import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
 import { FieldBox, gridRowClass } from "../../components/panels/DetailGrid.ts";
 import { EmptyState } from "../../components/status/EmptyState.ts";
@@ -14,7 +13,7 @@ import { Chip } from "../../components/tables/Chips.ts";
 import { ACTION_LINK_CLASS, MONO_META_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
 import { qualifiedToolName } from "./tool-identity.ts";
 import type { ToolsListFilters } from "./tools-list-filters.ts";
-import { toolsListHref, toolsRoleHref } from "./tools-list-url.ts";
+import { toolsRoleHref } from "./tools-list-url.ts";
 
 /**
 Tools catalog detail view.
@@ -227,11 +226,6 @@ export function ToolDetailView({
                 "data-tools-validity": validity
             }
         },
-        React.createElement(Breadcrumbs, {
-            // The breadcrumb goes back to the list the operator narrowed, not to the
-            // whole catalogue: the search they just ran is still in the address.
-            items: [{ href: toolsListHref(listState), label: "Tools" }, { label: canonicalName }]
-        }),
         React.createElement(
             "header",
             { className: "flex flex-col gap-1" },

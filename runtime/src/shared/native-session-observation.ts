@@ -2,6 +2,7 @@
 Content-free native host lifecycle observations. This contract does not
 authorize a model request, tool, workspace or role.
 */
+import { createHash } from "node:crypto";
 import path from "node:path";
 
 import { isChatgptConversationDigest, NATIVE_SESSION_CLIENTS, NATIVE_SESSION_EVENTS, safeAutoDevSessionId } from "@simulatorlife/autodev-core";
@@ -9,6 +10,11 @@ import { z } from "zod";
 
 export const NATIVE_SESSION_EVENTS_PATH = "/v1/agent-events/native-session";
 export const NATIVE_SESSION_EVENT_LIMIT = 4096;
+
+// Digest an authenticated ChatGPT platform identity, never a browser UUID.
+export function chatgptConversationDigest(identity: string): string {
+    return createHash("sha256").update(identity, "utf8").digest("hex").slice(0, 24);
+}
 
 /**
 A bounded label a hook may report: a model, role or provider name.

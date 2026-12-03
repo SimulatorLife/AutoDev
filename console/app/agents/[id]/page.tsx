@@ -64,7 +64,7 @@ export default async function AgentDetailPage({
 
     return React.createElement(
         ConsolePageShell,
-        { section },
+        { section, breadcrumbs: [{ label: section, href: "/agents" }, { label: id }] },
         React.createElement(AgentDetailView, {
             agent: agentFromControlApi(detailResult.data),
             reconciliation: detailResult.data.reconciliation,

@@ -15,14 +15,13 @@ import { CALLOUT_WARNING_CLASS } from "../../components/layout/Callout.ts";
 import { ENTITY_EYEBROW_CLASS, EntityTitle, SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { PageBody } from "../../components/layout/PageBody.ts";
 import { DETAIL_PANEL_CLASS } from "../../components/layout/Panel.ts";
-import { Breadcrumbs } from "../../components/navigation/Breadcrumbs.ts";
 import { LiveCountRefresh } from "../../components/navigation/LiveCountRefresh.ts";
 import { DetailGrid, DetailValue } from "../../components/panels/DetailGrid.ts";
 import { ControlFailureNotice, isControlRefusalReason } from "../../components/status/ControlFailureNotice.ts";
 import { ReconciliationPanel } from "../../components/status/ConvergenceBadge.ts";
 import { StatusBadge } from "../../components/status/StatusBadge.ts";
 import { MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
-import { workspacePath, WORKSPACES_PATH } from "../../lib/workspace-paths.ts";
+import { workspacePath } from "../../lib/workspace-paths.ts";
 import { workspaceApprovalBadgeLabel, workspaceApprovalBadgeVariant, workspaceApprovalStatus } from "./approval-status.ts";
 import { workspaceConfigSaveNotice, type WorkspaceConfigSaveOutcome } from "./config.ts";
 import { WORKSPACE_PLAYTEST_LIMIT_FIELDS } from "./limits-fields.ts";
@@ -406,9 +405,6 @@ export function WorkspaceDetailView({
         React.createElement(
             "section",
             { className: DETAIL_PANEL_CLASS },
-            React.createElement(Breadcrumbs, {
-                items: [{ label: "Workspaces", href: WORKSPACES_PATH }, { label: workspace.id }]
-            }),
             React.createElement(
                 "div",
                 { className: "flex flex-wrap items-start justify-between gap-4" },

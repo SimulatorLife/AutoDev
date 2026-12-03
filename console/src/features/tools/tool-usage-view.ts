@@ -2,6 +2,7 @@ import React from "react";
 
 import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
 import { FieldBox } from "../../components/panels/DetailGrid.ts";
+import { LoadingSpinner } from "../../components/status/LoadingSpinner.ts";
 import { NOT_OBSERVED_LABEL, NOT_OBSERVED_STATUS, StatusBadge } from "../../components/status/StatusBadge.ts";
 import { ACTION_LINK_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
 import { type ToolUsageState } from "./tool-usage.ts";
@@ -40,15 +41,7 @@ export function toolUsageView({ state, usageLink }: { readonly state: ToolUsageS
         return React.createElement(
             "div",
             { className: STACK_CLASS, "aria-busy": "true" },
-            React.createElement(StatusBadge, {
-                status: "pending",
-                label: "Usage evidence pending"
-            }),
-            React.createElement(
-                "p",
-                { className: MUTED_META_CLASS },
-                "The Usage telemetry read has not answered yet; the call count is not rendered as zero."
-            ),
+            React.createElement(LoadingSpinner, { label: "Loading usage evidence", size: 16 }),
             openUsage
         );
     }

@@ -105,17 +105,19 @@ test("every canonical resource route answers with its own resource", async ({ co
 });
 
 /**
-Overview is a snapshot, not a directory: the shared navigation already
-reaches every resource, so the page carries no links into the Console.
+Overview prioritizes active sessions and links directly to their Usage details.
 */
-test("Overview shows live signals and links to no other Console page", async ({ page }) => {
+test("Overview prioritizes active sessions and avoids explanatory clutter", async ({ page }) => {
     await page.goto("/overview");
     await waitForPageContent(page);
 
     await expect(page.getByRole("heading", { name: "Overview", level: 1 })).toBeVisible();
     await expect(page.locator('[data-nav-item="overview"]')).toHaveAttribute("aria-current", "page");
     await expect(page.locator("[data-overview-signals]")).toBeVisible();
-    await expect(page.locator('[data-feature="overview"] a')).toHaveCount(0);
+    await expect(page.locator("[data-overview-signal]").first()).toHaveAttribute("data-overview-signal", "live");
+    await expect(page.getByRole("heading", { name: "Active sessions", exact: true })).toBeVisible();
+    await expect(page.getByText(/Fixed 24-hour window|These are separate measurements|Bounded scan of the newest rollout sessions|Live Runtime activity, provider verdicts/i)).toHaveCount(0);
+    await expect(page.getByText(/Active runtime sessions|Identified sessions/i)).toHaveCount(0);
     await expect(page.getByText(/system health|resource counts/i)).toHaveCount(0);
 });
 

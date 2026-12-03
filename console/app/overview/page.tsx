@@ -4,6 +4,7 @@ import React from "react";
 import { PageBody } from "../../src/components/layout/PageBody.ts";
 import { DETAIL_PANEL_CLASS } from "../../src/components/layout/Panel.ts";
 import { LiveCountRefresh } from "../../src/components/navigation/LiveCountRefresh.ts";
+import { LoadingSpinner } from "../../src/components/status/LoadingSpinner.ts";
 import { OverviewSignals } from "../../src/features/overview/OverviewSignals.ts";
 import type { ControlApiConfig } from "../../src/lib/server/control-api.ts";
 import { ConsolePageShell, readNodeContext } from "../_console.ts";
@@ -23,13 +24,13 @@ async function OverviewSignalsSection({ config }: { readonly config: ControlApiC
 
 function OverviewSignalsLoading(): React.JSX.Element {
     return React.createElement(
-        "p",
+        "div",
         {
-            className: `${DETAIL_PANEL_CLASS} text-sm text-fg-secondary`,
+            className: `${DETAIL_PANEL_CLASS} flex justify-center`,
             "aria-busy": "true",
             "data-overview-signals-loading": ""
         },
-        "Reading live signals from the Runtime, providers, session rollouts and telemetry. No values are shown until each source reports."
+        React.createElement(LoadingSpinner, { label: "Loading overview" })
     );
 }
 
@@ -44,18 +45,6 @@ export default function OverviewPage(): React.JSX.Element {
     return React.createElement(
         ConsolePageShell,
         { section },
-        React.createElement(
-            PageBody,
-            { feature: "overview" },
-            React.createElement(LiveCountRefresh),
-            React.createElement(
-                "p",
-                {
-                    className: `${DETAIL_PANEL_CLASS} text-sm leading-6 text-fg-secondary`
-                },
-                "Live Runtime activity, provider verdicts, recent failures and recent telemetry, each read from its owning source."
-            ),
-            signalsSuspense
-        )
+        React.createElement(PageBody, { feature: "overview" }, React.createElement(LiveCountRefresh), signalsSuspense)
     );
 }

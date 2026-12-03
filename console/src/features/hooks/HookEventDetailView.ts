@@ -5,7 +5,6 @@ import { SourceView } from "../../components/code/SourceView.ts";
 import { EntityTitle, SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { PageBody } from "../../components/layout/PageBody.ts";
 import { DETAIL_PANEL_CLASS } from "../../components/layout/Panel.ts";
-import { Breadcrumbs } from "../../components/navigation/Breadcrumbs.ts";
 import { DetailGrid, DetailValue } from "../../components/panels/DetailGrid.ts";
 import { ReconciliationPanel } from "../../components/status/ConvergenceBadge.ts";
 import { NOT_OBSERVED_LABEL } from "../../components/status/StatusBadge.ts";
@@ -14,7 +13,6 @@ import { MONO_META_CLASS, MUTED_META_CLASS } from "../../components/ui/text-clas
 import { hookAppliedEventPanel, hookAppliedSummaryText, hookAppliedUnavailableNotice, type HooksAppliedUnavailable } from "./applied.ts";
 import { hookOriginLabel } from "./declaration.ts";
 import { HookActionsView } from "./HookActionsView.ts";
-import { HOOKS_PATH } from "./paths.ts";
 
 export interface HookEventDetailViewProperties {
     /**
@@ -127,9 +125,6 @@ export function HookEventDetailView({
             feature: "hooks",
             attributes: { "data-hook-event": hook.event }
         },
-        React.createElement(Breadcrumbs, {
-            items: [{ label: "Hooks", href: HOOKS_PATH }, { label: hook.event }]
-        }),
         React.createElement(EntityTitle, { mono: true }, hook.event),
         React.createElement("p", { className: `${MONO_META_CLASS} -mt-2` }, source),
         React.createElement(

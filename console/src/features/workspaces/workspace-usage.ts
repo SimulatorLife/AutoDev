@@ -1,5 +1,6 @@
 import React from "react";
 
+import { LoadingSpinner } from "../../components/status/LoadingSpinner.ts";
 import { NOT_OBSERVED_LABEL } from "../../components/status/StatusBadge.ts";
 import { MUTED_META_CLASS, NUMERIC_VALUE_CLASS } from "../../components/ui/text-classes.ts";
 import type { UsageWorkspaceRequestSource } from "../usage/usage-api.ts";
@@ -110,15 +111,11 @@ export function workspaceRequestValue(reading: WorkspaceRequestReading | undefin
         );
     }
     if (reading.kind === "pending") {
-        return React.createElement(
-            "span",
-            {
-                className: MUTED_META_CLASS,
-                "data-workspace-requests": "pending",
-                "aria-busy": "true"
-            },
-            "Pending"
-        );
+        return React.createElement(LoadingSpinner, {
+            label: "Loading request count",
+            size: 14,
+            dataAttributes: { "data-workspace-requests": "pending" }
+        });
     }
     return React.createElement(
         "span",

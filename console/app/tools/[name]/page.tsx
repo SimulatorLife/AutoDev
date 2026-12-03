@@ -2,7 +2,8 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import React from "react";
 
-import { findToolById, readToolsFilters, ToolDetailView, ToolUsagePanel } from "../../../src/features/tools/index.ts";
+import { findToolById, qualifiedToolName, readToolsFilters, ToolDetailView, ToolUsagePanel } from "../../../src/features/tools/index.ts";
+import { toolsListHref } from "../../../src/features/tools/tools-list-url.ts";
 import { catalogueDetailOutcome, type CatalogueObservation } from "../../../src/lib/server/catalogue-detail.ts";
 import { controlApiFailureCode, fetchTools } from "../../../src/lib/server/control-api.ts";
 import { ConsolePageShell, controlApiCredentialUnavailable, readNodeContext, ResourceUnavailable } from "../../_console.ts";
@@ -132,7 +133,7 @@ export default async function ToolDetailPage({
 
     return React.createElement(
         ConsolePageShell,
-        { section },
+        { section, breadcrumbs: [{ label: section, href: toolsListHref(readToolsFilters(sp)) }, { label: qualifiedToolName(tool) }] },
         React.createElement(ToolDetailView, {
             tool,
             coverage: result.data.coverage,

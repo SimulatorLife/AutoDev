@@ -42,7 +42,7 @@ export default async function SkillDetailPage({ params }: { readonly params: Pro
 
     return React.createElement(
         ConsolePageShell,
-        { section },
+        { section, breadcrumbs: [{ label: section, href: "/skills" }, { label: result.data.name }] },
         React.createElement(SkillDetailView, {
             source: result.data,
             scopedSkill

@@ -113,6 +113,12 @@ import {
     controlApiWorkspacesResponseSchema,
     type ControlApiWorkspaceVisualPlaytestTargetsResponse,
     controlApiWorkspaceVisualPlaytestTargetsResponseSchema,
+    CHATGPT_CONVERSATION_LOOKUP_PATH,
+    type DelegatedTaskLookup,
+    delegatedTaskLookupSchema,
+    TASK_LOOKUP_PATH,
+    type ChatgptConversationLookup,
+    isChatgptConversationLookup,
     isControlApiToolsResponse,
     isSessionDiagnosticsReport,
     isSessionFleetScanResponse,
@@ -1669,6 +1675,40 @@ export async function fetchSessionDiagnostics(
         kind: INVALID_RESPONSE_KIND,
         code: "autodev_control_api_invalid_diagnostics_response",
         message: "AutoDev Control API returned an incompatible session diagnostics response; the Console requires the v1 diagnostics contract."
+    };
+}
+
+// Read the verified ChatGPT alias without exposing enrollment records.
+export async function fetchDelegatedTaskLookup(
+    taskId: string,
+    config: ControlApiConfig,
+    options: FetchControlApiOptions = {}
+): Promise<ControlApiResult<DelegatedTaskLookup>> {
+    const result = await fetchControlApi<unknown>(`${TASK_LOOKUP_PATH}?${new URLSearchParams({ taskId })}`, config, {
+        timeoutMs: DIAGNOSTICS_CONTROL_API_TIMEOUT_MS,
+        ...options
+    });
+    if (result.kind !== "ok") return result;
+    const parsed = delegatedTaskLookupSchema.safeParse(result.data);
+    return parsed.success ? { kind: "ok", data: parsed.data } : invalidResponse("DelegatedTaskLookup", TASK_LOOKUP_PATH);
+}
+
+export async function fetchChatgptConversationLookup(
+    uuid: string,
+    config: ControlApiConfig,
+    options: FetchControlApiOptions = {}
+): Promise<ControlApiResult<ChatgptConversationLookup>> {
+    const query = new URLSearchParams({ conversationId: uuid });
+    const result = await fetchControlApi<unknown>(`${CHATGPT_CONVERSATION_LOOKUP_PATH}?${query}`, config, {
+        timeoutMs: DIAGNOSTICS_CONTROL_API_TIMEOUT_MS,
+        ...options
+    });
+    if (result.kind !== "ok") return result;
+    if (isChatgptConversationLookup(result.data)) return { kind: "ok", data: result.data };
+    return {
+        kind: INVALID_RESPONSE_KIND,
+        code: "autodev_control_api_invalid_chatgpt_lookup_response",
+        message: "The Control API returned an invalid ChatGPT conversation lookup result."
     };
 }
 

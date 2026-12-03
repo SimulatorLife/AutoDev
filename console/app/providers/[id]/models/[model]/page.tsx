@@ -4,6 +4,7 @@ import React from "react";
 
 import { ModelDetailView } from "../../../../../src/features/providers/ModelDetailView.ts";
 import { isControlFailure } from "../../../../../src/lib/control-failure.ts";
+import { providerPath } from "../../../../../src/lib/provider-paths.ts";
 import { controlApiFailureCode } from "../../../../../src/lib/server/control-api.ts";
 import { ConsolePageShell, controlApiCredentialUnavailable, readNodeContext, ResourceUnavailable } from "../../../../_console.ts";
 import { readProvidersSurface } from "../../../providers-reads.ts";
@@ -59,6 +60,7 @@ export default async function ModelDetailPage({
         ConsolePageShell,
         {
             section,
+            breadcrumbs: [{ label: section, href: "/providers" }, { label: model.provider, href: providerPath(model.provider) }, { label: model.id }],
             counts: providers ? { Providers: providers.length } : undefined
         },
         React.createElement(ModelDetailView, {

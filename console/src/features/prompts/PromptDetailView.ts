@@ -7,7 +7,6 @@ import { CALLOUT_WARNING_CLASS } from "../../components/layout/Callout.ts";
 import { ENTITY_EYEBROW_CLASS, EntityTitle, SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { PageBody } from "../../components/layout/PageBody.ts";
 import { DETAIL_PANEL_CLASS, NESTED_PANEL_CLASS } from "../../components/layout/Panel.ts";
-import { Breadcrumbs } from "../../components/navigation/Breadcrumbs.ts";
 import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
 import { gridRowClass } from "../../components/panels/DetailGrid.ts";
 import { ReconciliationPanel } from "../../components/status/ConvergenceBadge.ts";
@@ -289,9 +288,6 @@ export function PromptDetailView({
             React.createElement(
                 "div",
                 null,
-                React.createElement(Breadcrumbs, {
-                    items: [{ label: "Prompts", href: "/prompts" }, { label: prompt.name }]
-                }),
                 React.createElement(
                     "p",
                     {

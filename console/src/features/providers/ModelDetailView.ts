@@ -9,7 +9,6 @@ import React from "react";
 import { ENTITY_EYEBROW_CLASS, EntityTitle, SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { PageBody } from "../../components/layout/PageBody.ts";
 import { DETAIL_PANEL_CLASS } from "../../components/layout/Panel.ts";
-import { Breadcrumbs } from "../../components/navigation/Breadcrumbs.ts";
 import { LiveCountRefresh } from "../../components/navigation/LiveCountRefresh.ts";
 import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
 import { DetailGrid, DetailValue } from "../../components/panels/DetailGrid.ts";
@@ -17,7 +16,7 @@ import { ControlFailureNotice } from "../../components/status/ControlFailureNoti
 import { ConvergenceBadge } from "../../components/status/ConvergenceBadge.ts";
 import { NOT_OBSERVED_STATUS, StatusBadge } from "../../components/status/StatusBadge.ts";
 import { ACTION_LINK_CLASS, ENTITY_LINK_CLASS, MUTED_META_CLASS, MUTED_TEXT_CLASS } from "../../components/ui/text-classes.ts";
-import { modelPath, providerPath, PROVIDERS_PATH } from "../../lib/provider-paths.ts";
+import { modelPath, providerPath } from "../../lib/provider-paths.ts";
 import { liveAgentCount, liveAgentRoleBreakdown } from "../live-agent-count.ts";
 import { ModelToggle } from "./ModelToggle.ts";
 import { providerModelAvailability, type ProviderModelDiscoveryState } from "./provider-model-discovery.ts";
@@ -73,13 +72,6 @@ export function ModelDetailView({ model, provider, modelDiscovery, runtime, cont
                 React.createElement(
                     "div",
                     null,
-                    React.createElement(Breadcrumbs, {
-                        items: [
-                            { label: "Providers", href: PROVIDERS_PATH },
-                            { label: model.provider, href: providerPath(model.provider) },
-                            { label: model.id }
-                        ]
-                    }),
                     React.createElement(
                         "p",
                         {

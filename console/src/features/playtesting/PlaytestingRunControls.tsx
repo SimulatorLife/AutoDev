@@ -18,6 +18,7 @@ import { Button } from "../../components/forms/Button.ts";
 import { SELECT_CONTROL_BLOCK_WRAPPER_CLASS, SelectChevron } from "../../components/forms/SelectChevron.ts";
 import { Icon } from "../../components/icons/Icon.ts";
 import { NESTED_PANEL_CLASS } from "../../components/layout/Panel.ts";
+import { LoadingSpinner } from "../../components/status/LoadingSpinner.ts";
 import { NOT_OBSERVED_STATUS, StatusBadge } from "../../components/status/StatusBadge.ts";
 import { SELECT_CONTROL_CLASS, TEXT_CONTROL_CLASS } from "../../components/ui/field-classes.ts";
 import { MUTED_BODY_CLASS, MUTED_META_CLASS, SECTION_LABEL_CLASS } from "../../components/ui/text-classes.ts";
@@ -1117,7 +1118,7 @@ function pendingRunPanel(input: {
               )
             : null,
         pending
-            ? React.createElement("p", { className: MUTED_META_CLASS }, "Checking Runtime…")
+            ? React.createElement(LoadingSpinner, { label: "Checking Runtime", size: 16 })
             : React.createElement(
                   "div",
                   { className: "flex flex-wrap gap-2" },

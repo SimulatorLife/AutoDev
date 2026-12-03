@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import React from "react";
 
 import { NavigationLink } from "../../../../src/components/navigation/NavigationLink.ts";
+import { LoadingSpinner } from "../../../../src/components/status/LoadingSpinner.ts";
 import { ACTION_LINK_CLASS, MUTED_BODY_CLASS } from "../../../../src/components/ui/text-classes.ts";
 import { activeRunOwnsEpisode } from "../../../../src/features/playtesting/active-runs/index.ts";
 import { defaultEpisodeInspectionStep, planEpisodeTraceWindow } from "../../../../src/features/playtesting/playtesting-episode-presentation.ts";
@@ -53,7 +54,8 @@ function sessionPendingContent(episodeId: string): React.JSX.Element {
     const description = React.createElement(
         "p",
         { className: MUTED_BODY_CLASS },
-        "Episode " + episodeId + " is scheduled or starting in an active playtesting run. Waiting for initial frames and telemetry…"
+        React.createElement(LoadingSpinner, { label: "Waiting for initial frames and telemetry", size: 16 }),
+        " Episode " + episodeId
     );
     return React.createElement(
         "section",
@@ -223,7 +225,7 @@ export default async function PlaytestingSessionPage({ params, searchParams }: P
 
     return React.createElement(
         ConsolePageShell,
-        { section },
+        { section, breadcrumbs: [{ label: section, href: playtestingInspectorBackHref(scope) }, { label: id }] },
         React.createElement(PlaytestingSessionView, {
             detail,
             scope,

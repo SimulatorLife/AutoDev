@@ -26,7 +26,7 @@ export function privateWrite(file: string, content: string): void {
 /**
 Validate and read the same opened inode, without following a leaf symlink.
 */
-export function privateRead(file: string): string {
+export function privateRead(file: string, maxBytes = Infinity): string {
     let descriptor: number;
     try {
         descriptor = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -42,6 +42,7 @@ export function privateRead(file: string): string {
         if (!stat.isFile() || stat.nlink !== 1 || (stat.mode & 0o077) !== 0 || (process.getuid && stat.uid !== process.getuid())) {
             throw new Error("Service file must be a private regular file: " + file);
         }
+        if (stat.size > maxBytes) throw new Error("Service file exceeds read capacity.");
         return readFileSync(descriptor, "utf8").trim();
     } finally {
         closeSync(descriptor);

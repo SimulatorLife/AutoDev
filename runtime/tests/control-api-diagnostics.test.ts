@@ -7,6 +7,9 @@ import test from "node:test";
 
 import { handleControlApiDiagnosticsRequest, setControlApiDiagnosticsRouterStatusSource } from "../src/control-api/diagnostics.ts";
 import { handleControlApiRequest, setControlApiDiagnosticsHandler } from "../src/control-api/request-handler.ts";
+import { createBrowserEnrollmentStore } from "../src/mcp/chatgpt-browser-enrollments.ts";
+import { mcpGatewayDirectory } from "../src/mcp/gateway-admission.ts";
+import { chatgptConversationDigest } from "../src/shared/native-session-observation.ts";
 import { makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
 
 const SERVICE_TOKEN = "s".repeat(64);
@@ -248,6 +251,86 @@ test("the hook denials and the fleet scan answer their own routes", async () => 
         const scan = await withToken(() => call("/control/diagnostics/sessions/scan?limit=5", codexHome));
         assert.equal(scan.statusCode, 200);
         assert.equal(responseBody(scan)?.schema, "autodev-session-fleet-scan-v1");
+    } finally {
+        cleanup();
+    }
+});
+
+const CHATGPT_LOOKUP = "/control/diagnostics/sessions/resolve-chatgpt";
+const BROWSER_A = "6a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
+const BROWSER_B = "6a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4e";
+
+test("ChatGPT lookup uses only retained challenge-verified identity and rejects ambiguous aliases", async () => {
+    const { codexHome, cleanup } = fixture();
+    try {
+        const root = path.join(mcpGatewayDirectory(codexHome), "goals");
+        const store = createBrowserEnrollmentStore(root);
+        const lookup = (uuid: string) => withToken(() => call(`${CHATGPT_LOOKUP}?conversationId=${uuid}`, codexHome));
+        const begin = (browserConversationId: string) =>
+            store.begin({
+                browserConversationId,
+                openCliSession: "autodev-goal-000000000001",
+                contextId: null,
+                pageId: "PAGE-LOOKUP"
+            });
+        const identity = "private-authenticated-platform-identity";
+        const key = chatgptConversationDigest(identity);
+        const entry = begin(BROWSER_A);
+        assert.deepEqual(responseBody(await lookup(BROWSER_A)), { status: "unresolved" });
+        assert.ok(store.confirm(entry.challenge, { conversationKey: key, conversationIdentity: identity, role: "orchestrator" }));
+        const expected = { status: "resolved", sessionId: `native:chatgpt:${key}` };
+        const uppercase = await lookup(BROWSER_A.toUpperCase());
+        assert.deepEqual(responseBody(uppercase), expected);
+        assert.deepEqual(responseBody(await lookup(BROWSER_B)), { status: "unresolved" });
+        store.revoke(entry.enrollment.id, "Tab closed");
+        assert.deepEqual(responseBody(await lookup(BROWSER_A)), expected);
+        // A second UUID proven against the same platform identity is ambiguous.
+        const other = begin(BROWSER_B);
+        assert.ok(store.confirm(other.challenge, { conversationKey: key, conversationIdentity: identity, role: "orchestrator" }));
+        assert.deepEqual(responseBody(await lookup(BROWSER_A)), { status: "conflict" });
+        assert.deepEqual(responseBody(await lookup(BROWSER_B)), { status: "conflict" });
+        const nextIdentity = "different-authenticated-platform-identity";
+        const next = begin(BROWSER_A);
+        assert.ok(
+            store.confirm(next.challenge, {
+                conversationKey: chatgptConversationDigest(nextIdentity),
+                conversationIdentity: nextIdentity,
+                role: "orchestrator"
+            })
+        );
+        assert.deepEqual(responseBody(await lookup(BROWSER_A)), { status: "conflict" });
+    } finally {
+        cleanup();
+    }
+});
+
+test("ChatGPT lookup refuses malformed input, unauthorized requests and unavailable or inconsistent evidence", async () => {
+    const { codexHome, cleanup } = fixture();
+    try {
+        const lookup = (uuid: string) => withToken(() => call(`${CHATGPT_LOOKUP}?conversationId=${uuid}`, codexHome));
+        assert.equal((await lookup("-".repeat(36))).statusCode, 400);
+        assert.equal((await lookup(`${BROWSER_A}&conversationId=${BROWSER_B}`)).statusCode, 400);
+        assert.equal((await withToken(() => call(`${CHATGPT_LOOKUP}?conversationId=${BROWSER_A}`, codexHome, "POST"))).statusCode, 405);
+        const denied = responseRecorder();
+        const unauthorized = request(`${CHATGPT_LOOKUP}?conversationId=${BROWSER_A}`);
+        unauthorized.headers.authorization = "Bearer invalid";
+        await withToken(() => handleControlApiRequest(unauthorized, denied, CHATGPT_LOOKUP, { codexHome }));
+        assert.equal(denied.statusCode, 401);
+        const root = path.join(mcpGatewayDirectory(codexHome), "goals");
+        const store = createBrowserEnrollmentStore(root);
+        const entry = store.begin({
+            browserConversationId: BROWSER_A,
+            openCliSession: "autodev-goal-000000000001",
+            contextId: null,
+            pageId: "PAGE-LOOKUP"
+        });
+        const identity = "private-inconsistent-identity";
+        assert.ok(store.confirm(entry.challenge, { conversationKey: "0".repeat(24), conversationIdentity: identity, role: "orchestrator" }));
+        const inconsistent = await lookup(BROWSER_A);
+        assert.equal(inconsistent.statusCode, 503);
+        assert.doesNotMatch(inconsistent.body, /private-inconsistent-identity/u);
+        writeFileSync(path.join(root, "browser-tabs.json"), JSON.stringify({ version: 1, enrollments: [] }), { mode: 0o600 });
+        assert.equal((await lookup(BROWSER_A)).statusCode, 503);
     } finally {
         cleanup();
     }

@@ -12,7 +12,6 @@ import { CALLOUT_ERROR_CLASS, CALLOUT_WARNING_CLASS } from "../../components/lay
 import { ENTITY_EYEBROW_CLASS, EntityTitle, SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { PageBody } from "../../components/layout/PageBody.ts";
 import { DETAIL_PANEL_CLASS, NESTED_PANEL_CLASS } from "../../components/layout/Panel.ts";
-import { Breadcrumbs } from "../../components/navigation/Breadcrumbs.ts";
 import { LiveCountRefresh } from "../../components/navigation/LiveCountRefresh.ts";
 import { FIELD_BOX_CLASS, FieldBox, gridRowClass } from "../../components/panels/DetailGrid.ts";
 import { NOT_OBSERVED_LABEL, NOT_OBSERVED_STATUS, StatusBadge } from "../../components/status/StatusBadge.ts";
@@ -791,9 +790,6 @@ export function McpDetailView({
             React.createElement(
                 "div",
                 null,
-                React.createElement(Breadcrumbs, {
-                    items: [{ label: "MCPs", href: "/mcps" }, { label: server.name }]
-                }),
                 React.createElement(
                     "p",
                     {

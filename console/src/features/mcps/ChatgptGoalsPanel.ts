@@ -13,9 +13,10 @@ import { Button } from "../../components/forms/Button.ts";
 import { TextField } from "../../components/forms/TextField.ts";
 import { SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { DETAIL_PANEL_CLASS } from "../../components/layout/Panel.ts";
+import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
 import { DetailGrid, DetailValue } from "../../components/panels/DetailGrid.ts";
 import { NOT_OBSERVED_LABEL, NOT_OBSERVED_STATUS, StatusBadge, type StatusBadgeStatus } from "../../components/status/StatusBadge.ts";
-import { MONO_META_CLASS, MUTED_BODY_CLASS } from "../../components/ui/text-classes.ts";
+import { ACTION_LINK_CLASS, MONO_META_CLASS, MUTED_BODY_CLASS } from "../../components/ui/text-classes.ts";
 
 export interface ChatgptGoalsPanelProperties {
     readonly goals: ChatgptGoalsStatus | null;
@@ -194,7 +195,8 @@ function delegatedWorkDetails(work: ChatgptGoalOperatorView["delegatedWork"]): R
             return React.createElement(
                 "li",
                 { key: task.taskId, title: task.updatedAt },
-                `${agent} · ${task.status.replaceAll("_", " ")} · ${task.taskId}`
+                `${agent} · ${task.status.replaceAll("_", " ")} · `,
+                React.createElement(NavigationLink, { href: `/usage?${new URLSearchParams({ taskId: task.taskId })}`, className: ACTION_LINK_CLASS }, task.taskId)
             );
         }),
         remaining > 0 ? React.createElement("li", null, `${String(remaining)} more in the coordinator journal`) : null
@@ -319,12 +321,12 @@ function goalHistory(goal: ChatgptGoalOperatorView): React.ReactElement | null {
     );
 }
 
-function goalCard(goal: ChatgptGoalOperatorView): React.ReactElement {
+function goalCard(goal: ChatgptGoalOperatorView, readOnly = false): React.ReactElement {
     const description = goal.description ? React.createElement("p", { className: MUTED_BODY_CLASS }, goal.description) : null;
     const stopNotice = goal.stopReason
         ? React.createElement("p", { className: "text-sm" }, `Stopped (${goal.stopReason.code}): ${goal.stopReason.message}`)
         : null;
-    const actionRow = React.createElement("div", { className: "flex flex-wrap justify-end gap-2" }, ...goalActions(goal));
+    const actionRow = readOnly ? null : React.createElement("div", { className: "flex flex-wrap justify-end gap-2" }, ...goalActions(goal));
     return React.createElement(
         "div",
         {
@@ -333,6 +335,7 @@ function goalCard(goal: ChatgptGoalOperatorView): React.ReactElement {
             "data-chatgpt-goal": goal.recordKey
         },
         goalCardHeader(goal),
+        readOnly ? null : React.createElement(NavigationLink, { href: `/usage?${new URLSearchParams({ goalId: goal.id })}`, className: ACTION_LINK_CLASS }, goal.id),
         description,
         goalDetailGrid(goal),
         stopNotice,
@@ -471,7 +474,7 @@ function goalsBody(goals: ChatgptGoalsStatus): React.ReactElement {
     const content =
         goals.goals.length === 0
             ? React.createElement("p", { className: MUTED_BODY_CLASS }, "No active or orphaned ChatGPT goals are currently persisted.")
-            : React.createElement("div", { className: "flex flex-col gap-3" }, ...goals.goals.map(goalCard));
+            : React.createElement("div", { className: "flex flex-col gap-3" }, ...goals.goals.map((goal) => goalCard(goal)));
     return React.createElement(
         React.Fragment,
         null,
@@ -480,6 +483,10 @@ function goalsBody(goals: ChatgptGoalsStatus): React.ReactElement {
         diagnosticReceipts(goals.diagnosticProbes),
         content
     );
+}
+
+export function ChatgptGoalDetail({ goal }: { readonly goal: ChatgptGoalOperatorView }): React.JSX.Element {
+    return goalCard(goal, true);
 }
 
 export function ChatgptGoalsPanel({ goals }: ChatgptGoalsPanelProperties): React.JSX.Element {

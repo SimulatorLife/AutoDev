@@ -319,6 +319,11 @@ test("a session id in the top bar scopes the whole page to that session", async 
             "the session's diagnostics are read from the Control API"
         );
         assert.ok(requests.includes("http://openlit.test/api/autodev/usage/session"), "the session's spans are read from the telemetry store");
+        assert.equal(
+            requests.some((url) => url.includes("resolve-chatgpt")),
+            false,
+            "an observed exact UUID takes precedence"
+        );
         assert.ok(!requests.includes("http://openlit.test/api/autodev/usage"), "a session-scoped page must not ask for the fleet-wide snapshot");
         assert.match(markup, /data-usage-session-scoped="true"/);
         assert.match(markup, /name="sessionId"/);
@@ -331,6 +336,137 @@ test("a session id in the top bar scopes the whole page to that session", async 
         );
         assert.match(markup, /claude/);
         assert.doesNotMatch(markup, /local_model_router/);
+    } finally {
+        restoreControl();
+        restore();
+    }
+});
+
+test("a bare UUID with no exact session evidence resolves through verified enrollment", async (t) => {
+    const restore = withUsageConfig();
+    const restoreControl = withControlApiConfig();
+    try {
+        const uuid = "6a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
+        const nativeId = "native:chatgpt:0123456789abcdef01234567";
+        const requests: string[] = [];
+        const sessionIdsRead: string[] = [];
+        t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+            const url = String(input);
+            requests.push(url);
+            if (new URL(url).pathname.endsWith(`/sessions/${uuid}`) && new URL(url).searchParams.get("includeEfficiency") === "1") {
+                return Response.json({ ...diagnosticsReport, found: false });
+            }
+            if (url.endsWith(`/sessions/resolve-chatgpt?conversationId=${uuid}`)) {
+                return Response.json({ status: "resolved", sessionId: nativeId });
+            }
+            if (url.includes(`/sessions/${encodeURIComponent(nativeId)}?`)) {
+                return Response.json(diagnosticsReport);
+            }
+            if (url === "http://openlit.test/api/autodev/usage/session") {
+                const body = JSON.parse(String(init?.body)) as { limit: number; sessionId: string };
+                sessionIdsRead.push(body.sessionId);
+                if (body.sessionId === uuid) {
+                    return Response.json({ ...sessionUsageResponse, total: 0, spans: [], limit: body.limit });
+                }
+                assert.equal(body.sessionId, nativeId);
+                return Response.json({ ...sessionUsageResponse, limit: body.limit });
+            }
+            throw new Error(`Unexpected request: ${url}`);
+        });
+
+        const markup = renderToStaticMarkup(await UsagePage({ searchParams: Promise.resolve({ sessionId: uuid }) }));
+
+        assert.deepEqual(sessionIdsRead, [uuid, nativeId], "empty exact telemetry evidence allows the verified alias lookup");
+        assert.ok(
+            requests.some((url) => url.includes(`/sessions/${uuid}?`)),
+            "exact UUID evidence is checked first"
+        );
+        assert.ok(requests.some((url) => url.endsWith(`/sessions/resolve-chatgpt?conversationId=${uuid}`)));
+        assert.ok(requests.some((url) => url.includes(encodeURIComponent(nativeId))));
+        assert.equal(
+            requests.some((url) => url === "http://openlit.test/api/autodev/usage/session" && url.includes(uuid)),
+            false
+        );
+        assert.match(markup, /value="native:chatgpt:0123456789abcdef01234567"/u);
+        assert.doesNotMatch(markup, /Matched an observed exact internal session ID/u);
+    } finally {
+        restoreControl();
+        restore();
+    }
+});
+
+test("an explicit ChatGPT URL resolves to the verified native session and preserves custom dates", async (t) => {
+    const restore = withUsageConfig();
+    const restoreControl = withControlApiConfig();
+    try {
+        const uuid = "6a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
+        const nativeId = "native:chatgpt:0123456789abcdef01234567";
+        const requests: string[] = [];
+        t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+            const url = String(input);
+            requests.push(url);
+            if (url.endsWith(`/sessions/resolve-chatgpt?conversationId=${uuid}`)) {
+                return Response.json({ status: "resolved", sessionId: nativeId });
+            }
+            if (url.includes(`/sessions/${encodeURIComponent(nativeId)}?`)) {
+                return Response.json(diagnosticsReport);
+            }
+            if (url === "http://openlit.test/api/autodev/usage/session") {
+                const body = JSON.parse(String(init?.body)) as { limit: number };
+                assert.match(String(init?.body), /native:chatgpt:0123456789abcdef01234567/u);
+                return Response.json({ ...sessionUsageResponse, limit: body.limit });
+            }
+            throw new Error(`Unexpected request: ${url}`);
+        });
+        const markup = renderToStaticMarkup(
+            await UsagePage({
+                searchParams: Promise.resolve({
+                    sessionId: `https://chatgpt.com/c/${uuid}`,
+                    range: "CUSTOM",
+                    startDate: "2026-11-10",
+                    endDate: "2026-11-11"
+                })
+            })
+        );
+        assert.equal(requests.filter((url) => url.includes("resolve-chatgpt")).length, 1);
+        assert.ok(requests.some((url) => url.includes(encodeURIComponent(nativeId))));
+        assert.equal(
+            requests.some((url) => url.includes(`/sessions/${uuid}?`)),
+            false
+        );
+        assert.match(markup, /value="native:chatgpt:0123456789abcdef01234567"/u);
+        assert.match(markup, /startDate=2026-11-10&amp;endDate=2026-11-11/u);
+    } finally {
+        restoreControl();
+        restore();
+    }
+});
+
+test("explicit ChatGPT lookup distinguishes unresolved, conflict and unavailable without reading spans", async (t) => {
+    const restore = withUsageConfig();
+    const restoreControl = withControlApiConfig();
+    try {
+        const uuid = "6a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
+        for (const [result, expected] of [
+            [Response.json({ status: "unresolved" }), /No retained verified enrollment/u],
+            [Response.json({ status: "conflict" }), /Conflicting verified enrollment/u],
+            [Response.json({ status: "resolved", sessionId: "untrusted" }), /lookup is unavailable/u],
+            [Response.json({}, { status: 503 }), /lookup is unavailable/u]
+        ] as const) {
+            const requests: string[] = [];
+            t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
+                requests.push(String(input));
+                return result;
+            });
+            const markup = renderToStaticMarkup(
+                await UsagePage({
+                    searchParams: Promise.resolve({ sessionId: `https://chatgpt.com/c/${uuid}` })
+                })
+            );
+            assert.equal(requests.length, 1);
+            assert.match(requests[0] ?? "", /resolve-chatgpt/u);
+            assert.match(markup, expected);
+        }
     } finally {
         restoreControl();
         restore();

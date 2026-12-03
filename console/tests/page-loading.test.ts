@@ -47,8 +47,10 @@ test("the pending shell keeps the active shell and announces pending data", () =
     assert.match(markup, /<h1\b[^>]*\btitle="Providers"[^>]*>Providers<\/h1>/u);
     assert.match(markup, /<a\b(?=[^>]*data-nav-item="providers")(?=[^>]*aria-current="page")[^>]*>/u);
     assert.match(markup, /data-console-loading="Providers" aria-busy="true"/u);
-    assert.match(markup, /role="status" aria-live="polite"[^>]*>Loading providers…<\/p>/u);
-    assert.match(markup, /aria-hidden="true" class="grid grid-cols-1 gap-4 sm:grid-cols-3"/u);
+    // A spinner whose name is announced, not a sentence on the page.
+    assert.match(markup, /role="status"[^>]*data-loading-spinner[^>]*>.*<span class="sr-only">Loading providers<\/span>/u);
+    assert.match(markup, /animate-spin/u);
+    assert.doesNotMatch(markup, /Loading providers…/u);
 });
 
 test("no route segment owns the pending state", () => {

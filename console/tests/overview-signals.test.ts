@@ -174,7 +174,26 @@ const OK_DATA: OverviewData = {
                 identifiedSessionCount: 2,
                 activeSubagentThreads: 5,
                 inFlightRequests: 0,
-                sessionIdentities: [],
+                sessionIdentities: [
+                    {
+                        sessionId: "session-desktop",
+                        state: "active",
+                        lastActivityAt: 10,
+                        provider: "codex",
+                        model: "fixture-model",
+                        role: "default",
+                        clientSurface: "codex_desktop"
+                    },
+                    {
+                        sessionId: "session-chatgpt",
+                        state: "user_wait",
+                        lastActivityAt: 20,
+                        provider: "opencli-chatgpt",
+                        model: null,
+                        role: null,
+                        clientSurface: "chatgpt"
+                    }
+                ],
                 sessionIdentitiesPartial: false,
                 unattributedLiveActivityCount: 1
             },
@@ -203,13 +222,15 @@ const OK_DATA: OverviewData = {
     telemetry: { status: "ok", data: METRICS }
 };
 
-test("overview renders distinct live facts, verdicts, failures and telemetry", () => {
+test("overview prioritizes unified live sessions and renders linked rows, verdicts, failures and telemetry", () => {
     const html = renderToStaticMarkup(React.createElement(OverviewSignals, { data: OK_DATA }));
-    assert.match(html, /Active runtime sessions<\/dt><dd[^>]*>4</u);
-    assert.match(html, /Identified sessions<\/dt><dd[^>]*>2</u);
+    assert.match(html, /Sessions<\/dt><dd[^>]*>2\+</u);
+    assert.doesNotMatch(html, /Active runtime sessions|Identified sessions/u);
+    assert.match(html, /href="\/usage\?range=24H&amp;sessionId=session-desktop"/u);
+    assert.match(html, /href="\/usage\?range=24H&amp;sessionId=session-chatgpt"/u);
     assert.match(html, /Running agents<\/dt><dd[^>]*>Not observed</u);
     assert.match(html, /In-flight requests<\/dt><dd[^>]*>0</u);
-    assert.match(html, /no total session count is available/u);
+    assert.match(html, /Some activity has no session ID/u);
     assert.match(html, /Quota exhausted<\/dt><dd[^>]*>1</u);
     assert.match(html, /Ready<\/dt><dd[^>]*>2</u);
     assert.match(html, /sess-1/u);
@@ -217,12 +238,29 @@ test("overview renders distinct live facts, verdicts, failures and telemetry", (
     assert.match(html, />2026-11-19 10:30:00 UTC<\/time>/u);
     assert.match(html, /Failed attempts<\/dt><dd[^>]*>Not observed</u);
     assert.match(html, /Provider attempts<\/dt><dd[^>]*>0</u);
-    assert.match(html, /up to 5 minutes old/u);
-    // A snapshot, not a directory: the navigation reaches every resource.
-    assert.doesNotMatch(html, /<a\b/u);
+    assert.doesNotMatch(html, /up to 5 minutes old|These are separate measurements|Bounded scan of/u);
 });
 
-test("overview reports quota evidence quality and marks unusable counts not observed", () => {
+test("overview distinguishes an idle runtime from incomplete or unavailable session evidence", () => {
+    if (OK_DATA.liveActivity.status !== "ok") throw new Error("Missing fixture");
+    const live = OK_DATA.liveActivity.data;
+    const render = (activeSessions: typeof live.activeSessions) =>
+        renderToStaticMarkup(React.createElement(OverviewSignals, {
+            data: { ...OK_DATA, liveActivity: { status: "ok", data: { ...live, activeSessions } } }
+        }));
+    const idle = render({ ...live.activeSessions, identifiedSessionCount: 0, sessionIdentities: [], unattributedLiveActivityCount: 0 });
+    assert.match(idle, /Sessions<\/dt><dd[^>]*>0</u);
+    assert.match(idle, /No active sessions/u);
+    const unavailable = render({ ...live.activeSessions, identifiedSessionCount: null, sessionIdentities: null, sessionIdentitiesPartial: null, unattributedLiveActivityCount: null });
+    assert.match(unavailable, /Sessions<\/dt><dd[^>]*>Not observed/u);
+    assert.match(unavailable, /Session list unavailable/u);
+    assert.doesNotMatch(unavailable, /No active sessions/u);
+    const truncated = render({ ...live.activeSessions, identifiedSessionCount: 120, sessionIdentitiesPartial: true, unattributedLiveActivityCount: 0 });
+    assert.match(truncated, /Sessions<\/dt><dd[^>]*>120</u);
+    assert.match(truncated, /Showing 2 of 120 sessions/u);
+});
+
+test("overview marks unusable quota counts not observed without redundant explanations", () => {
     const render = (quotaEvidence: "stale" | "invalid" | "missing", quotaExhausted: number | null) =>
         renderToStaticMarkup(
             React.createElement(OverviewSignals, {
@@ -239,9 +277,9 @@ test("overview reports quota evidence quality and marks unusable counts not obse
                 }
             })
         );
-    assert.match(render("stale", null), /Quota exhausted<\/dt><dd[^>]*>Not observed<\/dd><p[^>]*>No fresh quota reading/u);
-    assert.match(render("invalid", null), /timestamp invalid; exhaustion not observed/u);
-    assert.match(render("missing", null), /No quota report observed/u);
+    assert.match(render("stale", null), /Quota exhausted<\/dt><dd[^>]*>Not observed/u);
+    assert.match(render("invalid", null), /Quota exhausted<\/dt><dd[^>]*>Not observed/u);
+    assert.match(render("missing", null), /Quota exhausted<\/dt><dd[^>]*>Not observed/u);
     assert.doesNotMatch(render("stale", null), /Quota exhausted<\/dt><dd[^>]*>0</u);
 });
 
@@ -257,7 +295,7 @@ test("overview unavailable notices are not live regions and the failure list has
     assert.doesNotMatch(html, /role="status"/u);
     const ok = renderToStaticMarkup(React.createElement(OverviewSignals, { data: OK_DATA }));
     assert.match(ok, /<ul[^>]*role="list"/u);
-    assert.match(ok, /by write time, not a time window/u);
+    assert.doesNotMatch(ok, /by write time, not a time window/u);
     assert.doesNotMatch(ok, /24[- ]hour[^.]*rollout/iu);
 });
 
@@ -282,7 +320,7 @@ test("overview keeps unavailable sources separate from zero", () => {
     assert.match(html, /data-overview-source-status="unavailable"/u);
     assert.match(html, /data-overview-source-status="not-configured"/u);
     assert.match(html, /autodev_control_api_timeout/u);
-    assert.doesNotMatch(html, /Provider verdicts[\s\S]*Ready<\/dt>[\s\S]*Telemetry/u);
+    assert.doesNotMatch(html, /data-overview-signal="providers"[\s\S]*Ready<\/dt>[\s\S]*Telemetry/u);
 });
 
 const CONFIG = { baseUrl: "http://control.test", token: "t" } as never;

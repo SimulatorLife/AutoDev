@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { closeSync, constants, lstatSync, openSync, readdirSync, rmSync } from "node:fs";
 import path from "node:path";
 
+import type { DelegatedTaskLookup } from "@simulatorlife/autodev-core";
 import { isPathWithin, physicalPath } from "@simulatorlife/autodev-data/files";
 import { z } from "zod";
 
@@ -674,6 +675,44 @@ export function openXacpxCoordinatorJournal(
         closeSync(lease);
         throw error;
     }
+}
+
+/**
+Read retained task metadata from the authoritative coordinator checkpoints.
+No recovery, leases, prompts, output, or worker handles are exposed.
+An incomplete scan cannot establish a missing or unique identity.
+*/
+export function lookupCoordinatorTask(root: string, taskId: string): DelegatedTaskLookup {
+    if (!lstatSync(root, { throwIfNoEntry: false })) return { status: "unresolved" };
+    assertPrivateDirectory(root);
+    const entries = readdirSync(root, { withFileTypes: true }).filter((entry) => entry.isDirectory() && /^[a-f0-9]{64}$/u.test(entry.name));
+    if (entries.length > 1000) throw new Error("Coordinator lookup capacity exceeded.");
+    let remainingBytes = 64 * 1024 * 1024;
+    let match: Extract<DelegatedTaskLookup, { status: "resolved" }> | null = null;
+    for (const entry of entries) {
+        const dir = path.join(root, entry.name);
+        assertPrivateDirectory(dir);
+        const raw = privateRead(path.join(dir, "checkpoint.json"), remainingBytes);
+        if (!raw) continue;
+        remainingBytes -= Buffer.byteLength(raw);
+        const snapshot = snapshotSchema.parse(JSON.parse(raw));
+        if (directory(root, snapshot.coordinatorSession) !== dir) throw new Error("Coordinator identity mismatch.");
+        const task = decode(raw, snapshot.coordinatorSession, snapshot.workspaceRoot).tasks.find((candidate) => candidate.taskId === taskId);
+        if (!task) continue;
+        if (match) return { status: "conflict" };
+        match = {
+            status: "resolved",
+            task: {
+                taskId: task.taskId,
+                agent: task.targetAgent,
+                role: task.role,
+                state: task.status,
+                createdAt: new Date(task.createdAt).toISOString(),
+                updatedAt: new Date(task.updatedAt).toISOString()
+            }
+        };
+    }
+    return match ?? { status: "unresolved" };
 }
 
 export interface CoordinatorJournalSummary {

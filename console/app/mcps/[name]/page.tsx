@@ -120,6 +120,7 @@ export default async function McpDetailPage({
         ConsolePageShell,
         {
             section,
+            breadcrumbs: [{ label: section, href: "/mcps" }, { label: server.name }],
             // The badge counts the declared servers, and it is a count only when the
             // declaration was read. An invalid or unreadable declaration publishes
             // an empty list, and a badge with that list's length would claim the

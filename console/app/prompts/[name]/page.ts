@@ -73,7 +73,7 @@ export default async function PromptDetailPage({
     const selection = prompt.kind === "command" ? promptVersionSelection(prompt.name, requestedRevision, versionResult) : {};
     return React.createElement(
         ConsolePageShell,
-        { section },
+        { section, breadcrumbs: [{ label: section, href: "/prompts" }, { label: prompt.name }] },
         React.createElement(PromptDetailView, {
             prompt,
             reconciliation: result.data.reconciliation,

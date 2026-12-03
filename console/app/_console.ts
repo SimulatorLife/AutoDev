@@ -11,6 +11,7 @@ import React from "react";
 import { AppShell } from "../src/components/layout/AppShell.ts";
 import { HydrationMarker } from "../src/components/layout/HydrationMarker.ts";
 import { DETAIL_PANEL_SHAPE } from "../src/components/layout/Panel.ts";
+import type { BreadcrumbsProperties } from "../src/components/navigation/Breadcrumbs.ts";
 import { MUTED_META_CLASS } from "../src/components/ui/text-classes.ts";
 import { canonicalSectionFromPath } from "../src/lib/routes.ts";
 import { type ControlApiConfig, readControlApiConfig } from "../src/lib/server/control-api.ts";
@@ -259,11 +260,13 @@ export function ConsolePageShell({
     section,
     counts,
     actions,
+    breadcrumbs,
     children
 }: {
     readonly section: CanonicalNavSection;
     readonly counts?: Partial<Record<CanonicalNavSection, number>> | undefined;
     readonly actions?: React.ReactNode | undefined;
+    readonly breadcrumbs?: BreadcrumbsProperties["items"] | undefined;
     readonly children?: React.ReactNode;
 }): React.JSX.Element {
     return React.createElement(
@@ -272,7 +275,8 @@ export function ConsolePageShell({
             activeSection: section,
             counts,
             description: canonicalSectionPurpose(section),
-            actions
+            actions,
+            breadcrumbs
         },
         children,
         // The page's own "the client has taken over" marker, and the last thing in

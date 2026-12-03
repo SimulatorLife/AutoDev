@@ -3,6 +3,8 @@ import {
     type ControlApiModelsResponse,
     type ControlApiProvidersResponse,
     type ControlApiWorkspacesResponse,
+    exactGoalId,
+    exactTaskId,
     parseChatgptConversationReference
 } from "@simulatorlife/autodev-core";
 
@@ -94,6 +96,30 @@ export function isSearchDestinationMatch(result: SearchableDestination, query: s
     return words.every((word) => text.includes(word));
 }
 
+export function executionLookupResults(query: string): readonly SearchableLookup[] {
+    const taskId = exactTaskId(query);
+    if (taskId) return [{
+        id: `task-lookup:${taskId}`,
+        title: "Look up delegated task",
+        detail: taskId,
+        path: `/usage?${new URLSearchParams({ taskId })}`
+    }];
+    const goalId = exactGoalId(query);
+    return goalId ? [{
+        id: `goal-lookup:${goalId}`,
+        title: "Look up goal",
+        detail: goalId,
+        path: `/usage?${new URLSearchParams({ goalId })}`
+    }] : [];
+}
+
+interface SearchableLookup {
+    readonly id: string;
+    readonly title: string;
+    readonly detail: string;
+    readonly path: string;
+}
+
 export type ChatgptLookupResult =
     | {
           readonly kind: "lookup";
@@ -127,7 +153,9 @@ export function chatgptLookupResult(query: string): ChatgptLookupResult | null {
         kind: "lookup",
         id: `chatgpt-lookup:${reference.uuid}`,
         title: "Look up ChatGPT conversation",
-        detail: `Usage session lookup for ${reference.uuid}; reported unresolved unless an observed session matches exactly`,
-        path: `/usage?${new URLSearchParams({ sessionId: reference.uuid }).toString()}`
+        detail: `Usage session lookup for ${reference.uuid}; uses verified identity evidence`,
+        path: `/usage?${new URLSearchParams({
+            sessionId: reference.source === "url" ? `https://chatgpt.com/c/${reference.uuid}` : reference.uuid
+        }).toString()}`
     };
 }

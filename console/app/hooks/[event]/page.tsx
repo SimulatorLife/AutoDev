@@ -97,6 +97,7 @@ export default async function HookEventDetailPage({ params }: { readonly params:
         ConsolePageShell,
         {
             section,
+            breadcrumbs: [{ label: section, href: "/hooks" }, { label: hook.event }],
             // The badge counts the declared events, and it is a count only when the
             // declaration was read. An invalid or unreadable declaration publishes
             // an empty list, and a badge with that list's length would claim the

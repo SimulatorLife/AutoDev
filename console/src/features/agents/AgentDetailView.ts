@@ -10,7 +10,6 @@ import { CodeBlock } from "../../components/code/CodeBlock.ts";
 import { ENTITY_EYEBROW_CLASS, EntityTitle, SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { PageBody } from "../../components/layout/PageBody.ts";
 import { DETAIL_PANEL_CLASS } from "../../components/layout/Panel.ts";
-import { Breadcrumbs } from "../../components/navigation/Breadcrumbs.ts";
 import { LiveCountRefresh } from "../../components/navigation/LiveCountRefresh.ts";
 import { DetailGrid, DetailValue } from "../../components/panels/DetailGrid.ts";
 import { ControlFailureNotice, type ControlFailureNoticeProperties } from "../../components/status/ControlFailureNotice.ts";
@@ -77,9 +76,6 @@ export function AgentDetailView({
                     // Shrinkable so the breadcrumb trail and the entity title below it
                     // can ellipsize and wrap inside the panel instead of widening it.
                     { className: "min-w-0 flex-1" },
-                    React.createElement(Breadcrumbs, {
-                        items: [{ label: "Agents", href: "/agents" }, { label: agent.role }]
-                    }),
                     React.createElement(
                         "p",
                         {

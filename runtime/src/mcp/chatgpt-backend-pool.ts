@@ -63,6 +63,7 @@ import { z } from "zod";
 import { autodevRunDirectory } from "../shared/autodev-home.ts";
 import { settledWithin, signalChild, stopChild } from "../shared/bounded-wait.ts";
 import { scopedCodeGraphArguments, verifyCodeGraphWorkspaceListing, verifyCodeGraphWorkspaceStats } from "../shared/code-graph-workspace.ts";
+import { chatgptConversationDigest } from "../shared/native-session-observation.ts";
 import { KEYCHAIN_SECRET_NAMES, readRuntimeSecret } from "../shared/runtime-secrets.ts";
 import {
     MCP_SERVER_COCOINDEX,
@@ -2246,7 +2247,7 @@ The raw identifier never reaches a process argument, environment or log.
 */
 function chatgptConversationKey(meta: unknown): string | null {
     const identity = chatgptConversationIdentity(meta);
-    return identity === null ? null : createHash("sha256").update(identity).digest("hex").slice(0, 24);
+    return identity === null ? null : chatgptConversationDigest(identity);
 }
 
 /**

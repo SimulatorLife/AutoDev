@@ -6,7 +6,6 @@ import { SourceView } from "../../components/code/SourceView.ts";
 import { EntityTitle, SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { PageBody } from "../../components/layout/PageBody.ts";
 import { DETAIL_PANEL_CLASS } from "../../components/layout/Panel.ts";
-import { Breadcrumbs } from "../../components/navigation/Breadcrumbs.ts";
 import { DetailGrid, DetailValue } from "../../components/panels/DetailGrid.ts";
 import { ReconciliationPanel } from "../../components/status/ConvergenceBadge.ts";
 import { NOT_OBSERVED_LABEL } from "../../components/status/StatusBadge.ts";
@@ -76,9 +75,6 @@ export function SkillDetailView({ source, scopedSkill = null }: SkillDetailViewP
                 "data-skill-scope": scopedSkill?.scope ?? "not-observed"
             }
         },
-        React.createElement(Breadcrumbs, {
-            items: [{ label: "Skills", href: "/skills" }, { label: source.name }]
-        }),
         React.createElement(EntityTitle, { mono: true }, source.name),
         React.createElement("p", { className: `${MONO_META_CLASS} -mt-2` }, source.path),
         React.createElement(

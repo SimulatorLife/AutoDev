@@ -71,6 +71,7 @@ export default async function ProviderDetailPage({
         ConsolePageShell,
         {
             section,
+            breadcrumbs: [{ label: section, href: "/providers" }, { label: provider.id }],
             counts: { Providers: providersResult.data.providers.length }
         },
         React.createElement(ProviderDetailView, {

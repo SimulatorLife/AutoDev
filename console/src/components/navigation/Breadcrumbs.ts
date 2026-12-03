@@ -34,6 +34,8 @@ export interface BreadcrumbsProperties {
   Accessible label override for the surrounding `<nav>`. Defaults to "Breadcrumb".
   */
     readonly ariaLabel?: string | undefined;
+    /** Render the first item as the page heading in the shared header. */
+    readonly pageHeading?: boolean | undefined;
 }
 
 /**
@@ -59,7 +61,7 @@ The trail starts with the supplied ancestors and always ends on the current
 page; no synthetic "Home" entry is added and no placeholder `href="#"` is
 ever emitted.
 */
-export function Breadcrumbs({ items, ariaLabel }: BreadcrumbsProperties): React.JSX.Element {
+export function Breadcrumbs({ items, ariaLabel, pageHeading = false }: BreadcrumbsProperties): React.JSX.Element {
     const navLabel = ariaLabel ?? "Breadcrumb";
     const lastIndex = items.length - 1;
 
@@ -85,7 +87,9 @@ export function Breadcrumbs({ items, ariaLabel }: BreadcrumbsProperties): React.
                         key: `${item.label}-${index}`,
                         className: "flex min-w-0 max-w-full items-center"
                     },
-                    renderItem(item, isCurrent),
+                    pageHeading && index === 0
+                        ? React.createElement("h1", { className: "min-w-0 truncate text-base sm:text-lg font-bold", tabIndex: -1 }, renderItem(item, isCurrent))
+                        : renderItem(item, isCurrent),
                     isCurrent
                         ? null
                         : React.createElement(

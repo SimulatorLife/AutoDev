@@ -16,6 +16,11 @@ import { homedir } from "node:os";
 import path from "node:path";
 
 import {
+    CHATGPT_CONVERSATION_LOOKUP_PATH,
+    delegatedTaskLookupSchema,
+    exactTaskId,
+    TASK_LOOKUP_PATH,
+    parseChatgptConversationReference,
     renderFleetScanReport,
     renderHookDenialsReport,
     renderRecentSessions,
@@ -37,8 +42,12 @@ import {
     scanRecentSessions
 } from "@simulatorlife/autodev-data/diagnostics";
 
+import { createBrowserEnrollmentStore } from "../mcp/chatgpt-browser-enrollments.ts";
+import { mcpGatewayDirectory } from "../mcp/gateway-admission.ts";
 import { errorBody, sendJson } from "../router/proxy.ts";
 import { collectRecoveryDiagnostics, renderRecoveryDiagnosticsText } from "../router/recovery-diagnostics.ts";
+import { chatgptConversationDigest, nativeSessionIdentity } from "../shared/native-session-observation.ts";
+import { lookupCoordinatorTask, xacpxCoordinatorJournalDirectory } from "../xacpx/coordinator-journal.ts";
 
 /**
 The base path the diagnostics routes are mounted under.
@@ -284,6 +293,14 @@ export async function handleControlApiDiagnosticsRequest(
             handleRecoveryRoute(response, parameters, codexHome);
             return true;
         }
+        if (pathname === TASK_LOOKUP_PATH) {
+            handleTaskLookupRoute(response, parameters, codexHome);
+            return true;
+        }
+        if (pathname === CHATGPT_CONVERSATION_LOOKUP_PATH) {
+            handleChatgptLookupRoute(response, parameters, codexHome);
+            return true;
+        }
         if (pathname.startsWith(`${SESSIONS_PATH}/`)) {
             await handleSessionRoute(response, pathname.slice(`${SESSIONS_PATH}/`.length), parameters, codexHome, options);
             return true;
@@ -298,6 +315,67 @@ export async function handleControlApiDiagnosticsRequest(
 
     sendError(response, 404, "autodev_control_api_unknown_path", "Unknown Control API path.");
     return true;
+}
+
+function handleTaskLookupRoute(response: ServerResponse, parameters: URLSearchParams, codexHome: string): void {
+    rejectUnknownParameters(parameters, ["taskId"]);
+    const taskId = exactTaskId(parameters.get("taskId") ?? "");
+    if (parameters.getAll("taskId").length !== 1 || taskId === null) {
+        sendError(response, 400, "autodev_control_api_invalid_task_id", "Invalid delegated task ID.");
+        return;
+    }
+    try {
+        const result = lookupCoordinatorTask(xacpxCoordinatorJournalDirectory(codexHome), taskId);
+        sendJsonBody(response, delegatedTaskLookupSchema.parse(result));
+    } catch {
+        sendError(response, 503, "autodev_task_lookup_unavailable", "Retained coordinator task evidence could not be fully read.");
+    }
+}
+
+function handleChatgptLookupRoute(response: ServerResponse, parameters: URLSearchParams, codexHome: string): void {
+    rejectUnknownParameters(parameters, ["conversationId"]);
+    const reference = parseChatgptConversationReference(parameters.get("conversationId") ?? "");
+    if (parameters.getAll("conversationId").length !== 1 || reference?.kind !== "conversation" || reference.source !== "uuid") {
+        sendError(response, 400, "autodev_control_api_invalid_chatgpt_reference", "The ChatGPT conversation UUID is invalid.");
+        return;
+    }
+    try {
+        const records = createBrowserEnrollmentStore(path.join(mcpGatewayDirectory(codexHome), "goals")).list();
+        const sessionIds = new Set<string>();
+        for (const entry of records) {
+            if (entry.browserConversationId.toLowerCase() !== reference.uuid) continue;
+            if (entry.verifiedAt === null && entry.status !== "verified") continue;
+            if (
+                entry.verifiedAt === null ||
+                entry.status === "challenging" ||
+                entry.conversationKey === null ||
+                entry.conversationIdentity === null
+            ) {
+                throw new Error("Inconsistent verified enrollment.");
+            }
+            const expectedKey = chatgptConversationDigest(entry.conversationIdentity);
+            const sessionId = nativeSessionIdentity({ client: "chatgpt", sessionId: expectedKey });
+            if (sessionId === null || expectedKey !== entry.conversationKey) throw new Error("Inconsistent verified enrollment.");
+            sessionIds.add(sessionId);
+        }
+        const [sessionId] = sessionIds;
+        const isSharedIdentity =
+            sessionId !== undefined &&
+            records.some(
+                (entry) =>
+                    entry.verifiedAt !== null &&
+                    entry.browserConversationId.toLowerCase() !== reference.uuid &&
+                    entry.conversationKey !== null &&
+                    nativeSessionIdentity({ client: "chatgpt", sessionId: entry.conversationKey }) === sessionId
+            );
+        if (isSharedIdentity || sessionIds.size > 1) {
+            sendJsonBody(response, { status: "conflict" });
+        } else {
+            sendJsonBody(response, sessionId === undefined ? { status: "unresolved" } : { status: "resolved", sessionId });
+        }
+    } catch {
+        sendError(response, 503, "autodev_chatgpt_lookup_store_unavailable", "Verified ChatGPT enrollment history is unreadable or invalid.");
+    }
 }
 
 async function handleSessionRoute(

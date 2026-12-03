@@ -7,7 +7,9 @@ import React from "react";
 import { canonicalNavPath, canonicalSectionFromPath } from "../../lib/routes.ts";
 import { PRIMARY_BUTTON_CLASS, SECONDARY_BUTTON_CLASS } from "../forms/Button.ts";
 import { AppNav } from "../navigation/AppNav.ts";
+import { Breadcrumbs, type BreadcrumbsProperties } from "../navigation/Breadcrumbs.ts";
 import { NavigationLink } from "../navigation/NavigationLink.ts";
+import { LoadingSpinner } from "../status/LoadingSpinner.ts";
 import { MUTED_META_CLASS, MUTED_TEXT_CLASS, SECTION_LABEL_CLASS } from "../ui/text-classes.ts";
 import { HydrationMarker } from "./HydrationMarker.ts";
 import { PageBody } from "./PageBody.ts";
@@ -35,6 +37,7 @@ export interface AppShellProperties {
     readonly counts?: Partial<Record<CanonicalNavSection, number>> | undefined;
     readonly children?: React.ReactNode | undefined;
     readonly actions?: React.ReactNode | undefined;
+    readonly breadcrumbs?: BreadcrumbsProperties["items"] | undefined;
     /**
   One-line summary of what this resource surface is for. It belongs in the
   shell header rather than in the page body so every resource has exactly one
@@ -44,7 +47,7 @@ export interface AppShellProperties {
     readonly description?: string | undefined;
 }
 
-export function AppShell({ activeSection, title, counts, children, actions, description }: AppShellProperties): React.JSX.Element {
+export function AppShell({ activeSection, title, counts, children, actions, description, breadcrumbs }: AppShellProperties): React.JSX.Element {
     /**
   What the page calls itself in the header.
   
@@ -64,7 +67,7 @@ export function AppShell({ activeSection, title, counts, children, actions, desc
     // The brand gives way to the page's own name on narrow screens.
     const titleRow = React.createElement(
         "div",
-        { className: "flex items-center gap-3" },
+        { className: "flex min-w-0 items-center gap-3" },
         React.createElement(
             "span",
             {
@@ -73,15 +76,17 @@ export function AppShell({ activeSection, title, counts, children, actions, desc
             "AutoDev Console"
         ),
         React.createElement("span", { className: `hidden sm:inline ${MUTED_TEXT_CLASS}` }, "/"),
-        React.createElement(
-            "h1",
-            {
-                className: "text-base sm:text-lg font-bold text-fg truncate",
-                title: heading,
-                tabIndex: -1
-            },
-            heading
-        )
+        breadcrumbs === undefined
+            ? React.createElement(
+                  "h1",
+                  {
+                      className: "text-base sm:text-lg font-bold text-fg truncate",
+                      title: heading,
+                      tabIndex: -1
+                  },
+                  heading
+              )
+            : React.createElement(Breadcrumbs, { items: breadcrumbs, pageHeading: true })
     );
     const purpose =
         description === undefined
@@ -157,40 +162,16 @@ export function ConsoleLoadingShell(): React.JSX.Element {
 Accessible fallback used while the Console page's server data is pending.
 */
 export function ConsoleLoadingPage({ activeSection }: { readonly activeSection: CanonicalNavSection | undefined }): React.JSX.Element {
-    const placeholders = Array.from({ length: 3 }, (_, index) =>
-        React.createElement("div", {
-            key: index,
-            className: "h-24 rounded-lg border border-border bg-surface/60"
-        })
-    );
-    const label = React.createElement(
-        "p",
-        {
-            role: "status",
-            "aria-live": "polite",
-            className: MUTED_TEXT_CLASS
-        },
-        activeSection === undefined ? "Loading…" : `Loading ${activeSection.toLowerCase()}…`
-    );
     const content = React.createElement(
         "div",
         {
             "data-console-loading": activeSection,
             "aria-busy": true,
-            className: "flex flex-col gap-4"
+            className: "flex min-h-80 items-center justify-center"
         },
-        label,
-        React.createElement(
-            "div",
-            {
-                "aria-hidden": true,
-                className: "grid grid-cols-1 gap-4 sm:grid-cols-3"
-            },
-            ...placeholders
-        ),
-        React.createElement("div", {
-            "aria-hidden": true,
-            className: "h-80 rounded-lg border border-border bg-surface/60"
+        React.createElement(LoadingSpinner, {
+            label: activeSection === undefined ? "Loading" : `Loading ${activeSection.toLowerCase()}`,
+            size: 28
         })
     );
     return React.createElement(AppShell, { activeSection }, content);

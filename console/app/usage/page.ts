@@ -16,10 +16,13 @@ import {
 import { ACTIVE_SESSIONS_REFRESH_SCOPE, DASHBOARD_REFRESH_SCOPE } from "../../src/features/usage/usage-api.ts";
 import { UsageFleetDiagnosticsView, type UsageFleetFailure } from "../../src/features/usage/UsageFleetDiagnosticsView.ts";
 import { type UsageMcpInventory, type UsageTraceLookup, UsageView } from "../../src/features/usage/UsageView.ts";
+import type { BreadcrumbsProperties } from "../../src/components/navigation/Breadcrumbs.ts";
+import { usageSessionHref } from "../../src/lib/routes.ts";
 import {
     type ControlApiConfig,
     controlApiFailureCode,
     type ControlApiResult,
+    fetchChatgptConversationLookup,
     fetchFleetSessionScan,
     fetchHookDenials,
     fetchMcpRuntime,
@@ -34,7 +37,6 @@ import {
     type UsageSearchParameters,
     usageViewStateFromSearchParameters
 } from "../../src/lib/server/openlit-usage.ts";
-import { usageSessionHref } from "../../src/lib/routes.ts";
 import { loadUsageActiveSessions } from "../../src/lib/server/usage-active-sessions.ts";
 import { readUsageTelemetryWithTimestamp } from "../../src/lib/server/usage-telemetry.ts";
 import { ConsolePageShell, readNodeContext, ResourceUnavailable } from "../_console.ts";
@@ -203,22 +205,68 @@ function sessionViewState(state: ReturnType<typeof usageViewStateFromSearchParam
     };
 }
 
-/**
-The explicit answer for a typed ChatGPT conversation reference.
+function rejectedChatgptLookupMessage(reference: Extract<ChatgptConversationReference, { kind: "rejected" }>): string {
+    return reference.reason === "foreign-url"
+        ? "That URL is not a canonical https://chatgpt.com/c/<uuid> conversation link, so it was not looked up."
+        : "That looks like a ChatGPT link but not a conversation URL (https://chatgpt.com/c/<uuid>), so it was not looked up.";
+}
 
-No verified conversation-UUID-to-session mapping exists: the gateway observes
-`native:chatgpt:<digest>` under an anonymized platform key that cannot be
-derived from the browser UUID. The reference is therefore reported as
-unresolved or rejected, never as an empty successful session.
-*/
-function chatgptLookupMessage(reference: ChatgptConversationReference | null): string | null {
-    if (reference === null) return null;
-    if (reference.kind === "rejected") {
-        return reference.reason === "foreign-url"
-            ? "That URL is not a canonical https://chatgpt.com/c/<uuid> conversation link, so it was not looked up."
-            : "That looks like a ChatGPT link but not a conversation URL (https://chatgpt.com/c/<uuid>), so it was not looked up.";
+type ChatgptAliasResolution = { readonly sessionId: string } | { readonly message: string };
+
+async function resolveChatgptAlias(
+    reference: Extract<ChatgptConversationReference, { kind: "conversation" }>,
+    config: ControlApiConfig | null
+): Promise<ChatgptAliasResolution> {
+    if (config === null) return { message: "ChatGPT conversation lookup is unavailable: the Control API credential is not configured." };
+    const result = await fetchChatgptConversationLookup(reference.uuid, config);
+    if (result.kind !== "ok") {
+        return { message: "ChatGPT conversation lookup is unavailable: " + controlApiFailure(result).message };
     }
-    return "No verified mapping from this ChatGPT conversation to an observed session exists, so it is unresolved (not an empty session). AutoDev never derives the gateway's anonymized session from a browser UUID. Open the session from Active sessions, or enter its native:chatgpt:<id> identity.";
+    if (result.data.status === "resolved") return { sessionId: result.data.sessionId };
+    return {
+        message:
+            result.data.status === "conflict"
+                ? "Conflicting verified enrollment identities match this ChatGPT conversation. No session was selected."
+                : "No retained verified enrollment matches this ChatGPT conversation. It is unresolved, not an empty session. Open an observed session from Active sessions or enroll the browser conversation."
+    };
+}
+
+function renderSessionLookupFailure(state: ReturnType<typeof usageViewStateFromSearchParameters>, message: string): React.JSX.Element {
+    return React.createElement(UsageView, {
+        selection: state.selection,
+        sessionScope: { sessionId: null, invalid: true, rawSessionId: state.rawSessionId },
+        sessionView: React.createElement("p", { className: "text-sm text-warning", role: "status" }, message)
+    });
+}
+
+function resolvedSessionState(state: ReturnType<typeof usageViewStateFromSearchParameters>, sessionId: string) {
+    return { ...state, sessionId, rawSessionId: sessionId, chatgptReference: null };
+}
+
+function selectedUsageSpanId(parameters: UsageSearchParameters): string | undefined {
+    const raw = parameters.spanId;
+    return typeof raw === "string" ? raw : raw?.length === 1 ? raw[0] : undefined;
+}
+
+function usageDetailBreadcrumbs(
+    sessionId: string | null,
+    state: ReturnType<typeof usageViewStateFromSearchParameters>,
+    spanId?: string
+): BreadcrumbsProperties["items"] | undefined {
+    const threadId = sessionId && state.tab === "threads" ? state.threadId : undefined;
+    // Avoid echoing arbitrary malformed query values in the header.
+    const span = spanId && /^[a-fA-F0-9]{16}$/u.test(spanId) ? spanId : undefined;
+    if (!sessionId && !span) return undefined;
+    const trail: [BreadcrumbsProperties["items"][number], ...BreadcrumbsProperties["items"][number][]] = [{ label: "Usage", href: "/usage" }];
+    if (sessionId) {
+        trail.push({
+            label: sessionId,
+            ...(threadId || span ? { href: usageSessionHref(sessionViewState(state, sessionId), { tab: "overview" }) } : {})
+        });
+    }
+    if (threadId) trail.push({ label: threadId });
+    if (span) trail.push({ label: span });
+    return trail;
 }
 
 export default async function UsagePage({ searchParams }: UsagePageProperties): Promise<React.JSX.Element> {
@@ -231,7 +279,12 @@ export default async function UsagePage({ searchParams }: UsagePageProperties): 
     // different question, and running it would put a fleet total beside a
     // session's own evidence.
     if (state.rawSessionId.length > 0) {
-        return React.createElement(ConsolePageShell, { section }, await renderSessionScopedPage(parameters, state, config ?? null));
+        const scope = await resolveSessionScope(state, config ?? null);
+        const view = await renderSessionScopedPage(parameters, state, scope);
+        const sessionId = "message" in scope ? state.sessionId ?? (state.chatgptReference?.kind === "conversation" ? state.chatgptReference.uuid : null) : scope.sessionId;
+        const spanId = selectedUsageSpanId(parameters);
+        const breadcrumbs = usageDetailBreadcrumbs(sessionId, state, spanId);
+        return React.createElement(ConsolePageShell, { section, breadcrumbs }, view);
     }
 
     // The live-session scope has no interval, so it is served by the Runtime's
@@ -309,9 +362,9 @@ export default async function UsagePage({ searchParams }: UsagePageProperties): 
         );
     }
 
-    const rawSpanId = parameters.spanId;
-    const selectedSpanId = typeof rawSpanId === "string" ? rawSpanId : rawSpanId?.length === 1 ? rawSpanId[0] : undefined;
-    const hasTraceSelection = rawSpanId !== undefined;
+    const selectedSpanId = selectedUsageSpanId(parameters);
+    const breadcrumbs = usageDetailBreadcrumbs(null, state, selectedSpanId);
+    const hasTraceSelection = parameters.spanId !== undefined;
     const [snapshot, traceResult] = await Promise.all([
         readUsageTelemetryWithTimestamp(selection),
         hasTraceSelection ? loadOpenLITTrace(selectedSpanId ?? "") : Promise.resolve(undefined)
@@ -322,7 +375,7 @@ export default async function UsagePage({ searchParams }: UsagePageProperties): 
     if (result.kind !== "ok") {
         return React.createElement(
             ConsolePageShell,
-            { section },
+            { section, breadcrumbs },
             React.createElement(ResourceUnavailable, describeUsageEndpointFailure(result)),
             React.createElement(UsageView, {
                 selection,
@@ -343,7 +396,8 @@ export default async function UsagePage({ searchParams }: UsagePageProperties): 
     return React.createElement(
         ConsolePageShell,
         {
-            section
+            section,
+            breadcrumbs
         },
         React.createElement(UsageView, {
             metrics: result.data.metrics,
@@ -475,36 +529,12 @@ parallel and degrade independently: a session whose spans the telemetry
 store does not have still shows its rollouts, its router requests and its
 failures.
 */
-async function renderSessionScopedPage(
-    parameters: UsageSearchParameters,
-    state: ReturnType<typeof usageViewStateFromSearchParameters>,
-    config: ControlApiConfig | null
-): Promise<React.JSX.Element> {
-    if (state.sessionId === null) {
-        return React.createElement(UsageView, {
-            selection: state.selection,
-            sessionScope: {
-                sessionId: null,
-                invalid: true,
-                rawSessionId: state.rawSessionId
-            },
-            sessionView: React.createElement(
-                "p",
-                { className: "text-sm text-warning", role: "status" },
-                chatgptLookupMessage(state.chatgptReference) ??
-                    "That session id is not a valid AutoDev session identity. It must start with a letter or digit and may contain letters, digits, dots, colons, dashes and underscores."
-            )
-        });
-    }
-    const sessionId = state.sessionId;
+async function readSessionScope(state: ReturnType<typeof usageViewStateFromSearchParameters>, sessionId: string, config: ControlApiConfig | null) {
     const viewState = sessionViewState(state, sessionId);
-    const rawSpanId = parameters.spanId;
-    const selectedSpanId = typeof rawSpanId === "string" ? rawSpanId : rawSpanId?.length === 1 ? rawSpanId[0] : undefined;
-
-    // Diagnostics, the requested span page, and selected trace read are
-    // independent and degrade separately. Thread provider attribution comes
+    // Diagnostics and the requested span page are independent and degrade
+    // separately. Thread provider attribution comes
     // from the Runtime's per-thread router summary in the diagnostics report.
-    const [diagnosticsResult, spansResult, traceResult] = await Promise.all([
+    const [diagnosticsResult, spansResult] = await Promise.all([
         config === null
             ? Promise.resolve({
                   kind: "failed" as const,
@@ -539,14 +569,63 @@ async function renderSessionScopedPage(
             limit: viewState.spanLimit,
             offset: viewState.spanOffset,
             sortDirection: viewState.spanSort
-        }),
-        selectedSpanId === undefined ? Promise.resolve(undefined) : loadOpenLITTrace(selectedSpanId)
+        })
     ]);
 
     const report = diagnosticsResult.kind === "ok" ? diagnosticsResult.report : null;
     const diagnosticsFailureValue = diagnosticsResult.kind === "ok" ? null : diagnosticsResult.failure;
     const spansEvidence = spansResult.kind === "ok" ? spansResult.data : null;
     const spansFailureValue = spansResult.kind === "ok" ? null : spansFailureFor(spansResult);
+
+    return { state, sessionId, viewState, report, diagnosticsFailureValue, spansEvidence, spansFailureValue };
+}
+
+type SessionScopeResolution = Awaited<ReturnType<typeof readSessionScope>> | { readonly message: string };
+
+async function readAliasScope(
+    state: ReturnType<typeof usageViewStateFromSearchParameters>,
+    reference: Extract<ChatgptConversationReference, { kind: "conversation" }>,
+    config: ControlApiConfig | null
+): Promise<SessionScopeResolution> {
+    const resolution = await resolveChatgptAlias(reference, config);
+    if ("message" in resolution) return resolution;
+    return readSessionScope(resolvedSessionState(state, resolution.sessionId), resolution.sessionId, config);
+}
+
+async function resolveSessionScope(
+    state: ReturnType<typeof usageViewStateFromSearchParameters>,
+    config: ControlApiConfig | null
+): Promise<SessionScopeResolution> {
+    const reference = state.chatgptReference;
+    if (reference?.kind === "rejected") return { message: rejectedChatgptLookupMessage(reference) };
+    if (state.sessionId === null) {
+        if (reference?.kind === "conversation") return readAliasScope(state, reference, config);
+        return {
+            message:
+                "That session id is not a valid AutoDev session identity. It must start with a letter or digit and may contain letters, digits, dots, colons, dashes and underscores."
+        };
+    }
+
+    // A bare UUID may also be a real internal session ID. Prefer exact
+    // observed evidence; only then consider a challenge-verified alias.
+    const exact = await readSessionScope(state, state.sessionId, config);
+    if (reference?.kind !== "conversation" || exact.report?.found === true || (exact.spansEvidence?.total ?? 0) > 0) return exact;
+    const alias = await readAliasScope(state, reference, config);
+    if ("message" in alias && (exact.diagnosticsFailureValue !== null || exact.spansFailureValue !== null)) {
+        return { message: "Exact session evidence could not be fully checked. " + alias.message };
+    }
+    return alias;
+}
+
+async function renderSessionScopedPage(
+    parameters: UsageSearchParameters,
+    state: ReturnType<typeof usageViewStateFromSearchParameters>,
+    scope: SessionScopeResolution
+): Promise<React.JSX.Element> {
+    if ("message" in scope) return renderSessionLookupFailure(state, scope.message);
+    const { state: resolvedState, sessionId, viewState, report, diagnosticsFailureValue, spansEvidence, spansFailureValue } = scope;
+    const selectedSpanId = selectedUsageSpanId(parameters);
+    const traceResult = selectedSpanId === undefined ? undefined : await loadOpenLITTrace(selectedSpanId);
 
     const spanHrefFor = (offset: number): string =>
         usageSessionHref(viewState, {
@@ -558,20 +637,20 @@ async function renderSessionScopedPage(
         });
 
     return React.createElement(UsageView, {
-        selection: state.selection,
+        selection: resolvedState.selection,
         sessionScope: {
             sessionId,
             invalid: false,
-            rawSessionId: state.rawSessionId
+            rawSessionId: resolvedState.rawSessionId
         },
         sessionView: React.createElement(
             React.Fragment,
             null,
-            state.chatgptReference?.kind === "conversation"
+            resolvedState.chatgptReference?.kind === "conversation"
                 ? React.createElement(
                       "p",
-                      { className: "text-sm text-warning", role: "status", "data-chatgpt-alias": "unresolved" },
-                      "Matched only as an exact internal session ID. " + chatgptLookupMessage(state.chatgptReference)
+                      { className: "text-sm text-muted-foreground", role: "status", "data-chatgpt-alias": "exact" },
+                      "Matched an observed exact internal session ID."
                   )
                 : null,
             React.createElement(SessionDiagnosticsView, {

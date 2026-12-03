@@ -218,7 +218,7 @@ historical widgets instead would leave the previous window's numbers sitting
 under a heading that promises live sessions, and rendering zeros would report
 an idle Runtime that was never actually observed.
 */
-type UsageActiveSessionIdentity = NonNullable<UsageActiveSessions["sessionIdentities"]>[number];
+export type UsageActiveSessionIdentity = NonNullable<UsageActiveSessions["sessionIdentities"]>[number];
 
 function redactedSessionLabel(sessionId: string): string {
     if (sessionId.length <= 4) return "••••";
@@ -247,8 +247,11 @@ function liveSessionActivity(session: UsageActiveSessionIdentity): string {
     return session.state.replaceAll("_", " ");
 }
 
-function liveSessionColumns(mcpRuntime: ControlApiMcpRuntimeResponse | null): readonly ColumnDef<DataTableFeatures, UsageActiveSessionIdentity>[] {
-    return [
+export function liveSessionColumns(
+    mcpRuntime: ControlApiMcpRuntimeResponse | null,
+    shouldIncludeNativeTasks = true
+): readonly ColumnDef<DataTableFeatures, UsageActiveSessionIdentity>[] {
+    const columns: readonly ColumnDef<DataTableFeatures, UsageActiveSessionIdentity>[] = [
         {
             id: "session",
             header: "Session",
@@ -328,6 +331,7 @@ function liveSessionColumns(mcpRuntime: ControlApiMcpRuntimeResponse | null): re
             }
         }
     ];
+    return shouldIncludeNativeTasks ? columns : columns.filter((column) => column.id !== "native-tasks");
 }
 
 function renderActiveSessionsScope(

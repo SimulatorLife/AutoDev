@@ -8,11 +8,24 @@ here maps a reference to a session. This module only decides what the operator
 typed -- a bare UUID, a canonical `https://chatgpt.com/c/<uuid>` URL, a
 rejected URL, or neither -- and never performs a network request.
 */
+const NATIVE_CHATGPT_SESSION_ID_PATTERN = /^native:chatgpt:[0-9a-f]{24}$/u;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 const CONVERSATION_PATH_PATTERN = /^\/c\/([0-9a-f-]{36})\/?$/iu;
 const URL_LIKE_PATTERN = /^(?:[a-z][a-z0-9+.-]*:\/\/|(?:www\.)?chatgpt\.com\b)/iu;
 const EXPLICIT_SCHEME_PATTERN = /^[a-z][a-z0-9+.-]*:\/\//iu;
 const CANONICAL_HOST = "chatgpt.com";
+
+export const CHATGPT_CONVERSATION_LOOKUP_PATH = "/control/diagnostics/sessions/resolve-chatgpt";
+
+export type ChatgptConversationLookup = { readonly status: "resolved"; readonly sessionId: string } | { readonly status: "unresolved" | "conflict" };
+
+export function isChatgptConversationLookup(value: unknown): value is ChatgptConversationLookup {
+    if (typeof value !== "object" || value === null || !("status" in value)) return false;
+    if (value.status === "resolved") {
+        return "sessionId" in value && typeof value.sessionId === "string" && NATIVE_CHATGPT_SESSION_ID_PATTERN.test(value.sessionId);
+    }
+    return value.status === "unresolved" || value.status === "conflict";
+}
 
 export type ChatgptConversationReference =
     | {
