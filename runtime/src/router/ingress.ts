@@ -493,8 +493,10 @@ export class RouterIngress {
 
   /**
   The worker's report of its running delegated executions. Once a held
-  generation's executions settle after its drain deadline, it retires
-  through the ordinary expiry path at once.
+  generation's executions settle after its drain deadline, its remaining
+  requests get one more ordinary drain period: a coordinator's long-poll
+  watch is carrying the terminal result at that moment, and aborting it
+  would report an unknown outcome for work that completed.
   */
   setGenerationActiveExecutions(generationId: string, count: number): void {
     const generation = this.generations.get(generationId);
@@ -507,12 +509,17 @@ export class RouterIngress {
       return;
     generation.activeExecutions = count;
     if (
-      count === 0 &&
-      generation.state === "retiring" &&
-      generation.isDrainDeadlinePassed
-    ) {
-      this.expireDrain(generation);
-    }
+      count > 0 ||
+      generation.state !== "retiring" ||
+      !generation.isDrainDeadlinePassed
+    )
+      return;
+    clearTimeout(generation.drainTimer);
+    generation.drainTimer = setTimeout(
+      () => this.onDrainDeadline(generation),
+      this.retirementDrainTimeoutMs
+    );
+    generation.drainTimer.unref();
   }
 
   private expireGenerationSessions(generation: Generation): void {

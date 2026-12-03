@@ -520,7 +520,11 @@ test(
       });
       assert.equal(await (await fetch(base)).text(), "successor");
 
+      // Settlement leaves the watch carrying the terminal result one more
+      // drain period rather than aborting it at once.
       ingress.setGenerationActiveExecutions("previous", 0);
+      await delay(100);
+      assert.equal(isWatchSettled, false);
       await ingress.waitForRetirement("previous");
       await watchAborted;
       assert.deepEqual(
