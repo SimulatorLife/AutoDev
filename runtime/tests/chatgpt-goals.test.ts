@@ -2406,13 +2406,24 @@ test("continuation dispatch enforces budgets, single-flight, human precedence, a
     })
   );
 
-  // Transport capability alone cannot establish the three native Chat gates.
+  // A transport label alone never authorizes automatic dispatch: it needs fresh
+  // per-turn readiness from a verified enrolled tab, on a qualified transport.
   const beforeAutomatic = store.get(BINDING_A);
-  for (const transportState of ["unqualified", "unavailable", "user_confirmed_only", "qualified"] as const) {
+  const readiness = { enrollmentId: "00000000-0000-4000-8000-0000000000e1", turnKey: "journal:1:prompt", observedAt: baseNow };
+  for (const [transportState, automaticReadiness, pattern] of [
+    ["unqualified", undefined, /verified enrolled ChatGPT tab and an observed, settled turn/u],
+    ["unavailable", undefined, /verified enrolled ChatGPT tab/u],
+    ["user_confirmed_only", undefined, /verified enrolled ChatGPT tab/u],
+    ["qualified", undefined, /verified enrolled ChatGPT tab/u],
+    ["user_confirmed_only", readiness, /verified enrolled ChatGPT tab/u],
+    ["qualified", { ...readiness, observedAt: baseNow - 16_000 }, /readiness is stale/u],
+    ["qualified", { ...readiness, observedAt: baseNow + 1000 }, /readiness is stale/u]
+  ] as const) {
     const autoDenied = store.beginContinuationDispatch(BINDING_A, {
       mode: "automatic",
       expectedRevision: 1,
       transportState,
+      ...(automaticReadiness && { automaticReadiness }),
       now: baseNow
     });
     assert.partialDeepStrictEqual(autoDenied, {
@@ -2423,9 +2434,19 @@ test("continuation dispatch enforces budgets, single-flight, human precedence, a
       remainingBudget: { continuationsRemaining: 2 }
     });
     assert.equal(autoDenied.dispatched, false);
-    assert.match(autoDenied.message, /verified browser conversation binding, native turn readiness and permitted unattended dispatch/u);
+    assert.match(autoDenied.message, pattern);
     assert.deepEqual(store.get(BINDING_A), beforeAutomatic);
   }
+  // Fresh readiness still defers to active work like any other reservation.
+  assert.partialDeepStrictEqual(store.beginContinuationDispatch(BINDING_A, {
+    mode: "automatic",
+    expectedRevision: 1,
+    transportState: "qualified",
+    automaticReadiness: readiness,
+    hasActiveWork: true,
+    now: baseNow
+  }), { dispatched: false, waitReason: "active_work_in_progress" });
+  assert.deepEqual(store.get(BINDING_A), beforeAutomatic);
 
   // Active work defers continuation without stopping the goal.
   const deferred = store.beginContinuationDispatch(BINDING_A, {

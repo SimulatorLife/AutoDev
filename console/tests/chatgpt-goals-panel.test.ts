@@ -15,6 +15,7 @@ const STATUS: ChatgptGoalsStatus = {
   userConfirmedContinuationTransport: "configured",
   userConfirmedContinuationRoles: ["orchestrator"],
   diagnosticProbes: [],
+  browserTabs: [],
   goals: [
     {
       recordKey: "a".repeat(64),

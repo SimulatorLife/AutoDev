@@ -223,7 +223,7 @@ catalogs:
 
 patchedDependencies:
   '@ganglion/xacpx@0.24.10': 3db53dc62b219a1c71dd63970fa3af8283dbc3820e64a8a5a9f83c245155cfaf
-  '@jackwener/opencli@2.0.3': ce48af7b4e6a49114cb822da285b615b7f8b09782afe3d38a88a0dc64ff740d6
+  '@jackwener/opencli@2.0.3': 414ee12be2a8db783d4e91c623067ea1fe7254b30f4955018b0432c5a9a0aa96
   quota-axi@0.1.70: 1360c378d3c720eb0e6ee20377fab2874748f972d31c5a7e28b782238651b685
 
 importers:
@@ -457,7 +457,7 @@ importers:
         version: 1.0.117
       '@jackwener/opencli':
         specifier: 2.0.3
-        version: 2.0.3(patch_hash=ce48af7b4e6a49114cb822da285b615b7f8b09782afe3d38a88a0dc64ff740d6)
+        version: 2.0.3(patch_hash=414ee12be2a8db783d4e91c623067ea1fe7254b30f4955018b0432c5a9a0aa96)
       '@letta-ai/trajectory':
         specifier: ^0.4.4
         version: 0.4.4
@@ -5655,7 +5655,7 @@ snapshots:
 
   '@isaacs/nonrecursive-glob-match@1.1.0': {}
 
-  '@jackwener/opencli@2.0.3(patch_hash=ce48af7b4e6a49114cb822da285b615b7f8b09782afe3d38a88a0dc64ff740d6)':
+  '@jackwener/opencli@2.0.3(patch_hash=414ee12be2a8db783d4e91c623067ea1fe7254b30f4955018b0432c5a9a0aa96)':
     dependencies:
       '@mozilla/readability': 0.6.0
       acorn: 8.19.0

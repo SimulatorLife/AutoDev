@@ -2,6 +2,9 @@ import { z } from "zod";
 
 import type { AgentRole } from "../agents/types.ts";
 import {
+  CHATGPT_GOAL_BROWSER_DECISIONS,
+  CHATGPT_GOAL_BROWSER_LIFECYCLES,
+  CHATGPT_GOAL_DELIVERY_EVIDENCE,
   CHATGPT_GOAL_PROBE_AMBIGUITY_REASONS,
   CHATGPT_GOAL_PROBE_BRIDGE_OUTCOMES
 } from "../mcps/types.ts";
@@ -564,7 +567,8 @@ const chatgptGoalDispatchAttemptViewSchema = z
     requestedAt: z.string().min(1),
     claimedAt: z.string().min(1).nullable(),
     settledAt: z.string().min(1).nullable(),
-    reason: z.string().nullable()
+    reason: z.string().nullable(),
+    deliveryEvidence: z.enum(CHATGPT_GOAL_DELIVERY_EVIDENCE).optional()
   })
   .readonly();
 const chatgptGoalStopReasonViewSchema = z
@@ -677,6 +681,25 @@ const chatgptGoalProbeEvidenceSchema = z.strictObject({
   hostDelivery: z.literal("not_observed")
 }).readonly();
 
+const chatgptGoalBrowserTabViewSchema = z.strictObject({
+  enrollmentId: z.string().uuid(),
+  status: z.enum(["challenging", "verified", "revoked"]),
+  browserConversationId: z.string().regex(/^[A-Za-z0-9_-]{8,128}$/u),
+  conversationKey: externalConversationDigestSchema.nullable(),
+  role: externalRoleSchema.nullable(),
+  createdAt: z.iso.datetime(),
+  verifiedAt: z.iso.datetime().nullable(),
+  revokedAt: z.iso.datetime().nullable(),
+  revokedReason: z.string().nullable(),
+  inFlightDispatchId: z.string().uuid().nullable(),
+  lastDecision: z.strictObject({
+    decision: z.enum(CHATGPT_GOAL_BROWSER_DECISIONS),
+    lifecycle: z.enum(CHATGPT_GOAL_BROWSER_LIFECYCLES).nullable(),
+    reason: z.string(),
+    observedAt: z.iso.datetime()
+  }).readonly().nullable()
+}).readonly();
+
 export const chatgptGoalsStatusSchema = z
   .object({
     schema: z.literal(CHATGPT_GOALS_SCHEMA_ID),
@@ -689,6 +712,7 @@ export const chatgptGoalsStatusSchema = z
     userConfirmedContinuationTransport: z.enum(["configured", "unavailable", "unknown"]),
     userConfirmedContinuationRoles: z.array(externalRoleSchema).readonly(),
     diagnosticProbes: z.array(chatgptGoalProbeEvidenceSchema).readonly().nullable(),
+    browserTabs: z.array(chatgptGoalBrowserTabViewSchema).readonly().nullable(),
     goals: z.array(chatgptGoalOperatorViewSchema).readonly()
   })
   .readonly();

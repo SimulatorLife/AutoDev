@@ -708,6 +708,79 @@ test("narrowed continuation grants cannot reserve a turn without an app bridge",
   }
 });
 
+test("only the conversation that received an enrollment challenge verifies its browser tab", async () => {
+  using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-browser-enroll-"));
+  const f = fixture(root.path);
+  const { workspaceControl: control } = createGatewayAdmission({
+    repositoryRoot: f.projectA,
+    home: f.home,
+    codexHome: f.codexHome,
+    node: process.execPath,
+    catalogueWorkspace: f.projectA,
+    runtimeSource: path.resolve(import.meta.dirname, "../src")
+  });
+  assert.ok(control?.browserTabs);
+  control.select(A, ROLE, f.projectA, false);
+  let conversation = A;
+  const server = createWorkspaceControlServer({
+    role: ROLE,
+    control,
+    tools: ["get_goal", "set_goal", "request_goal_continuation"],
+    conversationKey: () => conversation,
+    conversationIdentity: () => `raw-${conversation}`,
+    changeWorkspace: async () => assert.fail("unexpected switch")
+  });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: "browser-enrollment-test", version: "1" });
+  try {
+    await server.connect(serverTransport);
+    await client.connect(clientTransport);
+    const { challenge } = control.browserTabs.begin({
+      browserConversationId: "6b119978-6f5c-83e8-950b-a11aa23bc2a2",
+      openCliSession: "autodev-goal-0123456789ab",
+      contextId: null
+    });
+    const getGoal = (input: Record<string, unknown>) => client.callTool({ name: "get_goal", arguments: input });
+    assert.equal((await getGoal({ enrollmentChallenge: "z".repeat(32) })).isError, true);
+    assert.equal((await getGoal({ enrollmentChallenge: challenge, dispatchId: "00000000-0000-4000-8000-000000000001" })).isError, true);
+    assert.partialDeepStrictEqual((await getGoal({})).structuredContent, { continuationTransport: "unqualified" });
+
+    assert.partialDeepStrictEqual((await getGoal({ enrollmentChallenge: challenge })).structuredContent, {
+      continuationTransport: "enrolled_browser_tab"
+    });
+    assert.partialDeepStrictEqual(control.browserTabs.verifiedFor(A, ROLE), {
+      status: "verified", conversationIdentity: `raw-${A}`
+    });
+    // A used challenge cannot verify another conversation.
+    conversation = B;
+    assert.equal((await getGoal({ enrollmentChallenge: challenge })).isError, true);
+    assert.equal(control.browserTabs.verifiedFor(B, ROLE), null);
+    conversation = A;
+
+    // The enrolled tab owns continuation: no widget reservation beside it.
+    assert.notEqual((await client.callTool({
+      name: "set_goal",
+      arguments: {
+        title: "Continue through the enrolled tab",
+        rawCommand: "/goal Continue through the enrolled tab",
+        expectedRevision: 0,
+        idempotencyKey: "goal-browser-enrollment-set"
+      }
+    })).isError, true);
+    assert.partialDeepStrictEqual((await client.callTool({
+      name: "request_goal_continuation",
+      arguments: { expectedRevision: 1 }
+    })).structuredContent, {
+      continuationReady: false,
+      continuationTransport: "qualified",
+      waitReason: "automatic_browser_continuation"
+    });
+    assert.partialDeepStrictEqual((await getGoal({})).structuredContent, { goal: { inFlightDispatch: null } });
+  } finally {
+    await Promise.allSettled([client.close(), server.close()]);
+  }
+});
+
 test("a full continuation permit pool leaves no stranded goal reservation", async () => {
   using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-permit-capacity-"));
   const workspace = realpathSync(root.path);

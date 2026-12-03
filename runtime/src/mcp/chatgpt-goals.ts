@@ -4,6 +4,7 @@ import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 import {
+  CHATGPT_GOAL_DELIVERY_EVIDENCE,
   CHATGPT_GOAL_PROBE_BRIDGE_OUTCOMES,
   type ChatgptGoalProbeAmbiguity,
   chatgptGoalProbeAmbiguitySchema,
@@ -242,7 +243,8 @@ export const goalStopCodeSchema = z.enum([
   "transport_unavailable",
   "transport_ambiguous",
   "operator_paused",
-  "operator_cancelled"
+  "operator_cancelled",
+  "browser_turn_cancelled"
 ]);
 export type ChatgptGoalStopCode = z.infer<typeof goalStopCodeSchema>;
 
@@ -312,6 +314,9 @@ const dispatchAttemptSchema = z.strictObject({
   requestedAt: z.iso.datetime(),
   claimedAt: z.iso.datetime().nullable().default(null),
   settledAt: z.iso.datetime().nullable().default(null),
+  // How delivery was established: a host or bridge acknowledgment, operator
+  // reconciliation, or an independently observed turn in an enrolled tab.
+  deliveryEvidence: z.enum(CHATGPT_GOAL_DELIVERY_EVIDENCE).optional(),
   reason: z
     .string()
     .trim()
@@ -535,7 +540,14 @@ const goalRemainingBudgetSchema = z.strictObject({
 });
 export type ChatgptGoalRemainingBudget = z.infer<typeof goalRemainingBudgetSchema>;
 
-export const chatgptGoalLookupInputSchema = z.strictObject({ dispatchId: z.string().uuid().optional() });
+/**
+One-time browser tab enrollment challenge (see chatgpt-browser-enrollments.ts).
+*/
+export const BROWSER_ENROLLMENT_CHALLENGE_PATTERN = /^[A-Za-z0-9_-]{32}$/u;
+export const chatgptGoalLookupInputSchema = z.strictObject({
+  dispatchId: z.string().uuid().optional(),
+  enrollmentChallenge: z.string().regex(BROWSER_ENROLLMENT_CHALLENGE_PATTERN).optional()
+});
 export const chatgptGoalLookupOutputSchema = z.strictObject({
   status: z.enum(["unbound", "empty", "set"]),
   revision: revisionSchema.optional(),
@@ -545,7 +557,7 @@ export const chatgptGoalLookupOutputSchema = z.strictObject({
   }).nullable(),
   verification: goalVerificationSchema.optional(),
   remainingBudget: goalRemainingBudgetSchema.optional(),
-  continuationTransport: z.literal("unqualified"),
+  continuationTransport: z.enum(["unqualified", "enrolled_browser_tab"]),
   userConfirmedContinuation: z.enum(["configured", "unavailable"])
 });
 
@@ -681,8 +693,25 @@ export interface ChatgptGoalContinuationContext {
   readonly requiresHumanInput?: boolean;
   readonly providerBlockedReason?: string;
   readonly observedProviderBlocker?: ChatgptGoalProviderBlocker;
+  /**
+  Per-turn readiness evidence an automatic dispatch requires: a verified
+  browser tab enrollment for this conversation and a freshly observed,
+  completed, settled turn in it. A transport label alone is never enough.
+  */
+  readonly automaticReadiness?: ChatgptGoalAutomaticReadiness;
   readonly now?: number;
 }
+
+export interface ChatgptGoalAutomaticReadiness {
+  readonly enrollmentId: string;
+  readonly turnKey: string;
+  readonly observedAt: number;
+}
+
+/**
+Automatic readiness older than this is not current-turn evidence.
+*/
+export const AUTOMATIC_READINESS_MAX_AGE_MS = 15_000;
 
 export type ChatgptGoalContinuationDispatchResult =
   | {
@@ -806,6 +835,10 @@ export interface ChatgptGoalStore {
       readonly reason?: string;
       readonly settlementToken?: string;
       readonly observedProviderBlocker?: ChatgptGoalProviderBlocker;
+      /**
+      Only for `acknowledged`: delivery observed independently of the sender.
+      */
+      readonly deliveryEvidence?: "observed_turn";
       readonly now?: number;
     }
   ): {
@@ -813,6 +846,19 @@ export interface ChatgptGoalStore {
     readonly status: ChatgptGoalDispatchStatus | null;
     readonly settlementToken?: string;
   };
+  /**
+  Pause an open goal because the human stopped a response in its enrolled
+  browser tab. Revision-fenced; never touches an in-flight dispatch (settle it
+  first).
+  */
+  pauseForBrowserStop(
+    binding: ChatgptGoalScope,
+    stop: {
+      readonly expectedRevision: number;
+      readonly message: string;
+      readonly now?: number;
+    }
+  ): { readonly stopped: boolean; readonly revision: number };
   listOperatorGoals(
     bindings?: readonly ChatgptGoalBindingReference[],
     now?: number
@@ -1215,7 +1261,8 @@ function reconcileAmbiguousDispatch(
     ...attempt,
     status: reconciliation.outcome,
     settledAt: reconciliation.settledAt,
-    reason: reconciliation.reason
+    reason: reconciliation.reason,
+    ...(reconciliation.outcome === "acknowledged" && { deliveryEvidence: "operator" as const })
   };
   return {
     ...goal,
@@ -1625,20 +1672,29 @@ function waitForExistingDispatch(
   };
 }
 
+function automaticReadinessRefusal(context: ChatgptGoalContinuationContext, now: number): string | null {
+  const readiness = context.automaticReadiness;
+  if (!readiness || context.transportState !== "qualified") {
+    return "Automatic continuation requires a verified enrolled ChatGPT tab and an observed, settled turn. Use user-confirmed continuation where available.";
+  }
+  const age = now - readiness.observedAt;
+  if (!readiness.enrollmentId || !readiness.turnKey || age < 0 || age > AUTOMATIC_READINESS_MAX_AGE_MS) {
+    return "The enrolled tab's turn readiness is stale; observe the tab again before continuing.";
+  }
+  return null;
+}
+
 function continuationAvailability(
   context: ChatgptGoalContinuationContext,
   { revision, remainingBudget, nowIso }: ContinuationWaitState,
   hasPendingCommand: () => boolean
 ): ChatgptGoalContinuationDispatchResult | null {
-  // No ordinary Chat adapter currently supplies source-verified conversation
-  // binding, turn readiness and permitted unattended dispatch. A transport
-  // capability alone is not evidence of any of those per-turn requirements.
-  // Keep this store boundary closed until a qualified adapter can provide them.
-  const isAutomaticUnavailable = context.mode === "automatic";
-  if (isAutomaticUnavailable || context.transportState === "unavailable" || context.transportState === "unqualified") {
-    const message = isAutomaticUnavailable
-      ? "Automatic continuation is unqualified: verified browser conversation binding, native turn readiness and permitted unattended dispatch are required. Use user-confirmed continuation where available."
-      : context.transportUnavailableReason ?? "Continuation transport is currently unavailable.";
+  // Automatic dispatch needs per-turn evidence from a verified enrolled tab
+  // (see chatgpt-browser-continuation.ts); a capability label proves nothing.
+  const automaticRefusal = context.mode === "automatic" ? automaticReadinessRefusal(context, Date.parse(nowIso)) : null;
+  if (automaticRefusal || context.transportState === "unavailable" || context.transportState === "unqualified") {
+    const message = automaticRefusal ??
+      context.transportUnavailableReason ?? "Continuation transport is currently unavailable.";
     return {
       dispatched: false,
       stopped: false,
@@ -1825,6 +1881,39 @@ interface InspectedStoreState {
   readonly v2: StoredGoalV2 | null;
   readonly ownV1: StoredGoalV1 | null;
   readonly hasOtherActiveV1: boolean;
+}
+
+/**
+Run one short synchronous transaction under the goal directory's exclusive
+lease. Every writer of a file in that private directory (goal records, probe
+receipts, browser tab enrollments) shares this lease. Unlike a
+directory-creation sentinel, the kernel lease is released when the writer
+exits, including on a crash.
+*/
+export function withGoalStoreWriteLock<T>(directory: string, operation: () => T): T {
+  const root = path.resolve(directory);
+  ensurePrivateDirectory(root);
+  const lease = tryAcquireRuntimeDirectoryLease(root, "exclusive");
+  if (lease === null) {
+    throw new Error(
+      "The goal store is busy; refresh the revision and retry."
+    );
+  }
+  try {
+    assertPrivateDirectory(root);
+    // An existing pre-lease sentinel may belong to an older live writer.
+    // Never silently discard it or infer settlement from its age.
+    if (
+      lstatSync(path.join(root, ".write.lock"), { throwIfNoEntry: false })
+    ) {
+      throw new Error(
+        "The prior goal writer lock is unsettled; operator reconciliation is required."
+      );
+    }
+    return operation();
+  } finally {
+    closeSync(lease);
+  }
 }
 
 export function createChatgptGoalStore(
@@ -2021,31 +2110,7 @@ export function createChatgptGoalStore(
   }
 
   function withWriteLock<T>(operation: () => T): T {
-    ensurePrivateDirectory(root);
-    // Only a short synchronous atomic file transaction is protected here.
-    // Unlike a directory-creation sentinel, the kernel lease is released
-    // when the writer exits, including on a crash.
-    const lease = tryAcquireRuntimeDirectoryLease(root, "exclusive");
-    if (lease === null) {
-      throw new Error(
-        "The goal store is busy; refresh the revision and retry."
-      );
-    }
-    try {
-      assertPrivateDirectory(root);
-      // An existing pre-lease sentinel may belong to an older live writer.
-      // Never silently discard it or infer settlement from its age.
-      if (
-        lstatSync(path.join(root, ".write.lock"), { throwIfNoEntry: false })
-      ) {
-        throw new Error(
-          "The prior goal writer lock is unsettled; operator reconciliation is required."
-        );
-      }
-      return operation();
-    } finally {
-      closeSync(lease);
-    }
+    return withGoalStoreWriteLock(root, operation);
   }
 
   const probeHistoryFile = path.join(root, "probe-receipts.json");
@@ -2984,7 +3049,10 @@ export function createChatgptGoalStore(
           ...current,
           status: settlement.outcome,
           settledAt: nowIso,
-          reason: reason?.slice(0, 240) ?? null
+          reason: reason?.slice(0, 240) ?? null,
+          ...(settlement.outcome === "acknowledged" && {
+            deliveryEvidence: settlement.deliveryEvidence ?? "acknowledgment"
+          })
         };
         persistSettlement({
           ...v2.goal,
@@ -2993,6 +3061,26 @@ export function createChatgptGoalStore(
           recentDispatches: pushRecentDispatch(v2.goal.recentDispatches, settledAttempt)
         }, receiptDigest, outcome === "denied");
         return { settled: true, status: settlement.outcome };
+      });
+    },
+
+    pauseForBrowserStop(binding, { expectedRevision, message, now = Date.now() }) {
+      const { conversation, scope } = goalBindingDigests(binding);
+      return withWriteLock(() => {
+        const { v2 } = inspectStore(conversation, scope);
+        if (!v2?.goal || v2.ownerScopeDigest !== scope || v2.revision !== expectedRevision ||
+            (v2.goal.status !== "open" && v2.goal.status !== "completion_requested") ||
+            v2.goal.inFlightDispatch) {
+          return { stopped: false, revision: v2?.revision ?? 0 };
+        }
+        const revision = Math.min(v2.revision + 1, Number.MAX_SAFE_INTEGER);
+        const stopReason: ChatgptGoalStopReason = {
+          code: "browser_turn_cancelled",
+          message: message.slice(0, 300),
+          recordedAt: new Date(now).toISOString()
+        };
+        write({ ...v2, revision, goal: stopGoalBeforeDispatch(v2.goal, "paused", stopReason, now, revision) });
+        return { stopped: true, revision };
       });
     },
 

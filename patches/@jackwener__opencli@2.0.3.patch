@@ -277,11 +277,76 @@ index 7d615f3b5993ddaac0ea895fc0e100d27f35d401..be1938d231cc37ae9b3e9cd2e68e723d
 +        return [{ conversationId, conversationUrl, tool: selectedTool?.Tool ?? '', app: selectedApp?.App ?? '', response }];
      },
  });
+diff --git a/clis/chatgpt/utils.d.ts b/clis/chatgpt/utils.d.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..6fd32ca4118d2a240e59aabdd6c06ea0192496cd
+--- /dev/null
++++ b/clis/chatgpt/utils.d.ts
+@@ -0,0 +1,41 @@
++/** Types for the ChatGPT adapter entry points consumed outside OpenCLI's CLI. */
++import type { IPage } from '../../dist/src/types.js';
++
++export declare const CHATGPT_STABLE_SECONDS: number;
++export declare const CONVERSATION_MESSAGE_SELECTOR: string;
++
++export interface ChatGPTTurnJournal {
++    readonly instanceId: string;
++    readonly installedAt: number;
++    readonly generating: boolean;
++    readonly generationStartedAt: number | null;
++    readonly generationEndedAt: number | null;
++    readonly generations: number;
++    readonly lastMutationAt: number;
++    readonly stopActivatedAt: number | null;
++    readonly humanSubmitAt: number | null;
++    readonly humanInputAt: number | null;
++    readonly automatedInput: boolean;
++}
++
++export interface ChatGPTTurnState {
++    readonly host: string;
++    readonly conversationId: string | null;
++    readonly unitCount: number;
++    readonly userUnitCount: number;
++    readonly assistantUnitCount: number;
++    readonly lastRole: 'user' | 'assistant' | 'other' | null;
++    readonly lastAssistantFinal: boolean;
++    readonly lastUserPromptId: string | null;
++    readonly composerReady: boolean;
++    readonly composerHasDraft: boolean;
++    readonly generating: boolean;
++    readonly journal: ChatGPTTurnJournal;
++    readonly observedAt: number;
++}
++
++export declare function isGenerating(page: IPage): Promise<boolean>;
++export declare function getChatGPTTurnState(page: IPage): Promise<ChatGPTTurnState>;
++export declare function setChatGPTAutomatedInput(page: IPage, automated: boolean): Promise<boolean>;
++export declare function sendChatGPTMessage(page: IPage, text: string): Promise<boolean>;
++export declare function parseChatGPTConversationId(value: string): string;
 diff --git a/clis/chatgpt/utils.js b/clis/chatgpt/utils.js
-index 05a28f7e7ac12fef47fc9ee9926dc35a2d317aaf..023ec439584d720a4c95644caf50c449cdb56dc7 100644
+index 05a28f7e7ac12fef47fc9ee9926dc35a2d317aaf..2745633193646c88dad47f692242dc80ac0dd89e 100644
 --- a/clis/chatgpt/utils.js
 +++ b/clis/chatgpt/utils.js
-@@ -424,6 +424,22 @@ function requireKnownChatGPTTool(tool) {
+@@ -92,6 +92,7 @@ const COMPOSER_SELECTORS = [
+     '#prompt-textarea',
+     '[data-testid="prompt-textarea"]',
+ ];
++const COMPOSER_STOP_LABELS = ['Stop', 'Stop response', '停止'];
+ const SEND_BUTTON_SELECTOR = 'button[data-testid="send-button"]:not([disabled])';
+ const SEND_BUTTON_FALLBACK_SELECTORS = [
+     '#composer-submit-button:not([disabled])',
+@@ -303,6 +304,9 @@ const PROJECT_LINK_SELECTOR = 'a[href*="/g/g-p-"]';
+ // Selector used by detail.js to wait for at least one rendered message bubble
+ // after navigating to /c/<id>; mirrors the markup queried by getVisibleMessages.
+ // 2026-10 redesign: turns are [data-chatgpt-search-unit-key="…:user|:assistant"].
++/** Seconds a settled page must stay unchanged before a turn counts as finished. */
++export const CHATGPT_STABLE_SECONDS = 6;
++
+ export const CONVERSATION_MESSAGE_SELECTOR = '[data-message-author-role], article[data-testid*="conversation-turn"], [data-chatgpt-search-unit-key]';
+ 
+ async function activateChatGPTSessionTab(page) {
+@@ -424,6 +428,22 @@ function requireKnownChatGPTTool(tool) {
      return { key, ...option };
  }
  
@@ -304,7 +369,7 @@ index 05a28f7e7ac12fef47fc9ee9926dc35a2d317aaf..023ec439584d720a4c95644caf50c449
  const REASONING_CONTROLS_JS = `
      const reasoningVisible = (element) => {
          if (!(element instanceof HTMLElement) || element.closest('[hidden], [inert], [aria-hidden="true"]')) return false;
-@@ -691,7 +707,19 @@ export async function selectChatGPTModel(page, model) {
+@@ -691,7 +711,19 @@ export async function selectChatGPTModel(page, model) {
      if (before.model === target.key) {
          return { Status: 'Already selected', Model: target.label };
      }
@@ -325,7 +390,7 @@ index 05a28f7e7ac12fef47fc9ee9926dc35a2d317aaf..023ec439584d720a4c95644caf50c449
          return { Status: 'Success', Model: target.label };
      }
      const apiResult = await setChatGPTModelConfig(page, target);
-@@ -946,6 +974,29 @@ export async function selectChatGPTTool(page, tool) {
+@@ -946,6 +978,29 @@ export async function selectChatGPTTool(page, tool) {
          return { Status: 'Already selected', Tool: target.label };
      }
  
@@ -355,7 +420,7 @@ index 05a28f7e7ac12fef47fc9ee9926dc35a2d317aaf..023ec439584d720a4c95644caf50c449
      const menuButton = requireObjectEvaluateResult(unwrapEvaluateResult(await page.evaluate(`(() => {
          const isVisible = (el) => {
              if (!(el instanceof HTMLElement)) return false;
-@@ -969,7 +1020,15 @@ export async function selectChatGPTTool(page, tool) {
+@@ -969,7 +1024,15 @@ export async function selectChatGPTTool(page, tool) {
      }
      await page.nativeClick(Number(menuButton.x), Number(menuButton.y));
      await page.wait(0.5);
@@ -371,7 +436,7 @@ index 05a28f7e7ac12fef47fc9ee9926dc35a2d317aaf..023ec439584d720a4c95644caf50c449
      let optionCenter = null;
      for (let attempt = 0; attempt < 10; attempt += 1) {
          optionCenter = requireObjectEvaluateResult(unwrapEvaluateResult(await page.evaluate(`(() => {
-@@ -982,7 +1041,7 @@ export async function selectChatGPTTool(page, tool) {
+@@ -982,7 +1045,7 @@ export async function selectChatGPTTool(page, tool) {
              };
              const normalize = (value) => String(value || '').replace(/\\s+/g, ' ').trim();
              const compact = (value) => normalize(value).toLowerCase().replace(/[^\\p{L}\\p{N}]+/gu, '');
@@ -380,7 +445,7 @@ index 05a28f7e7ac12fef47fc9ee9926dc35a2d317aaf..023ec439584d720a4c95644caf50c449
              const optionSelector = '[role="menuitemradio"], [role="menuitem"], [role="option"], button, div[tabindex="0"]';
              const matchesLabel = (value) => {
                  const normalized = normalize(value).toLowerCase();
-@@ -1026,23 +1085,106 @@ export async function selectChatGPTTool(page, tool) {
+@@ -1026,23 +1089,106 @@ export async function selectChatGPTTool(page, tool) {
                  x: Math.round(rect.left + rect.width / 2),
                  y: Math.round(rect.top + rect.height / 2),
              };
@@ -493,7 +558,25 @@ index 05a28f7e7ac12fef47fc9ee9926dc35a2d317aaf..023ec439584d720a4c95644caf50c449
  }
  
  export async function clearChatGPTDraft(page) {
-@@ -2314,66 +2456,198 @@ export function getChatGPTResponsePairCounts(messages, prompt) {
+@@ -1399,7 +1545,7 @@ export async function getChatGPTDetailRows(page, { wantMarkdown = false, stableS
+     };
+ }
+ 
+-export async function waitForChatGPTDetailRows(page, { wantMarkdown = false, timeoutSeconds = 120, stableSeconds = 6 } = {}) {
++export async function waitForChatGPTDetailRows(page, { wantMarkdown = false, timeoutSeconds = 120, stableSeconds = CHATGPT_STABLE_SECONDS } = {}) {
+     const startTime = Date.now();
+     let lastKey = '';
+     let stableStartedAt = 0;
+@@ -2232,7 +2378,7 @@ export async function getChatGPTDeepResearchResult(page, { conversationId = '',
+     };
+ }
+ 
+-export async function waitForChatGPTDeepResearchResult(page, { conversationId = '', timeoutSeconds = 120, stableSeconds = 6 } = {}) {
++export async function waitForChatGPTDeepResearchResult(page, { conversationId = '', timeoutSeconds = 120, stableSeconds = CHATGPT_STABLE_SECONDS } = {}) {
+     const startTime = Date.now();
+     let lastReport = '';
+     let stableStartedAt = 0;
+@@ -2314,66 +2460,198 @@ export function getChatGPTResponsePairCounts(messages, prompt) {
      return counts;
  }
  
@@ -602,9 +685,8 @@ index 05a28f7e7ac12fef47fc9ee9926dc35a2d317aaf..023ec439584d720a4c95644caf50c449
      }
 -    return '';
 +    return stored.promptId;
- }
- 
--export async function waitForChatGPTResponse(page, baselineCount, prompt, timeoutSeconds, options = {}) {
++}
++
 +/**
 + * ChatGPT stores an attached app as a leading "[$slug](app://<id>)" reference
 + * in front of the submitted text. The reference is the site's own record of
@@ -614,8 +696,9 @@ index 05a28f7e7ac12fef47fc9ee9926dc35a2d317aaf..023ec439584d720a4c95644caf50c449
 +export function stripChatGPTAppReference(text) {
 +    const match = /^\[[^\]]*\]\(app:\/\/[^)]*\)\s*/u.exec(String(text ?? ''));
 +    return match ? String(text).slice(match[0].length) : String(text ?? '');
-+}
-+
+ }
+ 
+-export async function waitForChatGPTResponse(page, baselineCount, prompt, timeoutSeconds, options = {}) {
 +/**
 + * Poll the stored current-branch answer and bind it to the new submitted
 + * user node. No DOM matching or prior-rendered-response baseline is needed.
@@ -661,9 +744,11 @@ index 05a28f7e7ac12fef47fc9ee9926dc35a2d317aaf..023ec439584d720a4c95644caf50c449
 +        if (!conversationId) {
 +            if (now - startTime >= 12000) {
 +                throw new CommandExecutionError('ChatGPT did not create a conversation URL after sending the message');
-+            }
+             }
 +            continue;
-+        }
+         }
+-        if (await isGenerating(page)) {
+-            stableCount = 0;
 +        if (!observedConversationId) observedConversationId = conversationId;
 +
 +        // Read and emit progress even while ChatGPT is still generating.
@@ -676,23 +761,6 @@ index 05a28f7e7ac12fef47fc9ee9926dc35a2d317aaf..023ec439584d720a4c95644caf50c449
 +            if (!generatingNow && !storedErrorSince) storedErrorSince = now;
 +            if (!generatingNow && now - storedErrorSince >= 12000) {
 +                throw new CommandExecutionError("ChatGPT's stored reply could not be read: " + storedError);
-             }
-+            continue;
-         }
--        if (await isGenerating(page)) {
--            stableCount = 0;
-+        storedError = '';
-+        storedErrorSince = 0;
-+
-+        // A repeated prompt must have a different user-message node than the
-+        // last persisted one. Exact text matching rejects substring collisions.
-+        const matchesSubmittedTurn = !!stored.promptId
-+            && (!options.baselinePromptId || stored.promptId !== options.baselinePromptId)
-+            && stripChatGPTAppReference(stored.promptText) === expectedPromptText;
-+        if (!matchesSubmittedTurn) {
-+            if (!wrongPromptSince) wrongPromptSince = now;
-+            if (now - wrongPromptSince >= 12000) {
-+                throw new CommandExecutionError('ChatGPT stored reply belongs to a different prompt or turn');
 +            }
              continue;
          }
@@ -707,6 +775,21 @@ index 05a28f7e7ac12fef47fc9ee9926dc35a2d317aaf..023ec439584d720a4c95644caf50c449
 -        } else {
 -            lastText = candidate;
 -            stableCount = 0;
++        storedError = '';
++        storedErrorSince = 0;
++
++        // A repeated prompt must have a different user-message node than the
++        // last persisted one. Exact text matching rejects substring collisions.
++        const matchesSubmittedTurn = !!stored.promptId
++            && (!options.baselinePromptId || stored.promptId !== options.baselinePromptId)
++            && stripChatGPTAppReference(stored.promptText) === expectedPromptText;
++        if (!matchesSubmittedTurn) {
++            if (!wrongPromptSince) wrongPromptSince = now;
++            if (now - wrongPromptSince >= 12000) {
++                throw new CommandExecutionError('ChatGPT stored reply belongs to a different prompt or turn');
++            }
++            continue;
++        }
 +        wrongPromptSince = 0;
 +        if (stored.text !== lastStoredText || generatingNow) {
 +            lastStoredText = stored.text;
@@ -738,7 +821,7 @@ index 05a28f7e7ac12fef47fc9ee9926dc35a2d317aaf..023ec439584d720a4c95644caf50c449
      throw new TimeoutError(
          'chatgpt ask',
          timeoutSeconds,
-@@ -2670,6 +2944,97 @@ const CHATGPT_ATTACHMENT_CARD_JS = `
+@@ -2670,6 +2948,97 @@ const CHATGPT_ATTACHMENT_CARD_JS = `
      };
  `;
  
@@ -836,7 +919,7 @@ index 05a28f7e7ac12fef47fc9ee9926dc35a2d317aaf..023ec439584d720a4c95644caf50c449
  /** Attach documents to the active composer and verify new, ready attachment chips. */
  export async function uploadChatGPTFiles(page, filePaths) {
      const path = await import('node:path');
-@@ -2677,30 +3042,7 @@ export async function uploadChatGPTFiles(page, filePaths) {
+@@ -2677,30 +3046,7 @@ export async function uploadChatGPTFiles(page, filePaths) {
      if (!prepared.ok) return prepared;
      const names = prepared.paths.map(file => path.default.basename(file));
      if (new Set(names).size !== names.length) return { ok: false, reason: 'Attachments must have distinct filenames' };
@@ -868,7 +951,274 @@ index 05a28f7e7ac12fef47fc9ee9926dc35a2d317aaf..023ec439584d720a4c95644caf50c449
      if (!target.ok) return target;
      let uploaded = false;
      if (typeof page.setFileInput === 'function') {
-@@ -3697,3 +4039,43 @@ export async function getChatGPTImageAssets(page, urls) {
+@@ -2771,60 +3117,223 @@ export async function uploadChatGPTFiles(page, filePaths) {
+ /**
+  * Check if ChatGPT is still generating a response.
+  */
++/**
++ * Source of one in-page `detectGenerating()` function: the single ChatGPT
++ * generation detector. `isGenerating` polls it; the turn journal installed by
++ * `getChatGPTTurnState` wakes it from a narrowly scoped MutationObserver.
++ */
++function buildGeneratingDetectorScript() {
++    return `
++      const isStopControl = (control) => {
++        if (!(control instanceof Element)) return false;
++        if (control.matches('[data-testid="stop-button"]')) return true;
++        const label = (control.getAttribute('aria-label') || '').trim();
++        if (label.includes('Stop generating') || label.includes('停止生成') || label.includes('正在思考')) return true;
++        // The current composer labels its stop control just "Stop" and keeps a
++        // zero-size copy mounted while idle. Only a rendered control inside the
++        // composer form counts, never a page-wide or collapsed "Stop".
++        if (!${JSON.stringify(COMPOSER_STOP_LABELS)}.includes(label)) return false;
++        const form = control.closest('form');
++        if (!form || !form.querySelector('[contenteditable="true"], textarea')) return false;
++        const rect = control.getBoundingClientRect();
++        return rect.width > 0 && rect.height > 0;
++      };
++      const detectGenerating = () => {
++                if (document.querySelector('[data-testid="stop-button"]')) return true;
++                // No bare 'Thinking' here: the model picker renders 'Thinking' as
++                // an idle model label (see CHATGPT_MODEL_TARGETS.advanced), and an
++                // English streaming state always comes with the stop button above.
++                const controls = Array.from(document.querySelectorAll('button, [role="button"], [aria-label]'));
++                for (const control of controls) {
++                    if (isStopControl(control)) return true;
++                }
++                // The "正在思考 / Thinking" pill can render as plain text without an
++                // aria-label. Scope the text scan to small containers and use
++                // textContent (does not trigger layout) instead of body.innerText.
++                const scopes = [];
++                // Cover both message shapes from CONVERSATION_MESSAGE_SELECTOR:
++                // prefer the article turn (the wider container, so a pill outside
++                // the message div is still seen), fall back to bare
++                // [data-message-author-role] nodes when articles are absent.
++                // Bare 'Thinking' only counts inside the last turn — the composer
++                // area shows 'Thinking' as an idle model label.
++                const turns = document.querySelectorAll('article[data-testid*="conversation-turn"], [data-chatgpt-search-unit-key]');
++                const messages = turns.length ? turns : document.querySelectorAll('[data-message-author-role]');
++                if (messages.length) scopes.push([messages[messages.length - 1], /正在思考|停止生成|Thinking/]);
++                const composer = document.querySelector('#prompt-textarea, [aria-label="Chat with ChatGPT"]');
++                if (composer) {
++                    let root = composer;
++                    for (let i = 0; i < 4 && root.parentElement; i += 1) root = root.parentElement;
++                    scopes.push([root, /正在思考|停止生成/]);
++                }
++                // Only a short leaf element OUTSIDE rendered message content
++                // counts as a status pill. Testing whole scope text would flag any
++                // answer that merely *mentions* "Thinking" (prose or a backticked
++                // code span in a conversation about this very code) as still
++                // generating, permanently blocking follow-up sends.
++                for (const [scope, pattern] of scopes) {
++                    for (const el of [scope, ...scope.querySelectorAll('*')]) {
++                        if (el.children.length) continue;
++                        if (el.closest('.markdown, pre, code')) continue;
++                        const text = (el.textContent || '').trim();
++                        if (text && text.length <= 40 && pattern.test(text)) return true;
++                    }
++                }
++                return false;
++          };
++    `;
++}
++
+ export async function isGenerating(page) {
+     // Deliberately avoids document.body.innerText: reading it forces a full-page
+     // layout/reflow and allocates a conversation-sized string on every poll,
+     // which during a 10-20 min streamed answer pins the renderer at high CPU.
+-    // Cheap signals only — control aria-labels, the stop-button test id, and a
+-    // textContent (no reflow) scan scoped to the composer + last turn.
+     return requireBooleanEvaluateResult(unwrapEvaluateResult(await page.evaluate(`
+         (() => {
+-            if (document.querySelector('[data-testid="stop-button"]')) return true;
+-            // No bare 'Thinking' here: the model picker renders 'Thinking' as
+-            // an idle model label (see CHATGPT_MODEL_TARGETS.advanced), and an
+-            // English streaming state always comes with the stop button above.
+-            const controls = Array.from(document.querySelectorAll('button, [role="button"], [aria-label]'));
+-            for (const control of controls) {
+-                const label = control.getAttribute('aria-label') || '';
+-                if (label.includes('Stop generating')
+-                    || label.includes('停止生成')
+-                    || label.includes('正在思考')) return true;
++            ${buildGeneratingDetectorScript()}
++            return detectGenerating();
++        })()
++    `)), 'chatgpt generation state');
++}
++
++// Versioned: a journal installed by an older detector keeps running in an open
++// page, so a changed detector must install its own journal beside it.
++const TURN_JOURNAL_KEY = '__opencliChatGPTTurnJournalV2';
++
++/**
++ * Content-free lifecycle metadata for the conversation in `page`.
++ *
++ * Idempotently installs a per-document turn journal: a MutationObserver
++ * (debounced, attribute-filtered) re-runs the shared generation detector and
++ * records generation start/end and the last DOM change, and capturing listeners
++ * record stop-control activations and trusted composer input/submission. A page
++ * reload starts a new journal (new `instanceId`). Never returns message text.
++ */
++export async function getChatGPTTurnState(page) {
++    return requireObjectEvaluateResult(unwrapEvaluateResult(await page.evaluate(`
++        (() => {
++            ${buildGeneratingDetectorScript()}
++            ${buildComposerLocatorScript()}
++            const unitSelector = ${JSON.stringify(CONVERSATION_MESSAGE_SELECTOR)};
++            const sendSelectors = [${JSON.stringify(SEND_BUTTON_SELECTOR)}, ...${JSON.stringify(SEND_BUTTON_FALLBACK_SELECTORS)}];
++            const sendLabels = ${JSON.stringify(SEND_BUTTON_LABELS)};
++            const inComposer = (node) => node instanceof Node && !!(node instanceof Element ? node : node.parentElement)?.closest('[contenteditable="true"], textarea');
++            const isSendControl = (button) => sendSelectors.some((selector) => button.matches(selector))
++                || sendLabels.includes((button.getAttribute('aria-label') || '').trim());
++            let journal = window[${JSON.stringify(TURN_JOURNAL_KEY)}];
++            if (!journal) {
++                const now = Date.now();
++                journal = {
++                    instanceId: crypto.randomUUID(),
++                    installedAt: now,
++                    generating: detectGenerating(),
++                    generationStartedAt: null,
++                    generationEndedAt: null,
++                    generations: 0,
++                    lastMutationAt: now,
++                    stopActivatedAt: null,
++                    humanSubmitAt: null,
++                    humanInputAt: null,
++                    automatedInput: false,
++                };
++                const refresh = () => {
++                    const at = Date.now();
++                    journal.lastMutationAt = at;
++                    const active = detectGenerating();
++                    if (active && !journal.generating) {
++                        journal.generations += 1;
++                        journal.generationStartedAt = at;
++                    } else if (!active && journal.generating) {
++                        journal.generationEndedAt = at;
++                    }
++                    journal.generating = active;
++                };
++                let pending = false;
++                new MutationObserver(() => {
++                    if (pending) return;
++                    pending = true;
++                    setTimeout(() => { pending = false; refresh(); }, 100);
++                }).observe(document.body, {
++                    childList: true,
++                    subtree: true,
++                    attributes: true,
++                    attributeFilter: ['data-final-response', 'aria-label', 'data-testid', 'data-chatgpt-search-unit-key'],
++                });
++                document.addEventListener('click', (event) => {
++                    const button = event.target instanceof Element ? event.target.closest('button, [role="button"]') : null;
++                    if (!button) return;
++                    if (isStopControl(button)) journal.stopActivatedAt = Date.now();
++                    else if (event.isTrusted && !journal.automatedInput && isSendControl(button)) journal.humanSubmitAt = Date.now();
++                }, true);
++                document.addEventListener('keydown', (event) => {
++                    if (!event.isTrusted || journal.automatedInput || !inComposer(event.target)) return;
++                    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) journal.humanSubmitAt = Date.now();
++                    else journal.humanInputAt = Date.now();
++                }, true);
++                document.addEventListener('input', (event) => {
++                    if (event.isTrusted && !journal.automatedInput && inComposer(event.target)) journal.humanInputAt = Date.now();
++                }, true);
++                window[${JSON.stringify(TURN_JOURNAL_KEY)}] = journal;
+             }
+-            // The "正在思考 / Thinking" pill can render as plain text without an
+-            // aria-label. Scope the text scan to small containers and use
+-            // textContent (does not trigger layout) instead of body.innerText.
+-            const scopes = [];
+-            // Cover both message shapes from CONVERSATION_MESSAGE_SELECTOR:
+-            // prefer the article turn (the wider container, so a pill outside
+-            // the message div is still seen), fall back to bare
+-            // [data-message-author-role] nodes when articles are absent.
+-            // Bare 'Thinking' only counts inside the last turn — the composer
+-            // area shows 'Thinking' as an idle model label.
+-            const turns = document.querySelectorAll('article[data-testid*="conversation-turn"], [data-chatgpt-search-unit-key]');
+-            const messages = turns.length ? turns : document.querySelectorAll('[data-message-author-role]');
+-            if (messages.length) scopes.push([messages[messages.length - 1], /正在思考|停止生成|Thinking/]);
+-            const composer = document.querySelector('#prompt-textarea, [aria-label="Chat with ChatGPT"]');
++            const units = Array.from(document.querySelectorAll(unitSelector))
++                .filter((unit) => !unit.parentElement || !unit.parentElement.closest(unitSelector));
++            const roleOf = (unit) => {
++                const key = unit.getAttribute('data-chatgpt-search-unit-key') || '';
++                if (key.endsWith(':user')) return 'user';
++                if (key.endsWith(':assistant')) return 'assistant';
++                const author = unit.getAttribute('data-message-author-role')
++                    || unit.querySelector('[data-message-author-role]')?.getAttribute('data-message-author-role');
++                return author === 'user' || author === 'assistant' ? author : 'other';
++            };
++            const roles = units.map(roleOf);
++            const last = units[units.length - 1];
++            const lastUser = [...units].reverse().find((unit) => roleOf(unit) === 'user');
++            const composer = findComposer();
++            let composerHasDraft = false;
+             if (composer) {
+-                let root = composer;
+-                for (let i = 0; i < 4 && root.parentElement; i += 1) root = root.parentElement;
+-                scopes.push([root, /正在思考|停止生成/]);
+-            }
+-            // Only a short leaf element OUTSIDE rendered message content
+-            // counts as a status pill. Testing whole scope text would flag any
+-            // answer that merely *mentions* "Thinking" (prose or a backticked
+-            // code span in a conversation about this very code) as still
+-            // generating, permanently blocking follow-up sends.
+-            for (const [scope, pattern] of scopes) {
+-                for (const el of [scope, ...scope.querySelectorAll('*')]) {
+-                    if (el.children.length) continue;
+-                    if (el.closest('.markdown, pre, code')) continue;
+-                    const text = (el.textContent || '').trim();
+-                    if (text && text.length <= 40 && pattern.test(text)) return true;
++                if (composer instanceof HTMLTextAreaElement || composer instanceof HTMLInputElement) {
++                    composerHasDraft = composer.value.trim().length > 0;
++                } else {
++                    const copy = composer.cloneNode(true);
++                    copy.querySelectorAll('[contenteditable="false"]').forEach((node) => node.remove());
++                    composerHasDraft = (copy.textContent || '').trim().length > 0;
+                 }
+             }
+-            return false;
++            const path = location.pathname.match(/^\\/(?:g\\/g-p-[^/]+\\/)?c\\/([A-Za-z0-9_-]{8,})$/);
++            return {
++                host: location.hostname,
++                conversationId: path ? path[1] : null,
++                unitCount: units.length,
++                userUnitCount: roles.filter((role) => role === 'user').length,
++                assistantUnitCount: roles.filter((role) => role === 'assistant').length,
++                lastRole: last ? roleOf(last) : null,
++                lastAssistantFinal: !!last && roleOf(last) === 'assistant' && last.hasAttribute('data-final-response'),
++                lastUserPromptId: lastUser?.getAttribute('data-accepted-prompt-id')
++                    || lastUser?.querySelector('[data-message-id]')?.getAttribute('data-message-id')
++                    || null,
++                composerReady: !!composer,
++                composerHasDraft,
++                generating: detectGenerating(),
++                journal: { ...journal },
++                observedAt: Date.now(),
++            };
+         })()
+-    `)), 'chatgpt generation state');
++    `)), 'chatgpt turn state');
++}
++
++/**
++ * Attribute composer input to automation (`true`) or the human (`false`) in the
++ * turn journal, so automated typing is never recorded as human steering.
++ */
++export async function setChatGPTAutomatedInput(page, automated) {
++    return requireBooleanEvaluateResult(unwrapEvaluateResult(await page.evaluate(`
++        (() => {
++            const journal = window[${JSON.stringify(TURN_JOURNAL_KEY)}];
++            if (!journal) return false;
++            journal.automatedInput = ${automated ? 'true' : 'false'};
++            return true;
++        })()
++    `)), 'chatgpt automated input mark');
+ }
+ 
+ /**
+@@ -3697,3 +4206,43 @@ export async function getChatGPTImageAssets(page, urls) {
          })(${urlsJson})
      `)), 'chatgpt image asset export');
  }
@@ -2248,3 +2598,21 @@ index 46bb5561dda401bf0a4446cbe3e4d555ea074260..35eea770ac87a41c4141327b70041c84
 +        throw new CommandExecutionError(`the Gemini tab shows chat ${shown ?? 'none'}, not ${expected ?? 'a new chat'}; prompt was not sent`);
 +    }
 +}
+diff --git a/package.json b/package.json
+index 72854af4cfbce9c944f6ce6e999ac121b3811a47..28664afc2c27fed2fb934fc27d62762798bded28 100644
+--- a/package.json
++++ b/package.json
+@@ -28,7 +28,12 @@
+     "./download/article-download": "./dist/src/download/article-download.js",
+     "./download/media-download": "./dist/src/download/media-download.js",
+     "./download/progress": "./dist/src/download/progress.js",
+-    "./pipeline": "./dist/src/pipeline/index.js"
++    "./pipeline": "./dist/src/pipeline/index.js",
++    "./browser/daemon-client": "./dist/src/browser/daemon-client.js",
++    "./chatgpt": {
++      "types": "./clis/chatgpt/utils.d.ts",
++      "default": "./clis/chatgpt/utils.js"
++    }
+   },
+   "files": [
+     "dist/src/",

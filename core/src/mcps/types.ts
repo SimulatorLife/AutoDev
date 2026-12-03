@@ -313,6 +313,68 @@ export interface ChatgptGoalDispatchAttemptView {
   readonly claimedAt: string | null;
   readonly settledAt: string | null;
   readonly reason: string | null;
+  readonly deliveryEvidence?: typeof CHATGPT_GOAL_DELIVERY_EVIDENCE[number] | undefined;
+}
+
+/**
+How a continuation's delivery was established: a host/bridge acknowledgment,
+operator reconciliation, or an independently observed accepted prompt in an
+enrolled browser tab.
+*/
+export const CHATGPT_GOAL_DELIVERY_EVIDENCE = ["acknowledgment", "observed_turn", "operator"] as const;
+
+/**
+Content-free lifecycle of an enrolled ChatGPT tab's latest turn.
+*/
+export const CHATGPT_GOAL_BROWSER_LIFECYCLES = [
+  "generating",
+  "completed",
+  "cancelled",
+  "inactive",
+  "unknown"
+] as const;
+
+/**
+The browser goal coordinator's per-observation decisions.
+*/
+export const CHATGPT_GOAL_BROWSER_DECISIONS = [
+  "no_goal",
+  "goal_not_eligible",
+  "binding_unavailable",
+  "lifecycle_wait",
+  "human_activity",
+  "turn_already_continued",
+  "work_active",
+  "dispatch_refused",
+  "dispatched",
+  "delivery_observed",
+  "delivery_ambiguous",
+  "not_sent",
+  "turn_cancelled",
+  "observation_failed"
+] as const;
+
+/**
+An operator-enrolled ChatGPT browser tab and its verified conversation. Never
+carries the raw conversation identity, challenge or settlement token.
+*/
+export interface ChatgptGoalBrowserTabView {
+  readonly enrollmentId: string;
+  readonly status: "challenging" | "verified" | "revoked";
+  readonly browserConversationId: string;
+  readonly conversationKey: string | null;
+  readonly role: string | null;
+  readonly createdAt: string;
+  readonly verifiedAt: string | null;
+  readonly revokedAt: string | null;
+  readonly revokedReason: string | null;
+  readonly inFlightDispatchId: string | null;
+  readonly lastDecision: {
+    readonly decision: typeof CHATGPT_GOAL_BROWSER_DECISIONS[number];
+    readonly lifecycle: typeof CHATGPT_GOAL_BROWSER_LIFECYCLES[number] | null;
+    readonly reason: string;
+    readonly observedAt: string;
+  } | null;
 }
 
 export interface ChatgptGoalStopReasonView {
@@ -423,6 +485,7 @@ export interface ChatgptGoalsStatus {
   readonly userConfirmedContinuationTransport: "configured" | "unavailable" | "unknown";
   readonly userConfirmedContinuationRoles: readonly string[];
   readonly diagnosticProbes: readonly ChatgptGoalProbeEvidence[] | null;
+  readonly browserTabs: readonly ChatgptGoalBrowserTabView[] | null;
   readonly goals: readonly ChatgptGoalOperatorView[];
 }
 

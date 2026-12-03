@@ -29,6 +29,7 @@ import {
 } from "../shared/tool-names.ts";
 import { readXacpxCoordinatorCheckpoint, xacpxCoordinatorJournalDirectory } from "../xacpx/coordinator-journal.ts";
 import type { GatewayAdmission } from "./chatgpt-backend-pool.ts";
+import { createBrowserEnrollmentStore } from "./chatgpt-browser-enrollments.ts";
 import { externalMcpBackend } from "./chatgpt-filesystem-sandbox.ts";
 import { createChatgptGoalStore } from "./chatgpt-goals.ts";
 import { createExternalProjectPolicy } from "./external-project-policy.ts";
@@ -319,6 +320,7 @@ export function createGatewayAdmission(
       resolve: (nomination) => selection.policy.resolve(nomination),
       get: resolveExternal,
       goals,
+      browserTabs: createBrowserEnrollmentStore(path.join(mcpGatewayDirectory(context.codexHome), "goals")),
       select(conversationKey, role, nomination, change, canChange) {
         return selectExternalWorkspace(selection, {
           conversationKey,

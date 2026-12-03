@@ -190,6 +190,8 @@ interface McpMetricInstruments {
   readonly commandCleanups: Counter;
   readonly commandScheduling: Counter;
   readonly commandSchedulingWait: Histogram;
+  readonly goalBrowserDecisions: Counter;
+  readonly goalBrowserDeliveryLatency: Histogram;
 }
 
 export type CommandDenialReason =
@@ -270,7 +272,19 @@ function createMcpMetricInstruments(meter: Meter): McpMetricInstruments {
       description:
         "Descendant process cleanup verification outcomes for Commands MCP.",
       unit: "{cleanup}"
-    })
+    }),
+    goalBrowserDecisions: meter.createCounter("autodev.goal.browser_continuation.decisions", {
+      description:
+        "Browser goal coordinator decisions per enrolled-tab observation, by decision and observed turn lifecycle.",
+      unit: "{decision}"
+    }),
+    goalBrowserDeliveryLatency: meter.createHistogram(
+      "autodev.goal.browser_continuation.delivery_latency",
+      {
+        description: "Time from continuation claim to an observed accepted prompt in the enrolled tab.",
+        unit: "ms"
+      }
+    )
   };
 }
 
@@ -1048,5 +1062,31 @@ export async function recordCommandExecutionSpan(
       }
     }
     if (span) endSpan(span);
+  }
+}
+
+/**
+Record one browser goal coordinator decision. Dimensions are bounded enums
+only; goal, conversation, enrollment and session identities never appear.
+Observed delivery latency is recorded only for observed deliveries, never for
+acknowledgments.
+*/
+export function recordGoalBrowserContinuation(event: {
+  readonly decision: string;
+  readonly lifecycle: string | null;
+  readonly deliveryLatencyMs?: number;
+}): void {
+  try {
+    ensureOtelInitialized();
+    const attributes = {
+      "autodev.goal.browser_continuation.decision": event.decision,
+      "autodev.goal.browser_continuation.lifecycle": event.lifecycle ?? "unobserved"
+    };
+    state.instruments?.goalBrowserDecisions.add(1, attributes);
+    if (event.decision === "delivery_observed" && event.deliveryLatencyMs !== undefined) {
+      state.instruments?.goalBrowserDeliveryLatency.record(Math.max(0, event.deliveryLatencyMs));
+    }
+  } catch {
+    // Continuation never depends on telemetry.
   }
 }

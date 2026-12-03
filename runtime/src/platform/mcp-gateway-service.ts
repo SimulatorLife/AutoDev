@@ -68,6 +68,7 @@ import {
   type ChatgptBackendPoolHandle,
   startChatgptBackendPool
 } from "../mcp/chatgpt-backend-pool.ts";
+import { createOpenCliChatgptTabDriver } from "../mcp/chatgpt-browser-turns.ts";
 import {
   externalMcpBackend,
   hasExternalMcpProfile
@@ -1944,6 +1945,7 @@ export async function runMcpGatewayDaemon(
         ...(xacpxCatalogueSocket && { xacpxCatalogueSocket }),
         secretEnv: environment,
         observations: ledger.observations,
+        browserContinuation: { driver: createOpenCliChatgptTabDriver() },
         chatgptSessions: createChatgptSessionObserver((observation) =>
           postRuntimeObservation(NATIVE_SESSION_EVENTS_PATH, observation, {
             ...gatewayEnvironment,

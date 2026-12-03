@@ -1,4 +1,5 @@
 import type {
+  ChatgptGoalBrowserTabView,
   ChatgptGoalCheckpointView,
   ChatgptGoalDispatchAttemptView,
   ChatgptGoalOperatorView,
@@ -336,15 +337,22 @@ function checkpointRow(checkpoint: ChatgptGoalCheckpointView): React.ReactElemen
   );
 }
 
+const deliveryEvidenceLabel = {
+  acknowledgment: "acknowledged, delivery not observed",
+  observed_turn: "delivery observed in enrolled tab",
+  operator: "operator-reconciled"
+} as const satisfies Record<NonNullable<ChatgptGoalDispatchAttemptView["deliveryEvidence"]>, string>;
+
 function dispatchRow(attempt: ChatgptGoalDispatchAttemptView): React.ReactElement {
   const mode = attempt.mode === "automatic" ? "Automatic" : "User-confirmed";
   const times = [`Requested ${attempt.requestedAt}`];
   if (attempt.claimedAt) times.push(`Claimed ${attempt.claimedAt}`);
   if (attempt.settledAt) times.push(`Settled ${attempt.settledAt}`);
   times.push(attempt.dispatchId);
+  const evidence = attempt.deliveryEvidence ? ` · ${deliveryEvidenceLabel[attempt.deliveryEvidence]}` : "";
   return historyRow(
     attempt.dispatchId,
-    `${mode} · ${attempt.status} · revision ${String(attempt.revision)}`,
+    `${mode} · ${attempt.status}${evidence} · revision ${String(attempt.revision)}`,
     times.join(" · "),
     attempt.reason
   );
@@ -480,6 +488,53 @@ function diagnosticProbeCard(probe: ChatgptGoalProbeEvidence): React.ReactElemen
   );
 }
 
+function browserTabCard(tab: ChatgptGoalBrowserTabView): React.ReactElement {
+  const decision = tab.lastDecision;
+  const details = React.createElement(
+    DetailGrid,
+    { columns: 2 },
+    React.createElement(DetailValue, { label: "Enrollment" }, tab.status),
+    React.createElement(DetailValue, { label: "Role" }, tab.role ?? PROBE_NOT_RECORDED),
+    React.createElement(DetailValue, { label: "Conversation digest" }, tab.conversationKey ?? "Unverified"),
+    React.createElement(DetailValue, { label: "Verified" }, probeTimestamp(tab.verifiedAt)),
+    React.createElement(DetailValue, { label: "Turn lifecycle" }, decision?.lifecycle ?? NOT_OBSERVED_LABEL),
+    React.createElement(DetailValue, { label: "Last decision" }, decision ? `${decision.decision}: ${decision.reason}` : NOT_OBSERVED_LABEL),
+    React.createElement(DetailValue, { label: "Decided" }, probeTimestamp(decision?.observedAt)),
+    React.createElement(DetailValue, { label: "In-flight dispatch" }, tab.inFlightDispatchId ?? "None"),
+    tab.revokedReason && React.createElement(DetailValue, { label: "Revoked" }, tab.revokedReason)
+  );
+  return React.createElement(
+    "li",
+    { className: "rounded border border-border p-3", key: tab.enrollmentId },
+    React.createElement(
+      "a",
+      { className: MONO_META_CLASS, href: `https://chatgpt.com/c/${tab.browserConversationId}`, rel: "noreferrer", target: "_blank" },
+      `chatgpt.com/c/${tab.browserConversationId}`
+    ),
+    details
+  );
+}
+
+function enrolledBrowserTabs(tabs: ChatgptGoalsStatus["browserTabs"]): React.ReactElement {
+  if (tabs === null) {
+    return React.createElement("p", { className: MUTED_BODY_CLASS }, "Enrolled browser tabs are unavailable.");
+  }
+  const live = tabs.filter((tab) => tab.status !== "revoked");
+  if (live.length === 0) {
+    return React.createElement(
+      "p",
+      { className: MUTED_BODY_CLASS },
+      "No enrolled browser tab. Focus a ChatGPT conversation in Chrome and run `pnpm autodev -- gateway goal-tabs enroll`."
+    );
+  }
+  return React.createElement(
+    "details",
+    { open: true },
+    React.createElement("summary", { className: "cursor-pointer font-medium" }, "Enrolled browser tabs"),
+    React.createElement("ul", { className: "mt-2 flex flex-col gap-2" }, live.map(browserTabCard))
+  );
+}
+
 function diagnosticReceipts(probes: ChatgptGoalsStatus["diagnosticProbes"]): React.ReactElement {
   if (probes === null) {
     return React.createElement("p", { className: MUTED_BODY_CLASS }, "Automatic probe receipt history is unavailable.");
@@ -526,7 +581,14 @@ function goalsBody(goals: ChatgptGoalsStatus): React.ReactElement {
           { className: "flex flex-col gap-3" },
           ...goals.goals.map(goalCard)
         );
-  return React.createElement(React.Fragment, null, transportGrid, diagnosticReceipts(goals.diagnosticProbes), content);
+  return React.createElement(
+    React.Fragment,
+    null,
+    transportGrid,
+    enrolledBrowserTabs(goals.browserTabs),
+    diagnosticReceipts(goals.diagnosticProbes),
+    content
+  );
 }
 
 export function ChatgptGoalsPanel({

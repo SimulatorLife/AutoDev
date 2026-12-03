@@ -102,6 +102,8 @@ import {
   xacpxTaskRecordSchema,
   xacpxTaskStatusSchema
 } from "../xacpx/orchestration-contracts.ts";
+import { createBrowserContinuationCoordinator } from "./chatgpt-browser-continuation.ts";
+import type { ChatgptBrowserTabDriver } from "./chatgpt-browser-turns.ts";
 import { observeGoalFilesystemPaths } from "./chatgpt-filesystem-sandbox.ts";
 import {
   GOAL_CONTINUE_BRIDGE_TOOL,
@@ -117,9 +119,9 @@ import {
   type ChatgptGoalProviderBlocker,
   type ChatgptGoalScope
 } from "./chatgpt-goals.ts";
-import { observeCommandWorkspaceRevision } from "./command-input-revision.ts";
 import type { ChatgptSessionObserver } from "./chatgpt-session-observation.ts";
 import { createCocoIndexDaemonSupervisor } from "./cocoindex-daemon.ts";
+import { observeCommandWorkspaceRevision } from "./command-input-revision.ts";
 import type { CommandScheduler } from "./command-scheduler.ts";
 import { commandResultSchema } from "./commands-catalogue.ts";
 import {
@@ -149,11 +151,11 @@ import {
 import {
   continuationBridgeOutputSchema,
   createWorkspaceControlServer,
+  type InspectWorkspaceScopeActivity,
   nominatedWorkspacePaths,
   requestContinuationOutputSchema,
   WORKSPACE_CONTROL_SERVER,
   WORKSPACE_CONTROL_TOOLS,
-  type InspectWorkspaceScopeActivity,
   type WorkspaceControl,
   type WorkspaceScopeActivity
 } from "./workspace-control.ts";
@@ -466,6 +468,14 @@ export interface ChatgptBackendPoolOptions {
   Admits locally granted sessions to `admitted` servers.
   */
   readonly admission?: GatewayAdmission;
+  /**
+  Automatic ordinary Chat goal continuation through verified enrolled browser
+  tabs. Omitted (tests, probes): no browser is ever observed or driven.
+  */
+  readonly browserContinuation?: {
+    readonly driver: ChatgptBrowserTabDriver;
+    readonly intervalMs?: number;
+  };
   /**
   Pool-owned switch fence and settlement verification.
   */
@@ -1480,6 +1490,7 @@ class PooledBackendController {
         tools: this.spec.tools,
         control: this.workspaceControl,
         conversationKey: chatgptConversationKey,
+        conversationIdentity: chatgptConversationIdentity,
         ...(this.isExternalSwitching && {
           isWorkspaceChanging: this.isExternalSwitching
         }),
@@ -2605,6 +2616,18 @@ The digest a conversation is known by inside AutoDev.
 The raw identifier never reaches a process argument, environment or log.
 */
 function chatgptConversationKey(meta: unknown): string | null {
+  const identity = chatgptConversationIdentity(meta);
+  return identity === null
+    ? null
+    : createHash("sha256").update(identity).digest("hex").slice(0, 24);
+}
+
+/**
+The raw conversation identity. Only a verified browser tab enrollment keeps
+it (in the gateway's private goal directory) so the coordinator can inspect
+the conversation's delegated work between MCP calls.
+*/
+function chatgptConversationIdentity(meta: unknown): string | null {
   if (!isRecord(meta)) return null;
   const identity = meta[CHATGPT_CONVERSATION_META_KEY];
   if (
@@ -2613,10 +2636,7 @@ function chatgptConversationKey(meta: unknown): string | null {
     identity.length > MAX_CONVERSATION_IDENTITY_LENGTH
   )
     return null;
-  return createHash("sha256")
-    .update(identity.trim())
-    .digest("hex")
-    .slice(0, 24);
+  return identity.trim();
 }
 
 type ConversationScopedSpec = Extract<PooledBackendSpec, { kind: "stdio" }> & {
@@ -3907,6 +3927,34 @@ export async function startChatgptBackendPool(
     );
   }
 
+  const workspaceControl = options.admission?.workspaceControl;
+  const browserTabs = workspaceControl?.browserTabs;
+  const browserContinuation = browserTabs && workspaceControl && options.browserContinuation
+    ? createBrowserContinuationCoordinator({
+        goals: workspaceControl.goals,
+        enrollments: browserTabs,
+        driver: options.browserContinuation.driver,
+        resolveScope(conversationKey, role) {
+          if (switching.has(switchKey(conversationKey, role))) return null;
+          const binding = workspaceControl.get(conversationKey, role);
+          return binding && { conversationKey, role, workspace: binding.workspace, session: binding.session };
+        },
+        inspectActivity: inspectScopeActivity,
+        conversationMetadata: (identity) => ({ [CHATGPT_CONVERSATION_META_KEY]: identity }),
+        record: (event) => {
+          void (async () => {
+            try {
+              const telemetry = await loadSharedTelemetry();
+              telemetry.recordGoalBrowserContinuation(event);
+            } catch {
+              // Telemetry is best effort; the decision is already persisted.
+            }
+          })();
+        }
+      })
+    : null;
+  browserContinuation?.start(options.browserContinuation?.intervalMs);
+
   const server = createServer((request, response) => {
     void (async () => {
       if (!timingSafeBearerMatch(request.headers.authorization, token)) {
@@ -4117,6 +4165,7 @@ export async function startChatgptBackendPool(
         Array.from(controllers, ([name, ctrl]) => [name, ctrl.stats()])
       ),
     close: async () => {
+      await browserContinuation?.stop();
       const serverClosed = new Promise<void>((resolve) =>
         server.close(() => resolve())
       );

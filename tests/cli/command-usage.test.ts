@@ -127,7 +127,7 @@ test("a command invoked without its subcommand names the values it accepts", () 
     [
       "gateway",
       "gateway command",
-      "check-tasks, check-tools, check-xacpx, external, or goals"
+      "check-tasks, check-tools, check-xacpx, external, goals, or goal-tabs"
     ],
     [
       "xacpx",
@@ -208,7 +208,7 @@ function acceptedList(command: string): string {
       return "list, or release";
     }
     case "gateway": {
-      return "check-tasks, check-tools, check-xacpx, external, or goals";
+      return "check-tasks, check-tools, check-xacpx, external, goals, or goal-tabs";
     }
     case "xacpx": {
       return "list, inspect, reconcile, inspect-live, reconcile-live, inspect-offline, or reconcile-offline";

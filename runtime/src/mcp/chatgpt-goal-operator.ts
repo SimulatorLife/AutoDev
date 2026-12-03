@@ -13,6 +13,11 @@ import {
 } from "../xacpx/coordinator-journal.ts";
 import { TERMINAL_XACPX_TASK_STATES } from "../xacpx/orchestration-contracts.ts";
 import {
+  type BrowserTabEnrollmentView,
+  createBrowserEnrollmentStore,
+  toBrowserTabEnrollmentView
+} from "./chatgpt-browser-enrollments.ts";
+import {
   type ChatgptGoalOperatorAction,
   type ChatgptGoalOperatorRecord,
   type ChatgptGoalScope,
@@ -133,6 +138,12 @@ export function applyGatewayOperatorGoalAction(codexHome: string, action: Chatgp
       verifyGoalWorkSettlement(codexHome, scopeDigest, store, operation)
   });
   return store.applyOperatorAction(action);
+}
+
+export function listGatewayBrowserTabs(codexHome: string): BrowserTabEnrollmentView[] {
+  return createBrowserEnrollmentStore(path.join(mcpGatewayDirectory(codexHome), "goals"))
+    .list()
+    .map(toBrowserTabEnrollmentView);
 }
 
 export function listGatewayOperatorGoalProbes(codexHome: string) {

@@ -1518,3 +1518,111 @@ test("a Gemini reply keeps the line breaks the page shows inside a paragraph", a
     await browser.close();
   }
 });
+
+/**
+The ChatGPT turn journal AutoDev's enrolled-tab continuation observes.
+*/
+interface ChatGPTTurnUtilities {
+  isGenerating: (page: unknown) => Promise<boolean>;
+  getChatGPTTurnState: (page: unknown) => Promise<{
+    host: string;
+    conversationId: string | null;
+    lastRole: string | null;
+    lastAssistantFinal: boolean;
+    lastUserPromptId: string | null;
+    composerReady: boolean;
+    composerHasDraft: boolean;
+    generating: boolean;
+    journal: {
+      generating: boolean;
+      generations: number;
+      generationStartedAt: number | null;
+      generationEndedAt: number | null;
+      stopActivatedAt: number | null;
+      humanInputAt: number | null;
+    };
+  }>;
+  setChatGPTAutomatedInput: (page: unknown, isAutomated: boolean) => Promise<boolean>;
+}
+
+test("the ChatGPT turn journal sees a rendered stop control, never its collapsed copy, and keeps automated typing apart", async () => {
+  const utilities = (await chatgptAdapter()) as unknown as ChatGPTTurnUtilities | null;
+  if (utilities === null) return;
+  const browser = await headlessChromium();
+  if (browser === null) return;
+  try {
+    const page = await browser.newPage();
+    const conversation = "6b119978-6f5c-83e8-950b-a11aa23bc2a2";
+    // Served locally: nothing reaches chatgpt.com.
+    await page.route("https://chatgpt.com/**", (route) => route.fulfill({
+      contentType: "text/html",
+      body: `<!doctype html><html><body><main>
+        <div data-chatgpt-search-unit-key="t1:user" data-accepted-prompt-id="prompt-1">Name a fruit.</div>
+        <div id="answer" data-chatgpt-search-unit-key="t1:assistant" data-final-response="true">Apple.</div>
+      </main>
+      <form data-chatgpt-composer>
+        <div id="prompt-textarea" contenteditable="true"></div>
+        <button id="stop" type="button" aria-label="Stop" style="width:0;height:0;padding:0;border:0"></button>
+      </form></body></html>`
+    }));
+    await page.goto(`https://chatgpt.com/c/${conversation}`);
+    const adapterPage = { evaluate: (script: string) => page.evaluate(script) };
+    const settle = () => page.waitForTimeout(250);
+
+    assert.equal(await utilities.isGenerating(adapterPage), false);
+    assert.partialDeepStrictEqual(await utilities.getChatGPTTurnState(adapterPage), {
+      host: "chatgpt.com",
+      conversationId: conversation,
+      lastRole: "assistant",
+      lastAssistantFinal: true,
+      lastUserPromptId: "prompt-1",
+      composerReady: true,
+      composerHasDraft: false,
+      generating: false,
+      journal: { generating: false, generations: 0, stopActivatedAt: null }
+    });
+
+    // A turn starts: the composer renders its stop control.
+    await page.evaluate(`(() => {
+      document.querySelector("main").insertAdjacentHTML("beforeend",
+        '<div data-chatgpt-search-unit-key="t2:user" data-accepted-prompt-id="prompt-2">Name an animal.</div>' +
+        '<div id="streaming" data-chatgpt-search-unit-key="t2:assistant">Ca</div>');
+      document.getElementById("stop").setAttribute("style", "width:24px;height:24px");
+    })()`);
+    await settle();
+    assert.equal(await utilities.isGenerating(adapterPage), true);
+    const generating = await utilities.getChatGPTTurnState(adapterPage);
+    assert.partialDeepStrictEqual(generating, {
+      generating: true, lastUserPromptId: "prompt-2", lastAssistantFinal: false,
+      journal: { generating: true, generations: 1 }
+    });
+
+    // The human stops it; the site marks the partial answer final.
+    await page.click("#stop");
+    await page.evaluate(`(() => {
+      document.getElementById("stop").setAttribute("style", "width:0;height:0;padding:0;border:0");
+      document.getElementById("streaming").setAttribute("data-final-response", "true");
+    })()`);
+    await settle();
+    const stopped = await utilities.getChatGPTTurnState(adapterPage);
+    assert.equal(stopped.generating, false);
+    assert.equal(stopped.journal.generating, false);
+    assert.ok(stopped.journal.stopActivatedAt !== null &&
+      stopped.journal.generationStartedAt !== null &&
+      stopped.journal.stopActivatedAt >= stopped.journal.generationStartedAt);
+    assert.ok(stopped.journal.generationEndedAt !== null);
+
+    // Automated typing is not human steering; the human's is.
+    assert.equal(await utilities.setChatGPTAutomatedInput(adapterPage, true), true);
+    await page.click("#prompt-textarea");
+    await page.keyboard.type("continue");
+    assert.equal((await utilities.getChatGPTTurnState(adapterPage)).journal.humanInputAt, null);
+    assert.equal(await utilities.setChatGPTAutomatedInput(adapterPage, false), true);
+    await page.keyboard.type(" please");
+    const human = await utilities.getChatGPTTurnState(adapterPage);
+    assert.equal(human.composerHasDraft, true);
+    assert.ok(human.journal.humanInputAt !== null);
+  } finally {
+    await browser.close();
+  }
+});

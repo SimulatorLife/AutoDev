@@ -7,7 +7,11 @@ import path from "node:path";
 import { SpanStatusCode } from "@opentelemetry/api";
 import {
   buildReconciliationView,
+  CHATGPT_GOALS_CONTROL_PATH,
+  CHATGPT_GOALS_SCHEMA_ID,
   CHATGPT_TUNNEL_CONTROL_PATH,
+  chatgptGoalOperatorMutationSchema,
+  type ChatgptGoalsStatus,
   CONTROL_API_CONTRACT,
   CONTROL_API_EVALUATIONS_SCHEMA_ID,
   CONTROL_API_MCP_RUNTIME_SCHEMA_ID,
@@ -67,10 +71,6 @@ import {
   controlApiWorkspacePatchRequestSchema,
   type ControlApiWorkspacePatchResponse,
   type ControlApiWorkspacesResponse,
-  CHATGPT_GOALS_CONTROL_PATH,
-  CHATGPT_GOALS_SCHEMA_ID,
-  chatgptGoalOperatorMutationSchema,
-  type ChatgptGoalsStatus,
   EXTERNAL_WORKSPACE_ADMISSION_CONTROL_PATH,
   EXTERNAL_WORKSPACE_ADMISSION_SCHEMA_ID,
   externalWorkspaceAdmissionMutationSchema,
@@ -172,13 +172,14 @@ import {
   WEB_SEARCH_TOOL
 } from "@simulatorlife/autodev-runtime/shared/tool-names";
 
-import { hasGoalContinuationWidget } from "../mcp/chatgpt-goal-ui.ts";
 import {
   applyGatewayOperatorGoalAction,
   GoalWorkSettlementError,
+  listGatewayBrowserTabs,
   listGatewayOperatorGoalProbes,
   listGatewayOperatorGoals
 } from "../mcp/chatgpt-goal-operator.ts";
+import { hasGoalContinuationWidget } from "../mcp/chatgpt-goal-ui.ts";
 import {
   admitExternalWorkspace,
   ExternalWorkspaceAdmissionError,
@@ -7284,13 +7285,26 @@ function observedDiagnosticProbes(codexHome: string): ChatgptGoalsStatus["diagno
   }
 }
 
+function observedBrowserTabs(codexHome: string): ChatgptGoalsStatus["browserTabs"] {
+  try {
+    return listGatewayBrowserTabs(codexHome);
+  } catch {
+    return null;
+  }
+}
+
 function chatgptGoalsView(codexHome: string): ChatgptGoalsStatus {
   const records = listGatewayOperatorGoals(codexHome);
   const widgetRoles = installedGoalWidgetRoles(codexHome);
+  const browserTabs = observedBrowserTabs(codexHome);
   return {
     schema: CHATGPT_GOALS_SCHEMA_ID,
     observedAt: new Date().toISOString(),
-    automaticContinuationTransport: "unqualified",
+    // Qualified only per verified enrolled tab; never a global capability.
+    automaticContinuationTransport: browserTabs?.some((tab) => tab.status === "verified")
+      ? "qualified"
+      : "unqualified",
+    browserTabs,
     userConfirmedContinuationTransport: widgetRoles === null
       ? "unknown"
       : widgetRoles.length > 0 ? "configured" : "unavailable",
