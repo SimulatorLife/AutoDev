@@ -247,10 +247,15 @@ test("a failed index records no stamp, releases the lock, and retries next time"
   const f = fixture();
   t.after(f.cleanup);
   const stateDirectory = codeGraphStateDirectory(f.root, f.env);
-  assert.equal(
-    runCodeGraphWorker(f.root, { ...f.env, FAKE_CGC_EXIT: "3" }),
-    "failed"
-  );
+  const output = captureOutput(() => {
+    assert.equal(
+      runCodeGraphWorker(f.root, { ...f.env, FAKE_CGC_EXIT: "3" }),
+      "failed"
+    );
+  });
+  // The index writes to the terminal, so the child's status is the account
+  // the worker's log keeps.
+  assert.match(output.stderr, /exited with status 3/u);
   assert.equal(existsSync(join(stateDirectory, "state.json")), false);
   assert.equal(existsSync(join(stateDirectory, "lock")), false);
   assert.equal(runCodeGraphWorker(f.root, f.env), "indexed");
@@ -313,10 +318,9 @@ test("ensureCodeGraph starts a worker for the checkout's top level only", (t) =>
 /**
 The reason a check prints has to be the reason the child gave.
 
-A command that exits non-zero leaves Node's own message as "Command failed:
-<path> <args>", which names the command and nothing else. The operator who
+The bare fact that a command exited non-zero names nothing. The operator who
 has to act on it needs the database the command was using and the reason it
-did not answer.
+did not answer, read from the child's own output.
 */
 function captureOutput(callback: () => void): {
   readonly stdout: string;

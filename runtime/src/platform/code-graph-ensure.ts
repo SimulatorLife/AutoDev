@@ -11,7 +11,7 @@ run, and otherwise does nothing. Its lock, freshness stamp, and log live in
 AutoDev's own state directory, never in the repository.
 */
 
-import { execFileSync, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   closeSync,
@@ -46,6 +46,11 @@ import {
 } from "../shared/private-service-files.ts";
 import { tryAcquireRuntimeDirectoryLease } from "../shared/runtime-directory-lease.ts";
 import { compareStrings } from "../shared/sorting.ts";
+import {
+  type CommandOptions,
+  type CommandOutcome,
+  runCommandSync
+} from "../shared/subprocess.ts";
 
 const WORKER_FLAG = "--worker";
 const REPOSITORIES_QUERY =
@@ -81,15 +86,11 @@ export type CodeGraphWorkerResult =
 The repository's git top level, or null outside a git checkout.
 */
 export function gitRoot(cwd: string): string | null {
-  try {
-    return execFileSync("git", ["rev-parse", "--show-toplevel"], {
-      cwd,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"]
-    }).trim();
-  } catch {
-    return null;
-  }
+  const result = runCommandSync("git", ["rev-parse", "--show-toplevel"], {
+    cwd,
+    stdio: ["ignore", "pipe", "ignore"]
+  });
+  return result.status === 0 ? result.stdout.trim() : null;
 }
 
 /**
@@ -107,9 +108,8 @@ export function codeGraphStateDirectory(
 }
 
 function git(root: string, arguments_: string[]): string {
-  return execFileSync("git", arguments_, {
+  return commandOutput("git", arguments_, {
     cwd: root,
-    encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"]
   });
 }
@@ -273,24 +273,18 @@ function indexedRepositories(
   binary: string,
   environment: NodeJS.ProcessEnv
 ): CodeGraphRepositorySummary[] {
-  let output: string;
-  try {
-    const queryEnvironment: NodeJS.ProcessEnv = {
-      ...environment,
-      COLUMNS: CGC_QUERY_COLUMNS,
-      FORCE_COLOR: "",
-      NO_COLOR: "1",
-      TTY_COMPATIBLE: "0"
-    };
-    delete queryEnvironment.TERM;
-    output = execFileSync(binary, ["query", REPOSITORIES_QUERY], {
-      encoding: "utf8",
-      env: queryEnvironment,
-      stdio: ["ignore", "pipe", "pipe"]
-    });
-  } catch (error) {
-    throw new Error(failureReason(error), { cause: error });
-  }
+  const queryEnvironment: NodeJS.ProcessEnv = {
+    ...environment,
+    COLUMNS: CGC_QUERY_COLUMNS,
+    FORCE_COLOR: "",
+    NO_COLOR: "1",
+    TTY_COMPATIBLE: "0"
+  };
+  delete queryEnvironment.TERM;
+  const output = commandOutput(binary, ["query", REPOSITORIES_QUERY], {
+    env: queryEnvironment,
+    stdio: ["ignore", "pipe", "pipe"]
+  });
   const start = output.search(JSON_RESULT_START);
   if (start < 0)
     throw new Error("codegraphcontext query returned no JSON result");
@@ -338,36 +332,47 @@ export function inspectCodeGraphRepository(
 }
 
 /**
-The child's own account of a failed CodeGraphContext command.
+The standard output of a command that has to succeed, through the Runtime's
+one subprocess runner. A command that exits non-zero, or never produces a
+status at all, throws with the child's own account of why.
+*/
+function commandOutput(
+  command: string,
+  arguments_: readonly string[],
+  options: CommandOptions
+): string {
+  const result = runCommandSync(command, arguments_, options);
+  if (result.status === 0) return result.stdout;
+  throw new Error(failureReason(result), { cause: result.error });
+}
 
-Node's message for a command that exited non-zero is "Command failed: <path>
-<args>", which names the command and nothing else. The reason is in the
-child's output: which database it was using, and why the connection did not
-hold. A graph that cannot be reached is a graph whose reason has to be read
-out of it rather than inferred from the fact that it failed.
+/**
+The child's own account of a failed command.
+
+The bare fact that a command failed names nothing the operator can act on.
+The reason is in the child's output: which database it was using, and why
+the connection did not hold. A graph that cannot be reached is a graph whose
+reason has to be read out of it rather than inferred from the fact that it
+failed.
 
 A traceback's frames are dropped: they say which line of which library
 failed, not why. The cause is the last unindented line, and the database the
-command reached is named by the first.
+command reached is named by the first. A child that said nothing (its output
+went to the terminal, or it never started) is described by its status, or by
+the runner's account of why it produced none.
 */
-function failureReason(error: unknown): string {
-  const failure = error as {
-    readonly stdout?: Buffer | string;
-    readonly stderr?: Buffer | string;
-  };
-  const text = [failure.stderr, failure.stdout]
-    .map((part) =>
-      typeof part === "string" ? part : (part?.toString("utf8") ?? "")
-    )
-    .join("\n");
-  const lines = text
+function failureReason(result: CommandOutcome): string {
+  const lines = `${result.stderr}\n${result.stdout}`
     .split("\n")
     .map((line) => line.trim())
     .filter((line) => line !== "");
   const database = lines.find((line) => line.startsWith("Using database:"));
   const cause = lines.findLast((line) => !line.startsWith(" ")) ?? "";
   const reason = [database, cause].filter((part) => part !== "").join(" — ");
-  return reason === "" ? "the command failed without saying why" : reason;
+  if (reason !== "") return reason;
+  return result.status === null
+    ? (result.error?.message ?? "the command did not exit")
+    : `the command exited with status ${result.status} without saying why`;
 }
 
 /**
@@ -465,7 +470,7 @@ export function runCodeGraphWorker(
     // interrupted or failed refresh can never leave a stale stamp matching a
     // partial or zero-symbol index.
     rmSync(stateFile, { force: true });
-    execFileSync(
+    commandOutput(
       binary,
       isIndexed
         ? ["update", "--quiet", root]
