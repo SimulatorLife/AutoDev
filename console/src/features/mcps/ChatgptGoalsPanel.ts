@@ -519,8 +519,10 @@ function enrolledBrowserTabs(tabs: ChatgptGoalsStatus["browserTabs"]): React.Rea
   if (tabs === null) {
     return React.createElement("p", { className: MUTED_BODY_CLASS }, "Enrolled browser tabs are unavailable.");
   }
-  const live = tabs.filter((tab) => tab.status !== "revoked");
-  if (live.length === 0) {
+  const visible = tabs.filter((tab) =>
+    tab.status !== "revoked" || tab.lastDecision?.decision === "tab_closed"
+  );
+  if (visible.length === 0) {
     return React.createElement(
       "p",
       { className: MUTED_BODY_CLASS },
@@ -531,7 +533,7 @@ function enrolledBrowserTabs(tabs: ChatgptGoalsStatus["browserTabs"]): React.Rea
     "details",
     { open: true },
     React.createElement("summary", { className: "cursor-pointer font-medium" }, "Enrolled browser tabs"),
-    React.createElement("ul", { className: "mt-2 flex flex-col gap-2" }, live.map(browserTabCard))
+    React.createElement("ul", { className: "mt-2 flex flex-col gap-2" }, visible.map(browserTabCard))
   );
 }
 

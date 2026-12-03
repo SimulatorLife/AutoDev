@@ -30,6 +30,7 @@ import {
     type UsageSearchParameters,
     usageViewStateFromSearchParameters
 } from "../../src/lib/server/openlit-usage.ts";
+import { usageSessionHref } from "../../src/lib/routes.ts";
 import { loadUsageActiveSessions } from "../../src/lib/server/usage-active-sessions.ts";
 import { readUsageTelemetryWithTimestamp } from "../../src/lib/server/usage-telemetry.ts";
 import { ConsolePageShell, readNodeContext, ResourceUnavailable } from "../_console.ts";
@@ -184,6 +185,7 @@ function sessionViewState(state: ReturnType<typeof usageViewStateFromSearchParam
     return {
         sessionId,
         range: sessionRange(state.selection),
+        ...(state.selection.customRange !== undefined && { customRange: state.selection.customRange }),
         tab: state.tab,
         spanOffset: state.spanOffset,
         spanLimit: state.spanLimit,
@@ -534,18 +536,14 @@ async function renderSessionScopedPage(
     const spansEvidence = spansResult.kind === "ok" ? spansResult.data : null;
     const spansFailureValue = spansResult.kind === "ok" ? null : spansFailureFor(spansResult);
 
-    const spanHrefFor = (offset: number): string => {
-        const parameters2 = new URLSearchParams({
-            range: viewState.range,
-            sessionId,
+    const spanHrefFor = (offset: number): string =>
+        usageSessionHref(viewState, {
             tab: "spans",
-            spanLimit: String(viewState.spanLimit),
+            spanLimit: viewState.spanLimit,
             spanSort: viewState.spanSort,
-            spanOffset: String(offset)
+            spanOffset: offset,
+            spanId: selectedSpanId
         });
-        if (selectedSpanId !== undefined) parameters2.set("spanId", selectedSpanId);
-        return `/usage?${parameters2.toString()}`;
-    };
 
     return React.createElement(UsageView, {
         selection: state.selection,

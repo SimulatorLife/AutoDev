@@ -838,6 +838,68 @@ test("OneJev-local counts a retried attempt as a provider attempt, not a logical
   assert.equal(policy.usage().decisionsReturned, 1);
 });
 
+test("OneJev-local retries a gateway status once and decides from the second answer", async () => {
+  let calls = 0;
+  const { policy, makeRequest } = scenario({
+    fetchImpl: async () => {
+      calls += 1;
+      return calls === 1
+        ? new Response("warming up", { status: 503 })
+        : systemOneResponse();
+    }
+  });
+
+  const decision = await policy.decide(makeRequest());
+
+  assert.equal(decision.status, "act");
+  assert.equal(calls, 2);
+  assert.equal(policy.usage().logicalRequests, 1);
+  assert.equal(policy.usage().providerAttempts, 2);
+});
+
+test("OneJev-local reports the last gateway status once its retry is spent", async () => {
+  let calls = 0;
+  const { policy, makeRequest } = scenario({
+    fetchImpl: async () => {
+      calls += 1;
+      return new Response("bad gateway", { status: 502 });
+    }
+  });
+
+  await assert.rejects(
+    policy.decide(makeRequest()),
+    (error: unknown) =>
+      error instanceof OneJevLocalPolicyError &&
+      error.code === "onejev-http-error" &&
+      error.message.includes("502")
+  );
+  assert.equal(calls, 2);
+  assert.equal(policy.usage().providerAttempts, 2);
+  assert.equal(policy.usage().decisionsReturned, 0);
+});
+
+test("OneJev-local does not retry once the session deadline has passed", async () => {
+  let clock = 0;
+  let calls = 0;
+  const { policy, makeRequest } = scenario({
+    now: () => clock,
+    fetchImpl: async () => {
+      calls += 1;
+      clock = 10_000;
+      throw new Error("connection reset");
+    }
+  });
+
+  await assert.rejects(
+    policy.decide(makeRequest({ deadlineMonotonicMs: 5000 })),
+    (error: unknown) =>
+      error instanceof OneJevLocalPolicyError &&
+      error.code === "onejev-deadline-exceeded"
+  );
+  assert.equal(calls, 1);
+  assert.equal(policy.usage().providerAttempts, 1);
+});
+
 test("OneJev-local usage reports the counters of the episode it served", async () => {
   const { policy, makeRequest } = scenario({
     fetchImpl: async () => systemOneResponse()
@@ -899,6 +961,8 @@ test("OneJev-local reports a server rejection as an HTTP failure, never as a dec
   );
   assert.equal(policy.usage().decisionsReturned, 0);
   assert.equal(policy.usage().logicalRequests, 1);
+  // A server error that is not a gateway status would fail the same way again.
+  assert.equal(policy.usage().providerAttempts, 1);
 });
 
 test("OneJev-local reports the upstream's own readiness, and refuses a route with no image root", async () => {

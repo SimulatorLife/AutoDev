@@ -41,6 +41,38 @@ test("gateway goal-tabs CLI validates its subcommands and flags", async () => {
   await assert.rejects(dispatchGatewayCommand("goal-tabs", ["revoke", "--tab", ENROLLMENT], backend()), ConfigError);
 });
 
+test("gateway goal-tabs list preserves the closed-tab decision and reason", async () => {
+  const reason = "The enrolled tab was closed.";
+  const closedTab = {
+    ...TAB,
+    revokedReason: reason,
+    lastDecision: {
+      decision: "tab_closed" as const,
+      lifecycle: null,
+      reason,
+      observedAt: "2026-12-03T00:01:00.000Z"
+    }
+  };
+  const output: string[] = [];
+  const originalWrite = process.stdout.write;
+  process.stdout.write = ((chunk: string | Uint8Array) => {
+    output.push(String(chunk));
+    return true;
+  }) as typeof process.stdout.write;
+  let status: number;
+  try {
+    status = await dispatchGatewayCommand("goal-tabs", ["list"], backend({ goalTabsList: () => [closedTab] }));
+  } finally {
+    process.stdout.write = originalWrite;
+  }
+
+  assert.equal(status, 0);
+  const listing = JSON.parse(output.join("")) as { tabs: typeof closedTab[] };
+  assert.equal(listing.tabs[0]?.lastDecision.decision, "tab_closed");
+  assert.equal(listing.tabs[0]?.lastDecision.reason, reason);
+  assert.equal(listing.tabs[0]?.revokedReason, reason);
+});
+
 test("gateway goal-tabs CLI reports enrollment, revocation and failures through its exit code", async () => {
   assert.equal(await dispatchGatewayCommand("goal-tabs", ["list"], backend()), 0);
   assert.equal(await dispatchGatewayCommand("goal-tabs", ["enroll"], backend()), 0);

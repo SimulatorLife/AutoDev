@@ -144,6 +144,32 @@ test("the spans tab pages through a session longer than one page", async ({
   expect(new URL(page.url()).searchParams.get("sessionId")).toBe(SESSION_ID);
 });
 
+test("custom session dates survive tab navigation and span pagination", async ({ page }) => {
+  const startDate = "2026-09-03";
+  const endDate = "2026-09-08";
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto(`/usage?range=CUSTOM&startDate=${startDate}&endDate=${endDate}&sessionId=${SESSION_ID}`);
+  await waitForPageContent(page);
+
+  const assertScope = () => {
+    const params = new URL(page.url()).searchParams;
+    expect(params.get("sessionId")).toBe(SESSION_ID);
+    expect(params.get("range")).toBe("CUSTOM");
+    expect(params.get("startDate")).toBe(startDate);
+    expect(params.get("endDate")).toBe(endDate);
+  };
+  for (const tab of ["threads", "failures", "requests", "spans"]) {
+    await page.locator(`[data-tab-item="${tab}"]`).click();
+    await page.waitForURL((url) => url.searchParams.get("tab") === tab);
+    assertScope();
+  }
+  const pagination = page.getByRole("navigation", { name: "Spans pagination" });
+  await pagination.getByRole("link", { name: "Page 5" }).click();
+  await page.waitForURL((url) => url.searchParams.get("spanOffset") === "200");
+  assertScope();
+  await expect(pagination).toContainText("201–250 of 250");
+});
+
 test("an invalid session id fails closed and keeps the fleet off the page", async ({
   page
 }) => {

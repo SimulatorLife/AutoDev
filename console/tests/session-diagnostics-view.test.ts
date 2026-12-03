@@ -26,16 +26,19 @@ import {
   type SessionDiagnosticsViewState
 } from "../src/features/usage/SessionDiagnosticsView.ts";
 import { UsageFleetDiagnosticsView } from "../src/features/usage/UsageFleetDiagnosticsView.ts";
+import { usageSessionHref } from "../src/lib/routes.ts";
 
 function render(
   tab: string,
   threadId?: string,
-  report = sessionDiagnosticsReport()
+  report = sessionDiagnosticsReport(),
+  customRange?: SessionDiagnosticsViewState["customRange"]
 ): string {
   assert.ok(isSessionDiagnosticsReport(report));
   const state: SessionDiagnosticsViewState = {
     sessionId: DIAGNOSTICS_SESSION_ID,
-    range: "24H",
+    range: customRange ? "CUSTOM" : "24H",
+    ...(customRange && { customRange }),
     tab,
     spanOffset: 0,
     spanLimit: 50,
@@ -58,6 +61,46 @@ function render(
     })
   );
 }
+
+test("session navigation keeps the exact custom historical date bounds", () => {
+  const customRange = { startDate: "2026-09-03", endDate: "2026-09-08" };
+  for (const tab of ["overview", "threads", "failures", "requests", "spans"]) {
+    const markup = render(tab, undefined, sessionDiagnosticsReport(), customRange);
+    const links = [...markup.matchAll(/href="(\/usage\?[^"]+)"/gu)]
+      .map((match) => {
+        const href = match[1];
+        assert.ok(href);
+        return new URL(href.replaceAll("&amp;", "&"), "https://console.invalid").searchParams;
+      })
+      .filter((params) => params.get("sessionId") === DIAGNOSTICS_SESSION_ID);
+    assert.ok(links.length >= 5, tab);
+    for (const params of links) {
+      assert.equal(params.get("range"), "CUSTOM");
+      assert.equal(params.get("startDate"), customRange.startDate);
+      assert.equal(params.get("endDate"), customRange.endDate);
+    }
+  }
+});
+
+test("shared session URL builder preserves custom span paging and preset scope", () => {
+  const scope = {
+    sessionId: DIAGNOSTICS_SESSION_ID,
+    range: "CUSTOM",
+    customRange: { startDate: "2026-09-03", endDate: "2026-09-08" },
+    tab: "spans"
+  };
+  const changes = { spanOffset: 200, spanLimit: 50, spanSort: "asc", spanId: "abc" };
+  const params = new URL(usageSessionHref(scope, changes), "https://console.invalid").searchParams;
+  assert.equal(params.get("sessionId"), DIAGNOSTICS_SESSION_ID);
+  assert.equal(params.get("startDate"), scope.customRange.startDate);
+  assert.equal(params.get("endDate"), scope.customRange.endDate);
+  assert.equal(params.get("spanOffset"), "200");
+  assert.equal(params.get("spanId"), "abc");
+  const preset = new URL(usageSessionHref({ ...scope, range: "24H" }, changes), "https://console.invalid").searchParams;
+  assert.equal(preset.get("range"), "24H");
+  assert.equal(preset.has("startDate"), false);
+  assert.equal(preset.has("endDate"), false);
+});
 
 test("the threads table shows authoritative per-thread routed providers", () => {
   const report = sessionDiagnosticsReport();

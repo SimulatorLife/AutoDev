@@ -1,6 +1,6 @@
 {
   "$schema": "https://github.com/dyoshikawa/rulesync/releases/latest/download/permissions-schema.json",
-  // Canonical source for portable tool, command, and CLI permissions.
+  // Canonical source for portable tool, command, CLI, and local filesystem MCP permissions.
   //
   // Scope boundary:
   // - Applied to `codexcli` ($CODEX_HOME/config.toml permission/tool keys and
@@ -91,6 +91,7 @@
       "~/.codex/**": "allow",
       "~/.claude/**": "allow",
       "~/.gemini/**": "allow",
+      "~/.agy/**": "allow",
       "~/.minimax/**": "allow",
       "~/.mmx/**": "allow",
       "~/.opencli/**": "allow",
@@ -155,6 +156,19 @@
     "mcp__playtest": {
       "*": "deny"
     }
+  },
+  // The local filesystem MCP grants existing directories only. Keep these
+  // narrower than the CLI read globs because the MCP grants entire subtrees.
+  "autodev-filesystem": {
+    "localReadOnlyDirectories": [
+      "~/.codex/prompts",
+      "~/.claude/skills",
+      "~/.claude/plans",
+      "~/.minimax/.builtin-skills",
+      "~/.minimax/plans",
+      "~/.agy/skills",
+      "~/.gemini/antigravity-cli/knowledge"
+    ]
   },
   "codexcli": {
     "base_permission_profile": ":danger-full-access",

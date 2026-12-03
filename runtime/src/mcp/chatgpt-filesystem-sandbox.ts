@@ -23,6 +23,7 @@ import {
   MCP_SERVER_PLAYWRIGHT,
   MCP_SERVER_XACPX
 } from "../shared/tool-names.ts";
+import { localFilesystemReadOnlyDirectories } from "./filesystem-server.ts";
 
 const packageName = "@modelcontextprotocol/server-filesystem";
 const sandboxExecutable = "/usr/bin/sandbox-exec";
@@ -42,6 +43,10 @@ export interface ExternalMcpBackendOptions {
   Override whether the backend enforces read-only confinement; defaults to the assigned role's contract.
   */
   readonly readOnly?: boolean;
+  /**
+  The authenticated gateway surface. Only local clients get provider read roots.
+  */
+  readonly surface?: "local" | "external";
   /**
   Canonical AutoDev role governing this backend's capabilities.
   */
@@ -121,20 +126,20 @@ function resolveDirectNodeExecutable(node: string, cwd: string): string {
   return resolved;
 }
 
-function externalSkillReadRoots(
+function filesystemReadOnlyRoots(
   workspace: string,
   repositoryRoot: string,
-  explicitRoots?: readonly string[]
+  runtimeSource: string,
+  home: string,
+  options: ExternalMcpBackendOptions
 ): string[] {
-  const roots = explicitRoots ?? resolveSkillRoots(repositoryRoot);
-  return [
-    ...new Set(
-      roots
-        .filter((directory) => existsSync(directory))
-        .map(physicalPath)
-        .filter((directory) => !pathsOverlap(directory, workspace))
-    )
-  ];
+  const skills = options.skillRoots ?? resolveSkillRoots(repositoryRoot);
+  const providerRoots = options.surface === "local"
+    ? localFilesystemReadOnlyDirectories(runtimeSource, home)
+    : [];
+  const roots = [...skills.filter((directory) => existsSync(directory)), ...providerRoots];
+  return [...new Set(roots.map(physicalPath))]
+    .filter((directory) => !pathsOverlap(directory, workspace));
 }
 
 /**
@@ -195,10 +200,12 @@ export function externalMcpBackend(
         : manifest.bin["mcp-server-filesystem"];
     if (!entry) throw new Error("Filesystem MCP executable is missing");
     const script = realpathSync(path.join(packageRoot, entry));
-    const skillRoots = externalSkillReadRoots(
+    const readOnlyRoots = filesystemReadOnlyRoots(
       physicalWorkspace,
       repositoryRoot,
-      options.skillRoots
+      runtimeSource,
+      physicalHome,
+      options
     );
     return {
       command: sandboxExecutable,
@@ -206,13 +213,13 @@ export function externalMcpBackend(
         "-p",
         filesystemSandboxProfile(physicalWorkspace, modules, binary, {
           readOnly,
-          readOnlySkillRoots: skillRoots
+          readOnlyRoots
         }),
         binary,
         script,
         ...(readOnly ? ["--read-only"] : []),
         "--confine-roots",
-        ...skillRoots.flatMap((directory) => ["--read-only-dir", directory]),
+        ...readOnlyRoots.flatMap((directory) => ["--read-only-dir", directory]),
         "--",
         physicalWorkspace
       ]
@@ -426,14 +433,14 @@ export interface FilesystemSandboxProfileOptions {
   */
   readonly readOnly?: boolean;
   /**
-  Additional read-only skill roots mounted outside the workspace.
+  Additional read-only roots mounted outside the workspace.
   */
-  readonly readOnlySkillRoots?: readonly string[];
+  readonly readOnlyRoots?: readonly string[];
 }
 
 /**
 Default deny, including all network and arbitrary host paths.
-Reads are limited to the workspace, optional read-only skill roots, installed
+Reads are limited to the workspace, optional read-only roots, installed
 runtime modules, and system libraries. Writes are denied for read-only roles
 and strictly confined to `workspace` for writable roles. Never exposes `.env*`
 secret files (except workspace `.env.example`) or host credentials.
@@ -449,7 +456,7 @@ export function filesystemSandboxProfile(
   const subtree = (value: string) => "(subpath " + JSON.stringify(value) + ")";
   const roots = [
     workspace,
-    ...(options.readOnlySkillRoots ?? []),
+    ...(options.readOnlyRoots ?? []),
     modules,
     "/System",
     "/usr/lib",

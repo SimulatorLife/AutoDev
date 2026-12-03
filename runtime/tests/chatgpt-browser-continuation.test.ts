@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempDisposableSync } from "node:fs";
+import { mkdtempDisposableSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -17,6 +17,7 @@ import {
   createBrowserEnrollmentStore
 } from "../src/mcp/chatgpt-browser-enrollments.ts";
 import {
+  CHATGPT_TAB_GONE,
   CHATGPT_TURN_STABLE_MS,
   type ChatgptBrowserTabDriver,
   type ChatgptBrowserTabTarget,
@@ -116,29 +117,36 @@ test("a draft or recent composer input is human activity; old input is not", () 
   assert.equal(chatgptHumanActivity(turnState(), T0), null);
 });
 
+test("version-one enrollment records without page ids are rejected", () => {
+  using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-tab-enroll-v1-"));
+  writeFileSync(path.join(root.path, "browser-tabs.json"), JSON.stringify({ version: 1, enrollments: [] }));
+  assert.throws(() => createBrowserEnrollmentStore(root.path).list());
+});
+
 test("an enrollment is verified only by its own unexpired challenge, once", () => {
   using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-tab-enroll-"));
   const store = createBrowserEnrollmentStore(root.path);
   const identity = { conversationKey: SCOPE_A.conversationKey, role: "orchestrator", conversationIdentity: "conv-raw-a" };
-  const first = store.begin({ browserConversationId: BROWSER_A, openCliSession: "autodev-goal-000000000001", contextId: null, tabPage: "PAGE-ENROLL", now: T0 });
+  const first = store.begin({ browserConversationId: BROWSER_A, openCliSession: "autodev-goal-000000000001", contextId: null, pageId: "PAGE-ENROLL", now: T0 });
   assert.equal(store.confirm("x".repeat(32), { ...identity, now: T0 }), null);
   assert.equal(store.confirm(first.challenge.slice(1) + "A", { ...identity, now: T0 }), null);
   const verified = store.confirm(first.challenge, { ...identity, now: T0 + 1000 });
   assert.equal(verified?.status, "verified");
+  assert.equal(verified?.pageId, "PAGE-ENROLL");
   assert.equal(store.confirm(first.challenge, { ...identity, now: T0 + 2000 }), null);
   assert.equal(store.verifiedFor(SCOPE_A.conversationKey, "orchestrator")?.id, first.enrollment.id);
   assert.equal(store.verifiedFor(SCOPE_A.conversationKey, "reviewer"), null);
   assert.equal(store.verifiedFor(SCOPE_B.conversationKey, "orchestrator"), null);
 
   // Expired challenges revoke their enrollment.
-  const late = store.begin({ browserConversationId: BROWSER_B, openCliSession: "autodev-goal-000000000002", contextId: null, tabPage: "PAGE-ENROLL", now: T0 });
+  const late = store.begin({ browserConversationId: BROWSER_B, openCliSession: "autodev-goal-000000000002", contextId: null, pageId: "PAGE-ENROLL", now: T0 });
   assert.equal(store.confirm(late.challenge, {
     ...identity, conversationKey: SCOPE_B.conversationKey, now: T0 + BROWSER_ENROLLMENT_CHALLENGE_TTL_MS
   }), null);
   assert.equal(store.list().find((entry) => entry.id === late.enrollment.id)?.status, "revoked");
 
   // Re-enrolling the same browser conversation (another tab) replaces it.
-  const again = store.begin({ browserConversationId: BROWSER_A, openCliSession: "autodev-goal-000000000003", contextId: null, tabPage: "PAGE-ENROLL", now: T0 });
+  const again = store.begin({ browserConversationId: BROWSER_A, openCliSession: "autodev-goal-000000000003", contextId: null, pageId: "PAGE-ENROLL", now: T0 });
   assert.equal(store.list().find((entry) => entry.id === first.enrollment.id)?.status, "revoked");
   assert.equal(store.verifiedFor(SCOPE_A.conversationKey, "orchestrator"), null);
   assert.equal(store.confirm(again.challenge, { ...identity, now: T0 })?.openCliSession, "autodev-goal-000000000003");
@@ -151,7 +159,7 @@ test("an enrollment is verified only by its own unexpired challenge, once", () =
 interface FakeTab {
   state: ChatgptTurnState;
   readonly sent: string[];
-  sendResult: boolean | "throw";
+  sendResult: boolean | "throw" | "tab_gone";
   observeFails: boolean;
   /**
   The operator closed the tab: pinned commands fail and the bridge no longer
@@ -174,16 +182,12 @@ function fakeDriver(tabs: Map<string, FakeTab>): ChatgptBrowserTabDriver {
     async observe(target) {
       const entry = tab(target);
       if (entry.observeFails) throw new Error("bridge disconnected");
-      if (entry.closed) throw new Error(`Page not found: ${target.tabPage} — stale page identity`);
+      if (entry.closed) return CHATGPT_TAB_GONE;
       return entry.state;
-    },
-    async isTabOpen(target) {
-      const entry = tab(target);
-      if (entry.observeFails) throw new Error("bridge disconnected");
-      return !entry.closed;
     },
     async send(target, text) {
       const entry = tab(target);
+      if (entry.closed || entry.sendResult === "tab_gone") return CHATGPT_TAB_GONE;
       if (entry.sendResult === "throw") throw new Error("bridge reset");
       if (!entry.sendResult) return false;
       entry.sent.push(text);
@@ -193,7 +197,7 @@ function fakeDriver(tabs: Map<string, FakeTab>): ChatgptBrowserTabDriver {
     async bindFocusedTab(openCliSession) {
       const entry = tabs.values().next().value!;
       tabs.set(openCliSession, entry);
-      return { url: `https://chatgpt.com/c/${entry.state.conversationId ?? ""}`, tabPage: `PAGE-${openCliSession}` };
+      return { url: `https://chatgpt.com/c/${entry.state.conversationId ?? ""}`, pageId: `PAGE-${openCliSession}` };
     },
     async unbind() {}
   };
@@ -211,7 +215,7 @@ function setGoal(goals: ReturnType<typeof createChatgptGoalStore>, scope: Chatgp
 }
 
 function verify(store: BrowserEnrollmentStore, browserConversationId: string, scope: ChatgptGoalScope, session: string) {
-  const { challenge } = store.begin({ browserConversationId, openCliSession: session, contextId: null, tabPage: `PAGE-${session}` });
+  const { challenge } = store.begin({ browserConversationId, openCliSession: session, contextId: null, pageId: `PAGE-${session}` });
   const verified = store.confirm(challenge, {
     conversationKey: scope.conversationKey, role: scope.role, conversationIdentity: `raw-${scope.session}`
   });
@@ -457,6 +461,26 @@ test("a tab closed before delivery was observed settles its dispatch ambiguous, 
   assert.deepEqual(h.decisions.slice(-2), ["delivery_ambiguous", "tab_closed"]);
 });
 
+test("a tab gone result during send settles the dispatch before revoking", async () => {
+  const h = harness();
+  using _root = h.root;
+  setGoal(h.goals, SCOPE_A);
+  const tab = h.addTab("autodev-goal-00000000000a", BROWSER_A);
+  const { id } = verify(h.enrollments, BROWSER_A, SCOPE_A, "autodev-goal-00000000000a");
+  tab.sendResult = "tab_gone";
+
+  await h.coordinator().tick();
+
+  assert.deepEqual(tab.sent, []);
+  assert.equal(h.goals.get(SCOPE_A).goal?.inFlightDispatch?.status, "ambiguous");
+  assert.partialDeepStrictEqual(h.enrollments.list().find((entry) => entry.id === id), {
+    status: "revoked",
+    inFlight: null,
+    revokedReason: BROWSER_TAB_CLOSED_REASON,
+    observation: { decision: "tab_closed", reason: BROWSER_TAB_CLOSED_REASON }
+  });
+});
+
 test("a submission the composer refused is released without charging the budget", async () => {
   for (const sendResult of [false, "throw"] as const) {
     const h = harness();
@@ -561,6 +585,7 @@ test("enrollment submits the challenge only into a saved, idle conversation", as
   const { enrollment, submitted } = await enrollFocusedChatgptTab({ enrollments, driver: fakeDriver(tabs) });
   assert.equal(submitted, true);
   assert.equal(enrollment.status, "challenging");
+  assert.equal(enrollment.pageId, "PAGE-autodev-goal-" + enrollment.openCliSession.slice(-12));
   assert.equal(enrollment.browserConversationId, BROWSER_A);
   const challenge = /"enrollmentChallenge":"([A-Za-z0-9_-]{32})"/u.exec(tab.sent[0] ?? "")?.[1];
   assert.ok(challenge);

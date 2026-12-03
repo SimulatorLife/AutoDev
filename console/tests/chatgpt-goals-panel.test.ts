@@ -158,6 +158,35 @@ test("ChatgptGoalsPanel renders active goals, budgets, gateway-verified checks, 
   assert.match(html, /Edited chatgpt-goals\.ts/u);
 });
 
+test("ChatgptGoalsPanel keeps a closed enrolled tab and its reason visible", () => {
+  const html = renderToStaticMarkup(React.createElement(ChatgptGoalsPanel, {
+    goals: {
+      ...STATUS,
+      browserTabs: [{
+        enrollmentId: "33333333-3333-4333-8333-333333333333",
+        status: "revoked",
+        browserConversationId: "6b119978-6f5c-83e8-950b-a11aa23bc2a2",
+        conversationKey: "0123456789abcdef01234567",
+        role: "orchestrator",
+        createdAt: "2026-12-03T17:00:00.000Z",
+        verifiedAt: "2026-12-03T17:01:00.000Z",
+        revokedAt: "2026-12-03T17:05:00.000Z",
+        revokedReason: "The enrolled tab was closed.",
+        inFlightDispatchId: null,
+        lastDecision: {
+          decision: "tab_closed",
+          lifecycle: null,
+          reason: "The enrolled tab was closed.",
+          observedAt: "2026-12-03T17:05:00.000Z"
+        }
+      }]
+    }
+  }));
+  assert.match(html, /Enrollment.*revoked/u);
+  assert.match(html, /tab_closed: The enrolled tab was closed\./u);
+  assert.match(html, /Revoked.*The enrolled tab was closed\./u);
+});
+
 test("ChatgptGoalsPanel counts current bound goals separately from retained records", () => {
   const current = STATUS.goals[0]!;
   const completed = { ...current, recordKey: "b".repeat(64), title: "Finished goal record", status: "completed" as const };

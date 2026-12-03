@@ -362,7 +362,7 @@ export function createGatewayAdmission(
         context.node,
         context.home,
         context.codexHome,
-        { role, readOnly: isReadOnly, runtimeSource }
+        { role, readOnly: isReadOnly, runtimeSource, surface }
       );
       return {
         server,

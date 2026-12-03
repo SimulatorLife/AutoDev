@@ -142,30 +142,72 @@ export interface ChatgptBrowserTabTarget {
   The bound tab's page identity (CDP target id). Every command is pinned to
   it, so a closed tab fails instead of the bridge provisioning a replacement.
   */
-  readonly tabPage: string;
+  readonly pageId: string;
+}
+
+export interface ChatgptTabGoneResult {
+  readonly kind: "tab_gone";
+}
+
+export const CHATGPT_TAB_GONE: ChatgptTabGoneResult = Object.freeze({ kind: "tab_gone" });
+
+export function isChatgptTabGone(value: unknown): value is ChatgptTabGoneResult {
+  return typeof value === "object" && value !== null && "kind" in value && value.kind === "tab_gone";
 }
 
 export interface ChatgptBrowserTabDriver {
-  observe(target: ChatgptBrowserTabTarget): Promise<ChatgptTurnState>;
+  observe(target: ChatgptBrowserTabTarget): Promise<ChatgptTurnState | ChatgptTabGoneResult>;
   /**
   Type and submit `text`. `true` means the send control was activated (an
   acknowledgment, not observed delivery); `false` means nothing was submitted.
   */
-  send(target: ChatgptBrowserTabTarget, text: string): Promise<boolean>;
+  send(target: ChatgptBrowserTabTarget, text: string): Promise<boolean | ChatgptTabGoneResult>;
   /**
   Bind the operator's focused Chrome tab to a new session and report its URL
   and page identity.
   */
-  bindFocusedTab(openCliSession: string): Promise<{ readonly url: string; readonly tabPage: string }>;
-  /**
-  Whether the bridge still holds the target's page in its session. `false` is
-  the bridge's own report that the tab was closed or its binding released.
-  */
-  isTabOpen(target: ChatgptBrowserTabTarget): Promise<boolean>;
+  bindFocusedTab(openCliSession: string): Promise<{ readonly url: string; readonly pageId: string }>;
   unbind(target: ChatgptBrowserTabTarget): Promise<void>;
 }
 
 const sessionTabsSchema = z.array(z.object({ page: z.string().min(1).max(128) }));
+
+const PAGE_NOT_FOUND_PREFIX = "Page not found:";
+
+function isStalePageIdentityError(error: unknown): boolean {
+  const pending = [error];
+  const seen = new Set<unknown>();
+  while (pending.length > 0) {
+    const current = pending.pop();
+    if (!current || typeof current !== "object" || seen.has(current)) continue;
+    seen.add(current);
+    const candidate = current as { readonly message?: unknown; readonly code?: unknown; readonly cause?: unknown; readonly errors?: unknown };
+    if (candidate.code === "tab_gone" ||
+        (typeof candidate.message === "string" &&
+          (candidate.message.includes("stale page identity") || candidate.message.startsWith(PAGE_NOT_FOUND_PREFIX)))) {
+      return true;
+    }
+    if (candidate.cause) pending.push(candidate.cause);
+    if (Array.isArray(candidate.errors)) pending.push(...candidate.errors);
+  }
+  return false;
+}
+
+async function sessionTabs(page: { tabs(): Promise<unknown> }) {
+  return sessionTabsSchema.parse(await page.tabs());
+}
+
+function oneShotPage<T extends object>(page: T): T {
+  return new Proxy(page, {
+    get(target, property, receiver) {
+      if (property === "evaluate") {
+        const evaluateOnce = Reflect.get(target, "evaluateOnce", target);
+        return typeof evaluateOnce === "function" ? evaluateOnce.bind(target) : undefined;
+      }
+      return Reflect.get(target, property, receiver);
+    }
+  });
+}
 
 /**
 The OpenCLI Browser Bridge driver (the operator's own Chrome, through the
@@ -189,49 +231,55 @@ export function createOpenCliChatgptTabDriver(): ChatgptBrowserTabDriver {
     modules ??= loadOpenCliChatgpt();
     return modules;
   };
-  const pageFor = async ({ openCliSession, contextId, tabPage }: ChatgptBrowserTabTarget) => {
+  const pageFor = async ({ openCliSession, contextId, pageId }: ChatgptBrowserTabTarget) => {
     const { Page, chatgpt } = await loaded();
     const page = new Page(openCliSession, undefined, contextId ?? undefined);
-    page.setActivePage(tabPage);
+    page.setActivePage(pageId);
+    const tabs = await sessionTabs(page);
+    if (tabs.every((tab) => tab.page !== pageId)) return CHATGPT_TAB_GONE;
     return { page, chatgpt };
-  };
-  const sessionTabs = async (openCliSession: string, contextId: string | null) => {
-    const { daemon } = await loaded();
-    return sessionTabsSchema.parse(await daemon.sendCommand("tabs", {
-      op: "list",
-      session: openCliSession,
-      surface: "browser",
-      ...(contextId && { contextId })
-    }));
   };
   return {
     async observe(target) {
-      const { page, chatgpt } = await pageFor(target);
-      return chatgptTurnStateSchema.parse(await chatgpt.getChatGPTTurnState(page));
+      try {
+        const result = await pageFor(target);
+        if (isChatgptTabGone(result)) return result;
+        const { page, chatgpt } = result;
+        return chatgptTurnStateSchema.parse(await chatgpt.getChatGPTTurnState(page));
+      } catch (error) {
+        if (isStalePageIdentityError(error)) return CHATGPT_TAB_GONE;
+        throw error;
+      }
     },
     async send(target, text) {
-      const { page, chatgpt } = await pageFor(target);
-      if (!(await chatgpt.setChatGPTAutomatedInput(page, true))) return false;
       try {
-        return await chatgpt.sendChatGPTMessage(page, text);
-      } finally {
+        const result = await pageFor(target);
+        if (isChatgptTabGone(result)) return result;
+        const { page, chatgpt } = result;
+        const oncePage = oneShotPage(page);
+        if (!(await chatgpt.setChatGPTAutomatedInput(oncePage, true))) return false;
         try {
-          await chatgpt.setChatGPTAutomatedInput(page, false);
-        } catch {
-          // A closed tab has no journal left to mark.
+          return await chatgpt.sendChatGPTMessage(oncePage, text);
+        } finally {
+          try {
+            await chatgpt.setChatGPTAutomatedInput(oncePage, false);
+          } catch {
+            // A closed tab has no journal left to mark.
+          }
         }
+      } catch (error) {
+        if (isStalePageIdentityError(error)) return CHATGPT_TAB_GONE;
+        throw error;
       }
     },
     async bindFocusedTab(openCliSession) {
-      const { daemon } = await loaded();
+      const { Page, daemon } = await loaded();
+      const page = new Page(openCliSession, undefined, undefined);
       const bound = z.object({ url: z.string() }).parse(await daemon.bindTab(openCliSession));
-      const [tab, ...others] = await sessionTabs(openCliSession, null);
+      const tabs = await sessionTabs(page);
+      const [tab, ...others] = tabs;
       if (!tab || others.length > 0) throw new Error("The browser bridge did not bind exactly one tab.");
-      return { url: bound.url, tabPage: tab.page };
-    },
-    async isTabOpen({ openCliSession, contextId, tabPage }) {
-      const tabs = await sessionTabs(openCliSession, contextId);
-      return tabs.some((tab) => tab.page === tabPage);
+      return { url: bound.url, pageId: tab.page };
     },
     async unbind({ openCliSession, contextId }) {
       const { daemon } = await loaded();

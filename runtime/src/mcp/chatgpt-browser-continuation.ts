@@ -38,15 +38,18 @@ import {
 import {
   type ChatgptBrowserTabDriver,
   chatgptHumanActivity,
+  type ChatgptTabGoneResult,
   type ChatgptTabLifecycle,
   type ChatgptTabLifecycleObservation,
   type ChatgptTurnState,
-  classifyChatgptTurn
+  classifyChatgptTurn,
+  isChatgptTabGone
 } from "./chatgpt-browser-turns.ts";
 import {
   type ChatgptGoalScope,
   type ChatgptGoalStore,
-  CONTINUATION_SETTLEMENT_WINDOW_MS} from "./chatgpt-goals.ts";
+  CONTINUATION_SETTLEMENT_WINDOW_MS
+} from "./chatgpt-goals.ts";
 import type { InspectWorkspaceScopeActivity, WorkspaceScopeActivity } from "./workspace-control.ts";
 
 /**
@@ -135,23 +138,13 @@ export function createBrowserContinuationCoordinator(
     lastContinuedTurnKey = enrollment.lastContinuedTurnKey
   ) => dependencies.enrollments.update(enrollment.id, (entry) => ({ ...entry, inFlight, lastContinuedTurnKey }));
 
-  async function observe(enrollment: BrowserTabEnrollment): Promise<ChatgptTurnState | null> {
+  async function observe(
+    enrollment: BrowserTabEnrollment
+  ): Promise<ChatgptTurnState | ChatgptTabGoneResult | null> {
     try {
       return await dependencies.driver.observe(enrollment);
     } catch {
       return null;
-    }
-  }
-
-  /**
-  Whether the bridge definitely reports the enrolled tab gone. An unreachable
-  bridge is not evidence of closure.
-  */
-  async function isTabClosed(enrollment: BrowserTabEnrollment): Promise<boolean> {
-    try {
-      return !(await dependencies.driver.isTabOpen(enrollment));
-    } catch {
-      return false;
     }
   }
 
@@ -165,8 +158,7 @@ export function createBrowserContinuationCoordinator(
     inFlight: BrowserInFlightDispatch,
     scope: ChatgptGoalScope | null,
     state: ChatgptTurnState | null,
-    observed: ChatgptTabLifecycleObservation | null,
-    isTabGone = false
+    observed: ChatgptTabLifecycleObservation | null
   ): void {
     const attempt = scope ? dependencies.goals.get(scope).goal?.inFlightDispatch : null;
     if (!scope || !attempt || attempt.dispatchId !== inFlight.dispatchId || attempt.status !== "claimed") {
@@ -209,10 +201,6 @@ export function createBrowserContinuationCoordinator(
       settle("cancelled", "The composer did not submit the continuation.", "not_sent");
       return;
     }
-    if (isTabGone) {
-      settle("ambiguous", "The enrolled tab closed before delivery could be observed.", "delivery_ambiguous");
-      return;
-    }
     // Measured from the claim, like the store's own settlement window.
     if (now() - Date.parse(inFlight.claimedAt) >= BROWSER_DELIVERY_WINDOW_MS) {
       settle(
@@ -226,13 +214,51 @@ export function createBrowserContinuationCoordinator(
   }
 
   /**
-  Retire an enrollment whose tab the bridge reports gone: settle its unsettled
-  dispatch, then revoke it so it stops being observed.
+  Settle the dispatch for a closed tab before allowing its enrollment to be
+  revoked. Delivery can no longer be observed from the closed page.
   */
-  function retireClosedTab(enrollment: BrowserTabEnrollment, scope: ChatgptGoalScope | null): void {
-    if (enrollment.inFlight) settleInFlight(enrollment, enrollment.inFlight, scope, null, null, true);
-    note(enrollment, "tab_closed", null, BROWSER_TAB_CLOSED_REASON);
-    dependencies.enrollments.revoke(enrollment.id, BROWSER_TAB_CLOSED_REASON, now());
+  function settleClosedTabDispatch(enrollment: BrowserTabEnrollment): BrowserTabEnrollment | null {
+    const inFlight = enrollment.inFlight;
+    if (!inFlight) return enrollment;
+    const scope = enrollment.conversationKey && enrollment.role
+      ? dependencies.resolveScope(enrollment.conversationKey, enrollment.role)
+      : null;
+    if (!scope) return null;
+    const attempt = dependencies.goals.get(scope).goal?.inFlightDispatch;
+    if (attempt?.dispatchId === inFlight.dispatchId &&
+        (attempt.status === "claimed" || attempt.status === "pending")) {
+      const outcome = attempt.status === "pending" || inFlight.sendResult === "not_sent"
+        ? "cancelled"
+        : "ambiguous";
+      const reason = outcome === "cancelled"
+        ? "The continuation was not submitted before the enrolled tab closed."
+        : "The enrolled tab closed before delivery could be observed.";
+      dependencies.goals.settleContinuationDispatch(scope, {
+        dispatchId: inFlight.dispatchId,
+        outcome,
+        reason,
+        ...(attempt.status === "claimed" && { settlementToken: inFlight.settlementToken }),
+        now: now()
+      });
+      const remaining = dependencies.goals.get(scope).goal?.inFlightDispatch;
+      if (remaining?.dispatchId === inFlight.dispatchId &&
+          (remaining.status === "claimed" || remaining.status === "pending")) return null;
+      if (outcome === "ambiguous") note(enrollment, "delivery_ambiguous", null, reason);
+    }
+    return dependencies.enrollments.update(enrollment.id, (entry) => ({ ...entry, inFlight: null }));
+  }
+
+  /**
+  Revoke an enrollment after the bridge reports its page gone. Its dispatch is
+  settled first, as required by the enrollment store.
+  */
+  function revokeClosedTabEnrollment(enrollment: BrowserTabEnrollment): void {
+    const current = dependencies.enrollments.list().find((entry) => entry.id === enrollment.id);
+    if (!current || current.status === "revoked") return;
+    const settled = settleClosedTabDispatch(current);
+    if (!settled) return;
+    note(settled, "tab_closed", null, BROWSER_TAB_CLOSED_REASON);
+    dependencies.enrollments.revoke(settled.id, BROWSER_TAB_CLOSED_REASON, now());
   }
 
   /**
@@ -313,11 +339,12 @@ export function createBrowserContinuationCoordinator(
   async function continueEnrollment(enrollment: BrowserTabEnrollment): Promise<void> {
     const { conversationKey, role, conversationIdentity } = enrollment;
     if (!conversationKey || !role || !conversationIdentity) return;
-    const state = await observe(enrollment);
-    if (!state && await isTabClosed(enrollment)) {
-      retireClosedTab(enrollment, dependencies.resolveScope(conversationKey, role));
+    const result = await observe(enrollment);
+    if (isChatgptTabGone(result)) {
+      revokeClosedTabEnrollment(enrollment);
       return;
     }
+    const state = result;
     const observed = state ? classifyChatgptTurn(state, enrollment.browserConversationId, now()) : null;
     if (enrollment.inFlight) {
       settleInFlight(enrollment, enrollment.inFlight, dependencies.resolveScope(conversationKey, role), state, observed);
@@ -391,7 +418,12 @@ export function createBrowserContinuationCoordinator(
       return;
     }
     // Readiness can change between observation and typing: check again.
-    const latest = await observe(persisted);
+    const latestResult = await observe(persisted);
+    if (isChatgptTabGone(latestResult)) {
+      revokeClosedTabEnrollment(persisted);
+      return;
+    }
+    const latest = latestResult;
     const recheck = latest ? classifyChatgptTurn(latest, persisted.browserConversationId, now()) : null;
     if (!latest || recheck?.lifecycle !== "completed" || recheck.turnKey !== turnKey ||
         chatgptHumanActivity(latest, now())) {
@@ -403,7 +435,12 @@ export function createBrowserContinuationCoordinator(
     let sendResult: BrowserInFlightDispatch["sendResult"];
     const sentAt = new Date(now()).toISOString();
     try {
-      sendResult = (await dependencies.driver.send(persisted, prompt)) ? "acknowledged" : "not_sent";
+      const result = await dependencies.driver.send(persisted, prompt);
+      if (isChatgptTabGone(result)) {
+        revokeClosedTabEnrollment(persisted);
+        return;
+      }
+      sendResult = result ? "acknowledged" : "not_sent";
     } catch {
       sendResult = "error";
     }
@@ -477,10 +514,8 @@ export async function enrollFocusedChatgptTab(dependencies: {
   readonly driver: ChatgptBrowserTabDriver;
 }): Promise<{ readonly enrollment: BrowserTabEnrollment; readonly submitted: boolean }> {
   const openCliSession = `autodev-goal-${randomBytes(6).toString("hex")}`;
-  const { url, tabPage } = await dependencies.driver.bindFocusedTab(openCliSession);
-  const target = { openCliSession, contextId: null, tabPage };
-  const parsed = new URL(enrollableUrlSchema.parse(url));
-  const state = parsed.hostname === "chatgpt.com" ? await dependencies.driver.observe(target) : null;
+  const { url, pageId } = await dependencies.driver.bindFocusedTab(openCliSession);
+  const target = { openCliSession, contextId: null, pageId };
   const unbind = async () => {
     try {
       await dependencies.driver.unbind(target);
@@ -492,6 +527,12 @@ export async function enrollFocusedChatgptTab(dependencies: {
     await unbind();
     throw new Error(message);
   };
+  const parsed = new URL(enrollableUrlSchema.parse(url));
+  const result = parsed.hostname === "chatgpt.com" ? await dependencies.driver.observe(target) : null;
+  if (isChatgptTabGone(result)) {
+    return refuse("The focused browser tab closed before it could be enrolled.");
+  }
+  const state = result;
   if (!state?.conversationId) {
     return refuse("Focus a saved ChatGPT conversation (https://chatgpt.com/c/<id>) in Chrome, then enroll again.");
   }
@@ -501,11 +542,12 @@ export async function enrollFocusedChatgptTab(dependencies: {
     browserConversationId: state.conversationId,
     openCliSession,
     contextId: null,
-    tabPage
+    pageId
   });
   let isSubmitted: boolean;
   try {
-    isSubmitted = await dependencies.driver.send(target, browserEnrollmentPrompt(challenge));
+    const sendResult = await dependencies.driver.send(target, browserEnrollmentPrompt(challenge));
+    isSubmitted = !isChatgptTabGone(sendResult) && sendResult;
   } catch {
     isSubmitted = false;
   }

@@ -78,6 +78,10 @@ test(
     mkdirSync(path.join(codexHome, "mcp-gateway"), { mode: 0o700 });
     writeFileSync(path.join(registered, "note.txt"), "registered-ok");
     writeFileSync(path.join(adHoc, "note.txt"), "ad-hoc-ok");
+    const plans = path.join(home, ".claude", "plans");
+    mkdirSync(plans, { recursive: true });
+    const providerPlan = path.join(plans, "plan.md");
+    writeFileSync(providerPlan, "provider-plan");
     const ingressKeyFile = path.join(root, "ingress.key");
     writeFileSync(ingressKeyFile, "ingress-key\n", { mode: 0o600 });
     ensureLocalAdmission(codexHome);
@@ -247,7 +251,11 @@ test(
         await read(path.join(registered, "note.txt"), grantFor(registered)),
         { text: "registered-ok", isError: false }
       );
-      // Each grant is confined to its own workspace.
+      assert.deepEqual(await read(providerPlan, grantFor(adHoc)), {
+        text: "provider-plan",
+        isError: false
+      });
+      // Each grant is confined to its own workspace and the local read roots.
       assert.equal(
         (await read(path.join(registered, "note.txt"), grantFor(adHoc)))
           .isError,

@@ -11,18 +11,21 @@ with the same tools.
 
 What a bridge adds is the turn's own scope, because the CLI process is
 started per turn and the catalogue entry is not:
-- `AUTODEV_MCP_WORKSPACE`: the turn's workspace, the one directory the
-  server allows;
+- `AUTODEV_MCP_WORKSPACE`: the turn's workspace, where the server allows writes
+  for writable roles;
 - `AUTODEV_MCP_READ_ONLY=1` on a read-only turn, which starts the server
   with `--read-only` so it lists only its reading tools;
 - `CODEX_HOME`, `HOME` and `AUTODEV_REPO_ROOT`, so the launcher resolves
   the server and the skill roots under a CLI that isolates its own HOME.
 */
 
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+
+import { parseJsoncObject } from "@simulatorlife/autodev-data/files";
+import { z } from "zod";
 
 import { resolveRuntimeSourceRoot } from "../shared/runtime-source-root.ts";
 import {
@@ -34,6 +37,48 @@ import {
 The typed launcher, a sibling of this module in both runtime layouts.
 */
 const LAUNCHER = fileURLToPath(new URL("launcher.ts", import.meta.url));
+
+const PERMISSIONS_SOURCE = ".rulesync/permissions.jsonc";
+const DIRECTORY_SEGMENT = /^[\w.-]+$/u;
+
+function isProviderSubdirectory(directory: string): boolean {
+  if (!directory.startsWith("~/.")) return false;
+  const segments = directory.slice(2).split("/");
+  return segments.length >= 2 && segments.every(
+    (segment) => segment !== "." && segment !== ".." && DIRECTORY_SEGMENT.test(segment)
+  );
+}
+
+const localReadOnlyDirectories = z.array(z.string().refine(isProviderSubdirectory));
+const localDirectoryPolicy = z.object({
+  "autodev-filesystem": z.object({ localReadOnlyDirectories })
+});
+
+/**
+Load the canonical policy bundled with this Runtime generation. Source
+checkouts read their own declaration. Never load it from the active workspace.
+*/
+export function localFilesystemReadOnlyDirectories(
+  runtimeSource: string,
+  home: string
+): string[] {
+  const source = realpathSync(runtimeSource);
+  const sourceRoot = resolveRuntimeSourceRoot(path.join(source, "mcp"));
+  const checkoutSource = path.join(sourceRoot, "runtime", "src");
+  const file = path.join(
+    source === checkoutSource ? sourceRoot : source,
+    PERMISSIONS_SOURCE
+  );
+  const contents = parseJsoncObject(readFileSync(file, "utf8"), file);
+  const policy = localDirectoryPolicy.parse(contents);
+  const userHome = realpathSync(home);
+  return policy["autodev-filesystem"].localReadOnlyDirectories.flatMap((directory) => {
+    const candidate = path.join(userHome, directory.slice(2));
+    // A provider directory redirected elsewhere is not in the declared subtree.
+    if (!statSync(candidate, { throwIfNoEntry: false })?.isDirectory()) return [];
+    return realpathSync(candidate) === candidate ? [candidate] : [];
+  });
+}
 
 type JsonRecord = Record<string, unknown>;
 
@@ -52,7 +97,7 @@ export interface StdioMcpServerLaunch {
 
 export interface FilesystemScope {
   /**
-  The turn's workspace: the only directory the server may touch.
+  The turn's workspace: the only directory where the server may write.
   */
   readonly workspace: string;
   /**

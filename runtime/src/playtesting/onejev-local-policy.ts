@@ -42,6 +42,7 @@ import {
   type PlaytestVisualPolicyUsage,
   type WorkspaceVisualPlaytestTargetApproval
 } from "@simulatorlife/autodev-core";
+import { ConstantBackoff, handleWhen, retry } from "cockatiel";
 
 /**
 The upstream `qev` server's System One endpoint, relative to the base.
@@ -127,6 +128,22 @@ second logical request.
 const MAX_PROVIDER_ATTEMPTS = 2;
 const LOCAL_ONEJEV_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 const RETRYABLE_STATUS_CODES = new Set([502, 503, 504]);
+/**
+The transient failures worth a second attempt: a server that could not be
+reached, and a gateway status. A deadline, a refusal or a malformed answer
+would fail the same way again.
+*/
+const PROVIDER_RETRY_POLICY = retry(
+  handleWhen(
+    (error) =>
+      error instanceof OneJevLocalPolicyError &&
+      error.code === "onejev-unreachable"
+  ).orWhenResult(
+    (result) =>
+      result instanceof Response && RETRYABLE_STATUS_CODES.has(result.status)
+  ),
+  { maxAttempts: MAX_PROVIDER_ATTEMPTS - 1, backoff: new ConstantBackoff(0) }
+);
 const REASON_CODE_PATTERN = /^[a-z][a-z0-9._-]{0,63}$/u;
 
 /**
@@ -995,6 +1012,11 @@ export class OneJevLocalVisualPolicy implements PlaytestVisualPolicy {
   Ask the local OneJev server, retrying a transient failure once. The retry
   is another attempt at the same logical decision, so it is counted as a
   provider attempt and never as a second logical request.
+
+  cockatiel owns the attempt loop: an unreachable server and a gateway
+  status (502/503/504) are retried immediately, and the last attempt's
+  outcome -- its error, or its response -- is what the decision sees. Every
+  attempt re-reads the session deadline, so a retry never outlives it.
   */
   private async ask(
     request: PlaytestVisualDecisionRequest,
@@ -1005,7 +1027,7 @@ export class OneJevLocalVisualPolicy implements PlaytestVisualPolicy {
     }
   ): Promise<OneJevAnswer> {
     const requestId = randomUUID();
-    for (let attempt = 1; attempt <= MAX_PROVIDER_ATTEMPTS; attempt += 1) {
+    const response = await PROVIDER_RETRY_POLICY.execute(async () => {
       const remainingTimeMs = request.deadlineMonotonicMs - this.now();
       if (remainingTimeMs <= 0) {
         throw new OneJevLocalPolicyError(
@@ -1014,47 +1036,27 @@ export class OneJevLocalVisualPolicy implements PlaytestVisualPolicy {
         );
       }
       this.providerAttempts += 1;
-      let response: Response;
-      try {
-        // eslint-disable-next-line no-await-in-loop -- each attempt waits for the one before it: a retry must not race the request it is replacing
-        response = await this.postRequest(
-          plan.body,
-          requestId,
-          Math.min(plan.timeoutMs, remainingTimeMs)
-        );
-      } catch (error) {
-        if (
-          error instanceof OneJevLocalPolicyError &&
-          error.code === "onejev-unreachable" &&
-          attempt < MAX_PROVIDER_ATTEMPTS
-        ) {
-          continue;
-        }
-        throw error;
+      const attemptResponse = await this.postRequest(
+        plan.body,
+        requestId,
+        Math.min(plan.timeoutMs, remainingTimeMs)
+      );
+      // A refused response's body is never read: drain it so the connection
+      // is released before a retry opens the next one.
+      if (!attemptResponse.ok) {
+        await attemptResponse.body?.cancel().catch(() => undefined);
       }
-      if (
-        RETRYABLE_STATUS_CODES.has(response.status) &&
-        attempt < MAX_PROVIDER_ATTEMPTS
-      ) {
-        // eslint-disable-next-line no-await-in-loop -- the body is drained before the next attempt, so the connection is not reused while it is still open
-        await response.body?.cancel().catch(() => undefined);
-        continue;
-      }
-      if (!response.ok) {
-        throw new OneJevLocalPolicyError(
-          "onejev-http-error",
-          `The local OneJev server rejected the decision with status ${String(response.status)}.`
-        );
-      }
-      // eslint-disable-next-line no-await-in-loop -- the answer is read from the response that this attempt got, not from any other
-      const body = await this.readBody(response);
-      this.accountUsage(body);
-      return this.parseAnswer(body, plan.candidates);
+      return attemptResponse;
+    });
+    if (!response.ok) {
+      throw new OneJevLocalPolicyError(
+        "onejev-http-error",
+        `The local OneJev server rejected the decision with status ${String(response.status)}.`
+      );
     }
-    throw new OneJevLocalPolicyError(
-      "onejev-unreachable",
-      "The local OneJev server could not be reached."
-    );
+    const body = await this.readBody(response);
+    this.accountUsage(body);
+    return this.parseAnswer(body, plan.candidates);
   }
 
   private async postRequest(

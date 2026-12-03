@@ -63,7 +63,7 @@ const enrollmentSchema = z.strictObject({
   browserConversationId: z.string().regex(/^[A-Za-z0-9_-]{8,128}$/u),
   openCliSession: z.string().regex(/^autodev-goal-[a-f0-9]{12}$/u),
   contextId: z.string().max(128).nullable(),
-  tabPage: z.string().min(1).max(128),
+  pageId: z.string().min(1).max(128),
   status: z.enum(["challenging", "verified", "revoked"]),
   createdAt: isoSchema,
   challengeDigest: z.string().regex(/^[0-9a-f]{64}$/u).nullable(),
@@ -81,7 +81,7 @@ const enrollmentSchema = z.strictObject({
 export type BrowserTabEnrollment = z.infer<typeof enrollmentSchema>;
 
 const fileSchema = z.strictObject({
-  version: z.literal(1),
+  version: z.literal(2),
   enrollments: z.array(enrollmentSchema).max(MAX_ENROLLMENTS)
 });
 
@@ -115,7 +115,7 @@ export interface BrowserEnrollmentStore {
     readonly browserConversationId: string;
     readonly openCliSession: string;
     readonly contextId: string | null;
-    readonly tabPage: string;
+    readonly pageId: string;
     readonly now?: number;
   }): { readonly enrollment: BrowserTabEnrollment; readonly challenge: string };
   /**
@@ -159,7 +159,7 @@ export function createBrowserEnrollmentStore(directory: string): BrowserEnrollme
     const revoked = enrollments.filter((entry) => entry.status === "revoked");
     const kept = [...revoked.slice(Math.max(0, revoked.length - (MAX_ENROLLMENTS - live.length))), ...live];
     if (live.length > MAX_ENROLLMENTS) throw new Error("Too many enrolled browser tabs.");
-    const encoded = JSON.stringify(fileSchema.parse({ version: 1, enrollments: kept }));
+    const encoded = JSON.stringify(fileSchema.parse({ version: 2, enrollments: kept }));
     if (Buffer.byteLength(encoded, "utf8") > MAX_FILE_BYTES) {
       throw new Error("The browser tab enrollment record is full.");
     }
@@ -169,7 +169,7 @@ export function createBrowserEnrollmentStore(directory: string): BrowserEnrollme
   return {
     list: () => read(),
 
-    begin({ browserConversationId, openCliSession, contextId, tabPage, now = Date.now() }) {
+    begin({ browserConversationId, openCliSession, contextId, pageId, now = Date.now() }) {
       const nowIso = new Date(now).toISOString();
       const challenge = randomBytes(24).toString("base64url");
       const enrollment: BrowserTabEnrollment = enrollmentSchema.parse({
@@ -177,7 +177,7 @@ export function createBrowserEnrollmentStore(directory: string): BrowserEnrollme
         browserConversationId,
         openCliSession,
         contextId,
-        tabPage,
+        pageId,
         status: "challenging",
         createdAt: nowIso,
         challengeDigest: digest(challenge),

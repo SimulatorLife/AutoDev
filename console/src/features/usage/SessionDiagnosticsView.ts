@@ -26,6 +26,7 @@ import {
   type SessionThreadTrace,
   TOOL_FAILURE_CATEGORIES,
   type ToolFailureCategory,
+  type UsageCustomRange,
   type UsageSessionEvidence,
   type UsageSessionSpanSummary
 } from "@simulatorlife/autodev-core";
@@ -70,6 +71,7 @@ import {
   MUTED_BODY_CLASS,
   MUTED_META_CLASS
 } from "../../components/ui/text-classes.ts";
+import { usageSessionHref } from "../../lib/routes.ts";
 
 /**
 The tabs the session-scoped page offers.
@@ -102,6 +104,7 @@ The session-scoped page's own state.
 export interface SessionDiagnosticsViewState {
   readonly sessionId: string;
   readonly range: string;
+  readonly customRange?: UsageCustomRange;
   readonly tab: string;
   readonly spanOffset: number;
   readonly spanLimit: 50 | 100 | 200;
@@ -324,21 +327,11 @@ function sessionViewHref(
   state: SessionDiagnosticsViewState,
   changes: Readonly<Record<string, string | number | undefined>>
 ): string {
-  const parameters = new URLSearchParams({
-    range: state.range,
-    sessionId: state.sessionId,
-    tab: state.tab
-  });
-  const merged: Record<string, string | number | undefined> = {
+  return usageSessionHref(state, {
     threadId: state.threadId,
     failureCategory: state.failureCategory,
     ...changes
-  };
-  for (const [key, value] of Object.entries(merged)) {
-    if (value === undefined || value === "") continue;
-    parameters.set(key, String(value));
-  }
-  return `/usage?${parameters.toString()}`;
+  });
 }
 
 function panel(title: string, children: React.ReactNode): React.JSX.Element {

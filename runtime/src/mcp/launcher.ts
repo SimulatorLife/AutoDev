@@ -34,6 +34,7 @@ import {
 import { codeGraphWorkspaceEnvironment } from "../shared/code-graph-workspace.ts";
 import { resolveXacpxOrchestrationSocketPath } from "../shared/xacpx-socket-path.ts";
 import { withXacpxLaunchEnvironment } from "../xacpx/mcp-launch-environment.ts";
+import { localFilesystemReadOnlyDirectories } from "./filesystem-server.ts";
 
 /**
 The Runtime source directory this launcher module belongs to.
@@ -106,9 +107,8 @@ export function resolveMcpCommand(
       pathPrepend: []
     };
   if (tool === MCP_SERVER_FILESYSTEM)
-    // The workspace is the one allowed directory; it is appended by
-    // `runMcp`, which resolves it. A read-only role's server lists only the
-    // tools that cannot change the filesystem.
+    // `runMcp` supplies the workspace and any local read roots. A read-only
+    // role's server lists only the tools that cannot change the filesystem.
     return {
       binary: node,
       args: [
@@ -188,8 +188,8 @@ export function resolveMcpCommand(
 }
 
 /**
-The directories the `filesystem` server may touch: the workspace, and the
-skill roots outside it.
+The directories a local `filesystem` server may touch: the workspace,
+skill roots, and provider directories declared in the permission policy.
 
 Skills are instructions the model reads, and the user-level ones live
 outside any workspace (`~/.agents/skills`, `~/.codex/skills`), so the one
@@ -204,11 +204,15 @@ them past the workspace.
 */
 export function filesystemDirectoryArguments(
   workspace: string,
-  repositoryRoot: string
+  repositoryRoot: string,
+  home = homedir()
 ): string[] {
   const root = physicalPath(workspace);
   const readOnly = [
-    ...new Set(resolveSkillRoots(repositoryRoot).map(physicalPath))
+    ...new Set([
+      ...resolveSkillRoots(repositoryRoot).map(physicalPath),
+      ...localFilesystemReadOnlyDirectories(RUNTIME_SOURCE_DIRECTORY, home)
+    ])
   ].filter((directory) => !pathsOverlap(directory, root));
   return [
     "--confine-roots",
@@ -386,7 +390,7 @@ function runMcpCommand(
     ...(name === MCP_SERVER_FILESYSTEM
       ? environment[MCP_FILESYSTEM_WORKSPACE_ONLY_ENV] === "1"
         ? ["--confine-roots", "--", physicalPath(workspace)]
-        : filesystemDirectoryArguments(workspace, repositoryRoot)
+        : filesystemDirectoryArguments(workspace, repositoryRoot, environment.HOME || homedir())
       : [])
   ];
   const options = {

@@ -1997,6 +1997,8 @@ Provider does not filter logical-request count because a logical route can touch
 
 ## Unified session diagnostics
 
+**Custom date scope (2026-12-03):** Session tab and drill-down links and span pagination previously omitted `startDate`/`endDate` when `range=CUSTOM`, causing the server to substitute its default dates. The shared Console route contract now preserves both bounds for session navigation and paging. Added rendered-link and route-builder regressions and an ordinary browser navigation/pagination acceptance case. Independent XACPX validator `task-208a9c3e-e16` reported 13/13 focused unit tests passing (runner summary; piped exit code not retained) and 1/1 focused Playwright test passing (exit 0, isolated fixture ports). All five affected TypeScript files returned zero LSP errors. Repository typecheck exited 0, but the gateway marked input freshness unverified (`observation_error`); two full-regression invocations returned no matching command result. Full-suite and fresh gateway verification remain outstanding; no managed deployment was performed.
+
 Session investigation used to have two implementations. The `autodev-session-diagnostics` skill parsed the Codex rollouts, the router's rotated logs, the bridge logs, `hooks.log` and the live router state in a ~3,493-line script, while the Console's Usage page had a mid-page **Session activity** client island that posted a session ID to OpenLIT and returned at most 200 span summaries with none of the rollout, router or efficiency evidence. Two parsers meant two answers to the same question.
 
 They are now one engine with four faces:

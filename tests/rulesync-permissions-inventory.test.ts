@@ -141,6 +141,7 @@ test("Antigravity static permissions live in .rulesync/permissions.jsonc and dyn
     "~/.codex/**",
     "~/.claude/**",
     "~/.gemini/**",
+    "~/.agy/**",
     "~/.minimax/**",
     "~/.mmx/**",
     "~/.opencli/**",

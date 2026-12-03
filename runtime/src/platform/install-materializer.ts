@@ -1374,6 +1374,8 @@ export function runtimeSourceTree(
         filePath.slice(RUNTIME_SOURCE_PREFIX.length),
         readFileSync(path.join(repositoryRoot, filePath))
       );
+  const permissionSource = ".rulesync/permissions.jsonc";
+  files.set(permissionSource, readFileSync(path.join(repositoryRoot, permissionSource)));
   files.set(
     "package.json",
     renderRuntimeMirrorPackage({
