@@ -24,13 +24,13 @@ No homegrown bootstrap math lives here. The Python worker is the
 single source of inference; the Runtime only marshals bytes.
 */
 
-import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
 import type { PlaytestNumericInterval } from "@simulatorlife/autodev-core";
 
+import { runCommand } from "../../shared/subprocess.ts";
 import { PlaytestStatEnvironmentError, type ResolvedPlaytestStatEnvironment, resolvePlaytestStatEnvironment } from "./environment.ts";
 import { ACCEPTED_LIBRARY_TOKENS, EXPECTED_LOCK_TAG, EXPECTED_SCIENTIFIC_LOCK, type PlaytestStatisticFixture } from "./lock-manifest.ts";
 
@@ -306,8 +306,7 @@ export class RuntimePlaytestStatAnalysis {
             throw new PlaytestStatisticTransportError("uv-missing", "uv binary path was empty; install uv and set AUTODEV_PLAYTEST_UV or PATH.");
         }
 
-        const child = spawnUvWorker(this.uvBinary, this.environment, payload);
-        const collected = await collectWorkerEnvelope(child, requestId, this.timeoutMs);
+        const collected = await runUvWorker(this.uvBinary, this.environment, payload, requestId, this.timeoutMs);
         if (collected.envelope.kind === "error") {
             const error = collected.envelope.error;
             const data = error.data ?? {};
@@ -324,9 +323,28 @@ export class RuntimePlaytestStatAnalysis {
     }
 }
 
-function spawnUvWorker(uvBinary: string, environment: ResolvedPlaytestStatEnvironment, payload: string): ReturnType<typeof spawn> {
+interface WorkerCollected {
+    readonly envelope: JsonRpcEnvelope;
+    readonly stderrTail: string;
+}
+
+const JSON_LINE_SPLIT_REGEX = /\r?\n/u;
+const STDERR_TAIL_CHARS = 32 * 1024;
+
+/**
+Run one uv worker request to completion: the JSON-RPC payload goes in on
+stdin, the matching envelope comes back on stdout, and a worker that outlives
+its timeout is killed outright.
+*/
+async function runUvWorker(
+    uvBinary: string,
+    environment: ResolvedPlaytestStatEnvironment,
+    payload: string,
+    requestId: string,
+    timeoutMs: number
+): Promise<WorkerCollected> {
     const arguments_ = ["run", "--frozen", "--project", environment.projectRoot, "--no-progress", "python", "-m", environment.workerModule];
-    const child = spawn(uvBinary, arguments_, {
+    const result = await runCommand(uvBinary, arguments_, {
         cwd: environment.projectRoot,
         env: {
             ...process.env,
@@ -334,70 +352,33 @@ function spawnUvWorker(uvBinary: string, environment: ResolvedPlaytestStatEnviro
             UV_FROZEN: "1",
             PYTHONHASHSEED: "0"
         },
-        stdio: ["pipe", "pipe", "pipe"]
+        stdio: "pipe",
+        input: `${payload}\n`,
+        timeoutMs,
+        killSignal: "SIGKILL"
     });
-    child.stdin?.end(`${payload}\n`);
-    return child;
-}
-
-interface WorkerCollected {
-    readonly envelope: JsonRpcEnvelope;
-    readonly stderrTail: string;
-    readonly exitCode: number | null;
-}
-
-const JSON_LINE_SPLIT_REGEX = /\r?\n/u;
-
-async function collectWorkerEnvelope(child: ReturnType<typeof spawn>, requestId: string, timeoutMs: number): Promise<WorkerCollected> {
-    let stderrBuffer = "";
-    let resolvedEnvelope: JsonRpcEnvelope | null = null;
-    let spawnError: unknown = null;
-    const stdout: Buffer[] = [];
-
-    child.stderr?.setEncoding("utf8");
-    child.stderr?.on("data", (chunk: string) => {
-        stderrBuffer += chunk;
-        if (stderrBuffer.length > 32 * 1024) {
-            stderrBuffer = stderrBuffer.slice(-32 * 1024);
-        }
-    });
-
-    child.stdout?.on("data", (chunk: Buffer) => {
-        stdout.push(chunk);
-    });
-
-    child.once("error", (error) => {
-        spawnError = error;
-    });
-
-    let timer: NodeJS.Timeout | undefined;
-    const timeoutPromise = new Promise<never>((_resolve, reject) => {
-        timer = setTimeout(() => {
-            try {
-                child.kill("SIGKILL");
-            } catch {
-                // ignore
-            }
-            reject(
-                new PlaytestStatisticTransportError("uv-missing", `Worker timed out after ${timeoutMs} ms; stderr tail: ${stderrBuffer.slice(-512)}`)
-            );
-        }, timeoutMs);
-    });
-
-    const exitPromise = new Promise<number | null>((resolve) => {
-        child.once("close", (code) => {
-            resolve(code);
-        });
-    });
-
-    const exitCode = await Promise.race([exitPromise, timeoutPromise]).catch(() => null);
-    if (timer) clearTimeout(timer);
-
-    if (spawnError) {
-        throw new PlaytestStatisticTransportError("uv-missing", `Failed to spawn uv worker: ${(spawnError as Error).message ?? spawnError}.`);
+    const stderrTail = result.stderr.slice(-STDERR_TAIL_CHARS);
+    if (result.failure === "start") {
+        throw new PlaytestStatisticTransportError("uv-missing", `Failed to spawn uv worker: ${result.error?.message ?? "unknown error"}.`);
     }
+    if (result.failure === "timeout") {
+        throw new PlaytestStatisticTransportError("timeout", `Worker timed out after ${timeoutMs} ms; stderr tail: ${stderrTail.slice(-512)}`);
+    }
+    const envelope = workerEnvelope(result.stdout, requestId);
+    if (!envelope) {
+        throw new PlaytestStatisticTransportError(
+            "envelope",
+            `Worker produced no envelope before exit (code ${result.status}); stderr tail: ${stderrTail.slice(-512)}`
+        );
+    }
+    return { envelope, stderrTail };
+}
 
-    const blob = Buffer.concat(stdout).toString("utf8");
+/**
+The worker's JSON-RPC envelope for `requestId`, ignoring any other line.
+*/
+function workerEnvelope(blob: string, requestId: string): JsonRpcEnvelope | null {
+    let resolvedEnvelope: JsonRpcEnvelope | null = null;
     for (const line of blob.split(JSON_LINE_SPLIT_REGEX)) {
         if (!line) continue;
         let parsed: unknown;
@@ -431,13 +412,7 @@ async function collectWorkerEnvelope(child: ReturnType<typeof spawn>, requestId:
         }
     }
 
-    if (!resolvedEnvelope) {
-        throw new PlaytestStatisticTransportError(
-            "envelope",
-            `Worker produced no envelope before exit (code ${exitCode}); stderr tail: ${stderrBuffer.slice(-512)}`
-        );
-    }
-    return { envelope: resolvedEnvelope, stderrTail: stderrBuffer, exitCode };
+    return resolvedEnvelope;
 }
 
 function validateBinomialProportionInput(input: PlaytestBinomialProportionInput): void {

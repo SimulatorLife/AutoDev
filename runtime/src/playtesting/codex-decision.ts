@@ -11,7 +11,6 @@ screenshot rather than a coding agent's preamble: measured on Codex 0.171,
 about 2.4k input tokens with a screenshot against about 14.7k for the stock
 prompt.
 */
-import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -19,6 +18,7 @@ import path from "node:path";
 import { isRecord } from "@simulatorlife/autodev-core";
 import { hasCodexLogin, linkCodexLogin, operatorCodexHome } from "@simulatorlife/autodev-runtime/shared/codex-login";
 import { resolveCodexBinary, runtimeNodePath } from "@simulatorlife/autodev-runtime/shared/executables";
+import { type CommandFailure, runCommand } from "@simulatorlife/autodev-runtime/shared/subprocess";
 
 const CATALOG_FILE = "decision-model-catalog.json";
 const KILL_GRACE_MS = 2000;
@@ -237,64 +237,37 @@ function decisionEnvironment(home: string, codexHome: string): NodeJS.ProcessEnv
     return environment;
 }
 
-function runCodexProcess(
+/**
+How each way a decision turn's Codex run can end without an answer is
+reported: an exit status (`exit`) or the runner's reason there is none.
+*/
+const CODEX_RUN_FAILURES: Readonly<Record<CommandFailure | "exit", readonly [CodexDecisionFailure, string]>> = {
+    exit: ["failed", "The Codex decision turn failed."],
+    timeout: ["failed", "The Codex decision turn failed."],
+    cancelled: ["aborted", "The decision was aborted."],
+    output_limit: ["too-large", "The Codex decision turn exceeded its output bound."],
+    start: ["unavailable", "The Codex CLI could not be started."]
+};
+
+async function runCodexProcess(
     binary: string,
     arguments_: readonly string[],
     environment: NodeJS.ProcessEnv,
     request: CodexDecisionRequest
 ): Promise<string> {
-    return new Promise<string>((resolve, reject) => {
-        if (request.signal.aborted) {
-            reject(new CodexDecisionError("aborted", "The decision was aborted."));
-            return;
-        }
-        const child = spawn(binary, arguments_, {
-            cwd: request.workspacePath,
-            env: { ...environment, PATH: runtimeNodePath(environment) },
-            stdio: ["pipe", "pipe", "ignore"]
-        });
-        const chunks: Buffer[] = [];
-        let outputBytes = 0;
-        let stopReason: CodexDecisionFailure | null = null;
-        let forceKill: NodeJS.Timeout | undefined;
-        const stop = (reason: CodexDecisionFailure): void => {
-            if (stopReason !== null) return;
-            stopReason = reason;
-            child.kill("SIGTERM");
-            forceKill = setTimeout(() => child.kill("SIGKILL"), KILL_GRACE_MS);
-            forceKill.unref();
-        };
-        const onAbort = (): void => stop("aborted");
-        request.signal.addEventListener("abort", onAbort, { once: true });
-        child.stdout.on("data", (chunk: Buffer) => {
-            outputBytes += chunk.byteLength;
-            if (outputBytes > request.maxOutputBytes) {
-                stop("too-large");
-                return;
-            }
-            chunks.push(chunk);
-        });
-        child.stdin.on("error", () => undefined);
-        child.stdin.end(request.prompt);
-        const settle = (error: CodexDecisionError | null): void => {
-            request.signal.removeEventListener("abort", onAbort);
-            if (forceKill) clearTimeout(forceKill);
-            if (error) reject(error);
-            else resolve(Buffer.concat(chunks).toString("utf8"));
-        };
-        child.once("error", () => settle(new CodexDecisionError("unavailable", "The Codex CLI could not be started.")));
-        child.once("close", (exitCode) => {
-            if (stopReason === "aborted") {
-                settle(new CodexDecisionError("aborted", "The decision was aborted."));
-            } else if (stopReason === "too-large") {
-                settle(new CodexDecisionError("too-large", "The Codex decision turn exceeded its output bound."));
-            } else if (exitCode === 0) {
-                settle(null);
-            } else {
-                settle(new CodexDecisionError("failed", "The Codex decision turn failed."));
-            }
-        });
+    if (request.signal.aborted) throw new CodexDecisionError("aborted", "The decision was aborted.");
+    const result = await runCommand(binary, arguments_, {
+        cwd: request.workspacePath,
+        env: { ...environment, PATH: runtimeNodePath(environment) },
+        stdio: ["pipe", "pipe", "ignore"],
+        input: request.prompt,
+        maxOutput: request.maxOutputBytes,
+        signal: request.signal,
+        killGraceMs: KILL_GRACE_MS
     });
+    if (result.status === 0) return result.stdout;
+    const [failure, message] = CODEX_RUN_FAILURES[result.failure ?? "exit"];
+    throw new CodexDecisionError(failure, message);
 }
 
 /**

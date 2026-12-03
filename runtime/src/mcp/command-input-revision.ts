@@ -4,15 +4,14 @@ inputs. The probe runs under the same independent Seatbelt read boundary.
 Workspace code cannot supply a digest, probe source, exclusion list or
 executable. Results expose only redacted counters and a digest.
 */
-import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
-import { promisify } from "node:util";
 
 import { autodevRunDirectory } from "../shared/autodev-home.ts";
 
 import { compareStrings } from "../shared/sorting.ts";
+import { runCommand } from "../shared/subprocess.ts";
 import type { CommandInputObservation } from "./command-scheduler.ts";
 import {
     type CommandDefinition,
@@ -364,7 +363,6 @@ try {
 `;
 
 const inputRevisionPattern = /^[a-f0-9]{64} ([a-f0-9]{64})$/u;
-const executeInputProbe = promisify(execFile);
 
 function observationDiagnostics(
     purpose: CommandInputObservationDiagnostics["purpose"],
@@ -470,7 +468,7 @@ export function observeCommandWorkspaceRevision(
                 ...(cache && { observationCacheRoot: cache.directory })
             });
             const readRoots = commandSandboxReadRoots(workspace, "/dev/null", "/dev/null", toolchainRoots);
-            const { stdout } = await executeInputProbe(
+            const result = await runCommand(
                 "/usr/bin/sandbox-exec",
                 [
                     "-p",
@@ -488,29 +486,30 @@ export function observeCommandWorkspaceRevision(
                 {
                     cwd: workspace,
                     env: {},
-                    timeout: limits.timeoutMs,
-                    maxBuffer: 1024,
-                    ...(signal && { signal })
+                    stdio: ["ignore", "pipe", "ignore"],
+                    timeoutMs: limits.timeoutMs,
+                    maxOutput: 1024,
+                    signal
                 }
             );
-            const observed = parseProbeOutput(stdout, purpose);
-            if (observed.revision === null) return observed;
-            const revision = workspaceDigestFromCommandInputs(stdout);
-            return revision ? { ...observed, revision } : failed("observation_failed", "hash", "unknown");
-        } catch (error) {
-            const subprocess = error as {
-                code?: string;
-                killed?: boolean;
-                stdout?: string;
-            };
-            if (signal?.aborted) return failed("observation_cancelled", "probe_start", "unknown");
-            if (subprocess.stdout) {
-                const result = parseProbeOutput(subprocess.stdout, purpose);
-                if (result.failure !== "observation_failed") return result;
+            if (result.status !== 0) {
+                if (result.failure === "cancelled" || signal?.aborted) return failed("observation_cancelled", "probe_start", "unknown");
+                // The probe classifies its own failures on stdout before exiting non-zero.
+                if (result.stdout) {
+                    const reported = parseProbeOutput(result.stdout, purpose);
+                    if (reported.failure !== "observation_failed") return reported;
+                }
+                if (result.failure === "timeout") return failed("observation_timeout", "probe_start", "unknown");
+                const code = (result.error as NodeJS.ErrnoException | undefined)?.code;
+                if (code === "ENOENT") return failed("sandbox_unavailable", "probe_start", "sandbox_unavailable");
+                if (code === "EMFILE" || code === "ENFILE") return failed("resource_exhausted", "probe_start", "resource_limit");
+                return failed("observation_failed", "probe_start", "unknown");
             }
-            if (subprocess.killed) return failed("observation_timeout", "probe_start", "unknown");
-            if (subprocess.code === "ENOENT") return failed("sandbox_unavailable", "probe_start", "sandbox_unavailable");
-            if (subprocess.code === "EMFILE" || subprocess.code === "ENFILE") return failed("resource_exhausted", "probe_start", "resource_limit");
+            const observed = parseProbeOutput(result.stdout, purpose);
+            if (observed.revision === null) return observed;
+            const revision = workspaceDigestFromCommandInputs(result.stdout);
+            return revision ? { ...observed, revision } : failed("observation_failed", "hash", "unknown");
+        } catch {
             return failed("observation_failed", "probe_start", "unknown");
         }
     });

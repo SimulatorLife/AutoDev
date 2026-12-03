@@ -3,18 +3,16 @@ Track command descendants across process groups without blocking the broker.
 A process group is not a lifetime boundary. All command descendants inherit
 the command's Seatbelt profile, regardless of their process group.
 */
-import { type ChildProcess, execFile } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { Socket } from "node:net";
 import path from "node:path";
 import { Writable } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 
 import { isEntryPoint } from "../shared/entry-point.ts";
-import { commandFailureMessage, runCommandSync } from "../shared/subprocess.ts";
+import { commandFailureMessage, type CommandOptions, type CommandOutcome, runCheckedCommand, runCommand, runCommandSync } from "../shared/subprocess.ts";
 
-const listProcesses = promisify(execFile);
 const PROCESS_LIST = "/bin/ps";
 const SNAPSHOT_TIMEOUT_MS = 4000;
 const CLEANUP_BUDGET_MS = 5000;
@@ -166,14 +164,44 @@ export function parseCommandProcessSnapshot(output: string, brokerPid: number): 
 }
 
 async function readProcesses(): Promise<Map<number, ProcessRecord>> {
-    const { stdout } = await listProcesses(PROCESS_LIST, ["-A", "-o", "pid=", "-o", "ppid=", "-o", "pgid=", "-o", "stat=", "-o", "lstart="], {
-        encoding: "utf8",
-        env: { ...process.env, LC_ALL: "C" },
-        timeout: SNAPSHOT_TIMEOUT_MS,
-        maxBuffer: 8 * 1024 * 1024,
-        killSignal: "SIGKILL"
+    const stdout = await runCheckedCommand(PROCESS_LIST, ["-A", "-o", "pid=", "-o", "ppid=", "-o", "pgid=", "-o", "stat=", "-o", "lstart="], {
+        ...processListOptions,
+        maxOutput: 8 * 1024 * 1024
     });
     return parseCommandProcessSnapshot(stdout, process.pid);
+}
+
+/**
+How every `ps` read runs: in the C locale, so `lstart` has one spelling, and
+killed outright on a timeout, since a stalled snapshot is retried rather than
+waited on.
+*/
+const processListOptions = {
+    env: { ...process.env, LC_ALL: "C" },
+    timeoutMs: SNAPSHOT_TIMEOUT_MS,
+    killSignal: "SIGKILL",
+    stdio: ["ignore", "pipe", "pipe"]
+} as const satisfies CommandOptions;
+
+const START_IDENTITY_OUTPUT_LIMIT = 64 * 1024;
+
+function startIdentityArguments(pid: number): string[] {
+    return ["-o", "lstart=", "-p", String(pid)];
+}
+
+/**
+The start identity in a `ps -o lstart= -p <pid>` outcome. `ps` exits 1 with
+no output for a PID that does not exist (some kernels add "process id too
+large"); that is an absent process, not a failed observation.
+*/
+function startIdentity(pid: number, result: CommandOutcome): string | null {
+    if (result.status === 0) {
+        const stdout = result.stdout.trim();
+        return stdout.length > 0 ? stdout : null;
+    }
+    const stderr = result.stderr.trim();
+    if (result.status === 1 && !result.stdout.trim() && (!stderr || /process id too large/iu.test(stderr))) return null;
+    throw new Error(commandFailureMessage(PROCESS_LIST, startIdentityArguments(pid), result), { cause: result.error });
 }
 
 /**
@@ -183,49 +211,18 @@ process observation itself fails so callers remain fail-closed.
 */
 export function readProcessStartIdentitySync(pid: number): string | null {
     if (!Number.isSafeInteger(pid) || pid <= 0) return null;
-    const arguments_ = ["-o", "lstart=", "-p", String(pid)];
-    const result = runCommandSync(PROCESS_LIST, arguments_, {
-        env: { ...process.env, LC_ALL: "C" },
-        timeoutMs: SNAPSHOT_TIMEOUT_MS,
-        stdio: ["ignore", "pipe", "pipe"]
-    });
-    if (result.status === 0) {
-        const stdout = result.stdout.trim();
-        return stdout.length > 0 ? stdout : null;
-    }
-    const stderr = result.stderr.trim();
-    if (result.status === 1 && !result.stdout.trim() && (!stderr || /process id too large/iu.test(stderr))) {
-        return null;
-    }
-    throw new Error(commandFailureMessage(PROCESS_LIST, arguments_, result), {
-        cause: result.error
-    });
+    return startIdentity(
+        pid,
+        runCommandSync(PROCESS_LIST, startIdentityArguments(pid), { ...processListOptions, maxOutput: START_IDENTITY_OUTPUT_LIMIT })
+    );
 }
 
 export async function readProcessStartIdentity(pid: number): Promise<string | null> {
     if (!Number.isSafeInteger(pid) || pid <= 0) return null;
-    try {
-        const { stdout } = await listProcesses(PROCESS_LIST, ["-o", "lstart=", "-p", String(pid)], {
-            encoding: "utf8",
-            env: { ...process.env, LC_ALL: "C" },
-            timeout: SNAPSHOT_TIMEOUT_MS,
-            maxBuffer: 64 * 1024,
-            killSignal: "SIGKILL"
-        });
-        const trimmed = stdout.trim();
-        return trimmed.length > 0 ? trimmed : null;
-    } catch (error) {
-        const failure = error as {
-            code?: number | string | null;
-            stdout?: Buffer | string;
-            stderr?: Buffer | string;
-        };
-        const stderr = String(failure.stderr ?? "").trim();
-        if (failure.code === 1 && !String(failure.stdout ?? "").trim() && (!stderr || /process id too large/iu.test(stderr))) {
-            return null;
-        }
-        throw error;
-    }
+    return startIdentity(
+        pid,
+        await runCommand(PROCESS_LIST, startIdentityArguments(pid), { ...processListOptions, maxOutput: START_IDENTITY_OUTPUT_LIMIT })
+    );
 }
 
 export interface ProcessTreeObserverOptions {

@@ -54,7 +54,30 @@ export interface CommandOptions {
   and the stream closed, so a command that reads to end-of-input sees it.
   */
     readonly input?: string | undefined;
+    /**
+  The most output the command may produce on one stream. A command that
+  writes more is killed and reported as an `output_limit` failure, so a
+  runaway child cannot grow the Runtime's memory without bound.
+  */
+    readonly maxOutput?: number | undefined;
+    /**
+  The signal that kills the command on a timeout or an output overflow.
+  SIGTERM, followed by SIGKILL if the child lingers, when not given.
+  */
+    readonly killSignal?: NodeJS.Signals | undefined;
+    /**
+  How long a command that was told to stop (timeout, cancellation, output
+  overflow) has before it is killed with SIGKILL. Five seconds when not
+  given; a blocking command has no grace period.
+  */
+    readonly killGraceMs?: number | undefined;
 }
+
+/**
+Why a command produced no status: it ran past its timeout, it was
+cancelled, it wrote more than its output limit, or it never started.
+*/
+export type CommandFailure = "timeout" | "cancelled" | "output_limit" | "start";
 
 export interface CommandOutcome {
     /**
@@ -62,7 +85,13 @@ export interface CommandOutcome {
   */
     readonly status: number | null;
     /**
-  The failure that stopped the command, when it never produced a status.
+  Why the command produced no status; absent when it has one.
+  */
+    readonly failure?: CommandFailure | undefined;
+    /**
+  The failure that stopped the command, when it never produced a status. A
+  command that never started carries the spawn error itself, with its
+  `code` (ENOENT, EMFILE, ...).
   */
     readonly error?: Error | undefined;
     /**
@@ -79,32 +108,47 @@ interface CommandResult {
     readonly exitCode?: number | undefined;
     readonly timedOut: boolean;
     readonly isCanceled: boolean;
+    readonly isMaxBuffer: boolean;
     readonly cause?: unknown;
     readonly stdout: string | undefined;
     readonly stderr: string | undefined;
 }
 
+const NO_STATUS_MESSAGES: Readonly<Record<CommandFailure, string>> = {
+    timeout: "command timed out",
+    cancelled: "command was cancelled",
+    output_limit: "command output exceeded its limit",
+    start: "command did not start"
+};
+
 function outcome(result: CommandResult): CommandOutcome {
-    if (result.exitCode !== undefined)
-        return {
-            status: result.exitCode,
-            error: undefined,
-            stdout: result.stdout ?? "",
-            stderr: result.stderr ?? ""
-        };
-    const error = result.timedOut
-        ? new Error("command timed out")
-        : result.isCanceled
-          ? new Error("command was cancelled")
-          : result.cause instanceof Error
-            ? result.cause
-            : new Error("command did not exit");
+    const stdout = result.stdout ?? "";
+    const stderr = result.stderr ?? "";
+    // An overflowing command is killed mid-write: whatever status it reports,
+    // its output is truncated and cannot be trusted as its answer.
+    if (!result.isMaxBuffer && result.exitCode !== undefined) return { status: result.exitCode, stdout, stderr };
+    const failure: CommandFailure = result.isMaxBuffer
+        ? "output_limit"
+        : result.timedOut
+          ? "timeout"
+          : result.isCanceled
+            ? "cancelled"
+            : "start";
+    const error = failure === "start" && result.cause instanceof Error ? result.cause : new Error(NO_STATUS_MESSAGES[failure]);
+    return { status: null, failure, error, stdout, stderr };
+}
+
+function execaOptions(options: CommandOptions) {
     return {
-        status: null,
-        error,
-        stdout: result.stdout ?? "",
-        stderr: result.stderr ?? ""
-    };
+        ...(options.cwd !== undefined && { cwd: options.cwd }),
+        ...(options.env !== undefined && { env: options.env, extendEnv: false }),
+        ...(options.stdio !== undefined && { stdio: options.stdio }),
+        ...(options.timeoutMs !== undefined && { timeout: options.timeoutMs }),
+        ...(options.input !== undefined && { input: options.input }),
+        ...(options.maxOutput !== undefined && { maxBuffer: options.maxOutput }),
+        ...(options.killSignal !== undefined && { killSignal: options.killSignal }),
+        reject: false
+    } as const;
 }
 
 /**
@@ -112,30 +156,19 @@ Run a command and wait for it.
 */
 export async function runCommand(command: string, arguments_: readonly string[], options: CommandOptions = {}): Promise<CommandOutcome> {
     const result = await execa(command, [...arguments_], {
-        ...(options.cwd !== undefined && { cwd: options.cwd }),
-        ...(options.env !== undefined && { env: options.env, extendEnv: false }),
-        ...(options.stdio !== undefined && { stdio: options.stdio }),
-        ...(options.timeoutMs !== undefined && { timeout: options.timeoutMs }),
+        ...execaOptions(options),
         ...(options.signal !== undefined && { cancelSignal: options.signal }),
-        ...(options.input !== undefined && { input: options.input }),
-        reject: false
+        ...(options.killGraceMs !== undefined && { forceKillAfterDelay: options.killGraceMs })
     });
     return outcome(result);
 }
 
 /**
-Run a command and wait for it, blocking the caller.
+Run a command and wait for it, blocking the caller. A blocking command cannot
+be cancelled, so `signal` does not apply.
 */
 export function runCommandSync(command: string, arguments_: readonly string[], options: CommandOptions = {}): CommandOutcome {
-    const result = execaSync(command, [...arguments_], {
-        ...(options.cwd !== undefined && { cwd: options.cwd }),
-        ...(options.env !== undefined && { env: options.env, extendEnv: false }),
-        ...(options.stdio !== undefined && { stdio: options.stdio }),
-        ...(options.timeoutMs !== undefined && { timeout: options.timeoutMs }),
-        ...(options.input !== undefined && { input: options.input }),
-        reject: false
-    });
-    return outcome(result);
+    return outcome(execaSync(command, [...arguments_], execaOptions(options)));
 }
 
 /**
@@ -157,6 +190,19 @@ throws with its own account of why.
 */
 export function runCheckedCommandSync(command: string, arguments_: readonly string[], options: CommandOptions = {}): string {
     const result = runCommandSync(command, arguments_, options);
+    if (result.status === 0) return result.stdout;
+    throw new Error(commandFailureMessage(command, arguments_, result), {
+        cause: result.error
+    });
+}
+
+/**
+Run a command that has to succeed and return its standard output. A command
+that exits non-zero, or never produces a status, rejects with its own
+account of why.
+*/
+export async function runCheckedCommand(command: string, arguments_: readonly string[], options: CommandOptions = {}): Promise<string> {
+    const result = await runCommand(command, arguments_, options);
     if (result.status === 0) return result.stdout;
     throw new Error(commandFailureMessage(command, arguments_, result), {
         cause: result.error

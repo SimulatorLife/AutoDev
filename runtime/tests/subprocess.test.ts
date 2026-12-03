@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { runCheckedCommandSync, runCommand, runCommandSync } from "../src/shared/subprocess.ts";
+import { runCheckedCommand, runCheckedCommandSync, runCommand, runCommandSync } from "../src/shared/subprocess.ts";
 
 test("a command that succeeds reports its status and output", async () => {
     const result = await runCommand(process.execPath, ["-e", "process.stdout.write('ready')"], { stdio: "pipe" });
@@ -31,6 +31,7 @@ test("a command that cannot be started is an error without a status", async () =
 test("a command that outlives its timeout is killed and reported", async () => {
     const result = await runCommand(process.execPath, ["-e", "setTimeout(() => {}, 30_000)"], { stdio: "ignore", timeoutMs: 250 });
     assert.equal(result.status, null);
+    assert.equal(result.failure, "timeout");
     assert.equal(result.error?.message, "command timed out");
 });
 
@@ -52,6 +53,7 @@ test("a signal stops the command", async () => {
     assert.ok(result.error instanceof Error);
     // A cancelled command is reported as cancelled, not as a command that
     // happened to end: the cancellation is the reason there is no status.
+    assert.equal(result.failure, "cancelled");
     assert.equal(result.error?.message, "command was cancelled");
 });
 
@@ -129,5 +131,59 @@ test("a command that has to succeed but never starts says why", () => {
             assert.match(error.message, /^Command failed \(spawn(?:Sync)? autodev-not-a-real-binary ENOENT\)/u);
             return true;
         }
+    );
+});
+
+test("a command that cannot be started keeps the spawn error and its code", async () => {
+    // Callers classify a missing binary or an exhausted descriptor table by
+    // the spawn error's code, so the runner hands back the error itself.
+    const result = await runCommand("autodev-not-a-real-binary", [], { stdio: "ignore" });
+    assert.equal(result.failure, "start");
+    assert.equal((result.error as NodeJS.ErrnoException | undefined)?.code, "ENOENT");
+});
+
+test("a command that writes past its output limit is killed and reported, not buffered", async () => {
+    const result = await runCommand(process.execPath, ["-e", "process.stdout.write('x'.repeat(64 * 1024)); setTimeout(() => {}, 30_000)"], {
+        stdio: "pipe",
+        maxOutput: 1024,
+        timeoutMs: 10_000
+    });
+    assert.equal(result.status, null);
+    assert.equal(result.failure, "output_limit");
+    assert.ok(result.stdout.length <= 1024);
+});
+
+test("a command that ignores SIGTERM is still stopped by its kill signal", async () => {
+    const started = Date.now();
+    const result = await runCommand(process.execPath, ["-e", "process.on('SIGTERM', () => {}); setTimeout(() => {}, 30_000)"], {
+        stdio: "ignore",
+        timeoutMs: 250,
+        killSignal: "SIGKILL"
+    });
+    assert.equal(result.failure, "timeout");
+    // SIGKILL cannot be ignored, so the timeout ends the command at once
+    // rather than after the default five-second grace period.
+    assert.ok(Date.now() - started < 4000);
+});
+
+test("a cancelled command that ignores SIGTERM is killed after its grace period", async () => {
+    const controller = new AbortController();
+    const started = Date.now();
+    const running = runCommand(process.execPath, ["-e", "process.on('SIGTERM', () => {}); setTimeout(() => {}, 30_000)"], {
+        stdio: "ignore",
+        signal: controller.signal,
+        killGraceMs: 200
+    });
+    setTimeout(() => controller.abort(), 200);
+    const result = await running;
+    assert.equal(result.failure, "cancelled");
+    assert.ok(Date.now() - started < 4000);
+});
+
+test("the awaited form of a command that has to succeed rejects with the child's reason", async () => {
+    assert.equal(await runCheckedCommand(process.execPath, ["-e", "process.stdout.write('ready')"]), "ready");
+    await assert.rejects(
+        runCheckedCommand(process.execPath, ["-e", "process.stderr.write('ps: illegal option'); process.exit(1)"]),
+        /^Error: Command failed \(exit 1\): [\s\S]*ps: illegal option/u
     );
 });

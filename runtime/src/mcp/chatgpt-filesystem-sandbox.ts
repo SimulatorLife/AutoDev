@@ -1,11 +1,9 @@
 /**
 Role-aware OS confinement for local AutoDev MCP backends served via Supergateway.
 */
-import { execFile } from "node:child_process";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
-import { promisify } from "node:util";
 
 import { isPathWithin, pathsOverlap, physicalPath } from "@simulatorlife/autodev-data/files";
 import { z } from "zod";
@@ -13,7 +11,7 @@ import { z } from "zod";
 import { findRuntimePackageDirectory } from "../shared/executables.ts";
 import { isReadOnlyRole } from "../shared/execution-contract.ts";
 import { resolveSkillRoots } from "../shared/skill-reads.ts";
-import { runCommandSync } from "../shared/subprocess.ts";
+import { runCommand, runCommandSync } from "../shared/subprocess.ts";
 import {
     MCP_SERVER_COCOINDEX,
     MCP_SERVER_CODEGRAPHCONTEXT,
@@ -28,7 +26,6 @@ import { localFilesystemReadOnlyDirectories } from "./filesystem-server.ts";
 
 const packageName = "@modelcontextprotocol/server-filesystem";
 const sandboxExecutable = "/usr/bin/sandbox-exec";
-const executeSandboxProbe = promisify(execFile);
 const goalPathDigestPattern = /^[a-f0-9]{64}$/u;
 const manifestSchema = z.object({
     bin: z.union([z.string(), z.record(z.string(), z.string())])
@@ -491,31 +488,30 @@ export async function observeGoalFilesystemPaths(workspace: string, paths: reado
     if (targets.length === 0 || targets.some((target) => !isPathWithin(workspace, target))) {
         return null;
     }
-    try {
-        const node = realpathSync(process.execPath);
-        const { stdout } = await executeSandboxProbe(
-            sandboxExecutable,
-            [
-                "-p",
-                filesystemSandboxProfile(workspace, workspace, node, { readOnly: true }),
-                node,
-                "--input-type=module",
-                "--eval",
-                GOAL_PATH_PROBE,
-                "--",
-                workspace,
-                ...targets
-            ],
-            {
-                cwd: workspace,
-                env: {},
-                timeout: 2000,
-                maxBuffer: 1024,
-                ...(signal && { signal })
-            }
-        );
-        return goalPathDigestPattern.test(stdout) ? stdout : null;
-    } catch {
-        return null;
-    }
+    const node = realpathSync(process.execPath);
+    const result = await runCommand(
+        sandboxExecutable,
+        [
+            "-p",
+            filesystemSandboxProfile(workspace, workspace, node, { readOnly: true }),
+            node,
+            "--input-type=module",
+            "--eval",
+            GOAL_PATH_PROBE,
+            "--",
+            workspace,
+            ...targets
+        ],
+        {
+            cwd: workspace,
+            env: {},
+            stdio: ["ignore", "pipe", "ignore"],
+            timeoutMs: 2000,
+            maxOutput: 1024,
+            signal
+        }
+    );
+    // A probe that failed, timed out, overflowed or was cancelled observed
+    // nothing; the caller treats the paths as unobservable.
+    return result.status === 0 && goalPathDigestPattern.test(result.stdout) ? result.stdout : null;
 }
