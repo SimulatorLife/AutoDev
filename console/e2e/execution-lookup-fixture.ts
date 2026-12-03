@@ -1,0 +1,139 @@
+import type { ChatgptGoalsStatus, DelegatedTaskLookup } from "@simulatorlife/autodev-core";
+
+export const FIXTURE_TASK_ID = "task-fc1d24ba-803";
+export const FIXTURE_GOAL_ID = "00000000-0000-4000-8000-000000000010";
+
+export function fixtureTaskLookup(taskId: string | null): DelegatedTaskLookup {
+    if (taskId !== FIXTURE_TASK_ID) return { status: "unresolved" };
+    return {
+        status: "resolved",
+        task: {
+            taskId,
+            agent: "explorer",
+            role: "explorer",
+            state: "completed",
+            createdAt: "2026-12-03T12:00:00.000Z",
+            updatedAt: "2026-12-03T12:01:00.000Z"
+        }
+    };
+}
+
+export const GOALS_FIXTURE: ChatgptGoalsStatus = {
+    schema: "autodev-chatgpt-goals-v1",
+    observedAt: "2026-12-02T21:00:00.000Z",
+    automaticContinuationTransport: "unqualified",
+    userConfirmedContinuationTransport: "configured",
+    userConfirmedContinuationRoles: ["orchestrator"],
+    diagnosticProbes: [],
+    browserTabs: [],
+    goals: [
+        {
+            recordKey: "a".repeat(64),
+            recordVersion: 2,
+            orphaned: false,
+            conversationKey: "0123456789abcdef01234567",
+            role: "orchestrator",
+            workspace: "/Users/operator/Projects/AutoDev",
+            workspaceLabel: "AutoDev",
+            revision: 3,
+            id: FIXTURE_GOAL_ID,
+            title: "Harden ChatGPT goal lifecycle",
+            objective: "Preserve workspace ownership while verifying goal completion",
+            description: "Implement verification and budgets",
+            status: "open",
+            acceptanceCriteria: ["Typecheck passes", "Unit tests pass"],
+            remainingWork: ["Run full build"],
+            requiredChecks: ["typecheck", "test"],
+            progressPercent: 70,
+            progressSummary: "Core logic updated",
+            reportedEvidence: ["Edited chatgpt-goals.ts"],
+            verifiedChecks: [
+                {
+                    id: "check-1",
+                    source: "gateway_command",
+                    name: "typecheck",
+                    outcome: "passed",
+                    observedAt: "2026-12-02T20:55:00.000Z",
+                    stale: false,
+                    invalidatedAt: null
+                }
+            ],
+            verification: {
+                status: "unverified",
+                passedChecks: ["typecheck"],
+                failedChecks: [],
+                staleChecks: [],
+                pendingChecks: ["pending-check"],
+                interruptedChecks: ["interrupted-check"],
+                unavailableChecks: ["unavailable-check"],
+                unknownChecks: ["unknown-check"],
+                blockedChecks: ["blocked-check"],
+                missingChecks: ["test"],
+                remediatedValidatorFailures: ["validator:task-4"]
+            },
+            checkpoints: [
+                {
+                    revision: 3,
+                    recordedAt: "2026-12-02T20:56:00.000Z",
+                    status: "open",
+                    progressPercent: 70,
+                    progressSummary: "Core logic updated",
+                    remainingWorkCount: 1,
+                    verifiedCheckCount: 1,
+                    fingerprint: "0123456789abcdef"
+                }
+            ],
+            commandsRecovery: "unavailable",
+            clearBlockedReason: "Commands workspace cleanup could not be verified.",
+            delegatedWork: {
+                totalTasks: 1,
+                tasks: [{ taskId: "task-9", agent: "explorer", role: "explorer", status: "waiting_for_human", updatedAt: "2026-12-02T20:55:00.000Z" }]
+            },
+            budget: {
+                maxContinuations: 20,
+                maxWallTimeMinutes: 120,
+                maxNoProgressContinuations: 3
+            },
+            observedUsage: {
+                continuationsDispatched: 2,
+                consecutiveNoProgress: 0,
+                consecutiveFailures: 0,
+                activeElapsedMs: 600_000,
+                lastResumedAt: "2026-12-02T20:50:00.000Z",
+                lastDispatchAt: "2026-12-02T20:55:00.000Z"
+            },
+            remainingBudget: {
+                continuationsRemaining: 17,
+                activeElapsedMs: 600_000,
+                wallTimeMinutesRemaining: 110,
+                noProgressContinuationsRemaining: 3
+            },
+            stopReason: null,
+            inFlightDispatch: {
+                dispatchId: "11111111-1111-4111-8111-111111111111",
+                revision: 3,
+                mode: "user_confirmed",
+                status: "ambiguous",
+                progressFingerprint: "0123456789abcdef",
+                requestedAt: "2026-12-02T20:55:00.000Z",
+                claimedAt: "2026-12-02T20:55:02.000Z",
+                settledAt: "2026-12-02T20:55:17.000Z",
+                reason: "Message acknowledgment timed out"
+            },
+            recentDispatches: [
+                {
+                    dispatchId: "22222222-2222-4222-8222-222222222222",
+                    revision: 2,
+                    mode: "user_confirmed",
+                    status: "denied",
+                    requestedAt: "2026-12-02T20:54:00.000Z",
+                    claimedAt: "2026-12-02T20:54:02.000Z",
+                    settledAt: "2026-12-02T20:54:03.000Z",
+                    reason: "Host rejected the earlier continuation"
+                }
+            ],
+            createdAt: "2026-12-02T20:40:00.000Z",
+            updatedAt: "2026-12-02T20:56:00.000Z"
+        }
+    ]
+};

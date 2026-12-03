@@ -329,7 +329,7 @@ test("ChatGPT lookup refuses malformed input, unauthorized requests and unavaila
         const inconsistent = await lookup(BROWSER_A);
         assert.equal(inconsistent.statusCode, 503);
         assert.doesNotMatch(inconsistent.body, /private-inconsistent-identity/u);
-        writeFileSync(path.join(root, "browser-tabs.json"), JSON.stringify({ version: 1, enrollments: [] }), { mode: 0o600 });
+        writeFileSync(path.join(root, "browser-tabs.json"), JSON.stringify({ version: 99, enrollments: [] }), { mode: 0o600 });
         assert.equal((await lookup(BROWSER_A)).statusCode, 503);
     } finally {
         cleanup();
@@ -352,6 +352,20 @@ test("the live router status is read in-process, not over loopback", async () =>
         assert.equal(live?.router.canonicalLiveCount, 3);
     } finally {
         setControlApiDiagnosticsRouterStatusSource(null);
+        cleanup();
+    }
+});
+
+
+test("delegated task lookup requires the Control API credential", async () => {
+    const { codexHome, cleanup } = fixture();
+    try {
+        const denied = responseRecorder();
+        const unauthorized = request("/control/diagnostics/tasks/lookup?taskId=task-fc1d24ba-803");
+        unauthorized.headers.authorization = "Bearer invalid";
+        await withToken(() => handleControlApiRequest(unauthorized, denied, "/control/diagnostics/tasks/lookup", { codexHome }));
+        assert.equal(denied.statusCode, 401);
+    } finally {
         cleanup();
     }
 });

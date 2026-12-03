@@ -127,7 +127,7 @@ import {
 import { gunzipSync, gzipSync } from "node:zlib";
 import path from "node:path";
 
-const [maxEntriesText, maxBytesText, cacheFile, readRootsJson, ...roots] = process.argv.slice(1);
+const [maxEntriesText, maxBytesText, cacheFile, readRootsJson, generatedOutputsJson, ...roots] = process.argv.slice(1);
 const maxEntries = Number(maxEntriesText);
 const maxBytes = Number(maxBytesText);
 const startedAt = performance.now();
@@ -143,6 +143,9 @@ const identity = (stat) => [
   stat.dev, stat.ino, stat.mode, stat.size, stat.mtimeNs, stat.ctimeNs,
   stat.birthtimeNs, stat.nlink
 ].map(String).join(":");
+const directoryIdentity = (stat) => [
+  stat.dev, stat.ino, stat.mode, stat.birthtimeNs, stat.nlink
+].map(String).join(":");
 const within = (root, file) => file === root || file.startsWith(root + path.sep);
 const inaccessible = (error) => error?.code === "EACCES" || error?.code === "EPERM";
 class ObservationFailure extends Error {}
@@ -150,6 +153,47 @@ const fail = (reason) => { throw new ObservationFailure(reason); };
 const readableRoots = JSON.parse(readRootsJson).map((root) => {
   try { return realpathSync(root); } catch { return root; }
 });
+const workspaceRoot = roots[0];
+const generatedOutputs = JSON.parse(generatedOutputsJson).map((output) => {
+  if (!workspaceRoot || typeof output?.path !== "string" ||
+      !/^[A-Za-z0-9._-]+(?:\\/[A-Za-z0-9._-]+)*$/u.test(output.path) ||
+      output.path.split("/").some((segment) => segment === "." || segment === "..") ||
+      !["file", "directory"].includes(output.kind))
+    fail("unsupported_input");
+  const file = path.resolve(workspaceRoot, ...output.path.split("/"));
+  if (!within(workspaceRoot, file) || file === workspaceRoot) fail("unsupported_input");
+  return { file, kind: output.kind };
+});
+const generatedOutputsByPath = new Map(generatedOutputs.map((output) => [output.file, output]));
+
+function validateGeneratedOutput(output) {
+  const segments = path.relative(workspaceRoot, output.file).split(path.sep);
+  let current = workspaceRoot;
+  for (const [index, segment] of segments.entries()) {
+    current = path.join(current, segment);
+    let entry;
+    try {
+      entry = lstatSync(current, { bigint: true });
+    } catch (error) {
+      if (error?.code === "ENOENT") return;
+      throw error;
+    }
+    const leaf = index === segments.length - 1;
+    if (entry.isSymbolicLink() || (!leaf && !entry.isDirectory()) ||
+        (leaf && output.kind === "directory" && !entry.isDirectory()) ||
+        (leaf && output.kind === "file" && !entry.isFile()))
+      fail("unsupported_input");
+  }
+}
+
+function visibleNames(directory, names, root) {
+  return names.filter((name) => {
+    const output = root === workspaceRoot ? generatedOutputsByPath.get(path.join(directory, name)) : undefined;
+    if (!output) return true;
+    validateGeneratedOutput(output);
+    return false;
+  });
+}
 
 function readCachedFiles() {
   if (!cacheFile || !path.isAbsolute(cacheFile)) return;
@@ -247,8 +291,9 @@ function visit(file, root, hash) {
   if (entriesInspected >= maxEntries) fail("entry_limit");
   entriesInspected++;
   const initial = lstatSync(file, { bigint: true });
-  const signature = identity(initial);
-  const entry = { file, signature, hash };
+  const directory = initial.isDirectory();
+  const signature = directory ? directoryIdentity(initial) : identity(initial);
+  const entry = { file, root, signature, hash, directory };
   observed.push(entry);
   if (initial.isSymbolicLink()) {
     const target = readlinkSync(file);
@@ -263,12 +308,14 @@ function visit(file, root, hash) {
     if (!within(root, realpathSync(file))) fail("input_changed");
     let names;
     try {
-      names = readdirSync(file).sort();
+      names = visibleNames(file, readdirSync(file).sort(), root);
     } catch (error) {
       if (!inaccessible(error)) throw error;
+      entry.signature = identity(initial);
       entry.deniedDirectory = true;
       return;
     }
+    entry.names = names;
     for (const name of names) visit(path.join(file, name), root, hash);
     return;
   }
@@ -318,6 +365,7 @@ function hashFile(entry) {
 
 try {
   readCachedFiles();
+  for (const output of generatedOutputs) validateGeneratedOutput(output);
   const hashes = roots.map((root) => {
     if (realpathSync(root) !== root) fail("input_changed");
     const hash = createHash("sha256");
@@ -328,7 +376,7 @@ try {
   for (const entry of observed) {
     const {
       file, signature, hash, rawLink, deniedDirectory, regularFile,
-      deniedLinkIdentity, resolvedLink
+      deniedLinkIdentity, resolvedLink, directory
     } = entry;
     hash.update(JSON.stringify([file, signature]));
     if (deniedLinkIdentity !== undefined) {
@@ -343,13 +391,31 @@ try {
     }
   }
   stage = "recheck";
-  for (const { file, signature, resolvedLink, deniedLinkIdentity } of observed) {
-    if (identity(lstatSync(file, { bigint: true })) !== signature ||
+  for (const entry of observed) {
+    const { file, signature, resolvedLink, deniedLinkIdentity, directory, deniedDirectory } = entry;
+    const current = lstatSync(file, { bigint: true });
+    const currentSignature = directory && !deniedDirectory ? directoryIdentity(current) : identity(current);
+    if (currentSignature !== signature ||
         (resolvedLink !== undefined && realpathSync(file) !== resolvedLink) ||
         (deniedLinkIdentity !== undefined &&
           deniedExternalFile(resolvedLink) !== deniedLinkIdentity))
       fail("input_changed");
+    if (directory) {
+      if (!current.isDirectory()) fail("input_changed");
+      if (deniedDirectory) {
+        try {
+          readdirSync(file);
+          fail("input_changed");
+        } catch (error) {
+          if (error instanceof ObservationFailure || !inaccessible(error)) throw error;
+        }
+      } else {
+        const names = visibleNames(file, readdirSync(file).sort(), entry.root);
+        if (JSON.stringify(names) !== JSON.stringify(entry.names)) fail("input_changed");
+      }
+    }
   }
+  for (const output of generatedOutputs) validateGeneratedOutput(output);
   const digests = hashes.map((hash) => hash.digest("hex"));
   const combined = createHash("sha256").update(JSON.stringify(digests)).digest("hex");
   writeCache();
@@ -415,10 +481,14 @@ function parseProbeOutput(value: string, purpose: CommandInputObservationDiagnos
     }
 }
 
+export function workspaceDigestFromRevision(value: string): string | undefined {
+    return inputRevisionPattern.exec(value)?.[1];
+}
+
 export function workspaceDigestFromCommandInputs(value: string): string | undefined {
     try {
         const parsed = JSON.parse(value) as { revision?: unknown };
-        return typeof parsed.revision === "string" ? inputRevisionPattern.exec(parsed.revision)?.[1] : undefined;
+        return typeof parsed.revision === "string" ? workspaceDigestFromRevision(parsed.revision) : undefined;
     } catch {
         return undefined;
     }
@@ -481,6 +551,7 @@ export function observeCommandWorkspaceRevision(
                     String(limits.maxBytes),
                     cache?.file ?? "",
                     JSON.stringify(readRoots),
+                    "[]",
                     workspace
                 ],
                 {
@@ -616,6 +687,7 @@ export function commandInputObservation(
             String(maxBytes),
             cache?.file ?? "",
             readRoots,
+            JSON.stringify(definition.generatedOutputs ?? []),
             ...roots
         ];
         const probeDefinition: CommandDefinition = {

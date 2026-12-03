@@ -1,6 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
 
 import { waitForPageContent } from "./acceptance-helpers";
+import { FIXTURE_GOAL_ID, FIXTURE_TASK_ID } from "./execution-lookup-fixture.ts";
 
 /**
 The session the Control API fixture answers for.
@@ -204,4 +205,23 @@ test("the fleet's hook denials summarize the policy that blocked what", async ({
 
     await expect(page.getByText("no-secrets").first()).toBeVisible();
     await expect(page.getByText("cat .env").first()).toBeVisible();
+});
+
+
+test("Usage ID search resolves delegated tasks and goals", async ({ page }) => {
+    for (const [id, kind, detail] of [
+        [FIXTURE_TASK_ID, "task", "completed"],
+        [FIXTURE_GOAL_ID, "goal", "Harden ChatGPT goal lifecycle"]
+    ] as const) {
+        await page.goto("/usage?range=24H");
+        await waitForPageContent(page);
+        await sessionField(page).fill(id);
+        await applyButton(page).click();
+        const breadcrumb = page.getByRole("navigation", { name: "Breadcrumb" });
+        await expect(breadcrumb.locator('[aria-current="page"]')).toHaveText(id);
+        await expect(page.locator('[data-usage-execution-scoped="' + kind + '"]')).toContainText(detail);
+        await expect(fleetMetrics(page)).toHaveCount(0);
+        await breadcrumb.getByRole("link", { name: "Usage", exact: true }).click();
+        await expect(page).toHaveURL(/\/usage$/u);
+    }
 });

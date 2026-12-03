@@ -301,7 +301,7 @@ export function createBrowserEnrollmentStore(directory: string): BrowserEnrollme
                 const target = current.find(
                     (entry) => entry.status === "challenging" && entry.challengeDigest !== null && isDigestMatch(entry.challengeDigest, challenge)
                 );
-                if (!target) return null;
+                if (!target || target.status !== "challenging") return null;
                 if (!target.challengeExpiresAt || Date.parse(target.challengeExpiresAt) <= now) {
                     write(
                         current.map((entry) =>

@@ -22,7 +22,17 @@
       "timeoutMs": 300000,
       "executionClass": "validation",
       "concurrency": "exclusive",
-      "coalescing": "verified_inputs"
+      "coalescing": "verified_inputs",
+      "generatedOutputs": [
+        {
+          "path": "console/.next",
+          "kind": "directory"
+        },
+        {
+          "path": "console/next-env.d.ts",
+          "kind": "file"
+        }
+      ]
     },
     "test": {
       "description": "Run the regression suite.",

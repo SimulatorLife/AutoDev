@@ -133,6 +133,7 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
     ) => dependencies.enrollments.update(enrollment.id, (entry) => ({ ...entry, inFlight, lastContinuedTurnKey }));
 
     async function observe(enrollment: BrowserTabEnrollment): Promise<ChatgptTurnState | ChatgptTabGoneResult | null> {
+        if (enrollment.status === "revoked") return null;
         try {
             return await dependencies.driver.observe(enrollment);
         } catch {
@@ -399,7 +400,7 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
                 now: now()
             });
         const persisted = setInFlight(enrollment, inFlight, turnKey);
-        if (!persisted) {
+        if (!persisted || persisted.status === "revoked") {
             // The enrollment was revoked meanwhile: release the unsent dispatch.
             release("The browser tab enrollment was revoked before submission.");
             return;

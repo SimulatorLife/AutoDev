@@ -6,7 +6,7 @@ verified settlement. Never use caller-supplied equivalence keys.
 import type { CommandSchedulerEvidence } from "@simulatorlife/autodev-core";
 import { pathsOverlap } from "@simulatorlife/autodev-data/files";
 
-import { workspaceDigestFromCommandInputs } from "./command-input-revision.ts";
+import { workspaceDigestFromRevision } from "./command-input-revision.ts";
 import {
     type CommandInputObservationDiagnostics,
     type CommandInputObservationFailure,
@@ -539,8 +539,7 @@ export class CommandScheduler {
                                           ? "observation_cancelled"
                                           : (observer.request.inputObservation?.failure?.() ?? "observation_failed")))
                                     : undefined;
-                            const workspaceRevision =
-                                inputFreshness === "unchanged" && after !== null ? workspaceDigestFromCommandInputs(after) : undefined;
+                            const workspaceRevision = inputFreshness === "unchanged" && after ? workspaceDigestFromRevision(after) : undefined;
                             result = {
                                 ...result,
                                 inputFreshness,

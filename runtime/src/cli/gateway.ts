@@ -166,9 +166,9 @@ const defaultGatewayBackend: GatewayCommandBackend = {
     goalTabsRevoke: (enrollmentId, reason) => {
         const enrollments = openBrowserTabs();
         const revoked = enrollments.revoke(enrollmentId, reason);
-        if (revoked) {
+        if (revoked?.pageId) {
             void createOpenCliChatgptTabDriver()
-                .unbind(revoked)
+                .unbind({ ...revoked, pageId: revoked.pageId })
                 .catch(() => {});
         }
         return revoked && toBrowserTabEnrollmentView(revoked);

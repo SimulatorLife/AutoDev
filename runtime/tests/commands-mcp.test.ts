@@ -247,7 +247,17 @@ test("the catalogue is strict, and a parameter is only ever a whole argument", (
             executionClass: "dependency_install",
             coalescing: "verified_inputs"
         },
-        { ...fixture, executable: "git", coalescing: "verified_inputs" }
+        { ...fixture, executable: "git", coalescing: "verified_inputs" },
+        { ...fixture, coalescing: "verified_inputs", generatedOutputs: [{ path: "../outside", kind: "directory" }] },
+        { ...fixture, generatedOutputs: [{ path: "console/.next", kind: "directory" }] },
+        {
+            ...fixture,
+            coalescing: "verified_inputs",
+            generatedOutputs: [
+                { path: "console/generated", kind: "directory" },
+                { path: "console/generated/types.d.ts", kind: "file" }
+            ]
+        }
     ]) {
         assert.throws(() => parseCommandCatalogue({ version: 1, commands: { fixture: definition } }));
     }
@@ -1821,6 +1831,10 @@ test(
 test("the installed catalogue is a valid, generic catalogue", () => {
     const cataloguePath = path.join(import.meta.dirname, "..", "..", "config", "commands.json");
     const parsed = parseCommandCatalogueText(readFileSync(cataloguePath, "utf8"));
+    assert.deepEqual(parsed.commands.typecheck?.generatedOutputs, [
+        { path: "console/.next", kind: "directory" },
+        { path: "console/next-env.d.ts", kind: "file" }
+    ]);
     const ids = Object.keys(parsed.commands);
     for (const required of [
         "install_dependencies",

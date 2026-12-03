@@ -48,6 +48,17 @@ A bare executable name, never a path or a dot-directory.
 */
 export const commandExecutableNameSchema = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.+-]{0,127}$/u);
 
+const generatedOutputPathSchema = z
+    .string()
+    .min(1)
+    .max(512)
+    .regex(/^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/u)
+    .refine((value) => value.split("/").every((segment) => segment !== "." && segment !== ".."));
+const generatedOutputSchema = z.strictObject({
+    path: generatedOutputPathSchema,
+    kind: z.enum(["file", "directory"])
+});
+
 const commandDefinitionSchema = z
     .strictObject({
         description: z.string().trim().min(1).max(500),
@@ -61,6 +72,11 @@ const commandDefinitionSchema = z
     Opt-in only for executions whose entire readable workspace inputs can be verified.
     */
         coalescing: z.literal("verified_inputs").optional(),
+        /**
+    Exact workspace outputs produced by this validation command. The input
+    observer checks each path and kind, then excludes only those entries.
+    */
+        generatedOutputs: z.array(generatedOutputSchema).max(16).optional(),
         /**
     Whether the command needs the approved package-registry boundary.
 
@@ -92,6 +108,23 @@ const commandDefinitionSchema = z
                 path: ["coalescing"],
                 message: "Only explicitly qualified non-Git validation commands can share executions"
             });
+        }
+        if (definition.generatedOutputs?.length && (definition.executionClass !== "validation" || definition.coalescing !== "verified_inputs")) {
+            context.addIssue({
+                code: "custom",
+                path: ["generatedOutputs"],
+                message: "Only verified-input validation commands may declare generated outputs"
+            });
+        }
+        const generatedOutputPaths = definition.generatedOutputs?.map(({ path }) => path) ?? [];
+        for (const [index, outputPath] of generatedOutputPaths.entries()) {
+            if (generatedOutputPaths.slice(0, index).some((previous) => outputPath === previous || outputPath.startsWith(`${previous}/`) || previous.startsWith(`${outputPath}/`))) {
+                context.addIssue({
+                    code: "custom",
+                    path: ["generatedOutputs", index, "path"],
+                    message: "Generated output paths must be unique and non-overlapping"
+                });
+            }
         }
         for (const [name, parameter] of Object.entries(definition.parameters)) {
             if (parameter.minLength > parameter.maxLength) {

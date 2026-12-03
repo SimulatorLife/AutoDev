@@ -4114,7 +4114,7 @@ test(
     "combined gateway preserves command deadlines and routes native tasks to their scoped owner",
     {
         skip: process.env.AUTODEV_TEST_SUPERGATEWAY !== "1" || process.platform !== "darwin",
-        timeout: 60_000
+        timeout: 120_000
     },
     async () => {
         const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-gateway-command-deadline-")));
@@ -4135,7 +4135,20 @@ test(
                     scripts: { test: "node fixture.mjs" }
                 })
             );
-            writeFileSync(path.join(workspace, "fixture.mjs"), 'setTimeout(() => console.log("approved-command-completed"), 1500);\n');
+            writeFileSync(
+                path.join(workspace, "fixture.mjs"),
+                [
+                    'import { existsSync } from "node:fs";',
+                    'import { setTimeout as delay } from "node:timers/promises";',
+                    'if (existsSync(".task-gate")) {',
+                    '    while (!existsSync(".task-release")) await delay(25);',
+                    '} else {',
+                    '    await delay(1500);',
+                    '}',
+                    'console.log("approved-command-completed");',
+                    ""
+                ].join("\n")
+            );
             execFileSync("/usr/bin/git", ["init", "--quiet"], { cwd: workspace });
             const keyFile = path.join(root, "gateway.key");
             const token = "fixture-command-deadline";
@@ -4241,6 +4254,11 @@ test(
             assert.ok(primary.getServerCapabilities()?.tasks?.list);
             const tools = await primary.listTools();
             assert.equal(tools.tools.find((tool) => tool.name === "commands__test")?.execution?.taskSupport, "optional");
+            // The command cannot complete before the task receipt. A file gate
+            // makes that invariant independent of process startup and CPU load.
+            const taskGate = path.join(workspace, ".task-gate");
+            const taskRelease = path.join(workspace, ".task-release");
+            writeFileSync(taskGate, "");
             const identity = { "openai/session": "command-deadline-conv" };
             const startTask = (client: Client) =>
                 client.request(
@@ -4249,7 +4267,7 @@ test(
                         params: { name: "commands__test", arguments: {}, task: { ttl: 30_000 }, _meta: identity }
                     },
                     CreateTaskResultSchema,
-                    { timeout: 2000 }
+                    { timeout: 20_000 }
                 );
             const { task } = await startTask(primary);
             assert.equal(task.status, "working");
@@ -4273,6 +4291,7 @@ test(
             assert.equal(observed.taskId, task.taskId);
             const listed = await inspector.request({ method: "tasks/list", params: { _meta: identity } }, ListTasksResultSchema);
             assert.ok(listed.tasks.some((entry) => entry.taskId === task.taskId));
+            writeFileSync(taskRelease, "");
             const completed = await reconnected.request(
                 { method: "tasks/result", params: { taskId: task.taskId, _meta: identity } },
                 CallToolResultSchema,
@@ -4281,6 +4300,7 @@ test(
             assert.equal(completed.structuredContent?.exitCode, 0, JSON.stringify(completed));
             assert.match(JSON.stringify(completed), /approved-command-completed/u);
 
+            rmSync(taskRelease);
             const pending = (await startTask(inspector)).task;
             const cancelled = await inspector.request(
                 { method: "tasks/cancel", params: { taskId: pending.taskId, _meta: identity } },

@@ -44,6 +44,16 @@ export function observedExecutorGate() {
     };
 }
 
+type BlockingWriteStream = NodeJS.WriteStream & {
+    readonly _handle?: { setBlocking(blocking: boolean): void };
+};
+
+function setBlockingOutput(stream: NodeJS.WriteStream): void {
+    const handle = (stream as BlockingWriteStream)._handle;
+    if (typeof handle?.setBlocking !== "function") throw new Error("Executor output pipe is unavailable.");
+    handle.setBlocking(true);
+}
+
 /**
 The trusted gate has no shell, no alternate execution policy, and no child
 processes. EOF without one complete launch record cannot execute anything.
@@ -74,6 +84,11 @@ async function runExecutorGate(): Promise<void> {
         )
             throw new Error("Invalid executor launch record.");
         channel.destroy();
+        // A fast writer can fill a nonblocking inherited pipe before the
+        // supervisor drains its first chunk. Keep backpressure in the child;
+        // the supervisor remains responsible for the bounded output limit.
+        setBlockingOutput(process.stdout);
+        setBlockingOutput(process.stderr);
         process.execve(launch.program, [launch.program, ...launch.args], launch.env);
     } finally {
         channel.destroy();

@@ -1,6 +1,7 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 
 import { illegibleText, waitForPageContent } from "./acceptance-helpers.ts";
+import { FIXTURE_GOAL_ID, FIXTURE_TASK_ID } from "./execution-lookup-fixture.ts";
 
 /**
 The palette's trigger, once the client has written the key that opens it.
@@ -331,17 +332,25 @@ test("the palette looks up exact delegated task and goal IDs", async ({ page }) 
 
     const dialog = page.getByRole("dialog", { name: "Search" });
     const field = page.locator("#command-palette-input");
-    const taskId = "task-fc1d24ba-803";
-    await field.fill(taskId);
+    await field.fill(FIXTURE_TASK_ID);
     const task = dialog.getByRole("option", { name: /Look up delegated task/u });
     await expect(task).toBeVisible();
-    await expect(task).toHaveAttribute("href", "/usage?taskId=" + taskId);
+    await expect(task).toHaveAttribute("href", "/usage?taskId=" + FIXTURE_TASK_ID);
+    await task.click();
+    const breadcrumb = page.getByRole("navigation", { name: "Breadcrumb" });
+    await expect(breadcrumb.locator('[aria-current="page"]')).toHaveText(FIXTURE_TASK_ID);
+    await expect(page.locator('[data-usage-execution-scoped="task"]')).toContainText("completed");
+    await breadcrumb.getByRole("link", { name: "Usage", exact: true }).click();
+    await expect(page).toHaveURL(/\/usage$/u);
 
-    const goalId = "03a18eb6-7f30-451d-9495-124c7495185c";
-    await field.fill(goalId);
+    await (await paletteTrigger(page)).click();
+    await field.fill(FIXTURE_GOAL_ID);
     const goal = dialog.getByRole("option", { name: /Look up goal/u });
     await expect(goal).toBeVisible();
-    await expect(goal).toHaveAttribute("href", "/usage?goalId=" + goalId);
+    await expect(goal).toHaveAttribute("href", "/usage?goalId=" + FIXTURE_GOAL_ID);
+    await goal.click();
+    await expect(breadcrumb.locator('[aria-current="page"]')).toHaveText(FIXTURE_GOAL_ID);
+    await expect(page.locator('[data-usage-execution-scoped="goal"]')).toContainText("Harden ChatGPT goal lifecycle");
 });
 
 test("partial record failures are announced and retried when Search is reopened", async ({ page }) => {

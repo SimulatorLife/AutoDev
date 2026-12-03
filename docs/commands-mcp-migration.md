@@ -675,9 +675,14 @@ result visibility, and a verified command-specific input revision. Include
 dirty and untracked inputs, dependency and configuration state, ignored
 inputs actually consumed, and symlink targets where allowed. Git HEAD or a
 hash of argv alone is insufficient. Exclude generated outputs only after
-proving they cannot be inputs to that command. Prefer a verified immutable
-input snapshot where compatible; for live-workspace execution, establish
-start and completion evidence and track modifications throughout the run.
+proving they cannot be inputs to that command. The approved `generatedOutputs`
+list names exact outputs produced by that validation command; the observer
+checks each output path and kind and rechecks parent directory membership.
+`typecheck` declares only `console/.next` and `console/next-env.d.ts`; scratch,
+cache, and all other workspace inputs remain covered. Prefer a verified
+immutable input snapshot where compatible; for live-workspace execution,
+establish start and completion evidence and track modifications throughout
+the run.
 File events may optimize invalidation but cannot prove absence of changes
 after event loss or a change-and-restore race. Filesystem MCP, native tools
 and manual writes are not all governed by the Commands scheduler. If
@@ -1349,9 +1354,12 @@ still needs the deployed services.
   and cache content through the command's confinement, includes file identity
   and metadata, and checks the approved execution semantics. Uncovered links,
   unavailable observations or changed inputs prevent reuse; completed
-  results are never cached. Generated outputs, large dependency stores and
-  concurrent edits may make real workloads ineligible. Qualification must
-  measure actual joins, not merely mock equivalent requests.
+  results are never cached. Unlisted generated outputs, large dependency
+  stores and concurrent edits
+  may make real workloads ineligible. A command may exclude only exact outputs
+  declared in its approved definition; their parent directories and target
+  types remain checked while every other input stays covered. Qualification
+  must measure actual joins, not merely mock equivalent requests.
   Separate scheduling events and wait metrics are emitted through the
   existing OTel owner. Native task records and requested MCP progress
   notifications distinguish waiting for admission, executing, and following

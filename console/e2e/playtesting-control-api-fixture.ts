@@ -40,6 +40,7 @@ import {
 } from "@simulatorlife/autodev-core";
 
 import { canonicalSource, moveCanonicalSource, resetCanonicalSources } from "./canonical-source-fixture.ts";
+import { fixtureTaskLookup, GOALS_FIXTURE } from "./execution-lookup-fixture.ts";
 import {
     DIAGNOSTICS_SESSION_ID,
     fleetScanResponse,
@@ -4979,6 +4980,10 @@ not exist is a fact about the machine, not a missing route.
 */
 function didRespondSessionDiagnostics(url: URL, response: ServerResponse): boolean {
     if (!url.pathname.startsWith("/control/diagnostics/")) return false;
+    if (url.pathname === "/control/diagnostics/tasks/lookup") {
+        sendJson(response, fixtureTaskLookup(url.searchParams.get("taskId")));
+        return true;
+    }
     if (url.pathname === "/control/diagnostics/sessions/recent") {
         sendJson(response, recentSessionsResponse());
         return true;
@@ -5024,6 +5029,10 @@ const server = createServer(async (request: IncomingMessage, response: ServerRes
         return;
     }
     if (didRespondSessionDiagnostics(url, response)) return;
+    if (url.pathname === "/control/mcp-gateway/goals") {
+        sendJson(response, GOALS_FIXTURE);
+        return;
+    }
     if (url.pathname === "/control/workspaces") {
         sendJson(response, {
             schema: "autodev-control-workspaces-v3",
