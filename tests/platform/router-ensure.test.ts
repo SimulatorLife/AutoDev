@@ -11,7 +11,10 @@ import { join } from "node:path";
 import test from "node:test";
 
 import { compareStrings } from "@simulatorlife/autodev-core";
-import { LaunchdClient } from "@simulatorlife/autodev-runtime/platform/launchd";
+import {
+  LaunchdClient,
+  launchdJobPid
+} from "@simulatorlife/autodev-runtime/platform/launchd";
 import {
   __testing,
   createDefaultRouterEnsureDependencies,
@@ -294,12 +297,12 @@ function makeDependencies(
 
 test("parses launchd pid output ignoring label and surrounding whitespace", () => {
   assert.equal(
-    __testing.parseLaunchdPid(
+    launchdJobPid(
       "com.codex.model-router\n    state = running\n    pid = 4242\n    program = /bin/bash"
     ),
     4242
   );
-  assert.equal(__testing.parseLaunchdPid("state = running"), null);
+  assert.equal(launchdJobPid("state = running"), null);
 });
 
 test("acquireLock succeeds when no lock is held and writes a private pid marker", async () => {

@@ -202,8 +202,8 @@ export function defaultGatewayReplacementDrainDependencies(
 }
 
 interface DrainProgress {
-  reported?: number;
-  idleSince?: number;
+  reported: number | undefined;
+  idleSince: number | undefined;
 }
 
 /**
@@ -270,7 +270,10 @@ export async function drainGatewayForReplacement(
       options.settlementMarginMs ?? DEFAULT_SETTLEMENT_MARGIN_MS,
     idleSettlementMs: options.idleSettlementMs ?? DEFAULT_IDLE_SETTLEMENT_MS
   };
-  const progress: DrainProgress = {};
+  const progress: DrainProgress = {
+    reported: undefined,
+    idleSince: undefined
+  };
   for (;;) {
     if (!dependencies.signal(pid)) return "exited";
     // eslint-disable-next-line no-await-in-loop -- each renewal must land before the next status read.
