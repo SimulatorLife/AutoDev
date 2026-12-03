@@ -26,7 +26,7 @@ After the single probe, `workspace__get_goal_probe_status` reads the latest serv
 
 ### User-confirmed goal continuation
 
-When a goal has remaining work, `workspace__request_goal_continuation` can prepare a single **Continue goal** action at the current revision. Click it after reviewing the goal and outstanding work. The widget claims that dispatch before asking ChatGPT to post the follow-up. If acknowledgment is ambiguous, inspect the original Chat for the follow-up and reconcile the dispatch before continuing or clearing the goal. A pause can stop future dispatches while an already claimed submission still needs reconciliation. Ordinary Chat host readiness and unattended dispatch remain unqualified.
+When a goal has remaining work, `workspace__request_goal_continuation` can prepare a single **Continue goal** action at the current revision. Click it after reviewing the goal and outstanding work. The widget claims that dispatch before asking ChatGPT to post the follow-up. If acknowledgment is ambiguous, inspect the original Chat for the follow-up and reconcile the dispatch before continuing or clearing the goal. A pause can stop future dispatches while an already claimed submission still needs reconciliation. The gateway closes an unclaimed reservation after 15 minutes. Once the gateway records a claim, it waits up to 60 seconds for settlement before exposing an ambiguous outcome. These deadlines use timestamps persisted with the dispatch, so they apply after a gateway restart or a browser exit. They do not trigger any host submission. The gateway checks the active wall-time budget again when the widget claims the dispatch. Ordinary Chat host readiness and unattended dispatch remain unqualified.
 
 ### Gateway and tunnel architecture
 

@@ -20,10 +20,14 @@ const MAX_RECORD_BYTES = 256 * 1024;
 const MAX_CHECKPOINTS = 32;
 const MAX_VERIFIED_CHECKS = 32;
 const MAX_RECENT_DISPATCHES = 16;
+export const CONTINUATION_PERMIT_TTL_MS = 15 * 60_000;
+const CONTINUATION_SETTLEMENT_WINDOW_MS = 60_000;
 const GOAL_RECORD_NAME = /^[0-9a-f]{64}\.json$/u;
 const ROLE_PATTERN = /^[a-z0-9-]+$/u;
 const SESSION_PATTERN = /^[A-Za-z0-9_.:-]{8,128}$/u;
 const CHECK_NAME_PATTERN = /^[a-zA-Z0-9_.:/-]{1,80}$/u;
+const RECORD_KEY_PATTERN = /^[0-9a-f]{64}$/u;
+const LEADING_WHITESPACE_PATTERN = /^\s/u;
 const SORT_KEY = (left: string, right: string): number =>
   left < right ? -1 : left > right ? 1 : 0;
 
@@ -50,16 +54,15 @@ export function parseChatgptGoalCommand(raw: string): ParsedChatgptGoalCommand {
   if (
     typeof raw !== "string" ||
     raw.includes("\0") ||
-    raw.startsWith(CONTINUATION_PROMPT_PREFIX)
+    raw.startsWith(CONTINUATION_PROMPT_PREFIX) ||
+    !raw.startsWith("/goal")
   ) {
     return { kind: "none" };
   }
-  // Reject leading whitespace, quotes, blockquotes, list markers, or prose.
-  if (!raw.startsWith("/goal")) return { kind: "none" };
   const rest = raw.slice(5);
   if (rest.length === 0) return { kind: "status" };
   // Must be followed by whitespace (never `/goals` or `/goalie`).
-  if (!/^\s/u.test(rest)) return { kind: "none" };
+  if (!LEADING_WHITESPACE_PATTERN.test(rest)) return { kind: "none" };
   const trimmed = rest.trim();
   if (trimmed.length === 0) return { kind: "status" };
   if (trimmed === "pause") return { kind: "pause" };
@@ -845,6 +848,53 @@ function cancelInFlightDispatch(
   };
 }
 
+function markDispatchAmbiguous(
+  goal: ChatgptGoal,
+  attempt: ChatgptGoalDispatchAttempt,
+  settledAt: string,
+  reason: string
+): ChatgptGoal {
+  return {
+    ...goal,
+    inFlightDispatch: { ...attempt, status: "ambiguous", settledAt, reason },
+    stopReason: {
+      code: "transport_ambiguous",
+      message: reason,
+      recordedAt: settledAt
+    }
+  };
+}
+
+function recoverExpiredDispatch(goal: ChatgptGoal, now: number): ChatgptGoal {
+  const attempt = goal.inFlightDispatch;
+  if (!attempt || attempt.status === "ambiguous") return goal;
+  if (attempt.status === "pending") {
+    const expiry = Date.parse(attempt.requestedAt) + CONTINUATION_PERMIT_TTL_MS;
+    if (now < expiry) return goal;
+    return {
+      ...goal,
+      ...cancelInFlightDispatch(
+        goal,
+        new Date(expiry).toISOString(),
+        "The continuation permit expired before the gateway recorded a claim."
+      )
+    };
+  }
+  if (attempt.status === "claimed") {
+    const expiry =
+      Date.parse(attempt.claimedAt ?? attempt.requestedAt) +
+      CONTINUATION_SETTLEMENT_WINDOW_MS;
+    if (now < expiry) return goal;
+    return markDispatchAmbiguous(
+      goal,
+      attempt,
+      new Date(expiry).toISOString(),
+      "The gateway did not observe settlement after the claim. Delivery is unknown."
+    );
+  }
+  return goal;
+}
+
 function assertClearableDispatch(goal: ChatgptGoal): void {
   if (
     goal.inFlightDispatch?.status === "claimed" ||
@@ -872,6 +922,28 @@ function bankActiveElapsed(
     ...goal.observedUsage,
     activeElapsedMs: currentElapsed,
     lastResumedAt: null
+  };
+}
+
+function stopGoalBeforeDispatch(
+  goal: ChatgptGoal,
+  status: "paused" | "blocked",
+  stopReason: ChatgptGoalStopReason,
+  now: number,
+  revision: number
+): ChatgptGoal {
+  const stoppedGoal: ChatgptGoal = {
+    ...goal,
+    ...cancelInFlightDispatch(goal, stopReason.recordedAt, stopReason.message),
+    status,
+    continuationRequest: "not_requested",
+    observedUsage: bankActiveElapsed(goal, now, status, stopReason.recordedAt),
+    stopReason,
+    updatedAt: stopReason.recordedAt
+  };
+  return {
+    ...stoppedGoal,
+    checkpoints: appendCheckpoint(stoppedGoal, revision, stopReason.recordedAt)
   };
 }
 
@@ -1211,7 +1283,7 @@ export function createChatgptGoalStore(directory: string): ChatgptGoalStore {
         conversationDigest: conversation,
         ownerScopeDigest: v2?.ownerScopeDigest ?? null,
         revision: effectiveRevision,
-        goal: v2?.goal ?? null,
+        goal: v2?.goal ? recoverExpiredDispatch(v2.goal, now) : null,
         receipts: retained
       };
       const applied = apply(current, now, scope);
@@ -1254,7 +1326,7 @@ export function createChatgptGoalStore(directory: string): ChatgptGoalStore {
         return {
           status: "set",
           revision: v2.revision,
-          goal: v2.goal
+          goal: recoverExpiredDispatch(v2.goal, Date.now())
         };
       }
       return {
@@ -1309,10 +1381,6 @@ export function createChatgptGoalStore(directory: string): ChatgptGoalStore {
         });
         const goal: ChatgptGoal = {
           ...baseGoal,
-          observedUsage: {
-            ...baseGoal.observedUsage,
-            lastProgressFingerprint: progressFingerprint(baseGoal)
-          },
           checkpoints: appendCheckpoint(baseGoal, revision, timestamp)
         };
         return {
@@ -1521,13 +1589,8 @@ export function createChatgptGoalStore(directory: string): ChatgptGoalStore {
           }
 
           const revision = current.revision + 1;
-          const nextFingerprint = progressFingerprint(candidate);
           const goal: ChatgptGoal = {
             ...candidate,
-            observedUsage: {
-              ...candidate.observedUsage,
-              lastProgressFingerprint: nextFingerprint
-            },
             checkpoints: appendCheckpoint(candidate, revision, nowIso)
           };
 
@@ -1682,51 +1745,9 @@ export function createChatgptGoalStore(directory: string): ChatgptGoalStore {
           throw new Error(`Goal revision changed; expected ${v2.revision}.`);
         }
 
-        const goal = v2.goal;
+        const goal = recoverExpiredDispatch(v2.goal, now);
+        if (goal !== v2.goal) write({ ...v2, goal });
         const remainingBudget = computeGoalRemainingBudget(goal, now);
-
-        const persistStop = (
-          nextStatus: "paused" | "blocked",
-          code: ChatgptGoalStopCode,
-          message: string
-        ): ChatgptGoalContinuationDispatchResult => {
-          const stopReason: ChatgptGoalStopReason = {
-            code,
-            message,
-            recordedAt: nowIso
-          };
-          const revision =
-            v2.revision < Number.MAX_SAFE_INTEGER
-              ? v2.revision + 1
-              : v2.revision;
-          const cancelled = cancelInFlightDispatch(goal, nowIso, message);
-          const stoppedGoal: ChatgptGoal = {
-            ...goal,
-            status: nextStatus,
-            continuationRequest: "not_requested",
-            observedUsage: bankActiveElapsed(goal, now, nextStatus, nowIso),
-            stopReason,
-            inFlightDispatch: cancelled.inFlightDispatch,
-            recentDispatches: cancelled.recentDispatches,
-            updatedAt: nowIso
-          };
-          write({
-            ...v2,
-            revision,
-            goal: {
-              ...stoppedGoal,
-              checkpoints: appendCheckpoint(stoppedGoal, revision, nowIso)
-            }
-          });
-          return {
-            dispatched: false,
-            stopped: true,
-            stopReason,
-            revision,
-            message,
-            remainingBudget: computeGoalRemainingBudget(stoppedGoal, now)
-          };
-        };
 
         if (goal.status !== "open") {
           return {
@@ -1767,6 +1788,38 @@ export function createChatgptGoalStore(directory: string): ChatgptGoalStore {
             remainingBudget
           };
         }
+
+        const persistStop = (
+          nextStatus: "paused" | "blocked",
+          code: ChatgptGoalStopCode,
+          message: string
+        ): ChatgptGoalContinuationDispatchResult => {
+          const stopReason: ChatgptGoalStopReason = {
+            code,
+            message,
+            recordedAt: nowIso
+          };
+          const revision =
+            v2.revision < Number.MAX_SAFE_INTEGER
+              ? v2.revision + 1
+              : v2.revision;
+          const stoppedGoal = stopGoalBeforeDispatch(
+            goal,
+            nextStatus,
+            stopReason,
+            now,
+            revision
+          );
+          write({ ...v2, revision, goal: stoppedGoal });
+          return {
+            dispatched: false,
+            stopped: true,
+            stopReason,
+            revision,
+            message,
+            remainingBudget: computeGoalRemainingBudget(stoppedGoal, now)
+          };
+        };
 
         if (context.providerBlockedReason) {
           return persistStop(
@@ -1938,7 +1991,8 @@ export function createChatgptGoalStore(directory: string): ChatgptGoalStore {
 
     settleContinuationDispatch(binding, settlement) {
       const { conversation, scope } = goalBindingDigests(binding);
-      const nowIso = new Date(settlement.now ?? Date.now()).toISOString();
+      const now = settlement.now ?? Date.now();
+      const nowIso = new Date(now).toISOString();
       return withWriteLock(() => {
         const { v2 } = inspectStore(conversation, scope);
         if (!v2?.goal || v2.ownerScopeDigest !== scope) {
@@ -1947,6 +2001,14 @@ export function createChatgptGoalStore(directory: string): ChatgptGoalStore {
         const current = v2.goal.inFlightDispatch;
         if (!current || current.dispatchId !== settlement.dispatchId) {
           return { settled: false, status: null };
+        }
+        const recovered = recoverExpiredDispatch(v2.goal, now);
+        if (recovered !== v2.goal) {
+          write({ ...v2, goal: recovered });
+          return {
+            settled: false,
+            status: recovered.inFlightDispatch?.status ?? "cancelled"
+          };
         }
         if (
           current.status === "ambiguous" ||
@@ -1959,6 +2021,29 @@ export function createChatgptGoalStore(directory: string): ChatgptGoalStore {
         if (settlement.outcome === "claimed") {
           if (current.status !== "pending") {
             return { settled: false, status: current.status };
+          }
+          if (
+            computeGoalRemainingBudget(v2.goal, now).wallTimeMinutesRemaining ===
+            0
+          ) {
+            const revision = Math.min(v2.revision + 1, Number.MAX_SAFE_INTEGER);
+            const stopReason = {
+              code: "budget_wall_time_exhausted",
+              message: `Maximum active execution time (${String(v2.goal.budget.maxWallTimeMinutes)} minutes) reached.`,
+              recordedAt: nowIso
+            } as const;
+            write({
+              ...v2,
+              revision,
+              goal: stopGoalBeforeDispatch(
+                v2.goal,
+                "paused",
+                stopReason,
+                now,
+                revision
+              )
+            });
+            return { settled: false, status: "cancelled" };
           }
           const claimed: ChatgptGoalDispatchAttempt = {
             ...current,
@@ -1973,25 +2058,15 @@ export function createChatgptGoalStore(directory: string): ChatgptGoalStore {
         }
 
         if (settlement.outcome === "ambiguous") {
-          const ambiguous: ChatgptGoalDispatchAttempt = {
-            ...current,
-            status: "ambiguous",
-            settledAt: nowIso,
-            reason:
-              settlement.reason?.slice(0, 240) ??
-              "Host acknowledgment timed out; delivery is unknown."
-          };
           write({
             ...v2,
-            goal: {
-              ...v2.goal,
-              inFlightDispatch: ambiguous,
-              stopReason: {
-                code: "transport_ambiguous",
-                message: ambiguous.reason ?? "Continuation delivery unknown.",
-                recordedAt: nowIso
-              }
-            }
+            goal: markDispatchAmbiguous(
+              v2.goal,
+              current,
+              nowIso,
+              settlement.reason?.slice(0, 240) ??
+                "Host acknowledgment timed out; delivery is unknown."
+            )
           });
           return { settled: true, status: "ambiguous" };
         }
@@ -2035,6 +2110,7 @@ export function createChatgptGoalStore(directory: string): ChatgptGoalStore {
       const views: ChatgptGoalOperatorRecord[] = [];
       for (const { key, record } of listAllRecords()) {
         if (!record.goal) continue;
+        const goal = recoverExpiredDispatch(record.goal, now);
         const exactBinding =
           record.version === 2
             ? record.ownerScopeDigest
@@ -2057,16 +2133,16 @@ export function createChatgptGoalStore(directory: string): ChatgptGoalStore {
           workspace: exactBinding?.workspace ?? null,
           workspaceLabel: exactBinding?.workspaceLabel ?? null,
           revision: record.revision,
-          goal: record.goal,
-          verification: evaluateGoalVerification(record.goal),
-          remainingBudget: computeGoalRemainingBudget(record.goal, now)
+          goal,
+          verification: evaluateGoalVerification(goal),
+          remainingBudget: computeGoalRemainingBudget(goal, now)
         });
       }
       return views;
     },
 
     applyOperatorAction(action, now = Date.now()) {
-      if (!/^[0-9a-f]{64}$/u.test(action.recordKey)) {
+      if (!RECORD_KEY_PATTERN.test(action.recordKey)) {
         throw new Error("Invalid goal record key.");
       }
       const nowIso = new Date(now).toISOString();
@@ -2082,9 +2158,10 @@ export function createChatgptGoalStore(directory: string): ChatgptGoalStore {
           throw new Error(REVISION_LIMIT_ERROR);
         }
         const revision = record.revision + 1;
+        const goal = recoverExpiredDispatch(record.goal, now);
 
         if (action.action === "clear") {
-          assertClearableDispatch(record.goal);
+          assertClearableDispatch(goal);
           if (record.version === 1) {
             write({
               ...record,
@@ -2112,7 +2189,6 @@ export function createChatgptGoalStore(directory: string): ChatgptGoalStore {
           );
         }
 
-        const goal = record.goal;
         if (action.action === "reconcile_ambiguous") {
           if (
             !goal.inFlightDispatch ||

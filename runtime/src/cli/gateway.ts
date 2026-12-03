@@ -154,8 +154,7 @@ const defaultGatewayBackend: GatewayCommandBackend = {
     const store = createChatgptGoalStore(
       path.join(mcpGatewayDirectory(codexHome), "goals")
     );
-    let bindings: ReturnType<typeof readExternalWorkspaceState>["bindings"] =
-      [];
+    let bindings: ReturnType<typeof readExternalWorkspaceState>["bindings"];
     try {
       bindings = readExternalWorkspaceState(codexHome).bindings;
     } catch {

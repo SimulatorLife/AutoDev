@@ -12,6 +12,17 @@ Review and improve **one documentation file** (README, guides, changelogs, onboa
 6. **Ambiguity:** Unclear, contradictory, vague, or meaningless statements.
 7. **Accuracy:** Outdated, incorrect, or misleading information.
 8. **Usability:** Improve quick-start instructions, remove stale content, and cross-link related guides where useful.
+9. **Maintainability:** Hardcoded, implementation-specific, or frequently changing information that creates unnecessary documentation maintenance.
+10. **Broken references:** Invalid links, file paths, commands, configuration keys, code examples, or references to renamed or removed components.
+11. **Current vs. target state:** Failure to clearly distinguish implemented functionality, known limitations, planned improvements, and intended architecture.
+12. **Document ownership:** Content that belongs in another document. Relocate it to the appropriate existing document and cross-reference it where useful.
+13. **Scope and relevance:** Content that does not serve the document’s intended purpose or audience, including unnecessary historical details, completed plans, and irrelevant information.
+14. **Consistency:** Inconsistent terminology, naming, conventions, instructions, or architectural descriptions across documents.
+15. **Source of truth:** Information maintained in multiple locations that should instead have a single authoritative source.
+16. **Implementation alignment:** Discrepancies between documented behavior and actual implementation.
+17. **Consolidation:** Fragmented or closely related content that should be combined into a cohesive section or existing document.
+18. **Logical flow:** Information presented in an unintuitive order or before necessary context has been established.
+19. **Conciseness and readability:** Replace overly verbose prose or lengthy paragraphs with concise bulleted lists, numbered steps, or tables where appropriate. Eliminate unnecessary wording while preserving important information and context.
 
 Verify against the current codebase, architecture, features, configuration, and contributor workflows.
 

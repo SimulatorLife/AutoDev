@@ -47,15 +47,15 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     return redirectGoal("failed");
   }
 
+const SIMPLE_GOAL_ACTIONS = new Set(["pause", "resume", "cancel", "clear"]);
   let mutation: ChatgptGoalOperatorMutation;
-  if (
-    action === "pause" ||
-    action === "resume" ||
-    action === "cancel" ||
-    action === "clear"
-  ) {
+  if (action && SIMPLE_GOAL_ACTIONS.has(action)) {
     if (form.size !== 3) return redirectGoal("failed");
-    mutation = { action, recordKey, expectedRevision };
+    mutation = {
+      action: action as "pause" | "resume" | "cancel" | "clear",
+      recordKey,
+      expectedRevision
+    };
   } else if (action === "reconcile_ambiguous") {
     const dispatchId = (form.get("dispatchId") ?? "").trim();
     const outcome = form.get("outcome");

@@ -569,6 +569,41 @@ const chatgptGoalStopReasonViewSchema = z
   })
   .readonly();
 
+const chatgptGoalVerificationViewSchema = z
+  .object({
+    status: chatgptGoalVerificationStatusViewSchema,
+    passedChecks: z.array(z.string()).readonly(),
+    failedChecks: z.array(z.string()).readonly(),
+    staleChecks: z.array(z.string()).readonly(),
+    missingChecks: z.array(z.string()).readonly()
+  })
+  .readonly();
+const chatgptGoalBudgetViewSchema = z
+  .object({
+    maxContinuations: z.number().int().positive(),
+    maxWallTimeMinutes: z.number().int().positive(),
+    maxNoProgressContinuations: z.number().int().positive()
+  })
+  .readonly();
+const chatgptGoalObservedUsageViewSchema = z
+  .object({
+    continuationsDispatched: z.number().int().nonnegative(),
+    consecutiveNoProgress: z.number().int().nonnegative(),
+    consecutiveFailures: z.number().int().nonnegative(),
+    activeElapsedMs: z.number().int().nonnegative(),
+    lastResumedAt: z.string().min(1).nullable(),
+    lastDispatchAt: z.string().min(1).nullable()
+  })
+  .readonly();
+const chatgptGoalRemainingBudgetViewSchema = z
+  .object({
+    continuationsRemaining: z.number().int().nonnegative(),
+    activeElapsedMs: z.number().int().nonnegative(),
+    wallTimeMinutesRemaining: z.number().int().nonnegative(),
+    noProgressContinuationsRemaining: z.number().int().nonnegative()
+  })
+  .readonly();
+
 export const chatgptGoalOperatorViewSchema = z
   .object({
     recordKey: chatgptGoalRecordKeySchema,
@@ -590,41 +625,11 @@ export const chatgptGoalOperatorViewSchema = z
     progressSummary: z.string(),
     reportedEvidence: z.array(z.string()).readonly(),
     verifiedChecks: z.array(chatgptGoalVerifiedCheckViewSchema).readonly(),
-    verification: z
-      .object({
-        status: chatgptGoalVerificationStatusViewSchema,
-        passedChecks: z.array(z.string()).readonly(),
-        failedChecks: z.array(z.string()).readonly(),
-        staleChecks: z.array(z.string()).readonly(),
-        missingChecks: z.array(z.string()).readonly()
-      })
-      .readonly(),
+    verification: chatgptGoalVerificationViewSchema,
     checkpoints: z.array(chatgptGoalCheckpointViewSchema).readonly(),
-    budget: z
-      .object({
-        maxContinuations: z.number().int().positive(),
-        maxWallTimeMinutes: z.number().int().positive(),
-        maxNoProgressContinuations: z.number().int().positive()
-      })
-      .readonly(),
-    observedUsage: z
-      .object({
-        continuationsDispatched: z.number().int().nonnegative(),
-        consecutiveNoProgress: z.number().int().nonnegative(),
-        consecutiveFailures: z.number().int().nonnegative(),
-        activeElapsedMs: z.number().int().nonnegative(),
-        lastResumedAt: z.string().min(1).nullable(),
-        lastDispatchAt: z.string().min(1).nullable()
-      })
-      .readonly(),
-    remainingBudget: z
-      .object({
-        continuationsRemaining: z.number().int().nonnegative(),
-        activeElapsedMs: z.number().int().nonnegative(),
-        wallTimeMinutesRemaining: z.number().int().nonnegative(),
-        noProgressContinuationsRemaining: z.number().int().nonnegative()
-      })
-      .readonly(),
+    budget: chatgptGoalBudgetViewSchema,
+    observedUsage: chatgptGoalObservedUsageViewSchema,
+    remainingBudget: chatgptGoalRemainingBudgetViewSchema,
     stopReason: chatgptGoalStopReasonViewSchema.nullable(),
     inFlightDispatch: chatgptGoalDispatchAttemptViewSchema.nullable(),
     recentDispatches: z.array(chatgptGoalDispatchAttemptViewSchema).readonly(),

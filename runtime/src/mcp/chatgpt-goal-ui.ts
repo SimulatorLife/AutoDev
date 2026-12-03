@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 
+import { CONTINUATION_PERMIT_TTL_MS } from "./chatgpt-goals.ts";
+
 /**
 Diagnostic scope is not a workspace grant. A null binding represents an
 authenticated conversation with no usable workspace authorization.
@@ -35,7 +37,6 @@ export const GOAL_UI_NAME = "AutoDev goal transport probe";
 const PROBE_TTL_MS = 60_000;
 const PROBE_RECEIPT_RETENTION_MS = 10 * 60_000;
 const MAX_PROBE_PERMITS = 256;
-const CONTINUATION_PERMIT_TTL_MS = 15 * 60_000;
 const MAX_CONTINUATION_PERMITS = 256;
 
 const scopeKey = (scope: GoalProbeScope) =>
