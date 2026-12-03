@@ -138,6 +138,11 @@ An enrolled tab as the OpenCLI Browser Bridge addresses it.
 export interface ChatgptBrowserTabTarget {
   readonly openCliSession: string;
   readonly contextId: string | null;
+  /**
+  The bound tab's page identity (CDP target id). Every command is pinned to
+  it, so a closed tab fails instead of the bridge provisioning a replacement.
+  */
+  readonly tabPage: string;
 }
 
 export interface ChatgptBrowserTabDriver {
@@ -148,11 +153,19 @@ export interface ChatgptBrowserTabDriver {
   */
   send(target: ChatgptBrowserTabTarget, text: string): Promise<boolean>;
   /**
-  Bind the operator's focused Chrome tab to a new session and report its URL.
+  Bind the operator's focused Chrome tab to a new session and report its URL
+  and page identity.
   */
-  bindFocusedTab(openCliSession: string): Promise<{ readonly url: string }>;
+  bindFocusedTab(openCliSession: string): Promise<{ readonly url: string; readonly tabPage: string }>;
+  /**
+  Whether the bridge still holds the target's page in its session. `false` is
+  the bridge's own report that the tab was closed or its binding released.
+  */
+  isTabOpen(target: ChatgptBrowserTabTarget): Promise<boolean>;
   unbind(target: ChatgptBrowserTabTarget): Promise<void>;
 }
+
+const sessionTabsSchema = z.array(z.object({ page: z.string().min(1).max(128) }));
 
 /**
 The OpenCLI Browser Bridge driver (the operator's own Chrome, through the
@@ -176,9 +189,20 @@ export function createOpenCliChatgptTabDriver(): ChatgptBrowserTabDriver {
     modules ??= loadOpenCliChatgpt();
     return modules;
   };
-  const pageFor = async ({ openCliSession, contextId }: ChatgptBrowserTabTarget) => {
+  const pageFor = async ({ openCliSession, contextId, tabPage }: ChatgptBrowserTabTarget) => {
     const { Page, chatgpt } = await loaded();
-    return { page: new Page(openCliSession, undefined, contextId ?? undefined), chatgpt };
+    const page = new Page(openCliSession, undefined, contextId ?? undefined);
+    page.setActivePage(tabPage);
+    return { page, chatgpt };
+  };
+  const sessionTabs = async (openCliSession: string, contextId: string | null) => {
+    const { daemon } = await loaded();
+    return sessionTabsSchema.parse(await daemon.sendCommand("tabs", {
+      op: "list",
+      session: openCliSession,
+      surface: "browser",
+      ...(contextId && { contextId })
+    }));
   };
   return {
     async observe(target) {
@@ -201,7 +225,13 @@ export function createOpenCliChatgptTabDriver(): ChatgptBrowserTabDriver {
     async bindFocusedTab(openCliSession) {
       const { daemon } = await loaded();
       const bound = z.object({ url: z.string() }).parse(await daemon.bindTab(openCliSession));
-      return { url: bound.url };
+      const [tab, ...others] = await sessionTabs(openCliSession, null);
+      if (!tab || others.length > 0) throw new Error("The browser bridge did not bind exactly one tab.");
+      return { url: bound.url, tabPage: tab.page };
+    },
+    async isTabOpen({ openCliSession, contextId, tabPage }) {
+      const tabs = await sessionTabs(openCliSession, contextId);
+      return tabs.some((tab) => tab.page === tabPage);
     },
     async unbind({ openCliSession, contextId }) {
       const { daemon } = await loaded();

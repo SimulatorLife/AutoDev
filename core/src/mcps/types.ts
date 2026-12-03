@@ -351,7 +351,8 @@ export const CHATGPT_GOAL_BROWSER_DECISIONS = [
   "delivery_ambiguous",
   "not_sent",
   "turn_cancelled",
-  "observation_failed"
+  "observation_failed",
+  "tab_closed"
 ] as const;
 
 /**

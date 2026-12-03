@@ -63,6 +63,7 @@ const enrollmentSchema = z.strictObject({
   browserConversationId: z.string().regex(/^[A-Za-z0-9_-]{8,128}$/u),
   openCliSession: z.string().regex(/^autodev-goal-[a-f0-9]{12}$/u),
   contextId: z.string().max(128).nullable(),
+  tabPage: z.string().min(1).max(128),
   status: z.enum(["challenging", "verified", "revoked"]),
   createdAt: isoSchema,
   challengeDigest: z.string().regex(/^[0-9a-f]{64}$/u).nullable(),
@@ -114,6 +115,7 @@ export interface BrowserEnrollmentStore {
     readonly browserConversationId: string;
     readonly openCliSession: string;
     readonly contextId: string | null;
+    readonly tabPage: string;
     readonly now?: number;
   }): { readonly enrollment: BrowserTabEnrollment; readonly challenge: string };
   /**
@@ -167,7 +169,7 @@ export function createBrowserEnrollmentStore(directory: string): BrowserEnrollme
   return {
     list: () => read(),
 
-    begin({ browserConversationId, openCliSession, contextId, now = Date.now() }) {
+    begin({ browserConversationId, openCliSession, contextId, tabPage, now = Date.now() }) {
       const nowIso = new Date(now).toISOString();
       const challenge = randomBytes(24).toString("base64url");
       const enrollment: BrowserTabEnrollment = enrollmentSchema.parse({
@@ -175,6 +177,7 @@ export function createBrowserEnrollmentStore(directory: string): BrowserEnrollme
         browserConversationId,
         openCliSession,
         contextId,
+        tabPage,
         status: "challenging",
         createdAt: nowIso,
         challengeDigest: digest(challenge),

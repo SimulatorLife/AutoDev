@@ -738,7 +738,8 @@ test("only the conversation that received an enrollment challenge verifies its b
     const { challenge } = control.browserTabs.begin({
       browserConversationId: "6b119978-6f5c-83e8-950b-a11aa23bc2a2",
       openCliSession: "autodev-goal-0123456789ab",
-      contextId: null
+      contextId: null,
+      tabPage: "0123456789ABCDEF0123456789ABCDEF"
     });
     const getGoal = (input: Record<string, unknown>) => client.callTool({ name: "get_goal", arguments: input });
     assert.equal((await getGoal({ enrollmentChallenge: "z".repeat(32) })).isError, true);
