@@ -336,6 +336,10 @@ export const commandInputObservationFailureSchema = z.enum([
   "uncovered_link",
   "unsupported_input",
   "input_changed",
+  "filesystem_inaccessible",
+  "filesystem_error",
+  "resource_exhausted",
+  "sandbox_unavailable",
   "observation_error",
   "observation_timeout",
   "observation_cancelled",
@@ -344,6 +348,41 @@ export const commandInputObservationFailureSchema = z.enum([
 ]);
 export type CommandInputObservationFailure = z.infer<
   typeof commandInputObservationFailureSchema
+>;
+
+export const commandInputObservationDiagnosticsSchema = z.strictObject({
+  purpose: z.enum([
+    "command_coalescing",
+    "goal_validation",
+    "command_coalescing_and_goal_validation"
+  ]),
+  stage: z.enum([
+    "execution_identity",
+    "probe_start",
+    "coverage",
+    "hash",
+    "recheck",
+    "complete",
+    "capacity"
+  ]),
+  classification: z.enum([
+    "none",
+    "filesystem_access",
+    "filesystem_race",
+    "filesystem_failure",
+    "resource_limit",
+    "sandbox_unavailable",
+    "capacity_limit",
+    "unknown"
+  ]),
+  elapsedMs: z.number().int().nonnegative().max(45_000),
+  entriesInspected: z.number().int().nonnegative().max(225_000),
+  bytesProcessed: z.number().int().nonnegative().max(16 * 1024 ** 3),
+  cacheHits: z.number().int().nonnegative().max(225_000),
+  cacheMisses: z.number().int().nonnegative().max(225_000)
+});
+export type CommandInputObservationDiagnostics = z.infer<
+  typeof commandInputObservationDiagnosticsSchema
 >;
 
 export const commandResultSchema = z.strictObject({
@@ -370,6 +409,10 @@ export const commandResultSchema = z.strictObject({
   inputFreshness: z.enum(["unchanged", "changed", "unverified"]).optional(),
   workspaceRevision: z.string().regex(/^[a-f0-9]{64}$/u).optional(),
   inputObservationFailure: commandInputObservationFailureSchema.optional(),
+  inputObservationDiagnostics: z
+    .array(commandInputObservationDiagnosticsSchema)
+    .max(2)
+    .optional(),
   cleanupVerified: z.boolean().optional(),
   workspaceMayHaveChanged: z.boolean().optional(),
   settledAt: z.iso.datetime().optional()

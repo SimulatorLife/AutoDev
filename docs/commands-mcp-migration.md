@@ -2,6 +2,8 @@
 
 > **Status:** Source implementation audited against every requirement and acceptance criterion in this plan on 2026-11-26 (see [Acceptance audit](#acceptance-audit-2026-11-26)): the unit, integration, real-OS confinement, task-store and gateway-pool task suites pass locally (75 tests), and the gaps the audit found are fixed in source. **Deployed (2026-11-26):** installed with the approved catalogue and accepted live through the installed gateway by a local client in an unregistered directory, including dependency installation, tests, Git staging and commits, native tasks and live sandbox denials (see [What is still open](#what-is-still-open)). ChatGPT-ingress and other-provider live runs, telemetry export and Console evidence remain open, as do the residuals the audit lists as blocked.
 >
+> **Current acceptance boundary (2026-12-03):** The installed `pnpm autodev -- gateway check-tasks` result reports task support on the local Commands endpoint, but `not-advertised` on the combined external Supergateway endpoint. The installed Supergateway 4.3.1 combined router does not route the five native `tasks/*` methods. OpenAI's [Secure MCP Tunnel documentation](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels) specifies a fixed 120-second request deadline; local tunnel-client timeouts do not extend the hosted deadline. Source and local task behavior remain separately qualified. Ordinary ChatGPT long-command acceptance is still blocked until a supported combined route and hosted task delivery are verified; raising timeouts or adding a parallel job protocol cannot resolve this boundary.
+>
 > **Authority:** [AutoDev unified target state](autodev-console-target-state.md#allowlisted-command-execution) owns durable architecture and authorization requirements. This focused subsystem plan explains the rationale, proposed implementation, migration order and acceptance gates. Record observed deployment evidence in [the migration tracker](autodev-console-migration.md), and operational instructions in [local setup](local-setup.md) when implemented.
 
 ## 1. Problem and decision
@@ -1328,6 +1330,20 @@ still needs the deployed services.
 ## 13. Open decisions and known blockers
 
 - Native asynchronous MCP Tasks through the combined external gateway are **blocked by a confirmed dependency gap**. The installed SDK's latest protocol is `2025-11-25`; the pool now offers that version upstream, follows the SDK's supported-version negotiation downstream, and rejects unsupported backend responses. Supergateway 4.3.1's installed `dist/lib/combinedRules.js` and `combinedCatalog.js` merge the backend capabilities but route only named tools/prompts and resources/completions. None of `tasks/list`, `tasks/get`, `tasks/result`, or `tasks/cancel` is handled by that combined router: its routing tables are `LISTS`, `NAMED` and `BY_URI`, and `CombinedCatalog.target()` answers every other method with `RpcError(METHOD_NOT_FOUND)`. Five isolated tests against the installed 4.3.1 modules confirmed the ordinary tool route works and each task method throws JSON-RPC `-32601`. This is dependency-level evidence, not a deployed gateway/tunnel test. Resolve through supported upstream combined task routing, including task ownership and collision-safe IDs; do not route to every backend, fork an independent aggregator, add text job tools or retry uncertain commands. Use `pnpm autodev -- gateway check-tasks` for a fresh-session, read-only check of the installed combined endpoints. It reports the negotiated version and listing status without task IDs, payloads or keys. Passing listing alone does not qualify creation, result retrieval, cancellation, reconnection or external client support; those still need end-to-end tests.
+- **Installed ChatGPT long-command boundary (2026-12-03).** A fresh
+  installed `gateway check-tasks` check sees native task support at the local
+  Commands route, but the combined external route reports
+  `not-advertised`. Supergateway 4.3.1's combined router does not dispatch
+  `tasks/list`, `tasks/get`, `tasks/result`, or `tasks/cancel`, and OpenAI
+  Secure MCP Tunnel documents an absolute 120-second request deadline.
+  Progress notifications and the local tunnel-client's longer request
+  ceiling do not extend that hosted deadline. This is an external
+  acceptance blocker for ordinary ChatGPT long commands, not evidence that the
+  Commands executor failed. Resolve the combined-router and hosted task
+  capability through supported upstream interfaces, then verify task creation,
+  result recovery, ownership, cancellation and reconnect through an ordinary
+  ChatGPT conversation. No timeout increase, text-job tool, arbitrary backend
+  fan-out or alternate executor satisfies this gate.
 - In-flight coalescing and conflict-aware scheduling are implemented in
   source, but are **not qualified for cutover**. The gateway now owns a single
   Commands scheduler, connecting admitted SDK frontends through linked

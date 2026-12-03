@@ -2323,6 +2323,51 @@ test("retrieving an older Commands result leaves a newer failure in effect", () 
   assert.equal(goal.observedUsage.consecutiveFailures, 1);
 });
 
+test("verification keeps pending and unverified lifecycle outcomes separate from failures", () => {
+  using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-check-lifecycle-"));
+  const store = createChatgptGoalStore(path.join(root.path, "goals"));
+  store.set(BINDING_A, chatgptGoalSetInputSchema.parse({
+    ...setInput,
+    acceptanceCriteria: ["All required checks pass"],
+    requiredChecks: ["test", "typecheck", "lint", "build", "knip", "knip_production", "duplicates"]
+  }));
+  const opened = Date.parse(store.get(BINDING_A).goal!.createdAt);
+  const at = (offset: number) => new Date(opened + offset).toISOString();
+  const record = (
+    name: string,
+    outcome: "passed" | "failed" | "pending" | "interrupted" | "unavailable" | "unknown" | "blocked",
+    startedAt: number,
+    observedAt: number
+  ) => store.recordObservedCheck(BINDING_A, {
+    source: "gateway_command",
+    name,
+    outcome,
+    startedAt: at(startedAt),
+    observedAt: at(observedAt)
+  });
+
+  assert.equal(record("test", "failed", 1, 2), true);
+  assert.equal(record("typecheck", "pending", 3, 4), true);
+  assert.equal(record("lint", "interrupted", 5, 6), true);
+  assert.equal(record("build", "unavailable", 7, 8), true);
+  assert.equal(record("knip", "unknown", 9, 10), true);
+  assert.equal(record("knip_production", "blocked", 11, 12), true);
+
+  const goal = store.get(BINDING_A).goal!;
+  const verification = evaluateGoalVerification(goal);
+  assert.deepEqual(verification.failedChecks, ["test"]);
+  assert.deepEqual(verification.pendingChecks, ["typecheck"]);
+  assert.deepEqual(verification.interruptedChecks, ["lint"]);
+  assert.deepEqual(verification.unavailableChecks, ["build"]);
+  assert.deepEqual(verification.unknownChecks, ["knip"]);
+  assert.deepEqual(verification.blockedChecks, ["knip_production"]);
+  assert.equal(verification.status, "failed");
+  assert.equal(goal.observedUsage.consecutiveFailures, 1);
+
+  assert.equal(record("test", "passed", 13, 14), true);
+  assert.equal(store.get(BINDING_A).goal?.observedUsage.consecutiveFailures, 0);
+});
+
 test("goal completion retains recorded requirements and fences evidence when they expand", () => {
   using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-requirements-"));
   const directory = path.join(root.path, "goals");

@@ -1396,18 +1396,21 @@ test("SDK goal continuation fails closed when delegated work is active or unobse
       await commandsClient.callTool({ name: "test", arguments: {}, _meta: meta });
       return (await getGoal()).verifiedChecks.at(-1);
     };
-    assert.partialDeepStrictEqual(await observeCheck({ status: "succeeded" }), { stale: true });
+    assert.partialDeepStrictEqual(await observeCheck({ status: "succeeded" }), {
+      outcome: "unknown", stale: false
+    });
     assert.partialDeepStrictEqual(await observeCheck({
-      ...completeCommand, inputFreshness: "changed"
-    }), { stale: true });
-    assert.partialDeepStrictEqual(await observeCheck({
-      ...completeCommand, inputFreshness: "unchanged"
-    }), { stale: true });
-    assert.partialDeepStrictEqual(await observeCheck({
-      ...completeCommand, inputFreshness: "unchanged", cleanupVerified: false
-    }), { stale: true });
+      ...completeCommand, inputFreshness: "changed", cleanupVerified: true
+    }), { outcome: "unavailable", stale: false });
     assert.partialDeepStrictEqual(await observeCheck({
       ...completeCommand, inputFreshness: "unchanged", cleanupVerified: true
+    }), { outcome: "unavailable", stale: false });
+    assert.partialDeepStrictEqual(await observeCheck({
+      ...completeCommand, inputFreshness: "unchanged", cleanupVerified: false
+    }), { outcome: "blocked", stale: false });
+    assert.partialDeepStrictEqual(await observeCheck({
+      ...completeCommand, inputFreshness: "unchanged", workspaceRevision: "a".repeat(64),
+      cleanupVerified: true
     }), { outcome: "passed", stale: false });
 
     writeFileSync(commandResult, JSON.stringify({
@@ -1727,18 +1730,27 @@ test("SDK goal continuation fails closed when delegated work is active or unobse
       ...completeCommand, inputFreshness: "unchanged", cleanupVerified: true
     }));
     const { task: nativeCheck } = await startNativeCheck();
-    assert.deepEqual((await getGoal()).verifiedChecks, failedGoal.verifiedChecks);
+    const pendingGoal = await getGoal();
+    assert.equal(pendingGoal.verifiedChecks.length, failedGoal.verifiedChecks.length + 1);
+    assert.partialDeepStrictEqual(pendingGoal.verifiedChecks.at(-1), {
+      name: "test", outcome: "pending", stale: false
+    });
     await assert.rejects(getNativeCheck(nativeCheck.taskId, other), /Task not found/u);
-    assert.deepEqual((await getGoal()).verifiedChecks, failedGoal.verifiedChecks);
+    assert.deepEqual((await getGoal()).verifiedChecks, pendingGoal.verifiedChecks);
     const getCheckStatus = (identity = meta) => commandsClient.request({
       method: "tasks/get", params: { taskId: nativeCheck.taskId, _meta: identity }
     }, TaskSchema);
     await assert.rejects(getCheckStatus(other), /Task not found/u);
+    assert.deepEqual((await getGoal()).verifiedChecks, pendingGoal.verifiedChecks);
     const withheld = path.join(f.projectA, "withhold-native-result");
     writeFileSync(withheld, "");
     const terminalWithoutResult = await getCheckStatus();
     assert.equal(terminalWithoutResult.status, "completed");
-    assert.deepEqual((await getGoal()).verifiedChecks, failedGoal.verifiedChecks);
+    const unknownGoal = await getGoal();
+    assert.equal(unknownGoal.verifiedChecks.length, failedGoal.verifiedChecks.length + 1);
+    assert.partialDeepStrictEqual(unknownGoal.verifiedChecks.at(-1), {
+      name: "test", outcome: "unknown", stale: false
+    });
 
     unlinkSync(withheld);
     const terminalWithResult = await getCheckStatus();
@@ -1819,7 +1831,8 @@ test("only a signed ACP worker running for the goal can contribute scoped eviden
   for (const cwd of [f.projectA, nested]) {
     writeFileSync(path.join(cwd, "command-result.json"), JSON.stringify({
       commandId: "test", status: "succeeded", exitCode: 0, durationMs: 1,
-      stdout: "", stderr: "", outputTruncated: false, inputFreshness: "unchanged", cleanupVerified: true
+      stdout: "", stderr: "", outputTruncated: false, inputFreshness: "unchanged",
+      workspaceRevision: "a".repeat(64), cleanupVerified: true
     }));
   }
   const admission = createGatewayAdmission({

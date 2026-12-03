@@ -123,7 +123,10 @@ import type { ChatgptSessionObserver } from "./chatgpt-session-observation.ts";
 import { createCocoIndexDaemonSupervisor } from "./cocoindex-daemon.ts";
 import { observeCommandWorkspaceRevision } from "./command-input-revision.ts";
 import type { CommandScheduler } from "./command-scheduler.ts";
-import { commandResultSchema } from "./commands-catalogue.ts";
+import {
+  type CommandResult,
+  commandResultSchema
+} from "./commands-catalogue.ts";
 import {
   collectNativeTaskEvidence,
   type GatewayCallObservations,
@@ -622,6 +625,7 @@ interface TaskPin {
   readonly owner: string;
   readonly invocation: GatewayInvocation;
   goalCommand?: GoalCommandObservation;
+  goalCommandOutcome?: GoalCommandEvidenceOutcome;
   goalCommandSettled?: boolean;
   readonly ttl: number | null;
   readonly createdAt: number;
@@ -969,7 +973,29 @@ class PooledBackendController {
       id,
       result: value
     });
-    if (JSONRPCErrorResponseSchema.safeParse(message).success) return failure();
+    const noteGoalResultUnavailable = (
+      outcome: "unavailable" | "unknown",
+      detail: string
+    ) => {
+      const pin = pending.taskPin;
+      if (
+        !pending.method.startsWith("tasks/") ||
+        !pin?.goalCommand ||
+        !this.workspaceControl
+      ) return;
+      recordGoalTaskOutcome(this.workspaceControl.goals, pin, outcome, detail);
+    };
+    if (JSONRPCErrorResponseSchema.safeParse(message).success) {
+      if (pending.method.startsWith("tasks/")) {
+        const error = isRecord(message.error) ? message.error : null;
+        const outcome = error?.code === -32601 ? "unavailable" : "unknown";
+        noteGoalResultUnavailable(
+          outcome,
+          `commands__${pending.taskPin?.invocation.tool ?? "validation"}: ${pending.method} unavailable; outcome=${outcome}.`
+        );
+      }
+      return failure();
+    }
     if (pending.createsTask) {
       const parsed = CreateTaskResultSchema.safeParse(message.result);
       const task = parsed.success ? parsed.data.task : null;
@@ -1007,6 +1033,19 @@ class PooledBackendController {
       };
       this.taskPins.set(task.taskId, pin);
       if (isTerminal(task.status)) this.markTaskTerminal(pin);
+      if (pin.goalCommand && this.workspaceControl) {
+        try {
+          const outcome = goalTaskOutcome(task.status);
+          recordGoalTaskOutcome(
+            this.workspaceControl.goals,
+            pin,
+            outcome,
+            `commands__${pin.invocation.tool}: task ${task.status}; outcome=${outcome}; awaiting verified command result.`
+          );
+        } catch {
+          // Task delivery must not depend on the goal store.
+        }
+      }
       // The SDK's ResultSchema permits extra fields. Publish only the
       // validated task receipt, not arbitrary outer metadata.
       return result({ task });
@@ -1049,10 +1088,21 @@ class PooledBackendController {
         (!Array.isArray(message.result.content) &&
           !isRecord(message.result.structuredContent)) ||
         !parsed.success
-      )
+      ) {
+        noteGoalResultUnavailable(
+          "unknown",
+          `commands__${pin.invocation.tool}: task result was malformed; outcome=unknown.`
+        );
         return failure();
+      }
       const related = parsed.data._meta?.[RELATED_TASK_META_KEY];
-      if (related !== undefined && related.taskId !== taskId) return failure();
+      if (related !== undefined && related.taskId !== taskId) {
+        noteGoalResultUnavailable(
+          "unknown",
+          `commands__${pin.invocation.tool}: task result identity did not match; outcome=unknown.`
+        );
+        return failure();
+      }
       this.markTaskTerminal(pin);
       if (pin.goalCommand && this.workspaceControl) {
         try {
@@ -1061,9 +1111,16 @@ class PooledBackendController {
             isRecord(parsed.data.structuredContent) ? parsed.data.structuredContent : null,
             parsed.data.isError === true
           );
-          pin.goalCommandSettled = command?.cleanupVerified === true;
-          // Retried reads must not count the same validation more than once.
-          delete pin.goalCommand;
+          pin.goalCommandOutcome = classifyGoalCommandResult(
+            command,
+            parsed.data.isError === true
+          );
+          pin.goalCommandSettled =
+            command?.cleanupVerified === true ||
+            command?.status === "startup_failure";
+          // Keep the correlation while execution settlement is unverified so
+          // a later result read can repair missing or unavailable evidence.
+          if (pin.goalCommandSettled) delete pin.goalCommand;
         } catch {
           // The caller can still fetch its result when the goal store is busy.
         }
@@ -1072,8 +1129,31 @@ class PooledBackendController {
     }
     if (pending.method === "tasks/get" || pending.method === "tasks/cancel") {
       const parsed = TaskSchema.safeParse(message.result);
-      if (!parsed.success || parsed.data.taskId !== taskId) return failure();
+      if (!parsed.success || parsed.data.taskId !== taskId) {
+        noteGoalResultUnavailable(
+          "unknown",
+          `commands__${pin.invocation.tool}: ${pending.method} reply was malformed; outcome=unknown.`
+        );
+        return failure();
+      }
       this.observeTask(pending.backend, parsed.data);
+      if (
+        pin.goalCommand &&
+        this.workspaceControl &&
+        pin.status === parsed.data.status
+      ) {
+        try {
+          const outcome = goalTaskOutcome(parsed.data.status);
+          recordGoalTaskOutcome(
+            this.workspaceControl.goals,
+            pin,
+            outcome,
+            `commands__${pin.invocation.tool}: task ${parsed.data.status}; outcome=${outcome}; awaiting verified command result.`
+          );
+        } catch {
+          // Status reads must not depend on the goal store.
+        }
+      }
       return result(parsed.data);
     }
     return failure();
@@ -2754,6 +2834,116 @@ interface GoalCommandObservation {
   readonly isGoalWorkspaceRoot: boolean;
 }
 
+export type GoalCommandEvidenceOutcome =
+  | "passed"
+  | "failed"
+  | "pending"
+  | "interrupted"
+  | "unavailable"
+  | "unknown"
+  | "blocked";
+
+function recordGoalCommandCheck(
+  goals: WorkspaceControl["goals"],
+  tool: string,
+  { scope, attempt, isGoalWorkspaceRoot }: GoalCommandObservation,
+  outcome: GoalCommandEvidenceOutcome,
+  detail: string,
+  observedAt = new Date().toISOString(),
+  extra: {
+    readonly stale?: boolean;
+    readonly workspaceRevision?: string;
+  } = {}
+): boolean {
+  if (!isGoalWorkspaceRoot || !GOAL_VERIFICATION_COMMANDS.has(tool)) return false;
+  return goals.recordObservedCheck(scope, {
+    ...attempt,
+    observedAt,
+    source: "gateway_command",
+    name: tool,
+    outcome,
+    ...extra,
+    detail
+  });
+}
+
+export function classifyGoalCommandResult(
+  command: CommandResult | null,
+  hasToolError: boolean
+): GoalCommandEvidenceOutcome {
+  if (!command || (hasToolError && command.status === "succeeded")) return "unknown";
+  switch (command.status) {
+    case "succeeded":
+      if (command.cleanupVerified !== true) return "blocked";
+      if (command.exitCode !== 0) return "unknown";
+      if (
+        command.inputFreshness !== "unchanged" ||
+        !command.workspaceRevision
+      ) return "unavailable";
+      return "passed";
+    case "failed":
+      if (command.exitCode === null || command.exitCode === 0) return "unknown";
+      return command.cleanupVerified === true ? "failed" : "blocked";
+    case "cancelled":
+      return "interrupted";
+    case "startup_failure":
+      return "unavailable";
+    case "timed_out":
+    case "output_limit":
+    case "infrastructure_error":
+      return "blocked";
+  }
+}
+
+function goalCommandResultDetail(
+  tool: string,
+  command: CommandResult | null,
+  outcome: GoalCommandEvidenceOutcome
+): string {
+  if (!command)
+    return `commands__${tool}: outcome=${outcome}; matching command result unavailable.`;
+  const diagnostics = command.inputObservationDiagnostics?.map((entry) =>
+    `${entry.stage}/${entry.classification}:e${entry.entriesInspected}:b${entry.bytesProcessed}:h${entry.cacheHits}:m${entry.cacheMisses}`
+  ).join(",") ?? "none";
+  return `commands__${tool}: ${command.status}; outcome=${outcome}; exit=${String(command.exitCode)}; freshness=${command.inputFreshness ?? "unobserved"}; cleanup=${String(command.cleanupVerified === true)}; observation=${command.inputObservationFailure ?? "none"}; diagnostics=${diagnostics}`;
+}
+
+function goalTaskOutcome(status: Task["status"]): GoalCommandEvidenceOutcome {
+  switch (status) {
+    case "working":
+      return "pending";
+    case "input_required":
+    case "failed":
+      return "blocked";
+    case "cancelled":
+      return "interrupted";
+    case "completed":
+      return "unknown";
+  }
+}
+
+function recordGoalTaskOutcome(
+  goals: WorkspaceControl["goals"],
+  pin: TaskPin,
+  outcome: GoalCommandEvidenceOutcome,
+  detail: string
+): void {
+  const observation = pin.goalCommand;
+  if (
+    !observation ||
+    pin.goalCommandOutcome === outcome ||
+    !observation.isGoalWorkspaceRoot ||
+    !GOAL_VERIFICATION_COMMANDS.has(pin.invocation.tool)
+  ) return;
+  if (recordGoalCommandCheck(
+    goals,
+    pin.invocation.tool,
+    observation,
+    outcome,
+    detail
+  )) pin.goalCommandOutcome = outcome;
+}
+
 function activeToolGoalId(
   goals: WorkspaceControl["goals"],
   scope: ChatgptGoalScope | undefined,
@@ -2803,7 +2993,7 @@ async function goalToolAttempt(
 function recordGoalCommandResult(
   goals: WorkspaceControl["goals"],
   tool: string,
-  { scope, attempt, isGoalWorkspaceRoot }: GoalCommandObservation,
+  observation: GoalCommandObservation,
   result: JsonRecord | null,
   hasToolError: boolean
 ) {
@@ -2812,35 +3002,33 @@ function recordGoalCommandResult(
     ? parsed.data
     : null;
   if (command?.workspaceMayHaveChanged === true) {
-    goals.recordWorkspaceMutation(scope, {
+    goals.recordWorkspaceMutation(observation.scope, {
       ...(command.settledAt && { observedAt: command.settledAt }),
-      expectedGoalId: attempt.expectedGoalId
+      expectedGoalId: observation.attempt.expectedGoalId
     });
   }
-  if (!isGoalWorkspaceRoot || !GOAL_VERIFICATION_COMMANDS.has(tool)) return command;
+  if (!observation.isGoalWorkspaceRoot || !GOAL_VERIFICATION_COMMANDS.has(tool)) return command;
 
-  const hasSucceeded =
-    !hasToolError && command?.status === "succeeded" && command.exitCode === 0 &&
-    command.cleanupVerified === true;
-  const hasFailed =
-    command?.status === "failed" &&
-    command.exitCode !== null &&
-    command.exitCode !== 0;
-  const freshness = command?.inputFreshness;
-  goals.recordObservedCheck(scope, {
-    ...attempt,
-    ...(command?.settledAt && { observedAt: command.settledAt }),
-    source: "gateway_command",
-    name: tool,
-    outcome: hasSucceeded ? "passed" : "failed",
-    stale: !hasFailed && (!hasSucceeded || freshness !== "unchanged"),
-    ...(hasSucceeded && freshness === "unchanged" && command?.workspaceRevision && {
-      workspaceRevision: command.workspaceRevision
-    }),
-    detail: command
-      ? `commands__${tool}: ${command.status}; exit code ${String(command.exitCode)}; input freshness ${freshness ?? "unobserved"}; cleanup verified ${String(command.cleanupVerified === true)}`
-      : `commands__${tool} did not return a matching command result.`
-  });
+  const outcome = classifyGoalCommandResult(command, hasToolError);
+  const detail = goalCommandResultDetail(tool, command, outcome);
+  recordGoalCommandCheck(
+    goals,
+    tool,
+    observation,
+    outcome,
+    detail,
+    command?.settledAt ?? new Date().toISOString(),
+    {
+      ...(outcome === "passed" && command?.inputFreshness === "changed" && {
+        stale: true
+      }),
+      ...(outcome === "passed" &&
+        command?.inputFreshness === "unchanged" &&
+        command.workspaceRevision && {
+          workspaceRevision: command.workspaceRevision
+        })
+    }
+  );
   return command;
 }
 
@@ -3216,8 +3404,9 @@ class ScopedController {
         : null;
       const attempt = await goalToolAttempt(workspaceControl, resolution, goalId, signal);
       const parameters = isRecord(resolution.message.params) ? resolution.message.params : null;
+      const toolName = typeof parameters?.name === "string" ? parameters.name : null;
       const goalCommand = attempt?.expectedGoalId && resolution.goalScope &&
-        resolution.server === MCP_SERVER_COMMANDS && parameters?.task !== undefined
+        resolution.server === MCP_SERVER_COMMANDS && toolName && parameters?.task !== undefined
         ? {
             attempt: { ...attempt, expectedGoalId: attempt.expectedGoalId },
             scope: resolution.goalScope,
@@ -3235,6 +3424,21 @@ class ScopedController {
       );
       if (!goalCommand) {
         await observeGoalToolOutcome(workspaceControl, resolution, response, attempt, signal);
+      } else if (workspaceControl && toolName) {
+        const taskResult = isRecord(response?.result) ? response.result : null;
+        if (response?.error || !isRecord(taskResult?.task)) {
+          try {
+            recordGoalCommandCheck(
+              workspaceControl.goals,
+              toolName,
+              goalCommand,
+              "unknown",
+              `commands__${toolName}: task creation did not return a valid task receipt; outcome=unknown.`
+            );
+          } catch {
+            // A task creation error must not replace its primary response.
+          }
+        }
       }
       return response;
     } finally {

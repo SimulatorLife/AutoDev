@@ -277,7 +277,14 @@ export interface ChatgptGoalVerifiedCheckView {
   readonly id: string;
   readonly source: "gateway_command" | "gateway_xacpx_validator";
   readonly name: string;
-  readonly outcome: "passed" | "failed";
+  readonly outcome:
+    | "passed"
+    | "failed"
+    | "pending"
+    | "interrupted"
+    | "unavailable"
+    | "unknown"
+    | "blocked";
   readonly observedAt: string;
   readonly startedAt?: string | undefined;
   readonly stale: boolean;
@@ -410,6 +417,11 @@ export interface ChatgptGoalOperatorView {
     readonly passedChecks: readonly string[];
     readonly failedChecks: readonly string[];
     readonly staleChecks: readonly string[];
+    readonly pendingChecks: readonly string[];
+    readonly interruptedChecks: readonly string[];
+    readonly unavailableChecks: readonly string[];
+    readonly unknownChecks: readonly string[];
+    readonly blockedChecks: readonly string[];
     readonly missingChecks: readonly string[];
     readonly remediatedValidatorFailures: readonly string[];
   };

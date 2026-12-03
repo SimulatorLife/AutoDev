@@ -53,6 +53,11 @@ const STATUS: ChatgptGoalsStatus = {
         passedChecks: ["typecheck"],
         failedChecks: [],
         staleChecks: [],
+        pendingChecks: [],
+        interruptedChecks: [],
+        unavailableChecks: [],
+        unknownChecks: [],
+        blockedChecks: [],
         missingChecks: ["test"],
         remediatedValidatorFailures: ["validator:task-4"]
       },

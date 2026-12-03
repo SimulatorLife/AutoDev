@@ -529,7 +529,15 @@ const chatgptGoalVerifiedCheckViewSchema = z
     id: z.string().min(1),
     source: z.enum(["gateway_command", "gateway_xacpx_validator"]),
     name: z.string().min(1),
-    outcome: z.enum(["passed", "failed"]),
+    outcome: z.enum([
+      "passed",
+      "failed",
+      "pending",
+      "interrupted",
+      "unavailable",
+      "unknown",
+      "blocked"
+    ]),
     observedAt: z.string().min(1),
     startedAt: z.iso.datetime().optional(),
     stale: z.boolean(),
@@ -585,6 +593,11 @@ const chatgptGoalVerificationViewSchema = z
     passedChecks: z.array(z.string()).readonly(),
     failedChecks: z.array(z.string()).readonly(),
     staleChecks: z.array(z.string()).readonly(),
+    pendingChecks: z.array(z.string()).readonly(),
+    interruptedChecks: z.array(z.string()).readonly(),
+    unavailableChecks: z.array(z.string()).readonly(),
+    unknownChecks: z.array(z.string()).readonly(),
+    blockedChecks: z.array(z.string()).readonly(),
     missingChecks: z.array(z.string()).readonly(),
     remediatedValidatorFailures: z.array(z.string()).readonly()
   })

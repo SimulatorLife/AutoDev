@@ -157,6 +157,21 @@ function formatVerificationChecks(
   if (verification.staleChecks.length > 0) {
     parts.push(`stale: ${verification.staleChecks.join(", ")}`);
   }
+  if (verification.pendingChecks.length > 0) {
+    parts.push(`pending: ${verification.pendingChecks.join(", ")}`);
+  }
+  if (verification.interruptedChecks.length > 0) {
+    parts.push(`interrupted: ${verification.interruptedChecks.join(", ")}`);
+  }
+  if (verification.unavailableChecks.length > 0) {
+    parts.push(`input unavailable: ${verification.unavailableChecks.join(", ")}`);
+  }
+  if (verification.unknownChecks.length > 0) {
+    parts.push(`outcome unknown: ${verification.unknownChecks.join(", ")}`);
+  }
+  if (verification.blockedChecks.length > 0) {
+    parts.push(`blocked: ${verification.blockedChecks.join(", ")}`);
+  }
   if (verification.remediatedValidatorFailures.length > 0) {
     parts.push(`validator failures resolved: ${verification.remediatedValidatorFailures.join(", ")}`);
   }

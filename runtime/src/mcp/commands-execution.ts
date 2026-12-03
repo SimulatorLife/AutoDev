@@ -79,6 +79,11 @@ export interface ApprovedCommandScope {
   */
   readonly cache: string;
   /**
+  Runtime-private cache root exposed only to the trusted input observer.
+  Workspace commands never receive this path.
+  */
+  readonly inputRevisionCacheRoot?: string;
+  /**
   Only reviewed, protected toolchain roots, never agent-writable paths.
   */
   readonly toolchainRoots: readonly string[];
@@ -292,9 +297,17 @@ export function commandSandboxProfile(
   scratch: string,
   cache: string,
   toolchainRoots: readonly string[],
-  options: { readonly registryPort?: number; readonly readOnly?: boolean } = {}
+  options: {
+    readonly registryPort?: number;
+    readonly readOnly?: boolean;
+    readonly observationCacheRoot?: string;
+  } = {}
 ): string {
   const readRoots = commandSandboxReadRoots(workspace, scratch, cache, toolchainRoots);
+  const observationCacheRoot = options.observationCacheRoot
+    ? directory(options.observationCacheRoot)
+    : undefined;
+  if (observationCacheRoot) assertPrivateCommandRoot(observationCacheRoot);
   const rules = [
     "(version 1)",
     "(deny default)",
@@ -307,6 +320,7 @@ export function commandSandboxProfile(
     "(allow file-read* " +
       [
         ...readRoots.map(subtree),
+        ...(observationCacheRoot ? [subtree(observationCacheRoot)] : []),
         ...[
           "/dev/null",
           "/dev/random",
@@ -320,6 +334,7 @@ export function commandSandboxProfile(
         ...(options.readOnly
           ? []
           : [subtree(workspace), subtree(scratch), subtree(cache)]),
+        ...(observationCacheRoot ? [subtree(observationCacheRoot)] : []),
         literal("/dev/null")
       ].join(" ") +
       ")",
@@ -334,6 +349,7 @@ export function commandSandboxProfile(
       subtree(scratch) +
       " " +
       subtree(cache) +
+      (observationCacheRoot ? " " + subtree(observationCacheRoot) : "") +
       "))))",
     "(allow file-read-data (require-all " +
       subtree(workspace) +
@@ -547,7 +563,10 @@ export function prepareCommand(
       "-p",
       commandSandboxProfile(workspace, scratch, cache, roots, {
         ...(registryPort && { registryPort }),
-        ...(definition.concurrency === "read_only" && { readOnly: true })
+        ...(definition.concurrency === "read_only" && { readOnly: true }),
+        ...(scope.inputRevisionCacheRoot && {
+          observationCacheRoot: scope.inputRevisionCacheRoot
+        })
       }),
       executable,
       ...arguments_

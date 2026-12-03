@@ -8,6 +8,7 @@ import { pathsOverlap } from "@simulatorlife/autodev-data/files";
 
 import { workspaceDigestFromCommandInputs } from "./command-input-revision.ts";
 import {
+  type CommandInputObservationDiagnostics,
   type CommandInputObservationFailure,
   commandMayHaveChangedWorkspace,
   type CommandResult
@@ -27,6 +28,7 @@ export interface CommandInputObservation {
   Bounded reason from this submission's most recent observation.
   */
   failure?(): CommandInputObservationFailure | undefined;
+  diagnostics?(): CommandInputObservationDiagnostics | undefined;
 }
 
 export type CommandSchedulingEvent =
@@ -623,6 +625,7 @@ export class CommandScheduler {
             request,
             controller.signal
           );
+          const initialDiagnostics = request.inputObservation?.diagnostics?.();
           setExecutionRevision(execution, initialRevision);
           const initialFailure =
             initialRevision === null
@@ -672,6 +675,8 @@ export class CommandScheduler {
                 observer && !observationSignal.aborted
                   ? await readRevision(observer.request, observationSignal)
                   : null;
+              const finalDiagnostics =
+                observer?.request.inputObservation?.diagnostics?.();
               const after =
                 observer &&
                 authorizedMember(execution, observer) &&
@@ -700,7 +705,14 @@ export class CommandScheduler {
                 ...result,
                 inputFreshness,
                 ...(workspaceRevision && { workspaceRevision }),
-                ...(inputObservationFailure && { inputObservationFailure })
+                ...(inputObservationFailure && { inputObservationFailure }),
+                inputObservationDiagnostics: [
+                  initialDiagnostics,
+                  finalDiagnostics
+                ].filter(
+                  (entry): entry is CommandInputObservationDiagnostics =>
+                    entry !== undefined
+                )
               };
             }
             outcome = {

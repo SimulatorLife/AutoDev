@@ -31,24 +31,49 @@ function fixture(parent = os.tmpdir()): { root: string; workspace: string; dispo
   };
 }
 
+function runProbe(
+  roots: readonly string[],
+  maxEntries = 1000,
+  maxBytes = 100_000
+): { readonly output: string; readonly revision: string; readonly diagnostics: Record<string, unknown> } {
+  const cacheFile = path.join(path.dirname(roots[0]!), "revision-cache.json.gz");
+  const args = [
+    "--input-type=module",
+    "--eval",
+    COMMAND_INPUT_PROBE,
+    String(maxEntries),
+    String(maxBytes),
+    cacheFile,
+    "[]",
+    ...roots
+  ];
+  try {
+    const output = execFileSync(process.execPath, args, {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"]
+    });
+    const result = JSON.parse(output) as {
+      revision: string;
+      diagnostics: Record<string, unknown>;
+    };
+    return { output, ...result };
+  } catch (error) {
+    const failed = error as { stdout?: string; stderr?: string };
+    const result = JSON.parse(failed.stdout ?? "null") as { failure?: string } | null;
+    if (result?.failure) {
+      failed.stderr = result.failure;
+      throw error;
+    }
+    throw error;
+  }
+}
+
 function revision(
   roots: readonly string[],
   maxEntries = 1000,
   maxBytes = 100_000
 ): string {
-  return execFileSync(
-    process.execPath,
-    [
-      "--input-type=module",
-      "--eval",
-      COMMAND_INPUT_PROBE,
-      String(maxEntries),
-      String(maxBytes),
-      "[]",
-      ...roots
-    ],
-    { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }
-  );
+  return runProbe(roots, maxEntries, maxBytes).revision;
 }
 
 test("input observation hashes content and includes dirty and untracked files", () => {
@@ -64,6 +89,29 @@ test("input observation hashes content and includes dirty and untracked files", 
     assert.notEqual(edited, before);
     writeFileSync(path.join(workspace, "untracked.ts"), "export {};");
     assert.notEqual(revision([workspace]), edited);
+  } finally {
+    dispose();
+  }
+});
+
+test("unchanged input identities reuse content digests while changed files are rehashed", () => {
+  const { workspace, dispose } = fixture();
+  try {
+    const file = path.join(workspace, "source.ts");
+    writeFileSync(file, "stable contents");
+    const first = runProbe([workspace]);
+    const second = runProbe([workspace]);
+    assert.equal(second.revision, first.revision);
+    assert.equal(first.diagnostics.bytesProcessed, Buffer.byteLength("stable contents"));
+    assert.equal(second.diagnostics.bytesProcessed, 0);
+    assert.equal(second.diagnostics.cacheHits, 1);
+
+    writeFileSync(file, "changed contents");
+    const changed = runProbe([workspace]);
+    assert.notEqual(changed.revision, first.revision);
+    assert.equal(changed.diagnostics.cacheHits, 0);
+    assert.equal(changed.diagnostics.cacheMisses, 1);
+    assert.equal(changed.diagnostics.bytesProcessed, Buffer.byteLength("changed contents"));
   } finally {
     dispose();
   }
@@ -118,7 +166,10 @@ test("confined workspace observation matches the workspace part of the command p
     const main = path.join(workspace, "source.ts");
     writeFileSync(main, "const count = 1;");
     const observed = (await observeCommandWorkspaceRevision(workspace)).revision;
-    assert.equal(observed, workspaceDigestFromCommandInputs(revision([workspace, scratch])));
+    assert.equal(
+      observed,
+      workspaceDigestFromCommandInputs(runProbe([workspace, scratch]).output)
+    );
     assert.match(observed ?? "", /^[a-f0-9]{64}$/u);
     writeFileSync(path.join(scratch, "temporary.txt"), "cache contents");
     assert.equal((await observeCommandWorkspaceRevision(workspace)).revision, observed);
@@ -189,7 +240,13 @@ test("a denied external file symlink contributes metadata without granting data 
     symlinkSync(target, link);
     const observed = await observeCommandWorkspaceRevision(workspace);
     assert.match(observed.revision ?? "", /^[a-f0-9]{64}$/u);
-    assert.deepEqual(await observeCommandWorkspaceRevision(workspace), observed);
+    const repeated = await observeCommandWorkspaceRevision(workspace);
+    assert.equal(repeated.revision, observed.revision);
+    assert.equal(repeated.failure, observed.failure);
+    assert.deepEqual(
+      { ...repeated.diagnostics, elapsedMs: undefined },
+      { ...observed.diagnostics, elapsedMs: undefined }
+    );
     // Outside metadata remains significant even when these bytes cannot be read.
     writeFileSync(target, "external contents changed");
     assert.notEqual((await observeCommandWorkspaceRevision(workspace)).revision, observed.revision);
@@ -197,9 +254,9 @@ test("a denied external file symlink contributes metadata without granting data 
     for (const uncovered of [root, realpathSync("/usr/bin/true")]) {
       rmSync(link);
       symlinkSync(uncovered, link);
-      assert.deepEqual(await observeCommandWorkspaceRevision(workspace), {
-        revision: null, failure: "uncovered_link"
-      });
+      const observation = await observeCommandWorkspaceRevision(workspace);
+      assert.equal(observation.revision, null);
+      assert.equal(observation.failure, "uncovered_link");
     }
   } finally {
     dispose();
@@ -215,29 +272,39 @@ test("goal observations can verify a larger workspace with bounded host concurre
   try {
     writeFileSync(payload, "");
     truncateSync(payload, 1024 ** 3 + 1);
-    assert.deepEqual(await observeCommandWorkspaceRevision(workspace), {
-      revision: null, failure: "byte_limit"
-    });
+    const commandObservation = await observeCommandWorkspaceRevision(workspace);
+    assert.equal(commandObservation.revision, null);
+    assert.equal(commandObservation.failure, "byte_limit");
+    assert.equal(commandObservation.diagnostics?.classification, "capacity_limit");
     const results = await Promise.all([
       observeCommandWorkspaceRevision(workspace, undefined, true),
       observeCommandWorkspaceRevision(workspace, undefined, true),
       observeCommandWorkspaceRevision(workspace, undefined, true)
     ]);
     assert.match(results[0].revision ?? "", /^[a-f0-9]{64}$/u);
-    assert.deepEqual(results[1], results[0]);
-    assert.deepEqual(results[2], { revision: null, failure: "observation_capacity" });
+    assert.equal(results[1].revision, results[0].revision);
+    assert.equal(results[2].revision, null);
+    assert.equal(results[2].failure, "observation_capacity");
 
     const cancellation = new AbortController();
     const cancelled = observeCommandWorkspaceRevision(workspace, cancellation.signal, true);
     const continuing = observeCommandWorkspaceRevision(workspace, undefined, true);
     cancellation.abort();
-    assert.deepEqual(await cancelled, { revision: null, failure: "observation_cancelled" });
-    assert.deepEqual(await continuing, results[0]);
+    const [cancelledResult, continuingResult] = await Promise.all([
+      cancelled,
+      continuing
+    ]);
+    assert.equal(cancelledResult.revision, null);
+    assert.equal(cancelledResult.failure, "observation_cancelled");
+    assert.equal(continuingResult.revision, results[0].revision);
     const replacements = await Promise.all([
       observeCommandWorkspaceRevision(workspace, undefined, true),
       observeCommandWorkspaceRevision(workspace, undefined, true)
     ]);
-    assert.deepEqual(replacements, [results[0], results[0]]);
+    assert.deepEqual(
+      replacements.map((entry) => entry.revision),
+      [results[0].revision, results[0].revision]
+    );
   } finally {
     dispose();
   }

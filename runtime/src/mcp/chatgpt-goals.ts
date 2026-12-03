@@ -264,7 +264,15 @@ const verifiedCheckSchema = z.strictObject({
   id: z.string().min(1).max(128),
   source: z.enum(["gateway_command", "gateway_xacpx_validator"]),
   name: checkNameSchema,
-  outcome: z.enum(["passed", "failed"]),
+  outcome: z.enum([
+    "passed",
+    "failed",
+    "pending",
+    "interrupted",
+    "unavailable",
+    "unknown",
+    "blocked"
+  ]),
   observedAt: z.iso.datetime(),
   startedAt: z.iso.datetime().optional(),
   workspaceRevision: z.string().regex(RECORD_KEY_PATTERN).optional(),
@@ -527,6 +535,11 @@ const goalVerificationSchema = z.strictObject({
   passedChecks: checkNamesSchema,
   failedChecks: checkNamesSchema,
   staleChecks: checkNamesSchema,
+  pendingChecks: checkNamesSchema,
+  interruptedChecks: checkNamesSchema,
+  unavailableChecks: checkNamesSchema,
+  unknownChecks: checkNamesSchema,
+  blockedChecks: checkNamesSchema,
   missingChecks: checkNamesSchema,
   remediatedValidatorFailures: checkNamesSchema
 });
@@ -571,6 +584,11 @@ export const chatgptGoalMutationOutputSchema = z.strictObject({
   missingChecks: checkNamesSchema.optional(),
   failedChecks: checkNamesSchema.optional(),
   staleChecks: checkNamesSchema.optional(),
+  pendingChecks: checkNamesSchema.optional(),
+  interruptedChecks: checkNamesSchema.optional(),
+  unavailableChecks: checkNamesSchema.optional(),
+  unknownChecks: checkNamesSchema.optional(),
+  blockedChecks: checkNamesSchema.optional(),
   remediatedValidatorFailures: checkNamesSchema.optional(),
   stopReason: stopReasonSchema.nullable().optional()
 });
@@ -801,7 +819,14 @@ export interface ChatgptGoalStore {
     check: {
       readonly source: "gateway_command" | "gateway_xacpx_validator";
       readonly name: string;
-      readonly outcome: "passed" | "failed";
+      readonly outcome:
+        | "passed"
+        | "failed"
+        | "pending"
+        | "interrupted"
+        | "unavailable"
+        | "unknown"
+        | "blocked";
       readonly detail?: string;
       readonly observedAt?: string;
       readonly startedAt?: string;
@@ -1085,6 +1110,11 @@ export function evaluateGoalVerification(
   const passedChecks: string[] = [];
   const failedChecks: string[] = [];
   const staleChecks: string[] = [];
+  const pendingChecks: string[] = [];
+  const interruptedChecks: string[] = [];
+  const unavailableChecks: string[] = [];
+  const unknownChecks: string[] = [];
+  const blockedChecks: string[] = [];
   for (const [name, check] of latestByName) {
     if (hasValidatorRemediation && isValidatorFailure(check)) {
       remediatedValidatorFailures.push(name);
@@ -1092,13 +1122,28 @@ export function evaluateGoalVerification(
       staleChecks.push(name);
     } else if (check.outcome === "passed") {
       passedChecks.push(name);
-    } else {
+    } else if (check.outcome === "failed") {
       failedChecks.push(name);
+    } else if (check.outcome === "pending") {
+      pendingChecks.push(name);
+    } else if (check.outcome === "interrupted") {
+      interruptedChecks.push(name);
+    } else if (check.outcome === "unavailable") {
+      unavailableChecks.push(name);
+    } else if (check.outcome === "blocked") {
+      blockedChecks.push(name);
+    } else {
+      unknownChecks.push(name);
     }
   }
   passedChecks.sort(SORT_KEY);
   failedChecks.sort(SORT_KEY);
   staleChecks.sort(SORT_KEY);
+  pendingChecks.sort(SORT_KEY);
+  interruptedChecks.sort(SORT_KEY);
+  unavailableChecks.sort(SORT_KEY);
+  unknownChecks.sort(SORT_KEY);
+  blockedChecks.sort(SORT_KEY);
 
   const missingChecks = goal.requiredChecks
     .filter((name) => !latestByName.has(name))
@@ -1131,6 +1176,11 @@ export function evaluateGoalVerification(
     passedChecks,
     failedChecks,
     staleChecks,
+    pendingChecks,
+    interruptedChecks,
+    unavailableChecks,
+    unknownChecks,
+    blockedChecks,
     missingChecks,
     remediatedValidatorFailures: remediatedValidatorFailures.sort(SORT_KEY)
   };
@@ -2670,7 +2720,8 @@ export function createChatgptGoalStore(
         const usage = v2.goal.observedUsage;
         let consecutiveFailures = usage.consecutiveFailures;
         if (!isStale && !isOlderObservation) {
-          consecutiveFailures = check.outcome === "failed" ? consecutiveFailures + 1 : 0;
+          if (check.outcome === "failed") consecutiveFailures++;
+          else if (check.outcome === "passed") consecutiveFailures = 0;
         }
         const validationProgress = v2.goal.validationProgressChecks;
         const isNewPass =
