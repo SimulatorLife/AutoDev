@@ -1196,12 +1196,13 @@ async function confirmAcpSessionAllocation(
     findOption: (
       list: readonly SessionConfigOption[] | null | undefined
     ) => SessionConfigOption | undefined,
-    desired: string
-  ): Promise<void> => {
-    const option = findOption(options);
+    desired: string,
+    currentOptions: SessionConfigOption[] | null | undefined
+  ): Promise<SessionConfigOption[] | null | undefined> => {
+    const option = findOption(currentOptions);
     const matches = (candidate: SessionConfigOption | undefined): boolean =>
       candidate?.type === "select" && candidate.currentValue === desired;
-    if (matches(option)) return;
+    if (matches(option)) return currentOptions;
     if (!option || !optionHasValue(option, desired)) {
       throw new AcpTurnFailure(
         `${launch.provider} ACP cannot select allocated ${label} '${desired}'.`,
@@ -1219,8 +1220,8 @@ async function confirmAcpSessionAllocation(
       },
       optionsForRequest
     );
-    options = response.configOptions;
-    if (!matches(findOption(options))) {
+    const updatedOptions = response.configOptions;
+    if (!matches(findOption(updatedOptions))) {
       throw new AcpTurnFailure(
         `${launch.provider} ACP did not confirm allocated ${label} '${desired}'.`,
         null,
@@ -1228,13 +1229,19 @@ async function confirmAcpSessionAllocation(
         "invalid_model"
       );
     }
+    return updatedOptions;
   };
 
   if (shouldCheckModel) {
-    await confirm("model", findModelOption, desiredModel);
+    options = await confirm("model", findModelOption, desiredModel, options);
   }
   if (shouldCheckEffort && desiredEffort) {
-    await confirm("reasoning_effort", findEffortOption, desiredEffort);
+    options = await confirm(
+      "reasoning_effort",
+      findEffortOption,
+      desiredEffort,
+      options
+    );
   }
   // Changing effort must not silently change the model.
   if (shouldCheckModel) {

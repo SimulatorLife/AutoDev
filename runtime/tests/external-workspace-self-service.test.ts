@@ -20,6 +20,7 @@ import {
   GOAL_UI_CLAIM_TOOL,
   GOAL_UI_HTML,
   GOAL_UI_MIME,
+  GOAL_UI_STATUS_TOOL,
   GOAL_UI_TOOL,
   GOAL_UI_URI
 } from "../src/mcp/chatgpt-goal-ui.ts";
@@ -515,6 +516,18 @@ test("real SDK clients use unbound workspace tools and two isolated lazily provi
     assert.ok(isRecord(standaloneContent));
     const standalonePermit = standaloneContent.probePermit;
     assert.ok(typeof standalonePermit === "string");
+    const beforeClaim = await callWorkspace(GOAL_UI_STATUS_TOOL, {}, diagnosticConversation);
+    assert.ok(isRecord(beforeClaim.structuredContent));
+    assert.equal(beforeClaim.structuredContent.status, "issued");
+    assert.equal(beforeClaim.structuredContent.hostDelivery, "not_observed");
+    assert.deepEqual(
+      (await callWorkspace(GOAL_UI_STATUS_TOOL, {}, rawA)).structuredContent,
+      { status: "not_observed", hostDelivery: "not_observed" }
+    );
+    assert.equal(
+      (await workspace.callTool({ name: GOAL_UI_STATUS_TOOL, arguments: {} })).isError,
+      true
+    );
     assert.equal(
       (await callWorkspace(GOAL_UI_CLAIM_TOOL, { permit: standalonePermit }, rawA)).isError,
       true
@@ -523,6 +536,11 @@ test("real SDK clients use unbound workspace tools and two isolated lazily provi
       (await callWorkspace(GOAL_UI_CLAIM_TOOL, { permit: standalonePermit }, diagnosticConversation)).structuredContent,
       { probeAuthorized: true }
     );
+    const afterClaim = await callWorkspace(GOAL_UI_STATUS_TOOL, {}, diagnosticConversation);
+    assert.ok(isRecord(afterClaim.structuredContent));
+    assert.equal(afterClaim.structuredContent.status, "claimed");
+    assert.equal(afterClaim.structuredContent.hostDelivery, "not_observed");
+    assert.equal(JSON.stringify(afterClaim).includes(standalonePermit), false);
     assert.equal(
       (await callWorkspace(GOAL_UI_CLAIM_TOOL, { permit: standalonePermit }, diagnosticConversation)).isError,
       true

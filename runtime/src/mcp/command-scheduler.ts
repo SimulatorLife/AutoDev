@@ -142,6 +142,17 @@ function canAuthorize(request: ScheduledCommand): boolean {
   }
 }
 
+function setExecutionRevision(
+  execution: RunningCommand,
+  revision: string | null
+): void {
+  execution.revision = revision;
+}
+
+function stopAcceptingMembers(execution: RunningCommand): void {
+  execution.accepting = false;
+}
+
 /**
 Authorization may synchronously revoke and detach a subscriber.
 */
@@ -521,9 +532,13 @@ export class CommandScheduler {
             isDeadlineExpired = true;
             controller.abort();
           }, remaining);
-          execution.revision = await readRevision(request, controller.signal);
+          const initialRevision = await readRevision(
+            request,
+            controller.signal
+          );
+          setExecutionRevision(execution, initialRevision);
           const initialFailure =
-            execution.revision === null
+            initialRevision === null
               ? request.equivalence?.failure?.()
               : undefined;
           // Recheck the actual launching subscriber after asynchronous observation.
@@ -539,13 +554,13 @@ export class CommandScheduler {
             isCommandStarted = true;
             this.executionStarts++;
             observe(request, "execute", started);
-            execution.accepting = execution.revision !== null;
+            execution.accepting = initialRevision !== null;
             this.drain();
             let result = await request.run(controller.signal, lease, () => {
               isCleanupVerified = false;
-              execution.accepting = false;
+              stopAcceptingMembers(execution);
             });
-            execution.accepting = false;
+            stopAcceptingMembers(execution);
             if (request.equivalence) {
               // A failed initial observation cannot be repaired by an end
               // observation. Avoid a second expensive scan in that case.
@@ -554,7 +569,7 @@ export class CommandScheduler {
               // alive. Observe completion under a still-authorized member,
               // never under the former owner's grant.
               const observer =
-                execution.revision === null || controller.signal.aborted
+                initialRevision === null || controller.signal.aborted
                   ? undefined
                   : [...execution.members].find((member) =>
                       authorizedMember(execution, member)
@@ -576,9 +591,9 @@ export class CommandScheduler {
                   ? observed
                   : null;
               const inputFreshness =
-                after === null || execution.revision === null
+                after === null || initialRevision === null
                   ? "unverified"
-                  : execution.revision === after
+                  : initialRevision === after
                     ? "unchanged"
                     : "changed";
               const inputObservationFailure =
@@ -628,7 +643,7 @@ export class CommandScheduler {
         cleanupVerified: isCleanupVerified
       };
     } finally {
-      execution.accepting = false;
+      stopAcceptingMembers(execution);
       clearTimeout(timer);
       try {
         lease?.release(isCleanupVerified);

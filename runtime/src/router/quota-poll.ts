@@ -166,7 +166,9 @@ A provider whose credential can change under the same lane needs a binding:
 Codex uses its native OAuth account; Claude uses the exact subscription token
 forwarded to the collector and the collector's successful source evidence.
 */
-const CREDENTIAL_BINDINGS: Readonly<Record<string, CredentialBinding>> = {
+type CredentialQualification = CredentialBinding | "display_only";
+
+const CREDENTIAL_BINDINGS: Readonly<Record<string, CredentialQualification>> = {
   codex: {
     credential: readCodexQuotaCredential,
     readThrough: (entry) =>
@@ -178,7 +180,11 @@ const CREDENTIAL_BINDINGS: Readonly<Record<string, CredentialBinding>> = {
     credential: readClaudeQuotaCredential,
     collectorCredential: claudeCollectorCredential,
     readThrough: isClaudeSubscriptionQuotaRead
-  }
+  },
+  // quota-axi reads the separate mmx/Pi credential stores or an env key.
+  // Managed mcode uses its native OAuth/profile selection. None of those
+  // collector sources proves which account and endpoint mcode will use.
+  minimax: "display_only"
 };
 
 /**
@@ -241,8 +247,9 @@ export class QuotaPoll {
   The binding a provider's evidence is held to, with the credential reader
   the caller injected when it declared one.
   */
-  private bindingFor(provider: string): CredentialBinding | null {
+  private bindingFor(provider: string): CredentialQualification | null {
     const declared = CREDENTIAL_BINDINGS[provider];
+    if (declared === "display_only") return declared;
     const injected = this.credentials[provider];
     if (declared === undefined)
       return injected === undefined
@@ -278,7 +285,7 @@ export class QuotaPoll {
   ): boolean {
     const binding = this.bindingFor(provider);
     if (binding === null) return true;
-    if (!before) {
+    if (binding === "display_only" || !before) {
       this.invalidateEvidence(provider);
       return false;
     }
@@ -397,6 +404,7 @@ export class QuotaPoll {
     const credentials = new Map<string, ProviderCredential | null>();
     for (const provider of this.boundProviders(plan)) {
       const binding = this.bindingFor(provider);
+      if (binding === "display_only") continue;
       const credential = binding?.collectorCredential
         ? collectorEnvironment === undefined
           ? null
@@ -518,6 +526,8 @@ export class QuotaPoll {
     const identity = candidate.provider.startsWith("antigravity-")
       ? "agy"
       : candidate.provider;
+    const binding = this.bindingFor(identity);
+    if (binding === "display_only") return null;
     const observations = this.routingEvidence.get(identity) ?? [];
     if (observations.length === 0) return null;
     for (const observation of observations) {
@@ -531,7 +541,6 @@ export class QuotaPoll {
       if (exclusion) {
         // Resolve credentials only when a quota scope would actually refuse
         // this candidate. Healthy readings need no synchronous secret lookup.
-        const binding = this.bindingFor(identity);
         if (binding !== null) {
           const bound = this.boundGenerations.get(identity);
           if (
@@ -581,10 +590,12 @@ export class QuotaPoll {
       for (const [provider, generation] of Object.entries(
         credentialGenerations
       )) {
+        const binding = this.bindingFor(provider);
         if (
           typeof generation === "string" &&
           CREDENTIAL_GENERATION.test(generation) &&
-          this.bindingFor(provider) !== null
+          binding !== null &&
+          binding !== "display_only"
         )
           this.boundGenerations.set(provider, generation);
       }
@@ -598,11 +609,12 @@ export class QuotaPoll {
     if (routingEvidence && typeof routingEvidence === "object") {
       for (const [provider, observations] of Object.entries(routingEvidence)) {
         const route = provider === "agy" ? "antigravity-gemini" : provider;
+        const binding = this.bindingFor(provider);
         if (
+          binding === "display_only" ||
           quotaEntryForCandidate(report, route) === null ||
           !Array.isArray(observations) ||
-          (this.bindingFor(provider) !== null &&
-            !this.boundGenerations.has(provider))
+          (binding !== null && !this.boundGenerations.has(provider))
         )
           continue;
         const valid = observations.filter(

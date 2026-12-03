@@ -549,6 +549,7 @@ export async function shutdownTelemetryForTest(): Promise<void> {
   state.otlpExporterInstalled = false;
   state.otlpMetricExporterInstalled = false;
   state.initialized = false;
+  state.testMetricReader = null;
   externalTelemetry = undefined;
   commandExecutionContext = undefined;
   for (const disable of [
@@ -588,7 +589,6 @@ export async function shutdownTelemetryForTest(): Promise<void> {
     ignore
     */
   }
-  state.testMetricReader = null;
 }
 
 /**

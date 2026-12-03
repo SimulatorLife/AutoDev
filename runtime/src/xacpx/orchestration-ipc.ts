@@ -850,56 +850,22 @@ export async function startXacpxOrchestrationIpcServer(
     notifyWaiters(task.taskId);
   };
 
-  const finishDelegatedTurn = async (
+  const applyDelegatedTurnOutcome = (
     task: XacpxTaskRecord,
     execution: DelegatedExecution,
-    outcome: DelegatedTurnOutcome
-  ): Promise<void> => {
-    execution.isFinishing = true;
-    let message: string | undefined;
-    try {
-      if (execution.cancellation) {
-        const failure = await execution.cancellation;
-        if (failure) throw failure.error;
-      } else if (task.ephemeralWorkerSession || "error" in outcome) {
-        // A failed persistent worker is never eligible for delegation reuse.
-        // Retire it now instead of retaining a dead or quota-blocked executor.
-        await manager.closeSession(task.workerSession);
-      }
-
-      if ("result" in outcome) {
-        task.status = "completed";
-        task.resultText = outcome.result.outputText;
-        task.summary = `${task.role} completed (${outcome.result.session.provider}/${outcome.result.session.model})`;
-      } else if (outcome.error instanceof AcpSessionCleanupFailure) {
-        throw outcome.error;
-      } else if (execution.controller.signal.aborted) {
-        task.status = "cancelled";
-        if (task.cancelRequestedAt) {
-          task.cancelCompletedAt = new Date().toISOString();
-        }
-        task.summary = "Delegated task cancelled";
-      } else {
-        task.status = "failed";
-        message = errorMessage(outcome.error);
-        // Partial provider output stays in the owner-scoped task result.
-        task.resultText =
-          outcome.error instanceof AcpTurnFailure &&
-          outcome.error.partialOutput.trim()
-            ? `${outcome.error.partialOutput}\n\n[Incomplete: ${message}]`
-            : message;
-        task.summary = `Delegated ${task.role} task failed: ${message}`;
-      }
-    } catch (error) {
+    outcome: DelegatedTurnOutcome,
+    cleanupError: unknown
+  ): string | undefined => {
+    if (cleanupError !== undefined) {
       task.status = "failed";
       if ("result" in outcome) {
         task.resultText = outcome.result.outputText;
         task.summary = "Delegated session cleanup failed";
       } else if (
-        error instanceof AcpSessionCleanupFailure &&
-        error.taskFailure
+        cleanupError instanceof AcpSessionCleanupFailure &&
+        cleanupError.taskFailure
       ) {
-        const failure = error.taskFailure;
+        const failure = cleanupError.taskFailure;
         task.resultText = failure.partialOutput.trim()
           ? `${failure.partialOutput}\n\n[Incomplete: ${failure.message}]`
           : failure.message;
@@ -913,11 +879,66 @@ export async function startXacpxOrchestrationIpcServer(
       } else {
         task.summary = "Delegated session cleanup failed";
       }
-      message = errorMessage(error);
       if (manager.hasUncertainCoordinatorCleanup(task.coordinatorSession)) {
         scheduleRecoveryRecheck(task.coordinatorSession);
       }
+      return errorMessage(cleanupError);
     }
+
+    if ("result" in outcome) {
+      task.status = "completed";
+      task.resultText = outcome.result.outputText;
+      task.summary = `${task.role} completed (${outcome.result.session.provider}/${outcome.result.session.model})`;
+      return undefined;
+    }
+    if (execution.controller.signal.aborted) {
+      task.status = "cancelled";
+      if (task.cancelRequestedAt) {
+        task.cancelCompletedAt = new Date().toISOString();
+      }
+      task.summary = "Delegated task cancelled";
+      return undefined;
+    }
+    task.status = "failed";
+    const message = errorMessage(outcome.error);
+    // Partial provider output stays in the owner-scoped task result.
+    task.resultText =
+      outcome.error instanceof AcpTurnFailure &&
+      outcome.error.partialOutput.trim()
+        ? `${outcome.error.partialOutput}\n\n[Incomplete: ${message}]`
+        : message;
+    task.summary = `Delegated ${task.role} task failed: ${message}`;
+    return message;
+  };
+
+  const finishDelegatedTurn = async (
+    task: XacpxTaskRecord,
+    execution: DelegatedExecution,
+    outcome: DelegatedTurnOutcome
+  ): Promise<void> => {
+    execution.isFinishing = true;
+    let cleanupError: unknown;
+    try {
+      if (execution.cancellation) {
+        const failure = await execution.cancellation;
+        if (failure) throw failure.error;
+      } else if (task.ephemeralWorkerSession || "error" in outcome) {
+        // A failed persistent worker is never eligible for delegation reuse.
+        // Retire it now instead of retaining a dead or quota-blocked executor.
+        await manager.closeSession(task.workerSession);
+      }
+      if (!("result" in outcome) && outcome.error instanceof AcpSessionCleanupFailure) {
+        cleanupError = outcome.error;
+      }
+    } catch (error) {
+      cleanupError = error;
+    }
+    const message = applyDelegatedTurnOutcome(
+      task,
+      execution,
+      outcome,
+      cleanupError
+    );
     appendEvent(task, {
       type: "status_changed",
       status: task.status,

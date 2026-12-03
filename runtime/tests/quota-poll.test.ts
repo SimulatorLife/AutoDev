@@ -890,3 +890,55 @@ test("production Claude poll captures the actual collector environment, not a su
     }
   }
 });
+
+
+test("MiniMax collector accounts are display-only until the managed mcode credential can be qualified", () => {
+  const candidate = { provider: "minimax", model: "MiniMax-M3" };
+  const entry = {
+    ...exhaustedProvider("minimax", "model:general", "general-weekly"),
+    source: "api" as const,
+    accountKeys: ["default"],
+    attempts: [{ source: "env:MINIMAX_API_KEY", status: "success" as const }]
+  };
+  const poll = new QuotaPoll({
+    intervals: {},
+    credentials: {
+      minimax: () => assert.fail("an injected reader cannot qualify the unsupported mcode source")
+    }
+  });
+  for (const source of ["env:MINIMAX_API_KEY", "minimax:config.json", "pi:minimax"]) {
+    poll.beginRead(NOW)!.accept(report([
+      { ...entry, attempts: [{ source, status: "success" }] }
+    ]), NOW);
+    assert.equal(poll.exclusion(candidate, NOW), null);
+    assert.deepEqual(poll.report?.providers[0]?.windows, entry.windows);
+    assert.deepEqual(poll.report?.providers[0]?.quotaSemantics, entry.quotaSemantics);
+    assert.equal(poll.persistenceSnapshot().routingEvidence?.minimax, undefined);
+  }
+  const previous = {
+    report: report([entry]),
+    readAt: { minimax: NOW },
+    routingEvidence: { minimax: [{ entry, observedAt: NOW }] }
+  };
+  const restored = new QuotaPoll();
+  for (const snapshot of [
+    previous,
+    { ...previous, credentialGenerations: { minimax: "a".repeat(64) } }
+  ]) {
+    assert.ok(restored.restore(snapshot));
+    assert.equal(restored.exclusion(candidate, NOW), null);
+    assert.equal(restored.persistenceSnapshot().routingEvidence?.minimax, undefined);
+    assert.equal(restored.persistenceSnapshot().credentialGenerations?.minimax, undefined);
+    assert.equal(restored.report?.providers[0]?.provider, "minimax");
+    const merged = mergeQuotaPollPersistence(poll.persistenceSnapshot(), snapshot);
+    assert.ok(restored.restore(merged));
+    assert.equal(restored.exclusion(candidate, NOW), null);
+    assert.deepEqual(restored.report?.providers[0]?.windows, entry.windows);
+  }
+  const retryAt = NOW + 5 * MINUTE;
+  poll.beginRead(NOW)!.accept(report([
+    { ...entry, state: { status: "rate_limited", stale: false, retryAfter: new Date(retryAt).toISOString() } }
+  ]), NOW);
+  assert.equal(poll.beginRead(retryAt - 1), null);
+  assert.ok(poll.beginRead(retryAt));
+});

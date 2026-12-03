@@ -21,6 +21,7 @@ import {
   GOAL_UI_HTML,
   GOAL_UI_MIME,
   GOAL_UI_NAME,
+  GOAL_UI_STATUS_TOOL,
   GOAL_UI_TOOL,
   GOAL_UI_URI,
   type GoalProbeScope
@@ -44,7 +45,8 @@ export const WORKSPACE_CONTROL_TOOLS = [
   "update_goal",
   "clear_goal",
   GOAL_UI_TOOL,
-  GOAL_UI_CLAIM_TOOL
+  GOAL_UI_CLAIM_TOOL,
+  GOAL_UI_STATUS_TOOL
 ] as const;
 export type WorkspaceControlTool = (typeof WORKSPACE_CONTROL_TOOLS)[number];
 
@@ -300,6 +302,27 @@ export function createWorkspaceControlServer(options: {
         )
     );
   }
+
+  if (allowed.has(GOAL_UI_STATUS_TOOL))
+    server.registerTool(
+      GOAL_UI_STATUS_TOOL,
+      {
+        description:
+          "Report the latest server-observed diagnostic permit state for this authenticated conversation and role. Read-only; no workspace required. Does not claim a permit, send a message, or establish native host delivery.",
+        inputSchema: z.object({}).strict(),
+        annotations: {
+          readOnlyHint: true,
+          destructiveHint: false,
+          openWorldHint: false
+        }
+      },
+      (_arguments, extra) =>
+        execute(
+          extra._meta,
+          (key) => probePermits.status(key, options.role),
+          probeResult
+        )
+    );
 
   if (allowed.has("get_goal"))
     server.registerTool(

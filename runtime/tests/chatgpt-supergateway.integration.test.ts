@@ -2035,7 +2035,10 @@ test(
         rmSync(link);
         symlinkSync(generation, link);
       };
-      let xacpxTools: string[] = [];
+      const xacpxTools: string[] = [];
+      const setXacpxTools = (tools: readonly string[]): void => {
+        xacpxTools.splice(0, xacpxTools.length, ...tools);
+      };
       let xacpxDiscoveries = 0;
       const commandRoles = new Set<string>();
       const dependencies: McpGatewayDependencies = {
@@ -2044,7 +2047,7 @@ test(
         discoverTools: async (server, ...rest) => {
           if (server === "xacpx") {
             xacpxDiscoveries += 1;
-            return xacpxTools;
+            return [...xacpxTools];
           }
           if (server === "commands") {
             const role = rest[4].AUTODEV_AGENT_ROLE!;
@@ -2078,7 +2081,7 @@ test(
         "peer_list",
         "peer_get"
       ];
-      xacpxTools = [...completeLifecycle, "agent_send"];
+      setXacpxTools([...completeLifecycle, "agent_send"]);
       const initial = await reconcile();
       assert.deepEqual(initial.reviewed.xacpx, xacpxTools);
       assert.ok(commandRoles.has("orchestrator"));
@@ -2107,7 +2110,7 @@ test(
       privateWrite(stateFile, JSON.stringify(degraded) + "\n");
       assert.equal(await checkMcpGateway(paths, dependencies), false);
       const beforeFailure = events.length;
-      xacpxTools = ["task_watch"];
+      setXacpxTools(["task_watch"]);
       await assert.rejects(
         reconcile(),
         /required XACPX delegation inventory is incomplete.*delegate_request/u
@@ -2116,7 +2119,7 @@ test(
       assert.deepEqual(readMcpGatewayState(codexHome), degraded);
 
       // Recovery needs no policy, workspace or generation change.
-      xacpxTools = [...completeLifecycle, "agent_send"];
+      setXacpxTools([...completeLifecycle, "agent_send"]);
       const recovered = await reconcile();
       assert.equal(recovered.policyDigest, initial.policyDigest);
       assert.deepEqual(recovered.reviewed.xacpx, xacpxTools);
@@ -2165,7 +2168,7 @@ test(
       // Loss of a required lifecycle tool fails reconciliation even when
       // the operator narrowed the external grants. Preserve the active generation.
       const beforeRegression = readMcpGatewayState(codexHome);
-      xacpxTools = ["task_watch"];
+      setXacpxTools(["task_watch"]);
       selectGeneration("without-delegate");
       await assert.rejects(
         reconcile(),
@@ -2175,7 +2178,7 @@ test(
 
       // An unavailable optional tool disappears from the effective surface,
       // but not from the operator's persisted selection.
-      xacpxTools = [...completeLifecycle];
+      setXacpxTools(completeLifecycle);
       const reduced = await reconcile();
       assert.deepEqual(reduced.grants, {
         filesystem: ["read_text_file"],
@@ -2185,7 +2188,7 @@ test(
 
       // A different workspace must also rediscover the backend, even with
       // the same installed release and policy.
-      xacpxTools = [...completeLifecycle, "agent_send"];
+      setXacpxTools([...completeLifecycle, "agent_send"]);
       const otherWorkspace = path.join(paths.home, "another-project");
       mkdirSync(otherWorkspace);
       const moved = await ensureMcpGateway(

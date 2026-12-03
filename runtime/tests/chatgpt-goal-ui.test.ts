@@ -11,6 +11,8 @@ import {
 function createHostFixture() {
   type Message = Record<string, unknown>;
   let now = 0;
+  let timerId = 0;
+  const timers = new Map<number, { at: number; callback: () => void }>();
   const script = /<script>([\s\S]*?)<\/script>/u.exec(GOAL_UI_HTML)?.[1];
   assert.ok(script);
   const messages: Message[] = [];
@@ -31,7 +33,7 @@ function createHostFixture() {
   const parent = {
     postMessage(message: Message, targetOrigin: string) {
       assert.equal(targetOrigin, "*");
-      messages.push(JSON.parse(JSON.stringify(message)) as Message);
+      messages.push(structuredClone(message));
     }
   };
   const window = {
@@ -47,6 +49,14 @@ function createHostFixture() {
     parent,
     window,
     Date: { now: () => now },
+    setTimeout(callback: () => void, delay: number) {
+      const id = ++timerId;
+      timers.set(id, { at: now + delay, callback });
+      return id;
+    },
+    clearTimeout(id: number) {
+      timers.delete(id);
+    },
     document: {
       getElementById(id: string) {
         return id === "send" ? button : status;
@@ -57,8 +67,14 @@ function createHostFixture() {
     button,
     status,
     messages,
-    advance(ms: number) {
+    advance(ms: number, shouldRunTimers = true) {
       now += ms;
+      if (!shouldRunTimers) return;
+      for (const [id, timer] of timers) {
+        if (timer.at > now) continue;
+        timers.delete(id);
+        timer.callback();
+      }
     },
     receive(data: Message, source: unknown = parent) {
       assert.ok(messageHandler);
@@ -252,7 +268,7 @@ test("no-click probe stops on missing capability, denial, timeout or teardown", 
 
 test("claim failures report distinct safe diagnostic categories without sending", () => {
   const cases = [
-    [{ id: 3, error: { code: -32601, message: "private detail" } }, /Host RPC error \(-32601\)/u],
+    [{ id: 3, error: { code: -32_601, message: "private detail" } }, /Host RPC error \(-32601\)/u],
     [{ id: 3, result: { isError: true, content: [{ type: "text", text: "A platform conversation identity is required." }] } }, /Gateway did not receive conversation identity/u],
     [{ id: 3, result: { isError: true, content: [{ type: "text", text: "Diagnostic permit is unavailable, expired, or already consumed." }] } }, /Gateway rejected the permit or its binding/u],
     [{ id: 3, result: { isError: true, content: [{ type: "text", text: "private detail" }] } }, /unclassified error/u],
@@ -272,10 +288,72 @@ test("claim failures report distinct safe diagnostic categories without sending"
   const late = createHostFixture();
   late.receive(toolHost);
   late.receive(automaticReady);
-  late.advance(15_000);
+  // A suspended widget may receive the reply before its overdue timer runs.
+  late.advance(15_000, false);
   late.receive(authorized);
-  assert.match(late.status.textContent, /after the deadline/u);
+  assert.match(late.status.textContent, /missing or late/u);
   assert.equal(late.messages.filter((message) => message.method === "ui/message").length, 0);
+});
+
+test("missing acknowledgments settle visibly without sending or retrying", () => {
+  const missingClaim = createHostFixture();
+  missingClaim.receive(toolHost);
+  missingClaim.receive(automaticReady);
+  missingClaim.advance(14_999);
+  assert.match(missingClaim.status.textContent, /Requesting/u);
+  missingClaim.advance(1);
+  assert.match(missingClaim.status.textContent, /No message sent. No retry/u);
+  missingClaim.receive(authorized);
+  missingClaim.receive(automaticReady);
+  missingClaim.click();
+  assert.equal(missingClaim.messages.length, 3);
+
+  for (const automatic of [false, true]) {
+    const host = createHostFixture();
+    host.receive(automatic ? toolHost : initialized);
+    host.receive(automatic ? automaticReady : renderReady);
+    if (automatic) {
+      host.advance(14_999);
+      host.receive(authorized);
+    } else {
+      host.click();
+    }
+    host.advance(1);
+    assert.match(host.status.textContent, /awaiting host acknowledgment/u);
+    host.advance(14_999);
+    assert.match(host.status.textContent, /delivery is unknown. No retry/u);
+    host.receive({ id: 2, result: {} });
+    host.click();
+    assert.match(host.status.textContent, /delivery is unknown/u);
+    assert.equal(
+      host.messages.filter((message) => message.method === "ui/message").length,
+      1
+    );
+    host.receive({ method: "ui/resource-teardown", id: 42 });
+    assert.deepEqual(host.messages.at(-1), { jsonrpc: "2.0", id: 42, result: {} });
+  }
+});
+
+test("settled message acknowledgments are not overwritten by timers or duplicates", () => {
+  for (const acknowledged of [true, false]) {
+    const host = createHostFixture();
+    host.receive(initialized);
+    host.receive(renderReady);
+    host.click();
+    host.receive({ id: 2, result: acknowledged ? {} : { isError: true } });
+    const settled = host.status.textContent;
+    assert.match(settled, acknowledged ? /acknowledged/u : /No retry/u);
+    host.advance(60_000);
+    host.receive({ id: 2, result: acknowledged ? { isError: true } : {} });
+    assert.equal(host.status.textContent, settled);
+  }
+  const late = createHostFixture();
+  late.receive(initialized);
+  late.receive(renderReady);
+  late.click();
+  late.advance(15_000, false);
+  late.receive({ id: 2, result: {} });
+  assert.match(late.status.textContent, /delivery is unknown/u);
 });
 
 test("unbound diagnostic permits never confer workspace access or survive binding changes", () => {
@@ -301,6 +379,45 @@ test("unbound diagnostic permits never confer workspace access or survive bindin
   const boundPermits = createGoalProbePermits();
   const boundPermit = boundPermits.issue(bound, 0);
   assert.equal(boundPermits.claim(scope, boundPermit, null), false);
+});
+
+test("probe receipts distinguish issued, claimed, expired and unobserved without revealing permits", () => {
+  let now = 0;
+  const permits = createGoalProbePermits(() => now);
+  const scope = {
+    conversationKey: "1234567890abcdef12345678",
+    role: "orchestrator",
+    workspace: null,
+    session: null
+  };
+  const status = () => permits.status(scope.conversationKey, scope.role);
+  const notObserved = { status: "not_observed", hostDelivery: "not_observed" };
+  assert.deepEqual(status(), notObserved);
+  const token = permits.issue(scope, null);
+  assert.deepEqual(status(), {
+    status: "issued",
+    issuedAt: new Date(0).toISOString(),
+    expiresAt: new Date(60_000).toISOString(),
+    claimedAt: null,
+    hostDelivery: "not_observed"
+  });
+  assert.deepEqual(permits.status(scope.conversationKey, "worker"), notObserved);
+  assert.deepEqual(permits.status("other-conversation", scope.role), notObserved);
+  now = 20_000;
+  assert.equal(permits.claim(scope, token, null), true);
+  assert.equal(status().status, "claimed");
+  assert.equal(status().hostDelivery, "not_observed");
+  assert.equal(JSON.stringify(status()).includes(token), false);
+  now = 60_000;
+  assert.equal(status().status, "claimed");
+  assert.equal(permits.claim(scope, token, null), false);
+  const next = permits.issue(scope, null);
+  now = 120_000;
+  assert.equal(status().status, "expired");
+  assert.equal(permits.claim(scope, next, null), false);
+  assert.deepEqual(createGoalProbePermits(() => now).status(scope.conversationKey, scope.role), notObserved);
+  now += 10 * 60_000;
+  assert.deepEqual(status(), notObserved);
 });
 
 test("diagnostic permits are bounded, binding-specific, single-use and generation-scoped", () => {

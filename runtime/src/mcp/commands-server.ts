@@ -72,9 +72,8 @@ const COMMAND_PROGRESS: Partial<
 
 interface ActiveCommand {
   readonly controller: AbortController;
-  done: Promise<void>;
+  done: Promise<boolean>;
   cancelling: boolean;
-  cleanupVerified: boolean;
 }
 
 export interface CommandsServerGrant {
@@ -255,8 +254,8 @@ export function createCommandsMcpServer(
       // Wait for this subscription to detach, or, if it was the last one,
       // for the subprocess and its descendants to settle. The shared
       // scheduler keeps the execution's guard independently of this task.
-      await execution.done;
-      if (!execution.cleanupVerified)
+      const isCleanupVerified = await execution.done;
+      if (!isCleanupVerified)
         throw new Error(
           "Command cleanup is uncertain; workspace lease retained."
         );
@@ -342,8 +341,7 @@ export function createCommandsMcpServer(
             const execution: ActiveCommand = {
               controller: new AbortController(),
               cancelling: false,
-              cleanupVerified: true,
-              done: Promise.resolve()
+              done: Promise.resolve(true)
             };
             active.set(task.taskId, execution);
             // The SDK keeps the initiating request's signal alive for an
@@ -440,10 +438,10 @@ export function createCommandsMcpServer(
                       admittedContext
                     )
                 });
-                execution.cleanupVerified = outcome.cleanupVerified;
+                const isCleanupVerified = outcome.cleanupVerified;
                 const result = outcome.result;
                 if (execution.cancelling) {
-                  if (!execution.cleanupVerified) {
+                  if (!isCleanupVerified) {
                     store.interrupt(
                       task.taskId,
                       "Command cleanup is uncertain; workspace lease retained."
@@ -476,12 +474,14 @@ export function createCommandsMcpServer(
                     "The command was aborted when the execution grant ended."
                   );
                 }
+                return isCleanupVerified;
               } catch {
                 // A lost or revoked task cannot be replayed or left working.
                 store.interrupt(
                   task.taskId,
                   "Command subscription could not be settled."
                 );
+                return true;
               } finally {
                 clearInterval(revocationCheck);
                 extra.signal.removeEventListener("abort", abortRequest);

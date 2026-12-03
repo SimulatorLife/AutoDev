@@ -1470,34 +1470,38 @@ test("live journal owner reconciles only exact idle legacy quarantine without st
       repositoryRoot: REPO_ROOT,
       manager: createScriptedAcpManager(async () => `RESULT_${++prompts}`)
     });
-  let ipc = await start();
+  const initialIpc = await start();
   const register = (session = coordinatorSession) =>
     rpcOk(socketPath, "coordinator.register_external", {
       coordinatorSession: session,
       workspace: root
     });
+  let original: Awaited<ReturnType<typeof spawnWorker>>;
   try {
     await register();
-    const original = await spawnWorker(
+    original = await spawnWorker(
       socketPath,
       coordinatorSession,
       "explorer",
       root
     );
-    await ipc.close();
-    const journal = openXacpxCoordinatorJournal(
-      journalRoot,
-      coordinatorSession,
-      root
-    );
-    try {
-      assert.ok(journal.previous);
-      const { recoveryTickets: _tickets, ...legacy } = journal.previous;
-      journal.save({ ...legacy, mayHaveExecuted: true });
-    } finally {
-      journal.close();
-    }
-    ipc = await start();
+  } finally {
+    await initialIpc.close();
+  }
+  const journal = openXacpxCoordinatorJournal(
+    journalRoot,
+    coordinatorSession,
+    root
+  );
+  try {
+    assert.ok(journal.previous);
+    const { recoveryTickets: _tickets, ...legacy } = journal.previous;
+    journal.save({ ...legacy, mayHaveExecuted: true });
+  } finally {
+    journal.close();
+  }
+  const ipc = await start();
+  try {
     await register();
     await register("unrelated");
     const other = await spawnWorker(socketPath, "unrelated", "explorer", root);
@@ -2274,41 +2278,40 @@ test("recovered receipt-aware coordinator requires exact trusted attestation and
       repositoryRoot: REPO_ROOT,
       manager: createScriptedAcpManager(async () => `RESULT_${++prompts}`)
     });
-  let ipc = await start();
+  const initialIpc = await start();
   let descriptor: number | undefined;
   const scope = { coordinatorSession, workspace: root };
   const register = () =>
     rpcOk(socketPath, "coordinator.register_external", scope);
+  let original: Awaited<ReturnType<typeof spawnWorker>>;
   try {
     await register();
-    const original = await spawnWorker(
-      socketPath,
-      coordinatorSession,
-      "explorer",
-      root
-    );
-    await ipc.close();
-    const journal = openXacpxCoordinatorJournal(
-      journalRoot,
-      coordinatorSession,
-      root
-    );
-    let ticketId = "";
-    try {
-      const previous = journal.previous;
-      assert.ok(previous);
-      descriptor = journal.createTicket((id) => {
-        ticketId = id;
-        journal.save({
-          ...previous,
-          mayHaveExecuted: true,
-          recoveryTickets: [id]
-        });
+    original = await spawnWorker(socketPath, coordinatorSession, "explorer", root);
+  } finally {
+    await initialIpc.close();
+  }
+  const journal = openXacpxCoordinatorJournal(
+    journalRoot,
+    coordinatorSession,
+    root
+  );
+  let ticketId = "";
+  try {
+    const previous = journal.previous;
+    assert.ok(previous);
+    descriptor = journal.createTicket((id) => {
+      ticketId = id;
+      journal.save({
+        ...previous,
+        mayHaveExecuted: true,
+        recoveryTickets: [id]
       });
-    } finally {
-      journal.close();
-    }
-    ipc = await start();
+    });
+  } finally {
+    journal.close();
+  }
+  const ipc = await start();
+  try {
     await register();
     const delegate = () =>
       sendIpc(socketPath, "delegate.request", {
