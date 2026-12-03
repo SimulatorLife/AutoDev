@@ -1,5 +1,8 @@
 import {
     type ChatgptConversationReference,
+    type ChatgptGoalOperatorView,
+    exactGoalId,
+    exactTaskId,
     isHistoricalUsageSelection,
     type UsageFilterSelection,
     type UsageHistoricalTimeRange,
@@ -17,12 +20,18 @@ import { ACTIVE_SESSIONS_REFRESH_SCOPE, DASHBOARD_REFRESH_SCOPE } from "../../sr
 import { UsageFleetDiagnosticsView, type UsageFleetFailure } from "../../src/features/usage/UsageFleetDiagnosticsView.ts";
 import { type UsageMcpInventory, type UsageTraceLookup, UsageView } from "../../src/features/usage/UsageView.ts";
 import type { BreadcrumbsProperties } from "../../src/components/navigation/Breadcrumbs.ts";
+import { NavigationLink } from "../../src/components/navigation/NavigationLink.ts";
+import { DetailGrid, DetailValue } from "../../src/components/panels/DetailGrid.ts";
+import { ACTION_LINK_CLASS } from "../../src/components/ui/text-classes.ts";
+import { ChatgptGoalDetail } from "../../src/features/mcps/ChatgptGoalsPanel.ts";
 import { usageSessionHref } from "../../src/lib/routes.ts";
 import {
     type ControlApiConfig,
     controlApiFailureCode,
     type ControlApiResult,
     fetchChatgptConversationLookup,
+    fetchChatgptGoals,
+    fetchDelegatedTaskLookup,
     fetchFleetSessionScan,
     fetchHookDenials,
     fetchMcpRuntime,
@@ -269,10 +278,87 @@ function usageDetailBreadcrumbs(
     return trail;
 }
 
+type ExecutionScope = { readonly kind: "task" | "goal"; readonly id: string };
+
+type GoalLookup = { readonly kind: "found"; readonly goal: ChatgptGoalOperatorView } | { readonly kind: "missing" | "conflict" | "unavailable" };
+
+async function readGoalLookup(id: string, config: ControlApiConfig | null): Promise<GoalLookup> {
+    if (!config) return { kind: "unavailable" };
+    const result = await fetchChatgptGoals(config);
+    if (result.kind !== "ok") return { kind: "unavailable" };
+    const matches = result.data.goals.filter((goal) => goal.id === id);
+    if (matches.length > 1) return { kind: "conflict" };
+    const [goal] = matches;
+    return goal ? { kind: "found", goal } : { kind: "missing" };
+}
+
+function lookupNotice(message: string): React.JSX.Element {
+    return React.createElement("p", { className: "text-sm text-warning", role: "status" }, message);
+}
+
+async function executionDetail(
+    scope: ExecutionScope,
+    config: ControlApiConfig | null,
+    goalLookup?: GoalLookup
+): Promise<React.JSX.Element> {
+    if (scope.kind === "goal") {
+        const result = goalLookup ?? await readGoalLookup(scope.id, config);
+        if (result.kind === "found") return React.createElement(ChatgptGoalDetail, { goal: result.goal });
+        return lookupNotice(result.kind === "missing" ? "No retained goal matches this ID." : result.kind === "conflict" ? "Multiple retained goals match this ID." : "Goal lookup unavailable.");
+    }
+    if (!config) return lookupNotice("Task lookup unavailable.");
+    const result = await fetchDelegatedTaskLookup(scope.id, config);
+    if (result.kind !== "ok") return lookupNotice("Task lookup unavailable: " + result.message);
+    if (result.data.status !== "resolved") return lookupNotice(result.data.status === "conflict" ? "Multiple retained tasks match this ID." : "No retained delegated task matches this ID.");
+    const { task } = result.data;
+    return React.createElement(DetailGrid, { columns: 2 },
+        React.createElement(DetailValue, { label: "Task ID" }, task.taskId),
+        React.createElement(DetailValue, { label: "Agent" }, task.agent),
+        React.createElement(DetailValue, { label: "Role" }, task.role),
+        React.createElement(DetailValue, { label: "Status" }, task.state.replaceAll("_", " ")),
+        React.createElement(DetailValue, { label: "Created" }, task.createdAt),
+        React.createElement(DetailValue, { label: "Updated" }, task.updatedAt)
+    );
+}
+
+function renderExecutionScope(scope: ExecutionScope, selection: UsageFilterSelection, content: React.ReactNode): React.JSX.Element {
+    return React.createElement(ConsolePageShell, {
+        section: "Usage",
+        breadcrumbs: [{ label: "Usage", href: "/usage" }, { label: scope.id }]
+    }, React.createElement(UsageView, { selection, executionScope: scope, executionView: content }));
+}
+
 export default async function UsagePage({ searchParams }: UsagePageProperties): Promise<React.JSX.Element> {
     const { section, config } = readNodeContext("/usage");
     const parameters = await searchParams;
     const state = usageViewStateFromSearchParameters(parameters);
+    const typedLookup = parameters.lookup === "1";
+    const rawTask = parameters.taskId;
+    const rawGoal = parameters.goalId;
+    const explicitTask = typeof rawTask === "string" ? exactTaskId(rawTask) : null;
+    const explicitGoal = typeof rawGoal === "string" ? exactGoalId(rawGoal) : null;
+    if ((rawTask !== undefined || rawGoal !== undefined) && (state.rawSessionId || (rawTask !== undefined && rawGoal !== undefined) || (!explicitTask && !explicitGoal))) {
+        return React.createElement(ConsolePageShell, { section }, lookupNotice("Invalid or conflicting Usage lookup parameters."));
+    }
+    const taskId = explicitTask ?? (typedLookup ? exactTaskId(state.rawSessionId) : null);
+    if (taskId) {
+        const scope = { kind: "task", id: taskId } as const;
+        return renderExecutionScope(scope, state.selection, await executionDetail(scope, config));
+    }
+    if (explicitGoal) {
+        const scope = { kind: "goal", id: explicitGoal } as const;
+        return renderExecutionScope(scope, state.selection, await executionDetail(scope, config));
+    }
+    const typedGoal = typedLookup ? exactGoalId(state.rawSessionId) : null;
+    const goalLookup = typedGoal ? await readGoalLookup(typedGoal, config) : undefined;
+    if (typedGoal && goalLookup && goalLookup.kind !== "missing" && goalLookup.kind !== "unavailable") {
+        const scope = { kind: "goal", id: typedGoal } as const;
+        const sessionHref = usageSessionHref(sessionViewState(state, typedGoal), { tab: "overview" });
+        return renderExecutionScope(scope, state.selection, React.createElement(React.Fragment, null,
+            React.createElement(NavigationLink, { href: sessionHref, className: ACTION_LINK_CLASS }, "Look up as session"),
+            await executionDetail(scope, config, goalLookup)
+        ));
+    }
 
     // A session id in the top bar scopes the whole page to one session. The
     // fleet-wide telemetry query is not run at all in that case: it answers a
@@ -284,7 +370,10 @@ export default async function UsagePage({ searchParams }: UsagePageProperties): 
         const sessionId = "message" in scope ? state.sessionId ?? (state.chatgptReference?.kind === "conversation" ? state.chatgptReference.uuid : null) : scope.sessionId;
         const spanId = selectedUsageSpanId(parameters);
         const breadcrumbs = usageDetailBreadcrumbs(sessionId, state, spanId);
-        return React.createElement(ConsolePageShell, { section, breadcrumbs }, view);
+        return React.createElement(ConsolePageShell, { section, breadcrumbs },
+            goalLookup?.kind === "unavailable" ? lookupNotice("Goal lookup unavailable; showing session lookup.") : null,
+            view
+        );
     }
 
     // The live-session scope has no interval, so it is served by the Runtime's

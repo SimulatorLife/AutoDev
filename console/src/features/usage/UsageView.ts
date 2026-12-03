@@ -95,6 +95,8 @@ export interface UsageViewProperties {
   The session-scoped body, rendered instead of the fleet body.
   */
     readonly sessionView?: React.ReactNode | undefined;
+    readonly executionScope?: { readonly kind: "task" | "goal"; readonly id: string } | undefined;
+    readonly executionView?: React.ReactNode | undefined;
     /**
   The unscoped fleet diagnostics view, rendered above the historical body.
   */
@@ -2363,6 +2365,8 @@ export function UsageView({
     activeMcpRuntime = null,
     sessionScope,
     sessionView,
+    executionScope,
+    executionView,
     fleetView,
     mcpInventory,
     freshness
@@ -2378,6 +2382,7 @@ export function UsageView({
     // session, and the fleet-wide metrics would be a different question answered
     // beside it.
     const isSessionScoped = sessionScope !== undefined;
+    const isDetailScoped = isSessionScoped || executionScope !== undefined;
     const leftoverFleetFilters = Object.entries(selectedValues).filter(([, values]) => (values ?? []).length > 0);
 
     return React.createElement(
@@ -2386,7 +2391,8 @@ export function UsageView({
             feature: "usage",
             attributes: {
                 "data-usage-observed": isObserved ? "true" : "false",
-                "data-usage-session-scoped": isSessionScoped ? "true" : "false"
+                "data-usage-session-scoped": isSessionScoped ? "true" : "false",
+                ...(executionScope ? { "data-usage-execution-scoped": executionScope.kind } : {})
             }
         },
         React.createElement(
@@ -2422,18 +2428,19 @@ export function UsageView({
                 ),
                 renderScopeMeta(selection, isActiveSessions, todayUtc)
             ),
+            React.createElement("input", { type: "hidden", name: "lookup", value: "1" }),
             React.createElement(TextField, {
                 id: "usage-session-id",
                 name: "sessionId",
-                label: "Session ID:",
+                label: "Search by ID:",
                 hideLabel: true,
-                defaultValue: sessionScope?.rawSessionId ?? "",
-                placeholder: "Session or thread ID",
+                defaultValue: executionScope?.id ?? sessionScope?.rawSessionId ?? "",
+                placeholder: "Session, thread, task or goal ID",
                 maxLength: 128,
                 className: "min-w-48 basis-56",
                 testId: "usage-session-id"
             }),
-            isSessionScoped
+            isDetailScoped
                 ? React.createElement(
                       NavigationLink,
                       {
@@ -2441,10 +2448,10 @@ export function UsageView({
                           className: ACTION_LINK_CLASS,
                           dataAttributes: { "data-usage-clear-session": "true" }
                       },
-                      "Clear session"
+                      executionScope ? "Clear search" : "Clear session"
                   )
                 : null,
-            isSessionScoped ? null : renderFilterControls(isActiveSessions, filterOptions, selectedValues)
+            isDetailScoped ? null : renderFilterControls(isActiveSessions, filterOptions, selectedValues)
         ),
         isSessionScoped && leftoverFleetFilters.length > 0
             ? React.createElement(
@@ -2455,9 +2462,9 @@ export function UsageView({
                       .join(", ")}) are not applied. Clear the session to use them.`
               )
             : null,
-        isSessionScoped || freshness === undefined ? null : React.createElement(UsageFreshnessControls, freshness),
-        isSessionScoped
-            ? sessionView
+        isDetailScoped || freshness === undefined ? null : React.createElement(UsageFreshnessControls, freshness),
+        isDetailScoped
+            ? executionScope ? executionView : sessionView
             : React.createElement(
                   React.Fragment,
                   null,

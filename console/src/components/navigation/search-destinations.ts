@@ -114,6 +114,7 @@ export function executionLookupResults(query: string): readonly SearchableLookup
 }
 
 interface SearchableLookup {
+    readonly section?: undefined;
     readonly id: string;
     readonly title: string;
     readonly detail: string;

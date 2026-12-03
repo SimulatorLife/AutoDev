@@ -1841,7 +1841,7 @@ test("Agent detail renders the reconciliation its own response requires of it", 
     assert.match(converged, /The applied configuration matches the desired state/);
 });
 
-test("Agent detail exposes the shared breadcrumbs landmark with /agents parent and current-page aria state", () => {
+test("Agent detail body leaves the breadcrumb to the shared header", () => {
     const markup = renderToStaticMarkup(
         React.createElement(AgentDetailView, {
             agent: CONFIGURED_AGENT,
@@ -1849,18 +1849,7 @@ test("Agent detail exposes the shared breadcrumbs landmark with /agents parent a
         })
     );
 
-    // Server-rendered breadcrumbs landmark: single <nav aria-label="Breadcrumb">
-    // containing the ordered <ol> with the canonical /agents ancestor and the
-    // current-page role (agent.role = "orchestrator").
-    assert.match(markup, /<nav aria-label="Breadcrumb"/);
-    const breadcrumbNavStart = markup.indexOf('<nav aria-label="Breadcrumb"');
-    const breadcrumbNavEnd = markup.indexOf("</nav>", breadcrumbNavStart);
-    assert.ok(breadcrumbNavStart !== -1 && breadcrumbNavEnd !== -1);
-    const breadcrumbMarkup = markup.slice(breadcrumbNavStart, breadcrumbNavEnd + "</nav>".length);
-    assert.match(anchorMarkupForHref(breadcrumbMarkup, "/agents"), />Agents<\/a>/);
-    assert.match(breadcrumbMarkup, /<span[^>]*aria-current="page"[^>]*>orchestrator<\/span>/);
-    // No synthetic Home entry added.
-    assert.equal(breadcrumbMarkup.includes("Home"), false);
+    assert.doesNotMatch(markup, /<nav aria-label="Breadcrumb"/);
 });
 
 test("Prompt list links to source detail instead of synthesizing a preview", () => {
@@ -2322,17 +2311,7 @@ test("PromptsView and PromptDetailView render prompt types, linkage, and Git aut
     assert.match(detailMarkup, /Canonical Markdown Source/);
     assert.match(detailMarkup, /2 lines/);
 
-    // Breadcrumb: shared breadcrumbs landmark with /prompts parent and
-    // current-page aria state for the prompt name (no inline back link).
-    assert.match(detailMarkup, /<nav aria-label="Breadcrumb"/);
-    const breadcrumbNavStart = detailMarkup.indexOf('<nav aria-label="Breadcrumb"');
-    const breadcrumbNavEnd = detailMarkup.indexOf("</nav>", breadcrumbNavStart);
-    assert.ok(breadcrumbNavStart !== -1 && breadcrumbNavEnd !== -1);
-    const breadcrumbMarkup = detailMarkup.slice(breadcrumbNavStart, breadcrumbNavEnd + "</nav>".length);
-    assert.match(anchorMarkupForHref(breadcrumbMarkup, "/prompts"), />Prompts<\/a>/);
-    assert.match(breadcrumbMarkup, /<span[^>]*aria-current="page"[^>]*>orchestrator<\/span>/);
-    // No synthetic Home entry added and no legacy back-link copy remains.
-    assert.equal(breadcrumbMarkup.includes("Home"), false);
+    assert.doesNotMatch(detailMarkup, /<nav aria-label="Breadcrumb"/);
     assert.equal(detailMarkup.includes("← Prompts"), false);
 });
 
@@ -5471,16 +5450,10 @@ test("McpDetailView tab navigation renders all nine tabs as deterministic, URL-a
         assert.ok(markup.includes('href="' + expectedHref + '"'), "expected tab href " + expectedHref);
     }
     const activeCurrentMatches = markup.match(/aria-current="page"/g) ?? [];
-    // The active TabNav tab carries aria-current="page", and the current-page
-    // breadcrumb item also carries aria-current="page". The McpDetailView
-    // therefore exposes exactly two aria-current markers: the active tab and
-    // the current-page breadcrumb.
-    assert.equal(activeCurrentMatches.length, 2);
+    // The body owns the active tab; the shell owns the breadcrumb.
+    assert.equal(activeCurrentMatches.length, 1);
     assert.match(markup, /aria-current="page"[^>]*data-tab-item="resources"/);
-    // Breadcrumb: native link to /mcps ancestor and aria-current on the
-    // current page (the MCP server name), no synthetic Home entry.
-    assert.match(markup, /href="\/mcps"/);
-    assert.match(markup, /<span[^>]*aria-current="page"[^>]*>playwright<\/span>/);
+    assert.doesNotMatch(markup, /<nav aria-label="Breadcrumb"/);
 });
 
 test("McpDetailView falls back to the Overview tab for an unknown or missing ?tab= value", () => {
@@ -10931,10 +10904,7 @@ test("the hook event's page shares the read-only action renderer with the list",
             applied: null
         })
     );
-    // The trail names the place the operator is on and where they came from.
-    assert.match(markup, /aria-label="Breadcrumb"/);
-    assert.match(markup, /href="\/hooks"/);
-    assert.match(markup, /aria-current="page"[^>]*>preToolUse</);
+    assert.doesNotMatch(markup, /<nav aria-label="Breadcrumb"/);
     // The editor is the shared one, and it writes back to this page.
     assert.match(markup, /aria-label="Declared hook actions"/);
     assert.doesNotMatch(markup, /<form|name="returnTo"|name="expectedRevision"/);
@@ -12605,8 +12575,7 @@ test("ProviderDetailView keeps the provider's role and model toggles on its page
         })
     );
     assert.match(markup, /data-feature="provider-detail"/);
-    assert.match(anchorMarkupForHref(markup, "/providers"), />Providers<\/a>/);
-    assert.match(markup, /aria-current="page"[^>]*>claude</);
+    assert.doesNotMatch(markup, /<nav aria-label="Breadcrumb"/);
     assert.match(markup, /Selecting a priority or model applies immediately\./u);
 
     const forms = formTags(markup);
@@ -12787,8 +12756,7 @@ test("ModelDetailView renders the model toggle under its provider's breadcrumbs"
         })
     );
     assert.match(markup, /data-feature="model-detail"/);
-    assert.match(anchorMarkupForHref(markup, "/providers/claude"), />claude<\/a>/);
-    assert.match(markup, /aria-current="page"[^>]*>sonnet</);
+    assert.doesNotMatch(markup, /<nav aria-label="Breadcrumb"/);
     const forms = formTags(markup);
     assert.equal(forms.length, 1);
     assert.match(forms[0]!, /action="\/api\/models\/claude\/sonnet"/);

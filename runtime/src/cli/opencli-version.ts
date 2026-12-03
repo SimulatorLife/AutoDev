@@ -30,6 +30,7 @@ import path from "node:path";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
+import { type Document, isMap, isScalar, parseAllDocuments, parseDocument } from "yaml";
 
 /**
 The package AutoDev patches and runs.
@@ -115,72 +116,42 @@ export interface OpencliVersionDrift {
 }
 
 /**
-The line that opens the `patchedDependencies` block.
+The `patchedDependencies` map of a pnpm YAML document as string pairs, or an
+empty map when the document has none.
 */
-const PATCHED_DEPENDENCIES_BLOCK = /^patchedDependencies:[ \t]*$/mu;
-/**
-One entry of the block: an indented key and the path it points at.
-*/
-const PATCHED_DEPENDENCY_ENTRY = /^[ \t]+['"]?([^'":\s]+)['"]?:[ \t]*(\S+)[ \t]*$/mu;
-/**
-A line that ends the block: one that starts in the first column.
-*/
-const TOP_LEVEL_LINE = /^\S/mu;
+function patchedDependenciesOf(document: Document.Parsed): Map<string, string> {
+    const entries = new Map<string, string>();
+    const block = document.get("patchedDependencies");
+    if (!isMap(block)) return entries;
+    for (const pair of block.items)
+        if (isScalar(pair.key) && isScalar(pair.value) && pair.value.value !== null) entries.set(String(pair.key.value), String(pair.value.value));
+    return entries;
+}
 
 /**
-The `patchedDependencies` entries of a pnpm workspace file.
-
-The block is a flat map of a quoted key to a path, so it is read line by
-line: the Runtime does not depend on a YAML parser, and a block of string
-pairs needs none.
+The `patchedDependencies` entries of a pnpm workspace file, as key to the
+patch file's path.
 */
 export function parsePatchedDependencies(workspaceYaml: string): Map<string, string> {
-    const entries = new Map<string, string>();
-    const lines = workspaceYaml.split("\n");
-    let isInBlock = false;
-    for (const line of lines) {
-        if (PATCHED_DEPENDENCIES_BLOCK.test(line)) {
-            isInBlock = true;
-            continue;
-        }
-        if (!isInBlock) continue;
-        if (TOP_LEVEL_LINE.test(line)) break;
-        const match = PATCHED_DEPENDENCY_ENTRY.exec(line);
-        if (match?.[1] && match[2]) entries.set(match[1].trim(), match[2].trim());
-    }
-    return entries;
+    return patchedDependenciesOf(parseDocument(workspaceYaml));
 }
 
 /**
 A workspace file whose patched dependencies name one version of opencli.
 
-The entry for the version is replaced in place and every other entry is
-left alone, so the file keeps its shape and its other patches.
+Every opencli entry is replaced by the one for `key`, so a version bump
+retires the previous version's patch key instead of leaving it beside the
+new one. Other entries, comments and the rest of the file keep their shape.
+A workspace without a `patchedDependencies` block is returned unchanged.
 */
 export function withOpencliPatchEntry(workspaceYaml: string, key: string, patchPath: string): string {
-    const lines = workspaceYaml.split("\n");
-    let isInBlock = false;
-    let isReplaced = false;
-    for (let index = 0; index < lines.length; index += 1) {
-        const line = lines[index]!;
-        if (PATCHED_DEPENDENCIES_BLOCK.test(line)) {
-            isInBlock = true;
-            continue;
-        }
-        if (!isInBlock) continue;
-        if (TOP_LEVEL_LINE.test(line)) break;
-        const match = PATCHED_DEPENDENCY_ENTRY.exec(line);
-        if (!match?.[1] || match[1].trim() !== key) continue;
-        lines[index] = `  '${key}': ${patchPath}`;
-        isReplaced = true;
-        break;
-    }
-    if (isReplaced) return lines.join("\n");
-    // The workspace has no entry for this version yet: add one under the block.
-    const block = lines.findIndex((line) => PATCHED_DEPENDENCIES_BLOCK.test(line));
-    if (block === -1) return workspaceYaml;
-    lines.splice(block + 1, 0, `  '${key}': ${patchPath}`);
-    return lines.join("\n");
+    const document = parseDocument(workspaceYaml);
+    const block = document.get("patchedDependencies");
+    if (!isMap(block)) return workspaceYaml;
+    for (const existing of patchedDependenciesOf(document).keys())
+        if (existing !== key && existing.startsWith(`${OPENCLI_PACKAGE}@`)) block.delete(existing);
+    block.set(key, patchPath);
+    return document.toString();
 }
 
 /**
@@ -293,30 +264,21 @@ function lockfilePatchDrift(input: { readonly lockfile?: string; readonly patchH
 }
 
 /**
-One entry of the lockfile's block: an indented key and the patch's hash.
-*/
-const LOCKFILE_PATCHED_ENTRY = /^[ \t]+['"]?([^'":\s]+)['"]?:[ \t]*(\S+)[ \t]*$/u;
-
-/**
 The `patchedDependencies` entries of a pnpm lockfile, as key to the sha256
 of the patch file pnpm installed.
 
 The hash is the sha256 of that file's bytes: it says which patch the running
 code came from, so the patch in the repository can be checked against it.
+pnpm writes the lockfile as several YAML documents (the package manager's own
+environment first, then the project's), and the entries are read from the
+document that carries them.
 */
 export function parseLockfilePatchedDependencies(lockfile: string): Map<string, string> {
-    const entries = new Map<string, string>();
-    let isInBlock = false;
-    for (const line of lockfile.split("\n")) {
-        if (!isInBlock) {
-            if (PATCHED_DEPENDENCIES_BLOCK.test(line)) isInBlock = true;
-            continue;
-        }
-        if (TOP_LEVEL_LINE.test(line)) break;
-        const entry = LOCKFILE_PATCHED_ENTRY.exec(line);
-        if (entry?.[1] && entry[2]) entries.set(entry[1].trim(), entry[2].trim());
+    for (const document of parseAllDocuments(lockfile)) {
+        const entries = patchedDependenciesOf(document);
+        if (entries.size > 0) return entries;
     }
-    return entries;
+    return new Map();
 }
 
 function manifestPath(root: string): string {

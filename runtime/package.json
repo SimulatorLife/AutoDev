@@ -164,6 +164,7 @@
     "supergateway": "4.3.1",
     "typescript": "catalog:typescript-api",
     "typescript-language-server": "^6.1.0",
+    "yaml": "catalog:",
     "zod": "catalog:"
   },
   "devDependencies": {

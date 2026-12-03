@@ -145,6 +145,24 @@ describe("the drift check", () => {
         assert.equal(entries.get(opencliPatchKey(OPENCLI_VERSION)), "abc123");
     });
 
+    test("the lockfile's patched dependencies are read from the project document of a multi-document lockfile", () => {
+        const lockfile = [
+            "---",
+            "lockfileVersion: '9.0'",
+            "packageManagerDependencies:",
+            "  pnpm: 1.0.0",
+            "",
+            "---",
+            lockfileWithPatchHash("def456")
+        ].join("\n");
+        assert.deepEqual(parseLockfilePatchedDependencies(lockfile), new Map([[opencliPatchKey(OPENCLI_VERSION), "def456"]]));
+    });
+
+    test("the repository's own lockfile records the pinned patch", () => {
+        const lockfile = readFileSync(path.join(root, "pnpm-lock.yaml"), "utf8");
+        assert.match(parseLockfilePatchedDependencies(lockfile).get(opencliPatchKey(OPENCLI_VERSION)) ?? "", /^[\da-f]{64}$/u);
+    });
+
     test("the pinned version is read from the manifest", () => {
         assert.equal(pinnedOpencliVersion(JSON.stringify({ dependencies: { [OPENCLI_PACKAGE]: "9.8.7" } })), "9.8.7");
     });
@@ -193,5 +211,35 @@ describe("the drift check", () => {
             [...patched.keys()].filter((key) => key.startsWith(OPENCLI_PACKAGE)),
             [opencliPatchKey(OPENCLI_VERSION)]
         );
+    });
+
+    test("writing the entry after a version bump retires the previous version's key and keeps everything else", () => {
+        const workspace = [
+            "packages:",
+            "  - runtime",
+            "# Patches AutoDev applies to dependencies.",
+            "patchedDependencies:",
+            `  '${OPENCLI_PACKAGE}@0.0.1': patches/${OPENCLI_PACKAGE.replace("/", "__")}@0.0.1.patch`,
+            "  quota-axi@1.0.0: patches/quota-axi@1.0.0.patch",
+            "skills:",
+            "  dirs: []",
+            ""
+        ].join("\n");
+        const written = withOpencliPatchEntry(workspace, opencliPatchKey(OPENCLI_VERSION), opencliPatchFileName(OPENCLI_VERSION));
+        assert.deepEqual(
+            parsePatchedDependencies(written),
+            new Map([
+                ["quota-axi@1.0.0", "patches/quota-axi@1.0.0.patch"],
+                [opencliPatchKey(OPENCLI_VERSION), opencliPatchFileName(OPENCLI_VERSION)]
+            ])
+        );
+        assert.match(written, /^# Patches AutoDev applies to dependencies\.$/mu);
+        assert.match(written, /^skills:\n {2}dirs: \[\]$/mu);
+        assert.deepEqual(opencliVersionDrift({ manifest: readManifest(), workspace: written }), []);
+    });
+
+    test("writing the entry to the repository's own workspace changes nothing", () => {
+        const workspace = readWorkspace();
+        assert.equal(withOpencliPatchEntry(workspace, opencliPatchKey(OPENCLI_VERSION), opencliPatchFileName(OPENCLI_VERSION)), workspace);
     });
 });

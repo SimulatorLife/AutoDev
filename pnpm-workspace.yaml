@@ -18,6 +18,7 @@ catalog:
   smol-toml: ^1.9.1
   typescript: 7.0.2
   typescript7: npm:typescript@7.0.2
+  yaml: ^2.9.1
   zod: ^4.6.7
 
 # TypeScript 6.0.3 stays only where a tool resolves `typescript` by name and
