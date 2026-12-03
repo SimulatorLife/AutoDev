@@ -237,6 +237,13 @@ test("ChatgptGoalsPanel shows probe acknowledgment separately from delivery evid
         widgetBridgeOutcome: "ambiguous", widgetReportedAt: "2026-12-02T21:00:12.000Z",
         widgetBridgeAmbiguity: { reason: "rpc_error", rpcErrorCode: -32_001 },
         hostDelivery: "not_observed"
+      }, {
+        probeId: "00000000-0000-4000-8000-000000000022", role: "orchestrator",
+        issuedAt: "2026-12-02T21:01:00.000Z", expiresAt: "2026-12-02T21:02:00.000Z",
+        claimedAt: "2026-12-02T21:01:10.000Z", reportExpiresAt: "2026-12-02T21:02:10.000Z",
+        widgetBridgeOutcome: "ambiguous", widgetReportedAt: "2026-12-02T21:01:12.000Z",
+        widgetBridgeAmbiguity: { reason: "host_reported_failure" },
+        hostDelivery: "not_observed"
       }]
     }
   }));
@@ -244,6 +251,7 @@ test("ChatgptGoalsPanel shows probe acknowledgment separately from delivery evid
   assert.match(html, new RegExp(probeId, "u"));
   assert.match(html, /Host acknowledgment reported/u);
   assert.match(html, /Widget-reported reason.*Host RPC error -32001/u);
+  assert.match(html, /Widget-reported reason.*Host reported a send failure/u);
   assert.match(html, /Ordinary Chat delivery.*Not observed/u);
 
   const unavailable = renderToStaticMarkup(React.createElement(ChatgptGoalsPanel, {

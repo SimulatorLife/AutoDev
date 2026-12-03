@@ -147,10 +147,13 @@ import {
   verifySessionGrant
 } from "./session-grant.ts";
 import {
+  continuationBridgeOutputSchema,
   createWorkspaceControlServer,
   nominatedWorkspacePaths,
+  requestContinuationOutputSchema,
   WORKSPACE_CONTROL_SERVER,
   WORKSPACE_CONTROL_TOOLS,
+  type InspectWorkspaceScopeActivity,
   type WorkspaceControl,
   type WorkspaceScopeActivity
 } from "./workspace-control.ts";
@@ -467,10 +470,7 @@ export interface ChatgptBackendPoolOptions {
   Pool-owned switch fence and settlement verification.
   */
   readonly isExternalSwitching?: (key: string, role: string) => boolean;
-  readonly inspectScopeActivity?: (
-    scope: ChatgptGoalScope,
-    metadata: unknown
-  ) => Promise<WorkspaceScopeActivity> | WorkspaceScopeActivity;
+  readonly inspectScopeActivity?: InspectWorkspaceScopeActivity;
   readonly changeExternalWorkspace?: (
     key: string,
     role: string,
@@ -2289,32 +2289,38 @@ class PooledBackendController {
       const conversation = this.chatgptSessions
         ? chatgptConversationKey(parameters?._meta)
         : null;
-      const observed = conversation
-        ? this.chatgptSessions?.begin(
-            conversation,
-            correlation?.workspace ?? null
-          )
-        : undefined;
-      if (observed) {
-        correlation = { ...correlation, sessionId: observed.sessionId };
-      }
       const isGoalMutation = this.spec.kind === "workspace-control" &&
         GOAL_MUTATION_TOOLS.has(toolName);
       if (this.spec.kind === "workspace-control") {
         correlation = { ...correlation, server: WORKSPACE_CONTROL_SERVER, role: this.spec.role };
-        if (conversation && GOAL_CONTROL_CONTEXT_TOOLS.has(toolName)) {
+        if (conversation) {
           try {
             const binding = this.workspaceControl?.get(conversation, this.spec.role);
             if (binding && this.workspaceControl) {
-              const goalId = activeToolGoalId(this.workspaceControl.goals, {
-                conversationKey: conversation, role: this.spec.role, ...binding
-              }, undefined);
-              correlation = { ...correlation, workspace: path.basename(binding.workspace), goalId };
+              correlation = { ...correlation, workspace: path.basename(binding.workspace) };
+              const scope = { conversationKey: conversation, role: this.spec.role, ...binding };
+              if (GOAL_CONTROL_CONTEXT_TOOLS.has(toolName)) {
+                correlation = { ...correlation, goalId: activeToolGoalId(this.workspaceControl.goals, scope, undefined) };
+              } else if (isGoalMutation && toolName !== "set_goal") {
+                // Failed current-revision mutations belong to the admitted goal;
+                // never attach a stale mutation to a replacement incarnation.
+                const current = this.workspaceControl.goals.get(scope);
+                const arguments_ = parameters?.arguments;
+                if (isRecord(arguments_) && arguments_.expectedRevision === current.revision) {
+                  correlation = { ...correlation, goalId: current.goal?.id ?? null };
+                }
+              }
             }
           } catch {
             // Goal correlation is best effort and never affects the tool reply.
           }
         }
+      }
+      const observed = conversation
+        ? this.chatgptSessions?.begin(conversation, correlation?.workspace ?? null)
+        : undefined;
+      if (observed) {
+        correlation = { ...correlation, sessionId: observed.sessionId };
       }
       const invocation = gatewayInvocation({
         server:
@@ -2441,13 +2447,17 @@ class PooledBackendController {
             const mutation = isGoalMutation && !response.error && resultObject?.isError !== true
               ? chatgptGoalMutationOutputSchema.safeParse(resultObject?.structuredContent)
               : null;
-            const outcome: ToolCallOutcome =
-              response.error || resultObject?.isError === true
-                ? { status: "error", errorType: "tool_error" }
-                : {
-                    status: "ok",
-                    ...(mutation?.success && mutation.data.goalId && { resultGoalId: mutation.data.goalId })
-                  };
+            const hasFailed = Boolean(response.error || resultObject?.isError === true);
+            const goalContinuation = this.spec.kind === "workspace-control"
+              ? continuationInvocationOutcome(toolName, parameters?.arguments, resultObject?.structuredContent, hasFailed)
+              : undefined;
+            const outcome: ToolCallOutcome = hasFailed
+              ? { status: "error", errorType: "tool_error", ...(goalContinuation && { goalContinuation }) }
+              : {
+                  status: "ok",
+                  ...(mutation?.success && mutation.data.goalId && { resultGoalId: mutation.data.goalId }),
+                  ...(goalContinuation && { goalContinuation })
+                };
             return { response, outcome };
           } finally {
             graphLease?.release();
@@ -2646,11 +2656,55 @@ type ScopeResolution =
 
 
 const GOAL_VERIFICATION_COMMANDS = new Set<string>(CHATGPT_GOAL_VERIFICATION_COMMANDS);
-// Mutation results own their incarnation (including idempotent replays). The
-// other goal controls capture the existing binding before dispatch. Standalone
+// Successful mutation results own their incarnation (including replays).
+// Other goal controls capture the existing binding before dispatch. Standalone
 // diagnostic probes are intentionally not attributed to a development goal.
 const GOAL_MUTATION_TOOLS = new Set(["set_goal", "update_goal", "clear_goal"]);
 const GOAL_CONTROL_CONTEXT_TOOLS = new Set(["get_goal", GOAL_CONTINUE_TOOL, GOAL_CONTINUE_BRIDGE_TOOL]);
+// Classify only results from the owning workspace controller. These categories
+// describe RPC invocations (including retries), not durable dispatch counts.
+function continuationInvocationOutcome(
+  tool: string, arguments_: unknown, result: unknown, hasFailed: boolean
+): ToolCallOutcome["goalContinuation"] | null {
+  if (tool === GOAL_CONTINUE_TOOL) {
+    const parsed = requestContinuationOutputSchema.safeParse(result);
+    if (hasFailed || !parsed.success) return "request_error";
+    const data = parsed.data;
+    if (data.continuationReady) return "request_ready";
+    if (data.requiresReconciliation) return "request_reconciliation";
+    if (data.stopped) return "request_stopped";
+    if (data.stopCode === "transport_unavailable" || data.continuationTransport === "unavailable" ||
+        data.continuationTransport === "unqualified") return "request_unavailable";
+    return "request_waiting";
+  }
+  if (tool !== GOAL_CONTINUE_BRIDGE_TOOL || !isRecord(arguments_)) return null;
+  const parsed = continuationBridgeOutputSchema.safeParse(result);
+  if (arguments_.action === "claim") {
+    return !hasFailed && parsed.success && parsed.data.continuationAuthorized === true
+      ? "claim_authorized" : "claim_error";
+  }
+  if (arguments_.action !== "settle") return null;
+  if (hasFailed || !parsed.success) return "settlement_error";
+  if (!parsed.data.settled) return "settlement_unconfirmed";
+  switch (parsed.data.outcome) {
+    case "acknowledged": {
+      return "settlement_bridge_acknowledged";
+    }
+    case "denied": {
+      return "settlement_denied";
+    }
+    case "ambiguous": {
+      return "settlement_ambiguous";
+    }
+    case "cancelled": {
+      return "settlement_cancelled";
+    }
+    default: {
+      return "settlement_unconfirmed";
+    }
+  }
+}
+
 const GOAL_MUTATING_FILESYSTEM_TOOLS = new Set([
   "write_file",
   "edit_file",
@@ -3681,7 +3735,9 @@ export async function startChatgptBackendPool(
   const ensureCocoIndexDaemon =
     options.ensureCocoIndexDaemon ?? (() => cocoIndexDaemon!.ensureRunning());
 
-  async function inspectGoalWorkspaceActivity(scope: ChatgptGoalScope): Promise<WorkspaceScopeActivity | null> {
+  async function inspectGoalWorkspaceActivity(
+    scope: ChatgptGoalScope, isReadOnly: boolean
+  ): Promise<WorkspaceScopeActivity | null> {
     const { inspectCommandWorkspaceActivity } = await import("./commands-main.ts");
     const isFilesystemBusy = controllers.values().some((controller) =>
       controller instanceof ScopedController && controller.isFilesystemMutationActive(scope.workspace)
@@ -3713,14 +3769,19 @@ export async function startChatgptBackendPool(
       autodevRunDirectory(options.gatewayEnv), [...workspaces], quarantined
     );
     if (activity === "idle") {
-      goals?.recoverWorkspaceCommands(pendingCommands);
+      if (isReadOnly && pendingCommands.length > 0) {
+        return { busy: true, summary: "Commands recovery has not reconciled workspace execution." };
+      }
+      if (!isReadOnly) goals?.recoverWorkspaceCommands(pendingCommands);
       return null;
     }
-    try {
-      const goal = goals?.get(scope).goal;
-      if (goal) goals?.recordWorkspaceMutation(scope, { expectedGoalId: goal.id });
-    } catch {
-      // The recovery guard still blocks goals if the store is unavailable.
+    if (!isReadOnly) {
+      try {
+        const goal = goals?.get(scope).goal;
+        if (goal) goals?.recordWorkspaceMutation(scope, { expectedGoalId: goal.id });
+      } catch {
+        // The recovery guard still blocks goals if the store is unavailable.
+      }
     }
     return {
       busy: true,
@@ -3730,11 +3791,9 @@ export async function startChatgptBackendPool(
     };
   }
 
-  async function inspectScopeActivity(
-    scope: ChatgptGoalScope,
-    metadata: unknown
-  ): Promise<WorkspaceScopeActivity> {
-    const commandsBeforeDelegation = await inspectGoalWorkspaceActivity(scope);
+  const inspectScopeActivity: InspectWorkspaceScopeActivity = async (scope, metadata, inspection) => {
+    const isReadOnly = inspection?.readOnly === true;
+    const commandsBeforeDelegation = await inspectGoalWorkspaceActivity(scope, isReadOnly);
     if (commandsBeforeDelegation) return commandsBeforeDelegation;
     const xacpxController = controllers.get(`${scope.role}.${MCP_SERVER_XACPX}`);
     if (!xacpxController) return { busy: false };
@@ -3814,9 +3873,9 @@ export async function startChatgptBackendPool(
           summary: "The XACPX coordinator still has active work."
         };
       }
-      const commandsAfterDelegation = await inspectGoalWorkspaceActivity(scope);
+      const commandsAfterDelegation = await inspectGoalWorkspaceActivity(scope, isReadOnly);
       if (commandsAfterDelegation) return commandsAfterDelegation;
-      if (goals && goal) {
+      if (!isReadOnly && goals && goal) {
         const latestFailure = latestFailedValidatorTask(structured.tasks, scope.workspace, goal.createdAt);
         if (latestFailure) recordGoalValidatorFailure(goals, scope, goal.id, latestFailure);
       }
@@ -3827,7 +3886,7 @@ export async function startChatgptBackendPool(
     } finally {
       xacpxController.deleteSession(session.id);
     }
-  }
+  };
 
   for (const [name, spec] of Object.entries(config.servers)) {
     controllers.set(

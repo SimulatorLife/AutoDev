@@ -30,6 +30,9 @@ const MAX_SCOPES = 1024;
 const MAX_RECENT_IDEMPOTENCY_KEYS = 128;
 const IDEMPOTENCY_RETENTION_MS = 24 * 60 * 60 * 1000;
 const MAX_RECORD_BYTES = 256 * 1024;
+// Leave room for JSON escaping, checkpoints, and receipts within the record cap.
+export const MAX_GOAL_COMMAND_LENGTH = 16 * 1024;
+const MAX_GOAL_OBJECTIVE_LENGTH = MAX_GOAL_COMMAND_LENGTH - "/goal ".length;
 const MAX_CHECKPOINTS = 32;
 const MAX_VERIFIED_CHECKS = 32;
 const MAX_WORKSPACE_PROGRESS_OPERATIONS = 512;
@@ -74,6 +77,7 @@ assistant/tool prefixes, generated continuation prompts, and NUL bytes.
 export function parseChatgptGoalCommand(raw: string): ParsedChatgptGoalCommand {
   if (
     typeof raw !== "string" ||
+    raw.length > MAX_GOAL_COMMAND_LENGTH ||
     raw.includes("\0") ||
     raw.startsWith(CONTINUATION_PROMPT_PREFIX) ||
     !raw.startsWith("/goal")
@@ -89,7 +93,6 @@ export function parseChatgptGoalCommand(raw: string): ParsedChatgptGoalCommand {
   if (trimmed === "pause") return { kind: "pause" };
   if (trimmed === "resume") return { kind: "resume" };
   if (trimmed === "clear") return { kind: "clear" };
-  if (trimmed.length > 1000) return { kind: "none" };
   return { kind: "start", objective: trimmed };
 }
 
@@ -348,7 +351,9 @@ const continuationBudgetSchema = z.strictObject({
 });
 const defaultContinuationBudget = () => continuationBudgetSchema.parse({});
 
-const rawGoalCommandSchema = z.string().max(1024);
+const rawGoalCommandSchema = z.string().max(MAX_GOAL_COMMAND_LENGTH);
+const goalObjectiveSchema = z.string().trim().min(1).max(MAX_GOAL_OBJECTIVE_LENGTH)
+  .refine((value) => !value.includes("\0"));
 const goalStartCommandSchema = rawGoalCommandSchema.refine(
   (command) => parseChatgptGoalCommand(command).kind === "start",
   "Expected an exact /goal <objective> command starting at the beginning of the message."
@@ -459,7 +464,7 @@ const goalDataSchema = z
   .strictObject({
     id: z.string().uuid(),
     title: titleSchema,
-    objective: boundedTextSchema.optional(),
+    objective: goalObjectiveSchema.optional(),
     description: boundedTextSchema,
     // Default only for records written before these fields were introduced.
     acceptanceCriteria: checklistSchema.default([]),
@@ -530,7 +535,7 @@ const goalRemainingBudgetSchema = z.strictObject({
 });
 export type ChatgptGoalRemainingBudget = z.infer<typeof goalRemainingBudgetSchema>;
 
-export const chatgptGoalLookupInputSchema = z.strictObject({});
+export const chatgptGoalLookupInputSchema = z.strictObject({ dispatchId: z.string().uuid().optional() });
 export const chatgptGoalLookupOutputSchema = z.strictObject({
   status: z.enum(["unbound", "empty", "set"]),
   revision: revisionSchema.optional(),
@@ -1643,7 +1648,7 @@ function continuationAvailability(
       remainingBudget
     };
   }
-  if (!context.hasActiveWork && !hasPendingCommand()) return null;
+  if (!context.requiresHumanInput && !context.hasActiveWork && !hasPendingCommand()) return null;
   return {
     dispatched: false,
     stopped: false,
@@ -1651,8 +1656,9 @@ function continuationAvailability(
       ? "human_input_or_approval_required"
       : "active_work_in_progress",
     revision,
-    message: context.activeWorkSummary ??
-      "Active commands, delegated tasks, or approvals are still in progress; wait before continuing.",
+    message: context.activeWorkSummary ?? (context.requiresHumanInput
+      ? "Human input or approval is required before continuing."
+      : "Active commands or delegated tasks are still in progress; wait before continuing."),
     remainingBudget
   };
 }
@@ -1712,15 +1718,8 @@ function operatorGoalTransition(
   return { ...updated, checkpoints: appendCheckpoint(updated, revision, nowIso) };
 }
 
-export function buildGoalContinuationPrompt(
-  goal: ChatgptGoal,
-  revision: number
-): string {
-  const remaining =
-    goal.remainingWork.length > 0
-      ? ` Remaining work: ${goal.remainingWork.slice(0, 4).join("; ")}.`
-      : "";
-  return `${CONTINUATION_PROMPT_PREFIX} Goal "${goal.title}" (revision ${String(revision)}). Call workspace__get_goal to review the original objective, persisted checkpoint, verification status, and remaining work, then continue execution and verify all acceptance criteria before finishing.${remaining}`;
+function buildGoalContinuationPrompt(dispatchId: string): string {
+  return `${CONTINUATION_PROMPT_PREFIX} Call workspace__get_goal with {"dispatchId":"${dispatchId}"}. If that lookup fails, stop this continuation. Otherwise review the returned objective, checkpoint, verification status, and remaining work, then continue and verify the acceptance criteria.`;
 }
 
 function replayReceipt(
@@ -2881,7 +2880,7 @@ export function createChatgptGoalStore(
           dispatched: true,
           dispatchId,
           revision,
-          prompt: buildGoalContinuationPrompt(updatedGoal, revision),
+          prompt: buildGoalContinuationPrompt(dispatchId),
           remainingBudget: computeGoalRemainingBudget(updatedGoal, now)
         };
       });

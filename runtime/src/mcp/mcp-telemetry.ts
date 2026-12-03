@@ -128,6 +128,7 @@ const ATTR_AUTODEV_WORKSPACE = "autodev.workspace" as const;
 const ATTR_AUTODEV_AGENT_ROLE = "autodev.agent.role" as const;
 const ATTR_AUTODEV_SESSION_ID = "autodev.session.id" as const;
 const ATTR_AUTODEV_GOAL_ID = "autodev.goal.id" as const;
+const ATTR_GOAL_CONTINUATION_INVOCATION_OUTCOME = "autodev.goal.continuation.invocation_outcome" as const;
 const GOAL_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 const ATTR_AUTODEV_MCP_SERVER = "autodev.mcp.server" as const;
 const ATTR_MCP_METHOD_NAME = "mcp.method.name" as const;
@@ -641,6 +642,12 @@ export interface ToolCallOutcome {
   status: "ok" | "error";
   /** Goal ID returned by the authenticated goal mutation owner (including replays). */
   readonly resultGoalId?: string;
+  // Per-invocation result, not a count of committed transitions or native delivery.
+  readonly goalContinuation?:
+    | "request_ready" | "request_stopped" | "request_waiting" | "request_unavailable"
+    | "request_reconciliation" | "request_error" | "claim_authorized" | "claim_error"
+    | "settlement_bridge_acknowledged" | "settlement_denied" | "settlement_ambiguous"
+    | "settlement_cancelled" | "settlement_unconfirmed" | "settlement_error";
   /**
   Categorical error tag; never includes tool arguments or output.
   */
@@ -648,6 +655,13 @@ export interface ToolCallOutcome {
 }
 
 function attachOutcome(span: Span, outcome: ToolCallOutcome): void {
+  if (outcome.goalContinuation) {
+    try {
+      span.setAttribute(ATTR_GOAL_CONTINUATION_INVOCATION_OUTCOME, outcome.goalContinuation);
+    } catch {
+      // Attribute failure must not change the tool result.
+    }
+  }
   if (outcome.status === "error") {
     const errorType = safeTrim(outcome.errorType);
     if (errorType) {
@@ -727,6 +741,9 @@ function mcpMetricAttributes(
   const attributes: Record<string, string> = {
     "autodev.mcp.outcome": outcome.status
   };
+  if (outcome.goalContinuation) {
+    attributes[ATTR_GOAL_CONTINUATION_INVOCATION_OUTCOME] = outcome.goalContinuation;
+  }
   const server = safeTrim(correlation?.server ?? externalTelemetry?.server);
   if (server) attributes[ATTR_AUTODEV_MCP_SERVER] = server;
   const role = safeAutoDevAgentRole(correlation?.role);

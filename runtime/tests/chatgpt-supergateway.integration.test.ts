@@ -104,6 +104,7 @@ import {
   superviseChild,
   verifyPublishedInventory
 } from "../src/platform/mcp-gateway-service.ts";
+import { stopChild } from "../src/shared/bounded-wait.ts";
 import {
   resolveCocoIndexBinary,
   resolveCommandOnPath
@@ -115,6 +116,7 @@ import { XacpxSessionManager } from "../src/xacpx/manager.ts";
 import { startXacpxOrchestrationIpcServer } from "../src/xacpx/orchestration-ipc.ts";
 
 const repository = fileURLToPath(new URL("../../", import.meta.url));
+const gatewayPoolCleanup = new WeakMap<ChildProcess, Promise<void>>();
 
 async function allocateLoopbackPort(): Promise<number> {
   const server = createNetServer();
@@ -128,18 +130,10 @@ async function allocateLoopbackPort(): Promise<number> {
 }
 
 async function stopProcess(proc: ChildProcess | undefined): Promise<void> {
-  if (!proc || proc.exitCode !== null || proc.signalCode !== null) return;
-  proc.kill("SIGTERM");
-  const exited = await Promise.race([
-    once(proc, "exit").then(() => true),
-    delay(5000).then(() => false)
-  ]);
-  if (exited || proc.exitCode !== null || proc.signalCode !== null) {
-    return;
-  }
-
-  proc.kill("SIGKILL");
-  await once(proc, "exit").catch(() => {});
+  if (!proc) return;
+  const exited = await stopChild(proc, { termGraceMs: 5000, killGraceMs: 1000 });
+  assert.ok(exited, "Fixture process did not exit after SIGKILL.");
+  await gatewayPoolCleanup.get(proc);
 }
 
 const workspaceToolNames = WORKSPACE_CONTROL_TOOLS.map(
@@ -226,8 +220,8 @@ function renderGatewayConfig(
 
 /*
 Start Supergateway with its backend pool, as the gateway service does. The
-pool runs in-process and closes when Supergateway exits; a caller that runs
-its own pool passes its address in `env`.
+pool runs in-process. Teardown waits for it to close before removing fixture
+state; a caller that runs its own pool passes its address in `env`.
 */
 async function startSupergatewayServer(
   executable: string,
@@ -274,9 +268,18 @@ async function startSupergatewayServer(
       stdio: ["pipe", "pipe", "pipe"]
     }
   );
-  child.once("exit", () => {
-    void pool?.close();
-  });
+  if (pool) {
+    const cleanup = (async () => {
+      try {
+        await once(child, "exit");
+      } finally {
+        await pool.close();
+      }
+    })();
+    // stopProcess observes cleanup errors, including when the child exits early.
+    void cleanup.catch(() => {});
+    gatewayPoolCleanup.set(child, cleanup);
+  }
   child.stdout?.on("data", (chunk) => {
     logs += String(chunk);
   });
@@ -285,6 +288,7 @@ async function startSupergatewayServer(
   });
   for (let attempt = 0; attempt < 150; attempt++) {
     if (child.exitCode !== null || child.signalCode !== null) {
+      await stopProcess(child);
       throw new Error(`Supergateway exited early: ${logs}`);
     }
     try {
@@ -552,7 +556,7 @@ test(
         name: "workspace__" + GOAL_UI_CLAIM_TOOL,
         arguments: {
           settlementToken: claimed.settlementToken, outcome: "ambiguous",
-          ambiguity: { reason: "rpc_error", rpcErrorCode: -32_001 }
+          ambiguity: { reason: "host_reported_failure" }
         }
       };
       assert.equal((await callFirst(report)).isError, true);
@@ -562,7 +566,7 @@ test(
         arguments: {}
       })).structuredContent, {
         widgetResourceUri: GOAL_UI_URI, hostDelivery: "not_observed", widgetBridgeOutcome: "ambiguous",
-        widgetBridgeAmbiguity: { reason: "rpc_error", rpcErrorCode: -32_001 }
+        widgetBridgeAmbiguity: { reason: "host_reported_failure" }
       });
       assert.equal((await standaloneCall(standaloneClaim)).isError, true);
       assert.match(
@@ -587,6 +591,12 @@ test(
       };
       assert.deepEqual(unboundGoal.structuredContent, status);
       assert.deepEqual(JSON.parse(goalText.text), status);
+      const staleContinuation = await standaloneCall({
+        name: "workspace__get_goal",
+        arguments: { dispatchId: "00000000-0000-4000-8000-000000000001" }
+      });
+      assert.equal(staleContinuation.isError, true);
+      assert.match(JSON.stringify(staleContinuation), /no longer matches the current goal checkpoint/u);
       const unbound = await callFirst({
         name: "workspace__get_workspace",
         arguments: {}
@@ -1502,6 +1512,10 @@ test(
         status: "error",
         errorType: "cancelled"
       }));
+      await recordToolCallSpan("workspace__goal_continuation_bridge", async () => ({
+        status: "ok",
+        goalContinuation: "settlement_bridge_acknowledged"
+      }));
       await shutdownTelemetry();
       assert.ok(observed.length > 0);
       assert.ok(
@@ -1514,7 +1528,9 @@ test(
         "autodev-chatgpt-mcp",
         "filesystem",
         "read_text_file",
-        "cancelled"
+        "cancelled",
+        "autodev.goal.continuation.invocation_outcome",
+        "settlement_bridge_acknowledged"
       ])
         assert.ok(payload.includes(expected));
       assert.ok(
@@ -3792,21 +3808,6 @@ test(
       await client.close().catch(() => {});
       await stopProcess(proxy);
       await stopProcess(gateway);
-      try {
-        const daemonPid = Number(
-          readFileSync(
-            path.join(home, ".cocoindex_code", "daemon.pid"),
-            "utf8"
-          ).trim()
-        );
-        if (Number.isSafeInteger(daemonPid) && daemonPid > 0) {
-          process.kill(daemonPid, "SIGKILL");
-        }
-      } catch {
-        /*
-        daemon may not have been started
-        */
-      }
       rmSync(root, { recursive: true, force: true });
     }
   }

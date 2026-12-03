@@ -230,7 +230,7 @@ test("installer inventory verifies the advertised lifecycle schemas", async () =
     );
     await verify(descriptor);
     const { rawCommand: _rawCommand, ...oldProperties } = descriptor.inputSchema.properties ?? {};
-    const properties = shortName === "get_goal" ? { workspace: { type: "string" } } : oldProperties;
+    const properties = shortName === "get_goal" ? {} : oldProperties;
     await assert.rejects(verify({
       ...descriptor, inputSchema: { ...descriptor.inputSchema, properties }
     }), /goal input schema/u);

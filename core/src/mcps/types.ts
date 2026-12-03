@@ -392,7 +392,7 @@ export interface ChatgptGoalOperatorView {
 export const CHATGPT_GOAL_PROBE_BRIDGE_OUTCOMES = ["acknowledged", "denied", "ambiguous", "not_sent"] as const;
 
 export const CHATGPT_GOAL_PROBE_AMBIGUITY_REASONS = [
-  "acknowledgment_timeout", "malformed_reply", "resource_teardown", "tool_cancelled"
+  "acknowledgment_timeout", "host_reported_failure", "malformed_reply", "resource_teardown", "tool_cancelled"
 ] as const;
 
 export type ChatgptGoalProbeAmbiguity =

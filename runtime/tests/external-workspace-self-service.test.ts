@@ -417,6 +417,12 @@ test("a restarted gateway retains probe receipts and recovers continuation settl
     });
     const currentClaim = await restarted.call("unclaimed-continuation", "goal_continuation_bridge", replacement);
     assert.partialDeepStrictEqual(currentClaim.structuredContent, { continuationAuthorized: true });
+    assert.partialDeepStrictEqual((await restarted.call("unclaimed-continuation", "get_goal", {
+      dispatchId: replacement.dispatchId
+    })).structuredContent, { revision: 1, goal: { status: "open" } });
+    assert.equal((await restarted.call("claimed-continuation", "get_goal", {
+      dispatchId: replacement.dispatchId
+    })).isError, true);
 
     const retainedClaim = await restarted.call("claimed-continuation", "request_goal_continuation", { expectedRevision: 3 });
     assert.partialDeepStrictEqual(retainedClaim.structuredContent, {
@@ -782,8 +788,10 @@ test("a goal binds the sole eligible workspace and continuation claims recheck w
   assert.ok(control);
   assert.equal(control.get(A, ROLE), null);
   let isBusy = false;
+  let requiresHumanInput = false;
   let isSwitching = false;
   let shouldSwitchDuringInspection = false;
+  let inspections = 0;
   const server = createWorkspaceControlServer({
     role: ROLE,
     control,
@@ -791,8 +799,9 @@ test("a goal binds the sole eligible workspace and continuation claims recheck w
     conversationKey: () => A,
     isWorkspaceChanging: () => isSwitching,
     inspectScopeActivity: async () => {
+      inspections++;
       if (shouldSwitchDuringInspection) isSwitching = true;
-      return { busy: isBusy };
+      return { busy: isBusy, requiresHumanInput };
     },
     changeWorkspace: async () => assert.fail("unexpected switch")
   });
@@ -828,6 +837,10 @@ test("a goal binds the sole eligible workspace and continuation claims recheck w
     assert.ok(isRecord(automatic.structuredContent));
     assert.equal(automatic.structuredContent.dispatchId, undefined);
     assert.equal(automatic.structuredContent.continuationPermit, undefined);
+    assert.equal(inspections, 0);
+    const staleReservation = await call("request_goal_continuation", { expectedRevision: 0 });
+    assert.equal(staleReservation.isError, true);
+    assert.equal(inspections, 0);
 
     const reserve = async (expectedRevision = 1) => {
       const response = await call("request_goal_continuation", { expectedRevision });
@@ -838,6 +851,22 @@ test("a goal binds the sole eligible workspace and continuation claims recheck w
       assert.equal(typeof permit, "string");
       return { action: "claim", dispatchId, permit, expectedRevision };
     };
+    requiresHumanInput = true;
+    const awaitingApproval = await call("request_goal_continuation", { expectedRevision: 1 });
+    assert.partialDeepStrictEqual(awaitingApproval.structuredContent, {
+      continuationReady: false, waitReason: "human_input_or_approval_required", continuationsRemaining: 20
+    });
+    requiresHumanInput = false;
+    const approvalChanged = await reserve();
+    requiresHumanInput = true;
+    const approvalDenied = await call("goal_continuation_bridge", approvalChanged);
+    assert.equal(approvalDenied.isError, true);
+    assert.match(JSON.stringify(approvalDenied), /Human input or approval/u);
+    assert.partialDeepStrictEqual((await call("get_goal", {})).structuredContent, {
+      goal: { inFlightDispatch: null },
+      remainingBudget: { continuationsRemaining: 20 }
+    });
+    requiresHumanInput = false;
     const first = await reserve();
     isBusy = true;
     const denied = await call("goal_continuation_bridge", first);
@@ -862,6 +891,8 @@ test("a goal binds the sole eligible workspace and continuation claims recheck w
       dispatchId: superseded.dispatchId, status: "cancelled"
     });
     const second = await reserve(2);
+    const getDispatchGoal = (dispatchId: unknown) => call("get_goal", { dispatchId });
+    assert.equal((await getDispatchGoal(second.dispatchId)).isError, true);
     shouldSwitchDuringInspection = true;
     const disrupted = await call("goal_continuation_bridge", second);
     assert.equal(disrupted.isError, true);
@@ -872,6 +903,23 @@ test("a goal binds the sole eligible workspace and continuation claims recheck w
     const accepted = await call("goal_continuation_bridge", second);
     assert.ok(isRecord(accepted.structuredContent));
     assert.equal(accepted.structuredContent.continuationAuthorized, true);
+    assert.ok(typeof second.dispatchId === "string");
+    assert.ok(typeof accepted.structuredContent.prompt === "string" &&
+      accepted.structuredContent.prompt.includes(second.dispatchId));
+    assert.partialDeepStrictEqual((await getDispatchGoal(second.dispatchId)).structuredContent, {
+      revision: 2, goal: { status: "open" }
+    });
+    assert.equal((await getDispatchGoal(superseded.dispatchId)).isError, true);
+    isBusy = true;
+    assert.equal((await getDispatchGoal(second.dispatchId)).isError, true);
+    assert.partialDeepStrictEqual((await call("get_goal", {})).structuredContent, { revision: 2 });
+    isBusy = false;
+    shouldSwitchDuringInspection = true;
+    const changedCheckpoint = await getDispatchGoal(second.dispatchId);
+    assert.equal(changedCheckpoint.isError, true);
+    assert.match(JSON.stringify(changedCheckpoint), /workspace binding changed/u);
+    shouldSwitchDuringInspection = false;
+    isSwitching = false;
     const settlementToken = accepted.structuredContent.settlementToken;
     assert.equal(typeof settlementToken, "string");
     assert.notEqual(settlementToken, second.permit);
@@ -892,6 +940,8 @@ test("a goal binds the sole eligible workspace and continuation claims recheck w
     const settled = await call("goal_continuation_bridge", { ...settle, settlementToken });
     assert.partialDeepStrictEqual(settled.structuredContent, { settled: true, outcome: "acknowledged" });
     assert.equal(control.goals.get(scope).goal?.observedUsage.continuationsDispatched, 1);
+    assert.equal((await getDispatchGoal(second.dispatchId)).isError, true);
+    assert.partialDeepStrictEqual((await call("get_goal", {})).structuredContent, { revision: 3 });
 
     const late = await reserve(3);
     const lateClaim = await call("goal_continuation_bridge", late);
@@ -931,7 +981,18 @@ test("a goal binds the sole eligible workspace and continuation claims recheck w
     };
     assert.equal((await call("update_goal", reopen)).isError, true);
     assert.notEqual((await call("update_goal", { ...reopen, rawCommand: "/goal resume" })).isError, true);
+    const acknowledged = await reserve(5);
+    const acknowledgedClaim = await call("goal_continuation_bridge", acknowledged);
+    assert.ok(isRecord(acknowledgedClaim.structuredContent));
+    assert.partialDeepStrictEqual((await call("goal_continuation_bridge", {
+      action: "settle", dispatchId: acknowledged.dispatchId, outcome: "acknowledged",
+      settlementToken: acknowledgedClaim.structuredContent.settlementToken
+    })).structuredContent, { settled: true, outcome: "acknowledged" });
+    assert.partialDeepStrictEqual((await getDispatchGoal(acknowledged.dispatchId)).structuredContent, {
+      revision: 5, goal: { status: "open" }
+    });
     await reserve(5);
+    assert.equal((await getDispatchGoal(acknowledged.dispatchId)).isError, true);
   } finally {
     await Promise.allSettled([client.close(), server.close()]);
   }
@@ -1354,6 +1415,27 @@ test("SDK goal continuation fails closed when delegated work is active or unobse
     assert.equal(deniedClaim.isError, true);
     assert.match(JSON.stringify(deniedClaim), /XACPX coordinator still has active work/u);
     assert.equal(deniedClaim.structuredContent, undefined);
+
+    activity = "idle";
+    const checkpointDispatch = (await reserve()).structuredContent;
+    assert.ok(isRecord(checkpointDispatch));
+    const dispatchId = checkpointDispatch.dispatchId;
+    const checkpointClaim = (await call("goal_continuation_bridge", {
+      action: "claim", dispatchId, permit: checkpointDispatch.continuationPermit, expectedRevision: 1
+    })).structuredContent;
+    assert.ok(isRecord(checkpointClaim) && checkpointClaim.continuationAuthorized === true);
+    activity = "approval_required";
+    const blockedCheckpoint = await call("get_goal", { dispatchId });
+    assert.equal(blockedCheckpoint.isError, true);
+    assert.match(JSON.stringify(blockedCheckpoint), /peer request is waiting for approval/u);
+    assert.partialDeepStrictEqual(await getGoal(), { inFlightDispatch: { dispatchId, status: "claimed" } });
+    activity = "idle";
+    assert.partialDeepStrictEqual((await call("get_goal", { dispatchId })).structuredContent, {
+      revision: 1, goal: { status: "open" }
+    });
+    assert.partialDeepStrictEqual((await call("goal_continuation_bridge", {
+      action: "settle", dispatchId, outcome: "cancelled", settlementToken: checkpointClaim.settlementToken
+    })).structuredContent, { settled: true, outcome: "cancelled" });
 
     const clear = (expectedRevision = 1) => call("clear_goal", {
       expectedRevision,
@@ -2254,11 +2336,13 @@ test("real SDK clients use unbound workspace tools and two isolated lazily provi
       continuationTransport: "unqualified",
       userConfirmedContinuation: "configured"
     });
+    const objective = "Fix the scoped API while preserving workspace isolation\n\n" +
+      "- Preserve authenticated workspace and conversation isolation.\n".repeat(100).trimEnd();
     const setGoal = {
       expectedRevision: 0,
       idempotencyKey: "set-goal-key-000001",
       title: "Fix the scoped API",
-      rawCommand: "/goal Fix the scoped API while preserving workspace isolation",
+      rawCommand: `/goal ${objective}`,
       progressPercent: 15,
       evidence: ["Authenticated workspace assigned"],
       workspace: "AutoDev"
@@ -2276,7 +2360,7 @@ test("real SDK clients use unbound workspace tools and two isolated lazily provi
     assert.equal(content(retriedSet), content(firstSet));
     const started = goalPayload(await callWorkspace("get_goal", {}, rawA));
     assert.partialDeepStrictEqual(started, {
-      goal: { objective: "Fix the scoped API while preserving workspace isolation" }
+      goal: { objective }
     });
     assert.equal(goalPayload(firstSet).revision, 1);
     assert.equal(
@@ -2311,7 +2395,7 @@ test("real SDK clients use unbound workspace tools and two isolated lazily provi
     const updatedFields = updatedPayload.goal as Record<string, unknown>;
     assert.equal(updatedFields.status, "blocked");
     assert.equal(updatedFields.title, "API review");
-    assert.equal(updatedFields.objective, "Fix the scoped API while preserving workspace isolation");
+    assert.equal(updatedFields.objective, objective);
     assert.equal(updatedFields.continuationRequest, "not_requested");
     assert.deepEqual(updatedFields.evidence, ["Review requested"]);
     const staleGoalUpdate = await callWorkspace(

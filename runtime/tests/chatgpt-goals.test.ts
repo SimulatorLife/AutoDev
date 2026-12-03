@@ -15,11 +15,13 @@ import test from "node:test";
 
 import {
   chatgptGoalSetInputSchema,
+  chatgptGoalStartToolInputSchema,
   chatgptGoalUpdateInputSchema,
   CONTINUATION_PROMPT_PREFIX,
   createChatgptGoalStore,
   evaluateGoalVerification,
   goalBindingDigests,
+  MAX_GOAL_COMMAND_LENGTH,
   parseChatgptGoalCommand
 } from "../src/mcp/chatgpt-goals.ts";
 import { tryAcquireRuntimeDirectoryLease } from "../src/shared/runtime-directory-lease.ts";
@@ -48,6 +50,24 @@ const setInput = chatgptGoalSetInputSchema.parse({
   progressSummary: "Started",
   progressPercent: 10,
   evidence: ["Unit test plan recorded"]
+});
+
+test("long multiline goal commands are admitted and retain their objective after restart", () => {
+  using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-long-"));
+  const objective = "Detailed objective\n\n" + "- Requirement with evidence.\n".repeat(180) + "Final acceptance.";
+  const rawCommand = `/goal ${objective}`;
+  assert.ok(rawCommand.length > 4889);
+  assert.deepEqual(parseChatgptGoalCommand(rawCommand), { kind: "start", objective });
+  const input = chatgptGoalStartToolInputSchema.parse({ ...setInput, rawCommand });
+  const store = createChatgptGoalStore(root.path);
+  store.set(BINDING_A, input);
+  assert.equal(createChatgptGoalStore(root.path).get(BINDING_A).goal?.objective, objective);
+
+  const boundary = "/goal ".padEnd(MAX_GOAL_COMMAND_LENGTH, "x");
+  assert.equal(parseChatgptGoalCommand(boundary).kind, "start");
+  assert.ok(chatgptGoalStartToolInputSchema.safeParse({ ...setInput, rawCommand: boundary }).success);
+  assert.deepEqual(parseChatgptGoalCommand(boundary + "x"), { kind: "none" });
+  assert.equal(chatgptGoalStartToolInputSchema.safeParse({ ...setInput, rawCommand: boundary + "x" }).success, false);
 });
 
 test("definite continuation rejection survives restart and preserves earlier stops", () => {

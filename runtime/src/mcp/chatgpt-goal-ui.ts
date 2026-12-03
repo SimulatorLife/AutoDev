@@ -36,7 +36,7 @@ export function hasGoalContinuationWidget(tools: ReadonlySet<string>): boolean {
 export function hasGoalUiResource(tools: ReadonlySet<string>): boolean {
   return tools.has(GOAL_UI_TOOL) || hasGoalContinuationWidget(tools);
 }
-const GOAL_UI_VERSION = "4.3.8";
+const GOAL_UI_VERSION = "4.3.10";
 export const GOAL_UI_URI = `ui://autodev/goal-probe-v${GOAL_UI_VERSION.replaceAll(".", "-")}.html`;
 export const GOAL_UI_MIME = "text/html;profile=mcp-app";
 export const GOAL_UI_NAME = "AutoDev goal transport probe";
@@ -253,14 +253,12 @@ export const GOAL_UI_HTML = `<!doctype html>
   let closed = false;
   let nextRpcId = 10;
   const post = (message) => parent.postMessage({ jsonrpc: "2.0", ...message }, "*");
-  const hasSuccessfulResult = (response) => {
-    const { result } = response;
-    return !Object.hasOwn(response, "error")
-      && result !== null
-      && typeof result === "object"
-      && !Array.isArray(result)
-      && (result.isError === undefined || result.isError === false);
-  };
+  const hasResultObject = (response) => !Object.hasOwn(response, "error")
+    && response.result !== null
+    && typeof response.result === "object"
+    && !Array.isArray(response.result);
+  const hasSuccessfulResult = (response) => hasResultObject(response)
+    && (response.result.isError === undefined || response.result.isError === false);
   const stopWaiting = () => {
     clearTimeout(deadlineTimer);
     deadlineTimer = undefined;
@@ -337,11 +335,72 @@ export const GOAL_UI_HTML = `<!doctype html>
   const claimTimeout = "Claim acknowledgment missing or late. No message sent. No retry.";
   const messageTimeout = "Message acknowledgment missing or late; delivery is unknown. No retry.";
   const acknowledgmentTimeoutReason = { reason: "acknowledgment_timeout" };
+  const enterContinuationUi = (summaryText) => {
+    mode = "continuation";
+    heading.textContent = "AutoDev goal continuation";
+    summary.textContent = summaryText;
+    button.textContent = "Continue goal";
+  };
+  const continuationStopReasons = {
+    completed_verified: "Goal is already completed and verified.",
+    user_paused: "Goal is paused.",
+    operator_paused: "Goal is paused by an operator.",
+    user_cancelled: "Goal was cancelled.",
+    operator_cancelled: "Goal was cancelled by an operator.",
+    budget_continuations_exhausted: "Goal stopped: maximum continuation turns reached.",
+    budget_wall_time_exhausted: "Goal stopped: maximum active time reached.",
+    budget_no_progress_exhausted: "Goal stopped: no-progress continuation limit reached.",
+    provider_quota_or_rate_limit: "Goal stopped: provider quota or rate limit reached.",
+    human_input_or_approval_required: "Goal stopped: human input or approval is required.",
+    external_blocker: "Goal stopped due to an external blocker.",
+    repeated_failures: "Goal stopped after repeated failures.",
+    transport_unavailable: "Goal stopped: continuation transport is unavailable.",
+    transport_ambiguous: "Previous continuation outcome is ambiguous; reconcile the goal before continuing."
+  };
+  const continuationWaitReasons = {
+    dispatch_in_flight: "A continuation dispatch is already in flight. Wait for it to settle.",
+    active_work_in_progress: "Active workspace work is still in progress. Wait before continuing.",
+    human_input_or_approval_required: "Human input or approval is required before continuing."
+  };
+  const continuationNotReadyReason = (result, isError) => {
+    if (isError) return "Continuation request returned an error. No continuation sent.";
+    if (result?.requiresReconciliation === true || result?.stopCode === "transport_ambiguous") {
+      return continuationStopReasons.transport_ambiguous;
+    }
+    if (typeof result?.waitReason === "string") {
+      return Object.hasOwn(continuationWaitReasons, result.waitReason)
+        ? continuationWaitReasons[result.waitReason]
+        : "Continuation is waiting for current work to settle.";
+    }
+    if (result?.stopped === true) {
+      return typeof result.stopCode === "string" && Object.hasOwn(continuationStopReasons, result.stopCode)
+        ? continuationStopReasons[result.stopCode]
+        : "Goal is stopped; continuation is not eligible.";
+    }
+    if (
+      result?.stopCode === "transport_unavailable" ||
+      result?.continuationTransport === "unavailable" ||
+      result?.continuationTransport === "unqualified"
+    ) {
+      return "Continuation transport is unavailable or unqualified for this request.";
+    }
+    if (typeof result?.stopCode === "string" && Object.hasOwn(continuationStopReasons, result.stopCode)) {
+      return continuationStopReasons[result.stopCode];
+    }
+    if (result?.continuationReady === true) {
+      return "Continuation response is missing required authorization details. No continuation sent.";
+    }
+    return "Continuation is not ready. No continuation sent.";
+  };
   const refresh = () => {
     if (mode === "continuation") {
       button.textContent = "Continue goal";
       button.disabled = !ready || !toolReady || !serverTools || sent || claimStarted || closed;
-      if (!button.disabled) status.textContent = "Ready for user-confirmed continuation.";
+      if (!button.disabled) {
+        status.textContent = "Ready for user-confirmed continuation.";
+      } else if (ready && toolReady && !serverTools && !sent && !claimStarted && !closed) {
+        fail("Host capability unavailable. No continuation sent.");
+      }
       return;
     }
     button.disabled = !ready || !toolReady || automatic || sent || closed;
@@ -390,18 +449,29 @@ export const GOAL_UI_HTML = `<!doctype html>
       }
     });
   };
-  const probeClaimFailure = (response) => {
+  const claimFailure = (response, isContinuation) => {
     if (Object.hasOwn(response, "error")) {
       const code = Number.isInteger(response.error?.code) ? " (" + response.error.code + ")" : "";
       return "Host RPC error" + code;
     }
     if (response.result?.isError === true) {
-      const known = [
-        ["A platform conversation identity is required.", "Gateway did not receive conversation identity"],
-        ["Diagnostic permit is unavailable, expired, or already consumed.", "Gateway rejected the permit or its binding"],
-        ["A workspace change is in progress; retry after it settles.", "Workspace change in progress"],
-        ["Clear the current goal before running an isolated transport probe.", "An active goal prevents the probe"]
-      ];
+      const known = isContinuation
+        ? [
+            ["A platform conversation identity is required.", "Gateway did not receive conversation identity"],
+            ["A workspace change is in progress; retry after it settles.", "Workspace change in progress"],
+            ["An assigned workspace is required to access goals.", "No assigned workspace is bound to this conversation"],
+            ["The workspace binding changed during continuation or verification.", "Workspace binding changed before claim completed"],
+            ["Continuation permit is no longer valid for the active goal revision.", "Goal state or revision changed before claim"],
+            ["Continuation permit is unavailable, expired, or already consumed.", "Continuation permit is unavailable, expired, or already consumed"],
+            ["Workspace work is still in progress.", "Workspace work is still in progress"],
+            ["Continuation dispatch is no longer pending claim.", "Continuation dispatch is no longer pending claim"]
+          ]
+        : [
+            ["A platform conversation identity is required.", "Gateway did not receive conversation identity"],
+            ["Diagnostic permit is unavailable, expired, or already consumed.", "Gateway rejected the permit or its binding"],
+            ["A workspace change is in progress; retry after it settles.", "Workspace change in progress"],
+            ["Clear the current goal before running an isolated transport probe.", "An active goal prevents the probe"]
+          ];
       const items = Array.isArray(response.result.content) ? response.result.content : [];
       const match = known.find(([message]) =>
         items.some(item => item?.type === "text" && item.text === message)
@@ -432,8 +502,7 @@ export const GOAL_UI_HTML = `<!doctype html>
       return;
     }
     if (!authorized) {
-      const failure = isContinuation ? "Continuation permit rejected or unavailable" : probeClaimFailure(response);
-      fail(failure + ". No message sent. No retry.");
+      fail(claimFailure(response, isContinuation) + ". No message sent. No retry.");
       return;
     }
     if (isContinuation) {
@@ -491,24 +560,32 @@ export const GOAL_UI_HTML = `<!doctype html>
         Number.isInteger(result.expectedRevision)
       ) {
         if (mode === "none") {
-          mode = "continuation";
           toolReady = true;
           continuationState = {
             dispatchId: result.dispatchId,
             permit: result.continuationPermit,
             expectedRevision: result.expectedRevision
           };
-          heading.textContent = "AutoDev goal continuation";
           const title = typeof result.goalTitle === "string" ? result.goalTitle : "Active goal";
           const remaining = Number.isInteger(result.remainingWorkCount) ? result.remainingWorkCount : 0;
           const turnsLeft = Number.isInteger(result.continuationsRemaining) ? result.continuationsRemaining : 0;
-          summary.textContent =
-            title + " — " + remaining + " remaining item(s), " + turnsLeft + " continuation turn(s) remaining. Click Continue goal to send one bounded follow-up.";
+          enterContinuationUi(
+            title + " — " + remaining + " remaining item(s), " + turnsLeft + " continuation turn(s) remaining. Click Continue goal to send one bounded follow-up."
+          );
           refresh();
         }
         return;
       }
       if (mode === "continuation") return;
+      if (
+        mode === "none" &&
+        (typeof result?.continuationReady === "boolean" || typeof result?.continuationTransport === "string")
+      ) {
+        toolReady = false;
+        enterContinuationUi("No continuation follow-up is available for this turn.");
+        fail(continuationNotReadyReason(result, data.params?.isError === true));
+        return;
+      }
       toolReady = !data.params?.isError && result?.probeReady === true;
       if (toolReady) mode = "probe";
       if (toolReady && result.probeMode === "automatic" && !sent && !claimStarted) {
@@ -542,6 +619,10 @@ export const GOAL_UI_HTML = `<!doctype html>
         return;
       }
       if (!hasSuccessfulResult(data)) {
+        if (hasResultObject(data) && data.result.isError === true) {
+          fail("Host reported a send failure; delivery is unknown. No retry.", "ambiguous", { reason: "host_reported_failure" });
+          return;
+        }
         // The host's generic error response can cover failure after submission.
         // Only explicit refusal or validation errors establish rejection.
         const code = data.error?.code;

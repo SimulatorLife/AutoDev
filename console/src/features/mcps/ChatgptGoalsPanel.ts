@@ -440,6 +440,7 @@ const probeBridgeOutcomeLabel = {
 
 const probeAmbiguityLabel = {
   acknowledgment_timeout: "Host acknowledgment timed out",
+  host_reported_failure: "Host reported a send failure",
   malformed_reply: "Malformed host reply",
   resource_teardown: "Widget closed during submission",
   tool_cancelled: "Tool cancelled during submission"

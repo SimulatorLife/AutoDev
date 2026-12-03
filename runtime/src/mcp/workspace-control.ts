@@ -94,11 +94,23 @@ export interface WorkspaceControl {
   ): { workspace: string; session: string };
 }
 
+export type InspectWorkspaceScopeActivity = (
+  scope: ChatgptGoalScope,
+  metadata: unknown,
+  options?: { readonly readOnly: true }
+) => Promise<WorkspaceScopeActivity> | WorkspaceScopeActivity;
+
 export interface WorkspaceScopeActivity {
   readonly requiresHumanInput?: boolean;
   readonly providerBlocker?: ChatgptGoalProviderBlocker;
   readonly busy: boolean;
   readonly summary?: string;
+}
+
+function continuationActivityBlocker(activity: WorkspaceScopeActivity | undefined): string | null {
+  if (!activity) return "Workspace activity could not be verified.";
+  if (activity.requiresHumanInput) return activity.summary || "Human input or approval is required before continuing.";
+  return activity.busy ? activity.summary || "Workspace work is still in progress." : null;
 }
 
 // Gateway-owned permit stores survive idle backend disposal. Keeping permits
@@ -250,10 +262,7 @@ export function createWorkspaceControlServer(options: {
   readonly tools: readonly string[];
   readonly conversationKey: (metadata: unknown) => string | null;
   readonly isWorkspaceChanging?: (key: string, role: string) => boolean;
-  readonly inspectScopeActivity?: (
-    scope: ChatgptGoalScope,
-    metadata: unknown
-  ) => Promise<WorkspaceScopeActivity> | WorkspaceScopeActivity;
+  readonly inspectScopeActivity?: InspectWorkspaceScopeActivity;
   readonly observeWorkspaceRevision?: (workspace: string, signal: AbortSignal) => Promise<WorkspaceRevisionObservation>;
   readonly changeWorkspace: (
     key: string,
@@ -389,8 +398,12 @@ export function createWorkspaceControlServer(options: {
       assignment.render
     );
 
-  const inspectCurrentScopeActivity = async (scope: ChatgptGoalScope, meta: unknown) => {
-    const activity = await options.inspectScopeActivity?.(scope, meta);
+  const inspectCurrentScopeActivity = async (
+    scope: ChatgptGoalScope,
+    meta: unknown,
+    inspection?: { readonly readOnly: true }
+  ) => {
+    const activity = await options.inspectScopeActivity?.(scope, meta, inspection);
     const { conversationKey, role, workspace, session } = scope;
     const binding = options.control.get(conversationKey, role);
     if (
@@ -582,8 +595,18 @@ export function createWorkspaceControlServer(options: {
         executeForAssignedWorkspace(
           extra._meta,
           async (scope) => {
-            const activity = await inspectCurrentScopeActivity(scope, extra._meta);
-            const current = options.control.goals.get(scope);
+            const initial = options.control.goals.get(scope);
+            // Avoid querying delegated work for requests that cannot reserve a turn.
+            // The store remains authoritative; a skipped inspection is never proof
+            // that work is settled if state changes before the reservation.
+            const shouldInspect = mode === "user_confirmed" && continuationWidget &&
+              initial.revision === expectedRevision &&
+              (initial.goal?.status === "open" || initial.goal?.status === "completion_requested") &&
+              initial.goal.inFlightDispatch?.status !== "ambiguous";
+            const activity = shouldInspect
+              ? await inspectCurrentScopeActivity(scope, extra._meta)
+              : undefined;
+            const current = shouldInspect ? options.control.goals.get(scope) : initial;
             const isPermitCapacityExhausted = mode === "user_confirmed" &&
               continuationWidget && !continuationPermits.hasCapacity(scope);
             const transport = isPermitCapacityExhausted ? "unavailable" : continuationTransport;
@@ -601,7 +624,7 @@ export function createWorkspaceControlServer(options: {
                 transportState: transport,
                 ...(isPermitCapacityExhausted && { transportUnavailableReason: GOAL_CONTINUATION_PERMIT_LIMIT }),
                 ...(unclaimableDispatchId && { unclaimableDispatchId }),
-                hasActiveWork: activity?.busy ?? false,
+                hasActiveWork: activity?.busy !== false,
                 requiresHumanInput: activity?.requiresHumanInput ?? false,
                 ...(activity?.summary && {
                   activeWorkSummary: activity.summary
@@ -695,19 +718,20 @@ export function createWorkspaceControlServer(options: {
                   "Continuation permit is unavailable, expired, or already consumed."
                 );
               }
+              const blocker = continuationActivityBlocker(activity);
               const settled = options.control.goals.settleContinuationDispatch(
                 scope,
                 {
                   dispatchId: input.dispatchId,
-                  ...(activity?.busy
-                    ? { outcome: "cancelled", reason: "Workspace activity prevented the continuation claim." } as const
+                  ...(blocker
+                    ? { outcome: "cancelled", reason: blocker } as const
                     : { outcome: "claimed" } as const),
                   ...(activity?.providerBlocker && { observedProviderBlocker: activity.providerBlocker })
                 }
               );
-              if (activity?.busy) {
+              if (blocker) {
                 continuationPermits.invalidate(scope, { dispatchId: input.dispatchId });
-                throw new Error(activity.summary ?? "Workspace work is still in progress.");
+                throw new Error(blocker);
               }
               if (!settled.settlementToken) {
                 const stopReason = options.control.goals.get(scope).goal?.stopReason;
@@ -746,7 +770,7 @@ export function createWorkspaceControlServer(options: {
       "get_goal",
       {
         description:
-          "Report whether this authenticated conversation has a workspace binding. For a bound goal, read its durable status, checkpoints, observed budgets, and gateway verification. Use for standalone `/goal` and before resuming goal work. Reading status never assigns a workspace. Automatic unattended continuation remains unqualified.",
+          "Report whether this authenticated conversation has a workspace binding. For a bound goal, read its durable status, checkpoints, observed budgets, and gateway verification. Use without arguments for standalone `/goal`. For a widget follow-up, pass its dispatchId to retrieve the checkpoint only while the corresponding attempt and goal revision are current. Reading status never assigns a workspace. Automatic unattended continuation remains unqualified.",
         inputSchema: chatgptGoalLookupInputSchema,
         outputSchema: chatgptGoalLookupOutputSchema,
         annotations: {
@@ -755,27 +779,45 @@ export function createWorkspaceControlServer(options: {
           openWorldHint: false
         }
       },
-      (_arguments, extra) =>
-        execute(extra._meta, (conversationKey) => {
+      ({ dispatchId }, extra) =>
+        execute(extra._meta, async (conversationKey) => {
           assertWorkspaceStable(conversationKey);
           const binding = options.control.get(conversationKey, options.role);
           const transport = {
             continuationTransport: "unqualified",
             userConfirmedContinuation: continuationWidget ? "configured" : "unavailable"
           };
-          if (!binding) return { status: "unbound", goal: null, ...transport };
-
-          const current = options.control.goals.get({
+          const scope = binding && {
             conversationKey, role: options.role, workspace: binding.workspace, session: binding.session
-          });
-          if (!current.goal) return { ...current, ...transport };
+          };
+          if (scope && dispatchId !== undefined) {
+            const activity = await inspectCurrentScopeActivity(scope, extra._meta, { readOnly: true });
+            const blocker = continuationActivityBlocker(activity);
+            if (blocker) throw new Error(blocker);
+          }
+          const current = scope && options.control.goals.get(scope);
+          const goal = current?.goal;
+          const remainingBudget = goal && computeGoalRemainingBudget(goal);
+          if (dispatchId !== undefined) {
+            const attempt = goal?.inFlightDispatch ?? goal?.recentDispatches.at(-1);
+            if (
+              !remainingBudget || remainingBudget.wallTimeMinutesRemaining <= 0 ||
+              goal?.status !== "open" || attempt?.dispatchId !== dispatchId ||
+              attempt.revision !== current?.revision ||
+              (attempt.status !== "claimed" && attempt.status !== "acknowledged")
+            ) {
+              throw new Error("This continuation no longer matches the current goal checkpoint.");
+            }
+          }
+          if (!current) return { status: "unbound", goal: null, ...transport };
+          if (!goal) return { ...current, ...transport };
 
-          const { workspaceProgressOperations: _operations, validationProgressChecks: _checks, ...visibleGoal } = current.goal;
+          const { workspaceProgressOperations: _operations, validationProgressChecks: _checks, ...visibleGoal } = goal;
           return {
             ...current,
             goal: visibleGoal,
-            verification: evaluateGoalVerification(current.goal),
-            remainingBudget: computeGoalRemainingBudget(current.goal),
+            verification: evaluateGoalVerification(goal),
+            remainingBudget,
             ...transport
           };
         }, structuredResult)

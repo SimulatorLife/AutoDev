@@ -23,12 +23,17 @@ function createHostFixture() {
   const script = /<script>([\s\S]*?)<\/script>/u.exec(GOAL_UI_HTML)?.[1];
   assert.ok(script);
   const messages: Message[] = [];
-  const status = { textContent: "" };
+  const elementText = (id: string) =>
+    new RegExp(`id="${id}"[^>]*>([^<]*)<`, "u").exec(GOAL_UI_HTML)?.[1] ?? "";
+  const heading = { textContent: elementText("heading") };
+  const summary = { textContent: elementText("summary") };
+  const status = { textContent: elementText("status") };
   let clickHandler: ((event: { isTrusted: boolean }) => void) | undefined;
   let messageHandler:
     ((event: { source: unknown; data: Message }) => void) | undefined;
   const button = {
     disabled: true,
+    textContent: elementText("send"),
     addEventListener(
       name: string,
       handler: (event: { isTrusted: boolean }) => void
@@ -66,11 +71,16 @@ function createHostFixture() {
     },
     document: {
       getElementById(id: string) {
-        return id === "send" ? button : status;
+        if (id === "heading") return heading;
+        if (id === "summary") return summary;
+        if (id === "send") return button;
+        return status;
       }
     }
   });
   return {
+    heading,
+    summary,
     button,
     status,
     messages,
@@ -270,7 +280,8 @@ test("no-click probe reports one bounded bridge outcome without treating it as d
     ["denied", { id: 2, error: { code: -32_000, message: "Message sending denied" } }],
     ["denied", { id: 2, error: { code: -32_000, message: "Invalid message format" } }],
     ["ambiguous", { id: 2, error: { code: -32_001, message: "private host detail" } }, { reason: "rpc_error", rpcErrorCode: -32_001 }],
-    ["ambiguous", { id: 2, result: { isError: true } }, { reason: "malformed_reply" }],
+    ["ambiguous", { id: 2, result: { isError: true, detail: "private host detail" } }, { reason: "host_reported_failure" }],
+    ["ambiguous", { id: 2, result: { isError: "true" } }, { reason: "malformed_reply" }],
     ["ambiguous", { id: 2, result: {}, error: { code: -32_000, message: "Message sending denied" } }, { reason: "malformed_reply" }],
     ["ambiguous", { id: 2, result: null }, { reason: "malformed_reply" }]
   ] as const) {
@@ -735,6 +746,299 @@ test("a widget that receives no successful claim never settles a dispatch", () =
   host.receive({ method: "ui/resource-teardown", id: 42 });
   assert.equal(host.messages.filter((message) => message.method === "tools/call").length, 1);
   assert.equal(host.messages.some((message) => message.method === "ui/message"), false);
+});
+
+test("non-ready continuation responses replace probe UI with bounded safe reasons", () => {
+  const cases = [
+    [
+      {
+        continuationReady: false,
+        continuationTransport: "user_confirmed_only",
+        stopped: true,
+        stopCode: "user_cancelled",
+        message: "private stop payload"
+      },
+      /Goal was cancelled\./u
+    ],
+    [
+      {
+        continuationReady: false,
+        continuationTransport: "user_confirmed_only",
+        stopped: true,
+        stopCode: "budget_continuations_exhausted",
+        message: "private budget payload"
+      },
+      /maximum continuation turns reached/u
+    ],
+    [
+      {
+        continuationReady: false,
+        continuationTransport: "user_confirmed_only",
+        stopped: true,
+        stopCode: "constructor",
+        message: "private stop payload"
+      },
+      /Goal is stopped; continuation is not eligible\./u
+    ],
+    [
+      {
+        continuationReady: false,
+        continuationTransport: "user_confirmed_only",
+        stopped: false,
+        waitReason: "dispatch_in_flight",
+        message: "private dispatch detail"
+      },
+      /already in flight/u
+    ],
+    [
+      {
+        continuationReady: false,
+        continuationTransport: "user_confirmed_only",
+        stopped: false,
+        waitReason: "active_work_in_progress",
+        message: "private active task summary"
+      },
+      /Active workspace work is still in progress/u
+    ],
+    [
+      {
+        continuationReady: false,
+        continuationTransport: "user_confirmed_only",
+        stopped: false,
+        waitReason: "human_input_or_approval_required",
+        message: "private approval prompt"
+      },
+      /Human input or approval is required/u
+    ],
+    [
+      {
+        continuationReady: false,
+        continuationTransport: "user_confirmed_only",
+        stopped: false,
+        waitReason: "private_wait_code",
+        message: "private wait payload"
+      },
+      /waiting for current work to settle/u
+    ],
+    [
+      {
+        continuationReady: false,
+        continuationTransport: "user_confirmed_only",
+        stopped: false,
+        requiresReconciliation: true,
+        stopCode: "transport_ambiguous",
+        message: "private reconciliation detail"
+      },
+      /reconcile the goal before continuing/u
+    ],
+    [
+      {
+        continuationReady: false,
+        continuationTransport: "user_confirmed_only",
+        stopped: false,
+        stopCode: "transport_unavailable",
+        message: "private automatic rejection detail"
+      },
+      /transport is unavailable or unqualified/u
+    ],
+    [
+      {
+        continuationReady: false,
+        continuationTransport: "unavailable",
+        stopped: false,
+        message: "private capacity detail"
+      },
+      /transport is unavailable or unqualified/u
+    ],
+    [
+      {
+        continuationReady: false,
+        continuationTransport: "unqualified",
+        stopped: false,
+        message: "private qualification detail"
+      },
+      /transport is unavailable or unqualified/u
+    ],
+    [
+      {
+        continuationReady: true,
+        continuationTransport: "user_confirmed_only",
+        expectedRevision: 3
+      },
+      /missing required authorization details/u
+    ]
+  ] as const;
+
+  for (const [structuredContent, expectedStatus] of cases) {
+    const host = createHostFixture();
+    host.receive(toolHost);
+    host.receive({
+      method: "ui/notifications/tool-result",
+      params: { structuredContent }
+    });
+    assert.equal(host.heading.textContent, "AutoDev goal continuation");
+    assert.doesNotMatch(host.heading.textContent, /probe/iu);
+    assert.doesNotMatch(host.summary.textContent, /probe/iu);
+    assert.equal(host.button.textContent, "Continue goal");
+    assert.equal(host.button.disabled, true);
+    assert.doesNotMatch(host.status.textContent, /Connecting/u);
+    assert.match(host.status.textContent, expectedStatus);
+    assert.doesNotMatch(host.status.textContent, /private/iu);
+    assert.doesNotMatch(host.summary.textContent, /private/iu);
+    host.click();
+    host.receive({
+      method: "ui/notifications/tool-result",
+      params: {
+        structuredContent: {
+          continuationReady: true,
+          dispatchId: "fixture-dispatch",
+          continuationPermit: "fixture-permit",
+          expectedRevision: 3
+        }
+      }
+    });
+    host.click();
+    assert.equal(host.messages.filter((message) => message.method === "tools/call").length, 0);
+    assert.equal(host.messages.filter((message) => message.method === "ui/message").length, 0);
+    const settledStatus = host.status.textContent;
+    host.receive({ method: "ui/resource-teardown", id: 42 });
+    assert.deepEqual(host.messages.at(-1), { jsonrpc: "2.0", id: 42, result: {} });
+    assert.equal(host.status.textContent, settledStatus);
+  }
+
+  const errorResult = createHostFixture();
+  errorResult.receive(toolHost);
+  errorResult.receive({
+    method: "ui/notifications/tool-result",
+    params: {
+      isError: true,
+      structuredContent: { continuationReady: false, message: "private error detail" }
+    }
+  });
+  assert.equal(errorResult.heading.textContent, "AutoDev goal continuation");
+  assert.equal(errorResult.button.disabled, true);
+  assert.match(errorResult.status.textContent, /Continuation request returned an error/u);
+  assert.doesNotMatch(errorResult.status.textContent, /private error detail/u);
+
+  const missingServerTools = createHostFixture();
+  missingServerTools.receive(initialized);
+  missingServerTools.receive({
+    method: "ui/notifications/tool-result",
+    params: {
+      structuredContent: {
+        continuationReady: true,
+        dispatchId: "fixture-dispatch",
+        continuationPermit: "fixture-permit",
+        expectedRevision: 3,
+        goalTitle: "Test goal",
+        remainingWorkCount: 2,
+        continuationsRemaining: 4
+      }
+    }
+  });
+  assert.equal(missingServerTools.heading.textContent, "AutoDev goal continuation");
+  assert.equal(missingServerTools.button.textContent, "Continue goal");
+  assert.equal(missingServerTools.button.disabled, true);
+  assert.doesNotMatch(missingServerTools.status.textContent, /Connecting/u);
+  assert.match(missingServerTools.status.textContent, /Host capability unavailable\. No continuation sent\./u);
+  missingServerTools.click();
+  assert.equal(missingServerTools.messages.filter((message) => message.method === "tools/call").length, 0);
+  assert.equal(missingServerTools.messages.filter((message) => message.method === "ui/message").length, 0);
+});
+
+test("continuation claim rejections distinguish known causes without raw private payloads", () => {
+  const cases = [
+    [
+      { id: 4, error: { code: -32_601, message: "private rpc detail" } },
+      /Host RPC error \(-32601\)/u
+    ],
+    [
+      { id: 4, result: { isError: true, content: [{ type: "text", text: "A platform conversation identity is required." }] } },
+      /Gateway did not receive conversation identity/u
+    ],
+    [
+      { id: 4, result: { isError: true, content: [{ type: "text", text: "A workspace change is in progress; retry after it settles." }] } },
+      /Workspace change in progress/u
+    ],
+    [
+      { id: 4, result: { isError: true, content: [{ type: "text", text: "An assigned workspace is required to access goals." }] } },
+      /No assigned workspace is bound to this conversation/u
+    ],
+    [
+      { id: 4, result: { isError: true, content: [{ type: "text", text: "The workspace binding changed during continuation or verification." }] } },
+      /Workspace binding changed before claim completed/u
+    ],
+    [
+      { id: 4, result: { isError: true, content: [{ type: "text", text: "Continuation permit is no longer valid for the active goal revision." }] } },
+      /Goal state or revision changed before claim/u
+    ],
+    [
+      { id: 4, result: { isError: true, content: [{ type: "text", text: "Continuation permit is unavailable, expired, or already consumed." }] } },
+      /Continuation permit is unavailable, expired, or already consumed/u
+    ],
+    [
+      { id: 4, result: { isError: true, content: [{ type: "text", text: "Workspace work is still in progress." }] } },
+      /Workspace work is still in progress/u
+    ],
+    [
+      { id: 4, result: { isError: true, content: [{ type: "text", text: "Continuation dispatch is no longer pending claim." }] } },
+      /Continuation dispatch is no longer pending claim/u
+    ],
+    [
+      { id: 4, result: { isError: true, content: [{ type: "text", text: "private workspace task detail" }] } },
+      /Claim tool returned an unclassified error/u
+    ],
+    [
+      { id: 4, result: {} },
+      /Claim response missing the required authorization result/u
+    ]
+  ] as const;
+
+  for (const [reply, expected] of cases) {
+    const host = createHostFixture();
+    host.receive(toolHost);
+    host.receive({
+      method: "ui/notifications/tool-result",
+      params: {
+        structuredContent: {
+          continuationReady: true,
+          dispatchId: "fixture-dispatch",
+          continuationPermit: "fixture-permit",
+          expectedRevision: 3
+        }
+      }
+    });
+    assert.equal(host.button.disabled, false);
+    assert.equal(host.messages.filter((message) => message.method === "tools/call").length, 0);
+    host.click(false);
+    assert.equal(host.messages.filter((message) => message.method === "tools/call").length, 0);
+    host.click();
+    host.receive(reply);
+    assert.match(host.status.textContent, expected);
+    assert.match(host.status.textContent, /No message sent\. No retry\./u);
+    assert.doesNotMatch(host.status.textContent, /private/iu);
+    host.receive({
+      id: 4,
+      result: {
+        structuredContent: {
+          continuationAuthorized: true,
+          prompt: "Continue the goal.",
+          settlementToken: "claim-owned-token"
+        }
+      }
+    });
+    host.click();
+    assert.equal(host.messages.filter((message) => message.method === "tools/call").length, 1);
+    assert.equal(host.messages.filter((message) => message.method === "ui/message").length, 0);
+  }
+});
+
+test("widget resource URI matches the initialized app version", () => {
+  const host = createHostFixture();
+  const init = host.messages[0] as { params?: { appInfo?: { version?: string } } } | undefined;
+  const version = init?.params?.appInfo?.version;
+  assert.ok(version);
+  assert.equal(GOAL_UI_URI, `ui://autodev/goal-probe-v${version.replaceAll(".", "-")}.html`);
 });
 
 test("stale invalidations cannot revoke a newer continuation permit", () => {
