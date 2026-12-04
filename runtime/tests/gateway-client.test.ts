@@ -247,3 +247,59 @@ test("gateway adapter renews an expired gateway session without the client recon
         await closed;
     }
 });
+
+test("the gateway adapter names the server and role the gateway does not publish", { timeout: 15_000 }, async () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-gateway-client-unpublished-"));
+    const home = realpathSync(root.path);
+    const codexHome = path.join(home, ".codex");
+    const workspace = path.join(home, "project");
+    mkdirSync(workspace);
+    ensureLocalAdmission(codexHome);
+    // The gateway publishes one surface per role and server, and only for the
+    // servers that role's contract grants. A surface that does not exist is
+    // answered with 404.
+    const server = createServer((request, response) => {
+        if (request.method !== "POST") {
+            response.writeHead(request.method === "DELETE" ? 204 : 405).end();
+            return;
+        }
+        response.writeHead(404).end();
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const address = server.address();
+    assert.ok(address && typeof address !== "string");
+    writeFileSync(path.join(codexHome, "mcp-gateway", "gateway.json"), JSON.stringify({ mcpPort: address.port }), { mode: 0o600 });
+    const transport = new StdioClientTransport({
+        command: process.execPath,
+        args: [path.resolve(import.meta.dirname, "../src/mcp/gateway-client.ts"), "context7"],
+        cwd: workspace,
+        env: {
+            HOME: home,
+            CODEX_HOME: codexHome,
+            AUTODEV_HOME: path.join(home, ".autodev"),
+            AUTODEV_AGENT_ROLE: "orchestrator"
+        },
+        stderr: "pipe"
+    });
+    const client = new Client({ name: "gateway-unpublished-test", version: "1" });
+    try {
+        await assert.rejects(
+            client.connect(transport, { timeout: 5000 }),
+            (error: unknown) =>
+                error instanceof Error &&
+                error.message.includes("'context7'") &&
+                error.message.includes("'orchestrator'") &&
+                error.message.includes("does not publish")
+        );
+    } finally {
+        try {
+            await client.close();
+        } catch {
+            // The connection never opened, so there is nothing to close.
+        }
+        const closed = new Promise<void>((resolve) => server.close(() => resolve()));
+        server.closeAllConnections();
+        await closed;
+    }
+});

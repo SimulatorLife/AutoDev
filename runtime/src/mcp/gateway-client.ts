@@ -59,6 +59,7 @@ admitted and a renewable grant is signed for it.
 export function resolveGatewayClient(context: GatewayClientContext): {
     url: URL;
     key: string;
+    role: string;
     grant: () => string;
 } {
     const home = context.env.HOME?.trim() || homedir();
@@ -70,7 +71,7 @@ export function resolveGatewayClient(context: GatewayClientContext): {
     if (!role) throw new Error(`${MCP_GRANT_ENV} is not a valid session grant.`);
     const url = localSurfaceUrl(codexHome, role, context.server);
     if (!url) throw new Error("The AutoDev MCP gateway has no installed state.");
-    if (handedOver) return { url, key: admission.key, grant: () => handedOver };
+    if (handedOver) return { url, key: admission.key, role, grant: () => handedOver };
 
     const threadSession =
         safeAutoDevelopmentSessionId(context.env.AUTODEV_SESSION_ID?.trim()) ??
@@ -87,6 +88,7 @@ export function resolveGatewayClient(context: GatewayClientContext): {
     return {
         url,
         key: admission.key,
+        role,
         grant: () => {
             if (expiresAt - Date.now() < RENEW_BEFORE_EXPIRY_MS) {
                 grant = issued.renew();
@@ -126,6 +128,19 @@ any backend saw it.
 */
 function isExpiredSession(transport: StreamableHTTPClientTransport, error: unknown): boolean {
     return transport.sessionId !== undefined && error instanceof StreamableHTTPError && error.code === 404;
+}
+
+/**
+The gateway does not publish this server for this role.
+
+The gateway publishes one surface per role and server, and only for the
+servers that role's contract grants. A client that asks for one the role does
+not hold is refused at the surface, which is a fact about the role's
+contract rather than a transport failure, so it is reported as one.
+*/
+function unpublishedSurfaceFailure(context: GatewayClientContext, role: string, error: unknown): string | null {
+    if (!(error instanceof StreamableHTTPError) || error.code !== 404 || !context.server) return null;
+    return `The AutoDev MCP gateway does not publish '${context.server}' for role '${role}'. That role's contract does not grant this server; run 'pnpm run install:autodev' after changing the MCP declaration or the execution contract.`;
 }
 
 /**
@@ -275,16 +290,16 @@ export async function runGatewayClient(context: GatewayClientContext): Promise<v
         void Promise.resolve()
             .then(() => forward(message))
             .catch((error: unknown) => {
-                if ("id" in message && "method" in message) {
-                    sendLocal({
-                        jsonrpc: "2.0",
-                        id: message.id,
-                        error: {
-                            code: -32_603,
-                            message: remoteTransportErrorMessage(error)
-                        }
-                    });
-                }
+                if (!("id" in message) || !("method" in message)) return;
+                const unpublished = unpublishedSurfaceFailure(context, connection.role, error);
+                sendLocal({
+                    jsonrpc: "2.0",
+                    id: message.id,
+                    error: {
+                        code: -32_603,
+                        message: unpublished ?? remoteTransportErrorMessage(error)
+                    }
+                });
             });
     };
     // The pinned SDK's stdio transport listens to data/error, not stdin EOF.
