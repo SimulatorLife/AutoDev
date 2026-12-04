@@ -2099,7 +2099,7 @@ export class XacpxSessionManager {
                         structured:
                             limit.source === LIMIT_SOURCE_REPORTED ||
                             (resolveAcpProviderId(plan.session.provider) === "antigravity" &&
-                                ANTIGRAVITY_QUOTA_BANNER.test(detail.trim()) &&
+                                isAntigravityQuotaBanner(detail.trim()) &&
                                 limit.resetsAt !== null)
                     }),
                     detail,

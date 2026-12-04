@@ -5,7 +5,6 @@ import { InMemorySpanExporter } from "@opentelemetry/sdk-trace";
 import {
     AllocationAttemptRejected,
     AllocationUnavailableError,
-    NO_EXCLUDED_CANDIDATES,
     RoutingPolicy,
     type RoutingRuntime,
     validateRoutingConfig
@@ -238,7 +237,7 @@ test("routing policy preserves seeded ordering while honoring load and disabled-
         providerFailureStreak: (provider) => (provider === "claude" ? 2 : 0),
         liveProviderCount: (provider) => (provider === "antigravity" ? 1 : 0)
     };
-    const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, process.env, runtime);
+    const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: process.env, runtime: runtime });
     const baseline = policy.roleCandidates("default", seeded(0xc0_ff_ee));
     assert.ok(baseline.length > 0);
     policy.setProviderAssignment("claude", "subagent", DISABLED_ASSIGNMENT);
@@ -253,7 +252,7 @@ test("routing policy preserves seeded ordering while honoring load and disabled-
 });
 
 test("a role turn prefers the provider whose tool calls it is answering", () => {
-    const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, process.env);
+    const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: process.env });
     const baseline = policy.roleCandidates("worker", seeded(7)).map((candidate) => candidate.provider);
     const owner = baseline.at(-1)!;
     const preferred = policy.roleCandidates("worker", seeded(7), owner).map((candidate) => candidate.provider);
@@ -272,7 +271,7 @@ test("a role turn prefers the provider whose tool calls it is answering", () => 
 });
 
 test("provider role administration is independent", () => {
-    const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, process.env);
+    const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: process.env });
 
     policy.setProviderAssignment("claude", "orchestrator", DISABLED_ASSIGNMENT);
     assert.equal(policy.isProviderEnabledForRole("claude", "orchestrator"), false);
@@ -307,7 +306,7 @@ test("provider role administration is independent", () => {
 });
 
 test("Agent enablement is persisted per configured alias without changing provider assignments", () => {
-    const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, process.env);
+    const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: process.env });
     assert.equal(policy.agentModelAlias("worker"), "autodev/worker");
     assert.equal(policy.agentModelAlias("orchestrator"), "autodev/orchestrator");
     assert.equal(policy.agentModelAlias("not-a-configured-agent"), null);
@@ -326,7 +325,7 @@ test("Agent enablement is persisted per configured alias without changing provid
     });
     assert.deepEqual(policy.runtimeState().roleAssignments, assignmentsBefore);
 
-    const restored = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, process.env);
+    const restored = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: process.env });
     restored.restoreRuntimeState(policy.runtimeState());
     assert.equal(restored.isAgentEnabled("worker"), false);
     assert.equal(restored.isAgentEnabled("orchestrator"), false);
@@ -367,7 +366,7 @@ test("the orchestrator alias cannot collide with a named Agent alias", () => {
 
     // RoutingPolicy is also defensive when constructed directly from an
     // unchecked configuration object rather than the normal loader.
-    const policy = new RoutingPolicy(conflicting, ROUTING_POLICY.configFile, process.env);
+    const policy = new RoutingPolicy(conflicting, ROUTING_POLICY.configFile, { environment: process.env });
     assert.equal(policy.agentModelAlias("worker"), null);
     assert.equal(policy.agentModelAlias("orchestrator"), null);
 });
@@ -708,7 +707,7 @@ test("the orchestrator tier admits only providers that can delegate, however the
 });
 
 test("a model the provider rejected as unknown stops being an operator choice", () => {
-    const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, process.env);
+    const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: process.env });
     const configured = ROUTING_POLICY.config.providers.claude?.models.orchestrator;
     assert.ok(configured, "claude has a configured orchestrator model");
     const stale = "claude-retired-test-model";
@@ -736,7 +735,7 @@ test("a model the provider rejected as unknown stops being an operator choice", 
 });
 
 test("a configured model the provider refuses is left to the cooldown", () => {
-    const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, process.env);
+    const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: process.env });
     const configured = ROUTING_POLICY.config.providers["opencli-gemini"]!.models.orchestrator!;
     policy.setProviderAssignment("opencli-gemini", "orchestrator", {
         priority: 1,
@@ -747,7 +746,7 @@ test("a configured model the provider refuses is left to the cooldown", () => {
 });
 
 test("minimax orchestrator candidates default to high reasoningEffort instead of inheriting xhigh/max", () => {
-    const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, process.env);
+    const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: process.env });
     const model = policy.configuredModel("minimax", "orchestrator");
     assert.ok(model);
     policy.setProviderAssignment("minimax", "orchestrator", {
@@ -761,15 +760,17 @@ test("minimax orchestrator candidates default to high reasoningEffort instead of
 });
 
 test("a specialized executor is a capability constraint, not a provider name", () => {
-    const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, process.env);
+    const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: process.env });
     // The constraint is stated by the execution contract, so the policy can
     // enforce it for every managed entrypoint that needs a specialized turn.
     assert.equal(policy.providerCapabilityReason("codex", "specialized_executor"), null);
     for (const provider of ["claude", "minimax", "copilot", "opencli-chatgpt"]) {
         assert.equal(policy.providerCapabilityReason(provider, "specialized_executor"), "provider_cannot_serve_capability");
     }
-    const candidate = policy.selectSessionCandidate("smart", null, NO_EXCLUDED_CANDIDATES, {
-        capability: "specialized_executor"
+    const candidate = policy.selectSessionCandidate("smart", {
+        constraints: {
+            capability: "specialized_executor"
+        }
     });
     assert.equal(candidate.provider, "codex");
     // A provider the contract does not qualify is not selectable, whatever the
@@ -777,17 +778,21 @@ test("a specialized executor is a capability constraint, not a provider name", (
     // so instead of quietly serving another provider.
     assert.throws(
         () =>
-            policy.selectSessionCandidate("smart", null, NO_EXCLUDED_CANDIDATES, {
-                capability: "specialized_executor",
-                provider: "claude"
+            policy.selectSessionCandidate("smart", {
+                constraints: {
+                    capability: "specialized_executor",
+                    provider: "claude"
+                }
             }),
         /execution constraints/u
     );
     assert.throws(
         () =>
-            policy.selectSessionCandidate("smart", null, NO_EXCLUDED_CANDIDATES, {
-                capability: "specialized_executor",
-                model: "no-such-model"
+            policy.selectSessionCandidate("smart", {
+                constraints: {
+                    capability: "specialized_executor",
+                    model: "no-such-model"
+                }
             }),
         /execution constraints/u
     );
@@ -795,9 +800,11 @@ test("a specialized executor is a capability constraint, not a provider name", (
 
 test("Router candidate selection records selected and excluded policy outcomes", () => {
     resetTelemetryExporter();
-    const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, process.env);
-    const candidate = policy.selectSessionCandidate("smart", null, NO_EXCLUDED_CANDIDATES, {
-        capability: "specialized_executor"
+    const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: process.env });
+    const candidate = policy.selectSessionCandidate("smart", {
+        constraints: {
+            capability: "specialized_executor"
+        }
     });
     assert.equal(candidate.provider, "codex");
 
@@ -833,7 +840,7 @@ test("Router records configured exclusions even when another candidate is select
 
 test("pinned candidate selection records its selected and rejected outcomes", () => {
     resetTelemetryExporter();
-    const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, process.env);
+    const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: process.env });
     const candidate = policy.selectSessionCandidate("smart");
     const pin = {
         sessionId: "session-1",
@@ -842,12 +849,15 @@ test("pinned candidate selection records its selected and rejected outcomes", ()
         model: candidate.model,
         reasoningEffort: candidate.reasoningEffort ?? null
     };
-    assert.equal(policy.selectSessionCandidate("smart", pin).provider, candidate.provider);
-    assert.throws(() => policy.selectSessionCandidate("smart", { ...pin, role: "validator" }), /cannot switch/u);
+    assert.equal(policy.selectSessionCandidate("smart", { pinned: pin }).provider, candidate.provider);
+    assert.throws(() => policy.selectSessionCandidate("smart", { pinned: { ...pin, role: "validator" } }), /cannot switch/u);
     assert.throws(
         () =>
-            policy.selectSessionCandidate("smart", pin, NO_EXCLUDED_CANDIDATES, {
-                provider: "not-a-provider"
+            policy.selectSessionCandidate("smart", {
+                pinned: pin,
+                constraints: {
+                    provider: "not-a-provider"
+                }
             }),
         /execution constraints conflict/u
     );
@@ -864,7 +874,7 @@ test("pinned candidate selection records its selected and rejected outcomes", ()
 });
 
 test("admission asks whether the policy could select the candidate at all", () => {
-    const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, process.env);
+    const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: process.env });
     // A routable, enabled pair is admissible.
     assert.equal(policy.admissionBlocker({ provider: "codex", model: "gpt-6-luna" }), null);
     assert.equal(policy.admissionBlocker({ provider: "claude", model: "sonnet" }), null);
@@ -877,26 +887,29 @@ test("admission asks whether the policy could select the candidate at all", () =
     assert.match(String(policy.admissionBlocker({ provider: "codex", model: "" })), /names no model/u);
     assert.match(String(policy.admissionBlocker({ provider: "", model: "sonnet" })), /names no provider/u);
     // A disabled provider or model is refused with its own reason.
-    const disabled = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, process.env);
+    const disabled = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: process.env });
     disabled.setProviderEnabled("codex", false);
     assert.match(String(disabled.admissionBlocker({ provider: "codex", model: "gpt-6-luna" })), /provider is disabled/u);
-    const disabledModel = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, process.env);
+    const disabledModel = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: process.env });
     disabledModel.setModelEnabled("codex", "gpt-6-luna", false);
     assert.match(String(disabledModel.admissionBlocker({ provider: "codex", model: "gpt-6-luna" })), /model is disabled/u);
 });
 
 test("the effective allocation verdict names every candidate and why each was refused", () => {
-    const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, process.env, {
-        cooldown: (provider: string) => (provider === "claude" ? GENERIC_COOLDOWN : null),
-        quotaExclusion: (candidate: { provider: string }) =>
-            candidate.provider === "copilot"
-                ? {
-                      scope: "all_models",
-                      limitingWindowId: "weekly",
-                      source: "quota-axi" as const,
-                      resetsAt: "2026-12-06T00:00:00.000Z"
-                  }
-                : null
+    const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, {
+        environment: process.env,
+        runtime: {
+            cooldown: (provider: string) => (provider === "claude" ? GENERIC_COOLDOWN : null),
+            quotaExclusion: (candidate: { provider: string }) =>
+                candidate.provider === "copilot"
+                    ? {
+                          scope: "all_models",
+                          limitingWindowId: "weekly",
+                          source: "quota-axi" as const,
+                          resetsAt: "2026-12-06T00:00:00.000Z"
+                      }
+                    : null
+        }
     });
     const verdict = policy.allocationVerdict("explorer");
     assert.ok(verdict.length > 0, "the explorer role has candidates to judge");
@@ -935,7 +948,7 @@ test("the effective allocation verdict names every candidate and why each was re
 });
 
 test("a disabled provider is refused by the verdict as ineligible, with its model named", () => {
-    const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, process.env);
+    const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: process.env });
     policy.setProviderEnabled("claude", false);
     const verdict = policy.allocationVerdict("explorer");
     const claude = verdict.find((candidate) => candidate.provider === "claude");
@@ -946,9 +959,12 @@ test("a disabled provider is refused by the verdict as ineligible, with its mode
 });
 
 test("the verdict and the selection agree on the candidate the policy would take", () => {
-    const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, process.env, {
-        cooldown: () => null,
-        quotaExclusion: () => null
+    const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, {
+        environment: process.env,
+        runtime: {
+            cooldown: () => null,
+            quotaExclusion: () => null
+        }
     });
     const verdict = policy.allocationVerdict("explorer");
     const selected = verdict.find((candidate) => candidate.status === "selected");
@@ -966,21 +982,22 @@ test("the verdict and the selection agree on the candidate the policy would take
     // nothing to serve, which is what the verdict said would happen.
     assert.throws(
         () =>
-            policy.selectSessionCandidate(
-                "explorer",
-                null,
-                new Map(verdict.map((candidate) => [`${candidate.provider}/${candidate.model ?? ""}`, "already_attempted" as const]))
-            ),
+            policy.selectSessionCandidate("explorer", {
+                excluded: new Map(verdict.map((candidate) => [`${candidate.provider}/${candidate.model ?? ""}`, "already_attempted" as const]))
+            }),
         /unavailable|execution constraints/u
     );
 });
 
 test("allocation exhaustion distinguishes provider limits from other refusals", () => {
     const policyWithCooldowns = (areAllRateLimited: boolean) =>
-        new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, process.env, {
-            cooldown: (provider) =>
-                areAllRateLimited || provider === "claude" ? { ...GENERIC_COOLDOWN, failureClass: "rate_limit" } : GENERIC_COOLDOWN,
-            quotaExclusion: () => null
+        new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, {
+            environment: process.env,
+            runtime: {
+                cooldown: (provider) =>
+                    areAllRateLimited || provider === "claude" ? { ...GENERIC_COOLDOWN, failureClass: "rate_limit" } : GENERIC_COOLDOWN,
+                quotaExclusion: () => null
+            }
         });
     const limited = policyWithCooldowns(true);
     assert.equal(limited.allocationVerdict("explorer").find(({ provider }) => provider === "claude")?.reason, "rate_limited");
@@ -993,11 +1010,13 @@ test("allocation exhaustion distinguishes provider limits from other refusals", 
     assert.throws(
         () =>
             limited.selectSessionCandidate("explorer", {
-                sessionId: "pinned-explorer",
-                role: "explorer",
-                provider: pinned.provider,
-                model: pinned.model!,
-                reasoningEffort: null
+                pinned: {
+                    sessionId: "pinned-explorer",
+                    role: "explorer",
+                    provider: pinned.provider,
+                    model: pinned.model!,
+                    reasoningEffort: null
+                }
             }),
         (error) => error instanceof AllocationUnavailableError && error.providerLimitReached
     );
@@ -1008,7 +1027,10 @@ test("allocation exhaustion distinguishes provider limits from other refusals", 
 });
 
 test("the allocation trail names every candidate and the one the request used", () => {
-    const cooling = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, process.env, { cooldown: () => GENERIC_COOLDOWN });
+    const cooling = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, {
+        environment: process.env,
+        runtime: { cooldown: () => GENERIC_COOLDOWN }
+    });
     // A role with nothing to serve still answers with the reason each of its
     // candidates was refused.
     const refused = cooling.allocationTrail("explorer", null);
@@ -1019,7 +1041,7 @@ test("the allocation trail names every candidate and the one the request used", 
         assert.equal(candidate.detail, "cooling down");
     }
 
-    const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, process.env);
+    const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: process.env });
     const chosen = policy.selectSessionCandidate("explorer");
     const trail = policy.allocationTrail("explorer", chosen);
     // The candidate the request used is the one the trail names as selected,
@@ -1037,7 +1059,7 @@ test("the allocation trail names every candidate and the one the request used", 
 
 test("an exclusion carries the reason the attempt was refused", async () => {
     resetTelemetryExporter();
-    const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, process.env);
+    const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: process.env });
     const first = policy.selectSessionCandidate("explorer");
     let attempts = 0;
     const served = await policy.executeWithAllocationFallback("explorer", async () => {

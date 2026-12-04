@@ -276,7 +276,7 @@ function exhaustedProvider(
     reset: string | undefined = new Date(NOW + 7 * 86_400_000).toISOString()
 ): QuotaProvider {
     return provider(name, {
-        ...(name === "claude" ? CLAUDE_SOURCE : {}),
+        ...(name === "claude" && CLAUDE_SOURCE),
         windows: [
             {
                 id: windowId,
@@ -593,16 +593,16 @@ test("native Codex credential generation changes on file rotation and refuses al
 });
 
 test("Claude exact collector token binding accepts qualified sources and rejects fallback lanes", () => {
-    const env = { CLAUDE_CODE_OAUTH_TOKEN: "fixture-subscription-a", AUTODEV_DISABLE_KEYCHAIN: "1" };
-    const first = claudeCollectorCredential(env);
+    const environment = { CLAUDE_CODE_OAUTH_TOKEN: "fixture-subscription-a", AUTODEV_DISABLE_KEYCHAIN: "1" };
+    const first = claudeCollectorCredential(environment);
     assert.ok(first);
-    assert.deepEqual(readClaudeQuotaCredential(env), first);
+    assert.deepEqual(readClaudeQuotaCredential(environment), first);
     assert.equal(first.accountId, null);
-    const second = claudeCollectorCredential({ ...env, CLAUDE_CODE_OAUTH_TOKEN: "fixture-subscription-b" });
+    const second = claudeCollectorCredential({ ...environment, CLAUDE_CODE_OAUTH_TOKEN: "fixture-subscription-b" });
     assert.ok(second);
     assert.notEqual(first.generation, second.generation);
-    assert.equal(claudeCollectorCredential({ ...env, ANTHROPIC_API_KEY: "alternative" }), null);
-    assert.equal(claudeCollectorCredential({ ...env, ANTHROPIC_BASE_URL: "https://fixture.invalid" }), null);
+    assert.equal(claudeCollectorCredential({ ...environment, ANTHROPIC_API_KEY: "alternative" }), null);
+    assert.equal(claudeCollectorCredential({ ...environment, ANTHROPIC_BASE_URL: "https://fixture.invalid" }), null);
     assert.equal(claudeCollectorCredential({}), null);
 
     const entry = exhaustedProvider("claude");

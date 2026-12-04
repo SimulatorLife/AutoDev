@@ -10,9 +10,9 @@ import {
     linkSkillSource,
     materializeRuntimeFile,
     readRepositoryInstallCache,
+    runRulesyncGitignore,
     runtimeFileMatches,
     runtimeLinkMatches,
-    runRulesyncGitignore,
     runtimeTarget,
     skillLinkMatches,
     writeRepositoryInstallCache

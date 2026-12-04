@@ -140,7 +140,9 @@ interface CredentialBinding {
   The credential the provider's evidence must be attributed to.
   */
     readonly credential: () => ProviderCredential | null;
-    /** Capture an opaque credential from the exact collector environment. */
+    /**
+    Capture an opaque credential from the exact collector environment.
+    */
     readonly collectorCredential?: (environment: NodeJS.ProcessEnv) => ProviderCredential | null;
     /**
   Whether the entry was read through that credential's own source.

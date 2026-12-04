@@ -1185,10 +1185,12 @@ function boundedXacpxStartupFailureClass(value: string | null | undefined): stri
         case "upstream_error":
         case "request_error":
         case "cleanup_failed":
-        case "cancelled":
+        case "cancelled": {
             return value;
-        default:
+        }
+        default: {
             return "unknown";
+        }
     }
 }
 

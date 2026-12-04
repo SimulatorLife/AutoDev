@@ -29,8 +29,8 @@ import { DurableCommandTaskStore } from "./command-task-store.ts";
 import {
     type CommandCatalogue,
     type CommandDefinition,
-    commandMayHaveChangedWorkspace,
     commandInputSchema,
+    commandMayHaveChangedWorkspace,
     type CommandResult,
     commandResultSchema,
     parseCommandCatalogue,

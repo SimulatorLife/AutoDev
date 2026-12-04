@@ -3,8 +3,6 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 
-const COLLATOR = new Intl.Collator();
-
 import {
     antigravitySkillsStatus,
     expectedPermissionGrants,
@@ -16,6 +14,8 @@ import {
 } from "@simulatorlife/autodev-runtime/platform/antigravity-settings";
 
 import { withTemporaryDirectory } from "../support/test-helpers.ts";
+
+const COLLATOR = new Intl.Collator();
 
 test("normalizes Antigravity read roots without allowing duplicates", () =>
     withTemporaryDirectory((directory) => {

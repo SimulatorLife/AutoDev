@@ -27,7 +27,7 @@ import path from "node:path";
 
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
-import { isPathWithin, arePathsOverlapping, resolvePathWithExistingAncestor } from "@simulatorlife/autodev-data/files";
+import { arePathsOverlapping, isPathWithin, resolvePathWithExistingAncestor } from "@simulatorlife/autodev-data/files";
 import { autodevRunDirectory } from "@simulatorlife/autodev-runtime/shared/autodev-home";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
@@ -639,7 +639,9 @@ export function createWorkspaceLease(
                     try {
                         rmdirSync(recoveryPath);
                     } catch {
-                        /* retain interrupted guard */
+                        /*
+                        retain interrupted guard
+                        */
                     }
                 }
             }

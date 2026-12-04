@@ -611,18 +611,29 @@ interface CachedInitialize {
     readonly fetchRawTools: () => Promise<readonly unknown[]>;
 }
 
+/**
+Run `onSettled` once `promise` settles, without re-wrapping it: callers share
+the original promise, so identity checks against it stay valid and a rejection
+still reaches every awaiter.
+*/
+async function afterSettled(promise: Promise<unknown>, onSettled: (isRejected: boolean) => void): Promise<void> {
+    let isRejected = false;
+    try {
+        await promise;
+    } catch {
+        isRejected = true;
+    }
+    onSettled(isRejected);
+}
+
 function getOrComputeAndEvictOnFailure<T>(entries: Map<string, Promise<T>>, key: string, compute: () => Promise<T>): Promise<T> {
     const existing = entries.get(key);
     if (existing) return existing;
-    const pending = (async () => {
-        try {
-            return await compute();
-        } catch (error) {
-            if (entries.get(key) === pending) entries.delete(key);
-            throw error;
-        }
-    })();
+    const pending = Promise.try(compute);
     entries.set(key, pending);
+    void afterSettled(pending, (isRejected) => {
+        if (isRejected && entries.get(key) === pending) entries.delete(key);
+    });
     return pending;
 }
 
@@ -1771,15 +1782,11 @@ class PooledBackendController {
                 throw error;
             }
         })();
-        const tracked = (async () => {
-            try {
-                return await startPromise;
-            } finally {
-                if (this.starting === tracked) this.starting = null;
-            }
-        })();
-        this.starting = tracked;
-        return tracked;
+        this.starting = startPromise;
+        void afterSettled(startPromise, () => {
+            if (this.starting === startPromise) this.starting = null;
+        });
+        return startPromise;
     }
 
     private filterAllowedTools(rawTools: readonly unknown[]): unknown[] {
@@ -1866,17 +1873,11 @@ class PooledBackendController {
             this.cachedTools = collected;
             return collected;
         })();
-        const tracked = (async () => {
-            try {
-                return await fetchPromise;
-            } finally {
-                if (this.toolsRefreshInFlight === tracked) {
-                    this.toolsRefreshInFlight = null;
-                }
-            }
-        })();
-        this.toolsRefreshInFlight = tracked;
-        return tracked;
+        this.toolsRefreshInFlight = fetchPromise;
+        void afterSettled(fetchPromise, () => {
+            if (this.toolsRefreshInFlight === fetchPromise) this.toolsRefreshInFlight = null;
+        });
+        return fetchPromise;
     }
 
     matchingPendingCount(sessionId: string, requestId: JsonRpcId): number {
@@ -3535,7 +3536,7 @@ export async function startChatgptBackendPool(
                 {
                     ...options,
                     ensureCocoIndexDaemon,
-                    isExternalSwitching: (key, role) => switching.has(switchKey(key, role)),
+                    isExternalSwitching: (key, role) => switching.has(externalSwitchKey(key, role)),
                     inspectScopeActivity,
                     changeExternalWorkspace
                 },
@@ -3553,7 +3554,7 @@ export async function startChatgptBackendPool(
                   enrollments: browserTabs,
                   driver: options.browserContinuation.driver,
                   resolveScope(conversationKey, role) {
-                      if (switching.has(switchKey(conversationKey, role))) return null;
+                      if (switching.has(externalSwitchKey(conversationKey, role))) return null;
                       const binding = workspaceControl.get(conversationKey, role);
                       return binding && { conversationKey, role, workspace: binding.workspace, session: binding.session };
                   },

@@ -698,7 +698,7 @@ test(
             true
         );
         const released = Promise.withResolvers<void>();
-        let observedBeforeRelease = false;
+        let isObservedBeforeRelease = false;
         const created = createCommandsMcpServer({
             role: "worker",
             workspaceId: null,
@@ -719,7 +719,7 @@ test(
             beginWorkspaceCommand: goals.beginWorkspaceCommand,
             tryAcquireWorkspace: () =>
                 inertLease(() => {
-                    observedBeforeRelease = createChatgptGoalStore(goalStoreRoot).get(binding).goal?.verifiedChecks[0]?.stale === true;
+                    isObservedBeforeRelease = createChatgptGoalStore(goalStoreRoot).get(binding).goal?.verifiedChecks[0]?.stale === true;
                     released.resolve();
                 })
         });
@@ -737,7 +737,7 @@ test(
             );
             const taskId = augmented.task.taskId;
             await released.promise;
-            assert.equal(observedBeforeRelease, true);
+            assert.equal(isObservedBeforeRelease, true);
             const result = await client.experimental.tasks.getTaskResult(taskId, CallToolResultSchema);
             const payload = result.structuredContent as CommandResult;
             const terminal = await client.experimental.tasks.getTask(taskId);

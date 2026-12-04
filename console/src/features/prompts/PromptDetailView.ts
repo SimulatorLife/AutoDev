@@ -186,7 +186,7 @@ function promptHistoryEntries(
             className: "mb-4 flex flex-col gap-2",
             "aria-label": "Recent committed versions"
         },
-        ...history.versions.map((version) => promptVersionEntry(promptUrl, history, selectedVersion, version))
+        ...history.versions.map((version) => promptVersionEntry(version, history, selectedVersion, promptUrl))
     );
 }
 

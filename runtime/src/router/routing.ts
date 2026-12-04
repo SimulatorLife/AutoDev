@@ -1203,7 +1203,7 @@ export class RoutingPolicy {
         for (const [provider, models] of Object.entries(raw)) {
             if (!isRecord(models)) continue;
             for (const [role, model] of Object.entries(models)) {
-                if (nonEmptyString(model)) this.setAgentModel(provider, role, model);
+                if (isNonEmptyString(model)) this.setAgentModel(provider, role, model);
             }
         }
     }

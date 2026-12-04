@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { handleControlApiRequest } from "@simulatorlife/autodev-runtime/control-api";
+import { didHandleControlApiRequest } from "@simulatorlife/autodev-runtime/control-api";
 import { loadRouterState, setDefaultPersistenceManager } from "@simulatorlife/autodev-runtime/router/persistence";
 import { ROUTING_POLICY as routing } from "@simulatorlife/autodev-runtime/router/routing-state";
 
@@ -105,7 +105,7 @@ test("a Console role change reaches routing, is persisted, and survives restarts
     const stateFile = join(directory, "codex-router-state.json");
     const prior = routing.runtimeState();
     const server: Server = createServer((request, response) => {
-        void handleControlApiRequest(request, response, new URL(request.url ?? "/", "http://127.0.0.1").pathname);
+        void didHandleControlApiRequest(request, response, new URL(request.url ?? "/", "http://127.0.0.1").pathname);
     });
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     t.after(async () => {
@@ -182,7 +182,7 @@ test("a role change that cannot be persisted is not left steering routing", asyn
         model: "claude-opus-5-5"
     });
     const server: Server = createServer((request, response) => {
-        void handleControlApiRequest(request, response, new URL(request.url ?? "/", "http://127.0.0.1").pathname);
+        void didHandleControlApiRequest(request, response, new URL(request.url ?? "/", "http://127.0.0.1").pathname);
     });
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));

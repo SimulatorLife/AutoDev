@@ -131,10 +131,12 @@ test("workspace verification history must settle before command lease release", 
     const beginWorkspaceCommand =
         (workspace: string) =>
         ({ mayHaveChanged }: { mayHaveChanged: boolean }) => {
-            if (mayHaveChanged) {
-                observations.push(workspace);
-                throw new Error("verification record is unavailable");
+            if (!mayHaveChanged) {
+                return;
             }
+
+            observations.push(workspace);
+            throw new Error("verification record is unavailable");
         };
     const changed = await scheduler.submit(
         request("/workspace/a", "build", {

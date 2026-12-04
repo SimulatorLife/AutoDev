@@ -146,13 +146,13 @@ export function assertDeclaredPinsMatchContract(pyprojectSource: string): {
 
     const issues: string[] = [];
     if (numpySpec !== `==${EXPECTED_SCIENTIFIC_LOCK.numpy}`) {
-        issues.push(`numpy pin ${JSON.stringify(numpySpec ?? null)} ` + `!= ==${EXPECTED_SCIENTIFIC_LOCK.numpy}`);
+        issues.push(`numpy pin ${JSON.stringify(numpySpec ?? null)} != ==${EXPECTED_SCIENTIFIC_LOCK.numpy}`);
     }
     if (scipySpec !== `==${EXPECTED_SCIENTIFIC_LOCK.scipy}`) {
-        issues.push(`scipy pin ${JSON.stringify(scipySpec ?? null)} ` + `!= ==${EXPECTED_SCIENTIFIC_LOCK.scipy}`);
+        issues.push(`scipy pin ${JSON.stringify(scipySpec ?? null)} != ==${EXPECTED_SCIENTIFIC_LOCK.scipy}`);
     }
     if (statsmodelsSpec !== `==${EXPECTED_SCIENTIFIC_LOCK.statsmodels}`) {
-        issues.push(`statsmodels pin ${JSON.stringify(statsmodelsSpec ?? null)} ` + `!= ==${EXPECTED_SCIENTIFIC_LOCK.statsmodels}`);
+        issues.push(`statsmodels pin ${JSON.stringify(statsmodelsSpec ?? null)} != ==${EXPECTED_SCIENTIFIC_LOCK.statsmodels}`);
     }
     if (python !== EXPECTED_SCIENTIFIC_LOCK.python) {
         issues.push(`python pin ${JSON.stringify(python)} != ` + JSON.stringify(EXPECTED_SCIENTIFIC_LOCK.python));

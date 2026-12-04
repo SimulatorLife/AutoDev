@@ -17,7 +17,7 @@ import { accessSync, constants, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { isPathWithin, arePathsOverlapping, resolvePathWithExistingAncestor } from "@simulatorlife/autodev-data/files";
+import { arePathsOverlapping, isPathWithin, resolvePathWithExistingAncestor } from "@simulatorlife/autodev-data/files";
 import { findExecutable, findPnpmGlobalBinary } from "@simulatorlife/autodev-runtime/shared/executables";
 import { runCheckedCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess";
 

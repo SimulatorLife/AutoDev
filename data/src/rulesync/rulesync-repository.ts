@@ -1729,7 +1729,7 @@ export class RuleSyncRepository {
         }
         // A revision nobody committed is an unknown version, not an unavailable
         // history: the repository answered, and its answer was "no such commit".
-        if (tryGit(git, ["cat-file", "-e", `${versionHash}^${"{commit}"}`], 1024) === null) {
+        if (tryGit(git, ["cat-file", "-e", `${versionHash}^{commit}`], 1024) === null) {
             return { status: "not-found" };
         }
         const changedPaths = tryGit(git, ["diff-tree", "--root", "--no-commit-id", "--name-only", "-r", versionHash, "--", command.path], 8192);

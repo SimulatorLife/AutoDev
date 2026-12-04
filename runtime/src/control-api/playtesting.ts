@@ -613,7 +613,7 @@ function resolveVisualAssignment(batch: PlaytestBatch | null, episode: PlaytestE
     }
     if (batch.executionMode !== "autonomous-visual" || batch.workspaceId !== workspaceId || batch.batchId !== episode.batchId) {
         throw new PlaytestVisualAssignmentMismatchError(
-            "The episode's visual batch does not match the requested workspace, " + "batch, or execution mode."
+            "The episode's visual batch does not match the requested workspace, batch, or execution mode."
         );
     }
     const manifest = batch.assignmentInventory.manifest;
@@ -630,7 +630,7 @@ function resolveVisualAssignment(batch: PlaytestBatch | null, episode: PlaytestE
         provenance.source.targetId !== manifest.targetId ||
         provenance.source.targetOrigin !== manifest.targetOrigin
     ) {
-        throw new PlaytestVisualAssignmentMismatchError("The episode's visual assignment manifest does not match its " + "recorded identity.");
+        throw new PlaytestVisualAssignmentMismatchError("The episode's visual assignment manifest does not match its recorded identity.");
     }
     return {
         targetId: manifest.targetId,

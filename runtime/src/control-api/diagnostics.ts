@@ -19,7 +19,6 @@ import {
     CHATGPT_CONVERSATION_LOOKUP_PATH,
     delegatedTaskLookupSchema,
     exactTaskId,
-    TASK_LOOKUP_PATH,
     parseChatgptConversationReference,
     renderFleetScanReport,
     renderHookDenialsReport,
@@ -32,7 +31,8 @@ import {
     SESSION_HOOK_DENIAL_WINDOW_DAYS,
     SESSION_ITEMS_PAGE_DEFAULT,
     SESSION_ITEMS_PAGE_LIMIT,
-    SESSION_RECENT_LIMIT
+    SESSION_RECENT_LIMIT,
+    TASK_LOOKUP_PATH
 } from "@simulatorlife/autodev-core";
 import {
     buildSessionDiagnosticsReport,

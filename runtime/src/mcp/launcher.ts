@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
-import { isPathWithin, arePathsOverlapping, physicalPath } from "@simulatorlife/autodev-data/files";
+import { arePathsOverlapping, isPathWithin, physicalPath } from "@simulatorlife/autodev-data/files";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import {
     isExecutable,

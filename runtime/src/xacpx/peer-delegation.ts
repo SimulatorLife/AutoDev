@@ -665,7 +665,7 @@ export class PeerDelegationController {
                 });
                 if (!shouldProceed) return;
 
-                const promptText = `Peer delegation from ${record.originator.alias} ` + `(request ${record.requestId}):\n\n${record.task}`;
+                const promptText = `Peer delegation from ${record.originator.alias} (request ${record.requestId}):\n\n${record.task}`;
                 try {
                     const result = await this.deps.promptWorkerSession(liveTarget.sessionId, promptText);
                     await this.backfillIfRunning(record.requestId, {

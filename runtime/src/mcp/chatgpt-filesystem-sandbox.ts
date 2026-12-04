@@ -5,7 +5,7 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
-import { isPathWithin, arePathsOverlapping, physicalPath } from "@simulatorlife/autodev-data/files";
+import { arePathsOverlapping, isPathWithin, physicalPath } from "@simulatorlife/autodev-data/files";
 import { z } from "zod";
 
 import { findRuntimePackageDirectory } from "../shared/executables.ts";

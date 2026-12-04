@@ -1475,7 +1475,7 @@ test("SDK goal continuation fails closed when delegated work is active or unobse
         socket.on("data", (chunk: string) => {
             buffer += chunk;
             const newline = buffer.indexOf("\n");
-            if (newline < 0) return;
+            if (newline === -1) return;
             const request = JSON.parse(buffer.slice(0, newline));
             assert.equal(request.method, "task.list");
             assert.equal(request.params.activityOnly, true);
@@ -2135,11 +2135,11 @@ test("SDK goal continuation fails closed when delegated work is active or unobse
 test("only a signed ACP worker running for the goal can contribute scoped evidence", async () => {
     using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-delegate-"));
     const f = fixture(root.path);
-    const env = { HOME: f.home, CODEX_HOME: f.codexHome };
+    const environment = { HOME: f.home, CODEX_HOME: f.codexHome };
     const bind = (conversationKey: string) =>
         admitExternalWorkspace({
             codexHome: f.codexHome,
-            env,
+            env: environment,
             conversationKey,
             role: ROLE,
             workspace: f.projectA,
@@ -2149,7 +2149,7 @@ test("only a signed ACP worker running for the goal can contribute scoped eviden
     const unrelated = bind(B);
     const independent = admitExternalWorkspace({
         codexHome: f.codexHome,
-        env,
+        env: environment,
         conversationKey: "1234567890abcd567890abcd",
         role: ROLE,
         workspace: f.projectB,
@@ -2266,7 +2266,7 @@ test("only a signed ACP worker running for the goal can contribute scoped eviden
                     }
                 }
             },
-            { gatewayEnv: env, admission }
+            { gatewayEnv: environment, admission }
         );
         const validator = new Client({ name: "goal-delegate-validator", version: "1.0.0" });
         const worker = new Client({ name: "goal-delegate-worker", version: "1.0.0" });
@@ -2278,7 +2278,7 @@ test("only a signed ACP worker running for the goal can contribute scoped eviden
             );
         const grant = (session: string, cwd: string, parentCoordinator?: string, role = "validator") =>
             issueLaunchGrant({
-                env,
+                env: environment,
                 launchDirectory: cwd,
                 role,
                 session,
@@ -2311,8 +2311,8 @@ test("only a signed ACP worker running for the goal can contribute scoped eviden
                 });
                 assert.equal(result.isError === true, isError, JSON.stringify(result));
             };
-            const sandboxAvailable = process.platform === "darwin";
-            if (sandboxAvailable) {
+            const isSandboxAvailable = process.platform === "darwin";
+            if (isSandboxAvailable) {
                 await write("./change.txt", "initial");
                 assert.partialDeepStrictEqual(store.get(parent).goal?.verifiedChecks, [{ stale: false }]);
                 assert.deepEqual(store.get(parent).goal?.workspaceProgressOperations, []);
@@ -2321,8 +2321,8 @@ test("only a signed ACP worker running for the goal can contribute scoped eviden
             assert.partialDeepStrictEqual(store.get(parent).goal?.verifiedChecks, [{ stale: true }]);
             assert.partialDeepStrictEqual(store.get(unrelated).goal?.verifiedChecks, [{ stale: true }]);
             assert.partialDeepStrictEqual(store.get(independent).goal?.verifiedChecks, [{ stale: false }]);
-            assert.equal(store.get(parent).goal?.workspaceProgressOperations.length, sandboxAvailable ? 1 : 0);
-            if (sandboxAvailable) {
+            assert.equal(store.get(parent).goal?.workspaceProgressOperations.length, isSandboxAvailable ? 1 : 0);
+            if (isSandboxAvailable) {
                 await verify("root-validator", f.projectA, coordinator);
                 await write("./change.txt", "changed");
                 assert.partialDeepStrictEqual(store.get(parent).goal?.verifiedChecks.at(-1), { stale: false });
@@ -2339,7 +2339,7 @@ test("only a signed ACP worker running for the goal can contribute scoped eviden
             const progressBeforeFailure = store.get(parent).goal!.workspaceProgressOperations.length;
             const partialWrite = path.join(nested, "partial-write.txt");
             const failureContent = "report failure after writing";
-            if (sandboxAvailable) {
+            if (isSandboxAvailable) {
                 writeFileSync(partialWrite, failureContent);
                 await write("partial-write.txt", failureContent, true);
                 assert.partialDeepStrictEqual(store.get(parent).goal?.verifiedChecks.at(-1), { stale: false });
@@ -2725,7 +2725,7 @@ test("real SDK clients use unbound workspace tools and two isolated lazily provi
                 "set_goal",
                 {
                     ...invalidGoal,
-                    ...(rawCommand === undefined ? {} : { rawCommand })
+                    ...(rawCommand !== undefined && { rawCommand })
                 },
                 rawA
             );

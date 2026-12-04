@@ -14,8 +14,8 @@ import {
     workspaceDigestFromCommandInputs,
     workspaceDigestFromRevision
 } from "../src/mcp/command-input-revision.ts";
-import { type ApprovedCommandScope, commandSandboxProfile, runApprovedCommand } from "../src/mcp/commands-execution.ts";
 import type { CommandDefinition } from "../src/mcp/commands-catalogue.ts";
+import { type ApprovedCommandScope, commandSandboxProfile, runApprovedCommand } from "../src/mcp/commands-execution.ts";
 
 function fixture(parent = os.tmpdir()): { root: string; workspace: string; dispose(): void } {
     const root = realpathSync(mkdtempSync(path.join(parent, "autodev-input-revision-")));

@@ -524,12 +524,12 @@ test("a Gemini tab that shows the landing page is a sign-in to fix, not a change
     const utilities = await geminiModule<GeminiPageUtilities>("utils.js");
     if (utilities === null) return;
     const tab = geminiTab("https://gemini.google.com/u/0/");
-    let failure: (Error & { code?: string }) | null = null;
-    await withGeminiAccount(null, async () => {
+    const failure = await withGeminiAccount(null, async () => {
         try {
             await utilities.ensureGeminiPage(tab.page);
+            return null;
         } catch (error: unknown) {
-            failure = error as Error & { code?: string };
+            return error as Error & { code?: string };
         }
     });
     assert.ok(failure, "the landing page is refused");
@@ -543,12 +543,12 @@ test("a Gemini tab signed in as another account is reopened as the configured on
     const utilities = await geminiModule<GeminiPageUtilities>("utils.js");
     if (utilities === null) return;
     const tab = geminiTab("https://gemini.google.com/app");
-    let failure: (Error & { code?: string }) | null = null;
-    await withGeminiAccount("someone@example.com", async () => {
+    const failure = await withGeminiAccount("someone@example.com", async () => {
         try {
             await utilities.ensureGeminiPage(tab.page);
+            return null;
         } catch (error: unknown) {
-            failure = error as Error & { code?: string };
+            return error as Error & { code?: string };
         }
     });
     assert.deepEqual(tab.visited, ["https://gemini.google.com/app?authuser=someone%40example.com"]);

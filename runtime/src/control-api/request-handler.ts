@@ -3975,7 +3975,7 @@ async function patchProviderRole(
                 lastError: null
             },
             history: historyForResource(resource),
-            hasObservation: isObservedGeneration !== null
+            hasObservation: observedGeneration !== null
         });
         audit("ok", { ...auditChanges, previous }, undefined, auditReconciliation);
         sendJson(
@@ -4151,7 +4151,7 @@ function providerMutationReconciliation(
         view: buildReconciliationView({
             evidence,
             history: historyForResource(resource),
-            hasObservation: observed
+            hasObservation: isObserved
         })
     };
 }

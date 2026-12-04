@@ -14,7 +14,7 @@ Use the repository's documented commands, package manager, and authorized tools.
 8. **Dependencies:** Check for redundant, vulnerable, deprecated, or unnecessarily heavy dependencies and inconsistent versions; preserve lockfile integrity.
 9. **Architecture:** Resolve problematic circular dependencies and boundary violations.
 10. **Build:** Verify all applicable production builds.
-11. **Tests:** Run and fix all applicable unit, integration, E2E, and performance suites, in that order; address material coverage gaps.
+11. **Tests:** Run and fix all applicable unit, integration, E2E, and performance suites, in that order; address any/all failing tests fully and correctly.
 12. **Documentation:** Correct stale instructions, examples, configuration references, and implementation discrepancies.
 13. **Final verification:** Rerun all applicable checks against the final state and inspect Git status.
 

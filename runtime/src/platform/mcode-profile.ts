@@ -54,7 +54,7 @@ import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 
 import { isRecord } from "@simulatorlife/autodev-core";
-import { atomicWriteSync, arePathsOverlapping } from "@simulatorlife/autodev-data/files";
+import { arePathsOverlapping, atomicWriteSync } from "@simulatorlife/autodev-data/files";
 import { CANONICAL_TO_MCODE_TOOL_NAMES } from "@simulatorlife/autodev-runtime/shared/tool-names";
 
 import { runRulesyncGenerate } from "./runtime-files.ts";

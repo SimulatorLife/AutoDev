@@ -385,7 +385,7 @@ test("a worker's running delegated executions hold its retirement until they set
                             event["autodev.router.generation.active_executions"] === 1
                     )
             },
-            5_000
+            5000
         ),
         "generation A must outlive its scheduled drain while the delegate is active"
     );

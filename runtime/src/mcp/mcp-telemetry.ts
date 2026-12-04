@@ -537,7 +537,9 @@ export interface McpToolCallCorrelation {
   The AutoDev session ID the router also attributes, for trace joins.
   */
     readonly sessionId?: string | null;
-    /** Verified goal incarnation at admission; trace context only. */
+    /**
+    Verified goal incarnation at admission; trace context only.
+    */
     readonly goalId?: string | null;
 }
 
@@ -559,7 +561,9 @@ function correlationAttributes(correlation: McpToolCallCorrelation | undefined):
 
 export interface ToolCallOutcome {
     status: "ok" | "error";
-    /** Goal ID returned by the authenticated goal mutation owner (including replays). */
+    /**
+    Goal ID returned by the authenticated goal mutation owner (including replays).
+    */
     readonly resultGoalId?: string;
     // Per-invocation result, not a count of committed transitions or native delivery.
     readonly goalContinuation?:

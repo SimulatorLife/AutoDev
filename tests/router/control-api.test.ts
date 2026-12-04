@@ -24,8 +24,8 @@ import { GithubActionsAdapter, RuleSyncRepository } from "@simulatorlife/autodev
 import {
     CONTROL_API_PATHS,
     type ControlApiRequestOptions,
+    didHandleControlApiRequest,
     githubWorkflowsView,
-    handleControlApiRequest,
     setControlApiLiveAgentCountsSource,
     setControlApiProviderCheckSource,
     setControlApiProviderHealthSource,
@@ -151,7 +151,7 @@ function makeResponse() {
 
 async function call(method: string, url: string, options: Parameters<typeof makeRequest>[2] = {}, runtimeOptions: ControlApiRequestOptions = {}) {
     const response = makeResponse();
-    const handled = await handleControlApiRequest(
+    const handled = await didHandleControlApiRequest(
         makeRequest(method, url, options) as any,
         response as any,
         new URL(url, "http://127.0.0.1").pathname,

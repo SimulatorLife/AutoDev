@@ -231,9 +231,9 @@ test("the run-scoped playtest server reaches no client's global registration", (
     // declares it disabled and enables it for the run's own role.
     assert.ok(serverMap(source().mcpServers).playtest);
     for (const relativePath of Object.values(userLevelFiles)) {
-        const configuration = readMcpFile(join(home, relativePath));
-        const includesPlaytest = Object.hasOwn(configuration, "playtest");
-        assert.equal(includesPlaytest, false, relativePath);
+        const config = readMcpFile(join(home, relativePath));
+        const isIncludesPlaytest = Object.hasOwn(config, "playtest");
+        assert.equal(isIncludesPlaytest, false, relativePath);
     }
     assert.equal(declared("codexcli").playtest?.disabled, true);
 });

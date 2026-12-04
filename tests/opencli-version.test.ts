@@ -222,7 +222,7 @@ describe("the drift check", () => {
             "  - runtime",
             "# Patches AutoDev applies to dependencies.",
             "patchedDependencies:",
-            `  '${OPENCLI_PACKAGE}@0.0.1': patches/${OPENCLI_PACKAGE.split("/").join("__")}@0.0.1.patch`,
+            `  '${OPENCLI_PACKAGE}@0.0.1': patches/${OPENCLI_PACKAGE.replaceAll("/", "__")}@0.0.1.patch`,
             "  quota-axi@1.0.0: patches/quota-axi@1.0.0.patch",
             "skills:",
             "  dirs: []",

@@ -15,8 +15,8 @@ import { runCommand } from "@simulatorlife/autodev-runtime/shared/subprocess";
 
 import { handleControlApiDiagnosticsRequest, setControlApiDiagnosticsRouterStatusSource } from "../control-api/diagnostics.ts";
 import {
-    getControlApiAvailability,
     didHandleControlApiRequest,
+    getControlApiAvailability,
     setControlApiDiagnosticsHandler,
     setControlApiLiveSessionsSource,
     setControlApiProviderCheckSource,
@@ -49,9 +49,7 @@ const IS_MAIN = isEntryPoint(import.meta.url);
 async function closeRetiredXacpxIpcHandle(handle: XacpxOrchestrationIpcHandle): Promise<void> {
     try {
         await handle.close();
-    } catch {
-        return;
-    }
+    } catch {}
 }
 
 /**

@@ -268,7 +268,7 @@ function requiredIdentifier(
 ): number {
     const value = record[field];
     if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0) {
-        throw invalidRecord(GITHUB_WORKFLOW_RUN_RECORD, index, field);
+        throw invalidRecord(collection, index, field);
     }
     return value;
 }
@@ -298,10 +298,13 @@ function optionalString(
     return value;
 }
 
-function optionalNullableString(record: Record<string, unknown>, field: string, index: number): string | null {
+/**
+Nullable string fields only occur on workflow runs (`name`, `head_branch`, `conclusion`).
+*/
+function optionalNullableRunString(record: Record<string, unknown>, field: string, index: number): string | null {
     const value = record[field];
     if (value === undefined || value === null) return null;
-    if (typeof value !== "string") throw invalidRecord(collection, index, field);
+    if (typeof value !== "string") throw invalidRecord(GITHUB_WORKFLOW_RUN_RECORD, index, field);
     return value;
 }
 
@@ -327,14 +330,14 @@ function parseWorkflowRun(item: unknown, index: number): GithubWorkflowRun {
 
     return {
         id: requiredIdentifier(item, "id", GITHUB_WORKFLOW_RUN_RECORD, index),
-        name: optionalNullableString(item, "name", index),
+        name: optionalNullableRunString(item, "name", index),
         workflowId: requiredIdentifier(item, "workflow_id", GITHUB_WORKFLOW_RUN_RECORD, index),
         workflowPath: optionalString(item, "path", GITHUB_WORKFLOW_RUN_RECORD, index),
-        headBranch: optionalNullableString(item, "head_branch", index),
+        headBranch: optionalNullableRunString(item, "head_branch", index),
         headSha: optionalString(item, "head_sha", GITHUB_WORKFLOW_RUN_RECORD, index),
         event: requiredString(item, "event", GITHUB_WORKFLOW_RUN_RECORD, index),
         status: requiredString(item, "status", GITHUB_WORKFLOW_RUN_RECORD, index),
-        conclusion: optionalNullableString(item, "conclusion", index),
+        conclusion: optionalNullableRunString(item, "conclusion", index),
         htmlUrl: optionalString(item, "html_url", GITHUB_WORKFLOW_RUN_RECORD, index),
         createdAt: optionalString(item, "created_at", GITHUB_WORKFLOW_RUN_RECORD, index),
         updatedAt: optionalString(item, "updated_at", GITHUB_WORKFLOW_RUN_RECORD, index),
