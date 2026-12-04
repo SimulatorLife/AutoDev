@@ -169,6 +169,11 @@ function recentRunsSection({
 }): React.JSX.Element {
     const isNarrowed = listFilters.outcome !== "all";
     const outcomeCounts = countRunOutcomes(runs);
+    const outcomeOptions = RUN_OUTCOME_FILTERS.map((value) => ({
+        value,
+        label: RUN_OUTCOME_LABELS[value],
+        count: outcomeCounts[value]
+    }));
     return React.createElement(
         "div",
         { className: "flex flex-col gap-3" },
@@ -184,11 +189,7 @@ function recentRunsSection({
             { className: "flex flex-wrap items-center gap-3" },
             facetRow({
                 label: "Outcome:",
-                options: RUN_OUTCOME_FILTERS.map((value) => ({
-                    value,
-                    label: RUN_OUTCOME_LABELS[value],
-                    count: outcomeCounts[value]
-                })),
+                options: outcomeOptions,
                 selected: listFilters.outcome,
                 href: (value) => githubListHref({ ...listFilters, outcome: value }),
                 dataAttribute: "data-run-outcome"
@@ -223,6 +224,44 @@ function activeWorkflowsSubtitle(counts: Record<WorkflowStateFilter, number>): s
 }
 
 /**
+The notice that reports what the Actions API confirmed, and the repository
+the confirmation came from.
+*/
+function runtimeFactsNotice(repository: string | null | undefined): React.ReactElement {
+    const repositoryLabel = React.createElement("span", { className: "font-mono font-semibold text-success" }, repository ?? "configured workspace");
+    return React.createElement(
+        "div",
+        {
+            className: "rounded-lg border border-success/60 bg-success/10 p-4 text-xs text-success leading-relaxed",
+            role: "note",
+            "data-status": "available"
+        },
+        React.createElement(
+            "div",
+            {
+                // The badge and the message stack on a narrow window rather than
+                // sharing a line: side by side, the message had 120px to say
+                // that the Actions API was connected and that no mutation
+                // controls exist, and the repository name was cut off the edge
+                // of the callout with nothing to show that it was there.
+                className: "flex min-w-0 flex-col items-start gap-2 sm:flex-row sm:items-center"
+            },
+            React.createElement(StatusBadge, {
+                status: "ready",
+                label: "Actions API Connected"
+            }),
+            React.createElement(
+                "span",
+                { className: "min-w-0 break-words" },
+                "Authoritative read-only runtime state observed for ",
+                repositoryLabel,
+                ". Dispatch, cancel, rerun, and schedule mutation controls remain unimplemented."
+            )
+        )
+    );
+}
+
+/**
 The workflow definitions, with the facet that narrows them.
 
 The facet is offered only when the runtime facts were read. Without them
@@ -248,6 +287,26 @@ function workflowDefinitionsSection({
     readonly emptyMessage: string;
 }): React.JSX.Element {
     const isNarrowed = listFilters.state !== undefined && listFilters.state !== "all";
+    const stateFacet = runtimeFactsAvailable
+        ? React.createElement(
+              "div",
+              { className: "flex flex-wrap items-center gap-3" },
+              facetRow({
+                  label: "State:",
+                  options: WORKFLOW_STATE_FILTERS.map((value) => ({
+                      value,
+                      label: WORKFLOW_STATE_LABELS[value],
+                      count: stateCounts[value]
+                  })),
+                  selected: listFilters.state ?? "all",
+                  href: (value) => githubListHref({ ...listFilters, state: value }),
+                  dataAttribute: "data-workflow-state"
+              }),
+              isNarrowed
+                  ? React.createElement("span", { className: FILTER_SUMMARY_CLASS }, `Showing ${narrowed.length} of ${workflows.length} workflows`)
+                  : null
+          )
+        : null;
     return React.createElement(
         "div",
         null,
@@ -258,30 +317,7 @@ function workflowDefinitionsSection({
             },
             "Workflow Definitions"
         ),
-        runtimeFactsAvailable
-            ? React.createElement(
-                  "div",
-                  { className: "flex flex-wrap items-center gap-3" },
-                  facetRow({
-                      label: "State:",
-                      options: WORKFLOW_STATE_FILTERS.map((value) => ({
-                          value,
-                          label: WORKFLOW_STATE_LABELS[value],
-                          count: stateCounts[value]
-                      })),
-                      selected: listFilters.state ?? "all",
-                      href: (value) => githubListHref({ ...listFilters, state: value }),
-                      dataAttribute: "data-workflow-state"
-                  }),
-                  isNarrowed
-                      ? React.createElement(
-                            "span",
-                            { className: FILTER_SUMMARY_CLASS },
-                            `Showing ${narrowed.length} of ${workflows.length} workflows`
-                        )
-                      : null
-              )
-            : null,
+        stateFacet,
         React.createElement<DataTableProperties<GithubWorkflowDefinition>>(DataTable, {
             data: narrowed,
             columns,
@@ -600,28 +636,7 @@ export function GithubView({
         }
     ];
 
-    return React.createElement(
-        PageBody,
-        {
-            feature: "github",
-            attributes: {
-                "data-github-actions-facts-observed": runtimeFactsAvailable ? "true" : "false"
-            }
-        },
-        React.createElement(
-            StatGrid,
-            { columns: 2 },
-            React.createElement(StatCard, {
-                title: "Scheduled Workflows",
-                value: scheduledCount,
-                subtitle: "Declare an on.schedule cron trigger"
-            }),
-            React.createElement(StatCard, {
-                title: "Distinct Trigger Events",
-                value: uniqueEvents.size,
-                subtitle: "Observed across all workflow definitions"
-            })
-        ),
+    const runtimeStatsGrid =
         runtimeFactsAvailable && stats
             ? React.createElement(
                   StatGrid,
@@ -645,52 +660,48 @@ export function GithubView({
                       subtitle: activeWorkflowsSubtitle(stateCounts)
                   })
               )
-            : null,
-        runtimeFactsAvailable
-            ? React.createElement(
-                  "div",
-                  {
-                      className: "rounded-lg border border-success/60 bg-success/10 p-4 text-xs text-success leading-relaxed",
-                      role: "note",
-                      "data-status": "available"
-                  },
-                  React.createElement(
-                      "div",
-                      {
-                          // The badge and the message stack on a narrow window rather than
-                          // sharing a line: side by side, the message had 120px to say
-                          // that the Actions API was connected and that no mutation
-                          // controls exist, and the repository name was cut off the edge
-                          // of the callout with nothing to show that it was there.
-                          className: "flex min-w-0 flex-col items-start gap-2 sm:flex-row sm:items-center"
-                      },
-                      React.createElement(StatusBadge, {
-                          status: "ready",
-                          label: "Actions API Connected"
-                      }),
-                      React.createElement(
-                          "span",
-                          { className: "min-w-0 break-words" },
-                          "Authoritative read-only runtime state observed for ",
-                          React.createElement("span", { className: "font-mono font-semibold text-success" }, repository ?? "configured workspace"),
-                          ". Dispatch, cancel, rerun, and schedule mutation controls remain unimplemented."
-                      )
-                  )
-              )
-            : React.createElement(
-                  "div",
-                  {
-                      className: CALLOUT_WARNING_CLASS,
-                      role: "note",
-                      "data-status": runtimeStatus ?? "unavailable"
-                  },
-                  "Workflow enabled/disabled state, run history, run status, and run counts " +
-                      "require the GitHub Actions API and are not available without it. " +
-                      "Dispatch, cancel, rerun, and schedule mutation controls remain " +
-                      "unimplemented regardless. Only the workflow definitions and trigger " +
-                      "configuration observed in YAML are shown below." +
-                      (runtimeMessage ? ` (${runtimeMessage})` : "")
-              ),
+            : null;
+    const runtimeNotice = runtimeFactsAvailable
+        ? runtimeFactsNotice(repository)
+        : React.createElement(
+              "div",
+              {
+                  className: CALLOUT_WARNING_CLASS,
+                  role: "note",
+                  "data-status": runtimeStatus ?? "unavailable"
+              },
+              "Workflow enabled/disabled state, run history, run status, and run counts " +
+                  "require the GitHub Actions API and are not available without it. " +
+                  "Dispatch, cancel, rerun, and schedule mutation controls remain " +
+                  "unimplemented regardless. Only the workflow definitions and trigger " +
+                  "configuration observed in YAML are shown below." +
+                  (runtimeMessage ? ` (${runtimeMessage})` : "")
+          );
+
+    return React.createElement(
+        PageBody,
+        {
+            feature: "github",
+            attributes: {
+                "data-github-actions-facts-observed": runtimeFactsAvailable ? "true" : "false"
+            }
+        },
+        React.createElement(
+            StatGrid,
+            { columns: 2 },
+            React.createElement(StatCard, {
+                title: "Scheduled Workflows",
+                value: scheduledCount,
+                subtitle: "Declare an on.schedule cron trigger"
+            }),
+            React.createElement(StatCard, {
+                title: "Distinct Trigger Events",
+                value: uniqueEvents.size,
+                subtitle: "Observed across all workflow definitions"
+            })
+        ),
+        runtimeStatsGrid,
+        runtimeNotice,
         workflowDefinitionsSection({
             listFilters,
             workflows,

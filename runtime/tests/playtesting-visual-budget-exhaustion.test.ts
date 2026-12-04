@@ -167,8 +167,10 @@ function observedDriver(artifacts: PlaytestArtifactStore): PlaytestVisualDriverO
 }
 
 test("a visual episode that exhausts an approved budget is truncated, not a runtime failure", async () => {
-    const visualRoot = realpathSync(mkdtempSync(path.join(tmpdir(), "visual-budget-exhaustion-")));
-    const artifactRoot = realpathSync(mkdtempSync(path.join(tmpdir(), "visual-budget-exhaustion-artifacts-")));
+    const visualTemporaryDirectory = tmpdir();
+    const visualRoot = realpathSync(mkdtempSync(path.join(visualTemporaryDirectory, "visual-budget-exhaustion-")));
+    const artifactTemporaryDirectory = tmpdir();
+    const artifactRoot = realpathSync(mkdtempSync(path.join(artifactTemporaryDirectory, "visual-budget-exhaustion-artifacts-")));
     const episodes: PlaytestEpisode[] = [];
     try {
         const visualTargetRepository = new WorkspaceVisualPlaytestTargetRepository(visualRoot);

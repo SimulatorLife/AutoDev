@@ -298,7 +298,8 @@ async function verifyWithDeadline(
         if (!(error instanceof ControlApiUnavailableError) || Date.now() >= deadline) {
             throw error;
         }
-        await sleepImpl(Math.min(retryDelayMs, Math.max(1, deadline - Date.now())));
+        const retryDelay = Math.min(retryDelayMs, Math.max(1, deadline - Date.now()));
+        await sleepImpl(retryDelay);
         await verifyWithDeadline(config, fetchImpl, timeoutMs, deadline, retryDelayMs, sleepImpl);
     }
 }

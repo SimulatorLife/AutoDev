@@ -44,6 +44,8 @@ function admissionsStatus(admissions: ExternalWorkspaceAdmissionsStatus | null):
 }
 
 function bindingCard(binding: ExternalWorkspaceBindingView, revision: string): React.ReactElement {
+    const conversationValue = React.createElement("span", { className: "font-mono text-sm" }, binding.conversationKey);
+    const workspaceValue = React.createElement("span", { className: "break-all font-mono text-sm" }, binding.workspace);
     return React.createElement(
         "div",
         {
@@ -54,18 +56,10 @@ function bindingCard(binding: ExternalWorkspaceBindingView, revision: string): R
         React.createElement(
             DetailGrid,
             { columns: 3 },
-            React.createElement(
-                DetailValue,
-                { label: "Conversation" },
-                React.createElement("span", { className: "font-mono text-sm" }, binding.conversationKey)
-            ),
+            React.createElement(DetailValue, { label: "Conversation" }, conversationValue),
             React.createElement(DetailValue, { label: "Role" }, binding.role),
             React.createElement(DetailValue, { label: "Admitted by" }, binding.admittedBy),
-            React.createElement(
-                DetailValue,
-                { label: "Workspace", rowClassName: "sm:col-span-2" },
-                React.createElement("span", { className: "break-all font-mono text-sm" }, binding.workspace)
-            ),
+            React.createElement(DetailValue, { label: "Workspace", rowClassName: "sm:col-span-2" }, workspaceValue),
             React.createElement(DetailValue, { label: "Expires" }, binding.expiresAt)
         ),
         React.createElement(
@@ -131,6 +125,7 @@ function pendingApprovalForm(request: PendingExternalWorkspaceRequest, revision:
 }
 
 function pendingCard(request: PendingExternalWorkspaceRequest, revision: string): React.ReactElement {
+    const conversationValue = React.createElement("span", { className: "font-mono text-sm" }, request.conversationKey);
     return React.createElement(
         "div",
         {
@@ -141,11 +136,7 @@ function pendingCard(request: PendingExternalWorkspaceRequest, revision: string)
         React.createElement(
             DetailGrid,
             { columns: 3 },
-            React.createElement(
-                DetailValue,
-                { label: "Pending conversation" },
-                React.createElement("span", { className: "font-mono text-sm" }, request.conversationKey)
-            ),
+            React.createElement(DetailValue, { label: "Pending conversation" }, conversationValue),
             React.createElement(DetailValue, { label: "Role" }, request.role),
             React.createElement(DetailValue, { label: "Last seen" }, request.lastSeenAt)
         ),
@@ -153,9 +144,130 @@ function pendingCard(request: PendingExternalWorkspaceRequest, revision: string)
     );
 }
 
+function admissionsBody(admissions: ExternalWorkspaceAdmissionsStatus, selectableRoles: readonly string[]): React.ReactElement {
+    const activeBindings = React.createElement(
+        "div",
+        { className: "flex flex-col gap-2" },
+        React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Active conversation bindings"),
+        admissions.bindings.length === 0
+            ? React.createElement("p", { className: MUTED_BODY_CLASS }, "No external conversations are currently bound to a workspace.")
+            : React.createElement(
+                  "div",
+                  { className: "flex flex-col gap-3" },
+                  ...admissions.bindings.map((binding) => bindingCard(binding, admissions.revision))
+              )
+    );
+    const pendingRequests =
+        admissions.pending.length > 0
+            ? React.createElement(
+                  "div",
+                  { className: "flex flex-col gap-2" },
+                  React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Pending unbound conversations"),
+                  React.createElement(
+                      "div",
+                      { className: "flex flex-col gap-2" },
+                      ...admissions.pending.map((request) => pendingCard(request, admissions.revision))
+                  )
+              )
+            : null;
+    const conversationKeyInput = React.createElement("input", {
+        name: "conversationKey",
+        type: "text",
+        required: true,
+        pattern: "[0-9a-f]{24}",
+        placeholder: "0123456789abcdef01234567",
+        className: FIELD_CLASS
+    });
+    const roleOptions = selectableRoles.map((role) => React.createElement("option", { key: role, value: role }, role));
+    const roleSelect = React.createElement(
+        "select",
+        {
+            name: "role",
+            className: FIELD_CLASS,
+            defaultValue: selectableRoles[0]
+        },
+        ...roleOptions
+    );
+    const workspaceInput = React.createElement("input", {
+        name: "workspace",
+        type: "text",
+        required: true,
+        placeholder: "Absolute path to project directory",
+        className: FIELD_CLASS
+    });
+    const rebindCheckbox = React.createElement("input", {
+        name: "rebind",
+        type: "checkbox",
+        value: "1"
+    });
+    const admitForm = React.createElement(
+        "form",
+        {
+            method: "POST",
+            action: ACTION,
+            className: "flex flex-col gap-3 rounded border border-border p-3"
+        },
+        React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Admit conversation to workspace"),
+        React.createElement("input", {
+            type: "hidden",
+            name: "action",
+            value: "admit"
+        }),
+        React.createElement("input", {
+            type: "hidden",
+            name: "expectedRevision",
+            value: admissions.revision
+        }),
+        React.createElement(
+            "div",
+            { className: "grid gap-3 sm:grid-cols-3" },
+            React.createElement("label", { className: "flex flex-col gap-1 text-sm" }, "Conversation digest (24 hex chars)", conversationKeyInput),
+            React.createElement("label", { className: "flex flex-col gap-1 text-sm" }, "Role", roleSelect),
+            React.createElement("label", { className: "flex flex-col gap-1 text-sm" }, "Workspace directory (absolute path)", workspaceInput)
+        ),
+        React.createElement(
+            "div",
+            {
+                className: "flex flex-wrap items-center justify-between gap-3"
+            },
+            React.createElement(
+                "label",
+                { className: "flex items-center gap-2 text-sm" },
+                rebindCheckbox,
+                "Rebind if already authorized (creates new scope; never moves tasks)"
+            ),
+            React.createElement(Button, { type: "submit", variant: "secondary" }, "Admit workspace")
+        )
+    );
+    return React.createElement(React.Fragment, null, activeBindings, pendingRequests, admitForm);
+}
+
 export function ExternalWorkspaceAdmissionsPanel({ admissions, roles }: ExternalWorkspaceAdmissionsPanelProperties): React.JSX.Element {
     const verdict = admissionsStatus(admissions);
     const selectableRoles = roles.length > 0 ? roles : ["orchestrator"];
+    const heading = React.createElement(
+        "h2",
+        {
+            id: "external-workspace-admissions-heading",
+            className: SECTION_HEADING_CLASS
+        },
+        "External Workspace Admissions"
+    );
+    const header = React.createElement(
+        "div",
+        { className: "flex flex-wrap items-center justify-between gap-3" },
+        heading,
+        React.createElement(StatusBadge, verdict)
+    );
+    const description = React.createElement(
+        "p",
+        { className: MUTED_BODY_CLASS },
+        "Unbound external conversations can discover tools but cannot execute workspace-dependent MCP calls until an operator authorizes a workspace directory here or via `autodev gateway external admit`. Rebinding mints a fresh scope and never moves existing tasks."
+    );
+    const body =
+        admissions === null
+            ? React.createElement("p", { className: MUTED_BODY_CLASS }, "External workspace admission state is unavailable.")
+            : admissionsBody(admissions, selectableRoles);
     return React.createElement(
         "section",
         {
@@ -163,132 +275,8 @@ export function ExternalWorkspaceAdmissionsPanel({ admissions, roles }: External
             "aria-labelledby": "external-workspace-admissions-heading",
             "data-external-workspace-admissions-status": verdict.label
         },
-        React.createElement(
-            "div",
-            { className: "flex flex-wrap items-center justify-between gap-3" },
-            React.createElement(
-                "h2",
-                {
-                    id: "external-workspace-admissions-heading",
-                    className: SECTION_HEADING_CLASS
-                },
-                "External Workspace Admissions"
-            ),
-            React.createElement(StatusBadge, verdict)
-        ),
-        React.createElement(
-            "p",
-            { className: MUTED_BODY_CLASS },
-            "Unbound external conversations can discover tools but cannot execute workspace-dependent MCP calls until an operator authorizes a workspace directory here or via `autodev gateway external admit`. Rebinding mints a fresh scope and never moves existing tasks."
-        ),
-        admissions === null
-            ? React.createElement("p", { className: MUTED_BODY_CLASS }, "External workspace admission state is unavailable.")
-            : React.createElement(
-                  React.Fragment,
-                  null,
-                  React.createElement(
-                      "div",
-                      { className: "flex flex-col gap-2" },
-                      React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Active conversation bindings"),
-                      admissions.bindings.length === 0
-                          ? React.createElement("p", { className: MUTED_BODY_CLASS }, "No external conversations are currently bound to a workspace.")
-                          : React.createElement(
-                                "div",
-                                { className: "flex flex-col gap-3" },
-                                ...admissions.bindings.map((binding) => bindingCard(binding, admissions.revision))
-                            )
-                  ),
-                  admissions.pending.length > 0
-                      ? React.createElement(
-                            "div",
-                            { className: "flex flex-col gap-2" },
-                            React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Pending unbound conversations"),
-                            React.createElement(
-                                "div",
-                                { className: "flex flex-col gap-2" },
-                                ...admissions.pending.map((request) => pendingCard(request, admissions.revision))
-                            )
-                        )
-                      : null,
-                  React.createElement(
-                      "form",
-                      {
-                          method: "POST",
-                          action: ACTION,
-                          className: "flex flex-col gap-3 rounded border border-border p-3"
-                      },
-                      React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Admit conversation to workspace"),
-                      React.createElement("input", {
-                          type: "hidden",
-                          name: "action",
-                          value: "admit"
-                      }),
-                      React.createElement("input", {
-                          type: "hidden",
-                          name: "expectedRevision",
-                          value: admissions.revision
-                      }),
-                      React.createElement(
-                          "div",
-                          { className: "grid gap-3 sm:grid-cols-3" },
-                          React.createElement(
-                              "label",
-                              { className: "flex flex-col gap-1 text-sm" },
-                              "Conversation digest (24 hex chars)",
-                              React.createElement("input", {
-                                  name: "conversationKey",
-                                  type: "text",
-                                  required: true,
-                                  pattern: "[0-9a-f]{24}",
-                                  placeholder: "0123456789abcdef01234567",
-                                  className: FIELD_CLASS
-                              })
-                          ),
-                          React.createElement(
-                              "label",
-                              { className: "flex flex-col gap-1 text-sm" },
-                              "Role",
-                              React.createElement(
-                                  "select",
-                                  {
-                                      name: "role",
-                                      className: FIELD_CLASS,
-                                      defaultValue: selectableRoles[0]
-                                  },
-                                  ...selectableRoles.map((role) => React.createElement("option", { key: role, value: role }, role))
-                              )
-                          ),
-                          React.createElement(
-                              "label",
-                              { className: "flex flex-col gap-1 text-sm" },
-                              "Workspace directory (absolute path)",
-                              React.createElement("input", {
-                                  name: "workspace",
-                                  type: "text",
-                                  required: true,
-                                  placeholder: "Absolute path to project directory",
-                                  className: FIELD_CLASS
-                              })
-                          )
-                      ),
-                      React.createElement(
-                          "div",
-                          {
-                              className: "flex flex-wrap items-center justify-between gap-3"
-                          },
-                          React.createElement(
-                              "label",
-                              { className: "flex items-center gap-2 text-sm" },
-                              React.createElement("input", {
-                                  name: "rebind",
-                                  type: "checkbox",
-                                  value: "1"
-                              }),
-                              "Rebind if already authorized (creates new scope; never moves tasks)"
-                          ),
-                          React.createElement(Button, { type: "submit", variant: "secondary" }, "Admit workspace")
-                      )
-                  )
-              )
+        header,
+        description,
+        body
     );
 }

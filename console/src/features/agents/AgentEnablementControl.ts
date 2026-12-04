@@ -93,6 +93,7 @@ export function AgentEnablementControl({
     readonly convergence: AgentConvergence;
 }): React.JSX.Element {
     const presentation = presentationFor(enablement);
+    const nextEnabledValue = String(presentation.nextEnabled);
     // One string for both the accessible name and the hover title.
     //
     // The name has to carry the state and the action, because the pill shows the
@@ -130,7 +131,7 @@ export function AgentEnablementControl({
             React.createElement("input", {
                 type: "hidden",
                 name: "enabled",
-                value: String(presentation.nextEnabled)
+                value: nextEnabledValue
             }),
             React.createElement("input", {
                 type: "hidden",

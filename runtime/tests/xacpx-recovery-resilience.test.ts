@@ -162,6 +162,15 @@ function createScriptedAcpTransport(
     };
 }
 
+/**
+A fresh temporary directory for one test, with symlinks resolved so the
+path the runtime sees is the path the test asserts on.
+*/
+function makeTemporaryRoot(prefix: string): string {
+    const directory = tmpdir();
+    return realpathSync(mkdtempSync(path.join(directory, prefix)));
+}
+
 function makeSubagentPolicy(providers: readonly string[]): RoutingPolicy {
     const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} });
     for (const id of policy.providerIds()) {
@@ -260,7 +269,7 @@ test("CommandProcessTree.terminate retries transient snapshot failures within bu
 });
 
 test("mid-turn Antigravity quota banner cools provider, preserves partial output, settles cleanly, and reallocates next task", async () => {
-    const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-ag-quota-")));
+    const root = makeTemporaryRoot("autodev-ag-quota-");
     const journalDirectory = path.join(root, "journal");
     const socketPath = path.join(root, "ipc.sock");
     const policy = makeSubagentPolicy(["antigravity-gemini", "copilot"]);
@@ -341,7 +350,7 @@ test("mid-turn Antigravity quota banner cools provider, preserves partial output
 });
 
 test("delegated turns report running worker operations until their turn settles", async () => {
-    const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-ops-")));
+    const root = makeTemporaryRoot("autodev-ops-");
     const socketPath = path.join(root, "ipc.sock");
     const policy = makeSubagentPolicy(["copilot"]);
     COOLDOWNS.clear("copilot");
@@ -397,7 +406,7 @@ test("delegated turns report running worker operations until their turn settles"
 });
 
 test("OpenCLI durable execution store handles lost responses, idempotency, graceful shutdown, and crash fail-closed", async (t) => {
-    const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-opencli-store-")));
+    const root = makeTemporaryRoot("autodev-opencli-store-");
     t.after(() => rmSync(root, { recursive: true, force: true }));
     const storeDirectory = path.join(root, "opencli-executions");
     const store = new OpencliExecutionStore(storeDirectory, "instance-1");
@@ -578,7 +587,7 @@ test("OpenCLI durable execution store handles lost responses, idempotency, grace
 });
 
 test("scoped autonomous recovery isolates unresolved paths, preserves healthy persistent workers, and auto-reconciles OpenCLI and ACP settlement", async () => {
-    const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-scoped-rec-")));
+    const root = makeTemporaryRoot("autodev-scoped-rec-");
     const packageA = path.join(root, "pkg-a");
     const packageB = path.join(root, "pkg-b");
     mkdirSync(packageA);
@@ -730,7 +739,7 @@ test("scoped autonomous recovery isolates unresolved paths, preserves healthy pe
 });
 
 test("startup unleased journal reconciliation clears settled journals and preserves genuinely failed ones", async () => {
-    const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-unleased-")));
+    const root = makeTemporaryRoot("autodev-unleased-");
     const journalDirectory = path.join(root, "journal");
     const ws = path.join(root, "ws");
     mkdirSync(ws);
@@ -825,7 +834,7 @@ test("startup unleased journal reconciliation clears settled journals and preser
 });
 
 test("Commands MCP lease detects PID reuse via OS start identity and scheduler auto-reconciles late supervisor settlement", async () => {
-    const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-cmd-lease-")));
+    const root = makeTemporaryRoot("autodev-cmd-lease-");
     const runDirectory = path.join(root, "run");
     mkdirSync(runDirectory, { mode: 0o700 });
     try {
@@ -945,7 +954,7 @@ test("Commands MCP lease detects PID reuse via OS start identity and scheduler a
 });
 
 test("ChatGPT backend pool recycles stale xacpx frontend once on ORCHESTRATION_SESSION_GENERATION_LOST", async (t) => {
-    const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-pool-recycle-")));
+    const root = makeTemporaryRoot("autodev-pool-recycle-");
     t.after(() => rmSync(root, { recursive: true, force: true }));
     const counterFile = path.join(root, "spawns.txt");
     const fakeXacpx = path.join(root, "fake-xacpx.mjs");
@@ -1067,7 +1076,7 @@ rl.on("line", (line) => {
 });
 
 test("Control API /control/diagnostics/recovery and CLI xacpx list expose actionable recovery status", async (t) => {
-    const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-diag-rec-")));
+    const root = makeTemporaryRoot("autodev-diag-rec-");
     t.after(() => rmSync(root, { recursive: true, force: true }));
     const codexHome = path.join(root, "codex");
     const runDirectory = path.join(codexHome, "run");
@@ -1147,7 +1156,7 @@ test("Control API /control/diagnostics/recovery and CLI xacpx list expose action
 });
 
 test("XACPX OpenCLI settled failures do not quarantine and unsettled OpenCLI turns auto-reconcile via authority", async () => {
-    const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-xacpx-opencli-")));
+    const root = makeTemporaryRoot("autodev-xacpx-opencli-");
     const journalDirectory = path.join(root, "journal");
     const socketPath = path.join(root, "ipc.sock");
     const policy = makeSubagentPolicy(["opencli-chatgpt"]);

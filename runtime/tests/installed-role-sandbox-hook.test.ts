@@ -36,14 +36,12 @@ function installedCodexHome(): string {
         mkdirSync(path.dirname(target), { recursive: true });
         copyFileSync(path.join(repositoryRoot, module), target);
     }
-    writeFileSync(
-        path.join(source, "package.json"),
-        renderRuntimeMirrorPackage({
-            runtimePackage: JSON.parse(readFileSync(path.join(repositoryRoot, "runtime/package.json"), "utf8")),
-            materialized: new Set(RUNTIME_MODULES)
-        }),
-        "utf8"
-    );
+    const runtimePackagePath = path.join(repositoryRoot, "runtime/package.json");
+    const renderedPackage = renderRuntimeMirrorPackage({
+        runtimePackage: JSON.parse(readFileSync(runtimePackagePath, "utf8")),
+        materialized: new Set(RUNTIME_MODULES)
+    });
+    writeFileSync(path.join(source, "package.json"), renderedPackage, "utf8");
     // The installed modules resolve their workspace packages through the
     // `node_modules` the installer links beside the mirror root.
     symlinkSync(path.join(repositoryRoot, "runtime/node_modules"), path.join(source, "node_modules"), "dir");

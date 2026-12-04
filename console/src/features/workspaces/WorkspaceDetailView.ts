@@ -123,17 +123,17 @@ panel keeps them apart -- an unobserved workspace is missing evidence
 rather than an idle one.
 */
 function ConfigPanel({ workspace }: { readonly workspace: ControlApiWorkspaceRecord }): React.JSX.Element {
+    const availabilityBadge = React.createElement(StatusBadge, {
+        status: workspaceAvailabilityBadgeVariant(workspace.runtime),
+        label: workspaceAvailabilityBadgeLabel(workspace.runtime)
+    });
+    const requestCell = React.createElement(WorkspaceRequestCell, {
+        workspaceId: workspace.id
+    });
     return React.createElement(
         DetailGrid,
         { columns: 2, label: "Workspace facts" },
-        React.createElement(
-            DetailValue,
-            { label: "Runtime availability" },
-            React.createElement(StatusBadge, {
-                status: workspaceAvailabilityBadgeVariant(workspace.runtime),
-                label: workspaceAvailabilityBadgeLabel(workspace.runtime)
-            })
-        ),
+        React.createElement(DetailValue, { label: "Runtime availability" }, availabilityBadge),
         React.createElement(
             DetailValue,
             { label: "Requests (24h)" },
@@ -142,9 +142,7 @@ function ConfigPanel({ workspace }: { readonly workspace: ControlApiWorkspaceRec
             // different words for the same fact.
             React.createElement(WorkspaceRequestTelemetryProvider, {
                 workspaceIds: [workspace.id],
-                children: React.createElement(WorkspaceRequestCell, {
-                    workspaceId: workspace.id
-                })
+                children: requestCell
             })
         )
     );
@@ -308,6 +306,37 @@ export function WorkspaceDetailView({
 
     const status = currentUnavailable === undefined ? workspaceApprovalStatus(currentApproval) : "unavailable";
 
+    const identityHeader = React.createElement(
+        "div",
+        null,
+        React.createElement("p", { className: ENTITY_EYEBROW_CLASS }, "Workspace"),
+        React.createElement(EntityTitle, undefined, workspace.id)
+    );
+    const workspaceStatusBadge = React.createElement(StatusBadge, {
+        status: "configured",
+        label: currentWorkspaceEnabled ? "Enabled" : "Disabled"
+    });
+    const workspaceConfigBody = React.createElement(
+        "div",
+        { className: "mt-3 flex flex-col gap-4" },
+        React.createElement(WorkspaceConfigForm, {
+            workspace,
+            revision,
+            catalogStatus,
+            returnTo: workspacePath(workspace.id)
+        }),
+        React.createElement(ConfigPanel, { workspace })
+    );
+    const approvalHeader = React.createElement(
+        "div",
+        { className: "flex flex-wrap items-center justify-between gap-3" },
+        React.createElement("h2", { className: SECTION_HEADING_CLASS }, "Playtesting approval"),
+        React.createElement(StatusBadge, {
+            status: workspaceApprovalBadgeVariant(status),
+            label: workspaceApprovalBadgeLabel(status)
+        })
+    );
+
     let approvalBody: React.ReactNode;
     if (currentUnavailable !== undefined) {
         approvalBody = React.createElement(ApprovalUnavailableNotice, {
@@ -405,20 +434,7 @@ export function WorkspaceDetailView({
         React.createElement(
             "section",
             { className: DETAIL_PANEL_CLASS },
-            React.createElement(
-                "div",
-                { className: "flex flex-wrap items-start justify-between gap-4" },
-                React.createElement(
-                    "div",
-                    null,
-                    React.createElement("p", { className: ENTITY_EYEBROW_CLASS }, "Workspace"),
-                    React.createElement(EntityTitle, undefined, workspace.id)
-                ),
-                React.createElement(StatusBadge, {
-                    status: "configured",
-                    label: currentWorkspaceEnabled ? "Enabled" : "Disabled"
-                })
-            )
+            React.createElement("div", { className: "flex flex-wrap items-start justify-between gap-4" }, identityHeader, workspaceStatusBadge)
         ),
         currentControlFailed ? React.createElement(ControlFailureNotice, { refusal: currentRefusal }) : null,
         React.createElement(
@@ -444,17 +460,7 @@ export function WorkspaceDetailView({
                       status: reconciliation.status,
                       history: reconciliation.history
                   }),
-            React.createElement(
-                "div",
-                { className: "mt-3 flex flex-col gap-4" },
-                React.createElement(WorkspaceConfigForm, {
-                    workspace,
-                    revision,
-                    catalogStatus,
-                    returnTo: workspacePath(workspace.id)
-                }),
-                React.createElement(ConfigPanel, { workspace })
-            )
+            workspaceConfigBody
         ),
         React.createElement(
             "section",
@@ -462,15 +468,7 @@ export function WorkspaceDetailView({
                 className: DETAIL_PANEL_CLASS,
                 "data-section": "workspace-playtesting-approval"
             },
-            React.createElement(
-                "div",
-                { className: "flex flex-wrap items-center justify-between gap-3" },
-                React.createElement("h2", { className: SECTION_HEADING_CLASS }, "Playtesting approval"),
-                React.createElement(StatusBadge, {
-                    status: workspaceApprovalBadgeVariant(status),
-                    label: workspaceApprovalBadgeLabel(status)
-                })
-            ),
+            approvalHeader,
             React.createElement("div", { className: "mt-3 flex flex-col gap-4" }, approvalBody)
         ),
         React.createElement(WorkspaceVisualPlaytestTargetManager, {

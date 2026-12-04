@@ -84,6 +84,27 @@ function LimitStepper({
     readonly value: AxisValue;
     readonly provider: string;
 }): React.JSX.Element {
+    const decreaseProperties: React.ComponentProps<typeof Button> = {
+        type: "submit",
+        name: `set${axis.name.charAt(0).toUpperCase()}${axis.name.slice(1)}`,
+        value: String(stepped(value, -1)),
+        size: "icon",
+        className: STEP_BUTTON_CLASS,
+        ariaLabel: `Decrease ${axis.label.toLowerCase()} for ${provider}`,
+        title: `Decrease ${axis.label.toLowerCase()}`,
+        dataAttributes: { "data-step": `${provider}-${axis.name}-minus` }
+    };
+    const increaseProperties: React.ComponentProps<typeof Button> = {
+        type: "submit",
+        name: `set${axis.name.charAt(0).toUpperCase()}${axis.name.slice(1)}`,
+        value: String(stepped(value, 1)),
+        size: "icon",
+        className: STEP_BUTTON_CLASS,
+        ariaLabel: `Increase ${axis.label.toLowerCase()} for ${provider}`,
+        title: `Increase ${axis.label.toLowerCase()}`,
+        dataAttributes: { "data-step": `${provider}-${axis.name}-plus` }
+    };
+    const valueLabel = display(value);
     return React.createElement(
         "div",
         {
@@ -100,20 +121,7 @@ function LimitStepper({
         React.createElement(
             "span",
             { className: "flex shrink-0 items-center gap-1" },
-            React.createElement(
-                Button,
-                {
-                    type: "submit",
-                    name: `set${axis.name.charAt(0).toUpperCase()}${axis.name.slice(1)}`,
-                    value: String(stepped(value, -1)),
-                    size: "icon",
-                    className: STEP_BUTTON_CLASS,
-                    ariaLabel: `Decrease ${axis.label.toLowerCase()} for ${provider}`,
-                    title: `Decrease ${axis.label.toLowerCase()}`,
-                    dataAttributes: { "data-step": `${provider}-${axis.name}-minus` }
-                },
-                "−"
-            ),
+            React.createElement(Button, decreaseProperties, "−"),
             React.createElement(
                 "span",
                 {
@@ -121,22 +129,9 @@ function LimitStepper({
                     "data-limit-value": `${provider}-${axis.name}`,
                     ...(value === null && { title: "Unlimited" })
                 },
-                display(value)
+                valueLabel
             ),
-            React.createElement(
-                Button,
-                {
-                    type: "submit",
-                    name: `set${axis.name.charAt(0).toUpperCase()}${axis.name.slice(1)}`,
-                    value: String(stepped(value, 1)),
-                    size: "icon",
-                    className: STEP_BUTTON_CLASS,
-                    ariaLabel: `Increase ${axis.label.toLowerCase()} for ${provider}`,
-                    title: `Increase ${axis.label.toLowerCase()}`,
-                    dataAttributes: { "data-step": `${provider}-${axis.name}-plus` }
-                },
-                "+"
-            )
+            React.createElement(Button, increaseProperties, "+")
         )
     );
 }
@@ -156,6 +151,9 @@ function ProviderDisabledToggle({
     readonly provider: ControlApiProviderRecord;
     readonly returnTo: string;
 }): React.JSX.Element {
+    const toggleDot = React.createElement("span", {
+        className: `h-2 w-2 rounded-full transition-transform ${provider.disabled ? "bg-accent" : "bg-fg-muted"}`
+    });
     return React.createElement(
         // A write surface inside a table cell is a group of controls rather
         // than a landmark: the operator finds it in the cell, and an
@@ -204,9 +202,7 @@ function ProviderDisabledToggle({
                     }`,
                     "aria-hidden": "true"
                 },
-                React.createElement("span", {
-                    className: `h-2 w-2 rounded-full transition-transform ${provider.disabled ? "bg-accent" : "bg-fg-muted"}`
-                })
+                toggleDot
             ),
             provider.disabled ? "Enable" : "Disable"
         ),
@@ -237,6 +233,39 @@ export function ProviderLimitsControls({
     readonly returnTo: string;
 }): React.JSX.Element {
     const isUnlimited = provider.agentLimits === null || (provider.agentLimits.perSession === null && provider.agentLimits.acrossSessions === null);
+    const unlimitedIndicator = React.createElement(
+        "span",
+        {
+            className: `inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border transition-colors ${
+                isUnlimited ? "border-accent bg-accent text-fg-inverse" : "border-border-strong bg-surface"
+            }`,
+            "aria-hidden": "true"
+        },
+        isUnlimited ? React.createElement("span", { className: "text-micro font-bold leading-none" }, "✓") : null
+    );
+    const unlimitedButton = React.createElement(
+        "div",
+        { className: "flex min-w-0 items-center" },
+        React.createElement(
+            Button,
+            {
+                type: "submit",
+                name: "setUnlimited",
+                value: "true",
+                size: "compact",
+                variant: "secondary",
+                className: "inline-flex shrink-0 items-center gap-1.5",
+                ariaLabel: `Set agent limits to Unlimited for ${provider.id}`,
+                title: "Unlimited means no operator-set ceiling. This is not the same as a provider that was never configured.",
+                dataAttributes: {
+                    "data-limit-unlimited": provider.id,
+                    "data-checked": isUnlimited ? "true" : "false"
+                }
+            },
+            unlimitedIndicator,
+            "Unlimited"
+        )
+    );
 
     return React.createElement(
         "div",
@@ -284,38 +313,7 @@ export function ProviderLimitsControls({
                     provider: provider.id
                 })
             ),
-            React.createElement(
-                "div",
-                { className: "flex min-w-0 items-center" },
-                React.createElement(
-                    Button,
-                    {
-                        type: "submit",
-                        name: "setUnlimited",
-                        value: "true",
-                        size: "compact",
-                        variant: "secondary",
-                        className: "inline-flex shrink-0 items-center gap-1.5",
-                        ariaLabel: `Set agent limits to Unlimited for ${provider.id}`,
-                        title: "Unlimited means no operator-set ceiling. This is not the same as a provider that was never configured.",
-                        dataAttributes: {
-                            "data-limit-unlimited": provider.id,
-                            "data-checked": isUnlimited ? "true" : "false"
-                        }
-                    },
-                    React.createElement(
-                        "span",
-                        {
-                            className: `inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border transition-colors ${
-                                isUnlimited ? "border-accent bg-accent text-fg-inverse" : "border-border-strong bg-surface"
-                            }`,
-                            "aria-hidden": "true"
-                        },
-                        isUnlimited ? React.createElement("span", { className: "text-micro font-bold leading-none" }, "✓") : null
-                    ),
-                    "Unlimited"
-                )
-            )
+            unlimitedButton
         ),
         React.createElement(ProviderDisabledToggle, { provider, returnTo })
     );

@@ -118,7 +118,8 @@ test("a well-formed workspace-scoped response parses into owner-read runs", () =
 
 test("a live read fails closed rather than showing a partial view", () => {
     // A well-formed response proves the reader accepts; these prove it rejects.
-    assert.ok(readActiveRuns(envelope([run("b", "running")]), WORKSPACE));
+    const accepted = envelope([run("b", "running")]);
+    assert.ok(readActiveRuns(accepted, WORKSPACE));
     const cases: readonly [string, unknown][] = [
         [
             "wrong workspace",
@@ -190,6 +191,11 @@ test("a live read fails closed rather than showing a partial view", () => {
     }
     // One good entry next to one malformed entry must reject the whole read,
     // rather than showing the good one as if it were the whole workspace.
+    const knownRuns = (
+        envelope([run("batch-1", "running")]) as {
+            data: { runs: unknown[] };
+        }
+    ).data.runs;
     assert.equal(
         readActiveRuns(
             {
@@ -197,14 +203,7 @@ test("a live read fails closed rather than showing a partial view", () => {
                 data: {
                     schema: "autodev-control-playtesting-runs-v1",
                     workspaceId: WORKSPACE,
-                    runs: [
-                        ...(
-                            envelope([run("batch-1", "running")]) as {
-                                data: { runs: unknown[] };
-                            }
-                        ).data.runs,
-                        "malformed"
-                    ]
+                    runs: [...knownRuns, "malformed"]
                 }
             },
             WORKSPACE

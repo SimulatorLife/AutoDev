@@ -33,7 +33,8 @@ import { withLocalSocket } from "./support/local-socket.ts";
 /**
 Runtime snapshot root, isolated from the operator's CODEX_HOME.
 */
-const SNAPSHOT_ROOT = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-playtest-snapshots-")));
+const TEMPORARY_DIRECTORY = tmpdir();
+const SNAPSHOT_ROOT = realpathSync(mkdtempSync(path.join(TEMPORARY_DIRECTORY, "autodev-playtest-snapshots-")));
 test.after(() => rmSync(SNAPSHOT_ROOT, { recursive: true, force: true }));
 
 function prepare(approved: WorkspacePlaytestApproval, now?: () => number): ReturnType<typeof preparePlaytestSandbox> {
@@ -168,7 +169,8 @@ function repository(): {
     readonly root: string;
     readonly cleanup: () => void;
 } {
-    const root = mkdtempSync(path.join(realpathSync(tmpdir()), "autodev-playtest-repo-"));
+    const temporaryDirectory = realpathSync(tmpdir());
+    const root = mkdtempSync(path.join(temporaryDirectory, "autodev-playtest-repo-"));
     mkdirSync(path.join(root, ".autodev"));
     writeFileSync(path.join(root, ".autodev", "playtest.config.json"), configFor());
     writeFileSync(
@@ -334,7 +336,8 @@ test("sandbox snapshots the checkout's latest commit with its own config hash", 
 
 test("snapshot owner directories are private and the mounted build stays readable to the sandbox user", () => {
     const fixture = repository();
-    const snapshotRoot = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-playtest-snapshot-permissions-")));
+    const temporaryDirectory = tmpdir();
+    const snapshotRoot = realpathSync(mkdtempSync(path.join(temporaryDirectory, "autodev-playtest-snapshot-permissions-")));
     const snapshotLink = snapshotRoot + "-link";
     try {
         chmodSync(snapshotRoot, 0o755);

@@ -595,18 +595,12 @@ createInterface({ input: process.stdin }).on("line", (line) => {
             assert.match((await call(undefined)).body.error.message, /valid AutoDev session grant/u);
             assert.match((await call("v1.forged.grant")).body.error.message, /valid AutoDev session grant/u);
             assert.match((await call(grantFor(alpha, "orchestrator"))).body.error.message, /orchestrator role, not worker/u);
-            assert.match(
-                (
-                    await call(
-                        issueSessionGrant("stolen-elsewhere", {
-                            workspace: alpha,
-                            role: "worker",
-                            session: newGrantSession()
-                        })
-                    )
-                ).body.error.message,
-                /valid AutoDev session grant/u
-            );
+            const stolenGrant = issueSessionGrant("stolen-elsewhere", {
+                workspace: alpha,
+                role: "worker",
+                session: newGrantSession()
+            });
+            assert.match((await call(stolenGrant)).body.error.message, /valid AutoDev session grant/u);
         } finally {
             await pool.close();
         }

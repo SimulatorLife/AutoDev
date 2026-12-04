@@ -67,29 +67,45 @@ function tunnelForm(revision: string, operation: TunnelAction, label: string, fi
 }
 
 function tunnelControls(status: ChatgptTunnelStatus): React.ReactElement {
+    const runtimeKeyInput = React.createElement("input", {
+        name: "runtimeKey",
+        type: "password",
+        autoComplete: "off",
+        required: true,
+        className: FIELD_CLASS
+    });
     return React.createElement(
         "div",
         { className: "flex flex-col gap-4" },
         tunnelForm(status.revision, status.enabled ? "disable" : "enable", status.enabled ? "Disconnect and disable" : "Enable"),
         tunnelForm(status.revision, "rotate", "Rotate local runtime credential and connect", [
-            React.createElement(
-                "label",
-                { key: "runtimeKey", className: "flex flex-col gap-1" },
-                "New restricted runtime API key",
-                React.createElement("input", {
-                    name: "runtimeKey",
-                    type: "password",
-                    autoComplete: "off",
-                    required: true,
-                    className: FIELD_CLASS
-                })
-            )
+            React.createElement("label", { key: "runtimeKey", className: "flex flex-col gap-1" }, "New restricted runtime API key", runtimeKeyInput)
         ]),
         tunnelForm(status.revision, "forget", "Disable and forget local credential"),
         React.createElement(
             "p",
             { className: MUTED_BODY_CLASS },
             "For remote revocation, revoke the key or tunnel in OpenAI Platform. Local controls never accept an administrator key."
+        )
+    );
+}
+
+/**
+The tunnel's own facts: which tunnel it is, and which channels it publishes.
+*/
+function tunnelDetails(status: ChatgptTunnelStatus): React.ReactElement {
+    return React.createElement(
+        DetailGrid,
+        { columns: 2 },
+        React.createElement(DetailValue, { label: "Tunnel" }, status.tunnelId ?? NOT_OBSERVED_LABEL),
+        React.createElement(
+            DetailValue,
+            { label: "Published channels", valueClassName: null },
+            chipList({
+                items: status.roles,
+                emptyLabel: "No channel published",
+                testId: "chatgpt-tunnel-channels"
+            })
         )
     );
 }
@@ -117,25 +133,7 @@ export function ChatgptTunnelPanel({ status }: { status: ChatgptTunnelStatus | n
         status === null
             ? React.createElement("p", { className: MUTED_BODY_CLASS }, "Tunnel status is unavailable.")
             : status.configured
-              ? React.createElement(
-                    React.Fragment,
-                    null,
-                    React.createElement(
-                        DetailGrid,
-                        { columns: 2 },
-                        React.createElement(DetailValue, { label: "Tunnel" }, status.tunnelId ?? NOT_OBSERVED_LABEL),
-                        React.createElement(
-                            DetailValue,
-                            { label: "Published channels", valueClassName: null },
-                            chipList({
-                                items: status.roles,
-                                emptyLabel: "No channel published",
-                                testId: "chatgpt-tunnel-channels"
-                            })
-                        )
-                    ),
-                    tunnelControls(status)
-                )
+              ? React.createElement(React.Fragment, null, tunnelDetails(status), tunnelControls(status))
               : React.createElement(
                     "p",
                     { className: MUTED_BODY_CLASS },

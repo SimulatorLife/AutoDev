@@ -142,6 +142,8 @@ export function WorkspacesView({
         (status) => status !== "unavailable",
         (status) => status === "active"
     );
+    const approvedValue = countValue(approvedCount);
+    const workspaceIds = workspaces.map((workspace) => workspace.id);
 
     const columns: ColumnDef<DataTableFeatures, ControlApiWorkspaceRecord>[] = [
         {
@@ -258,6 +260,16 @@ export function WorkspacesView({
         }
     ];
 
+    const workspaceTable = React.createElement(WorkspaceRequestTelemetryProvider, {
+        workspaceIds,
+        children: React.createElement<DataTableProperties<ControlApiWorkspaceRecord>>(DataTable, {
+            data: workspaces,
+            columns,
+            keyExtractor: (w: ControlApiWorkspaceRecord) => w.id,
+            emptyMessage: "No workspace entries are configured."
+        })
+    });
+
     return React.createElement(
         PageBody,
         {
@@ -280,7 +292,7 @@ export function WorkspacesView({
             }),
             React.createElement(StatCard, {
                 title: "Approved for Playtesting",
-                value: countValue(approvedCount),
+                value: approvedValue,
                 subtitle: approvedCount.observed ? "Active checkout approvals" : "Approval state was not observed"
             }),
             React.createElement(StatCard, {
@@ -306,15 +318,7 @@ export function WorkspacesView({
                 },
                 "Configured Workspaces"
             ),
-            React.createElement(WorkspaceRequestTelemetryProvider, {
-                workspaceIds: workspaces.map((workspace) => workspace.id),
-                children: React.createElement<DataTableProperties<ControlApiWorkspaceRecord>>(DataTable, {
-                    data: workspaces,
-                    columns,
-                    keyExtractor: (w: ControlApiWorkspaceRecord) => w.id,
-                    emptyMessage: "No workspace entries are configured."
-                })
-            })
+            workspaceTable
         )
     );
 }

@@ -97,7 +97,8 @@ async function close(server: Server): Promise<void> {
 }
 
 test("only proven empty XACPX coordinators re-register after generation or ingress loss", async (t) => {
-    const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-idle-xacpx-")));
+    const temporaryDirectory = tmpdir();
+    const root = realpathSync(mkdtempSync(path.join(temporaryDirectory, "autodev-idle-xacpx-")));
     const workspace = path.join(root, "workspace");
     const foreign = path.join(root, "foreign");
     const history = path.join(root, "history");

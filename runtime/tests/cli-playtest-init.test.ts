@@ -33,7 +33,8 @@ function checkout(): {
     readonly root: string;
     readonly cleanup: () => void;
 } {
-    const root = mkdtempSync(path.join(realpathSync(tmpdir()), "autodev-playtest-init-"));
+    const temporaryDirectory = realpathSync(tmpdir());
+    const root = mkdtempSync(path.join(temporaryDirectory, "autodev-playtest-init-"));
     return { root, cleanup: () => undefined };
 }
 
