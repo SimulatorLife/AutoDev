@@ -95,7 +95,8 @@ export function ingressRuntimeFingerprint(tree: RuntimeSourceTree): string {
         isBroad ||= hasComputedImport;
         for (const specifier of specifiers) {
             if (specifier.startsWith(".")) {
-                pending.push(path.normalize(path.join(path.dirname(modulePath), specifier)));
+                const dependencyPath = path.join(path.dirname(modulePath), specifier);
+                pending.push(path.normalize(dependencyPath));
             } else if (specifier === manifest.name || specifier.startsWith(manifest.name + "/")) {
                 const subpath = "." + specifier.slice(manifest.name.length);
                 const target = manifest.exports[subpath];

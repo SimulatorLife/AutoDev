@@ -2579,26 +2579,18 @@ test("real SDK clients use unbound workspace tools and two isolated lazily provi
             (await workspace.listTools()).tools.map((tool) => tool.name).sort(compareStrings),
             [...WORKSPACE_CONTROL_TOOLS].sort(compareStrings)
         );
-        assert.match(
-            content(
-                await workspace.callTool({
-                    name: "get_workspace",
-                    arguments: {},
-                    _meta: meta(rawA)
-                })
-            ),
-            /unbound/u
-        );
-        assert.match(
-            content(
-                await workspace.callTool({
-                    name: "list_workspaces",
-                    arguments: {},
-                    _meta: meta(rawA)
-                })
-            ),
-            /RacingGame/u
-        );
+        const getWorkspaceTool = await workspace.callTool({
+            name: "get_workspace",
+            arguments: {},
+            _meta: meta(rawA)
+        });
+        assert.match(content(getWorkspaceTool), /unbound/u);
+        const listWorkspacesTool = await workspace.callTool({
+            name: "list_workspaces",
+            arguments: {},
+            _meta: meta(rawA)
+        });
+        assert.match(content(listWorkspacesTool), /RacingGame/u);
         await assert.rejects(
             () =>
                 files.callTool({
@@ -2759,16 +2751,12 @@ test("real SDK clients use unbound workspace tools and two isolated lazily provi
         assert.match(content(ambiguousStart), /Multiple eligible workspaces/u);
         assert.deepEqual(goalPayload(await callWorkspace("get_goal", {}, rawA)), unboundStatus);
         assert.deepEqual(readExternalWorkspaceState(f.codexHome).bindings, []);
-        assert.match(
-            content(
-                await workspace.callTool({
-                    name: "set_workspace",
-                    arguments: { workspace: "AutoDev" },
-                    _meta: meta(rawA)
-                })
-            ),
-            /assigned/u
-        );
+        const setWorkspaceTool = await workspace.callTool({
+            name: "set_workspace",
+            arguments: { workspace: "AutoDev" },
+            _meta: meta(rawA)
+        });
+        assert.match(content(setWorkspaceTool), /assigned/u);
         const probe = await callWorkspace(GOAL_UI_TOOL, {}, rawA);
         assert.equal(probe.isError ?? false, false);
         assert.deepEqual(probe.structuredContent, { probeReady: true });
@@ -2878,16 +2866,12 @@ test("real SDK clients use unbound workspace tools and two isolated lazily provi
         ]);
         assert.match(content(alpha), /alpha/u);
         assert.match(content(beta), /beta/u);
-        assert.match(
-            content(
-                await workspace.callTool({
-                    name: "get_workspace",
-                    arguments: {},
-                    _meta: meta(rawB)
-                })
-            ),
-            /RacingGame/u
-        );
+        const getWorkspaceToolForBeta = await workspace.callTool({
+            name: "get_workspace",
+            arguments: {},
+            _meta: meta(rawB)
+        });
+        assert.match(content(getWorkspaceToolForBeta), /RacingGame/u);
         const otherScopeGoal = await callWorkspace("get_goal", {}, rawB);
         assert.deepEqual(goalPayload(otherScopeGoal), {
             status: "empty",
@@ -2952,16 +2936,13 @@ test("real SDK clients use unbound workspace tools and two isolated lazily provi
             _meta: meta(rawA)
         });
         assert.equal(switched.isError ?? false, false);
-        assert.match(
-            content(
-                await files.callTool({
-                    name: "read_text_file",
-                    arguments: { path: path.join(f.projectB, "marker.txt") },
-                    _meta: meta(rawA)
-                })
-            ),
-            /beta/u
-        );
+        const markerPath = path.join(f.projectB, "marker.txt");
+        const readMarkerTool = await files.callTool({
+            name: "read_text_file",
+            arguments: { path: markerPath },
+            _meta: meta(rawA)
+        });
+        assert.match(content(readMarkerTool), /beta/u);
 
         const privateObjective = "Preserve the revoked conversation's private goal";
         const pending = await callWorkspace(

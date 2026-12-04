@@ -79,21 +79,22 @@ export function xacpxCoordinatorJournalDirectory(codexHome: string): string {
 const diagnosticLabel = z.string().min(1).max(1024);
 const diagnosticPid = z.number().int().positive();
 const diagnosticAt = z.string().datetime();
+const diagnosticAttributionSchema = z
+    .object({
+        workerSession: diagnosticLabel,
+        taskId: diagnosticLabel.nullable(),
+        role: diagnosticLabel,
+        provider: diagnosticLabel,
+        model: diagnosticLabel,
+        transport: z.enum(["acp", "opencli"])
+    })
+    .strict();
 const diagnosticSchema = z.discriminatedUnion("event", [
     z
         .object({
             event: z.literal("admitted"),
             at: diagnosticAt,
-            attribution: z
-                .object({
-                    workerSession: diagnosticLabel,
-                    taskId: diagnosticLabel.nullable(),
-                    role: diagnosticLabel,
-                    provider: diagnosticLabel,
-                    model: diagnosticLabel,
-                    transport: z.enum(["acp", "opencli"])
-                })
-                .strict()
+            attribution: diagnosticAttributionSchema
         })
         .strict(),
     z

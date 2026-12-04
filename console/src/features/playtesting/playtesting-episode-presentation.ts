@@ -135,7 +135,7 @@ export function defaultEpisodeInspectionStep(episode: Pick<PlaytestEpisode, "sta
 /**
 The loop guard's unexecuted decision is recorded just beyond stepCount.
 */
-function episodeTraceContainsStep(episode: Pick<PlaytestEpisode, "stepCount" | "termination">, step: number): boolean {
+function doesEpisodeTraceContainStep(episode: Pick<PlaytestEpisode, "stepCount" | "termination">, step: number): boolean {
     return (
         Number.isSafeInteger(step) &&
         step >= 0 &&
@@ -164,7 +164,7 @@ export function planEpisodeTraceWindow(
     if (episode.stepCount === 0 && episode.termination.reason !== LOOP_GUARD_STOP_REASON) {
         return { kind: "none" };
     }
-    if (!episodeTraceContainsStep(episode, requestedStep)) {
+    if (!doesEpisodeTraceContainStep(episode, requestedStep)) {
         return { kind: "outside-range" };
     }
     const startStep = Math.max(0, requestedStep - 5);

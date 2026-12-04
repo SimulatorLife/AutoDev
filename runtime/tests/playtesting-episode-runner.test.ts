@@ -47,7 +47,7 @@ const WORKSPACE_ID = "owner/game";
 const GAME_BUILD = "fixture-game-build-1";
 const ENVIRONMENT_HASH = "d".repeat(64);
 
-function capabilities(engineBuild = GAME_BUILD, supportsBranching = false, supportsCaptureEvents = false): PlaytestCapabilityAdvertisement {
+function capabilities(engineBuild = GAME_BUILD, canBranch = false, canCaptureEvents = false): PlaytestCapabilityAdvertisement {
     const observationSchema = {
         type: "object",
         additionalProperties: false,
@@ -79,8 +79,8 @@ function capabilities(engineBuild = GAME_BUILD, supportsBranching = false, suppo
         actionSchemaHash: playtestManifestHash(actionSchema),
         eventSchemaHash: playtestManifestHash(eventSchema),
         optionalOperations: [
-            ...(supportsBranching ? (["game.snapshot", "game.replay", "game.fork"] as const) : []),
-            ...(supportsCaptureEvents ? (["game.captureEvents"] as const) : [])
+            ...(canBranch ? (["game.snapshot", "game.replay", "game.fork"] as const) : []),
+            ...(canCaptureEvents ? (["game.captureEvents"] as const) : [])
         ],
         quotas: {
             maxMessageBytes: 65_536,
@@ -237,7 +237,7 @@ function sandboxFixture(
     const notify = (method: string, parameters: unknown): void => {
         stdout.write(JSON.stringify({ jsonrpc: "2.0", method, params: parameters }) + "\n");
     };
-    const handleBranchRequest = (method: string, id: string, parameters: Record<string, unknown>): boolean => {
+    const didHandleBranchRequest = (method: string, id: string, parameters: Record<string, unknown>): boolean => {
         if (method === "game.replay") {
             revision = options.branchStep ?? 2;
             const mismatch = options.replayMismatch;
@@ -427,7 +427,7 @@ function sandboxFixture(
             respond(id, capabilities(options.engineBuild, options.supportsBranching, options.supportsCaptureEvents));
             return;
         }
-        if (handleBranchRequest(method, id, parameters)) return;
+        if (didHandleBranchRequest(method, id, parameters)) return;
         handleGameRequest(method, id, parameters);
     };
     stdin.on("data", (chunk: Buffer) => {
@@ -817,14 +817,16 @@ async function runSyntheticArm(input: {
     readonly estimate: number;
 }> {
     const episodeId = input.arm.name + "-episode-" + String(input.index).padStart(4, "0");
+    const eventId = input.arm.name + "-event-" + String(input.index).padStart(4, "0");
+    const evaluations = [fixtureScoreEvaluation(input.injectedLoss ? 0 : 1, input.metricId)];
     const result = await runPlaytestEpisode(
         runOptions(
             sandboxFixture({
                 episodeId,
-                eventId: input.arm.name + "-event-" + String(input.index).padStart(4, "0"),
+                eventId,
                 engineBuild: input.arm.gameBuild,
                 outcome: input.injectedLoss ? "loss" : "win",
-                evaluations: [fixtureScoreEvaluation(input.injectedLoss ? 0 : 1, input.metricId)]
+                evaluations
             }),
             input.artifacts,
             {

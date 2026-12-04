@@ -23,14 +23,14 @@ export function userLevelSkills(skillsRoot: string): string[] {
     return readdirSync(skillsRoot, { withFileTypes: true })
         .filter((entry) => entry.isDirectory() && entry.name !== CURATED_SKILLS_DIR)
         .map((entry) => entry.name)
-        .filter((name) => declaresTargets(readFileSync(path.join(skillsRoot, name, "SKILL.md"), "utf8")))
+        .filter((name) => doesDocumentDeclareTargets(readFileSync(path.join(skillsRoot, name, "SKILL.md"), "utf8")))
         .sort(compareStrings);
 }
 
 /**
 Whether a `SKILL.md`'s frontmatter declares a top-level `targets` key.
 */
-function declaresTargets(document: string): boolean {
+function doesDocumentDeclareTargets(document: string): boolean {
     const frontmatter = parseRuleSyncFrontmatter(document);
     if (frontmatter.kind !== "valid") {
         throw new Error("invalid-skill-document: expected YAML frontmatter mapping");

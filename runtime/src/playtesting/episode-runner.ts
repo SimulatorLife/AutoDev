@@ -370,16 +370,16 @@ function statusForFailure(failure: PlaytestEpisodeRunFailure | null): PlaytestEp
     return INFRASTRUCTURE_FAILED;
 }
 
-function completionCounts(status: PlaytestEpisode["status"], started: boolean, eligible: boolean): PlaytestEpisode["completionCounts"] {
+function completionCounts(status: PlaytestEpisode["status"], isStarted: boolean, isEligible: boolean): PlaytestEpisode["completionCounts"] {
     return {
         ...EMPTY_COMPLETION_COUNTS,
-        started: started ? 1 : 0,
+        started: isStarted ? 1 : 0,
         completed: status === "completed" ? 1 : 0,
         crashed: status === "crashed" ? 1 : 0,
         infrastructureFailed: status === INFRASTRUCTURE_FAILED ? 1 : 0,
         cancelled: status === "cancelled" ? 1 : 0,
         budgetTruncated: status === BUDGET_TRUNCATED ? 1 : 0,
-        eligible: eligible ? 1 : 0
+        eligible: isEligible ? 1 : 0
     };
 }
 
@@ -504,7 +504,7 @@ function eventReferences(context: EpisodeExecutionContext, ids: readonly string[
     });
 }
 
-function eventsMatchStep(context: EpisodeExecutionContext, ids: readonly string[]): boolean {
+function areEventsMatchingStep(context: EpisodeExecutionContext, ids: readonly string[]): boolean {
     return ids.every((id) => context.eventById.has(id));
 }
 
@@ -538,7 +538,7 @@ function storeCapabilities(context: EpisodeExecutionContext, capabilities: Playt
     context.capabilities = capabilities;
 }
 
-function supportsVerifiedBranching(capabilities: PlaytestCapabilityAdvertisement): boolean {
+function isVerifiedBranchingSupported(capabilities: PlaytestCapabilityAdvertisement): boolean {
     const optional = new Set(capabilities.optionalOperations);
     return (
         capabilities.deterministic.seededRuns &&
@@ -603,7 +603,7 @@ async function initializeBranch(context: EpisodeExecutionContext, startedAt: str
     const { options, client } = context;
     const branch = options.branch;
     const capabilities = context.capabilities;
-    if (!branch || !capabilities || !supportsVerifiedBranching(capabilities)) {
+    if (!branch || !capabilities || !isVerifiedBranchingSupported(capabilities)) {
         throw new TypeError("The approved adapter does not advertise verified checkpoint, replay, and fork support.");
     }
     const parentIdentity = branch.parentEpisode.identity;
@@ -716,7 +716,7 @@ function capturePendingFrame(context: EpisodeExecutionContext, step: number, ref
     }
 }
 
-async function runOneStep(context: EpisodeExecutionContext, loopGuard: PlaytestLoopGuard, step: number): Promise<boolean> {
+async function didRunOneStep(context: EpisodeExecutionContext, loopGuard: PlaytestLoopGuard, step: number): Promise<boolean> {
     const { options, client } = context;
     if (options.signal?.aborted) throw new Error("assignment cancelled");
     if (options.approval.revokedAt !== null || options.isApprovalActive?.() === false) {
@@ -759,7 +759,7 @@ async function runOneStep(context: EpisodeExecutionContext, loopGuard: PlaytestL
     }
     const legalActionIds = legal.value.actions.map((action) => action.actionId);
     let checkpoint: PlaytestCheckpointDigest | null = null;
-    if (context.capabilities && supportsVerifiedBranching(context.capabilities)) {
+    if (context.capabilities && isVerifiedBranchingSupported(context.capabilities)) {
         const snapshot = await callAdapter<GameSnapshotResult>(client, "game.snapshot", {
             episodeId: context.episodeId,
             expectedRevision: revisionBefore,
@@ -828,7 +828,7 @@ async function runOneStep(context: EpisodeExecutionContext, loopGuard: PlaytestL
     await captureEventsForStep(context, step, stepResult.value.eventIds);
     capturePendingFrame(context, step, observation.value.frame);
     const eventReferences_ = eventReferences(context, stepResult.value.eventIds);
-    if (!eventsMatchStep(context, stepResult.value.eventIds)) {
+    if (!areEventsMatchingStep(context, stepResult.value.eventIds)) {
         context.missingReasons.add(INFRASTRUCTURE_FAILED);
     }
     const draft: StepDraft = {
@@ -1200,7 +1200,7 @@ async function closeSandboxAfterAbort(context: EpisodeExecutionContext): Promise
 }
 
 async function runStepsRecursively(context: EpisodeExecutionContext, guard: PlaytestLoopGuard, step: number): Promise<void> {
-    if (step >= context.options.maxSteps || (await runOneStep(context, guard, step))) return;
+    if (step >= context.options.maxSteps || (await didRunOneStep(context, guard, step))) return;
     await runStepsRecursively(context, guard, step + 1);
 }
 

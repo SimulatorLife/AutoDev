@@ -214,7 +214,8 @@ function setupSampleBenchmark(): {
     readonly cleanup: () => void;
     readonly configBytes: Buffer;
 } {
-    const root = mkdtempSync(path.join(realpathSync(tmpdir()), "approved-playtest-benchmark-"));
+    const temporaryRoot = realpathSync(tmpdir());
+    const root = mkdtempSync(path.join(temporaryRoot, "approved-playtest-benchmark-"));
     mkdirSync(autodev(root));
     for (const filename of [
         "playtest.config.json",
@@ -234,7 +235,8 @@ function setupSampleBenchmark(): {
 }
 
 function setup(): { readonly root: string; readonly cleanup: () => void } {
-    const root = mkdtempSync(path.join(realpathSync(tmpdir()), "approved-playtest-config-"));
+    const temporaryRoot = realpathSync(tmpdir());
+    const root = mkdtempSync(path.join(temporaryRoot, "approved-playtest-config-"));
     mkdirSync(autodev(root));
     writeFileSync(integration_file(root, "playtest.config.json"), JSON.stringify(CONFIG) + "\n");
     writeFileSync(integration_file(root, "playtest.observation.json"), OBSERVATION);
@@ -406,7 +408,8 @@ test("approved config derives its hash from each commit's own bytes", () => {
 
 test("approved config refuses symlink files and symlink checkout roots", () => {
     const fixture = setup();
-    const outside = mkdtempSync(path.join(realpathSync(tmpdir()), "outside-playtest-config-"));
+    const temporaryRoot = realpathSync(tmpdir());
+    const outside = mkdtempSync(path.join(temporaryRoot, "outside-playtest-config-"));
     const outsideFile = path.join(outside, "playtest.config.json");
     writeFileSync(outsideFile, JSON.stringify(CONFIG) + "\n");
     const rootLink = `${fixture.root}-link`;

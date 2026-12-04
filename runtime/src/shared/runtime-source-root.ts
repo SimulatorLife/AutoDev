@@ -16,7 +16,7 @@ distinguishes a checkout's `runtime/` package from an unrelated directory
 that happens to sit at the same depth. A missing or unreadable manifest
 declares nothing.
 */
-function declaresRuntimePackage(manifestPath: string): boolean {
+function doesManifestDeclareRuntimePackage(manifestPath: string): boolean {
     try {
         const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as {
             name?: unknown;
@@ -39,7 +39,7 @@ export function resolveRuntimeSourceRoot(moduleDirectory: string, configuredRoot
     if (configured) return path.resolve(configured);
 
     const workspaceRoot = path.resolve(moduleDirectory, "../../..");
-    if (declaresRuntimePackage(path.join(workspaceRoot, "runtime", PACKAGE_MANIFEST_FILE))) return workspaceRoot;
+    if (doesManifestDeclareRuntimePackage(path.join(workspaceRoot, "runtime", PACKAGE_MANIFEST_FILE))) return workspaceRoot;
 
     return path.resolve(moduleDirectory, "../..");
 }

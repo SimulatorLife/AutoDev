@@ -58,6 +58,105 @@ export function AgentDetailView({
     const isOrchestrator = agent.kind === "orchestrator";
     const concurrency = runtime?.concurrency;
 
+    const identityHeader = React.createElement(
+        "div",
+        { className: "mb-5 flex flex-wrap items-start justify-between gap-4" },
+        React.createElement(
+            "div",
+            // Shrinkable so the breadcrumb trail and the entity title below it
+            // can ellipsize and wrap inside the panel instead of widening it.
+            { className: "min-w-0 flex-1" },
+            React.createElement(
+                "p",
+                {
+                    className: ENTITY_EYEBROW_CLASS
+                },
+                "Agent role"
+            ),
+            React.createElement(EntityTitle, undefined, agent.role)
+        ),
+        React.createElement(StatusBadge, {
+            status: "configured",
+            label: agent.configured ? "Configured" : "Not configured"
+        })
+    );
+
+    const configGrid = React.createElement(
+        DetailGrid,
+        { columns: 4, label: "Agent configuration" },
+        React.createElement(DetailValue, { label: "Kind" }, agent.kind),
+        React.createElement(DetailValue, { label: "Read-only" }, agent.readOnly ? "Yes" : "No"),
+        React.createElement(DetailValue, { label: "Primary model" }, agent.primaryModel),
+        React.createElement(DetailValue, { label: "Validation", valueClassName: null }, React.createElement(StatusBadge, { status: validation }))
+    );
+
+    const enablementControl = React.createElement(AgentEnablementControl, {
+        role: agent.role,
+        enablement: agent.enablement,
+        convergence: agent.convergence,
+        returnTo: agentPath(agent.role)
+    });
+
+    const activeInstances = React.createElement(
+        DetailValue,
+        { label: "Active instances" },
+        liveAgentCount(runtime?.liveAgents, "byRole", agent.role)
+    );
+
+    const runtimeGrid = React.createElement(
+        DetailGrid,
+        { columns: 3 },
+        React.createElement(StatusValue, {
+            label: "Readiness",
+            status: readiness
+        }),
+        React.createElement(StatusValue, {
+            label: "Convergence",
+            status: agent.convergence
+        }),
+        React.createElement(
+            "div",
+            {
+                "data-live-agent-role": agent.role
+            },
+            activeInstances
+        )
+    );
+
+    const assignedSkills = React.createElement(NameList, {
+        heading: "Assigned skills",
+        names: agent.tools.filter((tool) => tool.type === "skill").map((tool) => tool.name)
+    });
+
+    const assignedMcpServers = React.createElement(NameList, {
+        heading: "Assigned MCP servers",
+        names: agent.tools.filter((tool) => tool.type === "mcp").map((tool) => tool.server ?? tool.name)
+    });
+
+    const concurrencyLimitValue = React.createElement(
+        DetailValue,
+        {
+            label: "Session concurrency limit",
+            valueClassName: null
+        },
+        React.createElement(ConcurrencyLimitControl, {
+            concurrency,
+            returnTo: `/agents/${encodeURIComponent(agent.id)}`
+        })
+    );
+
+    const concurrencyGrid = React.createElement(
+        DetailGrid,
+        { columns: 3 },
+        React.createElement(DetailValue, { label: "Role execution kind" }, agent.kind),
+        concurrencyLimitValue,
+        React.createElement(
+            DetailValue,
+            { label: "Active subagent threads" },
+            concurrency?.activeSubagentThreads === undefined ? NOT_OBSERVED_LABEL : String(concurrency.activeSubagentThreads)
+        )
+    );
+
     return React.createElement(
         PageBody,
         { feature: "agent-detail" },
@@ -68,40 +167,8 @@ export function AgentDetailView({
             {
                 className: DETAIL_PANEL_CLASS
             },
-            React.createElement(
-                "div",
-                { className: "mb-5 flex flex-wrap items-start justify-between gap-4" },
-                React.createElement(
-                    "div",
-                    // Shrinkable so the breadcrumb trail and the entity title below it
-                    // can ellipsize and wrap inside the panel instead of widening it.
-                    { className: "min-w-0 flex-1" },
-                    React.createElement(
-                        "p",
-                        {
-                            className: ENTITY_EYEBROW_CLASS
-                        },
-                        "Agent role"
-                    ),
-                    React.createElement(EntityTitle, undefined, agent.role)
-                ),
-                React.createElement(StatusBadge, {
-                    status: "configured",
-                    label: agent.configured ? "Configured" : "Not configured"
-                })
-            ),
-            React.createElement(
-                DetailGrid,
-                { columns: 4, label: "Agent configuration" },
-                React.createElement(DetailValue, { label: "Kind" }, agent.kind),
-                React.createElement(DetailValue, { label: "Read-only" }, agent.readOnly ? "Yes" : "No"),
-                React.createElement(DetailValue, { label: "Primary model" }, agent.primaryModel),
-                React.createElement(
-                    DetailValue,
-                    { label: "Validation", valueClassName: null },
-                    React.createElement(StatusBadge, { status: validation })
-                )
-            )
+            identityHeader,
+            configGrid
         ),
         React.createElement(
             "section",
@@ -115,12 +182,7 @@ export function AgentDetailView({
                 { className: `mb-3 ${MUTED_META_CLASS}` },
                 "Runtime owns whether this agent role is enabled. The refreshed value is authoritative after a change."
             ),
-            React.createElement(AgentEnablementControl, {
-                role: agent.role,
-                enablement: agent.enablement,
-                convergence: agent.convergence,
-                returnTo: agentPath(agent.role)
-            })
+            enablementControl
         ),
         React.createElement(
             "section",
@@ -136,25 +198,7 @@ export function AgentDetailView({
                 },
                 "Runtime observation"
             ),
-            React.createElement(
-                DetailGrid,
-                { columns: 3 },
-                React.createElement(StatusValue, {
-                    label: "Readiness",
-                    status: readiness
-                }),
-                React.createElement(StatusValue, {
-                    label: "Convergence",
-                    status: agent.convergence
-                }),
-                React.createElement(
-                    "div",
-                    {
-                        "data-live-agent-role": agent.role
-                    },
-                    React.createElement(DetailValue, { label: "Active instances" }, liveAgentCount(runtime?.liveAgents, "byRole", agent.role))
-                )
-            )
+            runtimeGrid
         ),
         React.createElement(
             "section",
@@ -174,14 +218,8 @@ export function AgentDetailView({
             {
                 className: `grid grid-cols-1 gap-6 ${DETAIL_PANEL_CLASS} lg:grid-cols-2`
             },
-            React.createElement(NameList, {
-                heading: "Assigned skills",
-                names: agent.tools.filter((tool) => tool.type === "skill").map((tool) => tool.name)
-            }),
-            React.createElement(NameList, {
-                heading: "Assigned MCP servers",
-                names: agent.tools.filter((tool) => tool.type === "mcp").map((tool) => tool.server ?? tool.name)
-            })
+            assignedSkills,
+            assignedMcpServers
         ),
         React.createElement(
             "section",
@@ -218,27 +256,7 @@ export function AgentDetailView({
                 },
                 "Concurrency & Routing Limits"
             ),
-            React.createElement(
-                DetailGrid,
-                { columns: 3 },
-                React.createElement(DetailValue, { label: "Role execution kind" }, agent.kind),
-                React.createElement(
-                    DetailValue,
-                    {
-                        label: "Session concurrency limit",
-                        valueClassName: null
-                    },
-                    React.createElement(ConcurrencyLimitControl, {
-                        concurrency,
-                        returnTo: `/agents/${encodeURIComponent(agent.id)}`
-                    })
-                ),
-                React.createElement(
-                    DetailValue,
-                    { label: "Active subagent threads" },
-                    concurrency?.activeSubagentThreads === undefined ? NOT_OBSERVED_LABEL : String(concurrency.activeSubagentThreads)
-                )
-            )
+            concurrencyGrid
         ),
         agent.systemPrompt === undefined
             ? React.createElement(

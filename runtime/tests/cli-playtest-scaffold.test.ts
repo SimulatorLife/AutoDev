@@ -27,7 +27,8 @@ function checkout(): {
     readonly root: string;
     readonly cleanup: () => void;
 } {
-    const root = mkdtempSync(path.join(realpathSync(tmpdir()), "autodev-playtest-scaffold-"));
+    const resolvedTempDir = realpathSync(tmpdir());
+    const root = mkdtempSync(path.join(resolvedTempDir, "autodev-playtest-scaffold-"));
     return {
         root: realpathSync(root),
         cleanup: () => rmSync(root, { recursive: true, force: true })

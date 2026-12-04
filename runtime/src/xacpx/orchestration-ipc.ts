@@ -228,7 +228,7 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
     const persistenceFailures = new Set<string>();
     let isClosing = false;
 
-    const persistCoordinator = (identity: string, required = true): void => {
+    const persistCoordinator = (identity: string, isRequired = true): void => {
         const session = stableXacpxCoordinatorSession(identity);
         const journal = journals.get(session);
         if (!journal) return;
@@ -263,7 +263,7 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
             persistenceFailures.delete(session);
         } catch {
             persistenceFailures.add(session);
-            if (required)
+            if (isRequired)
                 throw new OrchestrationRpcError(
                     "ORCHESTRATION_CHECKPOINT_UNAVAILABLE",
                     "The XACPX coordinator could not durably record its operation."
@@ -328,7 +328,7 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
         return settledIds;
     }
 
-    function coordinatorHasActiveWork(session: string): boolean {
+    function doesCoordinatorHaveActiveWork(session: string): boolean {
         return (
             workerOperations.keys().some((worker) => workerToCoordinator.get(worker) === session) ||
             tasks.values().some((task) => task.coordinatorSession === session && !isTerminal(task.status)) ||
@@ -337,8 +337,8 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
         );
     }
 
-    function coordinatorHasOutstandingWork(session: string): boolean {
-        return listCoordinatorWorkers(session).length > 0 || coordinatorHasActiveWork(session);
+    function doesCoordinatorHaveOutstandingWork(session: string): boolean {
+        return listCoordinatorWorkers(session).length > 0 || doesCoordinatorHaveActiveWork(session);
     }
 
     function workspaceScopeActivity(session: string, workspace: unknown) {
@@ -351,7 +351,7 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
         if (peerController.snapshot(session).some((peer) => peer.status === "needs_confirmation")) {
             return "approval_required";
         }
-        return coordinatorHasActiveWork(session) ||
+        return doesCoordinatorHaveActiveWork(session) ||
             listCoordinatorWorkers(session).some((worker) => manager.describeSessionActivity(worker.sessionId).state !== "idle")
             ? "busy"
             : "idle";
@@ -686,7 +686,7 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
                 const workers = listCoordinatorWorkers(session);
                 if (
                     workers.length > 0 &&
-                    !coordinatorHasActiveWork(session) &&
+                    !doesCoordinatorHaveActiveWork(session) &&
                     !manager.retireVerifiedSettledWorkers(
                         session,
                         workers.map((worker) => worker.sessionId)
@@ -698,7 +698,7 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
             }
         }
 
-        if (coordinatorHasOutstandingWork(session)) {
+        if (doesCoordinatorHaveOutstandingWork(session)) {
             // Healthy unrelated persistent workers are still alive; prune the settled
             // recovery tickets while keeping active persistent sessions intact.
             pruneSettledTickets(session);
@@ -1203,7 +1203,7 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
                             quarantined.has(coordinatorSession) ||
                             persistenceFailures.has(coordinatorSession) ||
                             manager.hasUncertainCoordinatorCleanup(coordinatorSession) ||
-                            coordinatorHasOutstandingWork(coordinatorSession)
+                            doesCoordinatorHaveOutstandingWork(coordinatorSession)
                         ) {
                             quarantined.add(coordinatorSession);
                             throw new OrchestrationRpcError("ORCHESTRATION_RECOVERY_REQUIRED", "XACPX coordinator cleanup could not be verified.");
@@ -1829,7 +1829,7 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
             });
             return;
         }
-        if (coordinatorHasOutstandingWork(session)) {
+        if (doesCoordinatorHaveOutstandingWork(session)) {
             // Healthy persistent workers remain open; prune any already-settled
             // ephemeral/OpenCLI tickets so checkpoint state stays minimal.
             pruneSettledTickets(session);
@@ -1897,7 +1897,7 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
             !quarantined.has(session) ||
             persistenceFailures.has(session) ||
             manager.hasUncertainCoordinatorCleanup(session) ||
-            coordinatorHasOutstandingWork(session)
+            doesCoordinatorHaveOutstandingWork(session)
         )
             throw new Error("Live coordinator is not an idle, recovered quarantine.");
         reconcileCoordinatorCheckpoint(journal, snapshot, request.checkpointDigest, request.evidence);

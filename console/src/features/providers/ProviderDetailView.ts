@@ -201,27 +201,7 @@ function ModelsPanel({
         modelAvailabilityColumn(),
         modelEnabledColumn(returnTo)
     ];
-    return React.createElement(
-        "section",
-        { className: DETAIL_PANEL_CLASS, "data-section": "provider-models" },
-        React.createElement(
-            "div",
-            { className: "mb-3 flex flex-wrap items-center gap-2" },
-            React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Models"),
-            React.createElement(ProviderModelDiscoveryBadge, {
-                discovery: discoveryView
-            })
-        ),
-        models === null
-            ? React.createElement(
-                  "p",
-                  {
-                      className: `mb-3 ${MUTED_BODY_CLASS}`,
-                      "data-model-routing-state": "unavailable"
-                  },
-                  "Runtime routing state could not be read. Reported provider models remain visible without assignment or enablement controls."
-              )
-            : null,
+    const configuredTierSection =
         models === null && provider.models.length > 0
             ? React.createElement(
                   "div",
@@ -239,13 +219,8 @@ function ModelsPanel({
                       ...provider.models.map(({ tier, model }) => React.createElement("li", { key: tier }, `${tier}: ${model}`))
                   )
               )
-            : null,
-        React.createElement<DataTableProperties<ProviderModelRow>>(DataTable, {
-            data: rows,
-            columns,
-            keyExtractor: (model: ProviderModelRow) => `${model.provider}/${model.id}`,
-            emptyMessage: "No configured or currently routeable models were reported for this provider."
-        }),
+            : null;
+    const unsupportedModelsSection =
         unsupported.length === 0
             ? null
             : React.createElement(
@@ -271,7 +246,36 @@ function ModelsPanel({
                           )
                       )
                   )
+              );
+    return React.createElement(
+        "section",
+        { className: DETAIL_PANEL_CLASS, "data-section": "provider-models" },
+        React.createElement(
+            "div",
+            { className: "mb-3 flex flex-wrap items-center gap-2" },
+            React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Models"),
+            React.createElement(ProviderModelDiscoveryBadge, {
+                discovery: discoveryView
+            })
+        ),
+        models === null
+            ? React.createElement(
+                  "p",
+                  {
+                      className: `mb-3 ${MUTED_BODY_CLASS}`,
+                      "data-model-routing-state": "unavailable"
+                  },
+                  "Runtime routing state could not be read. Reported provider models remain visible without assignment or enablement controls."
               )
+            : null,
+        configuredTierSection,
+        React.createElement<DataTableProperties<ProviderModelRow>>(DataTable, {
+            data: rows,
+            columns,
+            keyExtractor: (model: ProviderModelRow) => `${model.provider}/${model.id}`,
+            emptyMessage: "No configured or currently routeable models were reported for this provider."
+        }),
+        unsupportedModelsSection
     );
 }
 
@@ -344,6 +348,9 @@ function RoutingPanel({
 }
 
 function RoutePanel({ provider }: { readonly provider: ControlApiProviderRecord }): React.JSX.Element {
+    const credentialBadge = React.createElement(CredentialBadge, {
+        credential: provider.credential
+    });
     return React.createElement(
         "section",
         { className: DETAIL_PANEL_CLASS, "data-section": "provider-route" },
@@ -363,15 +370,23 @@ function RoutePanel({ provider }: { readonly provider: ControlApiProviderRecord 
                 // absent and explicitly-null have to render the same way here.
                 provider.route == null ? NOT_OBSERVED_LABEL : (provider.route.healthUrl ?? "None configured")
             ),
-            React.createElement(
-                DetailValue,
-                { label: "Credential" },
-                React.createElement(CredentialBadge, {
-                    credential: provider.credential
-                })
-            )
+            React.createElement(DetailValue, { label: "Credential" }, credentialBadge)
         )
     );
+}
+
+/**
+The one-line summary of a provider's last request failure.
+
+It lives here, rather than inline in the health panel, because the panel
+only has the failure to summarise when it has one: reading the fields of a
+failure that is not there would throw, and the summary must stay inside the
+branch that knows the failure exists.
+*/
+function providerFailureSummary(failure: NonNullable<ControlApiProviderHealth["lastFailure"]>): string {
+    return [failure.failureClass ?? "unclassified", failure.status === null ? null : `HTTP ${failure.status}`, failure.model ?? null]
+        .filter(Boolean)
+        .join(" · ");
 }
 
 function HealthPanel({ health }: { readonly health: ControlApiProviderHealth | null }): React.JSX.Element {
@@ -389,6 +404,24 @@ function HealthPanel({ health }: { readonly health: ControlApiProviderHealth | n
         );
     }
     const cooldown = health.cooldown;
+    const cooldownValue = cooldown === null ? "None" : React.createElement(InstantDisplay, { value: cooldown.until, label: "Cooldown until" });
+    const lastSuccessValue = React.createElement(InstantDisplay, {
+        value: health.lastSuccessAt,
+        label: "Last success"
+    });
+    const lastFailureValue =
+        health.lastFailure === null
+            ? "None observed"
+            : React.createElement(
+                  "span",
+                  { className: "flex flex-col gap-0.5" },
+                  React.createElement(InstantDisplay, {
+                      value: health.lastFailure.at,
+                      label: "Last failure"
+                  }),
+                  React.createElement("span", { className: MUTED_META_CLASS }, providerFailureSummary(health.lastFailure))
+              );
+    const lastCheckValue = React.createElement(LastCheckValue, { check: health.lastCheck });
     return React.createElement(
         "section",
         { className: DETAIL_PANEL_CLASS, "data-section": "provider-health" },
@@ -396,16 +429,7 @@ function HealthPanel({ health }: { readonly health: ControlApiProviderHealth | n
         React.createElement(
             DetailGrid,
             { columns: 4 },
-            React.createElement(
-                DetailValue,
-                { label: "Cooldown until" },
-                cooldown === null
-                    ? "None"
-                    : React.createElement(InstantDisplay, {
-                          value: cooldown.until,
-                          label: "Cooldown until"
-                      })
-            ),
+            React.createElement(DetailValue, { label: "Cooldown until" }, cooldownValue),
             React.createElement(DetailValue, { label: "Cooldown kind" }, cooldown === null ? "None" : cooldown.kind),
             React.createElement(DetailValue, { label: "Last-resort eligible" }, cooldown === null || cooldown.lastResortEligible ? "Yes" : "No"),
             React.createElement(DetailValue, { label: "In-flight requests" }, health.inFlightRequests),
@@ -414,40 +438,9 @@ function HealthPanel({ health }: { readonly health: ControlApiProviderHealth | n
             React.createElement(DetailValue, { label: "Attempts" }, health.attempts),
             React.createElement(DetailValue, { label: "Successes" }, health.successes),
             React.createElement(DetailValue, { label: "Failures" }, health.failures),
-            React.createElement(
-                DetailValue,
-                { label: "Last success" },
-                React.createElement(InstantDisplay, {
-                    value: health.lastSuccessAt,
-                    label: "Last success"
-                })
-            ),
-            React.createElement(
-                DetailValue,
-                { label: "Last failure" },
-                health.lastFailure === null
-                    ? "None observed"
-                    : React.createElement(
-                          "span",
-                          { className: "flex flex-col gap-0.5" },
-                          React.createElement(InstantDisplay, {
-                              value: health.lastFailure.at,
-                              label: "Last failure"
-                          }),
-                          React.createElement(
-                              "span",
-                              { className: MUTED_META_CLASS },
-                              [
-                                  health.lastFailure.failureClass ?? "unclassified",
-                                  health.lastFailure.status === null ? null : `HTTP ${health.lastFailure.status}`,
-                                  health.lastFailure.model ?? null
-                              ]
-                                  .filter(Boolean)
-                                  .join(" · ")
-                          )
-                      )
-            ),
-            React.createElement(DetailValue, { label: "Last check" }, React.createElement(LastCheckValue, { check: health.lastCheck }))
+            React.createElement(DetailValue, { label: "Last success" }, lastSuccessValue),
+            React.createElement(DetailValue, { label: "Last failure" }, lastFailureValue),
+            React.createElement(DetailValue, { label: "Last check" }, lastCheckValue)
         )
     );
 }
@@ -479,6 +472,55 @@ export function ProviderDetailView({
     controlFailed
 }: ProviderDetailViewProperties): React.JSX.Element {
     const returnTo = providerPath(provider.id);
+    const titleBlock = React.createElement(
+        "div",
+        null,
+        React.createElement(
+            "p",
+            {
+                className: ENTITY_EYEBROW_CLASS
+            },
+            "Model provider"
+        ),
+        React.createElement(EntityTitle, undefined, provider.id)
+    );
+    const statusBlock = React.createElement(
+        "div",
+        { className: "flex flex-col items-end gap-2" },
+        React.createElement(ProviderStatusBadge, {
+            provider,
+            returnTo,
+            ...(quotaExhaustion !== undefined && { quotaExhaustion })
+        }),
+        React.createElement(ProviderExternalLinks, {
+            provider: provider.id,
+            links: provider.links
+        })
+    );
+    const activeAgentsValue = React.createElement(
+        "span",
+        {
+            title: liveAgentRoleBreakdown(runtime?.liveAgents, "byProviderRole", provider.id)
+        },
+        liveAgentCount(runtime?.liveAgents, "byProvider", provider.id)
+    );
+    // The CLI's release is the provider's own fact, and it is the first
+    // thing an operator looks for when the provider behaves differently
+    // than it used to. It sits beside the live count in the header
+    // because both are facts about the provider as it is right now.
+    const cliVersionValue = React.createElement(ProviderCliVersionText, {
+        view: providerCliVersionView(cliVersions ?? CLI_VERSIONS_NOT_OBSERVED, provider.id)
+    });
+    const liveAgentFacts = React.createElement(
+        "div",
+        { "data-live-agent-provider": provider.id },
+        React.createElement(
+            DetailGrid,
+            { columns: 2 },
+            React.createElement(DetailValue, { label: "Active agents" }, activeAgentsValue),
+            React.createElement(DetailValue, { label: "CLI version" }, cliVersionValue)
+        )
+    );
     return React.createElement(
         PageBody,
         { feature: "provider-detail" },
@@ -486,65 +528,8 @@ export function ProviderDetailView({
         React.createElement(
             "section",
             { className: DETAIL_PANEL_CLASS },
-            React.createElement(
-                "div",
-                { className: "flex flex-wrap items-start justify-between gap-4" },
-                React.createElement(
-                    "div",
-                    null,
-                    React.createElement(
-                        "p",
-                        {
-                            className: ENTITY_EYEBROW_CLASS
-                        },
-                        "Model provider"
-                    ),
-                    React.createElement(EntityTitle, undefined, provider.id)
-                ),
-                React.createElement(
-                    "div",
-                    { className: "flex flex-col items-end gap-2" },
-                    React.createElement(ProviderStatusBadge, {
-                        provider,
-                        returnTo,
-                        ...(quotaExhaustion !== undefined && { quotaExhaustion })
-                    }),
-                    React.createElement(ProviderExternalLinks, {
-                        provider: provider.id,
-                        links: provider.links
-                    })
-                )
-            ),
-            React.createElement(
-                "div",
-                { "data-live-agent-provider": provider.id },
-                React.createElement(
-                    DetailGrid,
-                    { columns: 2 },
-                    React.createElement(
-                        DetailValue,
-                        { label: "Active agents" },
-                        React.createElement(
-                            "span",
-                            {
-                                title: liveAgentRoleBreakdown(runtime?.liveAgents, "byProviderRole", provider.id)
-                            },
-                            liveAgentCount(runtime?.liveAgents, "byProvider", provider.id)
-                        )
-                    ),
-                    // The CLI's release is the provider's own fact, and it is the first
-                    // thing an operator looks for when the provider behaves differently
-                    // than it used to. It sits beside the live count in the header
-                    // because both are facts about the provider as it is right now.
-                    React.createElement(
-                        DetailValue,
-                        { label: "CLI version" },
-                        React.createElement(ProviderCliVersionText, {
-                            view: providerCliVersionView(cliVersions ?? CLI_VERSIONS_NOT_OBSERVED, provider.id)
-                        })
-                    )
-                )
-            )
+            React.createElement("div", { className: "flex flex-wrap items-start justify-between gap-4" }, titleBlock, statusBlock),
+            liveAgentFacts
         ),
         controlFailed ? React.createElement(ControlFailureNotice) : null,
         React.createElement(ProviderReconciliationPanel, { provider }),

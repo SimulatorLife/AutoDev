@@ -30,7 +30,8 @@ interface Fixture {
 }
 
 function fixture(): Fixture {
-    const codexHome = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-task-lookup-")));
+    const temporaryDirectory = path.join(tmpdir(), "autodev-task-lookup-");
+    const codexHome = realpathSync(mkdtempSync(temporaryDirectory));
     const workspace = path.join(codexHome, "ws");
     mkdirSync(workspace);
     return {

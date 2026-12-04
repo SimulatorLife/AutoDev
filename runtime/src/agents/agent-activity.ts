@@ -79,7 +79,7 @@ export type AgentActivityLiveState = "active" | "tool_wait" | "user_wait" | "sub
 // bookkeeping records (e.g. `subagent_slot`, a held concurrency admission)
 // that ride the same tracker for TTL/staleness reuse but must not inflate
 // agent-facing live/usage/provider/top-level counts. See the module doc for
-// how this interacts with `matches()` and `snapshot()`.
+// how this interacts with `doesRecordMatch()` and `snapshot()`.
 export const AGENT_ACTIVITY_KINDS = Object.freeze(["session", "bridge_subagent"]);
 
 const LIFECYCLE_EVENT_STATES = new Set(["user_wait", "subagent_wait", "tool_wait", "resumed", "finished", "failed"]);
@@ -212,7 +212,7 @@ type AgentLifecycleEvent = Omit<AgentActivityOptions, "sessionId"> & {
 
 const FILTER_FIELDS = ["tag", "provider", "model", "role", "origin", "workspace"] as const;
 
-function trackEventId(set: Set<string>, eventId: unknown): boolean {
+function hasTrackedEventId(set: Set<string>, eventId: unknown): boolean {
     if (!eventId) return false;
     const id = String(eventId);
     if (set.has(id)) return true;
@@ -485,7 +485,7 @@ export function createAgentActivityTracker({
     ): AgentActivitySnapshot | null {
         const rec = subjects.get(subject);
         if (!rec) return null;
-        if (TERMINAL_STATES.has(rec.state) || trackEventId(rec.settledRequestIds, requestId)) {
+        if (TERMINAL_STATES.has(rec.state) || hasTrackedEventId(rec.settledRequestIds, requestId)) {
             return snapshotRecord(rec, timestamp ?? now());
         }
 
@@ -652,7 +652,7 @@ export function createAgentActivityTracker({
         }
         if (TERMINAL_STATES.has(rec.state)) return snapshotRecord(rec, event.timestamp ?? now());
         const eventId = typeof event.eventId === "string" && event.eventId.trim() ? event.eventId.trim() : null;
-        if (eventId && trackEventId(rec.lifecycleEventIds, eventId)) return snapshotRecord(rec, event.timestamp ?? now());
+        if (eventId && hasTrackedEventId(rec.lifecycleEventIds, eventId)) return snapshotRecord(rec, event.timestamp ?? now());
         transition(rec, state, event.timestamp);
         return snapshotRecord(rec, event.timestamp ?? now());
     }
@@ -732,7 +732,7 @@ export function createAgentActivityTracker({
         return swept;
     }
 
-    function matches(rec: ActivityRecord, filter: AgentActivityFilter = {}): boolean {
+    function doesRecordMatch(rec: ActivityRecord, filter: AgentActivityFilter = {}): boolean {
         if (Object.hasOwn(filter, "kind")) {
             if (rec.kind !== filter.kind) return false;
         } else if (!AGENT_ACTIVITY_KINDS.includes(rec.kind)) {
@@ -756,7 +756,7 @@ export function createAgentActivityTracker({
         sweep(at);
         let count = 0;
         for (const rec of subjects.values()) {
-            if (!LIVE_STATES.has(rec.state) || !matches(rec, filter)) continue;
+            if (!LIVE_STATES.has(rec.state) || !doesRecordMatch(rec, filter)) continue;
             count += 1;
         }
         return Math.max(0, count);
@@ -769,7 +769,7 @@ export function createAgentActivityTracker({
         sweep(at);
         const live = [];
         for (const rec of subjects.values()) {
-            if (!LIVE_STATES.has(rec.state) || !matches(rec, filter)) continue;
+            if (!LIVE_STATES.has(rec.state) || !doesRecordMatch(rec, filter)) continue;
             live.push(snapshotRecord(rec, at));
         }
         return live;
@@ -865,7 +865,7 @@ export function createAgentActivityTracker({
         sweep(at);
         const counts = emptyStateCounts();
         for (const rec of subjects.values()) {
-            if (!matches(rec, filter)) continue;
+            if (!doesRecordMatch(rec, filter)) continue;
             counts[rec.state] = (counts[rec.state] ?? 0) + 1;
         }
         return counts;

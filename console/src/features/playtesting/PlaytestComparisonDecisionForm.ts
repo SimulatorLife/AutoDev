@@ -92,6 +92,36 @@ export function PlaytestComparisonDecisionForm({ workspaceId, comparison, enable
         }
     }
 
+    function dispositionField(): React.JSX.Element {
+        const promoteOption = canPromote ? React.createElement("option", { value: "promote" }, "Promote eligible candidate") : null;
+        const holdOption = React.createElement("option", { value: "hold" }, "Hold");
+        return React.createElement(
+            "label",
+            { className: "grid gap-1 text-xs" },
+            React.createElement("span", {}, "Disposition"),
+            React.createElement(
+                "span",
+                { className: SELECT_CONTROL_BLOCK_WRAPPER_CLASS },
+                React.createElement(
+                    "select",
+                    {
+                        value: disposition,
+                        disabled: pending,
+                        onChange: (event: React.ChangeEvent<HTMLSelectElement>) => {
+                            setDisposition(event.currentTarget.value as "promote" | "hold");
+                            setConfirming(false);
+                            setMessage(null);
+                        },
+                        className: `${SELECT_CONTROL_CLASS} w-full`
+                    },
+                    promoteOption,
+                    holdOption
+                ),
+                React.createElement(SelectChevron)
+            )
+        );
+    }
+
     const form =
         enabled && current.ownerDisposition === null
             ? React.createElement(
@@ -102,31 +132,7 @@ export function PlaytestComparisonDecisionForm({ workspaceId, comparison, enable
                       "aria-label": `Record owner decision for ${current.comparisonId}`,
                       "data-comparison-owner-decision": current.comparisonId
                   },
-                  React.createElement(
-                      "label",
-                      { className: "grid gap-1 text-xs" },
-                      React.createElement("span", {}, "Disposition"),
-                      React.createElement(
-                          "span",
-                          { className: SELECT_CONTROL_BLOCK_WRAPPER_CLASS },
-                          React.createElement(
-                              "select",
-                              {
-                                  value: disposition,
-                                  disabled: pending,
-                                  onChange: (event: React.ChangeEvent<HTMLSelectElement>) => {
-                                      setDisposition(event.currentTarget.value as "promote" | "hold");
-                                      setConfirming(false);
-                                      setMessage(null);
-                                  },
-                                  className: `${SELECT_CONTROL_CLASS} w-full`
-                              },
-                              canPromote ? React.createElement("option", { value: "promote" }, "Promote eligible candidate") : null,
-                              React.createElement("option", { value: "hold" }, "Hold")
-                          ),
-                          React.createElement(SelectChevron)
-                      )
-                  ),
+                  dispositionField(),
                   React.createElement(
                       "label",
                       { className: "grid gap-1 text-xs" },

@@ -271,14 +271,14 @@ reported the same way whichever request failed.
 */
 function transportFailure(
     error: unknown,
-    abortedByDeadline: boolean,
+    isAbortedByDeadline: boolean,
     timeoutMs: number
 ): {
     readonly kind: "unreachable";
     readonly message: string;
     readonly timedOut?: boolean;
 } {
-    if (abortedByDeadline) {
+    if (isAbortedByDeadline) {
         return {
             kind: "unreachable",
             timedOut: true,
@@ -393,7 +393,7 @@ const FRAME_ID_PATTERN = /^[A-Za-z0-9._:%-]{1,512}$/u;
 const WORKSPACE_ID_PATTERN = /^[^/\s]+\/[^/\s]+$/u;
 const DISPLAYABLE_FRAME_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"] as const;
 
-function validPlaytestFramePath(path: string): boolean {
+function isValidPlaytestFramePath(path: string): boolean {
     const url = new URL(path, "http://127.0.0.1");
     const match = url.pathname.match(PLAYTEST_FRAME_ROUTE_PATTERN);
     const workspaceValues = url.searchParams.getAll("workspaceId");
@@ -450,7 +450,7 @@ export function fetchControlApiBinary(
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
 ): Promise<ControlApiResult<ControlApiBinaryData>> {
-    if (!validPlaytestFramePath(path)) {
+    if (!isValidPlaytestFramePath(path)) {
         return Promise.resolve({
             kind: INVALID_RESPONSE_KIND,
             code: "autodev_control_api_invalid_playtesting_frame_path",
@@ -477,7 +477,7 @@ function displayableFrameMediaType(contentType: string): string | null {
 /**
 True when the declared content length already exceeds the display bound.
 */
-function exceedsBinaryResponseLimit(contentLength: string | null): boolean {
+function isBinaryResponseLimitExceeded(contentLength: string | null): boolean {
     return contentLength !== null && CONTENT_LENGTH_PATTERN.test(contentLength) && Number(contentLength) > BINARY_RESPONSE_MAX_BYTES;
 }
 
@@ -530,7 +530,7 @@ async function readControlApiBinaryFrame(
             message: "The Control API returned a non-displayable Playtesting frame type."
         };
     }
-    if (exceedsBinaryResponseLimit(response.headers.get("content-length"))) {
+    if (isBinaryResponseLimitExceeded(response.headers.get("content-length"))) {
         return {
             kind: "http-error",
             status: 413,
@@ -897,14 +897,14 @@ sends only the flag.
 */
 export function patchProviderEnabled(
     provider: string,
-    disabled: boolean,
+    isDisabled: boolean,
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
 ): Promise<ControlApiResult<ControlApiProviderEnabledPatchResponse>> {
     return mutateValidatedControlApi(
         "PATCH",
         providerControlPath(provider),
-        { disabled },
+        { disabled: isDisabled },
         controlApiProviderEnabledPatchResponseSchema,
         {
             what: "provider enablement mutation",
@@ -1037,7 +1037,7 @@ invoked by the Console model route handler with the server credential.
 export function patchModel(
     provider: string,
     model: string,
-    enabled: boolean,
+    isEnabled: boolean,
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
 ): Promise<ControlApiResult<ControlApiModelPatchResponse>> {
@@ -1045,8 +1045,10 @@ export function patchModel(
     return mutateValidatedControlApi(
         "PATCH",
         `${CONTROL_API_PATHS.models}/${encodeURIComponent(providerId)}/${encodeURIComponent(model)}`,
-        { enabled },
-        controlApiModelPatchResponseSchema.refine((result) => result.provider === providerId && result.model === model && result.enabled === enabled),
+        { enabled: isEnabled },
+        controlApiModelPatchResponseSchema.refine(
+            (result) => result.provider === providerId && result.model === model && result.enabled === isEnabled
+        ),
         {
             what: "model enablement mutation",
             contract: CONTROL_API_MODEL_PATCH_SCHEMA_ID,

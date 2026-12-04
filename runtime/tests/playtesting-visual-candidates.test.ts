@@ -272,8 +272,10 @@ test("an observation within the cap is not truncated", () => {
 });
 
 test("the offer the trace records says how much of the screen was asked about", () => {
-    const offered = visualCandidateOffer(buildVisualCandidateSet(observation({ controls: gridControls(MAX_VISUAL_CANDIDATES + 3) })));
-    const whole = visualCandidateOffer(buildVisualCandidateSet(observation({ controls: gridControls(2) })));
+    const offeredSet = buildVisualCandidateSet(observation({ controls: gridControls(MAX_VISUAL_CANDIDATES + 3) }));
+    const offered = visualCandidateOffer(offeredSet);
+    const wholeSet = buildVisualCandidateSet(observation({ controls: gridControls(2) }));
+    const whole = visualCandidateOffer(wholeSet);
 
     assert.deepEqual(offered, {
         candidatesOffered: MAX_VISUAL_CANDIDATES,

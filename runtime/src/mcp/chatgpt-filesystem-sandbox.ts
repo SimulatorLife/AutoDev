@@ -27,8 +27,9 @@ import { localFilesystemReadOnlyDirectories } from "./filesystem-server.ts";
 const packageName = "@modelcontextprotocol/server-filesystem";
 const sandboxExecutable = "/usr/bin/sandbox-exec";
 const goalPathDigestPattern = /^[a-f0-9]{64}$/u;
+const manifestBinRecordSchema = z.record(z.string(), z.string());
 const manifestSchema = z.object({
-    bin: z.union([z.string(), z.record(z.string(), z.string())])
+    bin: z.union([z.string(), manifestBinRecordSchema])
 });
 
 export interface ExternalBackend {
@@ -161,7 +162,8 @@ export function externalMcpBackend(
         // `node_modules/.pnpm` virtual store, which holds it and every dependency;
         // a flat closure holds them in the `node_modules` containing the package.
         const modules = /^(.*\/node_modules\/\.pnpm)\//u.exec(packageRoot)?.[1] ?? path.dirname(path.dirname(packageRoot));
-        const manifest = manifestSchema.parse(JSON.parse(readFileSync(path.join(packageRoot, "package.json"), "utf8")));
+        const manifestPath = path.join(packageRoot, "package.json");
+        const manifest = manifestSchema.parse(JSON.parse(readFileSync(manifestPath, "utf8")));
         const entry = typeof manifest.bin === "string" ? manifest.bin : manifest.bin["mcp-server-filesystem"];
         if (!entry) throw new Error("Filesystem MCP executable is missing");
         const script = realpathSync(path.join(packageRoot, entry));

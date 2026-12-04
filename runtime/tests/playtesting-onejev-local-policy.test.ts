@@ -342,6 +342,7 @@ test("OneJev-local carries the runtime's progress reading and the decisions alre
         }
     });
 
+    const startAction = JSON.stringify(activateControl("control-start"));
     const decision = await policy.decide(
         makeRequest({
             progress: {
@@ -356,7 +357,7 @@ test("OneJev-local carries the runtime's progress reading and the decisions alre
             history: [
                 {
                     step: 1,
-                    action: JSON.stringify(activateControl("control-start")),
+                    action: startAction,
                     observation: "phase null",
                     outcome: "dispatched"
                 }
@@ -572,21 +573,23 @@ test("OneJev-local refuses a chosen action that is not grounded in the observati
         fetchImpl: async () => systemOneResponse({ choice: "candidate-start" })
     });
 
+    const ungroundedCandidates = [
+        {
+            id: "candidate-start",
+            description: "Press a control that is not on screen.",
+            action: activateControl("control-not-visible")
+        },
+        {
+            id: "candidate-left",
+            description: "Steer the car to the left.",
+            action: keyPress("ArrowLeft")
+        }
+    ];
+
     await assert.rejects(
         policy.decide(
             makeRequest({
-                candidates: [
-                    {
-                        id: "candidate-start",
-                        description: "Press a control that is not on screen.",
-                        action: activateControl("control-not-visible")
-                    },
-                    {
-                        id: "candidate-left",
-                        description: "Steer the car to the left.",
-                        action: keyPress("ArrowLeft")
-                    }
-                ]
+                candidates: ungroundedCandidates
             })
         ),
         (error: unknown) => error instanceof OneJevLocalPolicyError && error.code === "onejev-action-not-grounded"

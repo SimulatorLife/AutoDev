@@ -99,6 +99,13 @@ export function providerUsageView({
 }): React.JSX.Element {
     const { status, label } = usageBadge(reading);
     const evidence = usageEvidence(reading);
+    const usageHref = providerUsagePath(provider.id);
+    const headerRow = React.createElement(
+        "div",
+        { className: "flex flex-wrap items-center gap-2" },
+        React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Usage · last 7 days"),
+        React.createElement(StatusBadge, { status, label })
+    );
 
     return React.createElement(
         "section",
@@ -110,16 +117,11 @@ export function providerUsageView({
         React.createElement(
             "div",
             { className: "mb-3 flex flex-wrap items-center justify-between gap-3" },
-            React.createElement(
-                "div",
-                { className: "flex flex-wrap items-center gap-2" },
-                React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Usage · last 7 days"),
-                React.createElement(StatusBadge, { status, label })
-            ),
+            headerRow,
             React.createElement(
                 NavigationLink,
                 {
-                    href: providerUsagePath(provider.id),
+                    href: usageHref,
                     className: "text-xs text-accent underline underline-offset-2"
                 },
                 "Open scoped Usage →"

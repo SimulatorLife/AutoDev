@@ -509,11 +509,12 @@ test("Smart-direct enforces request/token/deadline budgets without silent fallba
         limits: { smartRequestsPerEpisode: 1, smartTokensPerEpisode: 300 },
         runDecision: async () => response(actDecision())
     });
+    const baseTargetLimits = target().limits;
     await assert.rejects(
         policy.decide({
             target: target({
                 limits: {
-                    ...target().limits,
+                    ...baseTargetLimits,
                     smartRequestsPerEpisode: 1,
                     smartTokensPerEpisode: 300
                 }
@@ -538,10 +539,11 @@ test("Smart-direct enforces request/token/deadline budgets without silent fallba
             throw new Error("must not call provider");
         }
     });
+    const noCallTargetLimits = target().limits;
     await assert.rejects(
         noCall.decide({
             target: target({
-                limits: { ...target().limits, smartRequestsPerEpisode: 0 }
+                limits: { ...noCallTargetLimits, smartRequestsPerEpisode: 0 }
             }),
             observation: observation(),
             frameBytes: FRAME_BYTES,

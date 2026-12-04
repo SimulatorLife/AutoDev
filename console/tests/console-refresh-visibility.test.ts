@@ -11,12 +11,12 @@ A visibility source the test controls.
 The rule the refresh follows is a rule about the operator's window, and a
 rule that can only be proved in a browser is a rule that is never proved.
 */
-function fakeVisibility(visible: boolean): VisibilitySource & {
+function fakeVisibility(isPageVisible: boolean): VisibilitySource & {
     readonly becomeVisible: () => void;
 } {
     let listeners: (() => void)[] = [];
     return {
-        isVisible: () => visible,
+        isVisible: () => isPageVisible,
         onVisible: (listener: () => void) => {
             listeners.push(listener);
             return () => {
@@ -24,7 +24,7 @@ function fakeVisibility(visible: boolean): VisibilitySource & {
             };
         },
         becomeVisible: () => {
-            visible = true;
+            isPageVisible = true;
             for (const listener of listeners) listener();
         }
     };

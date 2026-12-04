@@ -127,6 +127,44 @@ export function WorkspaceConfigForm({
         formReference.current?.requestSubmit();
     };
 
+    const roleScopeCell = React.createElement(
+        "div",
+        {
+            className: "flex min-w-0 flex-wrap items-center gap-2",
+            "data-workspace-configuration-scope": workspace.id,
+            // A scope that is not configured and a scope that names no role are
+            // different facts: the first admits every role, the second admits
+            // none. The control keeps them apart, and says which one it is.
+            "data-role-scope": workspace.agentRoles === null ? "not-configured" : workspace.agentRoles.length === 0 ? "empty" : "configured"
+        },
+        React.createElement(AutoSubmitSelectField, {
+            name: "agentRolesMode",
+            id: `${fieldPrefix}-role-scope`,
+            label: "Role scope",
+            hideLabel: compact,
+            options: [
+                { value: "unscoped", label: "Any role may work here" },
+                { value: "scoped", label: "Only the roles listed below" }
+            ],
+            defaultValue: workspace.agentRoles === null ? "unscoped" : "scoped",
+            disabled: isDisabled,
+            ...(disabledReason !== null && { disabledReason }),
+            dataAttributes: {
+                "data-workspace-configuration-role-scope": workspace.id
+            }
+        }),
+        // A scope that names a role AutoDev does not define is a configuration
+        // fault, and it belongs beside the scope that carries it: listing the
+        // roles anyway would show a scope that excludes every agent that could
+        // work here and say nothing about why.
+        workspace.configuration.status === "invalid-role-scope"
+            ? React.createElement(StatusBadge, {
+                  status: workspaceConfigBadgeVariant(workspace.configuration),
+                  label: workspaceConfigBadgeLabel(workspace.configuration)
+              })
+            : null
+    );
+
     return React.createElement(
         "form",
         {
@@ -184,43 +222,7 @@ export function WorkspaceConfigForm({
                 "data-workspace-configuration-base-branch": workspace.id
             }
         }),
-        React.createElement(
-            "div",
-            {
-                className: "flex min-w-0 flex-wrap items-center gap-2",
-                "data-workspace-configuration-scope": workspace.id,
-                // A scope that is not configured and a scope that names no role are
-                // different facts: the first admits every role, the second admits
-                // none. The control keeps them apart, and says which one it is.
-                "data-role-scope": workspace.agentRoles === null ? "not-configured" : workspace.agentRoles.length === 0 ? "empty" : "configured"
-            },
-            React.createElement(AutoSubmitSelectField, {
-                name: "agentRolesMode",
-                id: `${fieldPrefix}-role-scope`,
-                label: "Role scope",
-                hideLabel: compact,
-                options: [
-                    { value: "unscoped", label: "Any role may work here" },
-                    { value: "scoped", label: "Only the roles listed below" }
-                ],
-                defaultValue: workspace.agentRoles === null ? "unscoped" : "scoped",
-                disabled: isDisabled,
-                ...(disabledReason !== null && { disabledReason }),
-                dataAttributes: {
-                    "data-workspace-configuration-role-scope": workspace.id
-                }
-            }),
-            // A scope that names a role AutoDev does not define is a configuration
-            // fault, and it belongs beside the scope that carries it: listing the
-            // roles anyway would show a scope that excludes every agent that could
-            // work here and say nothing about why.
-            workspace.configuration.status === "invalid-role-scope"
-                ? React.createElement(StatusBadge, {
-                      status: workspaceConfigBadgeVariant(workspace.configuration),
-                      label: workspaceConfigBadgeLabel(workspace.configuration)
-                  })
-                : null
-        ),
+        roleScopeCell,
         React.createElement(TextField, {
             name: ROLES_FIELD,
             id: `${fieldPrefix}-roles`,

@@ -30,9 +30,9 @@ interface RunningServer {
 /**
 Wait for a condition the page reports, without assuming how long it takes.
 */
-async function waitFor(ready: () => boolean, timeoutMs: number): Promise<boolean> {
+async function didWaitFor(isReady: () => boolean, timeoutMs: number): Promise<boolean> {
     const deadline = Date.now() + timeoutMs;
-    while (!ready()) {
+    while (!isReady()) {
         if (Date.now() >= deadline) return false;
         await new Promise((resolve) => setTimeout(resolve, 25));
     }
@@ -565,7 +565,7 @@ test("visual browser dispatches a control that moved after the observation", asy
         const start = captured.observation.controls.find((control) => control.name === "Start race");
         assert.ok(start, "the observation offered the button the action names");
         isShiftRequested = true;
-        assert.ok(await waitFor(() => shiftedAcknowledged >= 1, 10_000), "the page was asked to move its layout and said it had");
+        assert.ok(await didWaitFor(() => shiftedAcknowledged >= 1, 10_000), "the page was asked to move its layout and said it had");
         const receipt = await driver.act({
             schema: "autodev-playtest-visual-action-v1",
             workspaceId: WORKSPACE,
@@ -626,7 +626,7 @@ test("visual browser refuses coordinate input when the captured canvas frame cha
         assert.equal(captured.status, "observed");
         if (captured.status !== "observed") return;
         isRepaintRequested = true;
-        assert.ok(await waitFor(() => repaintsAcknowledged >= 2, 10_000), "the page was asked to repaint and said it had");
+        assert.ok(await didWaitFor(() => repaintsAcknowledged >= 2, 10_000), "the page was asked to repaint and said it had");
         const receipt = await driver.act({
             schema: "autodev-playtest-visual-action-v1",
             workspaceId: WORKSPACE,

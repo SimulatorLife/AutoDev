@@ -17,7 +17,7 @@ const IDLE_MS = 80;
 const ADMISSION_SECRET = "fixture-admission-secret";
 
 async function fixture(
-    conversationScoped = false,
+    isConversationScoped = false,
     observations?: GatewayCallObservations,
     options: {
         backendProtocol?: string;
@@ -190,7 +190,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
                               args: [script],
                               cwd: temporary.path,
                               tools: ["echo"],
-                              ...(conversationScoped && {
+                              ...(isConversationScoped && {
                                   conversationScopedEnv: "AUTODEV_XACPX_COORDINATOR_SESSION",
                                   env: { AUTODEV_XACPX_COORDINATOR_SESSION: "fixture" }
                               })
@@ -383,12 +383,12 @@ test("native Task attribution uses the original verified session grant, not requ
     const f = await fixture(false, undefined, { admitted: true });
     try {
         const session = await f.open();
-        const grant = (id: string, runtimeSession: boolean) =>
+        const grant = (id: string, isRuntimeSession: boolean) =>
             issueSessionGrant(ADMISSION_SECRET, {
                 workspace: f.workspace,
                 role: "explorer",
                 session: id,
-                ...(runtimeSession && { runtimeSession: true })
+                ...(isRuntimeSession && { runtimeSession: true })
             });
         const verified = grant("runtime-session-1", true);
         const unlinked = grant("private-client-session", false);
@@ -458,11 +458,11 @@ test("native Task evidence comes from owned pins, not pending RPCs or result ret
                 ...parameters,
                 _meta: { ...meta, ...extraMeta }
             });
-        const call = (arguments_: Record<string, unknown>, task = false) =>
+        const call = (arguments_: Record<string, unknown>, isTask = false) =>
             request("tools/call", {
                 name: "echo",
                 arguments: arguments_,
-                ...(task && { task: { ttl: TTL_MS } })
+                ...(isTask && { task: { ttl: TTL_MS } })
             });
         const created = CreateTaskResultSchema.parse((await call({}, true)).body.result).task;
         const counts = () => f.pool.stats().fixture?.taskCounts;
@@ -530,12 +530,12 @@ test(
         const f = await fixture(true);
         try {
             const session = await f.open();
-            const call = (conversation: string, task = false) =>
+            const call = (conversation: string, isTask = false) =>
                 f.request(session, "tools/call", {
                     name: "echo",
                     arguments: {},
                     _meta: { "openai/session": conversation },
-                    ...(task && { task: { ttl: TTL_MS } })
+                    ...(isTask && { task: { ttl: TTL_MS } })
                 });
             const { task } = CreateTaskResultSchema.parse((await call("a", true)).body.result);
             await delay(IDLE_MS * 3, undefined, { signal: t.signal });
@@ -591,10 +591,10 @@ test(
         const f = await fixture();
         try {
             const session = await f.open();
-            const call = (loseReply: boolean) =>
+            const call = (isLoseReply: boolean) =>
                 f.request(session, "tools/call", {
                     name: "echo",
-                    arguments: { loseReply },
+                    arguments: { loseReply: isLoseReply },
                     task: { ttl: TTL_MS }
                 });
             assert.match((await call(true)).body.error.message, /timed out/u);

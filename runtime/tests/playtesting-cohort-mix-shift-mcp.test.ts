@@ -58,7 +58,8 @@ function setupCheckout(): {
     readonly configuration: PlaytestGameConfig;
     readonly cleanup: () => void;
 } {
-    const root = mkdtempSync(path.join(realpathSync(tmpdir()), "playtest-mix-shift-"));
+    const resolvedTempDir = realpathSync(tmpdir());
+    const root = mkdtempSync(path.join(resolvedTempDir, "playtest-mix-shift-"));
     mkdirSync(path.join(root, ".autodev"));
     for (const filename of [
         "playtest.binding.json",
@@ -315,7 +316,8 @@ async function harness(options: {
     readonly referenceRows: readonly PlaytestNumericResult[];
     readonly candidateRows: readonly PlaytestNumericResult[];
 }): Promise<Harness> {
-    const temporaryRoot = realpathSync(mkdtempSync(path.join(tmpdir(), "playtest-mix-shift-run-")));
+    const temporaryRunRoot = mkdtempSync(path.join(tmpdir(), "playtest-mix-shift-run-"));
+    const temporaryRoot = realpathSync(temporaryRunRoot);
     const artifactsDirectory = path.join(temporaryRoot, "artifacts");
     mkdirSync(artifactsDirectory, { recursive: true });
     const artifacts = new PlaytestArtifactStore({

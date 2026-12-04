@@ -260,23 +260,31 @@ function analysisReceiptList(receipts: readonly AnalysisReceipt[], scope: Playte
                     "data-testid": testId,
                     "data-reason": receipt.reason
                 },
-                scope.workspaceId === null
-                    ? `${receipt.episodeId}: ${receipt.reason} — ${receipt.detail}`
-                    : React.createElement(
-                          React.Fragment,
-                          null,
-                          React.createElement(
-                              NavigationLink,
-                              {
-                                  className: ACTION_LINK_CLASS,
-                                  href: playtestingEpisodeHref(scope, receipt.episodeId, null)
-                              },
-                              `Open session ${receipt.episodeId}`
-                          ),
-                          `: ${receipt.reason} — ${receipt.detail}`
-                      )
+                scope.workspaceId === null ? `${receipt.episodeId}: ${receipt.reason} — ${receipt.detail}` : analysisReceiptLink(scope, receipt)
             )
         )
+    );
+}
+
+/**
+The receipt's session link, for the scope that has a workspace to link into.
+
+It lives in its own function so the link's own call chain is not stacked on
+top of the list item that carries it.
+*/
+function analysisReceiptLink(scope: PlaytestingScope, receipt: AnalysisReceipt): React.JSX.Element {
+    return React.createElement(
+        React.Fragment,
+        null,
+        React.createElement(
+            NavigationLink,
+            {
+                className: ACTION_LINK_CLASS,
+                href: playtestingEpisodeHref(scope, receipt.episodeId, null)
+            },
+            `Open session ${receipt.episodeId}`
+        ),
+        `: ${receipt.reason} — ${receipt.detail}`
     );
 }
 

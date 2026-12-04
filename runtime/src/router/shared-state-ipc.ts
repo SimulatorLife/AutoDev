@@ -500,8 +500,8 @@ export class SharedRouterStateServer {
             case "reserve_specialized_turn": {
                 const owner = client?.generationId;
                 const { role, subject, sessionId } = payload;
-                const bounded = (value: unknown): boolean => typeof value === "string" && value.length > 0 && value.length <= 512;
-                if (!owner || role === "orchestrator" || !bounded(role) || !bounded(subject) || !bounded(sessionId) || !client?.isStandalone) {
+                const isBounded = (value: unknown): boolean => typeof value === "string" && value.length > 0 && value.length <= 512;
+                if (!owner || role === "orchestrator" || !isBounded(role) || !isBounded(subject) || !isBounded(sessionId) || !client?.isStandalone) {
                     throw new Error("Invalid specialized allocation request.");
                 }
                 // Resolve through the canonical policy using the authority's current
@@ -540,8 +540,8 @@ export class SharedRouterStateServer {
             case "reserve_managed_turn": {
                 const owner = this.clients.get(socket)?.generationId;
                 const { id, provider, model, subject, sessionId } = payload;
-                const bounded = (value: unknown): boolean => typeof value === "string" && value.length > 0 && value.length <= 512;
-                if (!owner || !bounded(id) || !bounded(provider) || !bounded(model) || !bounded(subject) || !bounded(sessionId)) {
+                const isBounded = (value: unknown): boolean => typeof value === "string" && value.length > 0 && value.length <= 512;
+                if (!owner || !isBounded(id) || !isBounded(provider) || !isBounded(model) || !isBounded(subject) || !isBounded(sessionId)) {
                     throw new Error("Invalid managed turn reservation.");
                 }
                 const candidate = {

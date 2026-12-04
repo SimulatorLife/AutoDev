@@ -48,7 +48,7 @@ export interface ScheduledCommand {
     readonly reconcileSettled?: () => boolean;
     readonly beginWorkspaceCommand?: (workspace: string) => SettleWorkspaceCommand;
     readonly run: (signal: AbortSignal, lease: CommandWorkspaceLease, cleanupUncertain: () => void) => Promise<CommandResult>;
-    readonly observeCleanup?: (verified: boolean) => void;
+    readonly observeCleanup?: (isVerified: boolean) => void;
     readonly observeScheduling?: (event: CommandSchedulingEvent, elapsedMs: number) => void;
 }
 
@@ -122,7 +122,7 @@ function failure(request: ScheduledCommand, status: CommandResult["status"], std
 Confined inspection cannot mutate workspace, scratch or cache. It observes
 the live tree, not a transactional snapshot, and need not wait for writers.
 */
-function conflicts(left: ScheduledCommand, right: ScheduledCommand): boolean {
+function areConflicting(left: ScheduledCommand, right: ScheduledCommand): boolean {
     return !left.readOnly && !right.readOnly && arePathsOverlapping(left.workspace, right.workspace);
 }
 
@@ -154,7 +154,7 @@ function stopAcceptingMembers(execution: RunningCommand): void {
 /**
 Authorization may synchronously revoke and detach a subscriber.
 */
-function authorizedMember(execution: RunningCommand, member: PendingCommand): boolean {
+function isAuthorizedMember(execution: RunningCommand, member: PendingCommand): boolean {
     return (
         execution.members.has(member) &&
         !member.observation.signal.aborted &&
@@ -394,7 +394,7 @@ export class CommandScheduler {
                 canAuthorize(pending.request) &&
                 !pending.settled &&
                 !pending.cancellation &&
-                this.queued.slice(0, index).every((item) => !conflicts(item.request, pending.request))
+                this.queued.slice(0, index).every((item) => !areConflicting(item.request, pending.request))
             ) {
                 this.dequeue(pending);
                 pending.execution = execution;
@@ -442,7 +442,7 @@ export class CommandScheduler {
                         continue;
                     }
                 }
-                if (this.queued.slice(0, index).some((item) => conflicts(item.request, request))) continue;
+                if (this.queued.slice(0, index).some((item) => areConflicting(item.request, request))) continue;
                 const candidate = this.joinCandidate(pending);
                 if (candidate) {
                     void this.tryJoin(pending, candidate);
@@ -453,7 +453,7 @@ export class CommandScheduler {
                     this.finish(pending, failure(request, "infrastructure_error", REPLACEMENT_NOT_STARTED_MESSAGE, pending.started));
                     continue;
                 }
-                if (this.running.size >= MAX_RUNNING || [...this.running].some((item) => conflicts(item.first.request, request))) continue;
+                if (this.running.size >= MAX_RUNNING || [...this.running].some((item) => areConflicting(item.first.request, request))) continue;
                 this.dequeue(pending);
                 const execution: RunningCommand = {
                     first: pending,
@@ -523,13 +523,13 @@ export class CommandScheduler {
                             const observer =
                                 initialRevision === null || controller.signal.aborted
                                     ? undefined
-                                    : [...execution.members].find((member) => authorizedMember(execution, member));
+                                    : [...execution.members].find((member) => isAuthorizedMember(execution, member));
                             const observationSignal = observer
                                 ? AbortSignal.any([controller.signal, observer.observation.signal])
                                 : controller.signal;
                             const observed = observer && !observationSignal.aborted ? await readRevision(observer.request, observationSignal) : null;
                             const finalDiagnostics = observer?.request.inputObservation?.diagnostics?.();
-                            const after = observer && authorizedMember(execution, observer) && !observationSignal.aborted ? observed : null;
+                            const after = observer && isAuthorizedMember(execution, observer) && !observationSignal.aborted ? observed : null;
                             const inputFreshness =
                                 after === null || initialRevision === null ? "unverified" : initialRevision === after ? "unchanged" : "changed";
                             const inputObservationFailure =

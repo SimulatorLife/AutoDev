@@ -37,7 +37,7 @@ import {
 
 const RUN_FIXTURE_FLAG = "RUN_PLAYTEST_STATISTICS_FIXTURE";
 
-function fixtureGated(_name: string): boolean {
+function isFixtureGated(_name: string): boolean {
     return process.env[RUN_FIXTURE_FLAG] === "1";
 }
 
@@ -367,7 +367,7 @@ test("RuntimePlaytestStatAnalysis rejects unsupported multiplicity methods", asy
 test(
     "§4 worked fixture: pairedBootstrapPercentileInterval produces the exact expected bounds",
     {
-        skip: !fixtureGated(RUN_FIXTURE_FLAG) && "Set RUN_PLAYTEST_STATISTICS_FIXTURE=1 to exercise the full §4 fixture (~10s)."
+        skip: !isFixtureGated(RUN_FIXTURE_FLAG) && "Set RUN_PLAYTEST_STATISTICS_FIXTURE=1 to exercise the full §4 fixture (~10s)."
     },
     async () => {
         const analysis = new RuntimePlaytestStatAnalysis();
@@ -395,7 +395,7 @@ test(
 test(
     "§4 worked fixture: runWorkedFixture rejects a mutated fixture with PlaytestStatisticLockDriftError",
     {
-        skip: !fixtureGated(RUN_FIXTURE_FLAG) && "Set RUN_PLAYTEST_STATISTICS_FIXTURE=1 to exercise the full §4 fixture (~10s)."
+        skip: !isFixtureGated(RUN_FIXTURE_FLAG) && "Set RUN_PLAYTEST_STATISTICS_FIXTURE=1 to exercise the full §4 fixture (~10s)."
     },
     async () => {
         const tampered = {

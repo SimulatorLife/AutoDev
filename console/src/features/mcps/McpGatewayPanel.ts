@@ -56,6 +56,66 @@ function grantRows(gateway: ControlApiMcpGateway): readonly React.ReactElement[]
     });
 }
 
+/**
+The gateway's own detail: the contract fields it reports, the role surfaces
+it publishes and the grants the role contract narrows it to.
+
+It is a function of its own because the panel's return nests these elements
+one level deeper than the nesting limit for calls allows, and because the
+gateway is only known to be present on the branch that shows them. It returns
+the fragment the panel would otherwise have inlined, so the rendered tree is
+the one it was before.
+*/
+function gatewayDetails(gateway: ControlApiMcpGateway, grants: readonly React.ReactElement[]): React.JSX.Element {
+    return React.createElement(
+        React.Fragment,
+        null,
+        gateway.error ? React.createElement("p", { className: "text-sm text-error", role: "alert" }, gateway.error) : null,
+        React.createElement(
+            DetailGrid,
+            { columns: 3 },
+            React.createElement(DetailValue, { label: "Service" }, gateway.label),
+            React.createElement(DetailValue, { label: "Readiness" }, gateway.readinessUrl ?? NOT_OBSERVED_LABEL),
+            React.createElement(DetailValue, { label: "Generation" }, gateway.generation ?? NOT_OBSERVED_LABEL),
+            React.createElement(DetailValue, { label: "Primary role" }, gateway.role || NOT_OBSERVED_LABEL),
+            React.createElement(DetailValue, { label: "Catalogue workspace", rowClassName: "sm:col-span-2" }, gateway.workspace ?? NOT_OBSERVED_LABEL)
+        ),
+        React.createElement(
+            "div",
+            { className: "flex min-w-0 flex-col gap-2" },
+            React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Published role surfaces"),
+            chipList({
+                items: gateway.surfaces,
+                renderKey: (surface) => surface.role,
+                renderItem: (surface) =>
+                    React.createElement(
+                        "span",
+                        {
+                            className: "min-w-0 max-w-full break-all font-mono text-sm",
+                            title: surface.url
+                        },
+                        `${surface.role} → ${surface.url}`
+                    ),
+                emptyLabel: gateway.installed ? "No role surface published" : "No surface is published until the gateway is installed",
+                testId: "mcp-gateway-surfaces"
+            })
+        ),
+        React.createElement(
+            "div",
+            { className: "flex flex-col gap-2" },
+            React.createElement("h3", { className: SECTION_HEADING_CLASS }, `Effective grants for ${gateway.role || "the primary role"}`),
+            React.createElement(
+                "p",
+                { className: MUTED_BODY_CLASS },
+                "Read-only. Grants come from the canonical role contract and `.rulesync/permissions.jsonc`; an operator may only narrow them."
+            ),
+            grants.length === 0
+                ? React.createElement("p", { className: MUTED_BODY_CLASS }, "No reviewed MCP tool grants.")
+                : React.createElement(DetailGrid, { columns: 3 }, ...grants)
+        )
+    );
+}
+
 export function McpGatewayPanel({ gateway }: McpGatewayPanelProperties): React.JSX.Element {
     const verdict = gatewayStatus(gateway);
     const grants = gateway === null ? [] : grantRows(gateway);
@@ -74,56 +134,6 @@ export function McpGatewayPanel({ gateway }: McpGatewayPanelProperties): React.J
         ),
         gateway === null
             ? React.createElement("p", { className: MUTED_BODY_CLASS }, "Gateway status is unavailable because the MCP catalog could not be read.")
-            : React.createElement(
-                  React.Fragment,
-                  null,
-                  gateway.error ? React.createElement("p", { className: "text-sm text-error", role: "alert" }, gateway.error) : null,
-                  React.createElement(
-                      DetailGrid,
-                      { columns: 3 },
-                      React.createElement(DetailValue, { label: "Service" }, gateway.label),
-                      React.createElement(DetailValue, { label: "Readiness" }, gateway.readinessUrl ?? NOT_OBSERVED_LABEL),
-                      React.createElement(DetailValue, { label: "Generation" }, gateway.generation ?? NOT_OBSERVED_LABEL),
-                      React.createElement(DetailValue, { label: "Primary role" }, gateway.role || NOT_OBSERVED_LABEL),
-                      React.createElement(
-                          DetailValue,
-                          { label: "Catalogue workspace", rowClassName: "sm:col-span-2" },
-                          gateway.workspace ?? NOT_OBSERVED_LABEL
-                      )
-                  ),
-                  React.createElement(
-                      "div",
-                      { className: "flex min-w-0 flex-col gap-2" },
-                      React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Published role surfaces"),
-                      chipList({
-                          items: gateway.surfaces,
-                          renderKey: (surface) => surface.role,
-                          renderItem: (surface) =>
-                              React.createElement(
-                                  "span",
-                                  {
-                                      className: "min-w-0 max-w-full break-all font-mono text-sm",
-                                      title: surface.url
-                                  },
-                                  `${surface.role} → ${surface.url}`
-                              ),
-                          emptyLabel: gateway.installed ? "No role surface published" : "No surface is published until the gateway is installed",
-                          testId: "mcp-gateway-surfaces"
-                      })
-                  ),
-                  React.createElement(
-                      "div",
-                      { className: "flex flex-col gap-2" },
-                      React.createElement("h3", { className: SECTION_HEADING_CLASS }, `Effective grants for ${gateway.role || "the primary role"}`),
-                      React.createElement(
-                          "p",
-                          { className: MUTED_BODY_CLASS },
-                          "Read-only. Grants come from the canonical role contract and `.rulesync/permissions.jsonc`; an operator may only narrow them."
-                      ),
-                      grants.length === 0
-                          ? React.createElement("p", { className: MUTED_BODY_CLASS }, "No reviewed MCP tool grants.")
-                          : React.createElement(DetailGrid, { columns: 3 }, ...grants)
-                  )
-              )
+            : gatewayDetails(gateway, grants)
     );
 }

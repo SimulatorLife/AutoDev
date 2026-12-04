@@ -29,7 +29,8 @@ export function isolatedPlaytestPreparer(): {
     readonly prepare: (approval: WorkspacePlaytestApproval) => PreparedPlaytestSandbox;
     readonly cleanup: () => void;
 } {
-    const snapshotRoot = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-playtest-snapshots-")));
+    const temporaryRoot = mkdtempSync(path.join(tmpdir(), "autodev-playtest-snapshots-"));
+    const snapshotRoot = realpathSync(temporaryRoot);
     return {
         prepare: (approval) => preparePlaytestSandbox(approval, { snapshotRoot }),
         cleanup: () => rmSync(snapshotRoot, { recursive: true, force: true })

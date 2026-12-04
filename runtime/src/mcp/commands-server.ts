@@ -122,7 +122,7 @@ export interface CommandWorkspaceLease {
   Throw if recovery evidence cannot be recorded or the guard identity
   cannot be verified; the scheduler quarantines the affected workspace.
   */
-    release(cleanupVerified?: boolean): void;
+    release(isCleanupVerified?: boolean): void;
 }
 
 /**

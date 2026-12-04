@@ -198,7 +198,8 @@ function checkout(workingDirectory: string): {
     readonly root: string;
     readonly cleanup: () => void;
 } {
-    const root = mkdtempSync(path.join(realpathSync(tmpdir()), "autodev-playtest-episode-"));
+    const realTemporary = realpathSync(tmpdir());
+    const root = mkdtempSync(path.join(realTemporary, "autodev-playtest-episode-"));
     const integration = path.join(root, PLAYTESTS_INTEGRATION_DIR);
     mkdirSync(integration, { recursive: true });
     mkdirSync(path.join(root, workingDirectory), { recursive: true });
@@ -480,7 +481,8 @@ exports.makeGame = function makeGame() {
 `;
 
 test("a second, mechanically different game joins by configuration alone", async () => {
-    const root = mkdtempSync(path.join(realpathSync(tmpdir()), "autodev-playtest-second-game-"));
+    const realTemporary = realpathSync(tmpdir());
+    const root = mkdtempSync(path.join(realTemporary, "autodev-playtest-second-game-"));
     const integration = path.join(root, PLAYTESTS_INTEGRATION_DIR);
     // The game's code lives in its own source tree, not beside the binding.
     mkdirSync(path.join(root, "src", "engine"), { recursive: true });

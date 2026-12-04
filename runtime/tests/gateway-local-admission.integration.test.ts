@@ -44,7 +44,8 @@ test(
         timeout: 120_000
     },
     async () => {
-        const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-local-admission-")));
+        const temporaryRoot = mkdtempSync(path.join(tmpdir(), "autodev-local-admission-"));
+        const root = realpathSync(temporaryRoot);
         const home = path.join(root, "home");
         const codexHome = path.join(home, ".codex");
         const registered = path.join(root, "registered");

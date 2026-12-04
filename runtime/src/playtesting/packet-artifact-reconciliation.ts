@@ -35,7 +35,7 @@ export interface PlaytestPacketArtifactReconciliationResult {
 
 type PendingPacket = ReturnType<PlaytestArtifactStore["listPendingArtifacts"]>["entries"][number];
 
-function sameArtifact(left: PlaytestArtifactReference, right: PlaytestArtifactReference): boolean {
+function isSameArtifact(left: PlaytestArtifactReference, right: PlaytestArtifactReference): boolean {
     return left.artifactId === right.artifactId && left.sha256 === right.sha256 && left.bytes === right.bytes && left.mediaType === right.mediaType;
 }
 
@@ -84,7 +84,7 @@ function reconcileBatchPackets(input: {
     for (const packet of input.packets) {
         const sameId = input.state.packetArtifacts.find((reference) => reference.artifactId === packet.reference.artifactId);
         if (sameId) {
-            if (!sameArtifact(sameId, packet.reference)) {
+            if (!isSameArtifact(sameId, packet.reference)) {
                 retained += 1;
                 continue;
             }

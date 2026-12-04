@@ -127,6 +127,7 @@ function promptVersionEntry(
     promptUrl: string
 ): React.JSX.Element {
     const isSelected = selectedVersion?.versionHash === version.versionHash;
+    const shortVersionHash = version.versionHash.slice(0, 12);
     const revisionQuery = new URLSearchParams({ revision: version.versionHash });
     if (history.offset > 0) {
         revisionQuery.set("historyOffset", String(history.offset));
@@ -151,7 +152,7 @@ function promptVersionEntry(
                     "data-prompt-version": version.versionHash
                 }
             },
-            React.createElement("span", { className: `font-mono ${MUTED_TEXT_CLASS}` }, version.versionHash.slice(0, 12)),
+            React.createElement("span", { className: `font-mono ${MUTED_TEXT_CLASS}` }, shortVersionHash),
             isSelected ? React.createElement("span", { className: "text-accent" }, "Selected") : null
         )
     );
@@ -317,119 +318,143 @@ export function PromptDetailView({
     const lineCount = prompt.content ? prompt.content.split("\n").length : 0;
     const characterCount = prompt.content ? prompt.content.length : 0;
     const isRole = prompt.kind === "role" || prompt.path.includes("roles");
+    const shortRevision = prompt.revision.slice(0, 12);
+
+    const header = React.createElement(
+        "header",
+        {
+            className: `flex flex-wrap items-start justify-between gap-4 ${DETAIL_PANEL_CLASS}`
+        },
+        React.createElement(
+            "div",
+            null,
+            React.createElement(
+                "p",
+                {
+                    className: ENTITY_EYEBROW_CLASS
+                },
+                isRole ? "Agent role prompt" : "RuleSync command"
+            ),
+            React.createElement(EntityTitle, { mono: true }, prompt.name),
+            React.createElement("p", { className: `mt-2 ${MONO_META_CLASS}` }, prompt.path)
+        ),
+        React.createElement(
+            "div",
+            { className: "flex flex-col items-end gap-2" },
+            React.createElement(StatusBadge, {
+                status: "configured",
+                label: "Canonical source"
+            }),
+            React.createElement("span", { className: MONO_META_CLASS }, `${lineCount} lines | ${characterCount} chars | rev ${shortRevision}`)
+        )
+    );
+    const authorityPanel = React.createElement(
+        "div",
+        { className: NESTED_PANEL_CLASS },
+        React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Authority & Versioning"),
+        React.createElement(StatusBadge, {
+            status: "configured",
+            label: isRole ? "Role prompt source" : "RuleSync command source"
+        }),
+        React.createElement(
+            "p",
+            { className: `mt-2 ${MUTED_META_CLASS}` },
+            "Canonical source lives in the working tree; Git commits provide version history."
+        )
+    );
+    const relatedAgentPanel = React.createElement(
+        "div",
+        { className: NESTED_PANEL_CLASS },
+        React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Related Agent"),
+        isRole
+            ? React.createElement(
+                  NavigationLink,
+                  {
+                      href: `/agents/${encodeURIComponent(prompt.name)}`,
+                      className: `text-xs font-semibold ${ACTION_LINK_CLASS} block mb-1`
+                  },
+                  `Agent: ${prompt.name} →`
+              )
+            : React.createElement("span", { className: `block mb-1 ${MUTED_META_CLASS}` }, "RuleSync command (all roles)"),
+        React.createElement(
+            "p",
+            { className: MUTED_META_CLASS },
+            isRole
+                ? "Inspect execution contract, model routes, and tool permissions for this role."
+                : "Commands are exposed across configured agent roles."
+        )
+    );
+    const observabilityLinks = React.createElement(
+        "div",
+        // `gap-3`, not `gap-1`. WCAG 2.5.8 asks for a 24px target, with an
+        // exception for undersized targets whose 24px circles do not intersect
+        // another target's. These two links are the cell's whole content and
+        // are both 16px tall, so the exception is the only thing standing
+        // between them and the floor -- and at `gap-1` their centres were
+        // 20px apart, which fails it. `gap-2` lands exactly on 24, where the
+        // circles merely touch and any line-height rounding turns a pass into
+        // a fail, so the row takes `gap-3` and clears it at 28px.
+        { className: "flex flex-col gap-3 text-xs" },
+        React.createElement(
+            NavigationLink,
+            {
+                href: `/evaluations?prompt=${encodeURIComponent(prompt.name)}`,
+                className: ACTION_LINK_CLASS
+            },
+            "Evaluations results →"
+        ),
+        React.createElement(
+            NavigationLink,
+            {
+                href: `/usage?role=${encodeURIComponent(prompt.name)}`,
+                className: ACTION_LINK_CLASS
+            },
+            "Token & request usage →"
+        )
+    );
+    const observabilityPanel = React.createElement(
+        "div",
+        { className: NESTED_PANEL_CLASS },
+        React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Observability Linkage"),
+        observabilityLinks
+    );
+    const metadataSection = React.createElement(
+        "section",
+        {
+            className: gridRowClass(3, "gap-4"),
+            "aria-label": "Prompt metadata and linkage",
+            "data-section": "prompt-linkage"
+        },
+        authorityPanel,
+        relatedAgentPanel,
+        observabilityPanel
+    );
+    const sourceHeader = React.createElement(
+        "div",
+        { className: "mb-3 flex flex-wrap items-center justify-between gap-3" },
+        React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Canonical Markdown Source"),
+        React.createElement(
+            "span",
+            {
+                className: `truncate ${MONO_META_CLASS}`,
+                // The path is what an operator copies to open the file, so an
+                // ellipsized version of it is the one truncation that costs real
+                // work rather than a glance.
+                title: prompt.path
+            },
+            prompt.path
+        )
+    );
+    const renderedPrompt =
+        prompt.preview.length > 0
+            ? React.createElement(PromptMarkdown, { body: prompt.preview })
+            : React.createElement("p", { className: MUTED_BODY_CLASS }, "The canonical Markdown body is empty.");
 
     return React.createElement(
         PageBody,
         { feature: "prompt-detail", as: "article" },
-        React.createElement(
-            "header",
-            {
-                className: `flex flex-wrap items-start justify-between gap-4 ${DETAIL_PANEL_CLASS}`
-            },
-            React.createElement(
-                "div",
-                null,
-                React.createElement(
-                    "p",
-                    {
-                        className: ENTITY_EYEBROW_CLASS
-                    },
-                    isRole ? "Agent role prompt" : "RuleSync command"
-                ),
-                React.createElement(EntityTitle, { mono: true }, prompt.name),
-                React.createElement("p", { className: `mt-2 ${MONO_META_CLASS}` }, prompt.path)
-            ),
-            React.createElement(
-                "div",
-                { className: "flex flex-col items-end gap-2" },
-                React.createElement(StatusBadge, {
-                    status: "configured",
-                    label: "Canonical source"
-                }),
-                React.createElement(
-                    "span",
-                    { className: MONO_META_CLASS },
-                    `${lineCount} lines | ${characterCount} chars | rev ${prompt.revision.slice(0, 12)}`
-                )
-            )
-        ),
-        React.createElement(
-            "section",
-            {
-                className: gridRowClass(3, "gap-4"),
-                "aria-label": "Prompt metadata and linkage",
-                "data-section": "prompt-linkage"
-            },
-            React.createElement(
-                "div",
-                { className: NESTED_PANEL_CLASS },
-                React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Authority & Versioning"),
-                React.createElement(StatusBadge, {
-                    status: "configured",
-                    label: isRole ? "Role prompt source" : "RuleSync command source"
-                }),
-                React.createElement(
-                    "p",
-                    { className: `mt-2 ${MUTED_META_CLASS}` },
-                    "Canonical source lives in the working tree; Git commits provide version history."
-                )
-            ),
-            React.createElement(
-                "div",
-                { className: NESTED_PANEL_CLASS },
-                React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Related Agent"),
-                isRole
-                    ? React.createElement(
-                          NavigationLink,
-                          {
-                              href: `/agents/${encodeURIComponent(prompt.name)}`,
-                              className: `text-xs font-semibold ${ACTION_LINK_CLASS} block mb-1`
-                          },
-                          `Agent: ${prompt.name} →`
-                      )
-                    : React.createElement("span", { className: `block mb-1 ${MUTED_META_CLASS}` }, "RuleSync command (all roles)"),
-                React.createElement(
-                    "p",
-                    { className: MUTED_META_CLASS },
-                    isRole
-                        ? "Inspect execution contract, model routes, and tool permissions for this role."
-                        : "Commands are exposed across configured agent roles."
-                )
-            ),
-            React.createElement(
-                "div",
-                { className: NESTED_PANEL_CLASS },
-                React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Observability Linkage"),
-                React.createElement(
-                    "div",
-                    // `gap-3`, not `gap-1`. WCAG 2.5.8 asks for a 24px target, with an
-                    // exception for undersized targets whose 24px circles do not intersect
-                    // another target's. These two links are the cell's whole content and
-                    // are both 16px tall, so the exception is the only thing standing
-                    // between them and the floor -- and at `gap-1` their centres were
-                    // 20px apart, which fails it. `gap-2` lands exactly on 24, where the
-                    // circles merely touch and any line-height rounding turns a pass into
-                    // a fail, so the row takes `gap-3` and clears it at 28px.
-                    { className: "flex flex-col gap-3 text-xs" },
-                    React.createElement(
-                        NavigationLink,
-                        {
-                            href: `/evaluations?prompt=${encodeURIComponent(prompt.name)}`,
-                            className: ACTION_LINK_CLASS
-                        },
-                        "Evaluations results →"
-                    ),
-                    React.createElement(
-                        NavigationLink,
-                        {
-                            href: `/usage?role=${encodeURIComponent(prompt.name)}`,
-                            className: ACTION_LINK_CLASS
-                        },
-                        "Token & request usage →"
-                    )
-                )
-            )
-        ),
+        header,
+        metadataSection,
         React.createElement(
             "section",
             {
@@ -450,29 +475,11 @@ export function PromptDetailView({
                 "aria-label": "Canonical prompt source",
                 "data-prompt-source": "read-only"
             },
-            React.createElement(
-                "div",
-                { className: "mb-3 flex flex-wrap items-center justify-between gap-3" },
-                React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Canonical Markdown Source"),
-                React.createElement(
-                    "span",
-                    {
-                        className: `truncate ${MONO_META_CLASS}`,
-                        // The path is what an operator copies to open the file, so an
-                        // ellipsized version of it is the one truncation that costs real
-                        // work rather than a glance.
-                        title: prompt.path
-                    },
-                    prompt.path
-                )
-            ),
+            sourceHeader,
             React.createElement(SourceView, {
                 source: prompt.content,
                 format: "Source",
-                rendered:
-                    prompt.preview.length > 0
-                        ? React.createElement(PromptMarkdown, { body: prompt.preview })
-                        : React.createElement("p", { className: MUTED_BODY_CLASS }, "The canonical Markdown body is empty.")
+                rendered: renderedPrompt
             })
         ),
         renderPromptHistory(prompt, history, selectedVersion, versionSelectionError),

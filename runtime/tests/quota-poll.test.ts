@@ -235,9 +235,10 @@ test("a malformed persisted record is discarded and the poll reads everything", 
 
 test("a persisted record with unusable read times keeps only the usable ones", () => {
     const poll = new QuotaPoll();
+    const claudeProvider = provider("claude");
     assert.equal(
         poll.restore({
-            report: report([provider("claude")]),
+            report: report([claudeProvider]),
             readAt: { claude: "yesterday", codex: NOW }
         }),
         true
@@ -392,7 +393,8 @@ test("an older generation cannot overwrite newer per-provider quota evidence", (
     const laterAt = NOW + 2 * MINUTE;
     stale.beginRead(laterAt)!.accept(report([provider("codex")], new Date(laterAt).toISOString()), laterAt);
     const merged = fixturePoll();
-    assert.ok(merged.restore(mergeQuotaPollPersistence(current.persistenceSnapshot(), stale.persistenceSnapshot())));
+    const mergedPersistence = mergeQuotaPollPersistence(current.persistenceSnapshot(), stale.persistenceSnapshot());
+    assert.ok(merged.restore(mergedPersistence));
     assert.ok(merged.exclusion({ provider: "claude", model: "claude-opus-4-7" }, laterAt));
     assert.equal(merged.persistenceSnapshot().readAt.claude, newAt);
     assert.equal(merged.persistenceSnapshot().readAt.codex, laterAt);
@@ -524,7 +526,8 @@ test("Codex failed reads retain only bound evidence and cross-generation merges 
     poll.beginRead(later + MINUTE)!.accept(report([failed], new Date(later + MINUTE).toISOString()), later + MINUTE);
     assert.equal(poll.exclusion(candidate, later + MINUTE), null);
     const merged = new QuotaPoll({ credentials: { codex: () => current } });
-    assert.ok(merged.restore(mergeQuotaPollPersistence(poll.persistenceSnapshot(), original)));
+    const mergedPersistence = mergeQuotaPollPersistence(poll.persistenceSnapshot(), original);
+    assert.ok(merged.restore(mergedPersistence));
     assert.equal(merged.exclusion(candidate, later + MINUTE), null);
     assert.equal(merged.persistenceSnapshot().credentialGenerations?.codex, undefined);
 });
@@ -541,12 +544,14 @@ test("a newer ambiguous or absent quota lane cannot resurrect discarded evidence
         later
     );
     const merged = fixturePoll();
-    assert.ok(merged.restore(mergeQuotaPollPersistence(next.persistenceSnapshot(), original.persistenceSnapshot())));
+    const mergedPersistence = mergeQuotaPollPersistence(next.persistenceSnapshot(), original.persistenceSnapshot());
+    assert.ok(merged.restore(mergedPersistence));
     assert.equal(merged.exclusion(candidate, later), null);
     const missing = fixturePoll({});
     assert.ok(missing.restore(original.persistenceSnapshot()));
     missing.beginRead(later)!.accept(report([provider("codex")], new Date(later).toISOString()), later);
-    assert.ok(merged.restore(mergeQuotaPollPersistence(original.persistenceSnapshot(), missing.persistenceSnapshot())));
+    const revertedPersistence = mergeQuotaPollPersistence(original.persistenceSnapshot(), missing.persistenceSnapshot());
+    assert.ok(merged.restore(revertedPersistence));
     assert.equal(merged.exclusion(candidate, later), null);
     assert.equal(
         merged.report?.providers.some((row) => row.provider === "claude"),

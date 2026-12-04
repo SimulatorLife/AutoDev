@@ -159,6 +159,22 @@ function declaredEvents(
 One event and its declaration.
 */
 function hookEventPanel(hook: HookDefinition): React.JSX.Element {
+    const eventLink = React.createElement(
+        NavigationLink,
+        {
+            // The event is the item's own name and the item's own page: the
+            // card's header is where the operator opens it.
+            href: hookEventPath(hook.event),
+            className: `${MONO_ID_CLASS} ${ENTITY_LINK_CLASS}`,
+            "aria-label": `Open hook event ${hook.event}`,
+            dataAttributes: { "data-hook-event-link": hook.event }
+        },
+        hook.event
+    );
+    const originTag = React.createElement(Tag, {
+        children: hookOriginLabel(hook.origin),
+        dataAttributes: { "data-hook-origin": hook.event }
+    });
     return React.createElement(
         "div",
         {
@@ -171,22 +187,8 @@ function hookEventPanel(hook: HookDefinition): React.JSX.Element {
             {
                 className: "flex items-center justify-between border-b border-border pb-2"
             },
-            React.createElement(
-                NavigationLink,
-                {
-                    // The event is the item's own name and the item's own page: the
-                    // card's header is where the operator opens it.
-                    href: hookEventPath(hook.event),
-                    className: `${MONO_ID_CLASS} ${ENTITY_LINK_CLASS}`,
-                    "aria-label": `Open hook event ${hook.event}`,
-                    dataAttributes: { "data-hook-event-link": hook.event }
-                },
-                hook.event
-            ),
-            React.createElement(Tag, {
-                children: hookOriginLabel(hook.origin),
-                dataAttributes: { "data-hook-origin": hook.event }
-            })
+            eventLink,
+            originTag
         ),
         React.createElement(HookActionsView, { actions: hook.actions })
     );
@@ -208,6 +210,27 @@ export function HooksView({
     // about the target. The cards say what is known about the source instead.
     const hookEventCount = sourceValidityCount(sourceValidity, hooks.length);
     const handlerCount = sourceValidityCount(sourceValidity, totalActions);
+    const sourceValidationCard = React.createElement(StatCard, {
+        title: "Source validation",
+        value: sourceValidityLabel(sourceValidity),
+        // The source and its revision, the way the Permissions view names
+        // them: the path says where the declaration lives, and the revision
+        // says which one this page describes.
+        subtitle: revision === null ? ".rulesync/hooks.jsonc" : `.rulesync/hooks.jsonc revision ${revision.slice(0, 12)}`
+    });
+    const appliedHooksCard = React.createElement(StatCard, {
+        title: "Applied hooks",
+        value:
+            applied === null
+                ? NOT_OBSERVED_LABEL
+                : // The Console's word for the state, not the wire's key for it.
+                  // The card beside this one says "Valid" rather than "valid", and
+                  // a reader who saw "pending" beside it would read the two as
+                  // two different kinds of answer rather than two spellings of
+                  // the same one.
+                  statusBadgeLabel(applied.reconciliation.status.convergence)
+    });
+    const declaredEventsPanel = declaredEvents(hooks, sourceValidity, validationIssues);
 
     return React.createElement(
         PageBody,
@@ -223,26 +246,8 @@ export function HooksView({
                 title: "Total Handlers",
                 value: handlerCount
             }),
-            React.createElement(StatCard, {
-                title: "Source validation",
-                value: sourceValidityLabel(sourceValidity),
-                // The source and its revision, the way the Permissions view names
-                // them: the path says where the declaration lives, and the revision
-                // says which one this page describes.
-                subtitle: revision === null ? ".rulesync/hooks.jsonc" : `.rulesync/hooks.jsonc revision ${revision.slice(0, 12)}`
-            }),
-            React.createElement(StatCard, {
-                title: "Applied hooks",
-                value:
-                    applied === null
-                        ? NOT_OBSERVED_LABEL
-                        : // The Console's word for the state, not the wire's key for it.
-                          // The card beside this one says "Valid" rather than "valid", and
-                          // a reader who saw "pending" beside it would read the two as
-                          // two different kinds of answer rather than two spellings of
-                          // the same one.
-                          statusBadgeLabel(applied.reconciliation.status.convergence)
-            })
+            sourceValidationCard,
+            appliedHooksCard
         ),
         // Only when there is something to report. A valid or unobserved source has
         // no reasons, and rendering an empty panel next to a green stat card would
@@ -262,7 +267,7 @@ export function HooksView({
             React.createElement(SourceView, {
                 source: sourceText,
                 format: "JSONC",
-                rendered: declaredEvents(hooks, sourceValidity, validationIssues)
+                rendered: declaredEventsPanel
             })
         ),
         React.createElement(

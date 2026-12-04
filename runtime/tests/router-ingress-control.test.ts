@@ -117,11 +117,11 @@ async function startIngress(
     };
 }
 
-async function waitForStatus(socket: string, predicate: (status: Record<string, unknown>) => boolean): Promise<Record<string, unknown>> {
+async function waitForStatus(socket: string, isMatchingStatus: (status: Record<string, unknown>) => boolean): Promise<Record<string, unknown>> {
     const deadline = performance.now() + 10_000;
     do {
         const { body } = await controlRequest(socket, "GET", "/v1/status", TOKEN);
-        if (predicate(body)) return body;
+        if (isMatchingStatus(body)) return body;
         await delay(25);
     } while (performance.now() < deadline);
     assert.fail("Ingress status never matched");

@@ -217,31 +217,7 @@ export function PlaytestingSelectionPanel({
     const focusedRun = (resultRunId ? runs.find((run) => run.analysisId === resultRunId) : null) ?? result?.analysis ?? runs[0] ?? null;
     const displayedRuns = focusedRun ? [focusedRun, ...runs.filter((run) => run.analysisId !== focusedRun.analysisId)] : runs;
 
-    return React.createElement(
-        "section",
-        {
-            "aria-label": "Multi-session analyst review",
-            className: LIST_PANEL_CLASS,
-            "data-testid": "playtesting-selection",
-            "data-selected": String(selectedEpisodeIds.length)
-        },
-        React.createElement("h2", { className: SECTION_HEADING_CLASS }, "Analyze selected sessions"),
-        React.createElement(
-            "p",
-            { className: MUTED_BODY_CLASS },
-            `Optional read-only review of up to ${String(PLAYTESTS_MAX_ANALYSIS_SESSIONS)} selected sessions. Runtime checks eligibility, uses frozen evidence packets, enforces the approved critique budget, and reports excluded sessions. This does not run gameplay or turn hypotheses into verified findings.`
-        ),
-        rejectedSelection
-            ? React.createElement(
-                  "p",
-                  {
-                      className: `${MUTED_BODY_CLASS} ${CALLOUT_BAR_WARNING_CLASS}`,
-                      role: "alert",
-                      "data-testid": "playtesting-selection-invalid-query"
-                  },
-                  `The shared session selection was rejected. Choose between 1 and ${String(PLAYTESTS_MAX_ANALYSIS_SESSIONS)} distinct sessions; nothing was truncated or started.`
-              )
-            : null,
+    const selectedSessionsSummary =
         selectedEpisodeIds.length > 0
             ? React.createElement(
                   "div",
@@ -275,7 +251,34 @@ export function PlaytestingSelectionPanel({
                       "Clear selection"
                   )
               )
-            : React.createElement("p", { className: MUTED_BODY_CLASS }, "Choose sessions above to prepare a review."),
+            : React.createElement("p", { className: MUTED_BODY_CLASS }, "Choose sessions above to prepare a review.");
+
+    return React.createElement(
+        "section",
+        {
+            "aria-label": "Multi-session analyst review",
+            className: LIST_PANEL_CLASS,
+            "data-testid": "playtesting-selection",
+            "data-selected": String(selectedEpisodeIds.length)
+        },
+        React.createElement("h2", { className: SECTION_HEADING_CLASS }, "Analyze selected sessions"),
+        React.createElement(
+            "p",
+            { className: MUTED_BODY_CLASS },
+            `Optional read-only review of up to ${String(PLAYTESTS_MAX_ANALYSIS_SESSIONS)} selected sessions. Runtime checks eligibility, uses frozen evidence packets, enforces the approved critique budget, and reports excluded sessions. This does not run gameplay or turn hypotheses into verified findings.`
+        ),
+        rejectedSelection
+            ? React.createElement(
+                  "p",
+                  {
+                      className: `${MUTED_BODY_CLASS} ${CALLOUT_BAR_WARNING_CLASS}`,
+                      role: "alert",
+                      "data-testid": "playtesting-selection-invalid-query"
+                  },
+                  `The shared session selection was rejected. Choose between 1 and ${String(PLAYTESTS_MAX_ANALYSIS_SESSIONS)} distinct sessions; nothing was truncated or started.`
+              )
+            : null,
+        selectedSessionsSummary,
         React.createElement(
             "div",
             {

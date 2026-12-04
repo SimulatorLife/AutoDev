@@ -152,9 +152,9 @@ test("version-one enrollment records migrate their verified page identity and re
     });
     assert.ok(missingIdentity);
 
-    const toLegacyRecord = (entry: NonNullable<typeof verified>, includeTabPage = true) => {
+    const toLegacyRecord = (entry: NonNullable<typeof verified>, shouldIncludeTabPage = true) => {
         const { pageId, ...historical } = entry;
-        return { ...historical, ...(includeTabPage && { tabPage: pageId }) };
+        return { ...historical, ...(shouldIncludeTabPage && { tabPage: pageId }) };
     };
     const legacyRecords = [toLegacyRecord(verified), toLegacyRecord(revokedRecord), toLegacyRecord(missingIdentity, false)];
     const file = path.join(root.path, "browser-tabs.json");

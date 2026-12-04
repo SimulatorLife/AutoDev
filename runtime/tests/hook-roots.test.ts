@@ -17,11 +17,10 @@ test("repositoryRoot resolves the Runtime source tree without a configured overr
     const previous = process.env.AUTODEV_REPO_ROOT;
     delete process.env.AUTODEV_REPO_ROOT;
     try {
-        assert.equal(hookRoots.repositoryRoot(), path.resolve(fileURLToPath(new URL("../../", import.meta.url))));
-        assert.equal(
-            resolveRuntimeSourcePath(hookRoots.repositoryRoot(), "mcp/launcher.ts"),
-            path.resolve(fileURLToPath(new URL("../src/mcp/launcher.ts", import.meta.url)))
-        );
+        const repositoryRootPath = path.resolve(fileURLToPath(new URL("../../", import.meta.url)));
+        const launcherPath = path.resolve(fileURLToPath(new URL("../src/mcp/launcher.ts", import.meta.url)));
+        assert.equal(hookRoots.repositoryRoot(), repositoryRootPath);
+        assert.equal(resolveRuntimeSourcePath(hookRoots.repositoryRoot(), "mcp/launcher.ts"), launcherPath);
     } finally {
         if (previous === undefined) delete process.env.AUTODEV_REPO_ROOT;
         else process.env.AUTODEV_REPO_ROOT = previous;

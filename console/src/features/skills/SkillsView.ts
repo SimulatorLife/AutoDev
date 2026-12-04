@@ -98,14 +98,14 @@ genuinely empty. Only the caller knows which one it is rendering, and the
 operator needs to know too -- "no skills configured" when the role was
 "worker" says the catalogue is empty, and it is not.
 */
-function skillEmptyMessage(sourceValidity: boolean | null, narrowed: boolean): string {
+function skillEmptyMessage(sourceValidity: boolean | null, isNarrowed: boolean): string {
     if (sourceValidity === false) {
         return "RuleSync `.rulesync/skills/` is invalid; no catalog was projected.";
     }
     if (sourceValidity === null) {
         return "RuleSync `.rulesync/skills/` was not observed.";
     }
-    if (narrowed) {
+    if (isNarrowed) {
         // Not "no skills configured": the catalogue holds them, and the role is
         // what removed them from view.
         return "No skills found matching the current criteria.";

@@ -182,13 +182,9 @@ test("starts visible Chromium with a private profile, ephemeral loopback CDP, an
         assert.ok(args[0]?.includes("--remote-debugging-address=127.0.0.1"));
         assert.ok(args[0]?.includes(`--user-data-dir=${profile}`));
         assert.equal(statSync(profile).mode & 0o777, 0o700);
-        assert.equal(
-            readFileSync(join(profile, "DevToolsActivePort"), "utf8").slice(
-                0,
-                readFileSync(join(profile, "DevToolsActivePort"), "utf8").indexOf("\n")
-            ),
-            new URL(assigned[0]!).port
-        );
+        const developmentToolsActivePort = readFileSync(join(profile, "DevToolsActivePort"), "utf8");
+        const developmentToolsActivePortEnd = developmentToolsActivePort.indexOf("\n");
+        assert.equal(readFileSync(join(profile, "DevToolsActivePort"), "utf8").slice(0, developmentToolsActivePortEnd), new URL(assigned[0]!).port);
     });
 });
 

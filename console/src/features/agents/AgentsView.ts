@@ -53,6 +53,7 @@ export function AgentsView({
     const convergedAgents = agents.filter((agent) => agent.convergence === "converged").length;
 
     const inFlightCount = runtime === undefined ? NOT_OBSERVED_LABEL : runtime.inFlightRequestCount;
+    const emptyMessage = agentEmptyMessage(executionContractObserved);
 
     const columns: ColumnDef<DataTableFeatures, AgentDefinition>[] = [
         {
@@ -322,7 +323,7 @@ export function AgentsView({
                 // fails renders the failure shell above instead of reaching here.
                 // Unless the contract behind the catalogue was the read that failed,
                 // in which case nobody read it and the list is not known to be empty.
-                emptyMessage: agentEmptyMessage(executionContractObserved)
+                emptyMessage: emptyMessage
             })
         ),
         React.createElement(
@@ -347,74 +348,84 @@ export function AgentsView({
                       },
                       NOT_OBSERVED_LABEL
                   )
-                : React.createElement(
-                      DetailGrid,
-                      { columns: 4 },
-                      React.createElement(
-                          DetailValue,
-                          {
-                              label: "Router Instance ID",
-                              // `break-all` would split the UUID mid-segment (`…0b1` / `3`).
-                              // A router instance id is a discrete identifier, so it wraps
-                              // between its own hyphen groups rather than inside one.
-                              valueClassName: "font-mono text-xs text-fg-secondary break-words"
-                          },
-                          runtime.routerInstanceId
-                      ),
-                      React.createElement(
-                          DetailValue,
-                          {
-                              label: "Lifecycle State",
-                              valueClassName: null
-                          },
-                          React.createElement(StatusBadge, {
-                              // Draining is a state in its own right, not a flavour of
-                              // "not ready", and it is already the badge's own word. Handing
-                              // the badge the raw `lifecycle.state` instead made this the one
-                              // row on the page that spelled the vocabulary differently from
-                              // every other badge on it.
-                              status: runtime.lifecycle.state === "draining" ? "pending" : "ready"
-                          })
-                      ),
-                      // Draining is an operational state of its own: the router stops
-                      // accepting new work while it finishes what is in flight, and
-                      // hiding that behind a plain "ready" would read as healthy.
-                      React.createElement(
-                          DetailValue,
-                          { label: "Draining", valueClassName: null },
-                          React.createElement(StatusBadge, {
-                              status: runtime.lifecycle.draining ? "pending" : "ready",
-                              label: runtime.lifecycle.draining ? "Draining" : "Not draining"
-                          })
-                      ),
-                      React.createElement(DetailValue, { label: "In-Flight Requests" }, String(runtime.inFlightRequestCount)),
-                      React.createElement(
-                          DetailValue,
-                          {
-                              label: "Session Concurrency Limit",
-                              rowClassName: "sm:col-span-2",
-                              valueClassName: null
-                          },
-                          React.createElement(ConcurrencyLimitControl, {
-                              concurrency: runtime.concurrency,
-                              returnTo: AGENTS_PATH
-                          })
-                      ),
-                      React.createElement(DetailValue, { label: "Active Subagent Threads" }, observed(runtime.concurrency.activeSubagentThreads)),
-                      React.createElement(DetailValue, { label: "Active Sessions" }, observed(runtime.concurrency.activeSessions)),
-                      React.createElement(DetailValue, { label: "Total Denials" }, observed(runtime.concurrency.denials)),
-                      React.createElement(
-                          DetailValue,
-                          {
-                              label: "Last Denial Reason",
-                              valueClassName: MONO_VALUE_CLASS,
-                              rowClassName: "sm:col-span-2"
-                          },
-                          runtime.concurrency.lastDenial === undefined || runtime.concurrency.lastDenial === null
-                              ? "None observed"
-                              : (runtime.concurrency.lastDenial.reason ?? NOT_OBSERVED_LABEL)
-                      )
-                  )
+                : runtimeHealthGrid(runtime)
+        )
+    );
+}
+
+/**
+The observed runtime-health grid.
+
+It lives in its own function so its rows are built at the top of their own
+call chain instead of stacking on top of the section that hosts them.
+*/
+function runtimeHealthGrid(runtime: ControlApiRuntimeResponse): React.JSX.Element {
+    return React.createElement(
+        DetailGrid,
+        { columns: 4 },
+        React.createElement(
+            DetailValue,
+            {
+                label: "Router Instance ID",
+                // `break-all` would split the UUID mid-segment (`…0b1` / `3`).
+                // A router instance id is a discrete identifier, so it wraps
+                // between its own hyphen groups rather than inside one.
+                valueClassName: "font-mono text-xs text-fg-secondary break-words"
+            },
+            runtime.routerInstanceId
+        ),
+        React.createElement(
+            DetailValue,
+            {
+                label: "Lifecycle State",
+                valueClassName: null
+            },
+            React.createElement(StatusBadge, {
+                // Draining is a state in its own right, not a flavour of
+                // "not ready", and it is already the badge's own word. Handing
+                // the badge the raw `lifecycle.state` instead made this the one
+                // row on the page that spelled the vocabulary differently from
+                // every other badge on it.
+                status: runtime.lifecycle.state === "draining" ? "pending" : "ready"
+            })
+        ),
+        // Draining is an operational state of its own: the router stops
+        // accepting new work while it finishes what is in flight, and
+        // hiding that behind a plain "ready" would read as healthy.
+        React.createElement(
+            DetailValue,
+            { label: "Draining", valueClassName: null },
+            React.createElement(StatusBadge, {
+                status: runtime.lifecycle.draining ? "pending" : "ready",
+                label: runtime.lifecycle.draining ? "Draining" : "Not draining"
+            })
+        ),
+        React.createElement(DetailValue, { label: "In-Flight Requests" }, String(runtime.inFlightRequestCount)),
+        React.createElement(
+            DetailValue,
+            {
+                label: "Session Concurrency Limit",
+                rowClassName: "sm:col-span-2",
+                valueClassName: null
+            },
+            React.createElement(ConcurrencyLimitControl, {
+                concurrency: runtime.concurrency,
+                returnTo: AGENTS_PATH
+            })
+        ),
+        React.createElement(DetailValue, { label: "Active Subagent Threads" }, observed(runtime.concurrency.activeSubagentThreads)),
+        React.createElement(DetailValue, { label: "Active Sessions" }, observed(runtime.concurrency.activeSessions)),
+        React.createElement(DetailValue, { label: "Total Denials" }, observed(runtime.concurrency.denials)),
+        React.createElement(
+            DetailValue,
+            {
+                label: "Last Denial Reason",
+                valueClassName: MONO_VALUE_CLASS,
+                rowClassName: "sm:col-span-2"
+            },
+            runtime.concurrency.lastDenial === undefined || runtime.concurrency.lastDenial === null
+                ? "None observed"
+                : (runtime.concurrency.lastDenial.reason ?? NOT_OBSERVED_LABEL)
         )
     );
 }

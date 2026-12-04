@@ -701,6 +701,14 @@ function tracePanelProperties(state: EvaluationTraceLookup["kind"], spanId: stri
 function renderTraceLookup(traceLookup: EvaluationTraceLookup, nav: EvaluationsNav, spanId: string | undefined): React.JSX.Element {
     if (traceLookup.kind !== "observed") {
         const { status, message } = TRACE_UNAVAILABLE_MESSAGES[traceLookup.kind];
+        const backLink = React.createElement(
+            NavigationLink,
+            {
+                href: navListHref(nav),
+                className: ACTION_LINK_CLASS
+            },
+            "Back to evaluations"
+        );
         return React.createElement(
             React.Fragment,
             null,
@@ -725,22 +733,39 @@ function renderTraceLookup(traceLookup: EvaluationTraceLookup, nav: EvaluationsN
             // where an operator most needs to try a different span offered no way to
             // reach one. The alert stays its own element so assistive technology
             // announces the message and not the link text.
-            React.createElement(
-                "p",
-                { className: "text-xs" },
-                React.createElement(
-                    NavigationLink,
-                    {
-                        href: navListHref(nav),
-                        className: ACTION_LINK_CLASS
-                    },
-                    "Back to evaluations"
-                )
-            )
+            React.createElement("p", { className: "text-xs" }, backLink)
         );
     }
 
     const { detail } = traceLookup;
+    const backLink = React.createElement(
+        NavigationLink,
+        {
+            href: navListHref(nav),
+            className: `text-xs ${ACTION_LINK_CLASS}`
+        },
+        "Back to evaluations"
+    );
+    const traceIdValue = React.createElement(
+        "span",
+        null,
+        "Trace ID: ",
+        React.createElement("code", { className: "font-mono text-fg" }, detail.traceId)
+    );
+    // The selection in full. Every span cell shows an eight-character prefix
+    // to fit the column, so the id the URL was opened with -- the one an
+    // operator pastes into a telemetry query -- is otherwise only ever
+    // visible by reading `?spanId=`. Naming it here is also what lets the
+    // marker in the table be an assertion rather than a hope: the reader
+    // refuses a detail whose `selectedSpanId` is not among its own spans
+    // (`parseOpenLITTraceDetail`), so an observed trace always contains the
+    // selected span and exactly one row is marked.
+    const selectedSpanValue = React.createElement(
+        "span",
+        { "data-trace-selected-span": detail.selectedSpanId },
+        "Selected span: ",
+        React.createElement("code", { className: "font-mono text-fg" }, detail.selectedSpanId)
+    );
     return React.createElement(
         "section",
         {
@@ -753,34 +778,14 @@ function renderTraceLookup(traceLookup: EvaluationTraceLookup, nav: EvaluationsN
             "div",
             { className: "flex flex-wrap items-center justify-between gap-3" },
             React.createElement("h2", { id: EVALUATIONS_TRACE_HEADING_ID, className: SECTION_HEADING_CLASS }, "Trace detail"),
-            React.createElement(
-                NavigationLink,
-                {
-                    href: navListHref(nav),
-                    className: `text-xs ${ACTION_LINK_CLASS}`
-                },
-                "Back to evaluations"
-            )
+            backLink
         ),
         React.createElement(
             "div",
             { className: "flex flex-wrap gap-4 text-xs text-fg-secondary" },
-            React.createElement("span", null, "Trace ID: ", React.createElement("code", { className: "font-mono text-fg" }, detail.traceId)),
+            traceIdValue,
             React.createElement("span", null, `${detail.spans.length} span${detail.spans.length === 1 ? "" : "s"} shown`),
-            // The selection in full. Every span cell shows an eight-character prefix
-            // to fit the column, so the id the URL was opened with -- the one an
-            // operator pastes into a telemetry query -- is otherwise only ever
-            // visible by reading `?spanId=`. Naming it here is also what lets the
-            // marker in the table be an assertion rather than a hope: the reader
-            // refuses a detail whose `selectedSpanId` is not among its own spans
-            // (`parseOpenLITTraceDetail`), so an observed trace always contains the
-            // selected span and exactly one row is marked.
-            React.createElement(
-                "span",
-                { "data-trace-selected-span": detail.selectedSpanId },
-                "Selected span: ",
-                React.createElement("code", { className: "font-mono text-fg" }, detail.selectedSpanId)
-            ),
+            selectedSpanValue,
             detail.partial
                 ? React.createElement(
                       "span",
@@ -822,6 +827,8 @@ same reason an unselected row shows a metric count rather than a metric list.
 Opening a run is where the numbers are read.
 */
 function renderResultDetail(evaluation: EvaluationResult, nav: EvaluationsNav): React.JSX.Element {
+    const promptValue = reportedPrompt(evaluation) ?? NO_PROMPT_LABEL;
+    const traceValue = drawerTraceValue(evaluation, nav);
     return React.createElement(
         DetailDrawer,
         {
@@ -840,7 +847,7 @@ function renderResultDetail(evaluation: EvaluationResult, nav: EvaluationsNav): 
             { columns: 4 },
             React.createElement(DetailValue, { key: "role", label: "Target role" }, evaluation.agentRole),
             React.createElement(DetailValue, { key: "model", label: "Model" }, evaluation.model),
-            React.createElement(DetailValue, { key: "prompt", label: "Prompt" }, reportedPrompt(evaluation) ?? NO_PROMPT_LABEL),
+            React.createElement(DetailValue, { key: "prompt", label: "Prompt" }, promptValue),
             React.createElement(
                 DetailValue,
                 {
@@ -851,7 +858,7 @@ function renderResultDetail(evaluation: EvaluationResult, nav: EvaluationsNav): 
                     // the history table uses.
                     valueClassName: null
                 },
-                drawerTraceValue(evaluation, nav)
+                traceValue
             )
         ),
         React.createElement(
@@ -1285,13 +1292,14 @@ function renderViewCaveats({ contradictory, unplaceable, promptless, oldestReadA
         lines.push(`${promptless} ${promptless === 1 ? "run reports" : "runs report"} no prompt and therefore match any prompt filter`);
     }
     if (oldestReadAt !== undefined) {
+        const oldestReadAtIso = new Date(oldestReadAt).toISOString();
         lines.push(
             React.createElement(
                 React.Fragment,
                 null,
                 "Runs before ",
                 React.createElement(InstantDisplay, {
-                    value: new Date(oldestReadAt).toISOString(),
+                    value: oldestReadAtIso,
                     label: "Oldest retained run time"
                 }),
                 ` were never read — the read holds the most recent ${readRows} of ${storeTotal} retained results — so this view is empty because it was not read, not because nothing ran`
@@ -1567,163 +1575,38 @@ export function EvaluationsView({
         ? "No evaluation results match these filters. Clear or widen them to see the rest of the retained history."
         : "No evaluation results are present in the available history.";
 
-    return React.createElement(
-        PageBody,
-        {
-            feature: "evaluations",
-            attributes: {
-                "data-evaluation-pass-rate-observed": observedOutcomes > 0 ? "true" : "false",
-                "data-evaluations-filtered": narrowed ? "true" : "false",
-                "data-evaluations-truncated": truncated ? "true" : "false"
-            }
-        },
-        // Whatever the URL opened -- a run, or the fact that the run it named is not
-        // showable -- leads the page.
-        //
-        // It used to sit between the stat cards and the run history, which put the
-        // filter bar, the tab nav and five stat cards above it. At 390px those cards
-        // stack one per row, and the detail began 1,161px down a 900px viewport:
-        // opening a run rendered a page indistinguishable from the one before it,
-        // with not one pixel of the opened run on screen. That held for the click
-        // too, because the navigation returns the viewport to the top.
-        //
-        // The drawer's design is a disclosure reached by a plain link precisely so
-        // the selected run stays addressable and shareable, and that promise is only
-        // kept if opening the URL actually shows the run. Leading the page is what
-        // makes it true at every width and with no script at all.
-        selectedEvaluation === null
-            ? selection === null
-                ? null
-                : renderMissingResult(selection, resultCounts)
-            : renderResultDetail(selectedEvaluation, nav),
-        React.createElement(
-            FilterBar,
-            {
-                label: "Evaluation filters",
-                action: "/evaluations",
-                // The tab travels, because a GET form rebuilds the query string from its
-                // own controls and everything else in it resets. This is the same rule
-                // the tab links follow in the other direction -- they carry the
-                // narrowing -- and this resource's pager names the omission as the bug it
-                // had twice: "a link that preserved the narrowing and dropped the
-                // section, or vice versa". Measured: narrowing a comparison and applying
-                // it landed the operator on Results, so the filter they chose took them
-                // to a different view of the data rather than a narrower one.
-                //
-                // Only when it is not the default, because `tab=results` is what a plain
-                // `/evaluations` already means and the rest of this module exists to
-                // leave it implicit.
-                preserved: tab === DEFAULT_EVALUATIONS_TAB ? [] : [{ name: "tab", value: tab }],
-                submitTestId: "evaluations-apply",
-                summary: resultSummary(resultCounts)
-            },
-            filterSelect(
-                "outcome",
-                "Outcome:",
-                Object.entries(OUTCOME_FILTER_LABELS).map(([value, text]) => ({
-                    value,
-                    label: text
-                })),
-                filters.outcome === "all" ? "" : filters.outcome
-            ),
-            filterSelect(
-                "role",
-                "Target role:",
-                [{ value: "", label: "All roles" }, ...filterOptions.roles.map((role) => ({ value: role, label: role }))],
-                filters.role
-            ),
-            filterSelect(
-                "model",
-                "Model:",
-                [
-                    { value: "", label: "All models" },
-                    ...filterOptions.models.map((model) => ({
-                        value: model,
-                        label: model
-                    }))
-                ],
-                filters.model
-            ),
-            filterSelect(
-                "prompt",
-                "Prompt:",
-                [
-                    { value: "", label: "All prompts" },
-                    ...filterOptions.prompts.map((prompt) => ({
-                        value: prompt,
-                        label: prompt
-                    }))
-                ],
-                filters.prompt
-            ),
-            runTimeBound("from", "From", filters.from, filters.until),
-            runTimeBound("until", "To", filters.until, filters.from)
-        ),
-        renderViewCaveats({
-            contradictory: contradictoryWindow(filters) ? { from: filters.from, until: filters.until } : undefined,
-            unplaceable,
-            promptless,
-            oldestReadAt,
-            readRows: availableCount,
-            storeTotal: totalCount ?? availableCount
-        }),
-        React.createElement(
-            "div",
-            { className: "flex flex-wrap items-center justify-between gap-3" },
-            React.createElement(TabNav, {
-                navLabel: "Evaluations sections",
-                basePath: "/evaluations",
-                tabs: EVALUATIONS_TABS,
-                activeTabId: tab,
-                // Filters and the page travel with the tab, so narrowing the history
-                // does not throw the operator out of the comparison they were reading,
-                // and the way back to Results is the page they left.
-                //
-                // The open trace deliberately does not. The panel renders above both
-                // tabs, so carrying the span would have shown the same trace twice, and
-                // the section links' rule is that one selection closes the other. It
-                // also means no link on this page reaches Comparisons with a trace open:
-                // switching section reads as "put the trace away and compare", and it
-                // does. A URL that names both still renders both -- the panel is above
-                // the tab branch, so the trace follows the operator to whichever section
-                // they asked for rather than being silently dropped -- and on that state
-                // the panel's own link leaves the trace without a fragment, because the
-                // history heading it would have named is not on the Comparisons tab.
-                hrefFor: (tabId: string) => evaluationsTabHref(filters, tabId as EvaluationsTabId, page)
-            }),
-            narrowed
-                ? React.createElement(
-                      NavigationLink,
-                      {
-                          href: evaluationsClearedHref({ tab }),
-                          className: `text-xs ${ACTION_LINK_CLASS}`,
-                          dataAttributes: { "data-evaluations-clear": "true" }
-                      },
-                      "Clear filters"
-                  )
-                : null
-        ),
-        React.createElement(
-            StatGrid,
-            { columns: 5 },
-            React.createElement(StatCard, {
-                title: "Retained results",
-                value: retained.value,
-                ...(retained.subtitle !== null && { subtitle: retained.subtitle })
-            }),
-            React.createElement(StatCard, { title: "Passed", value: counts.passed }),
-            React.createElement(StatCard, { title: "Failed", value: counts.failed }),
-            React.createElement(StatCard, {
-                title: NOT_OBSERVED_LABEL,
-                value: counts.notObserved
-            }),
-            React.createElement(StatCard, {
-                title: "Pass Rate",
-                value: passRate(counts),
-                subtitle: `${observedOutcomes} of ${evaluations.length} with explicit verdicts`
-            })
-        ),
-        traceLookup ? renderTraceLookup(traceLookup, nav, spanId) : null,
+    const outcomeFilterOptions = Object.entries(OUTCOME_FILTER_LABELS).map(([value, text]) => ({
+        value,
+        label: text
+    }));
+    const roleFilterOptions = [{ value: "", label: "All roles" }, ...filterOptions.roles.map((role) => ({ value: role, label: role }))];
+    const modelFilterOptions = [
+        { value: "", label: "All models" },
+        ...filterOptions.models.map((model) => ({
+            value: model,
+            label: model
+        }))
+    ];
+    const promptFilterOptions = [
+        { value: "", label: "All prompts" },
+        ...filterOptions.prompts.map((prompt) => ({
+            value: prompt,
+            label: prompt
+        }))
+    ];
+    const clearedFiltersLink = narrowed
+        ? React.createElement(
+              NavigationLink,
+              {
+                  href: evaluationsClearedHref({ tab }),
+                  className: `text-xs ${ACTION_LINK_CLASS}`,
+                  dataAttributes: { "data-evaluations-clear": "true" }
+              },
+              "Clear filters"
+          )
+        : null;
+    const passRateValue = passRate(counts);
+    const historySection =
         tab === "results"
             ? React.createElement(
                   "div",
@@ -1792,6 +1675,120 @@ export function EvaluationsView({
                       evaluations,
                       (evaluation) => evaluation.model
                   )
-              )
+              );
+
+    return React.createElement(
+        PageBody,
+        {
+            feature: "evaluations",
+            attributes: {
+                "data-evaluation-pass-rate-observed": observedOutcomes > 0 ? "true" : "false",
+                "data-evaluations-filtered": narrowed ? "true" : "false",
+                "data-evaluations-truncated": truncated ? "true" : "false"
+            }
+        },
+        // Whatever the URL opened -- a run, or the fact that the run it named is not
+        // showable -- leads the page.
+        //
+        // It used to sit between the stat cards and the run history, which put the
+        // filter bar, the tab nav and five stat cards above it. At 390px those cards
+        // stack one per row, and the detail began 1,161px down a 900px viewport:
+        // opening a run rendered a page indistinguishable from the one before it,
+        // with not one pixel of the opened run on screen. That held for the click
+        // too, because the navigation returns the viewport to the top.
+        //
+        // The drawer's design is a disclosure reached by a plain link precisely so
+        // the selected run stays addressable and shareable, and that promise is only
+        // kept if opening the URL actually shows the run. Leading the page is what
+        // makes it true at every width and with no script at all.
+        selectedEvaluation === null
+            ? selection === null
+                ? null
+                : renderMissingResult(selection, resultCounts)
+            : renderResultDetail(selectedEvaluation, nav),
+        React.createElement(
+            FilterBar,
+            {
+                label: "Evaluation filters",
+                action: "/evaluations",
+                // The tab travels, because a GET form rebuilds the query string from its
+                // own controls and everything else in it resets. This is the same rule
+                // the tab links follow in the other direction -- they carry the
+                // narrowing -- and this resource's pager names the omission as the bug it
+                // had twice: "a link that preserved the narrowing and dropped the
+                // section, or vice versa". Measured: narrowing a comparison and applying
+                // it landed the operator on Results, so the filter they chose took them
+                // to a different view of the data rather than a narrower one.
+                //
+                // Only when it is not the default, because `tab=results` is what a plain
+                // `/evaluations` already means and the rest of this module exists to
+                // leave it implicit.
+                preserved: tab === DEFAULT_EVALUATIONS_TAB ? [] : [{ name: "tab", value: tab }],
+                submitTestId: "evaluations-apply",
+                summary: resultSummary(resultCounts)
+            },
+            filterSelect("outcome", "Outcome:", outcomeFilterOptions, filters.outcome === "all" ? "" : filters.outcome),
+            filterSelect("role", "Target role:", roleFilterOptions, filters.role),
+            filterSelect("model", "Model:", modelFilterOptions, filters.model),
+            filterSelect("prompt", "Prompt:", promptFilterOptions, filters.prompt),
+            runTimeBound("from", "From", filters.from, filters.until),
+            runTimeBound("until", "To", filters.until, filters.from)
+        ),
+        renderViewCaveats({
+            contradictory: contradictoryWindow(filters) ? { from: filters.from, until: filters.until } : undefined,
+            unplaceable,
+            promptless,
+            oldestReadAt,
+            readRows: availableCount,
+            storeTotal: totalCount ?? availableCount
+        }),
+        React.createElement(
+            "div",
+            { className: "flex flex-wrap items-center justify-between gap-3" },
+            React.createElement(TabNav, {
+                navLabel: "Evaluations sections",
+                basePath: "/evaluations",
+                tabs: EVALUATIONS_TABS,
+                activeTabId: tab,
+                // Filters and the page travel with the tab, so narrowing the history
+                // does not throw the operator out of the comparison they were reading,
+                // and the way back to Results is the page they left.
+                //
+                // The open trace deliberately does not. The panel renders above both
+                // tabs, so carrying the span would have shown the same trace twice, and
+                // the section links' rule is that one selection closes the other. It
+                // also means no link on this page reaches Comparisons with a trace open:
+                // switching section reads as "put the trace away and compare", and it
+                // does. A URL that names both still renders both -- the panel is above
+                // the tab branch, so the trace follows the operator to whichever section
+                // they asked for rather than being silently dropped -- and on that state
+                // the panel's own link leaves the trace without a fragment, because the
+                // history heading it would have named is not on the Comparisons tab.
+                hrefFor: (tabId: string) => evaluationsTabHref(filters, tabId as EvaluationsTabId, page)
+            }),
+            clearedFiltersLink
+        ),
+        React.createElement(
+            StatGrid,
+            { columns: 5 },
+            React.createElement(StatCard, {
+                title: "Retained results",
+                value: retained.value,
+                ...(retained.subtitle !== null && { subtitle: retained.subtitle })
+            }),
+            React.createElement(StatCard, { title: "Passed", value: counts.passed }),
+            React.createElement(StatCard, { title: "Failed", value: counts.failed }),
+            React.createElement(StatCard, {
+                title: NOT_OBSERVED_LABEL,
+                value: counts.notObserved
+            }),
+            React.createElement(StatCard, {
+                title: "Pass Rate",
+                value: passRateValue,
+                subtitle: `${observedOutcomes} of ${evaluations.length} with explicit verdicts`
+            })
+        ),
+        traceLookup ? renderTraceLookup(traceLookup, nav, spanId) : null,
+        historySection
     );
 }

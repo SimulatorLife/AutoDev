@@ -226,18 +226,13 @@ test("quota status ignores raw percentages, stale or unknown scopes, and unrecog
     for (const entry of [stale, unknownScope, conflict, mismatchedLimiter, unknownLimiter]) {
         assert.equal(exhaustedQuotaByProvider(quotaReport([entry])).has("claude"), false);
     }
-    assert.equal(exhaustedQuotaByProvider(quotaReport([exhaustedQuotaProvider()], "bad")).size, 0);
+    const exhaustedProvider = exhaustedQuotaProvider();
+    assert.equal(exhaustedQuotaByProvider(quotaReport([exhaustedProvider], "bad")).size, 0);
     // A raw zero percentage is not an exhaustion verdict without known runway.
-    assert.equal(
-        exhaustedQuotaByProvider(
-            quotaReport([
-                exhaustedQuotaProvider({
-                    quotaSemantics: { status: "unknown", effectiveAvailability: [] }
-                })
-            ])
-        ).size,
-        0
-    );
+    const unknownQuotaProvider = exhaustedQuotaProvider({
+        quotaSemantics: { status: "unknown", effectiveAvailability: [] }
+    });
+    assert.equal(exhaustedQuotaByProvider(quotaReport([unknownQuotaProvider])).size, 0);
 });
 
 test("quota status ignores non-routing and single-model scopes when provider-wide routing is not exhausted", () => {
@@ -1153,7 +1148,8 @@ test("Runtime routing quota decisions supersede the raw report for provider stat
         ...provider,
         routingQuota: { models: [{ model: "claude-opus-4-7", exclusion: null }] }
     };
-    const allowedRow = rowFor(renderProvidersView(quotaReport([exhaustedQuotaProvider()]), ["claude"], [allowed]), "claude");
+    const exhaustedProvider = exhaustedQuotaProvider();
+    const allowedRow = rowFor(renderProvidersView(quotaReport([exhaustedProvider]), ["claude"], [allowed]), "claude");
     assert.match(allowedRow, />Ready</u);
     assert.doesNotMatch(allowedRow, />Quota exhausted</u);
 });

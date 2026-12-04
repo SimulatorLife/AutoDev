@@ -385,7 +385,7 @@ export function opencliRepositoryDrift(root: string): OpencliVersionDrift[] {
     return drift;
 }
 
-function check(root: string): boolean {
+function isRepositoryConsistent(root: string): boolean {
     const drift = opencliRepositoryDrift(root);
     const version = pinnedOpencliVersion(readFileSync(manifestPath(root), "utf8")) ?? "(unpinned)";
     if (drift.length === 0) {
@@ -402,5 +402,5 @@ const IS_MAIN = isEntryPoint(import.meta.url);
 if (IS_MAIN) {
     const root = resolveRuntimeSourceRoot(import.meta.dirname);
     if (process.argv.includes("--write")) write(root);
-    else if (!check(root)) process.exit(1);
+    else if (!isRepositoryConsistent(root)) process.exit(1);
 }

@@ -34,7 +34,8 @@ function processEnvironment(): Record<string, string> {
 A disposable workspace with a Git repository in it.
 */
 function workspaceFixture(): string {
-    const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-commands-workspace-")));
+    const temporaryRoot = tmpdir();
+    const root = realpathSync(mkdtempSync(path.join(temporaryRoot, "autodev-commands-workspace-")));
     execFileSync("/usr/bin/git", ["init", "--quiet", "--initial-branch=main"], {
         cwd: root
     });

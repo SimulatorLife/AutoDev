@@ -62,71 +62,56 @@ function runProgress(run: PlaytestingActiveRun, scope: PlaytestingScope, wallTim
     const createdAtMs = Date.parse(run.createdAt);
     const elapsedMs = Number.isFinite(createdAtMs) ? Math.max(0, Date.now() - createdAtMs) : null;
     const budgetRemainingMs = elapsedMs === null || wallTimeMs === null ? null : Math.max(0, wallTimeMs - elapsedMs);
-    return React.createElement(
+    const elapsedValue = React.createElement(
+        "dd",
+        { className: "mt-1 font-mono text-sm" },
+        elapsedMs === null ? NOT_OBSERVED_LABEL : formatElapsed(elapsedMs)
+    );
+    const budgetValue = React.createElement(
+        "dd",
+        { className: "mt-1 font-mono text-sm" },
+        budgetRemainingMs === null ? NOT_OBSERVED_LABEL : formatElapsed(budgetRemainingMs)
+    );
+    const elapsedTerm = React.createElement("div", null, React.createElement("dt", { className: MUTED_META_CLASS }, "Elapsed"), elapsedValue);
+    const budgetTerm = React.createElement(
         "div",
-        {
-            className: "flex flex-col gap-3",
-            "data-testid": "playtesting-run-progress"
-        },
-        React.createElement(
-            "p",
-            { className: MUTED_BODY_CLASS },
-            outcomes
-                ? `${String(outcomes.length)} of ${String(run.assignmentCount)} assignments have a terminal result.`
-                : `Runtime accepted ${String(run.assignmentCount)} ${run.assignmentCount === 1 ? "assignment" : "assignments"}. Individual results are recorded when execution finishes.`
-        ),
-        React.createElement(
-            "dl",
-            { className: "grid gap-2 sm:grid-cols-2" },
-            React.createElement(
-                "div",
-                null,
-                React.createElement("dt", { className: MUTED_META_CLASS }, "Elapsed"),
-                React.createElement("dd", { className: "mt-1 font-mono text-sm" }, elapsedMs === null ? NOT_OBSERVED_LABEL : formatElapsed(elapsedMs))
-            ),
-            React.createElement(
-                "div",
-                null,
-                React.createElement("dt", { className: MUTED_META_CLASS }, "Approved time budget remaining"),
-                React.createElement(
-                    "dd",
-                    { className: "mt-1 font-mono text-sm" },
-                    budgetRemainingMs === null ? NOT_OBSERVED_LABEL : formatElapsed(budgetRemainingMs)
-                )
-            )
-        ),
-        counts
-            ? React.createElement(
-                  "details",
-                  null,
-                  React.createElement("summary", { className: "cursor-pointer text-sm font-medium" }, "Assignment counts"),
-                  React.createElement(
-                      DetailGrid,
-                      { columns: 3, className: "mt-2" },
-                      ...(
-                          [
-                              ["Assigned", "assigned"],
-                              ["Started", "started"],
-                              ["Completed", "completed"],
-                              ["Crashed", "crashed"],
-                              ["Infrastructure failures", "infrastructureFailed"],
-                              ["Cancelled", "cancelled"],
-                              ["Budget truncated", "budgetTruncated"],
-                              ["Analyst reviews", "reviewed"],
-                              ["Review eligible", "eligible"]
-                          ] as const
-                      ).map(([label, key]) => {
-                          const value = counts[key];
-                          return React.createElement(DetailValue, {
-                              key,
-                              label,
-                              valueClassName: "text-sm text-fg break-words",
-                              children: typeof value === "number" ? String(value) : NOT_OBSERVED_LABEL
-                          });
-                      })
-                  )
+        null,
+        React.createElement("dt", { className: MUTED_META_CLASS }, "Approved time budget remaining"),
+        budgetValue
+    );
+    const countsDetails = counts
+        ? React.createElement(
+              "details",
+              null,
+              React.createElement("summary", { className: "cursor-pointer text-sm font-medium" }, "Assignment counts"),
+              React.createElement(
+                  DetailGrid,
+                  { columns: 3, className: "mt-2" },
+                  ...(
+                      [
+                          ["Assigned", "assigned"],
+                          ["Started", "started"],
+                          ["Completed", "completed"],
+                          ["Crashed", "crashed"],
+                          ["Infrastructure failures", "infrastructureFailed"],
+                          ["Cancelled", "cancelled"],
+                          ["Budget truncated", "budgetTruncated"],
+                          ["Analyst reviews", "reviewed"],
+                          ["Review eligible", "eligible"]
+                      ] as const
+                  ).map(([label, key]) => {
+                      const value = counts[key];
+                      return React.createElement(DetailValue, {
+                          key,
+                          label,
+                          valueClassName: "text-sm text-fg break-words",
+                          children: typeof value === "number" ? String(value) : NOT_OBSERVED_LABEL
+                      });
+                  })
               )
-            : null,
+          )
+        : null;
+    const outcomesDetails =
         outcomes === null && isTerminal(run.record)
             ? null
             : React.createElement(
@@ -147,7 +132,23 @@ function runProgress(run: PlaytestingActiveRun, scope: PlaytestingScope, wallTim
                       pending: run.record.result === null,
                       live: !isTerminal(run.record)
                   })
-              )
+              );
+    return React.createElement(
+        "div",
+        {
+            className: "flex flex-col gap-3",
+            "data-testid": "playtesting-run-progress"
+        },
+        React.createElement(
+            "p",
+            { className: MUTED_BODY_CLASS },
+            outcomes
+                ? `${String(outcomes.length)} of ${String(run.assignmentCount)} assignments have a terminal result.`
+                : `Runtime accepted ${String(run.assignmentCount)} ${run.assignmentCount === 1 ? "assignment" : "assignments"}. Individual results are recorded when execution finishes.`
+        ),
+        React.createElement("dl", { className: "grid gap-2 sm:grid-cols-2" }, elapsedTerm, budgetTerm),
+        countsDetails,
+        outcomesDetails
     );
 }
 
@@ -195,6 +196,21 @@ function runRow(
             )
         );
     }
+    const statusRow = React.createElement(
+        "div",
+        { className: "flex items-center gap-2" },
+        isStale
+            ? React.createElement(
+                  "span",
+                  {
+                      className: MUTED_META_CLASS,
+                      "data-testid": "playtesting-active-run-lastknown"
+                  },
+                  `Last known: ${runStateLabel(run.record.status)}`
+              )
+            : batchStatusBadge(run.record.status),
+        React.createElement("span", { className: MUTED_META_CLASS }, run.batchId)
+    );
     return React.createElement(
         "li",
         {
@@ -210,21 +226,7 @@ function runRow(
         React.createElement(
             "div",
             { className: "flex flex-wrap items-center justify-between gap-2" },
-            React.createElement(
-                "div",
-                { className: "flex items-center gap-2" },
-                isStale
-                    ? React.createElement(
-                          "span",
-                          {
-                              className: MUTED_META_CLASS,
-                              "data-testid": "playtesting-active-run-lastknown"
-                          },
-                          `Last known: ${runStateLabel(run.record.status)}`
-                      )
-                    : batchStatusBadge(run.record.status),
-                React.createElement("span", { className: MUTED_META_CLASS }, run.batchId)
-            ),
+            statusRow,
             React.createElement("div", { className: "flex items-center gap-2" }, ...buttons)
         ),
         run.record.cancellationReason

@@ -119,6 +119,16 @@ const exportItemSchema = z.strictObject({
     valueColumn: z.string().min(1).max(256),
     missingReasonColumn: z.string().min(1).max(256).optional()
 });
+const constructMappingItemSchema = z.strictObject({
+    itemId: z.string().min(1).max(128),
+    constructId: z.string().min(1).max(32)
+});
+const pxiItemConstructMappingSchema = z
+    .strictObject({
+        instrumentHash: z.string().regex(SHA256_PATTERN),
+        items: z.array(constructMappingItemSchema).max(256)
+    })
+    .optional();
 const exportManifestSchema = z.strictObject({
     studyIdColumn: z.string().min(1).max(256),
     responseIdColumn: z.string().min(1).max(256),
@@ -147,19 +157,7 @@ const exportManifestSchema = z.strictObject({
             unit: z.string().min(1).max(128)
         })
         .optional(),
-    pxiItemConstructMapping: z
-        .strictObject({
-            instrumentHash: z.string().regex(SHA256_PATTERN),
-            items: z
-                .array(
-                    z.strictObject({
-                        itemId: z.string().min(1).max(128),
-                        constructId: z.string().min(1).max(32)
-                    })
-                )
-                .max(256)
-        })
-        .optional(),
+    pxiItemConstructMapping: pxiItemConstructMappingSchema,
     items: z.array(exportItemSchema).min(1).max(256)
 });
 const importBodySchema = z.strictObject({
@@ -351,11 +349,11 @@ function hasControls(value: string): boolean {
     return false;
 }
 
-function catalogWorkspace(
+function isCatalogWorkspace(
     workspaceId: string,
     options: PlaytestingHumanStudyControlApiOptions,
     response: ServerResponse,
-    requireEnabled: boolean
+    requiresEnabled: boolean
 ): boolean {
     let catalog: ReturnType<ConfigRepository["readWorkspaceCatalog"]>;
     try {
@@ -373,14 +371,14 @@ function catalogWorkspace(
         sendError(response, 404, "autodev_control_playtesting_workspace_not_found", "The requested workspace is not registered.");
         return false;
     }
-    if (requireEnabled && !workspace.enabled) {
+    if (requiresEnabled && !workspace.enabled) {
         sendError(response, 403, "autodev_control_playtesting_workspace_disabled", "The workspace is disabled for Playtesting operations.");
         return false;
     }
     return true;
 }
 
-function humanStudyApproval(workspaceId: string, options: PlaytestingHumanStudyControlApiOptions, response: ServerResponse): boolean {
+function hasHumanStudyApproval(workspaceId: string, options: PlaytestingHumanStudyControlApiOptions, response: ServerResponse): boolean {
     try {
         const approval = approvalsFor(options).read(workspaceId);
         if (!approval || approval.revokedAt !== null || !approval.humanStudyAllowed) {
@@ -414,7 +412,7 @@ function audit(
     });
 }
 
-function operatorRequired(actor: PlaytestingRunControlActor, response: ServerResponse): boolean {
+function isOperatorRequired(actor: PlaytestingRunControlActor, response: ServerResponse): boolean {
     if (actor.role === "operator") return true;
     sendError(response, 403, "autodev_control_playtesting_operator_required", "Human-study management requires an authorized operator.");
     return false;
@@ -434,7 +432,7 @@ async function ensureStudyAvailable(
     return study;
 }
 
-function sameStudy(left: HumanPlaytestStudy, right: HumanPlaytestStudy): boolean {
+function isSameStudy(left: HumanPlaytestStudy, right: HumanPlaytestStudy): boolean {
     const stable = (study: HumanPlaytestStudy) =>
         JSON.stringify(
             Object.keys(study)
@@ -460,7 +458,7 @@ async function registerStudy(
     actor: PlaytestingRunControlActor,
     options: PlaytestingHumanStudyControlApiOptions
 ): Promise<void> {
-    if (!operatorRequired(actor, response)) return;
+    if (!isOperatorRequired(actor, response)) return;
     const parsedBody = await readControlApiJsonObject(request);
     if (!parsedBody.ok) {
         sendError(response, parsedBody.status, parsedBody.code, parsedBody.message);
@@ -485,7 +483,7 @@ async function registerStudy(
         );
         return;
     }
-    if (!catalogWorkspace(input.workspaceId, options, response, true) || !humanStudyApproval(input.workspaceId, options, response)) return;
+    if (!isCatalogWorkspace(input.workspaceId, options, response, true) || !hasHumanStudyApproval(input.workspaceId, options, response)) return;
     try {
         const repository = repositoryFor(options);
         const benchmark = await repository.getLatestBenchmark(input.workspaceId, input.benchmarkId);
@@ -545,7 +543,7 @@ async function registerStudy(
             approvedBy: actor.actor
         };
         const prior = await repository.getLatestHumanStudy(study.workspaceId, study.studyId);
-        if (prior && !sameStudy(prior, study)) {
+        if (prior && !isSameStudy(prior, study)) {
             sendError(
                 response,
                 409,
@@ -585,7 +583,7 @@ function validatorsForImport(
 ): HumanStudyImportValidators {
     const allowedBuilds = new Set(study.allowedBuilds.map((build) => JSON.stringify([build.id, String(build.version), build.contentHash ?? null])));
     return {
-        isApprovedStudy: (candidate) => candidate.approved && sameStudy(candidate, study),
+        isApprovedStudy: (candidate) => candidate.approved && isSameStudy(candidate, study),
         isWorkspaceAllowed: (_candidate, workspaceId) => workspaceId === study.workspaceId,
         isBuildAllowed: (_candidate, build) => allowedBuilds.has(JSON.stringify([build.id, String(build.version), build.contentHash ?? null])),
         isTrustedInstrumentVersion: (_candidate, instrument, version, hash) =>
@@ -622,9 +620,10 @@ async function importStudyResponses(
     actor: PlaytestingRunControlActor,
     options: PlaytestingHumanStudyControlApiOptions
 ): Promise<void> {
-    if (!operatorRequired(actor, response)) return;
+    if (!isOperatorRequired(actor, response)) return;
     const query = workspaceQuery(request, pathname, ["workspaceId"], response);
-    if (!query || !catalogWorkspace(query.workspaceId, options, response, true) || !humanStudyApproval(query.workspaceId, options, response)) return;
+    if (!query || !isCatalogWorkspace(query.workspaceId, options, response, true) || !hasHumanStudyApproval(query.workspaceId, options, response))
+        return;
     const study = await ensureStudyAvailable(query.workspaceId, studyId, options, response);
     if (!study) return;
     const parsedBody = await readControlApiJsonObject(request, MAX_HUMAN_IMPORT_BODY_BYTES);
@@ -718,9 +717,10 @@ async function importStudyPreferenceResponses(
     actor: PlaytestingRunControlActor,
     options: PlaytestingHumanStudyControlApiOptions
 ): Promise<void> {
-    if (!operatorRequired(actor, response)) return;
+    if (!isOperatorRequired(actor, response)) return;
     const query = workspaceQuery(request, pathname, ["workspaceId"], response);
-    if (!query || !catalogWorkspace(query.workspaceId, options, response, true) || !humanStudyApproval(query.workspaceId, options, response)) return;
+    if (!query || !isCatalogWorkspace(query.workspaceId, options, response, true) || !hasHumanStudyApproval(query.workspaceId, options, response))
+        return;
     const study = await ensureStudyAvailable(query.workspaceId, studyId, options, response);
     if (!study) return;
     if (!study.preferencePlan) {
@@ -791,9 +791,10 @@ async function consentParticipant(
     actor: PlaytestingRunControlActor,
     options: PlaytestingHumanStudyControlApiOptions
 ): Promise<void> {
-    if (!operatorRequired(actor, response)) return;
+    if (!isOperatorRequired(actor, response)) return;
     const query = workspaceQuery(request, pathname, ["workspaceId"], response);
-    if (!query || !catalogWorkspace(query.workspaceId, options, response, true) || !humanStudyApproval(query.workspaceId, options, response)) return;
+    if (!query || !isCatalogWorkspace(query.workspaceId, options, response, true) || !hasHumanStudyApproval(query.workspaceId, options, response))
+        return;
     const study = await ensureStudyAvailable(query.workspaceId, studyId, options, response);
     if (!study) return;
     const parsedBody = await readControlApiJsonObject(request);
@@ -833,9 +834,9 @@ async function withdrawParticipant(
     actor: PlaytestingRunControlActor,
     options: PlaytestingHumanStudyControlApiOptions
 ): Promise<void> {
-    if (!operatorRequired(actor, response)) return;
+    if (!isOperatorRequired(actor, response)) return;
     const query = workspaceQuery(request, pathname, ["workspaceId"], response);
-    if (!query || !catalogWorkspace(query.workspaceId, options, response, false)) return;
+    if (!query || !isCatalogWorkspace(query.workspaceId, options, response, false)) return;
     const study = await ensureStudyAvailable(query.workspaceId, studyId, options, response);
     if (!study) return;
     const parsedBody = await readControlApiJsonObject(request);
@@ -933,7 +934,7 @@ async function humanValidationSummary(
     options: PlaytestingHumanStudyControlApiOptions
 ): Promise<void> {
     const query = workspaceQuery(request, pathname, ["workspaceId", "buildSha", "aBuildSha", "bBuildSha"], response);
-    if (!query || !catalogWorkspace(query.workspaceId, options, response, false)) return;
+    if (!query || !isCatalogWorkspace(query.workspaceId, options, response, false)) return;
     const study = await ensureStudyAvailable(query.workspaceId, studyId, options, response);
     if (!study) return;
     const buildSha = query.params.get("buildSha") ?? "";
@@ -998,11 +999,11 @@ async function humanQuarantines(
     studyId: string,
     actor: PlaytestingRunControlActor,
     options: PlaytestingHumanStudyControlApiOptions,
-    preferenceOnly = false
+    isPreferenceOnly = false
 ): Promise<void> {
-    if (!operatorRequired(actor, response)) return;
+    if (!isOperatorRequired(actor, response)) return;
     const query = workspaceQuery(request, pathname, ["workspaceId"], response);
-    if (!query || !catalogWorkspace(query.workspaceId, options, response, false)) return;
+    if (!query || !isCatalogWorkspace(query.workspaceId, options, response, false)) return;
     const study = await ensureStudyAvailable(query.workspaceId, studyId, options, response);
     if (!study) return;
     try {
@@ -1012,14 +1013,14 @@ async function humanQuarantines(
             schema: "autodev-control-playtesting-human-quarantines-v1",
             workspaceId: query.workspaceId,
             studyId,
-            quarantines: preferenceOnly
+            quarantines: isPreferenceOnly
                 ? []
                 : responseStore.listQuarantine(studyId).map((entry) => ({
                       responseIds: entry.responseIds,
                       instrument: entry.instrument,
                       reason: entry.reason
                   })),
-            preferenceQuarantines: preferenceOnly
+            preferenceQuarantines: isPreferenceOnly
                 ? responseStore.listPreferenceQuarantines(studyId).map((entry) => ({
                       responseIds: entry.responseIds,
                       buildAId: entry.buildAId,
@@ -1041,11 +1042,11 @@ async function resolveHumanQuarantine(
     studyId: string,
     actor: PlaytestingRunControlActor,
     options: PlaytestingHumanStudyControlApiOptions,
-    preference = false
+    isPreference = false
 ): Promise<void> {
-    if (!operatorRequired(actor, response)) return;
+    if (!isOperatorRequired(actor, response)) return;
     const query = workspaceQuery(request, pathname, ["workspaceId"], response);
-    if (!query || !catalogWorkspace(query.workspaceId, options, response, false)) return;
+    if (!query || !isCatalogWorkspace(query.workspaceId, options, response, false)) return;
     const study = await ensureStudyAvailable(query.workspaceId, studyId, options, response);
     if (!study) return;
     const parsedBody = await readControlApiJsonObject(request);
@@ -1061,12 +1062,12 @@ async function resolveHumanQuarantine(
     try {
         const responseStore = responsesFor(options);
         responseStore.registerStudy(study);
-        if (preference) {
+        if (isPreference) {
             responseStore.resolvePreferenceQuarantine(studyId, parsed.data.responseIdToKeep);
         } else {
             responseStore.resolveQuarantine(studyId, parsed.data.responseIdToKeep);
         }
-        const action = preference ? "resolve_human_preference_quarantine" : "resolve_human_quarantine";
+        const action = isPreference ? "resolve_human_preference_quarantine" : "resolve_human_quarantine";
         audit(options, actor, action, query.workspaceId, "ok", { studyId });
         sendJson(
             response,
@@ -1085,7 +1086,7 @@ async function resolveHumanQuarantine(
             error,
             options,
             actor,
-            preference ? "resolve_human_preference_quarantine" : "resolve_human_quarantine",
+            isPreference ? "resolve_human_preference_quarantine" : "resolve_human_quarantine",
             query.workspaceId
         );
     }

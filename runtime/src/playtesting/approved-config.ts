@@ -82,9 +82,9 @@ function fail(category: ApprovedConfigFailure, message: string): never {
     throw new ApprovedPlaytestConfigError(category, message);
 }
 
-function targetFileCategory(isConfig: boolean, tooLarge: boolean): ApprovedConfigFailure {
-    if (isConfig) return tooLarge ? "config-too-large" : CONFIG_UNAVAILABLE;
-    return tooLarge ? "target-file-too-large" : "target-file-unavailable";
+function targetFileCategory(isConfig: boolean, isTooLarge: boolean): ApprovedConfigFailure {
+    if (isConfig) return isTooLarge ? "config-too-large" : CONFIG_UNAVAILABLE;
+    return isTooLarge ? "target-file-too-large" : "target-file-unavailable";
 }
 
 function assertNoSymlinkPath(root: string, file: string, label: string, category: ApprovedConfigFailure): void {

@@ -136,69 +136,145 @@ export interface PlaytestingFindingDetailProperties {
 export function PlaytestingFindingDetail({ finding, scope }: PlaytestingFindingDetailProperties): React.JSX.Element {
     const identity = finding.identity;
     const signature = identity.failureSignature;
+
+    const badgeRow = React.createElement(
+        "span",
+        { className: "flex flex-wrap items-center gap-2" },
+        React.createElement(StatusBadge, {
+            status: findingSeverityVariant(finding.severity),
+            label: findingSeverityLabel(finding.severity)
+        }),
+        React.createElement(StatusBadge, {
+            status: evidenceStatusVariant(finding.evidenceStatus),
+            label: evidenceStatusLabel(finding.evidenceStatus)
+        })
+    );
+
+    const findingSummaryGrid = React.createElement(
+        DetailGrid,
+        { columns: 4 },
+        React.createElement(DetailValue, {
+            label: "Severity",
+            children: findingSeverityLabel(finding.severity)
+        }),
+        React.createElement(DetailValue, {
+            label: "Status",
+            children: findingStatusLabel(finding.status)
+        }),
+        React.createElement(DetailValue, {
+            label: "Evidence",
+            children: evidenceStatusLabel(finding.evidenceStatus)
+        }),
+        React.createElement(DetailValue, {
+            label: "Verification",
+            children: verificationStageLabel(finding.verificationStage)
+        })
+    );
+
+    const exposureGrid = React.createElement(
+        DetailGrid,
+        { columns: 4, className: "mt-4" },
+        React.createElement(DetailValue, {
+            label: "Episodes affected",
+            children: exposureLabel(finding.affectedEpisodes, finding.totalEligibleEpisodes)
+        }),
+        React.createElement(DetailValue, {
+            label: "Opportunities affected",
+            children: exposureLabel(finding.affectedOpportunities, finding.totalEligibleOpportunities)
+        }),
+        React.createElement(DetailValue, {
+            label: "Cohorts affected",
+            children: cohortLabel(finding.affectedCohorts)
+        }),
+        React.createElement(DetailValue, {
+            label: "Last verified build",
+            children: finding.lastVerifiedBuild === null ? NOT_OBSERVED_LABEL : finding.lastVerifiedBuild
+        })
+    );
+
+    const evidenceSection = React.createElement(
+        "div",
+        { className: `${SECTION_STACK_CLASS} mt-4` },
+        React.createElement(
+            "h3",
+            {
+                className: SECTION_HEADING_CLASS
+            },
+            `Evidence cited (${String(finding.evidenceRefs.length)})`
+        ),
+        finding.evidenceRefs.length === 0
+            ? React.createElement("p", { className: `${MUTED_BODY_CLASS}` }, "This finding cites no evidence.")
+            : React.createElement(
+                  "ul",
+                  { className: "flex flex-col gap-1 text-sm text-fg-secondary" },
+                  finding.evidenceRefs.map((reference) =>
+                      React.createElement(
+                          "li",
+                          {
+                              key: `${reference.kind}-${reference.id}-${String(reference.step ?? "")}`,
+                              "data-finding-evidence": `${reference.kind}-${reference.id}`
+                          },
+                          isEpisodeReference(reference)
+                              ? React.createElement(
+                                    NavigationLink,
+                                    {
+                                        href: playtestingEpisodeHref(scope, reference.id, reference.step ?? null, finding.findingId),
+                                        className: ACTION_LINK_CLASS,
+                                        dataAttributes: {
+                                            "data-finding-evidence-link": finding.findingId
+                                        }
+                                    },
+                                    evidenceReferenceLabel(reference)
+                                )
+                              : evidenceReferenceLabel(reference)
+                      )
+                  )
+              )
+    );
+
+    const trackingGrid = React.createElement(
+        DetailGrid,
+        { columns: 3, className: "mt-2" },
+        React.createElement(DetailValue, {
+            label: "Mechanic key",
+            children: identity.mechanicKey
+        }),
+        React.createElement(DetailValue, {
+            label: "Scenario family",
+            children: identity.scope.scenarioFamily
+        }),
+        React.createElement(DetailValue, {
+            label: "Phase",
+            children: identity.scope.phase === null ? NOT_OBSERVED_LABEL : identity.scope.phase
+        }),
+        React.createElement(DetailValue, {
+            label: "Action",
+            children: signature.action === null ? NOT_OBSERVED_LABEL : signature.action
+        }),
+        React.createElement(DetailValue, {
+            label: "Witness",
+            children: signature.witness
+        }),
+        React.createElement(DetailValue, {
+            label: "Fingerprint",
+            children: finding.fingerprint
+        })
+    );
+
     return React.createElement(
         DetailDrawer,
         {
             title: finding.title,
             titleMono: false,
-            badges: React.createElement(
-                "span",
-                { className: "flex flex-wrap items-center gap-2" },
-                React.createElement(StatusBadge, {
-                    status: findingSeverityVariant(finding.severity),
-                    label: findingSeverityLabel(finding.severity)
-                }),
-                React.createElement(StatusBadge, {
-                    status: evidenceStatusVariant(finding.evidenceStatus),
-                    label: evidenceStatusLabel(finding.evidenceStatus)
-                })
-            ),
+            badges: badgeRow,
             subtitle: `${finding.findingId} · version ${String(finding.version)}`,
             closeHref: playtestingFindingCloseHref(scope),
             closeLabel: "Close finding detail",
             anchorId: PLAYTESTING_FINDING_DETAIL_ANCHOR_ID,
             dataAttributes: { "data-finding-detail": finding.findingId }
         },
-        React.createElement(
-            DetailGrid,
-            { columns: 4 },
-            React.createElement(DetailValue, {
-                label: "Severity",
-                children: findingSeverityLabel(finding.severity)
-            }),
-            React.createElement(DetailValue, {
-                label: "Status",
-                children: findingStatusLabel(finding.status)
-            }),
-            React.createElement(DetailValue, {
-                label: "Evidence",
-                children: evidenceStatusLabel(finding.evidenceStatus)
-            }),
-            React.createElement(DetailValue, {
-                label: "Verification",
-                children: verificationStageLabel(finding.verificationStage)
-            })
-        ),
-        React.createElement(
-            DetailGrid,
-            { columns: 4, className: "mt-4" },
-            React.createElement(DetailValue, {
-                label: "Episodes affected",
-                children: exposureLabel(finding.affectedEpisodes, finding.totalEligibleEpisodes)
-            }),
-            React.createElement(DetailValue, {
-                label: "Opportunities affected",
-                children: exposureLabel(finding.affectedOpportunities, finding.totalEligibleOpportunities)
-            }),
-            React.createElement(DetailValue, {
-                label: "Cohorts affected",
-                children: cohortLabel(finding.affectedCohorts)
-            }),
-            React.createElement(DetailValue, {
-                label: "Last verified build",
-                children: finding.lastVerifiedBuild === null ? NOT_OBSERVED_LABEL : finding.lastVerifiedBuild
-            })
-        ),
+        findingSummaryGrid,
+        exposureGrid,
         React.createElement(
             "div",
             { className: `${SECTION_STACK_CLASS} mt-4` },
@@ -215,45 +291,7 @@ export function PlaytestingFindingDetail({ finding, scope }: PlaytestingFindingD
                 finding.description.length > 0 ? finding.description : "This finding carries no written description."
             )
         ),
-        React.createElement(
-            "div",
-            { className: `${SECTION_STACK_CLASS} mt-4` },
-            React.createElement(
-                "h3",
-                {
-                    className: SECTION_HEADING_CLASS
-                },
-                `Evidence cited (${String(finding.evidenceRefs.length)})`
-            ),
-            finding.evidenceRefs.length === 0
-                ? React.createElement("p", { className: `${MUTED_BODY_CLASS}` }, "This finding cites no evidence.")
-                : React.createElement(
-                      "ul",
-                      { className: "flex flex-col gap-1 text-sm text-fg-secondary" },
-                      finding.evidenceRefs.map((reference) =>
-                          React.createElement(
-                              "li",
-                              {
-                                  key: `${reference.kind}-${reference.id}-${String(reference.step ?? "")}`,
-                                  "data-finding-evidence": `${reference.kind}-${reference.id}`
-                              },
-                              isEpisodeReference(reference)
-                                  ? React.createElement(
-                                        NavigationLink,
-                                        {
-                                            href: playtestingEpisodeHref(scope, reference.id, reference.step ?? null, finding.findingId),
-                                            className: ACTION_LINK_CLASS,
-                                            dataAttributes: {
-                                                "data-finding-evidence-link": finding.findingId
-                                            }
-                                        },
-                                        evidenceReferenceLabel(reference)
-                                    )
-                                  : evidenceReferenceLabel(reference)
-                          )
-                      )
-                  )
-        ),
+        evidenceSection,
         React.createElement(
             "div",
             { className: `${SECTION_STACK_CLASS} mt-4` },
@@ -269,34 +307,7 @@ export function PlaytestingFindingDetail({ finding, scope }: PlaytestingFindingD
                 { className: `${MUTED_BODY_CLASS}` },
                 "The identity below is what makes this the same finding in another build or another run. It is derived from the game and the failure itself, never from the session that happened to observe it."
             ),
-            React.createElement(
-                DetailGrid,
-                { columns: 3, className: "mt-2" },
-                React.createElement(DetailValue, {
-                    label: "Mechanic key",
-                    children: identity.mechanicKey
-                }),
-                React.createElement(DetailValue, {
-                    label: "Scenario family",
-                    children: identity.scope.scenarioFamily
-                }),
-                React.createElement(DetailValue, {
-                    label: "Phase",
-                    children: identity.scope.phase === null ? NOT_OBSERVED_LABEL : identity.scope.phase
-                }),
-                React.createElement(DetailValue, {
-                    label: "Action",
-                    children: signature.action === null ? NOT_OBSERVED_LABEL : signature.action
-                }),
-                React.createElement(DetailValue, {
-                    label: "Witness",
-                    children: signature.witness
-                }),
-                React.createElement(DetailValue, {
-                    label: "Fingerprint",
-                    children: finding.fingerprint
-                })
-            )
+            trackingGrid
         )
     );
 }

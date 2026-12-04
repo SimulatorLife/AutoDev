@@ -309,8 +309,10 @@ export async function runVisualEpisode(options: {
     // and the operating system's temporary directory is one on macOS. The
     // roots are resolved first so the repositories are given the directories
     // they will actually use.
-    const visualRoot = realpathSync(mkdtempSync(path.join(tmpdir(), "visual-episode-target-")));
-    const artifactRoot = realpathSync(mkdtempSync(path.join(tmpdir(), "visual-episode-artifacts-")));
+    const visualDirectory = path.join(tmpdir(), "visual-episode-target-");
+    const visualRoot = realpathSync(mkdtempSync(visualDirectory));
+    const artifactDirectory = path.join(tmpdir(), "visual-episode-artifacts-");
+    const artifactRoot = realpathSync(mkdtempSync(artifactDirectory));
     const decisions = scriptedDecisions(options.decisions);
     const episodes: PlaytestEpisode[] = [];
     let driver: ScriptedVisualDriver | null = null;

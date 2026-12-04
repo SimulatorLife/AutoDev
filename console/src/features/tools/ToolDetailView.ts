@@ -216,6 +216,40 @@ export function ToolDetailView({
     // the page's identity and the thing the URL addresses, so it is shown in full
     // rather than elided the way the list cell does beside its Source column.
     const canonicalName = qualifiedToolName(tool);
+    const header = React.createElement(
+        "header",
+        { className: "flex flex-col gap-1" },
+        React.createElement(EntityTitle, { mono: true }, canonicalName),
+        React.createElement(
+            "p",
+            { className: MONO_META_CLASS },
+            `${tool.source}${tool.server ? ` · ${tool.server}` : ""} · ${sourceAuthorityLabel(tool.sourceAuthority)}`
+        )
+    );
+    const sourceAuthorityFields = React.createElement(
+        "dl",
+        { className: "flex flex-col gap-3" },
+        React.createElement(FieldBox, { label: "Source" }, tool.source),
+        React.createElement(FieldBox, { label: "Server" }, tool.server ?? UNCONFIGURED_LABEL),
+        React.createElement(FieldBox, { label: "Authority" }, sourceAuthorityLabel(tool.sourceAuthority)),
+        React.createElement(FieldBox, { label: "Availability", valueClassName: null }, availabilityBadge(tool.availability)),
+        React.createElement(FieldBox, { label: "Canonical edit surface", valueClassName: null }, React.createElement(EditSurfaceLink, { tool }))
+    );
+    const sourceAuthoritySection = React.createElement(
+        "section",
+        {
+            className: DETAIL_PANEL_CLASS,
+            "data-section": "tool-source-authority"
+        },
+        React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Source authority"),
+        sourceAuthorityFields
+    );
+    const roleExposureSection = React.createElement(
+        "section",
+        { className: DETAIL_PANEL_CLASS, "data-section": "tool-role-exposure" },
+        React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Role exposure"),
+        roleExposure(tool, listState)
+    );
     return React.createElement(
         PageBody,
         {
@@ -226,16 +260,7 @@ export function ToolDetailView({
                 "data-tools-validity": validity
             }
         },
-        React.createElement(
-            "header",
-            { className: "flex flex-col gap-1" },
-            React.createElement(EntityTitle, { mono: true }, canonicalName),
-            React.createElement(
-                "p",
-                { className: MONO_META_CLASS },
-                `${tool.source}${tool.server ? ` · ${tool.server}` : ""} · ${sourceAuthorityLabel(tool.sourceAuthority)}`
-            )
-        ),
+        header,
         coverageBanner(coverage, validity, executionContractObserved),
         React.createElement(
             "div",
@@ -243,33 +268,8 @@ export function ToolDetailView({
                 className: gridRowClass(2),
                 "data-tools-detail-panels": "true"
             },
-            React.createElement(
-                "section",
-                {
-                    className: DETAIL_PANEL_CLASS,
-                    "data-section": "tool-source-authority"
-                },
-                React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Source authority"),
-                React.createElement(
-                    "dl",
-                    { className: "flex flex-col gap-3" },
-                    React.createElement(FieldBox, { label: "Source" }, tool.source),
-                    React.createElement(FieldBox, { label: "Server" }, tool.server ?? UNCONFIGURED_LABEL),
-                    React.createElement(FieldBox, { label: "Authority" }, sourceAuthorityLabel(tool.sourceAuthority)),
-                    React.createElement(FieldBox, { label: "Availability", valueClassName: null }, availabilityBadge(tool.availability)),
-                    React.createElement(
-                        FieldBox,
-                        { label: "Canonical edit surface", valueClassName: null },
-                        React.createElement(EditSurfaceLink, { tool })
-                    )
-                )
-            ),
-            React.createElement(
-                "section",
-                { className: DETAIL_PANEL_CLASS, "data-section": "tool-role-exposure" },
-                React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Role exposure"),
-                roleExposure(tool, listState)
-            )
+            sourceAuthoritySection,
+            roleExposureSection
         ),
         React.createElement(
             "section",

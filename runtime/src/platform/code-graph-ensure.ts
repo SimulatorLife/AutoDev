@@ -149,7 +149,7 @@ function readState(file: string): CodeGraphState | null {
     }
 }
 
-function processAlive(pid: number): boolean {
+function isProcessAlive(pid: number): boolean {
     try {
         process.kill(pid, 0);
         return true;
@@ -161,7 +161,7 @@ function processAlive(pid: number): boolean {
 /**
 Take the per-repository lock, replacing one whose owner has exited.
 */
-function acquireLock(lock: string): boolean {
+function didAcquireLock(lock: string): boolean {
     for (let attempt = 0; attempt < 2; attempt += 1) {
         try {
             const fd = openSync(lock, "wx", 0o600);
@@ -174,7 +174,7 @@ function acquireLock(lock: string): boolean {
         } catch (error) {
             if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
             const owner = Number(readFileSync(lock, "utf8").trim());
-            if (Number.isSafeInteger(owner) && owner > 0 && processAlive(owner)) return false;
+            if (Number.isSafeInteger(owner) && owner > 0 && isProcessAlive(owner)) return false;
             rmSync(lock, { force: true });
         }
     }
@@ -343,7 +343,7 @@ export function runCodeGraphWorker(root: string, environment: NodeJS.ProcessEnv 
     const failureFile = path.join(stateDirectory, "failure.json");
     let isLocked = false;
     try {
-        isLocked = acquireLock(lock);
+        isLocked = didAcquireLock(lock);
         if (!isLocked) return "locked";
         const stamp = checkoutStamp(root);
         const binary = resolveCodeGraphContextBinary(environment);

@@ -760,7 +760,8 @@ test("a site without a gateway ingress is refused for roles the gateway owns, wi
 });
 
 test("OpenCLI admission rejection settles its ticket without quarantining the coordinator", async () => {
-    const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-opencli-admission-")));
+    const temporaryRoot = tmpdir();
+    const root = realpathSync(mkdtempSync(path.join(temporaryRoot, "autodev-opencli-admission-")));
     const provider = "opencli-chatgpt";
     const model = "opencli-chatgpt-balanced";
     const coordinator = "opencli-admission-fixture";

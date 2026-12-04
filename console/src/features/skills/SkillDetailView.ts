@@ -65,6 +65,16 @@ function skillInstallation(scopedSkill: ScopedSkillDefinition | null): {
 export function SkillDetailView({ source, scopedSkill = null }: SkillDetailViewProperties): React.JSX.Element {
     const installation = skillInstallation(scopedSkill);
     const parsed = parseRuleSyncFrontmatter(source.content);
+    const installationValues = React.createElement(
+        DetailGrid,
+        { columns: 2 },
+        React.createElement(DetailValue, { label: "Scope" }, installation.scope),
+        installation.place === null ? null : React.createElement(DetailValue, { label: installation.place.label }, installation.place.value)
+    );
+    const renderedSource =
+        parsed.kind === "valid"
+            ? React.createElement(PromptMarkdown, { body: parsed.body })
+            : React.createElement("p", { className: MUTED_META_CLASS, role: "status" }, "Skill frontmatter could not be read. Inspect the source.");
     return React.createElement(
         PageBody,
         {
@@ -98,12 +108,7 @@ export function SkillDetailView({ source, scopedSkill = null }: SkillDetailViewP
                 "data-section": "skill-installation"
             },
             React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Installation"),
-            React.createElement(
-                DetailGrid,
-                { columns: 2 },
-                React.createElement(DetailValue, { label: "Scope" }, installation.scope),
-                installation.place === null ? null : React.createElement(DetailValue, { label: installation.place.label }, installation.place.value)
-            ),
+            installationValues,
             installation.note === null ? null : React.createElement("p", { className: `${MUTED_META_CLASS} mt-3` }, installation.note)
         ),
         React.createElement(
@@ -113,14 +118,7 @@ export function SkillDetailView({ source, scopedSkill = null }: SkillDetailViewP
             React.createElement(SourceView, {
                 source: source.content,
                 format: "Source",
-                rendered:
-                    parsed.kind === "valid"
-                        ? React.createElement(PromptMarkdown, { body: parsed.body })
-                        : React.createElement(
-                              "p",
-                              { className: MUTED_META_CLASS, role: "status" },
-                              "Skill frontmatter could not be read. Inspect the source."
-                          )
+                rendered: renderedSource
             })
         )
     );

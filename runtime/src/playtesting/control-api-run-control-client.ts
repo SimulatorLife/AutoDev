@@ -92,14 +92,14 @@ function parseSessionReferences(sessions: unknown): readonly PlaytestSessionRefe
     return parsed;
 }
 
-function validSessionReferences(sessions: unknown, assignmentIds: readonly string[]): sessions is readonly PlaytestSessionReference[] {
+function areValidSessionReferences(sessions: unknown, assignmentIds: readonly string[]): sessions is readonly PlaytestSessionReference[] {
     const parsed = parseSessionReferences(sessions);
     if (!parsed || parsed.length !== assignmentIds.length) return false;
     const expected = new Set(assignmentIds);
     return expected.size === assignmentIds.length && parsed.every((entry) => expected.has(entry.assignmentId));
 }
 
-function sessionReferencesMatchLaunch(
+function areSessionReferencesMatchingLaunch(
     sessions: readonly PlaytestSessionReference[],
     mode: "adapter-accelerated" | "autonomous-visual" | "scripted-regression",
     batchId: string
@@ -351,8 +351,8 @@ export function createPlaytestControlApiRunClient(options: PlaytestControlApiRun
                 response.assignmentIds.length !== response.assignmentCount ||
                 new Set(response.assignmentIds).size !== response.assignmentIds.length ||
                 response.assignmentIds.some((id) => !ASSIGNMENT_ID_PATTERN.test(id)) ||
-                !validSessionReferences(response.sessions, response.assignmentIds) ||
-                !sessionReferencesMatchLaunch(response.sessions, requestBody.mode, response.batchId) ||
+                !areValidSessionReferences(response.sessions, response.assignmentIds) ||
+                !areSessionReferencesMatchingLaunch(response.sessions, requestBody.mode, response.batchId) ||
                 typeof response.createdAt !== "string" ||
                 !Number.isFinite(Date.parse(response.createdAt))
             ) {
@@ -382,7 +382,7 @@ export function createPlaytestControlApiRunClient(options: PlaytestControlApiRun
                 !["not-found", "expired", "pending", "accepted"].includes(response.state) ||
                 !Array.isArray(response.assignmentIds) ||
                 response.assignmentIds.some((id) => typeof id !== "string" || !ASSIGNMENT_ID_PATTERN.test(id)) ||
-                !validSessionReferences(response.sessions, response.assignmentIds)
+                !areValidSessionReferences(response.sessions, response.assignmentIds)
             ) {
                 throw new PlaytestMcpUnavailableError("The Runtime Control API returned an invalid request-recovery receipt.");
             }

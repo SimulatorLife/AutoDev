@@ -621,12 +621,12 @@ export async function runApprovedCommand(
             stderr,
             outputTruncated: false
         });
-        const finish = (result: CommandResult, verified: boolean): void => {
+        const finish = (result: CommandResult, isVerified: boolean): void => {
             if (isFinished) return;
             isFinished = true;
             clearTimeout(timer);
             signal.removeEventListener("abort", cancel);
-            if (!verified) onCleanupUncertain?.();
+            if (!isVerified) onCleanupUncertain?.();
             resolve(result);
         };
         const disconnect = (): void => {

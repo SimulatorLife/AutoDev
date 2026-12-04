@@ -172,7 +172,8 @@ export function startRouterServer(port = PORT, host = HOST): Server {
     if (cliVersions) {
         setControlApiProviderCliVersionSource(() => cliVersions.snapshot());
     }
-    const runtimePackageRoot = path.dirname(resolveRuntimePackageManifest(path.dirname(fileURLToPath(import.meta.url))));
+    const runtimeServerFile = fileURLToPath(import.meta.url);
+    const runtimePackageRoot = path.dirname(resolveRuntimePackageManifest(path.dirname(runtimeServerFile)));
     const runtimeBinDirectory = path.join(runtimePackageRoot, "node_modules", ".bin");
     const quotaAxiExecutable = path.join(runtimeBinDirectory, "quota-axi");
     const refreshQuotaAxi = (): Promise<void> => {

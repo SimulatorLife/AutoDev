@@ -123,8 +123,10 @@ function inMemoryRepository(episodes: PlaytestEpisode[]): PlaytestingRepositoryO
 }
 
 test("a visual episode that could not start reports why", async () => {
-    const visualRoot = realpathSync(mkdtempSync(path.join(tmpdir(), "visual-driver-failure-")));
-    const artifactRoot = realpathSync(mkdtempSync(path.join(tmpdir(), "visual-driver-failure-artifacts-")));
+    const visualTemporary = tmpdir();
+    const visualRoot = realpathSync(mkdtempSync(path.join(visualTemporary, "visual-driver-failure-")));
+    const artifactTemporary = tmpdir();
+    const artifactRoot = realpathSync(mkdtempSync(path.join(artifactTemporary, "visual-driver-failure-artifacts-")));
     const episodes: PlaytestEpisode[] = [];
     const reported: string[] = [];
     const originalWrite = process.stderr.write.bind(process.stderr);

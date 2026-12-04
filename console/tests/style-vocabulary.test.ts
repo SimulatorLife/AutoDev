@@ -339,8 +339,8 @@ Only a template literal interpolates. A plain string is taken literally,
 which is what makes an interpolation written inside one visible here
 instead of being quietly expanded.
 */
-function renderedClassStrings(raw: string, constants: Map<string, SharedConstant>, template: boolean, depth = 0): string[] {
-    if (!template) return [raw.replaceAll(/\s+/gu, " ").trim()];
+function renderedClassStrings(raw: string, constants: Map<string, SharedConstant>, isTemplate: boolean, depth = 0): string[] {
+    if (!isTemplate) return [raw.replaceAll(/\s+/gu, " ").trim()];
     if (depth > 10) return [];
     const { chunks, expressions } = templateParts(raw);
     let renderings = [""];
@@ -542,7 +542,8 @@ The Console's stylesheet opens with `@import "tailwindcss"`, so compiling it
 means resolving that import: the package's `index.css` sits next to its
 module entry point.
 */
-const tailwindPackageRoot = path.dirname(path.dirname(fileURLToPath(import.meta.resolve("tailwindcss"))));
+const tailwindPackageEntry = fileURLToPath(import.meta.resolve("tailwindcss"));
+const tailwindPackageRoot = path.dirname(path.dirname(tailwindPackageEntry));
 
 async function compiledUtilities(renderings: RenderedClass[]): Promise<Map<string, CompiledUtility>> {
     const css = readFileSync(globalsCssPath, "utf8");

@@ -63,7 +63,7 @@ export function loadPortable(portablePath: string, mcpPath: string, rootRolePath
 }
 
 export function loadExisting(path: string): TomlTable {
-    if (lstatSafe(path) && lstatSync(path).isSymbolicLink() && !existsSync(path))
+    if (isLstatSafe(path) && lstatSync(path).isSymbolicLink() && !existsSync(path))
         throw new ConfigError(`existing config symlink target is missing: ${path}; restore the legacy config target before retrying migration`);
     return parseTomlFile(path, "existing config", false);
 }
@@ -255,13 +255,13 @@ export function runCompose(
     rootRole: string,
     existing: string,
     output: string,
-    check: boolean,
+    isCheckOnly: boolean,
     options: ComposeOptions = {}
 ): number {
     const rendered = serializeToml(compose(loadPortable(portable, mcp, rootRole, options.permissionsSource), loadExisting(existing), options));
-    if (check) {
+    if (isCheckOnly) {
         if (!existsSync(output)) {
-            if (lstatSafe(output)) {
+            if (isLstatSafe(output)) {
                 writeErrorLine(`drift detected: ${output} is a symlink, expected a composed regular file`);
                 return 1;
             }
@@ -283,7 +283,7 @@ export function runCompose(
     writeLine(`composed user-level config into ${output}`);
     return 0;
 }
-function lstatSafe(path: string): boolean {
+function isLstatSafe(path: string): boolean {
     try {
         lstatSync(path);
         return true;

@@ -716,8 +716,8 @@ function scaffoldFactoryFrom(arguments_: readonly string[]): string {
     return declared && SCAFFOLD_FACTORY_PATTERN.test(declared) ? declared : "createGame";
 }
 
-function reportCheck(checkoutRoot: string, writeHashes: boolean): number {
-    const report = writeHashes ? writePlaytestHashes(checkoutRoot) : checkPlaytestIntegration(checkoutRoot);
+function reportCheck(checkoutRoot: string, shouldWriteHashes: boolean): number {
+    const report = shouldWriteHashes ? writePlaytestHashes(checkoutRoot) : checkPlaytestIntegration(checkoutRoot);
     for (const problem of report.problems) {
         const line = `${problem.severity}: ${problem.message}`;
         if (problem.severity === "error") writeErrorLine(line);

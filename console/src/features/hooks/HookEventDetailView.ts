@@ -119,6 +119,22 @@ export function HookEventDetailView({
     applied,
     appliedUnavailable = null
 }: HookEventDetailViewProperties): React.JSX.Element {
+    const originLabel = hookOriginLabel(hook.origin);
+    const declarationFields = React.createElement(
+        DetailGrid,
+        { columns: 2 },
+        React.createElement(DetailValue, { label: "Declared for" }, hookOriginLabel(hook.origin)),
+        React.createElement(DetailValue, { label: "Actions" }, String(hook.actions.length)),
+        React.createElement(
+            DetailValue,
+            { label: "Canonical source" },
+            // The source's own state is a fact about the read: a declaration
+            // that was not read has no state, and one that was read and found
+            // invalid is not the same as one that was read and found sound.
+            sourceValidity === null ? NOT_OBSERVED_LABEL : sourceValidity ? "Valid" : "Invalid"
+        ),
+        React.createElement(DetailValue, { label: "Revision" }, revision ?? NOT_OBSERVED_LABEL)
+    );
     return React.createElement(
         PageBody,
         {
@@ -138,24 +154,10 @@ export function HookEventDetailView({
             React.createElement(SourceView, {
                 source: sourceText,
                 format: "JSONC",
-                rendered: React.createElement(
-                    DetailGrid,
-                    { columns: 2 },
-                    React.createElement(DetailValue, { label: "Declared for" }, hookOriginLabel(hook.origin)),
-                    React.createElement(DetailValue, { label: "Actions" }, String(hook.actions.length)),
-                    React.createElement(
-                        DetailValue,
-                        { label: "Canonical source" },
-                        // The source's own state is a fact about the read: a declaration
-                        // that was not read has no state, and one that was read and found
-                        // invalid is not the same as one that was read and found sound.
-                        sourceValidity === null ? NOT_OBSERVED_LABEL : sourceValidity ? "Valid" : "Invalid"
-                    ),
-                    React.createElement(DetailValue, { label: "Revision" }, revision ?? NOT_OBSERVED_LABEL)
-                )
+                rendered: declarationFields
             }),
             React.createElement(Tag, {
-                children: hookOriginLabel(hook.origin),
+                children: originLabel,
                 dataAttributes: { "data-hook-origin": hook.event }
             })
         ),

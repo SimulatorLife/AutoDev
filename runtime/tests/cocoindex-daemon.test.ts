@@ -106,7 +106,8 @@ test(
         skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec")
     },
     () => {
-        const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-ccc-sb-")));
+        const temporaryDirectory = path.join(tmpdir(), "autodev-ccc-sb-");
+        const root = realpathSync(mkdtempSync(temporaryDirectory));
         const home = path.join(root, "home");
         const codexHome = path.join(home, ".codex");
         const workspace = path.join(root, "workspace");
@@ -116,14 +117,10 @@ test(
             const backend = externalMcpBackend(MCP_SERVER_COCOINDEX, repository, workspace, process.execPath, home, codexHome);
             assert.equal(backend.command, "/usr/bin/sandbox-exec");
             const profile = backend.args[1] ?? "";
-            assert.ok(
-                profile.includes(JSON.stringify(path.join(workspace, ".cocoindex_code"))),
-                "workspace .cocoindex_code must remain writable for project init/settings"
-            );
-            assert.ok(
-                !profile.includes(JSON.stringify(path.join(home, ".cocoindex_code"))),
-                "home .cocoindex_code must NOT be writable from a workspace-confined ccc mcp sandbox"
-            );
+            const workspaceCodePath = JSON.stringify(path.join(workspace, ".cocoindex_code"));
+            const homeCodePath = JSON.stringify(path.join(home, ".cocoindex_code"));
+            assert.ok(profile.includes(workspaceCodePath), "workspace .cocoindex_code must remain writable for project init/settings");
+            assert.ok(!profile.includes(homeCodePath), "home .cocoindex_code must NOT be writable from a workspace-confined ccc mcp sandbox");
             assert.ok(profile.includes("(allow network* (remote unix-socket))"), "Unix-socket IPC to the host daemon must remain allowed");
         } finally {
             rmSync(root, { recursive: true, force: true });
@@ -132,7 +129,8 @@ test(
 );
 
 test("createCocoIndexDaemonSupervisor reuses an existing host daemon without spawning or stopping it", async () => {
-    const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-ccc-reuse-")));
+    const temporaryDirectory = path.join(tmpdir(), "autodev-ccc-reuse-");
+    const root = realpathSync(mkdtempSync(temporaryDirectory));
     let spawnCalls = 0;
     try {
         const supervisor = createCocoIndexDaemonSupervisor(
@@ -155,7 +153,8 @@ test("createCocoIndexDaemonSupervisor reuses an existing host daemon without spa
 });
 
 test("createCocoIndexDaemonSupervisor coalesces concurrent starts, runs unsandboxed run-daemon, and fails fast on early exit", async () => {
-    const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-ccc-sup-")));
+    const temporaryDirectory = path.join(tmpdir(), "autodev-ccc-sup-");
+    const root = realpathSync(mkdtempSync(temporaryDirectory));
     try {
         let isListening = false;
         let spawnCalls = 0;
@@ -214,7 +213,8 @@ test("createCocoIndexDaemonSupervisor coalesces concurrent starts, runs unsandbo
 });
 
 test("createCocoIndexDaemonSupervisor detects a real Unix socket listener", async () => {
-    const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-ccc-sock-")));
+    const temporaryDirectory = path.join(tmpdir(), "autodev-ccc-sock-");
+    const root = realpathSync(mkdtempSync(temporaryDirectory));
     const runtimeDirectory = path.join(root, ".cocoindex_code");
     mkdirSync(runtimeDirectory, { recursive: true });
     const sockPath = cocoIndexDaemonSocketPath({ environment: { HOME: root } });
@@ -274,6 +274,9 @@ async function postPoolRpc(
     };
 }
 
+const cocoIndexGlobalSettingsPath = path.join(homedir(), ".cocoindex_code", "global_settings.yml");
+const huggingfaceCachePath = path.join(homedir(), ".cache", "huggingface");
+
 test(
     "Seatbelt-confined CocoIndex backends serve two distinct workspaces via the gateway-supervised host daemon without EPERM",
     {
@@ -282,13 +285,14 @@ test(
             process.platform !== "darwin" ||
             !existsSync("/usr/bin/sandbox-exec") ||
             !resolveCocoIndexBinary(process.env) ||
-            !existsSync(path.join(homedir(), ".cocoindex_code", "global_settings.yml")) ||
-            !existsSync(path.join(homedir(), ".cache", "huggingface"))
+            !existsSync(cocoIndexGlobalSettingsPath) ||
+            !existsSync(huggingfaceCachePath)
     },
     async () => {
         const cccBinary = resolveCocoIndexBinary(process.env)!;
         const userHome = homedir();
-        const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-ccc-cross-ws-")));
+        const temporaryDirectory = path.join(tmpdir(), "autodev-ccc-cross-ws-");
+        const root = realpathSync(mkdtempSync(temporaryDirectory));
         const home = path.join(root, "home");
         const codexHome = path.join(home, ".codex");
         const workspaceA = path.join(root, "workspace-alpha");

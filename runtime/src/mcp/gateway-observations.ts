@@ -392,16 +392,9 @@ export function publishedGatewayCallObservations(
         if (timer) clearTimeout(timer);
         timer = null;
         try {
-            privateWrite(
-                file,
-                JSON.stringify(
-                    observations.snapshot(
-                        isClosed ? "stopped" : "running",
-                        isClosed ? null : (options.nativeTasks?.() ?? null),
-                        isClosed ? null : (options.commandScheduler?.() ?? null)
-                    )
-                ) + "\n"
-            );
+            const nativeTasks = isClosed ? null : (options.nativeTasks?.() ?? null);
+            const commandScheduler = isClosed ? null : (options.commandScheduler?.() ?? null);
+            privateWrite(file, JSON.stringify(observations.snapshot(isClosed ? "stopped" : "running", nativeTasks, commandScheduler)) + "\n");
         } catch {
             // Publishing is evidence, never a reason to fail the call it observes.
             // The previous successful snapshot will age out at the reader.

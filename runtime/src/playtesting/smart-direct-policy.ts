@@ -675,7 +675,7 @@ function buildDecisionPrompt(input: {
     });
 }
 
-function validPositiveInteger(value: number, maximum: number): boolean {
+function isValidPositiveInteger(value: number, maximum: number): boolean {
     return Number.isSafeInteger(value) && value > 0 && value <= maximum;
 }
 
@@ -741,10 +741,10 @@ export class SmartDirectVisualPolicy implements PlaytestVisualPolicy {
         this.now = options.now ?? (() => performance.now());
         if (
             this.model === "" ||
-            !validPositiveInteger(this.timeoutMs, MAX_DECISION_TIMEOUT_MS) ||
-            !validPositiveInteger(this.maxResponseBytes, MAX_RESPONSE_BYTES) ||
-            !validPositiveInteger(this.maxRequestBytes, MAX_REQUEST_BYTES) ||
-            !validPositiveInteger(this.maxFrameBytes, MAX_FRAME_BYTES)
+            !isValidPositiveInteger(this.timeoutMs, MAX_DECISION_TIMEOUT_MS) ||
+            !isValidPositiveInteger(this.maxResponseBytes, MAX_RESPONSE_BYTES) ||
+            !isValidPositiveInteger(this.maxRequestBytes, MAX_REQUEST_BYTES) ||
+            !isValidPositiveInteger(this.maxFrameBytes, MAX_FRAME_BYTES)
         ) {
             throw new TypeError("Smart-direct policy bounds are invalid.");
         }

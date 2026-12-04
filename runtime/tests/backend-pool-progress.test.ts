@@ -135,7 +135,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
             };
             const [a, b] = await Promise.all([open(), open()]);
             assert.deepEqual(observations, []);
-            const call = (id: string, label: string, withProgress = true) =>
+            const call = (id: string, label: string, isWithProgress = true) =>
                 request(id, {
                     jsonrpc: "2.0",
                     id: 1,
@@ -143,7 +143,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
                     params: {
                         name: "echo",
                         arguments: { label },
-                        ...(withProgress && {
+                        ...(isWithProgress && {
                             _meta: {
                                 progressToken: 0,
                                 "openai/session": "platform-private-conversation"

@@ -71,7 +71,7 @@ function normaliseSkillReadPath(raw: unknown, cwd: string | null = null): string
     return path.resolve(cwd && path.isAbsolute(cwd) ? cwd : process.cwd(), result);
 }
 
-function isPathLikeToken(token: unknown): string | null {
+function pathLikeToken(token: unknown): string | null {
     if (typeof token !== "string" || !token || token.startsWith("-")) return null;
     if (token.startsWith("/") || token.startsWith("~")) return token;
     return null;
@@ -114,7 +114,7 @@ function pathArguments(tokens: readonly string[], start: number): string[] {
     for (let index = start; index < tokens.length && index < start + 8; index++) {
         const next = tokens[index] ?? "";
         if (SHELL_CONTROL_TOKENS.has(next)) break;
-        const candidate = isPathLikeToken(next);
+        const candidate = pathLikeToken(next);
         if (candidate) paths.push(candidate);
     }
     return paths;

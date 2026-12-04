@@ -151,6 +151,24 @@ export function PermissionsView({
         }
     ];
 
+    const policyValues = React.createElement(
+        DetailGrid,
+        { columns: 3 },
+        React.createElement(DetailValue, { label: "Approval policy" }, policy?.approvalPolicy ?? NOT_OBSERVED),
+        React.createElement(DetailValue, { label: "Approvals reviewer" }, policy?.approvalsReviewer ?? NOT_OBSERVED),
+        React.createElement(DetailValue, { label: "Web search" }, policy === null ? NOT_OBSERVED : policy.webSearch ? "Enabled" : "Disabled")
+    );
+    const appliedStateCard = React.createElement(StatCard, {
+        title: "Applied State",
+        value: appliedStateLabel(policy, applied),
+        subtitle: applied === null ? NOT_OBSERVED : appliedSource
+    });
+    const canonicalSourceCard = React.createElement(StatCard, {
+        title: "Canonical Source",
+        value: policyStatus === "valid" ? "Readable" : NOT_OBSERVED,
+        subtitle: revision === null ? NOT_OBSERVED : `revision ${revision.slice(0, 12)}`
+    });
+
     return React.createElement(
         PageBody,
         { feature: "permissions" },
@@ -183,32 +201,9 @@ export function PermissionsView({
             React.createElement(SourceView, {
                 source: sourceText,
                 format: "JSONC",
-                rendered: React.createElement(
-                    DetailGrid,
-                    { columns: 3 },
-                    React.createElement(DetailValue, { label: "Approval policy" }, policy?.approvalPolicy ?? NOT_OBSERVED),
-                    React.createElement(DetailValue, { label: "Approvals reviewer" }, policy?.approvalsReviewer ?? NOT_OBSERVED),
-                    React.createElement(
-                        DetailValue,
-                        { label: "Web search" },
-                        policy === null ? NOT_OBSERVED : policy.webSearch ? "Enabled" : "Disabled"
-                    )
-                )
+                rendered: policyValues
             }),
-            React.createElement(
-                StatGrid,
-                { columns: 2 },
-                React.createElement(StatCard, {
-                    title: "Applied State",
-                    value: appliedStateLabel(policy, applied),
-                    subtitle: applied === null ? NOT_OBSERVED : appliedSource
-                }),
-                React.createElement(StatCard, {
-                    title: "Canonical Source",
-                    value: policyStatus === "valid" ? "Readable" : NOT_OBSERVED,
-                    subtitle: revision === null ? NOT_OBSERVED : `revision ${revision.slice(0, 12)}`
-                })
-            )
+            React.createElement(StatGrid, { columns: 2 }, appliedStateCard, canonicalSourceCard)
         ),
         React.createElement(
             "div",

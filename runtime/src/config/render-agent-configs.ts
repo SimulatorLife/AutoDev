@@ -104,11 +104,12 @@ export function renderRole(
     ) {
         throw new ConfigError(`${source} contains invalid prompt markers`);
     }
+    const rolePrompt = prompt(path.join(promptDir, "roles", `${path.parse(source).name}.md`), path.parse(source).name);
     const prompts = new Map([
         [BASE_MARKER, base],
         [LEAF_MARKER, leaf],
         [CODE_SEARCH_MARKER, codeSearch],
-        [ROLE_MARKER, prompt(path.join(promptDir, "roles", `${path.parse(source).name}.md`), path.parse(source).name)]
+        [ROLE_MARKER, rolePrompt]
     ]);
     // A single replacement pass keeps dollar sequences, backslashes, TOML
     // examples and literal marker examples in Markdown exactly as authored.
