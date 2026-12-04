@@ -14,7 +14,6 @@ catalog:
   "@types/node": ^26.6.11
   cockatiel: 4.0.0
   playwright-core: 1.65.2
-  quota-axi: 0.1.70
   smol-toml: ^1.9.1
   typescript: 7.0.2
   typescript7: npm:typescript@7.0.2
