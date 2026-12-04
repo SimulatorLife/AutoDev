@@ -1,8 +1,6 @@
 import {
     CONTROL_API_LIVE_SESSION_IDENTITY_LIMIT,
     type ControlApiMcpRuntimeResponse,
-    formatClientSurface,
-    isChatgptObservedSessionId,
     type McpServerResource,
     type RuleSyncValidationIssue,
     USAGE_VARIABLE_IDS,
@@ -37,6 +35,7 @@ import { SourceValidationIssues } from "../../components/status/SourceValidation
 import { NOT_OBSERVED_LABEL, NOT_OBSERVED_STATUS, StatusBadge } from "../../components/status/StatusBadge.ts";
 import { chipList } from "../../components/tables/Chips.ts";
 import { DataTable, type DataTableFeatures, type DataTableProperties } from "../../components/tables/DataTable.ts";
+import { liveSessionColumns, redactedSessionLabel, type UsageActiveSessionIdentity } from "../../components/tables/live-session-columns.ts";
 import { TraceStatus } from "../../components/traces/TraceStatus.ts";
 import { formatDurationMs, formatSpanDuration } from "../../components/ui/duration.ts";
 import { FIELD_GROUP_CLASS, TEXT_CONTROL_CLASS } from "../../components/ui/field-classes.ts";
@@ -193,131 +192,6 @@ function formatLifecycle(state: UsageActiveSessions["lifecycle"], changedAt: str
     return changedAt === null ? "Draining" : `Draining since ${changedAt}`;
 }
 
-/**
-Render the `ACTIVE_SESSIONS` scope.
-
-Every value here comes from the Runtime's live projection. When that read
-failed, the panel says so and shows no counters at all: rendering the
-historical widgets instead would leave the previous window's numbers sitting
-under a heading that promises live sessions, and rendering zeros would report
-an idle Runtime that was never actually observed.
-*/
-export type UsageActiveSessionIdentity = NonNullable<UsageActiveSessions["sessionIdentities"]>[number];
-
-function redactedSessionLabel(sessionId: string): string {
-    if (sessionId.length <= 4) return "••••";
-    const prefixLength = Math.min(8, Math.max(2, Math.floor(sessionId.length / 2)));
-    const suffixLength = Math.min(4, Math.max(1, Math.floor(sessionId.length / 4)));
-    return `${sessionId.slice(0, prefixLength)}…${sessionId.slice(-suffixLength)}`;
-}
-
-/**
-The live session rows link straight into the session-scoped Usage view.
-
-The link carries the session id in the URL, so the target page can read the
-whole session's diagnostics without a second click. The label stays
-redacted: the id is in the link, and a link's own href is not the same as a
-table cell that prints an identity in full.
-*/
-function isPluginObservedChatgpt(session: UsageActiveSessionIdentity): boolean {
-    return session.clientSurface === "chatgpt" && isChatgptObservedSessionId(session.sessionId);
-}
-
-function liveSessionActivity(session: UsageActiveSessionIdentity): string {
-    if (isPluginObservedChatgpt(session)) {
-        if (session.state === "user_wait") return "tool idle";
-        if (session.state === "active") return "tool active";
-    }
-    return session.state.replaceAll("_", " ");
-}
-
-export function liveSessionColumns(
-    mcpRuntime: ControlApiMcpRuntimeResponse | null,
-    shouldIncludeNativeTasks = true
-): readonly ColumnDef<DataTableFeatures, UsageActiveSessionIdentity>[] {
-    const columns: readonly ColumnDef<DataTableFeatures, UsageActiveSessionIdentity>[] = [
-        {
-            id: "session",
-            header: "Session",
-            cell: ({ row: { original: session } }) =>
-                React.createElement(
-                    NavigationLink,
-                    {
-                        href: `/usage?range=24H&sessionId=${encodeURIComponent(session.sessionId)}`,
-                        className: ACTION_LINK_CLASS
-                    },
-                    redactedSessionLabel(session.sessionId)
-                ),
-            meta: {
-                weight: 120,
-                align: "tokens"
-            }
-        },
-        {
-            id: "client-surface",
-            header: "Client",
-            cell: ({ row: { original: session } }) =>
-                isPluginObservedChatgpt(session) ? "ChatGPT (plugin)" : formatClientSurface(session.clientSurface),
-            meta: {
-                weight: 140
-            }
-        },
-        {
-            id: "activity",
-            header: "Activity",
-            cell: ({ row: { original: session } }) => liveSessionActivity(session),
-            meta: {
-                weight: 120
-            }
-        },
-        {
-            id: "provider",
-            header: "Provider",
-            cell: ({ row: { original: session } }) => session.provider ?? NOT_OBSERVED_LABEL,
-            meta: { weight: 120, align: "tokens" }
-        },
-        {
-            id: "model",
-            header: "Model",
-            cell: ({ row: { original: session } }) => session.model ?? NOT_OBSERVED_LABEL,
-            meta: { weight: 150, align: "tokens" }
-        },
-        {
-            id: "role",
-            header: "Role",
-            cell: ({ row: { original: session } }) => session.role ?? NOT_OBSERVED_LABEL,
-            meta: { weight: 100, align: "tokens" }
-        },
-        {
-            id: "native-tasks",
-            header: "Native Tasks",
-            cell: ({ row: { original: session } }) =>
-                React.createElement(
-                    "span",
-                    {
-                        "data-session-native-tasks": redactedSessionLabel(session.sessionId)
-                    },
-                    mcpNativeTasksSummaryLabel(mcpRuntime, (scope) => scope.sessionId === session.sessionId)
-                ),
-            meta: { weight: 140, align: "tokens" }
-        },
-        {
-            id: "last-activity",
-            header: "Last activity",
-            cell: ({ row: { original: session } }) =>
-                React.createElement(InstantDisplay, {
-                    value: new Date(session.lastActivityAt).toISOString(),
-                    label: "Last activity"
-                }),
-            meta: {
-                weight: 180,
-                align: "tokens"
-            }
-        }
-    ];
-    return shouldIncludeNativeTasks ? columns : columns.filter((column) => column.id !== "native-tasks");
-}
-
 function renderActiveSessionStats(active: UsageActiveSessions): React.JSX.Element {
     return React.createElement(
         StatGrid,
@@ -392,7 +266,7 @@ function renderActiveSessionIdentities(active: UsageActiveSessions, activeMcpRun
     }
     return React.createElement(DataTable<UsageActiveSessionIdentity>, {
         data: active.sessionIdentities,
-        columns: liveSessionColumns(activeMcpRuntime),
+        columns: liveSessionColumns((sessionId) => mcpNativeTasksSummaryLabel(activeMcpRuntime, (scope) => scope.sessionId === sessionId)),
         keyExtractor: (session) => session.sessionId,
         emptyMessage: "No identified live sessions were observed.",
         label: "Live Runtime sessions"

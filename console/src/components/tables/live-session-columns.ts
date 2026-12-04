@@ -1,0 +1,125 @@
+import { formatClientSurface, isChatgptObservedSessionId, type UsageActiveSessions } from "@simulatorlife/autodev-core";
+import type { ColumnDef } from "@tanstack/react-table";
+import React from "react";
+
+import { usageSessionEntryHref } from "../../lib/routes.ts";
+import { NavigationLink } from "../navigation/NavigationLink.ts";
+import { NOT_OBSERVED_LABEL } from "../status/StatusBadge.ts";
+import { InstantDisplay } from "../ui/InstantDisplay.ts";
+import { ACTION_LINK_CLASS } from "../ui/text-classes.ts";
+import type { DataTableFeatures } from "./DataTable.ts";
+
+export type UsageActiveSessionIdentity = NonNullable<UsageActiveSessions["sessionIdentities"]>[number];
+
+export function redactedSessionLabel(sessionId: string): string {
+    if (sessionId.length <= 4) return "••••";
+    const prefixLength = Math.min(8, Math.max(2, Math.floor(sessionId.length / 2)));
+    const suffixLength = Math.min(4, Math.max(1, Math.floor(sessionId.length / 4)));
+    return `${sessionId.slice(0, prefixLength)}…${sessionId.slice(-suffixLength)}`;
+}
+
+/**
+The live session rows link straight into the session-scoped Usage view.
+
+The link carries the session id in the URL, so the target page can read the
+whole session's diagnostics without a second click. The label stays
+redacted: the id is in the link, and a link's own href is not the same as a
+table cell that prints an identity in full.
+*/
+function isPluginObservedChatgpt(session: UsageActiveSessionIdentity): boolean {
+    return session.clientSurface === "chatgpt" && isChatgptObservedSessionId(session.sessionId);
+}
+
+function liveSessionActivity(session: UsageActiveSessionIdentity): string {
+    if (isPluginObservedChatgpt(session)) {
+        if (session.state === "user_wait") return "tool idle";
+        if (session.state === "active") return "tool active";
+    }
+    return session.state.replaceAll("_", " ");
+}
+
+export function liveSessionColumns(
+    nativeTasksLabel?: (sessionId: string) => string
+): readonly ColumnDef<DataTableFeatures, UsageActiveSessionIdentity>[] {
+    const columns: readonly ColumnDef<DataTableFeatures, UsageActiveSessionIdentity>[] = [
+        {
+            id: "session",
+            header: "Session",
+            cell: ({ row: { original: session } }) =>
+                React.createElement(
+                    NavigationLink,
+                    {
+                        href: usageSessionEntryHref(session.sessionId),
+                        className: ACTION_LINK_CLASS
+                    },
+                    redactedSessionLabel(session.sessionId)
+                ),
+            meta: {
+                weight: 120,
+                align: "tokens"
+            }
+        },
+        {
+            id: "client-surface",
+            header: "Client",
+            cell: ({ row: { original: session } }) =>
+                isPluginObservedChatgpt(session) ? "ChatGPT (plugin)" : formatClientSurface(session.clientSurface),
+            meta: {
+                weight: 140
+            }
+        },
+        {
+            id: "activity",
+            header: "Activity",
+            cell: ({ row: { original: session } }) => liveSessionActivity(session),
+            meta: {
+                weight: 120
+            }
+        },
+        {
+            id: "provider",
+            header: "Provider",
+            cell: ({ row: { original: session } }) => session.provider ?? NOT_OBSERVED_LABEL,
+            meta: { weight: 120, align: "tokens" }
+        },
+        {
+            id: "model",
+            header: "Model",
+            cell: ({ row: { original: session } }) => session.model ?? NOT_OBSERVED_LABEL,
+            meta: { weight: 150, align: "tokens" }
+        },
+        {
+            id: "role",
+            header: "Role",
+            cell: ({ row: { original: session } }) => session.role ?? NOT_OBSERVED_LABEL,
+            meta: { weight: 100, align: "tokens" }
+        },
+        {
+            id: "native-tasks",
+            header: "Native Tasks",
+            cell: ({ row: { original: session } }) =>
+                React.createElement(
+                    "span",
+                    {
+                        "data-session-native-tasks": redactedSessionLabel(session.sessionId)
+                    },
+                    nativeTasksLabel?.(session.sessionId) ?? NOT_OBSERVED_LABEL
+                ),
+            meta: { weight: 140, align: "tokens" }
+        },
+        {
+            id: "last-activity",
+            header: "Last activity",
+            cell: ({ row: { original: session } }) =>
+                React.createElement(InstantDisplay, {
+                    value: new Date(session.lastActivityAt).toISOString(),
+                    label: "Last activity"
+                }),
+            meta: {
+                weight: 180,
+                align: "tokens"
+            }
+        }
+    ];
+    return nativeTasksLabel ? columns : columns.filter((column) => column.id !== "native-tasks");
+}

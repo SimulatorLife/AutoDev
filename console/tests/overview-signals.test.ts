@@ -9,6 +9,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { countProviderVerdicts, type OverviewReaders, readOverview } from "../app/overview/overview-reads.ts";
 import type { OverviewData, OverviewProviderVerdicts } from "../src/features/overview/overview-types.ts";
 import { OverviewSignals } from "../src/features/overview/OverviewSignals.ts";
+import { usageSessionEntryHref } from "../src/lib/routes.ts";
 
 const NO_CONFIG_CODE = "autodev_control_api_disabled";
 
@@ -228,6 +229,7 @@ test("overview prioritizes unified live sessions and renders linked rows, verdic
     assert.doesNotMatch(html, /Active runtime sessions|Identified sessions/u);
     assert.match(html, /href="\/usage\?range=24H&amp;sessionId=session-desktop"/u);
     assert.match(html, /href="\/usage\?range=24H&amp;sessionId=session-chatgpt"/u);
+    assert.doesNotMatch(html, /Native Tasks/u);
     assert.match(html, /Running agents<\/dt><dd[^>]*>Not observed</u);
     assert.match(html, /In-flight requests<\/dt><dd[^>]*>0</u);
     assert.match(html, /Some activity has no session ID/u);
@@ -239,6 +241,19 @@ test("overview prioritizes unified live sessions and renders linked rows, verdic
     assert.match(html, /Failed attempts<\/dt><dd[^>]*>Not observed</u);
     assert.match(html, /Provider attempts<\/dt><dd[^>]*>0</u);
     assert.doesNotMatch(html, /up to 5 minutes old|These are separate measurements|Bounded scan of/u);
+});
+
+test("live session navigation and columns have a shared owner outside both features", () => {
+    const overview = readFileSync(new URL("../src/features/overview/OverviewSignals.ts", import.meta.url), "utf8");
+    const usage = readFileSync(new URL("../src/features/usage/UsageView.ts", import.meta.url), "utf8");
+    const columns = readFileSync(new URL("../src/components/tables/live-session-columns.ts", import.meta.url), "utf8");
+    for (const source of [overview, usage]) {
+        assert.match(source, /components\/tables\/live-session-columns\.ts/u);
+    }
+    assert.doesNotMatch(overview, /\.\.\/usage\//u);
+    assert.doesNotMatch(columns, /features\//u);
+    assert.match(columns, /usageSessionEntryHref\(session\.sessionId\)/u);
+    assert.equal(usageSessionEntryHref("native:chatgpt:a/b?c"), "/usage?range=24H&sessionId=native%3Achatgpt%3Aa%2Fb%3Fc");
 });
 
 test("overview distinguishes an idle runtime from incomplete or unavailable session evidence", () => {

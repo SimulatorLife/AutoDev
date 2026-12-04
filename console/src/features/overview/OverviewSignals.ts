@@ -6,9 +6,9 @@ import { PAGE_SECTION_STACK_CLASS } from "../../components/layout/PageBody.ts";
 import { DETAIL_PANEL_CLASS, NESTED_PANEL_CLASS } from "../../components/layout/Panel.ts";
 import { NOT_OBSERVED_LABEL } from "../../components/status/StatusBadge.ts";
 import { DataTable } from "../../components/tables/DataTable.ts";
+import { liveSessionColumns, type UsageActiveSessionIdentity } from "../../components/tables/live-session-columns.ts";
 import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
 import { MONO_META_CLASS, MUTED_META_CLASS, NUMERIC_VALUE_CLASS } from "../../components/ui/text-classes.ts";
-import { liveSessionColumns, type UsageActiveSessionIdentity } from "../usage/UsageView.ts";
 import type { OverviewData, OverviewFailures, OverviewLiveActivity, OverviewProviderVerdicts, OverviewRead } from "./overview-types.ts";
 
 const h = React.createElement;
@@ -106,7 +106,7 @@ function liveActivityBody(data: OverviewLiveActivity): React.JSX.Element {
               ? h("p", { className: MUTED_META_CLASS }, isIncomplete ? "No session IDs observed." : "No active sessions.")
               : h(DataTable<UsageActiveSessionIdentity>, {
                     data: identities,
-                    columns: liveSessionColumns(null, false),
+                    columns: liveSessionColumns(),
                     keyExtractor: (session) => session.sessionId,
                     emptyMessage: "No active sessions.",
                     label: "Active sessions"
