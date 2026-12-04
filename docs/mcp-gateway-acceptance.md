@@ -76,7 +76,7 @@ a credential reference any more.
 | MiniMax Code desktop and `mcode` CLI | `~/.minimax/mcp.json` → `mcpServers` | gateway adapter | yes | yes | native client view | the desktop app's own `mcp list` shows six servers, all stdio through the gateway adapter and no URL server. Those six are exactly the orchestrator contract's server set (`filesystem`, `lsp`, `cocoindex-code`, `codegraphcontext`, `xacpx`, `commands`): the app's profile is derived from `roles.orchestrator.mcp`, so the four remote documentation servers are absent from it because the orchestrator does not hold them, not because the cut-over left them out. Its own tools were not callable from the session that read the listing, so no tool call was made through it |
 | Runtime-managed ACP sessions (Claude, Codex, MiniMax, Copilot, Antigravity) | native ACP `mcpServers` on `session/new` | gateway client under the session's own grant | yes | yes | outstanding | — |
 | Runtime-managed browser tester (Codex) | the base configuration's registration, enabled by the role | gateway client under the session's own grant | yes | outstanding | outstanding | the gateway provisions a browser backend per session, so one session never inherits another's browser state |
-| ChatGPT desktop app and chatgpt.com | no client configuration; the MCP app points at the role surface | authenticated gateway ingress | yes | optional tunnel only | ingress surface yes | the local ingress endpoint was exercised directly (authentication, combined role-scoped tools, a call refused without a conversation identity); the ChatGPT app itself and the tunnel were not exercised |
+| ChatGPT desktop app and chatgpt.com | no client configuration; the MCP app points at the role surface | authenticated gateway ingress | yes | yes | ingress surface yes | the local ingress endpoint was exercised directly (authentication, combined role-scoped tools, a call refused without a conversation identity), and the external ingress is live and carrying the platform's traffic (449 commands forwarded, 221 notifications acknowledged today); the ChatGPT app's own session was not driven by hand |
 | IDE hosts (VS Code, JetBrains, Cursor, Zed, Windsurf) | none | none | no | no | no | unsupported: no IDE MCP registration is produced, and a shared CLI projection is not treated as enrollment |
 
 ## Live evidence
@@ -264,6 +264,28 @@ beside it: its bearer token is generated in the gateway's memory and passed to
 Supergateway through the environment, so it is in no file on this machine and
 in no key the operator holds.
 
+**The external ingress is live and carrying ChatGPT's traffic.** The tunnel
+client is enabled (`~/.codex/chatgpt-tunnel/gateway.json`, generation
+`generation-zxe8hO`, written at 15:51:23) and publishes the combined role
+surface — `http://127.0.0.1:3312/orchestrator/mcp` on the `main` channel — to
+OpenAI's control plane. Its own health answers `live` and `ready`, and its
+dispatcher's log records the traffic:
+
+- 449 commands forwarded to the MCP server and 221 notifications acknowledged
+  with the control plane today, on the `main` channel, up to 16:25:55;
+- 6 refusals, every one of them the platform's own stateless discovery probe
+  `server/discover`, answered with HTTP 400 `Bad Request: No valid session ID
+  provided` and posted back to the control plane as an error rather than
+  swallowed.
+
+That refusal is a protocol fact, not an outage: the published surface is a
+stateful MCP endpoint, so a request that arrives before the session exists
+has no session to answer it, and the platform's probe is exactly that. The
+platform then initializes and its tool catalogue arrives — 111 tools were
+published to the live ChatGPT catalogue — so the endpoint serves ChatGPT while
+its stateless probe is refused. The tunnel reports the refusal rather than
+hiding it.
+
 **The delegation surface runs through the gateway too.** The gateway's own
 observations record `xacpx` — the interface a Runtime-managed session
 delegates through — with two calls, no failures and role `orchestrator`,
@@ -365,7 +387,8 @@ so the local clients' traffic cannot depend on the external ingress.
   authenticated ingress has been exercised live, on the generation that is
   running now: 401 without a key, the combined namespaced tool set with it,
   and a call without a conversation identity refused before any backend. The
-  ChatGPT app itself and the tunnel were not exercised.
+  external ingress is live and carrying the platform's traffic; the ChatGPT
+  app's own session was not driven by hand.
 - Enroll the desktop shells whose native configuration surface is still
   unknown, or record them as unsupported once their surface is established.
 - The installed adapter still carries the previous wording of the
