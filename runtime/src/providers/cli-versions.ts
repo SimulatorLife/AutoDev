@@ -28,6 +28,7 @@ import {
 import { execa } from "execa";
 
 import { settledWithin } from "../shared/bounded-wait.ts";
+import { parseCliVersion } from "../shared/cli-version.ts";
 
 /**
 How long a CLI gets to answer `--version`.
@@ -55,27 +56,6 @@ const CLI_VERSION_REFRESH_INTERVAL_MS = 10 * 60_000;
 How long a stopped service waits for its cancelled probe to settle.
 */
 const CLI_VERSION_SETTLE_MS = 2000;
-/**
-A version, as the CLIs that serve providers print them.
-
-The CLIs do not agree on a shape: `claude --version` prints
-`2.1.280 (Claude Code)`, `codex --version` prints `codex-cli 0.154.0`, and
-`agy --version` prints `1.5.3`. The first dotted number in the output is
-the version in every one of them, so the parser reads that rather than
-demanding one shape and reporting the rest as unreadable.
-*/
-const VERSION_PATTERN = /\d+\.\d+/u;
-
-/**
-The patch number, read only where major.minor ends.
-*/
-const VERSION_PATCH_PATTERN = /\.\d+/uy;
-
-/**
-A pre-release or build suffix, read only where the version number ends.
-*/
-const VERSION_SUFFIX_PATTERN = /[-+][0-9A-Za-z.-]+/uy;
-
 /**
 How one provider's CLI is run.
 
@@ -216,26 +196,6 @@ the CLI is not installed.
 */
 export function providerCliCommand(provider: string, environment: NodeJS.ProcessEnv = process.env): ProviderCliCommand | null {
     return PROVIDER_CLIS[provider]?.locate(environment) ?? null;
-}
-
-/**
-The version in a CLI's output, or null when the output carries none.
-
-The first dotted number is the version in every CLI that serves a
-provider, and taking the first one matters: `agy --version` prints only a
-number, while `claude --version` prints the number and then the product
-name in parentheses.
-*/
-export function parseCliVersion(output: string): string | null {
-    const match = VERSION_PATTERN.exec(output);
-    if (!match) return null;
-    let version = match[0];
-    for (const pattern of [VERSION_PATCH_PATTERN, VERSION_SUFFIX_PATTERN]) {
-        pattern.lastIndex = match.index + version.length;
-        const part = pattern.exec(output);
-        if (part) version += part[0];
-    }
-    return version;
 }
 
 /**

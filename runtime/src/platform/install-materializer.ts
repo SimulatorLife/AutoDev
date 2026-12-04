@@ -141,6 +141,7 @@ export const RUNTIME_MODULES = [
     "runtime/src/shared/provider-model-ids.ts",
     "runtime/src/shared/output.ts",
     "runtime/src/shared/subprocess.ts",
+    "runtime/src/shared/cli-version.ts",
     "runtime/src/shared/error-message.ts",
     "runtime/src/shared/executable-path.ts",
     "runtime/src/shared/executables.ts",

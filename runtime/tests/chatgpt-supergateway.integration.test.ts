@@ -316,7 +316,9 @@ test("supported tunnel-client version floor", () => {
     assert.equal(tunnelClientSupported("tunnel-client version 1.0.0"), true);
     assert.equal(tunnelClientSupported("0.0.21-rc.1"), false);
     assert.equal(tunnelClientSupported("0.0.22-rc.1"), false);
-    assert.equal(tunnelClientSupported("tunnel-client version 1.2"), false);
+    // A short version reads as its zero-filled release, as a semver range reads it.
+    assert.equal(tunnelClientSupported("tunnel-client version 1.2"), true);
+    assert.equal(tunnelClientSupported("tunnel-client version 0.0"), false);
     assert.equal(tunnelClientSupported("unknown"), false);
 });
 

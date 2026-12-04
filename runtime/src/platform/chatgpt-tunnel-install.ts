@@ -17,7 +17,7 @@ import { writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 import satisfies from "semver/functions/satisfies.js";
 import { z } from "zod";
 
-import { parseCliVersion } from "../providers/cli-versions.ts";
+import { parseCliVersion } from "../shared/cli-version.ts";
 import { isEntryPoint } from "../shared/entry-point.ts";
 import { resolveCommandOnPath } from "../shared/executables.ts";
 import { deleteKeychainSecret, readKeychainSecret, writeKeychainSecret } from "../shared/runtime-secrets.ts";

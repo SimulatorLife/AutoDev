@@ -10,7 +10,7 @@ import { createCodexPermissionsSource } from "@simulatorlife/autodev-runtime/pla
 import { materializeCommandRules } from "@simulatorlife/autodev-runtime/platform/install-materializer";
 import { findCodexBinary } from "@simulatorlife/autodev-runtime/shared/executables";
 
-import { parseCliVersion } from "../../runtime/src/providers/cli-versions.ts";
+import { parseCliVersion } from "../../runtime/src/shared/cli-version.ts";
 
 const REPOSITORY_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -20,8 +20,8 @@ interface CodexLookup {
 }
 
 /**
-The version the Codex CLI reports, read by the parser the provider version
-service owns -- one owner of what a CLI's version output means.
+The version the Codex CLI reports, read by the Runtime's shared CLI version
+parser -- one owner of what a CLI's version output means.
 */
 function codexVersion(binary: string): string | null {
     const printed = spawnSync(binary, ["--version"], {

@@ -2,6 +2,7 @@ import { accessSync, constants as fsConstants, existsSync, mkdtempSync, rmSync, 
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+import { parseCliVersion } from "@simulatorlife/autodev-runtime/shared/cli-version";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import {
     resolveAgyBinary,
@@ -38,8 +39,6 @@ const DEFAULT_CODEGRAPHCONTEXT_PACKAGE = "codegraphcontext==0.6.13";
 const DEFAULT_PYTHON_LANGUAGE_SERVER_PACKAGE = "python-lsp-server==1.15.0";
 const AGY_INSTALLER_URL = "https://antigravity.google/cli/install.sh";
 const AGY_INSTALL_TIMEOUT_MS = 180_000;
-const AGY_VERSION_PATTERN = /\b\d+\.\d+\.\d+(?:[-+][\w.-]+)?\b/u;
-
 function defaultDependencies(): DependencyDependencies {
     return {
         commandPath: (command) => resolveCommandOnPath(command),
@@ -221,13 +220,11 @@ Probe the resolved native executable without starting its background updater.
 */
 function agyVersion(binary: string, dependencies: DependencyDependencies, environment: NodeJS.ProcessEnv): string | null {
     if (!dependencies.fileExists(binary)) return null;
-    return (
-        AGY_VERSION_PATTERN.exec(
-            dependencies.capture(binary, ["--version"], {
-                ...environment,
-                AGY_CLI_DISABLE_AUTO_UPDATE: "true"
-            }) ?? ""
-        )?.[0] ?? null
+    return parseCliVersion(
+        dependencies.capture(binary, ["--version"], {
+            ...environment,
+            AGY_CLI_DISABLE_AUTO_UPDATE: "true"
+        }) ?? ""
     );
 }
 

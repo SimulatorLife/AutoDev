@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { captureCliVersion, parseCliVersion, providerCliCommand, providerCliName, ProviderCliVersionService } from "../src/providers/cli-versions.ts";
+import { captureCliVersion, providerCliCommand, providerCliName, ProviderCliVersionService } from "../src/providers/cli-versions.ts";
 
 function nodeCommand(command: string, script: string) {
     return {
@@ -10,20 +10,6 @@ function nodeCommand(command: string, script: string) {
         args: ["-e", script, "--"]
     };
 }
-
-test("the version is read from the output shapes the CLIs actually print", () => {
-    // `claude --version` prints the number and then the product name.
-    assert.equal(parseCliVersion("2.1.280 (Claude Code)"), "2.1.280");
-    // `codex --version` names the program first.
-    assert.equal(parseCliVersion("codex-cli 0.154.0"), "0.154.0");
-    // `agy --version` prints the number on its own.
-    assert.equal(parseCliVersion("1.5.3"), "1.5.3");
-    // A pre-release keeps its suffix, because that is the version.
-    assert.equal(parseCliVersion("1.2.3-beta.1"), "1.2.3-beta.1");
-    // Output with no version in it is not a version.
-    assert.equal(parseCliVersion("command not found"), null);
-    assert.equal(parseCliVersion(""), null);
-});
 
 test("a provider's CLI is named by the command an operator would type", () => {
     // The resolver only reports a CLI that is there to be run, so the paths
