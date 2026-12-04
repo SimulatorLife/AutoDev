@@ -70,6 +70,7 @@ import {
     MCP_SERVER_CODEGRAPHCONTEXT,
     MCP_SERVER_COMMANDS,
     MCP_SERVER_FILESYSTEM,
+    MCP_SERVER_PLAYWRIGHT,
     MCP_SERVER_XACPX
 } from "../shared/tool-names.ts";
 import { XACPX_WORKSPACE_RETIRE_METHOD } from "../shared/xacpx-coordinator-session.ts";
@@ -255,6 +256,12 @@ const TOOL_CALL_METHOD = "tools/call";
 const TASK_LIST_METHOD = "tasks/list";
 const CANCELLED_NOTIFICATION_METHOD = "notifications/cancelled";
 const WORKSPACE_CONTROL_BACKEND_KIND = "workspace-control";
+/**
+The servers whose backend holds mutable state of its own, so it is
+provisioned per session rather than per workspace: a browser's state and an
+agent coordinator's identity. One session must never inherit another's.
+*/
+const SESSION_SCOPED_SERVERS = new Set<string>([MCP_SERVER_PLAYWRIGHT, MCP_SERVER_XACPX]);
 const TASK_NOT_FOUND_MESSAGE = "Task not found";
 const EXTERNAL_MCP_REQUEST_CANCELLED_MESSAGE = "External MCP request cancelled";
 const CLIENT_METHODS = new Set([
@@ -3377,14 +3384,18 @@ function admitted(
             // external route is forwarded to the backend.
             const { [SESSION_GRANT_META_KEY]: _grant, ...forwardedMeta } = meta;
             const { workspace, session, role, runtimeSession } = claims;
-            const coordinator = spec.server === MCP_SERVER_XACPX ? session : undefined;
+            // A backend that holds mutable state of its own -- a browser, an
+            // agent coordinator -- is provisioned per session, so one session
+            // never inherits another's state. The others are workspace-scoped
+            // by design: a project has one index and one filesystem.
+            const scopeSession = SESSION_SCOPED_SERVERS.has(spec.server) ? session : undefined;
             const tool = parameters.name;
             const isAdmittedToolCall = message.method === TOOL_CALL_METHOD && typeof tool === "string" && spec.tools.includes(tool);
             const isMutation = typeof tool === "string" && isGoalWorkspaceMutation(spec.server, tool);
             const delegatedGoal = !isExternal && isAdmittedToolCall ? admission.resolveDelegatedGoal?.(claims) : null;
             return {
-                key: JSON.stringify([workspace, coordinator ?? null]),
-                spec: () => provisioned(workspace, coordinator),
+                key: JSON.stringify([workspace, scopeSession ?? null]),
+                spec: () => provisioned(workspace, scopeSession),
                 owner: isExternal ? `external:${conversationKey}:${session}` : `grant:${session}`,
                 correlation: {
                     server: spec.server,

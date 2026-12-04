@@ -653,7 +653,6 @@ function browserTesterCodexOverrides(options: ProviderAgentOptions): readonly st
     const configuredServers = new Set([...Object.keys(tomlRecord(baseConfig.mcp_servers)), ...Object.keys(roleMcpServers)]);
     configuredServers.delete("playwright");
     const configKey = (name: string): string => (TOML_BARE_KEY_PATTERN.test(name) ? name : JSON.stringify(name));
-    const mcpEntry = resolveRuntimeSourcePath(options.repositoryRoot, "mcp/launcher.ts");
     const arguments_ = [
         "features.shell_tool=false",
         "features.multi_agent=false",
@@ -666,10 +665,13 @@ function browserTesterCodexOverrides(options: ProviderAgentOptions): readonly st
     for (const name of configuredServers) {
         arguments_.push(`mcp_servers.${configKey(name)}.enabled=false`);
     }
+    // Playwright reaches its backend through the shared gateway, like every
+    // other managed server: the registration the base configuration carries is
+    // the gateway-facing adapter, and the gateway provisions the browser
+    // confined to this session's workspace. The role's own launch is not
+    // replaced here.
     arguments_.push(
         "mcp_servers.playwright.enabled=true",
-        `mcp_servers.playwright.command=${JSON.stringify(process.execPath)}`,
-        `mcp_servers.playwright.args=${JSON.stringify([mcpEntry, "playwright"])}`,
         'mcp_servers.playwright.default_tools_approval_mode="approve"',
         `mcp_servers.playwright.enabled_tools=${JSON.stringify(BROWSER_TESTER_ENABLED_TOOLS)}`,
         `mcp_servers.playwright.env_vars=${JSON.stringify(BROWSER_TESTER_MCP_ENVIRONMENT_VARIABLES)}`,

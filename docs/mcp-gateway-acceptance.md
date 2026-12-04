@@ -61,6 +61,7 @@ The canonical declaration `.rulesync/mcp.jsonc` states this twice, on purpose:
 | Antigravity desktop app | Antigravity application settings | none | no | no | no | unsupported: no native MCP registration surface is written for the desktop shell |
 | MiniMax Code desktop and `mcode` CLI | `~/.minimax/mcp.json` → `mcpServers` | gateway adapter | yes | yes | outstanding | a same-named operator server that is not a gateway entry is reported as a conflict and left unchanged |
 | Runtime-managed ACP sessions (Claude, Codex, MiniMax, Copilot, Antigravity) | native ACP `mcpServers` on `session/new` | gateway client under the session's own grant | yes | yes | outstanding | — |
+| Runtime-managed browser tester (Codex) | the base configuration's registration, enabled by the role | gateway client under the session's own grant | yes | outstanding | outstanding | the gateway provisions a browser backend per session, so one session never inherits another's browser state |
 | ChatGPT desktop app and chatgpt.com | no client configuration; the MCP app points at the role surface | authenticated gateway ingress | yes | optional tunnel only | outstanding | the tunnel is optional: local clients never require it |
 | IDE hosts (VS Code, JetBrains, Cursor, Zed, Windsurf) | none | none | no | no | no | unsupported: no IDE MCP registration is produced, and a shared CLI projection is not treated as enrollment |
 
@@ -75,6 +76,9 @@ The canonical declaration `.rulesync/mcp.jsonc` states this twice, on purpose:
 - The credential references. `CONTEXT7_API_KEY` and
   `GOOGLE_DEVELOPER_KNOWLEDGE_API_KEY` are resolved in the gateway's own
   environment and are no longer injected into a model process.
+- The backend set. A write to the canonical declaration through the Control
+  API changes the gateway's backend and reconciles the running service, so a
+  change an operator makes is the change the gateway serves.
 
 ## Deliberate exceptions
 

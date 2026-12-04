@@ -137,6 +137,7 @@ import {
     commandCatalogueHomes,
     dependencyEnvironment,
     doesInstalledSkillMatch,
+    ensureMcpGateway,
     isMcpGatewayReady,
     materializeCurrentMcpConfig,
     MCP_GATEWAY_LABEL,
@@ -5146,6 +5147,30 @@ async function patchMcpServer(
     const reconciliation = applied.reconciliation;
     const desiredGeneration = applied.desiredGeneration;
     const observedGeneration = applied.observedGeneration;
+    // The gateway serves the backends the declaration names, so a write that
+    // changes a backend has to reach the running service. The reconciliation
+    // restarts it only when the rendered configuration changed, and leaves the
+    // previous service running when the new one cannot be verified.
+    const gateway = await reconcileGatewayAfterMcpWrite({ repositoryRoot, codexHome });
+    if (gateway.error !== null) {
+        auditMutation({
+            actor: actor.actor,
+            actorVerified: true,
+            role: actor.role,
+            action: "update_rule_sync_mcp_declaration",
+            resource,
+            outcome: "error",
+            changes: { name, revision: updated.revision },
+            reason: "gateway_reconcile_failed"
+        });
+        sendControlError(
+            response,
+            503,
+            "autodev_control_mcp_gateway_reconcile_failed",
+            "Canonical declaration was updated, but the shared MCP gateway could not be reconciled. The previous gateway keeps serving; reconcile it from the installer."
+        );
+        return;
+    }
     auditMutation({
         actor: actor.actor,
         actorVerified: true,
@@ -5183,6 +5208,31 @@ async function patchMcpServer(
         } satisfies ControlApiMcpServerPatchResponse,
         { "cache-control": "no-store", vary: CONTROL_VARY_HEADER }
     );
+}
+
+/**
+Reconcile the running gateway with the declaration that was just written.
+
+The gateway owns the backends, so a write that changes one has to reach the
+running service. A machine with no gateway installed has nothing to
+reconcile, and a gateway that cannot be reconciled leaves the previous one
+serving: the declaration is newer than the service, and the response says so.
+*/
+async function reconcileGatewayAfterMcpWrite(options: {
+    readonly repositoryRoot: string;
+    readonly codexHome: string;
+}): Promise<{ readonly error: string | null }> {
+    if (!readMcpGatewayState(options.codexHome)) return { error: null };
+    try {
+        await ensureMcpGateway({
+            repositoryRoot: options.repositoryRoot,
+            home: process.env.HOME?.trim() || homedir(),
+            codexHome: options.codexHome
+        });
+        return { error: null };
+    } catch (error) {
+        return { error: error instanceof Error ? error.message : "The shared MCP gateway could not be reconciled." };
+    }
 }
 
 function promptVersionsPath(pathname: string): { readonly name: string; readonly versionHash?: string } | null {
