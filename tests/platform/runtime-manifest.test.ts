@@ -12,6 +12,7 @@ import {
     OBSOLETE_LAUNCH,
     OBSOLETE_RUNTIME_DATA_FILES,
     RUNTIME_MODULES,
+    RUNTIME_PERMISSIONS_SOURCE,
     runtimeSourceTree
 } from "@simulatorlife/autodev-runtime/platform/install-materializer";
 import { runtimeDependencyClosure } from "@simulatorlife/autodev-runtime/platform/runtime-dependency-closure";
@@ -93,7 +94,8 @@ test("every manifest entry exists in the repository", () => {
 
 /**
 The installed tree is rebuilt whole on every install and swapped in, so it
-holds exactly the manifest's `runtime/src` modules and its package manifest:
+holds exactly the manifest's `runtime/src` modules, the canonical permission
+policy the installed Runtime reads from that tree, and its package manifest:
 a module removed from the manifest has no stale copy left to clean up.
 */
 test("the installed source tree is exactly the manifest's runtime/src modules", () => {
@@ -101,7 +103,10 @@ test("the installed source tree is exactly the manifest's runtime/src modules", 
     const expected = (RUNTIME_MODULES as readonly string[])
         .filter((modulePath) => modulePath.startsWith("runtime/src/"))
         .map((modulePath) => modulePath.slice("runtime/src/".length));
-    assert.deepEqual(tree.files.keys().toArray().sort(PATH_ORDER.compare), [...expected, "package.json"].sort(PATH_ORDER.compare));
+    assert.deepEqual(
+        tree.files.keys().toArray().sort(PATH_ORDER.compare),
+        [...expected, "package.json", RUNTIME_PERMISSIONS_SOURCE].sort(PATH_ORDER.compare)
+    );
     assert.equal(tree.nodeModules, runtimeDependencyClosure(repositoryRoot, "/codex-home"));
 });
 

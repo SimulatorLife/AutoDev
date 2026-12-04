@@ -1134,6 +1134,13 @@ export function assertRuntimeManifestClosed(repositoryRoot: string, modules: rea
 }
 
 /**
+The canonical permission policy the installed Runtime reads, relative to the
+installed source tree. It travels with the tree because the installed MCP
+filesystem server resolves grants and denials from it.
+*/
+export const RUNTIME_PERMISSIONS_SOURCE = ".rulesync/permissions.jsonc";
+
+/**
 The installed Runtime source tree: every `runtime/src` manifest module at
 its path under `$CODEX_HOME/src`, the mirror package manifest, and the
 protected dependency closure the tree resolves Runtime's own dependencies
@@ -1149,8 +1156,7 @@ export function runtimeSourceTree(
     for (const filePath of RUNTIME_MODULES)
         if (filePath.startsWith(RUNTIME_SOURCE_PREFIX))
             files.set(filePath.slice(RUNTIME_SOURCE_PREFIX.length), readFileSync(path.join(repositoryRoot, filePath)));
-    const permissionSource = ".rulesync/permissions.jsonc";
-    files.set(permissionSource, readFileSync(path.join(repositoryRoot, permissionSource)));
+    files.set(RUNTIME_PERMISSIONS_SOURCE, readFileSync(path.join(repositoryRoot, RUNTIME_PERMISSIONS_SOURCE)));
     files.set(
         "package.json",
         renderRuntimeMirrorPackage({
