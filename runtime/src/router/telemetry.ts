@@ -1201,12 +1201,13 @@ export interface XacpxStartupAttemptEvent {
     readonly sessionId?: string;
     readonly stage: "transport" | "initialize" | "auth_status" | "session_new" | "configuration";
     readonly failureClass?: string | null;
-    readonly cleanup: "verified" | "failed";
+    readonly cleanup: "verified" | "failed" | "unverified";
     readonly fallback: "eligible" | "not_eligible";
 }
 
 /**
-Record a failed ACP startup after executor cleanup was attempted. Only
+Record a failed ACP startup with the executor's observed settlement state.
+An unclassified transport failure cannot establish cleanup. Only
 validated provider/model names, session trace identity and bounded categories
 reach the span; provider messages, paths and prompts are omitted. Fallback
 eligibility is local pre-work evidence, not a Router allocation decision.

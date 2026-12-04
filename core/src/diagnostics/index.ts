@@ -9,6 +9,7 @@ this shape.
 
 export * from "./acp-pins.ts";
 export * from "./client-surface.ts";
+export * from "./execution-ids.ts";
 export * from "./execution-lookup.ts";
 export * from "./format.ts";
 export * from "./types.ts";

@@ -1200,7 +1200,27 @@ async function connectLiveAcpSession(
     try {
         transport = await acpTransportFactory(launch, ticket?.receipt, ticket?.diagnostics);
     } catch (error) {
-        if (error instanceof ExecutorStartFailure) {
+        const isSettledRejection = error instanceof ExecutorStartFailure;
+        const isCleanupFailure = error instanceof AcpSessionCleanupFailure || error instanceof ExecutorCleanupFailure;
+        let cleanup: "verified" | "failed" | "unverified" = "unverified";
+        let failureClass: string | null = signal?.aborted ? "cancelled" : null;
+        if (isCleanupFailure) {
+            cleanup = "failed";
+            failureClass = "cleanup_failed";
+        } else if (isSettledRejection) {
+            cleanup = "verified";
+            failureClass ??= "unavailable";
+        }
+        recordXacpxStartupAttempt({
+            provider: launch.provider,
+            model: launch.model,
+            sessionId: request.sessionId,
+            stage: "transport",
+            failureClass,
+            cleanup,
+            fallback: isSettledRejection && !signal?.aborted ? "eligible" : "not_eligible"
+        });
+        if (isSettledRejection) {
             throw new AcpStartupRejected(error.message, null, "", "unavailable");
         }
         throw error;

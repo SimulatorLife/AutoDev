@@ -16095,6 +16095,10 @@ test("client behavior stays in explicitly approved interaction islands", () => {
         ],
         [
             join("src", "components", "navigation", "CommandPalette.ts"),
+            "Owns the command palette's trigger, global shortcut and open state, and loads the palette's dialog on first intent so every page does not download it up front."
+        ],
+        [
+            join("src", "components", "navigation", "CommandPaletteDialog.ts"),
             "Mounts the Ariakit dialog and combobox that own the command palette's focus, dismissal and keyboard selection, and holds its search state so an operator can find a resource by name or by what it is for; the results navigate through the shared owner and no page data is fetched client-side."
         ],
         [

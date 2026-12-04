@@ -11,6 +11,9 @@ import { AggregationTemporality, InMemoryMetricExporter } from "@opentelemetry/s
 import { InMemorySpanExporter } from "@opentelemetry/sdk-trace";
 
 import { ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
+import { COOLDOWNS } from "../src/router/cooldown/index.ts";
+import { RoutingPolicy } from "../src/router/routing.ts";
+import { ROUTING_POLICY } from "../src/router/routing-state.ts";
 import {
     flushTelemetryMetrics,
     METRIC_AGENT_LAUNCHES,
@@ -18,7 +21,8 @@ import {
     setTelemetryExporter,
     setTelemetryMetricExporterForTest
 } from "../src/router/telemetry.ts";
-import { XacpxSessionManager } from "../src/xacpx/manager.ts";
+import { ExecutorCleanupFailure, ExecutorStartFailure } from "../src/xacpx/executor-supervisor.ts";
+import { AcpSessionCleanupFailure, XacpxSessionManager } from "../src/xacpx/manager.ts";
 import { startXacpxOrchestrationIpcServer } from "../src/xacpx/orchestration-ipc.ts";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
@@ -147,8 +151,73 @@ test("a child whose executor never starts is admitted and failed before start, w
             "child admitted": 1,
             "child failed_before_start": 1
         });
+        const attempts = spanExporter
+            .getFinishedSpans()
+            .filter((span) => span.name === "autodev.xacpx.startup_attempt" && span.attributes["autodev.session.id"] === "launch-child");
+        assert.equal(attempts.length, 1);
+        assert.equal(attempts[0]!.attributes["autodev.xacpx.startup.stage"], "transport");
+        assert.equal(attempts[0]!.attributes["autodev.xacpx.startup.cleanup"], "unverified");
+        assert.equal(attempts[0]!.attributes["autodev.xacpx.startup.failure_class"], "unknown");
+        assert.equal(attempts[0]!.attributes["autodev.xacpx.startup.fallback"], "not_eligible");
     });
 });
+
+for (const settled of [true, false]) {
+    test(`transport startup diagnostics distinguish ${settled ? "settled rejection" : "failed cleanup"}`, async () => {
+        await withIsolatedAdmissionHome(async () => {
+            const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} });
+            for (const provider of policy.providerIds()) {
+                policy.setProviderAssignment(provider, "subagent", {
+                    priority: provider === "codex" ? 1 : provider === "claude" ? 2 : "disabled",
+                    model: null
+                });
+            }
+            COOLDOWNS.clear("codex");
+            COOLDOWNS.clear("claude");
+            const launches: { provider: string; model: string }[] = [];
+            const sessionId = settled ? "transport-settled" : "transport-cleanup-failed";
+            const manager = new XacpxSessionManager({
+                policy,
+                acpTransportFactory: (launch) => {
+                    launches.push({ provider: launch.provider, model: launch.model });
+                    if (launch.provider === "codex") {
+                        if (settled) throw new ExecutorStartFailure("private provider diagnostic");
+                        throw new AcpSessionCleanupFailure(new ExecutorCleanupFailure("supervisor_exit_unknown"));
+                    }
+                    return { target: answeringAgent() };
+                }
+            });
+            try {
+                if (settled) {
+                    const result = await manager.executeTurn(turn(sessionId));
+                    assert.equal(result.session.provider, "claude");
+                } else {
+                    await assert.rejects(manager.executeTurn(turn(sessionId)), AcpSessionCleanupFailure);
+                }
+                assert.deepEqual(
+                    launches.map((launch) => launch.provider),
+                    settled ? ["codex", "claude"] : ["codex"]
+                );
+                const attempts = spanExporter
+                    .getFinishedSpans()
+                    .filter((span) => span.name === "autodev.xacpx.startup_attempt" && span.attributes["autodev.session.id"] === sessionId);
+                assert.equal(attempts.length, 1);
+                const attributes = attempts[0]!.attributes;
+                assert.equal(attributes["gen_ai.provider.name"], launches[0]!.provider);
+                assert.equal(attributes["gen_ai.request.model"], launches[0]!.model);
+                assert.equal(attributes["autodev.xacpx.startup.stage"], "transport");
+                assert.equal(attributes["autodev.xacpx.startup.failure_class"], settled ? "unavailable" : "cleanup_failed");
+                assert.equal(attributes["autodev.xacpx.startup.cleanup"], settled ? "verified" : "failed");
+                assert.equal(attributes["autodev.xacpx.startup.fallback"], settled ? "eligible" : "not_eligible");
+                assert.equal(JSON.stringify(attributes).includes("private provider diagnostic"), false);
+            } finally {
+                await manager.closeAllSessions();
+                COOLDOWNS.clear("codex");
+                COOLDOWNS.clear("claude");
+            }
+        });
+    });
+}
 
 test("a launch the session manager cannot dispatch is rejected", async () => {
     const manager = new XacpxSessionManager();

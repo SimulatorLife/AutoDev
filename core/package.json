@@ -5,6 +5,7 @@
   "type": "module",
   "main": "src/index.ts",
   "types": "src/index.ts",
+  "sideEffects": false,
   "scripts": {
     "test": "node --import ../runtime/tests/support/isolate-autodev-state.ts --test",
     "typecheck": "tsc --noEmit"

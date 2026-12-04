@@ -479,6 +479,10 @@ export default async function UsagePage({ searchParams }: UsagePageProperties): 
     const selectedSpanId = selectedUsageSpanId(parameters);
     const breadcrumbs = usageDetailBreadcrumbs(null, state, selectedSpanId);
     const hasTraceSelection = parameters.spanId !== undefined;
+    // The fleet and MCP inventory reads are cheap Control API reads, so they
+    // start alongside the telemetry read rather than after it: the page's
+    // answer then costs the slowest read, not the sum of them.
+    const companionReads = Promise.all([renderFleetView(state, config ?? null), loadUsageMcpInventory(config ?? null)]);
     const [snapshot, traceResult] = await Promise.all([
         readUsageTelemetryWithTimestamp(selection),
         hasTraceSelection ? loadOpenLITTrace(selectedSpanId ?? "") : Promise.resolve(undefined)
@@ -505,7 +509,7 @@ export default async function UsagePage({ searchParams }: UsagePageProperties): 
         );
     }
 
-    const [fleetView, mcpInventory] = await Promise.all([renderFleetView(state, config ?? null), loadUsageMcpInventory(config ?? null)]);
+    const [fleetView, mcpInventory] = await companionReads;
 
     return React.createElement(
         ConsolePageShell,
