@@ -207,6 +207,15 @@ it will be after the cut-over:
 So the mechanism the cut-over installs is verified against the real backend;
 what remains is that the clients' own configuration still has to point at it.
 
+The same exercise for the other three remote backends:
+
+| Backend | Credential | Result |
+| --- | --- | --- |
+| `context7` | the Keychain | `tools/list` returned `resolve-library-id`; a real call returned `/vercel/next.js` with 8497 snippets |
+| `exa` | none needed | `tools/list` returned `web_search_exa`, `web_fetch_exa`; a real search returned "What is the Model Context Protocol (MCP)?" |
+| `openaiDeveloperDocs` | none needed | `tools/list` returned five tools; a real search returned the `tools-connectors-mcp` documentation hit |
+| `googleDeveloperKnowledge` | missing | the gateway refused to serve it and named the credential: `Missing credential for remote MCP server googleDeveloperKnowledge: GOOGLE_DEVELOPER_KNOWLEDGE_API_KEY` |
+
 **The credentials the remote backends need, resolved the way the gateway
 resolves them.** The gateway's own environment under launchd carries only
 `HOME` and `PATH`, so a remote backend's credential comes from the macOS
