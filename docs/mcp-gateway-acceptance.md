@@ -113,16 +113,17 @@ the LaunchAgent was re-rendered at 15:51:06, and the gateway process started at
   role attribution.
 - The read-only install check (`bash scripts/install.sh --check`) exits **1**.
   It reports one credential fact — `unavailable-mcp-backend
-  googleDeveloperKnowledge needs GOOGLE_DEVELOPER_KNOWLEDGE_API_KEY` — and six
+  googleDeveloperKnowledge needs GOOGLE_DEVELOPER_KNOWLEDGE_API_KEY` — and
   drift lines: the installed runtime source generation, its protected
-  dependency closure, and the four runtime modules whose checkout contents
-  differ from the installed copies (`runtime/src/mcp/chatgpt-backend-pool.ts`,
-  `runtime/src/mcp/gateway-client.ts`, `runtime/src/router/telemetry.ts`,
-  `runtime/src/xacpx/manager.ts`). The drift is the checkout having moved past
-  the installed runtime — the first two modules are this revision's fixes and
-  the last two are another session's in-flight edits — and the check names
-  exactly the modules that differ. It keeps exiting 1 until an install
-  publishes the checkout; every other check it runs passes (727 `ok` lines).
+  dependency closure, and every runtime module whose checkout contents differ
+  from the installed copy. The drift is the checkout having moved past the
+  installed runtime — this revision's `runtime/src/mcp/chatgpt-backend-pool.ts`
+  and `runtime/src/mcp/gateway-client.ts`, plus the modules other sessions are
+  editing (`runtime/src/router/telemetry.ts`, `runtime/src/xacpx/manager.ts`,
+  `runtime/src/control-api/diagnostics.ts` and
+  `runtime/src/cli/diagnostics.ts` when this was written) — and the check
+  names exactly the modules that differ. It keeps exiting 1 until an install
+  publishes the checkout; every other check it runs passes.
 
 **The clients' own views, read from the real CLIs.** These are the clients'
 readings of their effective configuration, not fixtures:
