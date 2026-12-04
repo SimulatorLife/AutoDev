@@ -11,6 +11,7 @@ import {
     assertPlaytestVisualObservation,
     assertWorkspaceVisualPlaytestTargetApproval,
     compareStrings,
+    PLAYTEST_VISUAL_CONTROL_ROLES,
     PLAYTEST_VISUAL_OBSERVATION_SCHEMA,
     PLAYTESTS_CONTROL_CHANGED_REFUSAL,
     PLAYTESTS_STALE_OBSERVATION_REFUSAL,
@@ -18,6 +19,7 @@ import {
     type PlaytestVisualAction,
     type PlaytestVisualActionRefusalReason,
     type PlaytestVisualControl,
+    type PlaytestVisualControlRole,
     type PlaytestVisualObservation,
     type PlaytestVisualViewport,
     type WorkspaceVisualPlaytestTargetApproval
@@ -27,6 +29,7 @@ import { type Browser, type BrowserContext, chromium, type Page } from "playwrig
 import { rejectAfter, settledWithin } from "../shared/bounded-wait.ts";
 import { PLAYESTS_ARTIFACT_MAX_WINDOW_STEPS, type PlaytestArtifactStore, PLAYTESTS_ARTIFACT_MAX_BYTES } from "./artifact-store.ts";
 import { withoutControlCharacters } from "./control-character-sanitization.ts";
+import { pageHasRenderedInBrowser, pageReadInBrowser, type PageReadInput, type RawControl, type RawPageReport } from "./visual-browser-page.ts";
 
 function resolveChromiumExecutablePath(browserType: Pick<typeof chromium, "executablePath">): string | null {
     try {
@@ -134,50 +137,25 @@ is bounded so a wedged browser costs the episode this much and no more.
 const BROWSER_CLOSE_TIMEOUT_MS = 5000;
 const VISUAL_EVENT_SCHEMA = "autodev-playtest-visual-event-v1" as const;
 
-interface RawControl {
-    readonly index: number;
-    readonly role: PlaytestVisualControl["role"];
-    readonly name: string;
-    readonly enabled: boolean;
-    readonly focused: boolean;
-    readonly inputKind: "none" | "text-entry" | "password";
-    /**
-  Private-only destination origin for link admission; never model-visible.
-  */
-    readonly navigationOrigin: string | null;
-    readonly bounds: {
-        readonly x: number;
-        readonly y: number;
-        readonly width: number;
-        readonly height: number;
-    };
-}
+type PageControl = RawControl<PlaytestVisualControlRole>;
 
 /**
-What the page itself reports when the driver reads it.
+What the page read needs, handed to the page with the read.
 */
-interface RawPageReport {
-    readonly controls: readonly RawControl[];
-    readonly passwordVisible: boolean;
-    readonly truncatedControls: boolean;
-    /**
-  The screen the page is showing, or null when it names none.
-  */
-    readonly phase: string | null;
-    /**
-  The progress the page reports, or null when it reports none.
-  */
-    readonly progress: string | null;
-    /**
-  Whether the page reports that it is still loading.
-  */
-    readonly loading: boolean;
-}
+const PAGE_READ_INPUT: PageReadInput<PlaytestVisualControlRole> = {
+    whitespace: WHITESPACE_PATTERN,
+    passwordAutocomplete: PASSWORD_AUTOCOMPLETE_PATTERN,
+    roles: PLAYTEST_VISUAL_CONTROL_ROLES
+};
+/**
+The page read, fixed to the roles the Runtime acts on.
+*/
+const readPageInBrowser: (input: PageReadInput<PlaytestVisualControlRole>) => RawPageReport<PlaytestVisualControlRole> = pageReadInBrowser;
 
 /**
 What the driver reads from the page, with its own verdict on the text.
 */
-interface RawPageRead extends RawPageReport {
+interface RawPageRead extends RawPageReport<PlaytestVisualControlRole> {
     readonly sensitiveTextVisible: boolean;
 }
 
@@ -500,7 +478,7 @@ Whether the text on the screen holds something the Runtime must not record.
 The page says what is on the screen and the Runtime says what it may
 record, and both have to read an address and a card number the same way.
 */
-function containsSensitiveText(text: string): boolean {
+function doesContainSensitiveText(text: string): boolean {
     return SENSITIVE_EMAIL_PATTERN.test(text) || cardNumberSpans(text).length > 0;
 }
 
@@ -515,319 +493,6 @@ function sha256(bytes: Uint8Array): string {
 }
 
 /**
-Whether the page is showing the game yet.
-
-A game boots in stages, and the stage the driver used to capture is the
-one where the document exists but nothing is on the screen: the canvas
-element has not been created, or it is hidden, or it is still one flat
-colour. A frame taken then shows a blank screen no matter what the player
-is looking at, and the decision that follows is grounded in nothing.
-
-The page shows the game when the player can see it, and a page shows
-itself in one of two ways:
-
-- a canvas that shows more than one colour is a painted scene. The canvas
-  is sampled inside a frame callback, because a drawing buffer that is not
-  preserved is emptied once the frame has been composited.
-- a game that renders into the DOM has no canvas to read, and it shows
-  itself as visible controls or visible text.
-
-This runs in the page, so it must not close over anything out here.
-*/
-function pageHasRenderedInBrowser(): Promise<boolean> {
-    return new Promise((resolve) => {
-        requestAnimationFrame(() => {
-            // eslint-disable-next-line unicorn/consistent-function-scoping -- this function is serialized into the page, so it cannot use module scope
-            const visible = (element: Element): boolean => {
-                const rect = element.getBoundingClientRect();
-                const style = getComputedStyle(element);
-                // An element that reaches past the viewport is still drawn; what
-                // matters is that the page shows part of it.
-                return (
-                    rect.width > 0 &&
-                    rect.height > 0 &&
-                    rect.right > 0 &&
-                    rect.bottom > 0 &&
-                    rect.left < window.innerWidth &&
-                    rect.top < window.innerHeight &&
-                    style.display !== "none" &&
-                    style.visibility !== "hidden" &&
-                    style.opacity !== "0"
-                );
-            };
-            for (const canvas of document.querySelectorAll("canvas")) {
-                if (!visible(canvas) || canvas.width === 0 || canvas.height === 0) continue;
-                const probe = document.createElement("canvas");
-                probe.width = 16;
-                probe.height = 16;
-                const context = probe.getContext("2d");
-                if (context === null) continue;
-                // Nearest-neighbour sampling: a smoothed downscale averages fine
-                // detail away, and a scene of thin stripes would read as one flat
-                // colour long after it has been painted.
-                context.imageSmoothingEnabled = false;
-                try {
-                    context.drawImage(canvas, 0, 0, 16, 16);
-                } catch {
-                    continue;
-                }
-                const pixels = context.getImageData(0, 0, 16, 16).data;
-                const first = [pixels[0], pixels[1], pixels[2], pixels[3]];
-                for (let index = 4; index < pixels.length; index += 4) {
-                    if (
-                        pixels[index] !== first[0] ||
-                        pixels[index + 1] !== first[1] ||
-                        pixels[index + 2] !== first[2] ||
-                        pixels[index + 3] !== first[3]
-                    ) {
-                        resolve(true);
-                        return;
-                    }
-                }
-            }
-            // A game that renders into the DOM shows itself as rendered text.
-            // innerText counts only text the browser actually laid out: textContent
-            // counts the text of hidden descendants too, and a booting page is full
-            // of markup that is not on the screen.
-            // eslint-disable-next-line unicorn/prefer-dom-node-text-content -- textContent is the hidden text, which is exactly what this must not count
-            if ((document.body?.innerText ?? "").trim().length > 0) {
-                resolve(true);
-                return;
-            }
-            // Or as a control the player can see.
-            const controlSelector =
-                'button,a[href],input,textarea,select,[role="button"],[role="link"],[role="checkbox"],[role="radio"],[role="switch"],[role="tab"],[role="menuitem"],[role="option"],[role="textbox"],[role="combobox"]';
-            for (const element of document.querySelectorAll(controlSelector)) {
-                if (visible(element)) {
-                    resolve(true);
-                    return;
-                }
-            }
-            resolve(false);
-        });
-    });
-}
-
-/**
-The patterns the page read needs, handed to the page itself.
-
-The page read runs inside the browser, where the Runtime's module scope
-does not exist, so the patterns it needs travel with it.
-*/
-interface PageReadPatterns {
-    /**
-  The whitespace the words of an attribute are separated by.
-  */
-    readonly whitespace: RegExp;
-    /**
-  The autocomplete values that mark a field as a password field.
-  */
-    readonly passwordAutocomplete: RegExp;
-}
-
-const PAGE_READ_PATTERNS: PageReadPatterns = {
-    whitespace: WHITESPACE_PATTERN,
-    passwordAutocomplete: PASSWORD_AUTOCOMPLETE_PATTERN
-};
-
-function pageReadInBrowser(patterns: PageReadPatterns): RawPageReport {
-    const selector =
-        'button,a[href],input,textarea,select,[role="button"],[role="link"],[role="checkbox"],[role="radio"],[role="switch"],[role="tab"],[role="menuitem"],[role="option"],[role="textbox"],[role="combobox"]';
-    const allowedRoles = new Set(["button", "link", "checkbox", "radio", "switch", "tab", "menuitem", "option", "textbox", "combobox"]);
-    // The page cannot change while this read runs, so the viewport is the
-    // one the read started with.
-    const viewport = { width: window.innerWidth, height: window.innerHeight };
-    const visible = (element: Element): boolean => {
-        const rect = element.getBoundingClientRect();
-        const style = getComputedStyle(element);
-        return (
-            rect.width > 0 &&
-            rect.height > 0 &&
-            rect.left >= 0 &&
-            rect.top >= 0 &&
-            rect.right <= viewport.width &&
-            rect.bottom <= viewport.height &&
-            style.display !== "none" &&
-            style.visibility !== "hidden" &&
-            style.opacity !== "0"
-        );
-    };
-    const accessibleName = (element: Element): string => {
-        const aria = element.getAttribute("aria-label");
-        if (aria?.trim()) return aria.trim().slice(0, 512);
-        const labelledBy = element.getAttribute("aria-labelledby");
-        if (labelledBy) {
-            const text = labelledBy
-                .split(patterns.whitespace)
-                .map((id) => {
-                    const label = id === "" ? null : document.querySelector(`#${CSS.escape(id)}`);
-                    return label?.textContent ?? "";
-                })
-                .join(" ")
-                .trim();
-            if (text) return text.slice(0, 512);
-        }
-        if ("labels" in element) {
-            const labels = Array.from((element as HTMLInputElement).labels ?? [])
-                .map((label) => label.textContent ?? "")
-                .join(" ")
-                .trim();
-            if (labels) return labels.slice(0, 512);
-        }
-        const title = element.getAttribute("title");
-        if (title?.trim()) return title.trim().slice(0, 512);
-        const tag = element.tagName.toLowerCase();
-        if (["input", "textarea", "select"].includes(tag)) return "";
-        return (element.textContent ?? "").trim().slice(0, 512);
-    };
-    /**
-  The role an element claims, or the one its tag implies.
-  
-  The role the element states wins over the one its tag implies, and an
-  element that claims nothing and implies nothing has no role.
-  */
-    const claimedRole = (element: Element): string | null => {
-        const explicit = element.getAttribute("role");
-        if (explicit) return explicit.split(patterns.whitespace)[0] ?? null;
-        const tag = element.tagName.toLowerCase();
-        if (tag === "button") return "button";
-        if (tag === "a" && element.hasAttribute("href")) return "link";
-        if (tag === "textarea") return "textbox";
-        if (tag === "select") return "combobox";
-        if (tag === "input") {
-            const type = (element.getAttribute("type") ?? "text").toLowerCase();
-            if (type === "checkbox") return "checkbox";
-            if (type === "radio") return "radio";
-            if (["button", "submit", "reset"].includes(type)) return "button";
-            if (type !== "hidden") return "textbox";
-        }
-        return null;
-    };
-    /**
-  The role the Runtime offers for an element, or null when it offers none.
-  
-  A role the Runtime does not act on is no role at all: the observation
-  only carries the roles the Runtime can dispatch to.
-  */
-    const roleFor = (element: Element): string | null => {
-        const role = claimedRole(element);
-        return role !== null && allowedRoles.has(role) ? role : null;
-    };
-    const inputKindFor = (element: Element): RawControl["inputKind"] => {
-        const tag = element.tagName.toLowerCase();
-        const type = (element.getAttribute("type") ?? "text").toLowerCase();
-        const autocomplete = element.getAttribute("autocomplete") ?? "";
-        if ((tag === "input" && type === "password") || patterns.passwordAutocomplete.test(autocomplete)) {
-            return "password";
-        }
-        if (
-            tag === "textarea" ||
-            (tag === "input" && !["button", "submit", "reset", "checkbox", "radio", "hidden"].includes(type)) ||
-            element.getAttribute("contenteditable") === "true"
-        ) {
-            return "text-entry";
-        }
-        return "none";
-    };
-    /**
-  The screen the page is showing.
-  
-  A game's screen is named by its own heading, and the document title is
-  the fallback for a page that has no heading. The text is bounded because
-  a heading can carry a live counter, and a counter is not a phase.
-  */
-    const phaseText = (): string | null => {
-        const heading = document.querySelector('h1,[role="heading"][aria-level="1"]');
-        const text = heading !== null && visible(heading) ? (heading.textContent ?? "") : (document.title ?? "");
-        const trimmed = text.split(patterns.whitespace).join(" ").trim();
-        return trimmed.length > 0 ? trimmed.slice(0, 128) : null;
-    };
-    /**
-  The progress the page reports.
-  
-  A page that shows progress says so in the standard way: a progress bar
-  with a value, or a progress element. A progress bar without a value is a
-  loading indicator, not a measurement.
-  */
-    const progressReading = (): {
-        readonly progress: string | null;
-        readonly loading: boolean;
-    } => {
-        const element = document.querySelector('[role="progressbar"],progress');
-        const isBusy = document.body?.getAttribute("aria-busy") === "true" || document.documentElement?.getAttribute("aria-busy") === "true";
-        if (element === null) {
-            return { progress: null, loading: isBusy };
-        }
-        // A native progress element that has no value yet is an indeterminate
-        // element: it reports a value of zero rather than a measurement, and it
-        // is a loading indicator rather than the game's progress. The attribute
-        // is what says so, because a browser that does not implement the
-        // `indeterminate` property still leaves the value attribute off.
-        const value =
-            element.getAttribute("aria-valuetext") ??
-            element.getAttribute("aria-valuenow") ??
-            (element instanceof HTMLProgressElement && element.hasAttribute("value") ? String(element.value) : null);
-        if (value === null || value.trim().length === 0) {
-            return {
-                progress: null,
-                loading: isBusy || visible(element)
-            };
-        }
-        return { progress: value.trim().slice(0, 64), loading: isBusy };
-    };
-    const candidates = Array.from(document.querySelectorAll(selector));
-    const controls: RawControl[] = [];
-    let isPasswordVisible = false;
-    let visibleControlCount = 0;
-    for (const [index, element] of candidates.entries()) {
-        if (!visible(element)) continue;
-        visibleControlCount += 1;
-        if (controls.length >= 257) continue;
-        const role = roleFor(element);
-        if (!role) continue;
-        const inputKind = inputKindFor(element);
-        if (inputKind === "password") isPasswordVisible = true;
-        const rect = element.getBoundingClientRect();
-        const isDisabled =
-            ("disabled" in element && Boolean((element as HTMLButtonElement).disabled)) || element.getAttribute("aria-disabled") === "true";
-        controls.push({
-            index,
-            role: role as RawControl["role"],
-            name: accessibleName(element),
-            enabled: !isDisabled,
-            focused: document.activeElement === element,
-            inputKind,
-            navigationOrigin:
-                role === "link"
-                    ? (() => {
-                          try {
-                              const destination = new URL((element as HTMLAnchorElement).href, document.baseURI);
-                              return destination.protocol === "http:" || destination.protocol === "https:" ? destination.origin : null;
-                          } catch {
-                              return null;
-                          }
-                      })()
-                    : null,
-            bounds: {
-                x: rect.x,
-                y: rect.y,
-                width: rect.width,
-                height: rect.height
-            }
-        });
-    }
-    const reading = progressReading();
-    return {
-        controls: controls.slice(0, 256),
-        passwordVisible: isPasswordVisible,
-        truncatedControls: visibleControlCount > 256,
-        phase: phaseText(),
-        progress: reading.progress,
-        loading: reading.loading
-    };
-}
-
-/**
 What makes a control the same control.
 
 The identity is the control's own content, never its position: a game that
@@ -836,7 +501,7 @@ and an action promised against that button must still be dispatched to it.
 The ordinal distinguishes controls that share a content, so two identical
 buttons keep separate identities.
 */
-function controlIdentity(control: RawControl): string {
+function controlIdentity(control: PageControl): string {
     return JSON.stringify([control.role, redactName(control.name), control.inputKind]);
 }
 
@@ -848,7 +513,7 @@ function controlId(identity: string, ordinal: number): string {
     return `c-${digest}`;
 }
 
-function validViewport(viewport: PlaytestVisualViewport): boolean {
+function isValidViewport(viewport: PlaytestVisualViewport): boolean {
     return (
         Number.isSafeInteger(viewport.width) &&
         viewport.width >= 320 &&
@@ -984,7 +649,7 @@ export class PlaytestVisualBrowserDriver implements PlaytestVisualEpisodeDriver 
         if (options.artifacts.boundWorkspaceId() !== options.target.workspaceId || !options.episodeId.trim()) {
             throw new TypeError("Visual driver workspace or episode identity mismatches.");
         }
-        if (!validViewport(options.viewport)) {
+        if (!isValidViewport(options.viewport)) {
             throw new TypeError("Visual driver viewport is outside its resource bound.");
         }
         if (
@@ -1220,7 +885,7 @@ export class PlaytestVisualBrowserDriver implements PlaytestVisualEpisodeDriver 
   */
     private async readPage(): Promise<RawPageRead> {
         const [report, visibleText] = await Promise.all([
-            this.page.evaluate(pageReadInBrowser, PAGE_READ_PATTERNS),
+            this.page.evaluate(readPageInBrowser, PAGE_READ_INPUT),
             this.page
                 .locator("body")
                 // eslint-disable-next-line unicorn/prefer-dom-node-text-content -- Playwright reads the text the browser laid out, and textContent would count the text the player cannot see
@@ -1229,7 +894,7 @@ export class PlaytestVisualBrowserDriver implements PlaytestVisualEpisodeDriver 
         ]);
         return {
             ...report,
-            sensitiveTextVisible: containsSensitiveText(visibleText)
+            sensitiveTextVisible: doesContainSensitiveText(visibleText)
         };
     }
 

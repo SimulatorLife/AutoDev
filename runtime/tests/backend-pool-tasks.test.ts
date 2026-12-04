@@ -11,7 +11,7 @@ import { startChatgptBackendPool } from "../src/mcp/chatgpt-backend-pool.ts";
 import { GatewayCallObservations } from "../src/mcp/gateway-observations.ts";
 import { issueSessionGrant, SESSION_GRANT_META_KEY } from "../src/mcp/session-grant.ts";
 import { probeNativeTaskListing } from "../src/platform/mcp-gateway-task-listing.ts";
-import { readJsonRpcReply } from "./support/json-rpc-reply.ts";
+import { assertJsonRpcError, readJsonRpcReply } from "./support/json-rpc-reply.ts";
 
 const TTL_MS = 500;
 const IDLE_MS = 80;
@@ -355,7 +355,7 @@ test(
             await delay(TTL_MS + IDLE_MS, undefined, { signal: t.signal });
             assert.equal(f.pool.stats().fixture?.running, true);
             const lost = await call({ name: "echo", arguments: { loseReply: true } });
-            assert.match(lost.body.error.message, /timed out/u);
+            assertJsonRpcError(lost.body, /timed out/u);
             assert.equal(f.pool.stats().fixture?.running, true);
             assert.equal(f.pool.stats().fixture?.spawns, 1);
             const working = await f.request(session, "tasks/get", {
@@ -540,13 +540,13 @@ test(
                 });
             const { task } = CreateTaskResultSchema.parse((await call("a", true)).body.result);
             await delay(IDLE_MS * 3, undefined, { signal: t.signal });
-            assert.match((await call("b")).body.error.message, /busy/u);
+            assertJsonRpcError((await call("b")).body, /busy/u);
             const status = await f.request(session, "tasks/get", {
                 taskId: task.taskId,
                 _meta: { "openai/session": "a", finishFixture: true }
             });
             assert.equal(TaskSchema.parse(status.body.result).status, "completed");
-            assert.match((await call("b")).body.error.message, /busy/u);
+            assertJsonRpcError((await call("b")).body, /busy/u);
             await waitForReap(f.pool, t.signal);
             assert.match(JSON.stringify((await call("b")).body.result), /ordinary/u);
         } finally {
@@ -598,7 +598,7 @@ test(
                     arguments: { loseReply: isLoseReply },
                     task: { ttl: TTL_MS }
                 });
-            assert.match((await call(true)).body.error.message, /timed out/u);
+            assertJsonRpcError((await call(true)).body, /timed out/u);
             await delay(IDLE_MS * 3, undefined, { signal: t.signal });
             assert.equal(f.pool.stats().fixture?.running, true);
             assert.equal(f.pool.stats().fixture?.uncertainTaskCreation, true);
@@ -609,7 +609,7 @@ test(
                 scopes: [],
                 overflowTasks: 0
             });
-            assert.match((await call(false)).body.error.message, /retention capacity/u);
+            assertJsonRpcError((await call(false)).body, /retention capacity/u);
             assert.equal(f.pool.stats().fixture?.spawns, 1);
         } finally {
             await f.close();

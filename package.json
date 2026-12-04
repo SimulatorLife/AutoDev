@@ -11,7 +11,7 @@
     "build": "pnpm --filter @simulatorlife/autodev-console run build",
     "test:root": "node --import ./runtime/tests/support/isolate-autodev-state.ts --test tests/*.test.ts tests/**/*.test.ts",
     "test": "pnpm run test:root; root_status=$?; pnpm --recursive --workspace-concurrency=1 --if-present test; workspace_status=$?; test \"$root_status\" -eq 0 -a \"$workspace_status\" -eq 0",
-    "typecheck:root": "node node_modules/typescript7/lib/tsc.js --noEmit",
+    "typecheck:root": "node node_modules/typescript7/lib/tsc.js --build runtime/tsconfig.browser.json && node node_modules/typescript7/lib/tsc.js --noEmit",
     "typecheck": "pnpm run typecheck:root; root_status=$?; pnpm --recursive --if-present typecheck; workspace_status=$?; test \"$root_status\" -eq 0 -a \"$workspace_status\" -eq 0",
     "validate:weights": "node tests/weights.test.ts",
     "bench:github-metrics": "node runtime/src/benchmarks/github-metrics.ts",

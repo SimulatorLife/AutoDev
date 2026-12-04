@@ -124,7 +124,7 @@
     "autodev": "node src/cli/autodev.ts",
     "openlit:verify-usage": "node src/platform/verify-deployed-usage.ts",
     "test": "node --import ./tests/support/isolate-autodev-state.ts --test",
-    "typecheck": "node node_modules/typescript7/lib/tsc.js --noEmit"
+    "typecheck": "node node_modules/typescript7/lib/tsc.js --build tsconfig.browser.json && node node_modules/typescript7/lib/tsc.js --noEmit"
   },
   "dependencies": {
     "@agentclientprotocol/claude-agent-acp": "0.114.0",

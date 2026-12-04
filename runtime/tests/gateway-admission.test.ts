@@ -19,7 +19,7 @@ import {
 import { withGrant } from "../src/mcp/gateway-client.ts";
 import { getFinishedSpans, resetTelemetryForTest, setTestExporter, shutdownTelemetryForTest } from "../src/mcp/mcp-telemetry.ts";
 import { admitWorkspace, issueSessionGrant, newGrantSession, SESSION_GRANT_META_KEY, verifySessionGrant } from "../src/mcp/session-grant.ts";
-import { readJsonRpcReply } from "./support/json-rpc-reply.ts";
+import { assertJsonRpcError, readJsonRpcReply } from "./support/json-rpc-reply.ts";
 
 const SECRET = "test-admission-secret";
 
@@ -415,7 +415,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
             assert.deepEqual(await status(a), ["a", "c"]);
             assert.deepEqual(await status(b), ["b"]);
             await cancel(a);
-            assert.match((await heldA).error.message, /cancelled/u);
+            assertJsonRpcError(await heldA, /cancelled/u);
             await waitForStatus(a, ["c"]);
             assert.deepEqual(await status(b), ["b"]);
             await call(c, 44, "release", "c");
@@ -593,15 +593,15 @@ createInterface({ input: process.stdin }).on("line", (line) => {
             assert.ok(!JSON.stringify(correlated).includes(base));
             assert.deepEqual(provisioned, ["worker:fixture:catalogue", "worker:fixture:alpha", "worker:fixture:beta"]);
 
-            assert.match((await call(undefined)).body.error.message, /valid AutoDev session grant/u);
-            assert.match((await call("v1.forged.grant")).body.error.message, /valid AutoDev session grant/u);
-            assert.match((await call(grantFor(alpha, "orchestrator"))).body.error.message, /orchestrator role, not worker/u);
+            assertJsonRpcError((await call(undefined)).body, /valid AutoDev session grant/u);
+            assertJsonRpcError((await call("v1.forged.grant")).body, /valid AutoDev session grant/u);
+            assertJsonRpcError((await call(grantFor(alpha, "orchestrator"))).body, /orchestrator role, not worker/u);
             const stolenGrant = issueSessionGrant("stolen-elsewhere", {
                 workspace: alpha,
                 role: "worker",
                 session: newGrantSession()
             });
-            assert.match((await call(stolenGrant)).body.error.message, /valid AutoDev session grant/u);
+            assertJsonRpcError((await call(stolenGrant)).body, /valid AutoDev session grant/u);
         } finally {
             await pool.close();
         }
@@ -706,7 +706,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
                     })
                 });
                 const payload = await readJsonRpcReply(listResponse);
-                return payload.result.tools.map((tool) => tool.name);
+                return payload.result.tools.map((tool: { name: string }) => tool.name);
             };
 
             const [explorerTools, workerTools] = await Promise.all([discover("local.explorer.shared"), discover("local.worker.shared")]);

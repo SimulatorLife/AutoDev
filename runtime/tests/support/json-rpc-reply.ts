@@ -26,3 +26,11 @@ export async function readJsonRpcReply(response: Response): Promise<JsonRpcReply
     );
     return body as JsonRpcReply;
 }
+
+/**
+Assert that a JSON-RPC reply is an error whose message matches the pattern.
+*/
+export function assertJsonRpcError(reply: JsonRpcReply, pattern: RegExp): void {
+    assert.ok(reply.error, `expected a JSON-RPC error, got ${JSON.stringify(reply)}`);
+    assert.match(reply.error.message, pattern);
+}

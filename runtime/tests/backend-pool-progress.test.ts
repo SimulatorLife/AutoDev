@@ -11,7 +11,7 @@ import { ProgressNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
 import { commandRequestTimeout, startChatgptBackendPool } from "../src/mcp/chatgpt-backend-pool.ts";
 import { createChatgptSessionObserver } from "../src/mcp/chatgpt-session-observation.ts";
 import type { NativeSessionObservation } from "../src/shared/native-session-observation.ts";
-import { readJsonRpcReply } from "./support/json-rpc-reply.ts";
+import { assertJsonRpcError, readJsonRpcReply } from "./support/json-rpc-reply.ts";
 
 test("command result calls allow the approved execution and cleanup deadline, without changing other MCP timeouts", () => {
     assert.equal(commandRequestTimeout(60_000, undefined), 60_000);
@@ -482,7 +482,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
             }
             await cancelUnscoped(otherSession, 11);
             await cancelUnscoped(session, 11);
-            assert.match((await heldUnique).error.message, /cancelled/u);
+            assertJsonRpcError(await heldUnique, /cancelled/u);
 
             // 2. Ambiguous duplicate requestId across two scopes on one session fails closed.
             const heldA = call("conv-alpha", 42, "hold", "ambig-a");

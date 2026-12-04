@@ -10,7 +10,7 @@
     "noEmit": true,
     "erasableSyntaxOnly": true,
     "verbatimModuleSyntax": true,
-    "rewriteRelativeImportExtensions": true,
+    "allowImportingTsExtensions": true,
     "noUncheckedIndexedAccess": true,
     "exactOptionalPropertyTypes": true,
     "types": ["node"]
@@ -24,5 +24,7 @@
     "data/tests/**/*.ts",
     "runtime/src/**/*.ts",
     "runtime/tests/**/*.ts"
-  ]
+  ],
+  "exclude": ["runtime/src/playtesting/visual-browser-page.ts"],
+  "references": [{ "path": "runtime/tsconfig.browser.json" }]
 }

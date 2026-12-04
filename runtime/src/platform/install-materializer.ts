@@ -121,6 +121,7 @@ export const RUNTIME_MODULES = [
     "runtime/src/playtesting/codex-decision.ts",
     "runtime/src/playtesting/onejev-local-policy.ts",
     "runtime/src/playtesting/visual-browser-driver.ts",
+    "runtime/src/playtesting/visual-browser-page.ts",
     "runtime/src/playtesting/visual-candidates.ts",
     "runtime/src/playtesting/control-character-sanitization.ts",
     "runtime/src/playtesting/visible-observation.ts",

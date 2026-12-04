@@ -45,8 +45,14 @@ boundary is available as `pnpm autodev -- <command>` (or
 `node runtime/src/cli/autodev.ts <command>`); native TypeScript is executed directly by
 Node and checked with `pnpm run typecheck`. The root TypeScript project excludes
 Console-owned sources: the Console workspace typechecks them with Next.js route
-type generation and its bundler resolver. The aggregate command still checks
-all workspaces. The target-aware runner requires pnpm for JavaScript target repositories
+type generation and its bundler resolver. The root project types Node code
+against `lib: ["ESNext"]` with no DOM library, so a browser-only global such
+as `name`, `window` or `document` in Node code fails typecheck. Code that runs
+inside a browser page (the visual playtest driver's `page.evaluate` callbacks
+in `runtime/src/playtesting/visual-browser-page.ts`) is its own DOM-typed
+project, `runtime/tsconfig.browser.json`; the root and Runtime projects
+reference it and see only its emitted declarations, so `typecheck` builds it
+first. The aggregate command still checks all workspaces. The target-aware runner requires pnpm for JavaScript target repositories
 and refuses a target without a `pnpm@<version>` package-manager declaration
 instead of falling back to npm. Run `pnpm autodev -- --help` to list the typed CLI commands;
 the help output uses this canonical pnpm invocation. Existing native role MCP entries must use a complete transport shape. The [mandatory shared MCP gateway](docs/autodev-console-target-state.md#mandatory-shared-mcp-gateway) target replaces provider-direct backend launches with gateway endpoints for every provider; see

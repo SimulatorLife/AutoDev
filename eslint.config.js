@@ -37,7 +37,14 @@ const GIT_IGNORE_FILE = path.join(REPOSITORY_ROOT, ".gitignore");
 // (including Next.js's bundler/JSX settings). Both resolver APIs must use the
 // same options; project references are not required for this lint-only lookup.
 const workspaceTypeScriptResolverOptions = {
-    project: ["./tsconfig.json", "./core/tsconfig.json", "./data/tsconfig.json", "./runtime/tsconfig.json", "./console/tsconfig.json"],
+    project: [
+        "./tsconfig.json",
+        "./core/tsconfig.json",
+        "./data/tsconfig.json",
+        "./runtime/tsconfig.json",
+        "./runtime/tsconfig.browser.json",
+        "./console/tsconfig.json"
+    ],
     noWarnOnMultipleProjects: true
 };
 const tsImportResolver = createTypeScriptImportResolver(workspaceTypeScriptResolverOptions);

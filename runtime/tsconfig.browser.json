@@ -1,0 +1,16 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ESNext", "DOM", "DOM.Iterable"],
+    "types": [],
+    "composite": true,
+    "noEmit": false,
+    "emitDeclarationOnly": true,
+    "declaration": true,
+    "rootDir": "src",
+    "outDir": "dist/browser-types",
+    "tsBuildInfoFile": "dist/browser-types/tsconfig.browser.tsbuildinfo"
+  },
+  "include": ["src/playtesting/visual-browser-page.ts"],
+  "exclude": []
+}

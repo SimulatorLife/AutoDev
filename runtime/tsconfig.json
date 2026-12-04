@@ -6,5 +6,6 @@
     "tsBuildInfoFile": "tsconfig.tsbuildinfo"
   },
   "include": ["src/**/*", "tests/**/*"],
-  "exclude": ["dist", "node_modules"]
+  "exclude": ["dist", "node_modules", "src/playtesting/visual-browser-page.ts"],
+  "references": [{ "path": "tsconfig.browser.json" }]
 }
