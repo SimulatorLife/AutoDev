@@ -512,6 +512,17 @@ function codexErrorEnvelope(text: string): { status: number; code: string; body:
     }
 }
 
+/**
+MiniMax Code's fixed refusals of an unusable OAuth credential store
+(`AUTH_CREDENTIAL_STORE_PERMISSION`, `CREDENTIAL_RECORD_CORRUPT`). Both are
+definitive pre-work provider rejections that persist until the operator
+repairs or re-signs the profile, so they cool the provider down.
+*/
+const MCODE_CREDENTIAL_STORE_FAILURES: ReadonlySet<string> = new Set([
+    "The OAuth credential file permissions are not private.",
+    "The stored OAuth credential record is invalid."
+]);
+
 function isAcpAuthenticationFailure(text: string): boolean {
     return ACP_AUTHENTICATION_REQUIRED.test(text.trim());
 }
@@ -542,48 +553,59 @@ function classifyAcpError(provider: string, error: unknown): AcpTurnFailure | nu
     return classifyAcpDiagnostic(provider, acpErrorDetail(error));
 }
 
+function classifyCodexDiagnostic(text: string): AcpTurnFailure | null {
+    const envelope = codexErrorEnvelope(text);
+    if (!envelope) return null;
+    const failureClass = envelope.code === "model_not_found" ? "invalid_model" : classifyProviderFailure(envelope.status, envelope.body);
+    const limit = ["quota_exhausted", "session_limit", "throttled"].includes(failureClass) ? classifyCliLimit(envelope.body) : null;
+    return new AcpTurnFailure(text, limit, "", failureClass);
+}
+
+function classifyMcodeDiagnostic(text: string): AcpTurnFailure | null {
+    return MCODE_CREDENTIAL_STORE_FAILURES.has(text) ? new AcpTurnFailure(text, null, "", "authentication") : null;
+}
+
+function classifyAntigravityDiagnostic(text: string): AcpTurnFailure | null {
+    if (text.length <= 256 && isAntigravityQuotaBanner(text)) {
+        const limit = classifyCliLimit(text);
+        if (limit) return new AcpTurnFailure(text, limit, "", "quota_exhausted");
+    }
+    // Antigravity can emit progress text earlier in a turn and then append its
+    // standalone quota banner as the final line before stopping with end_turn.
+    // Ignore banners inside open fenced code blocks or quoted prose.
+    const lines = text.split(LINE_BREAKS);
+    let lastNonEmptyIndex = lines.length - 1;
+    while (lastNonEmptyIndex >= 0 && !lines[lastNonEmptyIndex]!.trim()) {
+        lastNonEmptyIndex -= 1;
+    }
+    if (lastNonEmptyIndex <= 0) return null;
+    const candidate = lines[lastNonEmptyIndex]!.trim();
+    if (candidate.length > 256 || !isAntigravityQuotaBanner(candidate)) return null;
+    let isInFence = false;
+    for (let index = 0; index < lastNonEmptyIndex; index += 1) {
+        if (MARKDOWN_FENCE_LINE.test(lines[index]!)) isInFence = !isInFence;
+    }
+    if (isInFence) return null;
+    const limit = classifyCliLimit(candidate);
+    if (!limit) return null;
+    const partialOutput = lines.slice(0, lastNonEmptyIndex).join("\n").trimEnd();
+    return new AcpTurnFailure(candidate, limit, partialOutput, "quota_exhausted");
+}
+
+/**
+Provider-specific recognition of complete, fixed provider diagnostics.
+*/
+const PROVIDER_DIAGNOSTIC_CLASSIFIERS: Readonly<Partial<Record<AcpProviderId, (text: string) => AcpTurnFailure | null>>> = {
+    codex: classifyCodexDiagnostic,
+    mcode: classifyMcodeDiagnostic,
+    antigravity: classifyAntigravityDiagnostic
+};
+
 function classifyAcpDiagnostic(provider: string, outputText: string): AcpTurnFailure | null {
     const text = outputText.trim();
     if (isAcpAuthenticationFailure(text)) return new AcpTurnFailure(text, null, "", SIGN_IN_REQUIRED_FAILURE_CLASS);
-    if (resolveAcpProviderId(provider) === "codex") {
-        const envelope = codexErrorEnvelope(text);
-        if (envelope) {
-            const failureClass = envelope.code === "model_not_found" ? "invalid_model" : classifyProviderFailure(envelope.status, envelope.body);
-            const limit = ["quota_exhausted", "session_limit", "throttled"].includes(failureClass) ? classifyCliLimit(envelope.body) : null;
-            return new AcpTurnFailure(text, limit, "", failureClass);
-        }
-    }
-    if (resolveAcpProviderId(provider) === "antigravity") {
-        if (text.length <= 256 && isAntigravityQuotaBanner(text)) {
-            const limit = classifyCliLimit(text);
-            if (limit) return new AcpTurnFailure(text, limit, "", "quota_exhausted");
-        }
-        // Antigravity can emit progress text earlier in a turn and then append its
-        // standalone quota banner as the final line before stopping with end_turn.
-        // Ignore banners inside open fenced code blocks or quoted prose.
-        const lines = text.split(LINE_BREAKS);
-        let lastNonEmptyIndex = lines.length - 1;
-        while (lastNonEmptyIndex >= 0 && !lines[lastNonEmptyIndex]!.trim()) {
-            lastNonEmptyIndex -= 1;
-        }
-        if (lastNonEmptyIndex > 0) {
-            const candidate = lines[lastNonEmptyIndex]!.trim();
-            if (candidate.length <= 256 && isAntigravityQuotaBanner(candidate)) {
-                let isInFence = false;
-                for (let index = 0; index < lastNonEmptyIndex; index += 1) {
-                    if (MARKDOWN_FENCE_LINE.test(lines[index]!)) isInFence = !isInFence;
-                }
-                if (!isInFence) {
-                    const limit = classifyCliLimit(candidate);
-                    if (limit) {
-                        const partialOutput = lines.slice(0, lastNonEmptyIndex).join("\n").trimEnd();
-                        return new AcpTurnFailure(candidate, limit, partialOutput, "quota_exhausted");
-                    }
-                }
-            }
-        }
-    }
-    return null;
+    const providerId = resolveAcpProviderId(provider);
+    return (providerId && PROVIDER_DIAGNOSTIC_CLASSIFIERS[providerId]?.(text)) ?? null;
 }
 
 const PASSTHROUGH_FAILURE_CLASSES: ReadonlySet<string> = new Set([

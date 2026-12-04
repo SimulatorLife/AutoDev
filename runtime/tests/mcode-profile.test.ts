@@ -19,7 +19,7 @@ The four concerns are kept apart:
 */
 
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -27,7 +27,13 @@ import test from "node:test";
 import { parseJsoncObject } from "@simulatorlife/autodev-data/files";
 
 import { extractHookToolCall } from "../src/hooks/hook-payload.ts";
-import { materializeMcodeProfile, renderMcodeProfileArtifacts, toMcodeHookMatcher, toMcodePermissionEntry } from "../src/platform/mcode-profile.ts";
+import {
+    materializeMcodeProfile,
+    mcodeSignedInRegions,
+    renderMcodeProfileArtifacts,
+    toMcodeHookMatcher,
+    toMcodePermissionEntry
+} from "../src/platform/mcode-profile.ts";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "..", "..");
 const collator = new Intl.Collator();
@@ -338,7 +344,7 @@ test("the MiniMax Code profile removes the superseded projection files", () => {
     }
 });
 
-test("the MiniMax Code profile links the operator's own configuration", () => {
+test("the MiniMax Code profile links the operator's configuration but owns a private credential home", () => {
     const home = mkdtempSync(path.join(tmpdir(), "autodev-mcode-home-"));
     const profileDirectory = path.join(home, "providers", "mcode");
     try {
@@ -354,9 +360,59 @@ test("the MiniMax Code profile links the operator's own configuration", () => {
             home
         });
         assert.equal(readFileSync(path.join(profileDirectory, "config.yaml"), "utf8"), "defaultModel: minimax/MiniMax-M3\n");
-        assert.equal(existsSync(path.join(profileDirectory, "auth")), true);
+        // MiniMax Code refuses a credential home with a linked component.
+        const authHome = lstatSync(path.join(profileDirectory, "auth"));
+        assert.equal(authHome.isSymbolicLink(), false);
+        assert.equal(authHome.isDirectory(), true);
+        assert.equal(authHome.mode & 0o777, 0o700);
     } finally {
         rmSync(home, { recursive: true, force: true });
+    }
+});
+
+test("an earlier profile's credential link is replaced without touching the operator's credential", () => {
+    const home = mkdtempSync(path.join(tmpdir(), "autodev-mcode-home-"));
+    const profileDirectory = path.join(home, "providers", "mcode");
+    try {
+        const operatorAuth = path.join(home, ".minimax", "auth");
+        mkdirSync(operatorAuth, { recursive: true, mode: 0o700 });
+        writeFileSync(path.join(operatorAuth, "auth.lock"), "");
+        mkdirSync(profileDirectory, { recursive: true, mode: 0o700 });
+        symlinkSync(operatorAuth, path.join(profileDirectory, "auth"));
+        const check = materializeMcodeProfile({ repositoryRoot: REPO_ROOT, profileDirectory, home, check: true });
+        assert.ok(check.drifted.includes(path.join(profileDirectory, "auth")));
+        materializeMcodeProfile({ repositoryRoot: REPO_ROOT, profileDirectory, home });
+        assert.equal(lstatSync(path.join(profileDirectory, "auth")).isDirectory(), true);
+        assert.equal(existsSync(path.join(operatorAuth, "auth.lock")), true);
+        // A second reconciliation keeps the managed sign-in in place.
+        const signedIn = path.join(profileDirectory, "auth", "prod", "en", "mcode-public");
+        mkdirSync(signedIn, { recursive: true, mode: 0o700 });
+        writeFileSync(path.join(signedIn, "auth-state.json"), JSON.stringify({ status: "authenticated" }));
+        materializeMcodeProfile({ repositoryRoot: REPO_ROOT, profileDirectory, home });
+        assert.deepEqual(mcodeSignedInRegions(profileDirectory), ["en"]);
+        assert.deepEqual(materializeMcodeProfile({ repositoryRoot: REPO_ROOT, profileDirectory, home, check: true }).drifted, []);
+    } finally {
+        rmSync(home, { recursive: true, force: true });
+    }
+});
+
+test("only a usable MiniMax Code OAuth state counts as signed in", () => {
+    const profileDirectory = mkdtempSync(path.join(tmpdir(), "autodev-mcode-signin-"));
+    try {
+        assert.deepEqual(mcodeSignedInRegions(profileDirectory), []);
+        for (const [region, status] of [
+            ["en", "authorizing"],
+            ["cn", "refreshing"]
+        ] as const) {
+            const namespace = path.join(profileDirectory, "auth", "prod", region, "mcode-public");
+            mkdirSync(namespace, { recursive: true });
+            writeFileSync(path.join(namespace, "auth-state.json"), JSON.stringify({ status }));
+        }
+        assert.deepEqual(mcodeSignedInRegions(profileDirectory), ["cn"]);
+        writeFileSync(path.join(profileDirectory, "auth", "prod", "cn", "mcode-public", "auth-state.json"), "{not json");
+        assert.deepEqual(mcodeSignedInRegions(profileDirectory), []);
+    } finally {
+        rmSync(profileDirectory, { recursive: true, force: true });
     }
 });
 

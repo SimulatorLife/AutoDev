@@ -2011,6 +2011,70 @@ test("a definitively rejected ACP startup falls back once without replaying a su
     }
 });
 
+test("MiniMax Code's credential-store refusal at session/new cools the provider down and falls back before any prompt", async () => {
+    const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: { MINIMAX_API_KEY: "fixture" } });
+    for (const provider of policy.providerIds()) {
+        policy.setProviderAssignment(provider, "subagent", {
+            priority: provider === "minimax" ? 1 : provider === "claude" ? 2 : "disabled",
+            model: null
+        });
+    }
+    const launches: string[] = [];
+    const prompts: string[] = [];
+    const closed: string[] = [];
+    COOLDOWNS.clear("minimax");
+    COOLDOWNS.clear("claude");
+    const manager = new XacpxSessionManager({
+        policy,
+        acpTransportFactory: (launch) => {
+            launches.push(launch.provider);
+            return {
+                target: new AgentApp({ name: "mcode-credential-store-fixture" })
+                    .onRequest(AGENT_METHODS.initialize, async () => ({
+                        protocolVersion: PROTOCOL_VERSION,
+                        agentCapabilities: { loadSession: false }
+                    }))
+                    .onRequest(AGENT_METHODS.session_new, async () => {
+                        // MiniMax Code's own refusal when a credential-home
+                        // component is a link; the SDK carries it as data.details.
+                        if (launch.provider === "mcode") throw new Error("The OAuth credential file permissions are not private.");
+                        return { sessionId: "credential-store-" + launch.provider };
+                    })
+                    .onRequest(AGENT_METHODS.session_prompt, async ({ params, client }) => {
+                        prompts.push(launch.provider);
+                        await client.notify("session/update", {
+                            sessionId: params.sessionId,
+                            update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "PONG" } }
+                        });
+                        return { stopReason: "end_turn" };
+                    })
+                    .onRequest(AGENT_METHODS.session_close, async () => ({})),
+                close: async () => {
+                    closed.push(launch.provider);
+                }
+            };
+        }
+    });
+    try {
+        const result = await manager.executeTurn({
+            sessionId: "mcode-credential-store",
+            role: "worker",
+            cwd: REPO_ROOT,
+            systemPrompt: "Worker",
+            promptOrTask: "PONG"
+        });
+        assert.deepEqual(launches, ["mcode", "claude"]);
+        assert.deepEqual(prompts, ["claude"]);
+        assert.ok(closed.includes("mcode"), "the refused executor is settled before fallback");
+        assert.equal(result.session.provider, "claude");
+        assert.equal(COOLDOWNS.get("minimax")?.failureClass, "authentication");
+    } finally {
+        await manager.closeAllSessions();
+        COOLDOWNS.clear("minimax");
+        COOLDOWNS.clear("claude");
+    }
+});
+
 test("managed session reservation survives cancellation until the executor settles", async () => {
     const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} });
     const provider = "opencli-chatgpt";

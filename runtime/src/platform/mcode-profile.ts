@@ -25,9 +25,16 @@ contract, and MiniMax Code merges session servers over profile servers by
 name; a profile-level server list would therefore expose servers to roles
 that do not hold them.
 
-The profile links the operator's own MiniMax Code `config.yaml` and `auth`
-directory, so a session runs with the models and credentials the operator
-already configured without copying secrets into AutoDev's tree.
+The profile links the operator's own MiniMax Code `config.yaml`, so a
+session runs with the models the operator already configured. It owns a
+private `auth` directory of its own, signed in once with
+`MINIMAX_DATA_DIR=<profile> mcode login`: MiniMax Code derives its
+credential home as `<data dir>/auth`, refuses any path component that is a
+link (reporting "The OAuth credential file permissions are not private."),
+and keys its Keychain credential by that home, so the operator's credential
+can be neither linked nor copied -- a copy would fork a rotating refresh
+token. An earlier profile's `auth` link is replaced by the private
+directory; the operator's credential it pointed at is never touched.
 
 The same canonical projection also enrolls the operator's standalone
 profile (`~/.minimax`, read by the MiniMax Code desktop app and the
@@ -39,6 +46,7 @@ and the two profiles must never overlap.
 */
 
 import {
+    chmodSync,
     existsSync,
     lstatSync,
     mkdirSync,
@@ -64,6 +72,7 @@ const PROFILE_HOOKS_FILE = "hooks.json";
 const PROFILE_PERMISSION_FILE = "permission.json";
 const PROFILE_MCP_FILE = "mcp.json";
 const OBSOLETE_PROFILE_FILES = ["permissions.json", "mcp.json"] as const;
+const MCODE_AUTH_DIRECTORY = "auth";
 const EXECUTION_CONTRACT_RELATIVE = path.join("config", "execution-contract.json");
 const RUN_SCOPED_MCP_SERVERS = new Set(["playtest"]);
 const MCP_SERVER_NAME_PATTERN = /^[A-Za-z0-9_.-]+$/u;
@@ -456,6 +465,61 @@ function reconcileProfileLinks(links: ReadonlyArray<readonly [string, string]>, 
     return drifted;
 }
 
+/**
+Keep the managed profile's credential home a real, owner-only directory.
+A link (an earlier profile linked the operator's `auth`) is removed --
+`unlinkSync` never follows it, so the operator's credential is untouched --
+and a directory that already holds the managed sign-in is kept, only its
+mode is narrowed.
+*/
+function reconcilePrivateAuthHome(authHome: string, options: { readonly check?: boolean }): string[] {
+    let current: ReturnType<typeof lstatSync> | undefined;
+    try {
+        current = lstatSync(authHome);
+    } catch {
+        current = undefined;
+    }
+    const isPrivateDirectory = current?.isDirectory() === true && (current.mode & 0o777) === 0o700;
+    if (isPrivateDirectory) return [];
+    if (options.check) return [authHome];
+    if (current?.isSymbolicLink() === true) unlinkSync(authHome);
+    else if (current !== undefined && !current.isDirectory()) rmSync(authHome, { force: true });
+    mkdirSync(authHome, { recursive: true, mode: 0o700 });
+    chmodSync(authHome, 0o700);
+    return [];
+}
+
+/**
+MiniMax Code's OAuth states that carry a usable credential. Every other
+state (`anonymous`, `authorizing`, `expired`, `error`, ...) needs a sign-in
+before an ACP `session/new` can succeed.
+*/
+const MCODE_SIGNED_IN_STATES: ReadonlySet<string> = new Set(["authenticated", "refreshing"]);
+
+/**
+The MiniMax Code regions whose OAuth state lives under
+`auth/prod/<region>/mcode-public` (`MAVIS_REGION`, `en` for global).
+*/
+const MCODE_AUTH_REGIONS = ["en", "cn"] as const;
+
+/**
+The regions in which a MiniMax Code profile holds a signed-in OAuth
+credential, read from MiniMax Code's own non-secret `auth-state.json`.
+This is readiness evidence only; the ACP `auth_required` verdict at
+`session/new` stays authoritative.
+*/
+export function mcodeSignedInRegions(profileDirectory: string): string[] {
+    return MCODE_AUTH_REGIONS.filter((region) => {
+        const statePath = path.join(profileDirectory, MCODE_AUTH_DIRECTORY, "prod", region, "mcode-public", "auth-state.json");
+        try {
+            const state: unknown = JSON.parse(readFileSync(statePath, "utf8"));
+            return isRecord(state) && typeof state.status === "string" && MCODE_SIGNED_IN_STATES.has(state.status);
+        } catch {
+            return false;
+        }
+    });
+}
+
 function removeObsoleteProfileFiles(
     profileDirectory: string,
     options: { readonly check?: boolean }
@@ -548,13 +612,10 @@ export function materializeMcodeProfile(options: {
         ],
         { check: isCheck }
     );
-    const links = reconcileProfileLinks(
-        [
-            [path.join(profileDirectory, "config.yaml"), path.join(operatorProfile, "config.yaml")],
-            [path.join(profileDirectory, "auth"), path.join(operatorProfile, "auth")]
-        ],
-        { check: isCheck }
-    );
+    const links = reconcileProfileLinks([[path.join(profileDirectory, "config.yaml"), path.join(operatorProfile, "config.yaml")]], {
+        check: isCheck
+    });
+    const authHome = reconcilePrivateAuthHome(path.join(profileDirectory, MCODE_AUTH_DIRECTORY), { check: isCheck });
     const obsolete = removeObsoleteProfileFiles(profileDirectory, {
         check: isCheck
     });
@@ -562,7 +623,7 @@ export function materializeMcodeProfile(options: {
     return {
         profileDirectory,
         written: files.written,
-        drifted: [...files.drifted, ...links, ...obsolete.drifted],
+        drifted: [...files.drifted, ...links, ...authHome, ...obsolete.drifted],
         removed: obsolete.removed
     };
 }

@@ -2,7 +2,13 @@ import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, readlink
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 
-import { renderAgentDirectory, renderBridgeMcpCatalogue, renderExecutionContract, runBridgeMcpCatalogue, runCompose } from "@simulatorlife/autodev-runtime/config";
+import {
+    renderAgentDirectory,
+    renderBridgeMcpCatalogue,
+    renderExecutionContract,
+    runBridgeMcpCatalogue,
+    runCompose
+} from "@simulatorlife/autodev-runtime/config";
 import { autodevHome } from "@simulatorlife/autodev-runtime/shared/autodev-home";
 import { listBundledPlugins } from "@simulatorlife/autodev-runtime/shared/bundled-plugins";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
@@ -64,7 +70,7 @@ import {
     REQUIRED_INSTALL_KEYCHAIN_SECRETS
 } from "./install-state.ts";
 import { doesLaunchAgentMatch, resolveLaunchAgentValues } from "./macos/launchagent.ts";
-import { reconcileMcodeProfiles } from "./mcode-profile.ts";
+import { mcodeSignedInRegions, reconcileMcodeProfiles } from "./mcode-profile.ts";
 import { unavailableServers } from "./mcp-gateway-policy-review.ts";
 import { doesRuntimeFileMatch, doesRuntimeLinkMatch, doesSkillLinkMatch, runRulesyncGenerate, runtimeTarget } from "./runtime-files.ts";
 import { stalePaths } from "./runtime-reconciliation.ts";
@@ -715,6 +721,12 @@ function checkMcodeProfile(paths: RunInstallPaths, failures: { value: number }):
             return;
         }
         writeLine(`ok MiniMax Code profile (${profileDirectory}) generated from ${paths.repositoryRoot}/.rulesync`);
+        // The managed profile owns its own OAuth credential; until it is
+        // signed in, every mcode ACP session/new is refused as sign-in
+        // required and the Router routes around the provider.
+        const signedIn = mcodeSignedInRegions(profileDirectory);
+        if (signedIn.length > 0) writeLine(`ok MiniMax Code profile signed in (${signedIn.join(", ")})`);
+        else writeLine(`unavailable-provider mcode is not signed in; run: MINIMAX_DATA_DIR=${profileDirectory} mcode login --region global`);
         if (operator.profileDirectory === null) {
             writeLine("ok MiniMax Code operator profile absent; nothing to enroll");
         } else if (operator.conflicts.length > 0) {
