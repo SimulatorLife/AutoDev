@@ -1,12 +1,17 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
 
+import type { AgentDefinition, ControlApiProviderRecord, ControlApiWorkspaceRecord, McpServerResource } from "@simulatorlife/autodev-core";
 import { type ColumnDef } from "@tanstack/react-table";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { DataTable, type DataTableFeatures } from "../src/components/tables/DataTable.ts";
+import { AgentsView } from "../src/features/agents/AgentsView.ts";
+import { McpsView } from "../src/features/mcps/McpsView.ts";
+import { providerQuotaView } from "../src/features/providers/ProviderQuota.ts";
+import { providerColumns } from "../src/features/providers/ProviderTableColumns.ts";
+import { WorkspacesView } from "../src/features/workspaces/WorkspacesView.ts";
 
 /**
 A list table has to fit the column it is given.
@@ -87,78 +92,140 @@ test("a table's declared width is the sum of its column weights", () => {
     assert.match(markup, /min-width:\s*547px/u, "the table's minimum width is the sum of the column weights");
 });
 
-function sourceOf(relativePath: string): string {
-    return readFileSync(new URL(relativePath, import.meta.url), "utf8");
-}
-
 /**
-The columns a view declares, and the budget they add up to.
+The width a rendered table asks the browser for.
 
-The slice is the view's own column list, so a weight belonging to another
-table in the same file -- the providers page has a second one for its model
-catalogue -- is not counted here.
+`DataTable` writes the sum of its column weights as the table's `min-width`
+(the test above proves that). Reading it from the rendered view measures the
+columns the view really builds -- including the default weight a column gets
+when it declares none -- rather than the text of the file that declares them,
+so moving or reformatting a column list cannot break or blind this check.
 */
-function declaredBudget(relativePath: string, from: string, to: string): { readonly total: number; readonly weights: readonly number[] } {
-    const source = sourceOf(relativePath);
-    const start = source.indexOf(from);
-    assert.notEqual(
-        start,
-        -1,
-        `${relativePath} no longer declares its columns where this test looks ` +
-            `for them ("${from}"). The columns moved: update this test to the new ` +
-            "place rather than deleting the check."
-    );
-    const end = source.indexOf(to, start);
-    assert.notEqual(
-        end,
-        -1,
-        `${relativePath} no longer ends its column list where this test looks ` +
-            `for it ("${to}"). Update this test to the new place rather than ` +
-            "deleting the check."
-    );
-    const slice = source.slice(start, end);
-    const weights = Array.from(slice.matchAll(/weight:\s*(\d+)/gu), (match) => Number(match[1]));
-    assert.notEqual(weights.length, 0, `${relativePath} declares no column weights in the slice this test reads`);
-    return { total: weights.reduce((sum, weight) => sum + weight, 0), weights };
+function declaredWidth(markup: string): number {
+    const widths = Array.from(markup.matchAll(/min-width:\s*(\d+)px/gu), (match) => Number(match[1]));
+    assert.equal(widths.length, 1, "expected the view to render exactly one list table");
+    return widths[0] ?? NaN;
 }
 
-const VIEWS = [
+const NO_CONVERGENCE = {
+    convergence: "not-observed" as const,
+    desiredGeneration: null,
+    observedGeneration: null,
+    lastApplyAt: null,
+    lastObservationAt: null,
+    lastError: null,
+    explanation: "Not observed."
+};
+
+const AGENT: AgentDefinition = {
+    id: "orchestrator",
+    role: "orchestrator",
+    kind: "orchestrator",
+    readOnly: false,
+    configured: true,
+    valid: null,
+    status: "configured",
+    convergence: "not-observed",
+    enablement: { kind: "observed", enabled: true, mutable: true, revision: "agent-revision-1" },
+    primaryModel: "autodev/orchestrator",
+    models: ["autodev/orchestrator"],
+    providers: ["codex"],
+    tools: [],
+    toolNames: []
+};
+
+const PROVIDER: ControlApiProviderRecord = {
+    id: "codex",
+    links: { usage: null, documentation: null },
+    route: null,
+    credential: { envKey: null, configured: false },
+    disabled: false,
+    roles: {
+        orchestrator: { priority: "disabled", model: null, mutable: false, convergence: NO_CONVERGENCE },
+        subagent: { priority: "disabled", model: null, mutable: false, convergence: NO_CONVERGENCE }
+    },
+    agentLimits: null,
+    agentModels: [],
+    models: [],
+    priorities: [],
+    orchestratorReasoningEffort: null,
+    health: {
+        cooldown: null,
+        failureStreak: 0,
+        probeFailureStreak: 0,
+        lastCheck: null,
+        inFlightRequests: 0,
+        activeAgents: 0,
+        attempts: 0,
+        successes: 0,
+        failures: 0,
+        lastSuccessAt: null,
+        lastFailure: null
+    },
+    reconciliation: { status: NO_CONVERGENCE, history: [] }
+};
+
+const MCP_SERVER: McpServerResource = {
+    name: "commands",
+    enabled: true,
+    transport: "stdio",
+    targetOverrides: [],
+    declared: true,
+    roles: ["worker"]
+};
+
+const WORKSPACE: ControlApiWorkspaceRecord = {
+    id: "SimulatorLife/AutoDev",
+    baseBranch: "main",
+    enabled: true,
+    agentRoles: null,
+    configuration: { status: "configured" },
+    runtime: { status: "not-observed" }
+};
+
+const UNAVAILABLE = { status: "unavailable", message: "Not observed." } as const;
+
+const VIEWS: readonly { readonly name: string; readonly render: () => React.ReactElement }[] = [
     {
         name: "the agents table",
-        path: "../src/features/agents/AgentsView.ts",
-        from: "const columns: ColumnDef<DataTableFeatures, AgentDefinition>[] = [",
-        to: "\n    ];"
+        render: () => React.createElement(AgentsView, { agents: [AGENT], executionContractObserved: true })
     },
     {
         name: "the providers table",
-        path: "../src/features/providers/ProviderTableColumns.ts",
-        from: "export function providerColumns(",
-        to: "export function modelColumns("
+        render: () =>
+            React.createElement(DataTable<ControlApiProviderRecord>, {
+                data: [PROVIDER],
+                columns: providerColumns("/providers", null, UNAVAILABLE, UNAVAILABLE, providerQuotaView(null)),
+                keyExtractor: (provider) => provider.id,
+                emptyMessage: "No providers."
+            })
     },
     {
         name: "the MCPs table",
-        path: "../src/features/mcps/McpsView.ts",
-        from: "const columns: ColumnDef<DataTableFeatures, McpServerResource>[] = [",
-        to: "\n    ];"
+        render: () => React.createElement(McpsView, { servers: [MCP_SERVER], runtime: null, sourceValidity: true, validationIssues: [] })
     },
     {
         name: "the workspaces table",
-        path: "../src/features/workspaces/WorkspacesView.ts",
-        from: "const columns: ColumnDef<DataTableFeatures, ControlApiWorkspaceRecord>[] = [",
-        to: "\n    ];"
+        render: () =>
+            React.createElement(WorkspacesView, {
+                workspaces: [WORKSPACE],
+                approvals: new Map(),
+                revision: "a".repeat(64),
+                catalogStatus: "valid"
+            })
     }
-] as const;
+];
 
 for (const view of VIEWS) {
     test(`${view.name} declares a budget that fits the content column`, () => {
-        const { total, weights } = declaredBudget(view.path, view.from, view.to);
+        const total = declaredWidth(renderToStaticMarkup(view.render()));
 
         assert.ok(
             total <= CONTENT_COLUMN_AT_1440,
-            `${view.name} declares a budget of ${String(total)}px ` +
-                `(${weights.join(" + ")}) against a ${String(CONTENT_COLUMN_AT_1440)}px ` +
-                "content column, so its last column is off the page. Narrow a column " +
-                "that has slack, or narrow the content it does not need."
+            `${view.name} declares a budget of ${String(total)}px against a ` +
+                `${String(CONTENT_COLUMN_AT_1440)}px content column, so its last column ` +
+                "is off the page. Narrow a column that has slack, or narrow the content " +
+                "it does not need."
         );
     });
 }
