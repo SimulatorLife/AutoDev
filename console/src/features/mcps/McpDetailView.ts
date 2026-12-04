@@ -350,20 +350,19 @@ function ObservedActivity({
             observationAvailable
         });
     }
-    return React.createElement(
-        "div",
-        { className: FLEX_COLUMN_DETAILS_CLASS },
+    const averageDurationText = `${String(Math.round(observation.averageDurationMs))} ms`;
+    const summaryList = React.createElement(
+        "dl",
+        { className: "grid grid-cols-1 gap-2 sm:grid-cols-2" },
+        React.createElement(FieldBox, { label: "Observed calls" }, String(observation.toolCalls)),
+        React.createElement(FieldBox, { label: "Average call duration" }, averageDurationText),
         React.createElement(
-            "dl",
-            { className: "grid grid-cols-1 gap-2 sm:grid-cols-2" },
-            React.createElement(FieldBox, { label: "Observed calls" }, String(observation.toolCalls)),
-            React.createElement(FieldBox, { label: "Average call duration" }, `${String(Math.round(observation.averageDurationMs))} ms`),
-            React.createElement(
-                FieldBox,
-                { label: "Roles observed" },
-                observation.roles.length === 0 ? NOT_OBSERVED_LABEL : observation.roles.map((role) => role.role).join(", ")
-            )
-        ),
+            FieldBox,
+            { label: "Roles observed" },
+            observation.roles.length === 0 ? NOT_OBSERVED_LABEL : observation.roles.map((role) => role.role).join(", ")
+        )
+    );
+    const roleList =
         observation.roles.length === 0
             ? null
             : React.createElement(
@@ -376,8 +375,8 @@ function ObservedActivity({
                           `${role.health}${role.lastSeenAt ? `, last seen ${role.lastSeenAt}` : ""}`
                       )
                   )
-              )
-    );
+              );
+    return React.createElement("div", { className: FLEX_COLUMN_DETAILS_CLASS }, summaryList, roleList);
 }
 
 /**
@@ -400,6 +399,12 @@ function ObservedFailures({
             observationAvailable
         });
     }
+    const failureList = React.createElement(
+        "dl",
+        { className: "grid grid-cols-1 gap-2 sm:grid-cols-2" },
+        React.createElement(FieldBox, { label: "Failed attempts" }, String(observation.failures)),
+        React.createElement(FieldBox, { label: "Last status" }, observation.lastStatus)
+    );
     return React.createElement(
         "div",
         { className: FLEX_COLUMN_DETAILS_CLASS },
@@ -407,12 +412,7 @@ function ObservedFailures({
             status: observation.failures > 0 ? "error" : "ready",
             label: observation.failures > 0 ? `Failures: ${String(observation.failures)}` : "No failures observed"
         }),
-        React.createElement(
-            "dl",
-            { className: "grid grid-cols-1 gap-2 sm:grid-cols-2" },
-            React.createElement(FieldBox, { label: "Failed attempts" }, String(observation.failures)),
-            React.createElement(FieldBox, { label: "Last status" }, observation.lastStatus)
-        ),
+        failureList,
         React.createElement(
             "p",
             { className: MUTED_META_CLASS },
@@ -525,6 +525,61 @@ export function McpDetailView({
                   })
               );
 
+    const transportLabel = `Transport: ${server.transport.toUpperCase()}`;
+    const pendingCallsLine = React.createElement("p", { className: "mt-2" }, React.createElement(McpPendingCalls, { runtime, server: server.name }));
+    const nativeTasksLine = React.createElement(
+        "p",
+        { className: "mt-1" },
+        React.createElement(McpServerNativeTasks, {
+            runtime,
+            server: server.name
+        })
+    );
+    const serverConfigList = React.createElement(
+        "dl",
+        { className: gridRowClass(2, "gap-3") },
+        React.createElement(
+            FieldBox,
+            {
+                label: "Transport",
+                valueClassName: "text-sm text-fg uppercase font-semibold"
+            },
+            server.transport
+        ),
+        server.command ? React.createElement(FieldBox, { label: "Command" }, server.command) : null,
+        server.args && server.args.length > 0
+            ? React.createElement(FieldBox, { label: "Arguments", className: "col-span-2" }, server.args.join(" "))
+            : null,
+        server.url ? React.createElement(FieldBox, { label: "Endpoint URL" }, server.url) : null,
+        server.cwd ? React.createElement(FieldBox, { label: "Working directory" }, server.cwd) : null,
+        server.envKeys && server.envKeys.length > 0
+            ? React.createElement(FieldBox, { label: "Environment keys (values withheld)" }, server.envKeys.join(", "))
+            : null,
+        server.defaultToolsApprovalMode
+            ? React.createElement(
+                  FieldBox,
+                  {
+                      label: "Default tools approval mode",
+                      valueClassName: "text-sm text-fg"
+                  },
+                  server.defaultToolsApprovalMode
+              )
+            : null
+    );
+    const serverIdentity = React.createElement(
+        "div",
+        null,
+        React.createElement(
+            "p",
+            {
+                className: ENTITY_EYEBROW_CLASS
+            },
+            "Model Context Protocol server"
+        ),
+        React.createElement(EntityTitle, { mono: true }, server.name),
+        React.createElement("p", { className: `mt-2 ${MONO_META_CLASS}` }, ".rulesync/mcp.jsonc")
+    );
+
     const panelsByTabId: Record<string, React.JSX.Element> = {
         overview: React.createElement(
             "section",
@@ -538,22 +593,15 @@ export function McpDetailView({
                 { className: NESTED_PANEL_CLASS },
                 React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Desired state"),
                 React.createElement(DesiredState, { enabled: server.enabled }),
-                React.createElement("p", { className: `mt-2 ${MUTED_META_CLASS}` }, `Transport: ${server.transport.toUpperCase()}`)
+                React.createElement("p", { className: `mt-2 ${MUTED_META_CLASS}` }, transportLabel)
             ),
             React.createElement(
                 "div",
                 { className: NESTED_PANEL_CLASS },
                 React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Runtime connection"),
                 React.createElement(McpConnectionBadge, { evidence: observation }),
-                React.createElement("p", { className: "mt-2" }, React.createElement(McpPendingCalls, { runtime, server: server.name })),
-                React.createElement(
-                    "p",
-                    { className: "mt-1" },
-                    React.createElement(McpServerNativeTasks, {
-                        runtime,
-                        server: server.name
-                    })
-                ),
+                pendingCallsLine,
+                nativeTasksLine,
                 React.createElement(
                     "p",
                     { className: `mt-2 ${MUTED_META_CLASS}` },
@@ -580,37 +628,7 @@ export function McpDetailView({
                 "data-section": "mcp-configuration"
             },
             React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Server configuration"),
-            React.createElement(
-                "dl",
-                { className: gridRowClass(2, "gap-3") },
-                React.createElement(
-                    FieldBox,
-                    {
-                        label: "Transport",
-                        valueClassName: "text-sm text-fg uppercase font-semibold"
-                    },
-                    server.transport
-                ),
-                server.command ? React.createElement(FieldBox, { label: "Command" }, server.command) : null,
-                server.args && server.args.length > 0
-                    ? React.createElement(FieldBox, { label: "Arguments", className: "col-span-2" }, server.args.join(" "))
-                    : null,
-                server.url ? React.createElement(FieldBox, { label: "Endpoint URL" }, server.url) : null,
-                server.cwd ? React.createElement(FieldBox, { label: "Working directory" }, server.cwd) : null,
-                server.envKeys && server.envKeys.length > 0
-                    ? React.createElement(FieldBox, { label: "Environment keys (values withheld)" }, server.envKeys.join(", "))
-                    : null,
-                server.defaultToolsApprovalMode
-                    ? React.createElement(
-                          FieldBox,
-                          {
-                              label: "Default tools approval mode",
-                              valueClassName: "text-sm text-fg"
-                          },
-                          server.defaultToolsApprovalMode
-                      )
-                    : null
-            ),
+            serverConfigList,
             React.createElement(
                 "div",
                 { className: "mt-4" },
@@ -787,19 +805,7 @@ export function McpDetailView({
             {
                 className: `flex flex-wrap items-start justify-between gap-4 ${DETAIL_PANEL_CLASS}`
             },
-            React.createElement(
-                "div",
-                null,
-                React.createElement(
-                    "p",
-                    {
-                        className: ENTITY_EYEBROW_CLASS
-                    },
-                    "Model Context Protocol server"
-                ),
-                React.createElement(EntityTitle, { mono: true }, server.name),
-                React.createElement("p", { className: `mt-2 ${MONO_META_CLASS}` }, ".rulesync/mcp.jsonc")
-            ),
+            serverIdentity,
             React.createElement(StatusBadge, {
                 status: server.declared ? CONFIGURED_STATUS : "invalid",
                 label: server.declared ? "Canonical declaration" : "Missing declaration"

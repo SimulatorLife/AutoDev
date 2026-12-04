@@ -93,13 +93,14 @@ export function toolUsageView({ state, usageLink }: { readonly state: ToolUsageS
             openUsage
         );
     }
+    const callsText = formatCount(state.calls);
     return React.createElement(
         "div",
         { className: "flex flex-col gap-3" },
         React.createElement(
             "dl",
             { className: "flex items-center gap-3" },
-            React.createElement(FieldBox, { label: "Calls (24h)" }, formatCount(state.calls)),
+            React.createElement(FieldBox, { label: "Calls (24h)" }, callsText),
             React.createElement(FieldBox, { label: "Errors (24h)" }, NOT_OBSERVED_LABEL)
         ),
         React.createElement(

@@ -969,7 +969,9 @@ export class OneJevLocalVisualPolicy implements PlaytestVisualPolicy {
             chunks.push(value);
         }
         try {
-            return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks.map((chunk) => Buffer.from(chunk)))));
+            const bodyBytes = Buffer.concat(chunks.map((chunk) => Buffer.from(chunk)));
+            const decodedBody = new TextDecoder("utf-8", { fatal: true }).decode(bodyBytes);
+            return JSON.parse(decodedBody);
         } catch {
             throw new OneJevLocalPolicyError(ONEJEV_PROTOCOL_ERROR_CODE, "The OneJev server returned invalid JSON.");
         }

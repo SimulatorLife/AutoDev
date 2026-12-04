@@ -59,6 +59,23 @@ export function WorkspacePlaytestApprovalForm({
 }: WorkspacePlaytestApprovalFormProperties): React.JSX.Element {
     const returnTo = workspacePath(workspaceId);
     const expectedRevision = priorApproval === null ? "" : String(priorApproval.revision);
+    const adapterImageDigestPlaceholder = "fixture/adapter@sha256:" + "f".repeat(64);
+    const allowedScenariosDefault = joined(priorApproval?.allowedScenarios);
+    const allowedPoliciesDefault = joined(priorApproval?.allowedPolicies);
+    const retentionDaysDefault = priorApproval === null ? undefined : String(priorApproval.retentionDays);
+    const resourceLimitFields = React.createElement(
+        "div",
+        { className: gridRowClass(3) },
+        ...WORKSPACE_PLAYTEST_LIMIT_FIELDS.map((field) =>
+            React.createElement(TextField, {
+                key: field.name,
+                name: field.name,
+                label: field.label,
+                defaultValue: priorApproval === null ? undefined : String(priorApproval.limits[field.name]),
+                testId: `workspace-approval-limit-${field.name}`
+            })
+        )
+    );
 
     return React.createElement(
         "form",
@@ -107,7 +124,7 @@ export function WorkspacePlaytestApprovalForm({
                 name: "adapterImageDigest",
                 label: "Adapter image digest (sha256:...)",
                 defaultValue: priorApproval?.adapterImageDigest,
-                placeholder: "fixture/adapter@sha256:" + "f".repeat(64),
+                placeholder: adapterImageDigestPlaceholder,
                 testId: "workspace-approval-image-digest"
             })
         ),
@@ -124,14 +141,14 @@ export function WorkspacePlaytestApprovalForm({
             React.createElement(TextField, {
                 name: "allowedScenarios",
                 label: "Allowed scenarios (comma-separated)",
-                defaultValue: joined(priorApproval?.allowedScenarios),
+                defaultValue: allowedScenariosDefault,
                 placeholder: "tutorial, level-1",
                 testId: "workspace-approval-allowed-scenarios"
             }),
             React.createElement(TextField, {
                 name: "allowedPolicies",
                 label: "Allowed policies (comma-separated)",
-                defaultValue: joined(priorApproval?.allowedPolicies),
+                defaultValue: allowedPoliciesDefault,
                 placeholder: "random, heuristic",
                 testId: "workspace-approval-allowed-policies"
             })
@@ -142,19 +159,7 @@ export function WorkspacePlaytestApprovalForm({
                 className: "flex flex-col gap-3 rounded border border-border p-3"
             },
             React.createElement("legend", { className: SECTION_HEADING_CLASS }, "Resource limits"),
-            React.createElement(
-                "div",
-                { className: gridRowClass(3) },
-                ...WORKSPACE_PLAYTEST_LIMIT_FIELDS.map((field) =>
-                    React.createElement(TextField, {
-                        key: field.name,
-                        name: field.name,
-                        label: field.label,
-                        defaultValue: priorApproval === null ? undefined : String(priorApproval.limits[field.name]),
-                        testId: `workspace-approval-limit-${field.name}`
-                    })
-                )
-            )
+            resourceLimitFields
         ),
         React.createElement(
             "div",
@@ -162,7 +167,7 @@ export function WorkspacePlaytestApprovalForm({
             React.createElement(TextField, {
                 name: "retentionDays",
                 label: "Retention (days)",
-                defaultValue: priorApproval === null ? undefined : String(priorApproval.retentionDays),
+                defaultValue: retentionDaysDefault,
                 testId: "workspace-approval-retention-days"
             }),
             React.createElement(SelectField, {

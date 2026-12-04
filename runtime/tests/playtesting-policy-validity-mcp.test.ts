@@ -68,7 +68,8 @@ function setupCheckout(): {
     readonly configuration: PlaytestGameConfig;
     readonly cleanup: () => void;
 } {
-    const root = mkdtempSync(path.join(realpathSync(tmpdir()), "playtest-policy-validity-"));
+    const temporaryDirectory = path.join(realpathSync(tmpdir()), "playtest-policy-validity-");
+    const root = mkdtempSync(temporaryDirectory);
     mkdirSync(path.join(root, ".autodev"));
     for (const filename of [
         "playtest.config.json",
@@ -316,7 +317,8 @@ interface Harness {
 }
 
 async function harness(approved: WorkspacePlaytestApproval, manifest: PlaytestCoverageManifest | null): Promise<Harness> {
-    const temporaryRoot = realpathSync(mkdtempSync(path.join(tmpdir(), "playtest-policy-validity-run-")));
+    const temporaryPrefix = path.join(tmpdir(), "playtest-policy-validity-run-");
+    const temporaryRoot = realpathSync(mkdtempSync(temporaryPrefix));
     const artifactsDirectory = path.join(temporaryRoot, "artifacts");
     mkdirSync(artifactsDirectory, { recursive: true });
     const artifacts = new PlaytestArtifactStore({

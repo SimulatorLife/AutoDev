@@ -59,69 +59,83 @@ function ProviderRoleState({ provider }: { readonly provider: ControlApiProvider
 
 export function ModelDetailView({ model, provider, modelDiscovery, runtime, controlFailed }: ModelDetailViewProperties): React.JSX.Element {
     const availability = providerModelAvailability(modelDiscovery, model.provider, model.id);
+    const modelUsageHref = `/usage?model=${encodeURIComponent(model.id)}`;
+    const modelIdentity = React.createElement(
+        "div",
+        null,
+        React.createElement(
+            "p",
+            {
+                className: ENTITY_EYEBROW_CLASS
+            },
+            "Model"
+        ),
+        React.createElement(EntityTitle, undefined, model.id),
+        model.displayName === null ? null : React.createElement("p", { className: `mt-1 ${MUTED_TEXT_CLASS}` }, model.displayName)
+    );
+    const usageLink = React.createElement(
+        NavigationLink,
+        {
+            href: modelUsageHref,
+            className: ACTION_LINK_CLASS
+        },
+        "View usage"
+    );
+    const modelHeader = React.createElement("div", { className: "flex flex-wrap items-start justify-between gap-4" }, modelIdentity, usageLink);
+    const enablementToggle = React.createElement(ModelToggle, {
+        provider: model.provider,
+        model: model.id,
+        enablement: model.enablement,
+        returnTo: modelPath(model.provider, model.id)
+    });
+    const convergenceBadge = React.createElement(ConvergenceBadge, {
+        convergence: model.enablement.convergence.convergence,
+        explanation: model.enablement.convergence.explanation,
+        desiredGeneration: model.enablement.convergence.desiredGeneration,
+        observedGeneration: model.enablement.convergence.observedGeneration,
+        lastError: model.enablement.convergence.lastError
+    });
+    // Desired-vs-actual state for the toggle above, kept separate from the
+    // toggle itself so "the model is enabled" and "we have observed that
+    // enablement converge" stay two independently evidenced statements.
+    const convergenceValue = React.createElement(DetailValue, { label: "Convergence" }, convergenceBadge);
+    const enablementGrid = React.createElement(DetailGrid, { columns: 2, className: "mt-4" }, convergenceValue);
+    const providerLink = React.createElement(
+        NavigationLink,
+        {
+            href: providerPath(model.provider),
+            className: `text-fg ${ENTITY_LINK_CLASS}`
+        },
+        model.provider
+    );
+    const providerValue = React.createElement(DetailValue, { label: "Provider" }, providerLink);
+    const tiersValue = React.createElement(DetailValue, { label: "Tiers" }, model.tiers.length === 0 ? "Not mapped" : model.tiers.join(", "));
+    const activeAgentsValue = React.createElement(
+        DetailValue,
+        { label: "Active agents" },
+        React.createElement(
+            "span",
+            {
+                title: liveAgentRoleBreakdown(runtime?.liveAgents, "byModelRole", `${model.provider}/${model.id}`)
+            },
+            liveAgentCount(runtime?.liveAgents, "byModel", `${model.provider}/${model.id}`)
+        )
+    );
+    const providerRolesValue = React.createElement(DetailValue, { label: "Provider roles" }, React.createElement(ProviderRoleState, { provider }));
+    const routingGrid = React.createElement(DetailGrid, { columns: 2 }, providerValue, tiersValue, activeAgentsValue, providerRolesValue);
     return React.createElement(
         PageBody,
         { feature: "model-detail" },
         React.createElement(LiveCountRefresh),
-        React.createElement(
-            "section",
-            { className: DETAIL_PANEL_CLASS },
-            React.createElement(
-                "div",
-                { className: "flex flex-wrap items-start justify-between gap-4" },
-                React.createElement(
-                    "div",
-                    null,
-                    React.createElement(
-                        "p",
-                        {
-                            className: ENTITY_EYEBROW_CLASS
-                        },
-                        "Model"
-                    ),
-                    React.createElement(EntityTitle, undefined, model.id),
-                    model.displayName === null ? null : React.createElement("p", { className: `mt-1 ${MUTED_TEXT_CLASS}` }, model.displayName)
-                ),
-                React.createElement(
-                    NavigationLink,
-                    {
-                        href: `/usage?model=${encodeURIComponent(model.id)}`,
-                        className: ACTION_LINK_CLASS
-                    },
-                    "View usage"
-                )
-            )
-        ),
+        React.createElement("section", { className: DETAIL_PANEL_CLASS }, modelHeader),
         controlFailed ? React.createElement(ControlFailureNotice) : null,
         React.createElement(
             "section",
             { className: DETAIL_PANEL_CLASS, "data-section": "model-enablement" },
             React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Enablement"),
             React.createElement(ProviderModelAvailabilityBadge, { availability }),
-            React.createElement(ModelToggle, {
-                provider: model.provider,
-                model: model.id,
-                enablement: model.enablement,
-                returnTo: modelPath(model.provider, model.id)
-            }),
-            // Desired-vs-actual state for the toggle above, kept separate from the
-            // toggle itself so "the model is enabled" and "we have observed that
-            // enablement converge" stay two independently evidenced statements.
-            React.createElement(
-                DetailGrid,
-                { columns: 2, className: "mt-4" },
-                React.createElement(
-                    DetailValue,
-                    { label: "Convergence" },
-                    React.createElement(ConvergenceBadge, {
-                        convergence: model.enablement.convergence.convergence,
-                        explanation: model.enablement.convergence.explanation,
-                        desiredGeneration: model.enablement.convergence.desiredGeneration,
-                        observedGeneration: model.enablement.convergence.observedGeneration,
-                        lastError: model.enablement.convergence.lastError
-                    })
-                )
-            ),
+            enablementToggle,
+            enablementGrid,
             React.createElement(
                 "p",
                 { className: `mt-3 ${MUTED_META_CLASS}` },
@@ -132,35 +146,7 @@ export function ModelDetailView({ model, provider, modelDiscovery, runtime, cont
             "section",
             { className: DETAIL_PANEL_CLASS, "data-section": "model-routing" },
             React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Routing"),
-            React.createElement(
-                DetailGrid,
-                { columns: 2 },
-                React.createElement(
-                    DetailValue,
-                    { label: "Provider" },
-                    React.createElement(
-                        NavigationLink,
-                        {
-                            href: providerPath(model.provider),
-                            className: `text-fg ${ENTITY_LINK_CLASS}`
-                        },
-                        model.provider
-                    )
-                ),
-                React.createElement(DetailValue, { label: "Tiers" }, model.tiers.length === 0 ? "Not mapped" : model.tiers.join(", ")),
-                React.createElement(
-                    DetailValue,
-                    { label: "Active agents" },
-                    React.createElement(
-                        "span",
-                        {
-                            title: liveAgentRoleBreakdown(runtime?.liveAgents, "byModelRole", `${model.provider}/${model.id}`)
-                        },
-                        liveAgentCount(runtime?.liveAgents, "byModel", `${model.provider}/${model.id}`)
-                    )
-                ),
-                React.createElement(DetailValue, { label: "Provider roles" }, React.createElement(ProviderRoleState, { provider }))
-            )
+            routingGrid
         )
     );
 }

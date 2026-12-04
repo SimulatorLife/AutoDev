@@ -641,7 +641,7 @@ test(
                     method: "tools/call",
                     params: { name: "typecheck", arguments: {}, task: { ttl: 30_000 } }
                 },
-                z.object({ task: z.object({ taskId: z.string() }).passthrough() }).passthrough()
+                createdTask
             );
             await waitUntil(() => existsSync(ready), "native command actually started");
             assert.equal(isHeld, true);
@@ -847,7 +847,8 @@ test(
         timeout: 40_000
     },
     async () => {
-        const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-command-shared-")));
+        const sharedFixturePrefix = path.join(tmpdir(), "autodev-command-shared-");
+        const root = realpathSync(mkdtempSync(sharedFixturePrefix));
         const base = scopeFixture(root);
         const payload = path.join(base.workspace, "large-input");
         writeFileSync(payload, "");
@@ -1501,7 +1502,8 @@ test("the registry proxy serves package metadata and tarballs, and nothing else"
             }
         }
     };
-    assert.deepEqual(JSON.parse(rewriteRegistryUrls(JSON.stringify(metadata), registry, endpoint)), {
+    const serializedMetadata = JSON.stringify(metadata);
+    assert.deepEqual(JSON.parse(rewriteRegistryUrls(serializedMetadata, registry, endpoint)), {
         ...metadata,
         versions: {
             ...metadata.versions,

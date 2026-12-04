@@ -446,7 +446,8 @@ test(
         timeout: 45_000
     },
     async (t) => {
-        const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-broker-crash-")));
+        const brokerCrashPrefix = path.join(tmpdir(), "autodev-broker-crash-");
+        const root = realpathSync(mkdtempSync(brokerCrashPrefix));
         t.after(() => rmSync(root, { recursive: true, force: true }));
         const scope = scopeFixture(root);
         const run = path.join(root, "run");
@@ -518,7 +519,8 @@ test(
     "confined command cannot inherit the supervisor recovery descriptor",
     { skip: process.platform !== "darwin" || !existsSync(SANDBOX) },
     async (t) => {
-        const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-supervisor-fd-")));
+        const supervisorFdPrefix = path.join(tmpdir(), "autodev-supervisor-fd-");
+        const root = realpathSync(mkdtempSync(supervisorFdPrefix));
         t.after(() => rmSync(root, { recursive: true, force: true }));
         const scope = scopeFixture(root);
         const run = path.join(root, "run");

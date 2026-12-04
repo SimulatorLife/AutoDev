@@ -394,8 +394,9 @@ export function ToolsView({ tools, coverage, validity, executionContractObserved
         {
             id: "name",
             header: "Tool",
-            cell: ({ row: { original: tool } }) =>
-                React.createElement(
+            cell: ({ row: { original: tool } }) => {
+                const href = toolDetailHref(listFilters, toolId(tool));
+                return React.createElement(
                     "div",
                     { className: "min-w-0" },
                     React.createElement(
@@ -404,7 +405,7 @@ export function ToolsView({ tools, coverage, validity, executionContractObserved
                             // The list's state travels with the entry, so the detail page's
                             // breadcrumb returns the operator to the list they came from
                             // rather than to the whole catalogue.
-                            href: toolDetailHref(listFilters, toolId(tool)),
+                            href,
                             className: MONO_ID_LINK_CLASS,
                             // The wire name, because that is what a row is identified by and
                             // what the href addresses. The visible text is only the tool's
@@ -428,7 +429,8 @@ export function ToolsView({ tools, coverage, validity, executionContractObserved
                               tool.description
                           )
                         : null
-                ),
+                );
+            },
             meta: {
                 align: "tokens",
                 // The cell stopped printing `mcp__<server>__` once Source took over
@@ -543,6 +545,99 @@ export function ToolsView({ tools, coverage, validity, executionContractObserved
         }
     ];
 
+    const sourceFilterChips = React.createElement(
+        "div",
+        {
+            className: "flex flex-wrap items-center gap-1.5 bg-surface border border-border p-1 rounded-lg"
+        },
+        SOURCE_FILTERS.map((source) =>
+            React.createElement(
+                NavigationLink,
+                {
+                    key: source,
+                    href: toolsSourceHref(listFilters, source),
+                    dataAttributes: { "data-source-filter": source },
+                    // The label is the console's word for the source, not the value
+                    // capitalised: the value is "mcp", and the Console says "MCP".
+                    className: `px-3 py-1 rounded text-xs font-medium transition-colors ${
+                        requestedSource === source || (source === "all" && !requestedSource)
+                            ? "bg-surface-raised text-accent"
+                            : `${MUTED_TEXT_CLASS} hover:text-fg`
+                    }`,
+                    // The selected chip is otherwise distinguishable only by its
+                    // background, which is no way to read a selection aloud.
+                    ...((requestedSource === source || (source === "all" && !requestedSource)) && {
+                        "aria-current": "true"
+                    })
+                },
+                TOOL_SOURCE_LABEL[source]
+            )
+        )
+    );
+    const roleFilterChips =
+        sortedRoles.length > 0
+            ? React.createElement(
+                  "div",
+                  {
+                      className: "flex flex-wrap items-center gap-1.5 bg-surface border border-border p-1 rounded-lg"
+                  },
+                  React.createElement("span", { className: `px-2 ${MUTED_META_CLASS}` }, "Role:"),
+                  React.createElement(
+                      NavigationLink,
+                      {
+                          href: toolsRoleHref(listFilters, ""),
+                          dataAttributes: { "data-role-filter": "all" },
+                          className: `px-3 py-1 rounded text-xs font-medium transition-colors ${
+                              requestedRole ? `${MUTED_TEXT_CLASS} hover:text-fg` : "bg-surface-raised text-accent"
+                          }`,
+                          // The selected chip is otherwise distinguishable only by its
+                          // background, which is no way to read a selection aloud.
+                          ...(!requestedRole && { "aria-current": "true" })
+                      },
+                      "All"
+                  ),
+                  sortedRoles.map((role) =>
+                      React.createElement(
+                          NavigationLink,
+                          {
+                              key: role,
+                              href: toolsRoleHref(listFilters, role),
+                              dataAttributes: { "data-role-filter": role },
+                              className: `px-3 py-1 rounded text-xs font-medium transition-colors ${
+                                  requestedRole === role ? "bg-surface-raised text-accent" : `${MUTED_TEXT_CLASS} hover:text-fg`
+                              }`,
+                              // The selected chip is otherwise distinguishable only by its
+                              // background, which is no way to read a selection aloud.
+                              ...(requestedRole === role && { "aria-current": "true" })
+                          },
+                          role
+                      )
+                  )
+              )
+            : null;
+    const catalogNote = React.createElement(
+        "div",
+        {
+            className: `flex items-center gap-4 ${note === null ? "justify-end" : "justify-between"} ${MUTED_META_CLASS}`
+        },
+        note === null ? null : React.createElement("span", null, note),
+        React.createElement(
+            NavigationLink,
+            {
+                href: usageLink,
+                className: ACTION_LINK_CLASS,
+                dataAttributes: { "data-tools-usage-link": "true" }
+            },
+            "View tool-call usage →"
+        )
+    );
+    const catalogTable = React.createElement<DataTableProperties<ToolCatalogItem>>(DataTable, {
+        data: filtered,
+        columns,
+        keyExtractor: (tool) => toolId(tool),
+        emptyMessage: toolEmptyMessage(validity, coverage, narrowed, executionContractObserved)
+    });
+
     return React.createElement(
         PageBody,
         {
@@ -622,79 +717,7 @@ export function ToolsView({ tools, coverage, validity, executionContractObserved
                 testId: "tools-search"
             })
         ),
-        React.createElement(
-            "div",
-            { className: "flex flex-wrap items-center justify-between gap-4" },
-            React.createElement(
-                "div",
-                {
-                    className: "flex flex-wrap items-center gap-1.5 bg-surface border border-border p-1 rounded-lg"
-                },
-                SOURCE_FILTERS.map((source) =>
-                    React.createElement(
-                        NavigationLink,
-                        {
-                            key: source,
-                            href: toolsSourceHref(listFilters, source),
-                            dataAttributes: { "data-source-filter": source },
-                            // The label is the console's word for the source, not the value
-                            // capitalised: the value is "mcp", and the Console says "MCP".
-                            className: `px-3 py-1 rounded text-xs font-medium transition-colors ${
-                                requestedSource === source || (source === "all" && !requestedSource)
-                                    ? "bg-surface-raised text-accent"
-                                    : `${MUTED_TEXT_CLASS} hover:text-fg`
-                            }`,
-                            // The selected chip is otherwise distinguishable only by its
-                            // background, which is no way to read a selection aloud.
-                            ...((requestedSource === source || (source === "all" && !requestedSource)) && {
-                                "aria-current": "true"
-                            })
-                        },
-                        TOOL_SOURCE_LABEL[source]
-                    )
-                )
-            ),
-            sortedRoles.length > 0
-                ? React.createElement(
-                      "div",
-                      {
-                          className: "flex flex-wrap items-center gap-1.5 bg-surface border border-border p-1 rounded-lg"
-                      },
-                      React.createElement("span", { className: `px-2 ${MUTED_META_CLASS}` }, "Role:"),
-                      React.createElement(
-                          NavigationLink,
-                          {
-                              href: toolsRoleHref(listFilters, ""),
-                              dataAttributes: { "data-role-filter": "all" },
-                              className: `px-3 py-1 rounded text-xs font-medium transition-colors ${
-                                  requestedRole ? `${MUTED_TEXT_CLASS} hover:text-fg` : "bg-surface-raised text-accent"
-                              }`,
-                              // The selected chip is otherwise distinguishable only by its
-                              // background, which is no way to read a selection aloud.
-                              ...(!requestedRole && { "aria-current": "true" })
-                          },
-                          "All"
-                      ),
-                      sortedRoles.map((role) =>
-                          React.createElement(
-                              NavigationLink,
-                              {
-                                  key: role,
-                                  href: toolsRoleHref(listFilters, role),
-                                  dataAttributes: { "data-role-filter": role },
-                                  className: `px-3 py-1 rounded text-xs font-medium transition-colors ${
-                                      requestedRole === role ? "bg-surface-raised text-accent" : `${MUTED_TEXT_CLASS} hover:text-fg`
-                                  }`,
-                                  // The selected chip is otherwise distinguishable only by its
-                                  // background, which is no way to read a selection aloud.
-                                  ...(requestedRole === role && { "aria-current": "true" })
-                              },
-                              role
-                          )
-                      )
-                  )
-                : null
-        ),
+        React.createElement("div", { className: "flex flex-wrap items-center justify-between gap-4" }, sourceFilterChips, roleFilterChips),
         React.createElement(FilterNotice, { filters: unappliedFilters }),
         React.createElement("p", { className: coverageBannerClasses(variant) }, coverageBanner(coverage, validity, executionContractObserved)),
         React.createElement(
@@ -710,28 +733,8 @@ export function ToolsView({ tools, coverage, validity, executionContractObserved
                 // outline found nothing between the page title and the table.
                 "Tool catalog"
             ),
-            React.createElement(
-                "div",
-                {
-                    className: `flex items-center gap-4 ${note === null ? "justify-end" : "justify-between"} ${MUTED_META_CLASS}`
-                },
-                note === null ? null : React.createElement("span", null, note),
-                React.createElement(
-                    NavigationLink,
-                    {
-                        href: usageLink,
-                        className: ACTION_LINK_CLASS,
-                        dataAttributes: { "data-tools-usage-link": "true" }
-                    },
-                    "View tool-call usage →"
-                )
-            ),
-            React.createElement<DataTableProperties<ToolCatalogItem>>(DataTable, {
-                data: filtered,
-                columns,
-                keyExtractor: (tool) => toolId(tool),
-                emptyMessage: toolEmptyMessage(validity, coverage, narrowed, executionContractObserved)
-            })
+            catalogNote,
+            catalogTable
         )
     );
 }

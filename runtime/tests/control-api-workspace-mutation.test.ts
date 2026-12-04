@@ -121,7 +121,8 @@ test("the workspaces read publishes the revision a write is compared against", a
     assert.equal(result.body?.catalogStatus, "valid");
     // The revision is the handle the write compares against, so it is the
     // sha256 of the catalog's exact bytes on disk.
-    assert.equal(result.body?.revision, sha256(readFileSync(path.join(options.repositoryRoot, "config", "workspaces.json"))));
+    const catalogBytes = readFileSync(path.join(options.repositoryRoot, "config", "workspaces.json"));
+    assert.equal(result.body?.revision, sha256(catalogBytes));
     assert.match(String(result.body?.revision), /^[a-f0-9]{64}$/u);
 
     // The catalog is the canonical source, and the Runtime reads it on every

@@ -403,6 +403,17 @@ export function SkillsView({
         }
     ];
 
+    const roleFilter =
+        assignmentRoles.length === 0
+            ? null
+            : React.createElement(AutoSubmitSelectField, {
+                  name: "role",
+                  label: "Role:",
+                  defaultValue: listFilters.role,
+                  testId: "skills-role",
+                  options: [{ value: "", label: "All roles" }, ...assignmentRoles.map((name) => ({ value: name, label: name }))]
+              });
+
     return React.createElement(
         PageBody,
         {
@@ -489,15 +500,7 @@ export function SkillsView({
                     summary: isNarrowed ? `Showing ${narrowed.length} of ${skills.length} skills` : undefined,
                     dataAttributes: { "data-feature-filter": "skills" }
                 },
-                assignmentRoles.length === 0
-                    ? null
-                    : React.createElement(AutoSubmitSelectField, {
-                          name: "role",
-                          label: "Role:",
-                          defaultValue: listFilters.role,
-                          testId: "skills-role",
-                          options: [{ value: "", label: "All roles" }, ...assignmentRoles.map((name) => ({ value: name, label: name }))]
-                      })
+                roleFilter
             ),
             React.createElement(
                 "h2",

@@ -217,46 +217,43 @@ function renderRecentSessions(scan: SessionFleetScanResponse | null, scanFailure
         const rollout = byId.get(row.id);
         return { ...row, ...(rollout && { rollout }) };
     });
+    const toolFailureTotal = Object.values(totals.toolFailuresByCategory).reduce((total, value) => total + value, 0);
+    const totalsGrid = React.createElement(
+        StatGrid,
+        { columns: 4 },
+        React.createElement(StatCard, {
+            title: "Sessions",
+            value: count(totals.sessions),
+            subtitle: `${count(totals.threads)} threads`
+        }),
+        React.createElement(StatCard, {
+            title: "Tokens",
+            value: tokens(totals.totalTokens),
+            subtitle: `${percent(totals.cacheHitPct)} cache-read`
+        }),
+        React.createElement(StatCard, {
+            title: "Cache drops",
+            value: count(totals.cacheDrops),
+            subtitle: `${count(totals.compactions)} compactions`
+        }),
+        React.createElement(StatCard, {
+            title: "Tool failures",
+            value: count(toolFailureTotal),
+            subtitle: `${count(totals.preToolUseReasons.length)} block reason(s)`
+        })
+    );
+    const recentSessionsTable = React.createElement<DataTableProperties<RecentSessionRow>>(DataTable, {
+        data: recent,
+        columns: sessionColumns(range),
+        keyExtractor: (row) => row.id,
+        emptyMessage: "No session evidence was observed.",
+        label: "Recent sessions"
+    });
     return React.createElement(
         "div",
         { className: "flex flex-col gap-6" },
-        panel(
-            scan.recentSessions ? "Rollout totals" : "Fleet totals",
-            React.createElement(
-                StatGrid,
-                { columns: 4 },
-                React.createElement(StatCard, {
-                    title: "Sessions",
-                    value: count(totals.sessions),
-                    subtitle: `${count(totals.threads)} threads`
-                }),
-                React.createElement(StatCard, {
-                    title: "Tokens",
-                    value: tokens(totals.totalTokens),
-                    subtitle: `${percent(totals.cacheHitPct)} cache-read`
-                }),
-                React.createElement(StatCard, {
-                    title: "Cache drops",
-                    value: count(totals.cacheDrops),
-                    subtitle: `${count(totals.compactions)} compactions`
-                }),
-                React.createElement(StatCard, {
-                    title: "Tool failures",
-                    value: count(Object.values(totals.toolFailuresByCategory).reduce((total, value) => total + value, 0)),
-                    subtitle: `${count(totals.preToolUseReasons.length)} block reason(s)`
-                })
-            )
-        ),
-        panel(
-            "Recent sessions",
-            React.createElement<DataTableProperties<RecentSessionRow>>(DataTable, {
-                data: recent,
-                columns: sessionColumns(range),
-                keyExtractor: (row) => row.id,
-                emptyMessage: "No session evidence was observed.",
-                label: "Recent sessions"
-            })
-        )
+        panel(scan.recentSessions ? "Rollout totals" : "Fleet totals", totalsGrid),
+        panel("Recent sessions", recentSessionsTable)
     );
 }
 
@@ -297,39 +294,38 @@ function renderHookDenials(
         return React.createElement("p", { className: MUTED_BODY_CLASS }, "The hook-denial summary could not be read.");
     }
     const summary = hooks.summary;
+    const sinceDisplay = React.createElement(InstantDisplay, {
+        value: summary.cutoff,
+        label: "Since"
+    });
+    const denialsSubtitle = React.createElement(React.Fragment, null, "Since ", sinceDisplay);
+    const policyCount = Object.keys(summary.byPolicy).length;
+    const roleCount = Object.keys(summary.byRole).length;
+    const denialsGrid = React.createElement(
+        StatGrid,
+        { columns: 3 },
+        React.createElement(StatCard, {
+            title: "PreToolUse denials",
+            value: count(summary.preToolUseDenials),
+            subtitle: denialsSubtitle
+        }),
+        React.createElement(StatCard, {
+            title: "Policies",
+            value: count(policyCount),
+            subtitle: `${count(roleCount)} role(s)`
+        })
+    );
+    const policyChartData = chartData(summary.byPolicy);
+    const roleChartData = chartData(summary.byRole);
     return React.createElement(
         "div",
         { className: "flex flex-col gap-6" },
         React.createElement("nav", { "aria-label": "Hook denial window", className: "flex flex-wrap gap-3" }, ...windowLinks),
-        panel(
-            "Hook denials",
-            React.createElement(
-                StatGrid,
-                { columns: 3 },
-                React.createElement(StatCard, {
-                    title: "PreToolUse denials",
-                    value: count(summary.preToolUseDenials),
-                    subtitle: React.createElement(
-                        React.Fragment,
-                        null,
-                        "Since ",
-                        React.createElement(InstantDisplay, {
-                            value: summary.cutoff,
-                            label: "Since"
-                        })
-                    )
-                }),
-                React.createElement(StatCard, {
-                    title: "Policies",
-                    value: count(Object.keys(summary.byPolicy).length),
-                    subtitle: `${count(Object.keys(summary.byRole).length)} role(s)`
-                })
-            )
-        ),
+        panel("Hook denials", denialsGrid),
         panel(
             "Denials by policy",
             React.createElement(BarChart, {
-                data: chartData(summary.byPolicy),
+                data: policyChartData,
                 label: "Denials by policy",
                 notObservedMessage: NO_HOOK_DENIAL_MESSAGE,
                 emptyMessage: NO_HOOK_DENIAL_MESSAGE,
@@ -339,7 +335,7 @@ function renderHookDenials(
         panel(
             "Denials by role",
             React.createElement(BarChart, {
-                data: chartData(summary.byRole),
+                data: roleChartData,
                 label: "Denials by role",
                 notObservedMessage: NO_HOOK_DENIAL_MESSAGE,
                 emptyMessage: NO_HOOK_DENIAL_MESSAGE,

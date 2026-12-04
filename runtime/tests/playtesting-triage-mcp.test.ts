@@ -75,7 +75,8 @@ interface Harness {
 }
 
 async function harness(rows: readonly PlaytestFinding[], role: PlaytestMcpSession["role"] = "operator"): Promise<Harness> {
-    const temporaryRoot = realpathSync(mkdtempSync(path.join(tmpdir(), "playtest-triage-run-")));
+    const temporaryPrefix = path.join(tmpdir(), "playtest-triage-run-");
+    const temporaryRoot = realpathSync(mkdtempSync(temporaryPrefix));
     const artifactsDirectory = path.join(temporaryRoot, "artifacts");
     mkdirSync(artifactsDirectory, { recursive: true });
     const artifacts = new PlaytestArtifactStore({

@@ -178,39 +178,44 @@ function ProvidersTab({
         (provider) => resolveProviderStatus(provider, quotaExhaustion.get(provider.id)).tone !== NOT_OBSERVED_STATUS,
         (provider) => resolveProviderStatus(provider, quotaExhaustion.get(provider.id)).verdict === "ready"
     );
+    const statCards = React.createElement(
+        StatGrid,
+        { columns: 4 },
+        React.createElement(StatCard, {
+            title: "Ready",
+            value: countValue(readiness),
+            subtitle: readiness.observed ? `of ${records.length} providers` : "Provider readiness was not observed"
+        }),
+        React.createElement(StatCard, {
+            title: "Disabled",
+            value: records.filter((provider) => provider.disabled).length,
+            subtitle: "Configuration preserved"
+        }),
+        React.createElement(StatCard, {
+            title: "Cooling down",
+            value: healthObserved && records.length > 0 ? records.filter((p) => p.health?.cooldown).length : NOT_OBSERVED_LABEL,
+            subtitle: healthObserved ? "Live router evidence" : "No router evidence"
+        }),
+        React.createElement(StatCard, {
+            title: "Active Agent Instances",
+            value: runtime?.liveAgents === undefined || runtime.liveAgents === null ? NOT_OBSERVED_LABEL : runtime.liveAgents.count,
+            subtitle:
+                runtime?.liveAgents === undefined || runtime.liveAgents === null ? "No live activity source" : "Runtime live sessions and subagents"
+        })
+    );
+    const providerTable = React.createElement<DataTableProperties<ControlApiProviderRecord>>(DataTable, {
+        data: records,
+        columns: providerColumns(providersPath("providers"), runtime?.liveAgents, modelDiscovery, versions, quota),
+        keyExtractor: (provider: ControlApiProviderRecord) => provider.id,
+        emptyMessage: "No providers are configured."
+    });
     return React.createElement(
         "div",
         {
             className: PAGE_SECTION_STACK_CLASS,
             "data-tab-panel": "providers"
         },
-        React.createElement(
-            StatGrid,
-            { columns: 4 },
-            React.createElement(StatCard, {
-                title: "Ready",
-                value: countValue(readiness),
-                subtitle: readiness.observed ? `of ${records.length} providers` : "Provider readiness was not observed"
-            }),
-            React.createElement(StatCard, {
-                title: "Disabled",
-                value: records.filter((provider) => provider.disabled).length,
-                subtitle: "Configuration preserved"
-            }),
-            React.createElement(StatCard, {
-                title: "Cooling down",
-                value: healthObserved && records.length > 0 ? records.filter((p) => p.health?.cooldown).length : NOT_OBSERVED_LABEL,
-                subtitle: healthObserved ? "Live router evidence" : "No router evidence"
-            }),
-            React.createElement(StatCard, {
-                title: "Active Agent Instances",
-                value: runtime?.liveAgents === undefined || runtime.liveAgents === null ? NOT_OBSERVED_LABEL : runtime.liveAgents.count,
-                subtitle:
-                    runtime?.liveAgents === undefined || runtime.liveAgents === null
-                        ? "No live activity source"
-                        : "Runtime live sessions and subagents"
-            })
-        ),
+        statCards,
         React.createElement(
             "section",
             { "data-section": "providers" },
@@ -224,12 +229,7 @@ function ProvidersTab({
                 // information.
                 "Configured Providers"
             ),
-            React.createElement<DataTableProperties<ControlApiProviderRecord>>(DataTable, {
-                data: records,
-                columns: providerColumns(providersPath("providers"), runtime?.liveAgents, modelDiscovery, versions, quota),
-                keyExtractor: (provider: ControlApiProviderRecord) => provider.id,
-                emptyMessage: "No providers are configured."
-            })
+            providerTable
         ),
         React.createElement(RoutingPriorityPanel, { providers })
     );
@@ -247,6 +247,38 @@ function ModelsTab({
     const modelRows = providerModelRows(models.status === "available" ? models.data.models : null, modelDiscovery);
     const unsupportedModels = unsupportedProviderModels(modelDiscovery);
     const summaries = providerDiscoverySummaries(modelDiscovery);
+    const discoveryList = React.createElement(
+        "ul",
+        {
+            className: "flex flex-col gap-2 list-none p-0 m-0",
+            "data-provider-model-discovery-list": "true"
+        },
+        ...summaries.map((summary) => {
+            const discovery = providerModelDiscoveryView(modelDiscovery, summary.provider);
+            return React.createElement(
+                "li",
+                {
+                    key: summary.provider,
+                    className: "flex flex-wrap items-center gap-2",
+                    "data-provider-discovery": summary.provider,
+                    "data-discovery-status": summary.status
+                },
+                React.createElement(ProviderLink, {
+                    provider: summary.provider
+                }),
+                React.createElement(ProviderModelDiscoveryBadge, {
+                    discovery
+                }),
+                summary.reason === null ? null : React.createElement("span", { className: MUTED_META_CLASS }, summary.reason)
+            );
+        })
+    );
+    const modelTable = React.createElement<DataTableProperties<ProviderModelRow>>(DataTable, {
+        data: modelRows,
+        columns: modelColumns(providersPath("models"), runtime?.liveAgents),
+        keyExtractor: (model: ProviderModelRow) => `${model.provider}/${model.id}`,
+        emptyMessage: "No routeable or configured provider models were reported by the available sources."
+    });
     return React.createElement(
         "div",
         {
@@ -290,32 +322,7 @@ function ModelsTab({
                           ? "Runtime has not reported provider model-discovery entries."
                           : "Provider availability is not observed."
                   )
-                : React.createElement(
-                      "ul",
-                      {
-                          className: "flex flex-col gap-2 list-none p-0 m-0",
-                          "data-provider-model-discovery-list": "true"
-                      },
-                      ...summaries.map((summary) => {
-                          const discovery = providerModelDiscoveryView(modelDiscovery, summary.provider);
-                          return React.createElement(
-                              "li",
-                              {
-                                  key: summary.provider,
-                                  className: "flex flex-wrap items-center gap-2",
-                                  "data-provider-discovery": summary.provider,
-                                  "data-discovery-status": summary.status
-                              },
-                              React.createElement(ProviderLink, {
-                                  provider: summary.provider
-                              }),
-                              React.createElement(ProviderModelDiscoveryBadge, {
-                                  discovery
-                              }),
-                              summary.reason === null ? null : React.createElement("span", { className: MUTED_META_CLASS }, summary.reason)
-                          );
-                      })
-                  )
+                : discoveryList
         ),
         React.createElement(
             "section",
@@ -330,12 +337,7 @@ function ModelsTab({
                     ? `Provider-reported availability is shown separately from routing assignments (${models.data.source}). A disabled model is skipped for every tier it serves.`
                     : "Provider-reported model availability is shown separately from Runtime routing state."
             ),
-            React.createElement<DataTableProperties<ProviderModelRow>>(DataTable, {
-                data: modelRows,
-                columns: modelColumns(providersPath("models"), runtime?.liveAgents),
-                keyExtractor: (model: ProviderModelRow) => `${model.provider}/${model.id}`,
-                emptyMessage: "No routeable or configured provider models were reported by the available sources."
-            })
+            modelTable
         ),
         unsupportedModels.length === 0
             ? null

@@ -34,7 +34,8 @@ const liveAutodevHome = join(liveHome, ".autodev");
 const isPreserveLiveEnvironment = process.env.AUTODEV_TEST_PRESERVE_STATE === "1";
 
 if (!isPreserveLiveEnvironment && (!process.env.CODEX_HOME?.trim() || isWithinOrEqual(liveCodexHome, process.env.CODEX_HOME))) {
-    process.env.CODEX_HOME = realpathSync(mkdtempSync(join(tmpdir(), "autodev-test-codex-home-")));
+    const codexHomePrefix = join(tmpdir(), "autodev-test-codex-home-");
+    process.env.CODEX_HOME = realpathSync(mkdtempSync(codexHomePrefix));
 }
 
 if (
@@ -49,7 +50,8 @@ if (
     !isPreserveLiveEnvironment &&
     (process.env.CODEX_ROUTER_STATE_FILE === undefined || isWithinOrEqual(liveCodexHome, process.env.CODEX_ROUTER_STATE_FILE))
 ) {
-    process.env.CODEX_ROUTER_STATE_FILE = join(mkdtempSync(join(tmpdir(), "autodev-test-router-state-")), "codex-router-state.json");
+    const routerStateDirectory = mkdtempSync(join(tmpdir(), "autodev-test-router-state-"));
+    process.env.CODEX_ROUTER_STATE_FILE = join(routerStateDirectory, "codex-router-state.json");
 }
 
 // Strip inherited live Runtime listener, socket, control-plane, and telemetry

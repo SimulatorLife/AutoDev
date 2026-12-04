@@ -241,6 +241,41 @@ export function McpsView({ servers, runtime, validationIssues, sourceValidity }:
     const observedServers = runtime?.observedServers ?? null;
     const readyServers = runtime?.health?.ready ?? null;
 
+    const statCards = React.createElement(
+        StatGrid,
+        { columns: 3 },
+        React.createElement(StatCard, {
+            title: "Configured MCPs",
+            value: sourceValidity === true ? servers.length : sourceValidity === false ? "Invalid" : NOT_OBSERVED_LABEL,
+            subtitle: "RuleSync declaration"
+        }),
+        React.createElement(StatCard, {
+            title: "Observed Servers",
+            value: observedServers ?? NOT_OBSERVED_LABEL,
+            subtitle: observedServers === null ? "Runtime observation unavailable" : "Reached by the Runtime"
+        }),
+        React.createElement(StatCard, {
+            title: "Runtime Health",
+            value: readyServers === null ? NOT_OBSERVED_LABEL : readyServers === 0 ? "None ready" : `${String(readyServers)} ready`,
+            subtitle: readyServers === null ? "No runtime observation" : "Runtime's own verdict"
+        })
+    );
+    const sourceHeading = React.createElement(
+        "div",
+        { className: "mb-3 flex flex-wrap items-center justify-between gap-3" },
+        React.createElement(
+            "h2",
+            {
+                className: SECTION_HEADING_CLASS
+            },
+            "Model Context Protocol Servers"
+        ),
+        React.createElement(StatusBadge, {
+            status: sourceValidity === null ? NOT_OBSERVED_STATUS : sourceValidity ? "valid" : "invalid",
+            label: sourceValidity === null ? "Source not observed" : sourceValidity ? "RuleSync source valid" : "RuleSync source invalid"
+        })
+    );
+
     return React.createElement(
         PageBody,
         {
@@ -259,45 +294,13 @@ export function McpsView({ servers, runtime, validationIssues, sourceValidity }:
             testId: "mcp-validation-issues",
             subject: "MCP source"
         }),
-        React.createElement(
-            StatGrid,
-            { columns: 3 },
-            React.createElement(StatCard, {
-                title: "Configured MCPs",
-                value: sourceValidity === true ? servers.length : sourceValidity === false ? "Invalid" : NOT_OBSERVED_LABEL,
-                subtitle: "RuleSync declaration"
-            }),
-            React.createElement(StatCard, {
-                title: "Observed Servers",
-                value: observedServers ?? NOT_OBSERVED_LABEL,
-                subtitle: observedServers === null ? "Runtime observation unavailable" : "Reached by the Runtime"
-            }),
-            React.createElement(StatCard, {
-                title: "Runtime Health",
-                value: readyServers === null ? NOT_OBSERVED_LABEL : readyServers === 0 ? "None ready" : `${String(readyServers)} ready`,
-                subtitle: readyServers === null ? "No runtime observation" : "Runtime's own verdict"
-            })
-        ),
+        statCards,
         React.createElement(McpNativeTaskEvidence, { runtime }),
         React.createElement(McpCommandSchedulerEvidence, { runtime }),
         React.createElement(
             "div",
             null,
-            React.createElement(
-                "div",
-                { className: "mb-3 flex flex-wrap items-center justify-between gap-3" },
-                React.createElement(
-                    "h2",
-                    {
-                        className: SECTION_HEADING_CLASS
-                    },
-                    "Model Context Protocol Servers"
-                ),
-                React.createElement(StatusBadge, {
-                    status: sourceValidity === null ? NOT_OBSERVED_STATUS : sourceValidity ? "valid" : "invalid",
-                    label: sourceValidity === null ? "Source not observed" : sourceValidity ? "RuleSync source valid" : "RuleSync source invalid"
-                })
-            ),
+            sourceHeading,
             sourceValidity === false
                 ? React.createElement(
                       "p",
