@@ -9,7 +9,7 @@ through an ordinary call and through the native task lifecycle.
 */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -20,8 +20,12 @@ import { CallToolResultSchema, CreateTaskResultSchema } from "@modelcontextproto
 import { compareStrings } from "@simulatorlife/autodev-core";
 
 import { externalMcpBackend } from "../src/mcp/chatgpt-filesystem-sandbox.ts";
+import { commandWorkspaceKey } from "../src/mcp/commands-execution.ts";
+import { commandCacheRootPath, commandScratchRootPath, resolveCommandsScope } from "../src/mcp/commands-main.ts";
+import { autodevRunDirectory } from "../src/shared/autodev-home.ts";
 
 const SERVER = path.resolve(import.meta.dirname, "..", "src", "mcp", "commands-main.ts");
+const MODULE_DIRECTORY = path.resolve(import.meta.dirname, "..", "src", "mcp");
 
 /**
 The test process's environment, as the stdio transport's string map.
@@ -56,6 +60,20 @@ async function connect(workspace: string, role: string): Promise<{ client: Clien
         close: async () => {
             await client.close();
         }
+    };
+}
+
+/**
+The private roots the server provisioned for one workspace's commands.
+
+The paths are the ones the Runtime derives from its own run directory, so the
+test observes where the server wrote rather than guessing a second location.
+*/
+function provisionedRoots(workspace: string): { readonly scratch: string; readonly cache: string } {
+    const runDirectory = autodevRunDirectory(process.env);
+    return {
+        scratch: commandScratchRootPath(runDirectory),
+        cache: commandCacheRootPath(runDirectory, commandWorkspaceKey(workspace))
     };
 }
 
@@ -313,16 +331,32 @@ test(
         const { client, close } = await connect(workspace, "worker");
         t.after(() => close());
         await client.listTools();
-        const runDirectory = path.join(process.env.CODEX_HOME ?? "", "run");
-        assert.ok(runDirectory.length > 0);
+        // The server resolves its own private roots; the test asks where they
+        // are instead of assuming a layout the Runtime owns. The paths are
+        // derived without provisioning anything, so the roots below are the
+        // ones the server itself created.
+        const { scratch, cache } = provisionedRoots(workspace);
+        t.after(() => rmSync(scratch, { recursive: true, force: true }));
         // The command's private roots are provisioned by the Runtime, not by the
         // workspace, so a command cannot write into another workspace's cache.
-        const scratch = path.join(runDirectory, "command-scratch");
-        const cache = path.join(runDirectory, "command-cache");
         assert.ok(!scratch.startsWith(workspace));
         assert.ok(!cache.startsWith(workspace));
+        // The scratch root is a direct child of the host's temporary directory,
+        // so no path below it grows with the Runtime's home.
+        assert.equal(path.dirname(scratch), realpathSync("/tmp"));
+        // The cache is named by the workspace it belongs to, so one
+        // workspace's cache is never another's.
+        assert.equal(path.basename(cache), commandWorkspaceKey(workspace));
         assert.ok(existsSync(scratch));
         assert.ok(existsSync(cache));
+        // The server's own admission resolves to these same roots.
+        const resolved = resolveCommandsScope({
+            moduleDirectory: MODULE_DIRECTORY,
+            env: process.env,
+            args: ["--role", "worker", "--workspace", workspace]
+        });
+        assert.equal(resolved.scope.scratch, scratch);
+        assert.equal(resolved.scope.cache, cache);
     }
 );
 
@@ -364,16 +398,13 @@ test(
         const { client, close } = await connect(workspace, "worker");
         t.after(() => close());
         await client.listTools();
-        const scratch = path.join(process.env.CODEX_HOME ?? "", "run", "command-scratch");
-        const entries = execFileSync("/bin/ls", ["-la", scratch], {
-            encoding: "utf8"
-        })
-            .split("\n")
-            .filter((entry) => entry.startsWith("d") || entry.startsWith("-"));
-        for (const entry of entries) {
-            assert.match(entry, /^drwx------/u, `scratch entry is not private: ${entry}`);
-        }
-        mkdirSync(path.join(scratch, "probe"), { mode: 0o700 });
+        const { scratch, cache } = provisionedRoots(workspace);
+        t.after(() => rmSync(scratch, { recursive: true, force: true }));
+        // The roots the server wrote are readable by their owner alone, and so
+        // is the directory that holds the per-workspace caches.
+        assert.equal(statSync(scratch).mode & 0o077, 0);
+        assert.equal(statSync(cache).mode & 0o077, 0);
+        assert.equal(statSync(path.dirname(cache)).mode & 0o077, 0);
     }
 );
 

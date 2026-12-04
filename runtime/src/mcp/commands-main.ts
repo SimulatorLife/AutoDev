@@ -910,8 +910,21 @@ must not redirect; a directory another user created first is refused.
 */
 export function commandScratchRoot(runDirectory: string): string {
     const run = ensureCommandRunDirectory(runDirectory);
-    const digest = createHash("sha256").update(run).digest("hex").slice(0, COMMAND_SCRATCH_DIGEST_LENGTH);
-    return privateDirectory(path.join(realpathSync(COMMAND_SCRATCH_PARENT), `ad-${digest}`));
+    return privateDirectory(commandScratchRootPath(run));
+}
+
+/**
+The path the private scratch root has, before the Runtime provisions it.
+
+The rule that names the root belongs to the Runtime that owns it, so a caller
+that must know where the root is -- to observe what the Runtime wrote there,
+without provisioning anything itself -- asks here. The root is named by a
+digest of the run directory, so every process that serves the same run
+directory finds the same root.
+*/
+export function commandScratchRootPath(runDirectory: string): string {
+    const digest = createHash("sha256").update(commandRunDirectoryPath(runDirectory)).digest("hex").slice(0, COMMAND_SCRATCH_DIGEST_LENGTH);
+    return path.join(realpathSync(COMMAND_SCRATCH_PARENT), `ad-${digest}`);
 }
 
 /**
@@ -919,6 +932,17 @@ The private, per-workspace cache root one scope's commands may write.
 */
 export function commandCacheRoot(runDirectory: string, workspaceKey: string): string {
     return privateCommandRoot(runDirectory, "command-cache", workspaceKey);
+}
+
+/**
+The path the private cache root has, before the Runtime provisions it.
+
+The cache is one scope's own directory under the Runtime's run directory, and
+it is named by the workspace it belongs to: one workspace's cache is never
+another's.
+*/
+export function commandCacheRootPath(runDirectory: string, workspaceKey: string): string {
+    return privateCommandRootPath(runDirectory, "command-cache", workspaceKey);
 }
 
 /**
@@ -949,14 +973,41 @@ export function commandTaskRoot(runDirectory: string, role: string, workspaceKey
 }
 
 function privateCommandRoot(runDirectory: string, kind: "command-cache" | "command-tasks", scopeKey: string): string {
+    const key = commandScopeKeyValue(scopeKey);
+    return privateDirectory(path.join(privateCommandDirectory(runDirectory, kind), key));
+}
+
+function privateCommandRootPath(runDirectory: string, kind: "command-cache" | "command-tasks", scopeKey: string): string {
+    return path.join(privateCommandDirectoryPath(runDirectory, kind), commandScopeKeyValue(scopeKey));
+}
+
+function commandScopeKeyValue(scopeKey: string): string {
     if (!/^(?:[a-f0-9]{16}|[a-z0-9][a-z0-9_-]{0,63}-[a-f0-9]{16})$/u.test(scopeKey)) {
         throw new CommandsAdmissionError("Invalid command workspace key.");
     }
-    return privateDirectory(path.join(privateCommandDirectory(runDirectory, kind), scopeKey));
+    return scopeKey;
 }
 
 function privateCommandDirectory(runDirectory: string, kind: "command-cache" | "command-tasks"): string {
     return privateDirectory(path.join(ensureCommandRunDirectory(runDirectory), kind));
+}
+
+function privateCommandDirectoryPath(runDirectory: string, kind: "command-cache" | "command-tasks"): string {
+    return path.join(commandRunDirectoryPath(runDirectory), kind);
+}
+
+/**
+The physical path of a run directory, whether or not it exists yet.
+
+The Runtime creates the run directory before it uses it, but the path a
+command's private roots are named by must be derivable from the run directory
+alone, so it is resolved here rather than read back from the filesystem.
+*/
+function commandRunDirectoryPath(runDirectory: string): string {
+    if (!path.isAbsolute(runDirectory)) {
+        throw new CommandsAdmissionError("Command state directory must be absolute.");
+    }
+    return resolvePathWithExistingAncestor(runDirectory);
 }
 
 function privateDirectory(directory: string): string {
