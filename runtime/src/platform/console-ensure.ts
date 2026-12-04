@@ -6,10 +6,10 @@ import path from "node:path";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 
+import { waitForProbe } from "../shared/bounded-wait.ts";
 import { httpHealthProbe } from "./health-probe.ts";
 import { LaunchdClient } from "./macos/launchd.ts";
 import { sleep } from "./sleep.ts";
-import { waitForProbe } from "./wait-for-probe.ts";
 
 export const LABEL_AUTODEV_CONSOLE = "com.codex.autodev-console";
 export const DEFAULT_CONSOLE_PORT = 3300;

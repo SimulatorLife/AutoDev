@@ -5,7 +5,8 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
-import { ensureUsageStack, isPortListening, openlitHttpReady, sleep, waitForProbe } from "@simulatorlife/autodev-runtime/platform";
+import { ensureUsageStack, isPortListening, openlitHttpReady, sleep } from "@simulatorlife/autodev-runtime/platform";
+import { waitForProbe } from "@simulatorlife/autodev-runtime/shared/bounded-wait";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";

@@ -18,8 +18,9 @@ import { createHash } from "node:crypto";
 import { closeSync, mkdirSync, openSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 
-import { stopChild } from "../shared/bounded-wait.ts";
+import { stopChild, waitForProbe } from "../shared/bounded-wait.ts";
 import { resolveCocoIndexBinary } from "../shared/executables.ts";
 import { isUnixSocketListening } from "../shared/unix-socket-ownership.ts";
 
@@ -120,12 +121,6 @@ export interface CocoIndexDaemonSupervisorOptions {
     readonly stopGraceMs?: number;
 }
 
-function delay(ms: number): Promise<void> {
-    return new Promise((resolve) => {
-        setTimeout(resolve, ms);
-    });
-}
-
 /**
 Create a host-side supervisor for `ccc run-daemon`.
 
@@ -197,25 +192,28 @@ export function createCocoIndexDaemonSupervisor(
             }
         });
 
-        const deadline = Date.now() + startTimeoutMs;
-        while (Date.now() < deadline) {
-            // Check socket before process exit: if another host process won the
-            // bind race and our child exited, the socket is ready.
-            // eslint-disable-next-line no-await-in-loop -- bounded readiness poll
-            if (isClosed || (await isListening(socketPath))) return;
-            if (childState.spawnError) {
-                throw new Error(`Failed to start CocoIndex host daemon: ${childState.spawnError.message}`);
-            }
-            if (child.exitCode !== null || child.signalCode !== null) {
-                throw new Error(
-                    `CocoIndex host daemon exited before becoming ready (code=${String(child.exitCode)}, signal=${String(child.signalCode)}); see ${logPath}`
-                );
-            }
-            // eslint-disable-next-line no-await-in-loop -- bounded readiness poll
-            await delay(pollIntervalMs);
-        }
-
-        if (await isListening(socketPath)) return;
+        const isReady = await waitForProbe(
+            {
+                probe: async () => {
+                    // Check socket before process exit: if another host process won the
+                    // bind race and our child exited, the socket is ready.
+                    if (isClosed || (await isListening(socketPath))) return true;
+                    if (childState.spawnError) {
+                        throw new Error(`Failed to start CocoIndex host daemon: ${childState.spawnError.message}`);
+                    }
+                    if (child.exitCode !== null || child.signalCode !== null) {
+                        throw new Error(
+                            `CocoIndex host daemon exited before becoming ready (code=${String(child.exitCode)}, signal=${String(child.signalCode)}); see ${logPath}`
+                        );
+                    }
+                    return false;
+                },
+                sleep: delay,
+                intervalMs: pollIntervalMs
+            },
+            startTimeoutMs
+        );
+        if (isReady) return;
         throw new Error(`CocoIndex host daemon did not become ready within ${String(startTimeoutMs)}ms; see ${logPath}`);
     };
 

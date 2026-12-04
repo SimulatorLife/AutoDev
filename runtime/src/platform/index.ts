@@ -22,4 +22,3 @@ export * from "./runtime-reconciliation.ts";
 export * from "./service-restart.ts";
 export * from "./sleep.ts";
 export * from "./usage-stack.ts";
-export * from "./wait-for-probe.ts";

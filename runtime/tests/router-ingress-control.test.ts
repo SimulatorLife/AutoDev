@@ -16,10 +16,10 @@ import { compareStrings } from "@simulatorlife/autodev-core";
 import { runtimeSourceTree } from "../src/platform/install-materializer.ts";
 import { ingressControlSocketPath } from "../src/platform/install-state.ts";
 import { GENERATION_RETENTION_MS, materializeRuntimeSourceGeneration } from "../src/platform/runtime-source-generation.ts";
-import { waitForProbe } from "../src/platform/wait-for-probe.ts";
 import { configuredControlApiListener } from "../src/router/control-plane-config.ts";
 import { startRouterIngressProcess } from "../src/router/ingress-main.ts";
 import { getFinishedSpans, resetTelemetryExporter, setTelemetryExporter } from "../src/router/telemetry.ts";
+import { waitForProbe } from "../src/shared/bounded-wait.ts";
 import { queryIngressStatus, uniqueGenerationId } from "../src/shared/router-ingress-client.ts";
 import { publishRouterWorker, routerWorkerTree } from "./support/router-worker-release.ts";
 

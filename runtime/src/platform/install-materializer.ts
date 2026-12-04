@@ -302,7 +302,6 @@ export const RUNTIME_MODULES = [
     "runtime/src/platform/usage-stack.ts",
     "runtime/src/platform/verify-deployed-usage.ts",
     "runtime/src/platform/sleep.ts",
-    "runtime/src/platform/wait-for-probe.ts",
     "runtime/src/platform/install-state.ts",
     "runtime/src/platform/dependencies.ts",
     "runtime/src/platform/health-probe.ts",

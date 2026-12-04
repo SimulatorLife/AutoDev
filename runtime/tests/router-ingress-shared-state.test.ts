@@ -8,9 +8,9 @@ import path from "node:path";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
-import { waitForProbe } from "../src/platform/wait-for-probe.ts";
 import { startRouterIngressProcess } from "../src/router/ingress-main.ts";
 import { SharedRouterStateClient, SharedRouterStateServer } from "../src/router/shared-state-ipc.ts";
+import { waitForProbe } from "../src/shared/bounded-wait.ts";
 import { SHARED_ROUTER_STATE_CONTRACT_VERSION } from "../src/shared/router-ingress-client.ts";
 import { ROUTER_INGRESS_CONTRACT_VERSION } from "../src/shared/router-ingress-client.ts";
 import { publishRouterWorker } from "./support/router-worker-release.ts";

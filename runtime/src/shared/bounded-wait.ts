@@ -1,6 +1,7 @@
 /**
-Bounded waits and graceful child termination, built on Node's own timer and
-event primitives so no module hand-rolls an unref'd timer racing a promise.
+Bounded waits, readiness polling and graceful child termination, built on
+Node's own timer and event primitives so no module hand-rolls an unref'd
+timer racing a promise or its own deadline-poll loop.
 
 These helpers bound how long a *caller* waits. They are not settlement
 evidence: a wait that timed out proves nothing about the work, so callers that
@@ -51,6 +52,50 @@ export async function rejectAfter<T>(work: PromiseLike<T>, milliseconds: number,
     } finally {
         timer.abort();
     }
+}
+
+/**
+Gap between readiness probes when the caller names none, bounded by the
+remaining wait budget.
+*/
+const DEFAULT_PROBE_INTERVAL_MS = 100;
+
+export interface ProbeWaitDependencies {
+    /**
+  One observation: true when ready. A probe that throws ends the wait with
+  that error, which is how a caller reports a dependency that can no longer
+  become ready (its process exited) instead of waiting out the budget.
+  */
+    readonly probe: () => Promise<boolean>;
+    readonly sleep: (ms: number) => Promise<void>;
+    /**
+  Gap between observations; 100ms when not given.
+  */
+    readonly intervalMs?: number;
+}
+
+/**
+Poll until a readiness probe answers, on a monotonic clock, and perform one
+final observation at the deadline so a dependency that became ready during
+the last sleep still counts. Individual probes must be bounded by their
+owner; the last probe may finish after the wait budget. An invalid budget is
+a configuration error.
+*/
+export async function waitForProbe(dependencies: ProbeWaitDependencies, timeoutMs: number): Promise<boolean> {
+    if (!Number.isFinite(timeoutMs) || timeoutMs < 0) {
+        throw new RangeError("Readiness timeout must be finite and nonnegative.");
+    }
+    const intervalMs = dependencies.intervalMs ?? DEFAULT_PROBE_INTERVAL_MS;
+    const deadline = performance.now() + timeoutMs;
+    while (performance.now() < deadline) {
+        // eslint-disable-next-line no-await-in-loop -- observe sequentially; never overlap probes.
+        if (await dependencies.probe()) return true;
+        const remaining = deadline - performance.now();
+        if (remaining <= 0) break;
+        // eslint-disable-next-line no-await-in-loop -- respect the readiness budget.
+        await dependencies.sleep(Math.min(intervalMs, Math.ceil(remaining)));
+    }
+    return dependencies.probe();
 }
 
 function hasExited(child: ChildProcess): boolean {

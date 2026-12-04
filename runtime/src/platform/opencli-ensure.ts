@@ -8,10 +8,10 @@ import { parseNonNegativeInteger } from "@simulatorlife/autodev-runtime/shared/e
 import { findOpencliCommand } from "@simulatorlife/autodev-runtime/shared/executables";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 
+import { waitForProbe } from "../shared/bounded-wait.ts";
 import { httpHealthProbe } from "./health-probe.ts";
 import { LaunchdClient } from "./macos/launchd.ts";
 import { sleep } from "./sleep.ts";
-import { waitForProbe } from "./wait-for-probe.ts";
 
 export const OPENCLI_PROXY_LABEL = "com.codex.opencli-proxy";
 export const OPENCLI_PROXY_PORT = 4004;

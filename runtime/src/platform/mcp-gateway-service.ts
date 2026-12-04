@@ -72,6 +72,7 @@ import {
 import { mcpRuntimeServersFromGateway, publishedGatewayCallObservations, readMcpGatewayObservations } from "../mcp/gateway-observations.ts";
 import { listPaginatedMcpTools } from "../mcp/tool-discovery.ts";
 import { WORKSPACE_CONTROL_SERVER } from "../mcp/workspace-control.ts";
+import { waitForProbe } from "../shared/bounded-wait.ts";
 import { isEntryPoint } from "../shared/entry-point.ts";
 import { resolveCommandOnPath, runtimeBinDirectory } from "../shared/executables.ts";
 import { declaredRoleNames, roleContract } from "../shared/execution-contract.ts";
@@ -104,7 +105,6 @@ import {
 } from "./mcp-gateway-replacement.ts";
 import { RUNTIME_SOURCE_LINK } from "./runtime-source-generation.ts";
 import { sleep } from "./sleep.ts";
-import { waitForProbe } from "./wait-for-probe.ts";
 
 export const MCP_GATEWAY_LABEL = "com.codex.autodev-mcp-gateway";
 export const MCP_GATEWAY_WORKSPACE_ENV = "AUTODEV_MCP_GATEWAY_WORKSPACE";

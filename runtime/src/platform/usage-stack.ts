@@ -23,9 +23,9 @@ import path from "node:path";
 import { writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { runCommand, runCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess";
 
+import { waitForProbe } from "../shared/bounded-wait.ts";
 import { httpHealthProbe } from "./health-probe.ts";
 import { sleep } from "./sleep.ts";
-import { waitForProbe } from "./wait-for-probe.ts";
 
 const OPENLIT_PORT = 3000;
 const CLICKHOUSE_HTTP_PORT = 8123;

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
-import { type ProbeWaitDependencies, waitForProbe } from "@simulatorlife/autodev-runtime/platform/wait-for-probe";
+import { type ProbeWaitDependencies, waitForProbe } from "@simulatorlife/autodev-runtime/shared/bounded-wait";
 
 interface ProbeRecorder extends ProbeWaitDependencies {
     readonly sleeps: number[];
@@ -84,4 +84,34 @@ test("invalid readiness budgets fail instead of polling indefinitely", async () 
         await assert.rejects(waitForProbe(dependencies, timeout), RangeError);
     }
     assert.equal(dependencies.probes, 0);
+});
+
+test("a caller-named interval replaces the default gap between probes", async () => {
+    const dependencies = recorder(3, { intervalMs: 25 });
+    assert.equal(await waitForProbe(dependencies, 1000), true);
+    assert.deepEqual(dependencies.sleeps, [25, 25]);
+});
+
+test("a probe that throws ends the wait with its error instead of waiting out the budget", async () => {
+    const sleeps: number[] = [];
+    let probes = 0;
+    const exited = new Error("the service exited before becoming ready");
+    await assert.rejects(
+        waitForProbe(
+            {
+                probe: async () => {
+                    probes += 1;
+                    if (probes === 2) throw exited;
+                    return false;
+                },
+                sleep: async (ms) => {
+                    sleeps.push(ms);
+                }
+            },
+            60_000
+        ),
+        exited
+    );
+    assert.equal(probes, 2);
+    assert.deepEqual(sleeps, [100]);
 });

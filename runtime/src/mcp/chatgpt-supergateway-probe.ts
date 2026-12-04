@@ -13,7 +13,7 @@ import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 
 import { chatgptPoolServerKey, localPoolServerKey, qualifiedToolNames, supergatewayConfigSchema } from "../config/render-chatgpt-supergateway.ts";
-import { stopChild } from "../shared/bounded-wait.ts";
+import { stopChild, waitForProbe } from "../shared/bounded-wait.ts";
 import { isEntryPoint } from "../shared/entry-point.ts";
 import { compareStrings } from "../shared/sorting.ts";
 import { MCP_SERVER_XACPX } from "../shared/tool-names.ts";
@@ -99,6 +99,11 @@ export async function verifyApprovedMcpInventory(
     });
     await verifyListedMcpInventory(client, tools, expectedTools, approvedWorkspacePrefix);
 }
+
+/**
+How long the probe's Supergateway has to answer `/readyz`.
+*/
+const SUPERGATEWAY_READY_TIMEOUT_MS = 30_000;
 
 const goalSchemas = {
     get_goal: [chatgptGoalLookupInputSchema, chatgptGoalLookupOutputSchema],
@@ -422,26 +427,28 @@ async function probeConfiguredSupergateway(
         stdio: ["pipe", "ignore", "inherit"]
     });
     try {
-        let isReady = false;
-        for (let attempt = 0; attempt < 150; attempt++) {
-            if (child.exitCode !== null || child.signalCode !== null) {
-                throw new Error("Supergateway probe process exited before becoming ready");
-            }
-            try {
-                const response = await fetch(`http://127.0.0.1:${probePort}/readyz`, {
-                    signal: AbortSignal.timeout(1000)
-                });
-                if (response.ok) {
-                    isReady = true;
-                    break;
-                }
-            } catch {
-                /*
-        waiting for Supergateway HTTP listener
-        */
-            }
-            await delay(200);
-        }
+        const isReady = await waitForProbe(
+            {
+                probe: async () => {
+                    if (child.exitCode !== null || child.signalCode !== null) {
+                        throw new Error("Supergateway probe process exited before becoming ready");
+                    }
+                    try {
+                        const response = await fetch(`http://127.0.0.1:${probePort}/readyz`, {
+                            signal: AbortSignal.timeout(1000)
+                        });
+                        void response.body?.cancel().catch(() => undefined);
+                        return response.ok;
+                    } catch {
+                        // Waiting for the Supergateway HTTP listener.
+                        return false;
+                    }
+                },
+                sleep: delay,
+                intervalMs: 200
+            },
+            SUPERGATEWAY_READY_TIMEOUT_MS
+        );
         if (!isReady) throw new Error("Supergateway probe did not become ready");
 
         for (const [role, surface] of surfaces) {

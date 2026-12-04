@@ -14,7 +14,7 @@ import {
     ingressSocketDirectory,
     readIngressControlSecret
 } from "../src/platform/install-state.ts";
-import { waitForProbe } from "../src/platform/wait-for-probe.ts";
+import { waitForProbe } from "../src/shared/bounded-wait.ts";
 import { queryIngressStatus } from "../src/shared/router-ingress-client.ts";
 
 const ingressEntry = fileURLToPath(new URL("../src/router/ingress-main.ts", import.meta.url));
