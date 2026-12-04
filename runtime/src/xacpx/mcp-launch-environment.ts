@@ -1,9 +1,10 @@
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { realpathSync, rmSync } from "node:fs";
 import path from "node:path";
 
 import { atomicWriteSync } from "@simulatorlife/autodev-data/files";
 
 import { findRuntimePackageVersion } from "../shared/executables.ts";
+import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../shared/short-temporary-directory.ts";
 
 /**
 The ACP adapters the Runtime installs, as XACPX names them.
@@ -50,7 +51,7 @@ export async function withXacpxLaunchEnvironment<T>(
     run: (environment: NodeJS.ProcessEnv) => T | Promise<T>
 ): Promise<T> {
     const physicalWorkspace = realpathSync(workspace);
-    const directory = realpathSync(mkdtempSync("/tmp/autodev-xacpx-client-"));
+    const directory = createShortTemporaryDirectory("adxc-", DAEMON_SOCKET_RESERVED_BYTES);
     try {
         const config = path.join(directory, "config.json");
         const state = path.join(directory, "state.json");

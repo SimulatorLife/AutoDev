@@ -1,8 +1,9 @@
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { rmSync } from "node:fs";
 import path from "node:path";
 
 import { XacpxSessionManager } from "./manager.ts";
 import { startXacpxOrchestrationIpcServer } from "./orchestration-ipc.ts";
+import { createShortTemporaryDirectory } from "../shared/short-temporary-directory.ts";
 
 /**
 Catalogue discovery must never register a coordinator against the live
@@ -12,7 +13,7 @@ canonical orchestration IPC server. A short physical path also fits macOS's
 Unix socket path limit.
 */
 export async function startXacpxDiscoveryProbe(workspace: string, repositoryRoot: string): Promise<{ socketPath: string; close(): Promise<void> }> {
-    const directory = realpathSync(mkdtempSync("/tmp/autodev-xacpx-probe-"));
+    const directory = createShortTemporaryDirectory("adxp-", Buffer.byteLength(`${path.sep}ipc.sock`));
     const socketPath = path.join(directory, "ipc.sock");
     try {
         const ipc = await startXacpxOrchestrationIpcServer({

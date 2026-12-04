@@ -14,6 +14,7 @@ import {
     QuotaPoll,
     type QuotaPollPlan
 } from "../src/router/quota-poll.ts";
+import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
 
 type QuotaProvider = QuotaAxiResponse["providers"][number];
 
@@ -560,7 +561,7 @@ test("a newer ambiguous or absent quota lane cannot resurrect discarded evidence
 });
 
 test("native Codex credential generation changes on file rotation and refuses alternate or missing files", () => {
-    const root = mkdtempSync("/tmp/autodev-codex-quota-");
+    const root = createShortTemporaryDirectory("adcq-", DAEMON_SOCKET_RESERVED_BYTES);
     const file = path.join(root, "auth.json");
     const environment = { CODEX_HOME: root };
     try {

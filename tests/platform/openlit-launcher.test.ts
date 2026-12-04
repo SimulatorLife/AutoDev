@@ -7,6 +7,7 @@ import test from "node:test";
 
 import { ensureIngressControlSecret, ingressControlTokenFile, ingressSocketDirectory } from "@simulatorlife/autodev-runtime/platform/install-state";
 import { writeKeychainSecret } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
+import { createRouterIngressTemporaryDirectory } from "../support/test-helpers.ts";
 
 const repositoryRoot = new URL("../..", import.meta.url).pathname;
 const releaseId = "src-0123456789abcdef";
@@ -34,7 +35,7 @@ function removeLauncherFixture(directory: string): void {
 }
 
 test("OpenLIT ingress launcher supplies protected OTLP and control-only listener settings", async () => {
-    const directory = mkdtempSync(join(tmpdir(), "autodev-openlit-launcher-"));
+    const directory = createRouterIngressTemporaryDirectory("ol-", "codex-home");
     try {
         const codexHome = join(directory, "codex-home");
         const fakeNode = join(directory, "node");
@@ -89,7 +90,7 @@ test("OpenLIT ingress launcher supplies protected OTLP and control-only listener
 });
 
 test("model router launcher preserves explicit MINIMAX_API_KEY over .env and falls back to macOS Keychain", async () => {
-    const directory = mkdtempSync(join(tmpdir(), "autodev-router-minimax-"));
+    const directory = createRouterIngressTemporaryDirectory("ol-", "codex-home");
     try {
         const codexHome = join(directory, "codex-home");
         const fakeNode = join(directory, "node");
@@ -157,7 +158,7 @@ test("model router launcher preserves explicit MINIMAX_API_KEY over .env and fal
 });
 
 test("the managed launcher pins ingress and initial worker to one published release", async () => {
-    const directory = mkdtempSync(join(tmpdir(), "autodev-ingress-launcher-"));
+    const directory = createRouterIngressTemporaryDirectory("ol-", "codex-home");
     try {
         const codexHome = join(directory, "codex-home");
         await installRelease(codexHome);
@@ -207,7 +208,7 @@ test("the managed launcher pins ingress and initial worker to one published rele
 });
 
 test("the launcher requires the control secret provisioned by the installer", async () => {
-    const directory = mkdtempSync(join(tmpdir(), "autodev-ingress-launcher-"));
+    const directory = createRouterIngressTemporaryDirectory("ol-", "codex-home");
     try {
         const codexHome = join(directory, "codex-home");
         await installRelease(codexHome);
@@ -226,7 +227,7 @@ test("the launcher requires the control secret provisioned by the installer", as
 });
 
 test("the managed Router requires a complete published release inside CODEX_HOME", () => {
-    const directory = mkdtempSync(join(tmpdir(), "autodev-ingress-launcher-"));
+    const directory = createRouterIngressTemporaryDirectory("ol-", "codex-home");
     try {
         const codexHome = join(directory, "codex-home");
         mkdirSync(codexHome);

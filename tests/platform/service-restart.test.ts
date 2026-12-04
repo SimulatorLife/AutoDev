@@ -23,6 +23,7 @@ import {
 } from "@simulatorlife/autodev-runtime/shared/router-ingress-client";
 
 import { runtimeSourceGenerationName, type RuntimeSourceTree } from "../../runtime/src/shared/runtime-source-release.ts";
+import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "@simulatorlife/autodev-runtime/shared/short-temporary-directory";
 
 const PORTS: Record<ManagedServiceLabel, number> = {
     [LABEL_AUTODEV_CONSOLE]: 3300,
@@ -1125,7 +1126,7 @@ test("failed zero-downtime Router generation activation preserves running job in
 });
 
 test("installer compares serving ingress release rather than its active worker", async () => {
-    const root = realpathSync(mkdtempSync("/tmp/autodev-ingress-code-"));
+    const root = realpathSync(createShortTemporaryDirectory("adic-", DAEMON_SOCKET_RESERVED_BYTES));
     const closure = path.join(root, ".deps-0000000000000000", "node_modules");
     mkdirSync(closure, { recursive: true });
     const publish = (policy: string, worker: string) => {

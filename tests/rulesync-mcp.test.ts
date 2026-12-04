@@ -138,12 +138,7 @@ test("source declares each launch definition consistently", () => {
     // The gateway owns the remote backends; the declaration names them apart
     // from the registrations clients project.
     const backends = serverMap(document.gatewayBackends);
-    assert.deepEqual(Object.keys(backends).sort(compareStrings), [
-        "context7",
-        "exa",
-        "googleDeveloperKnowledge",
-        "openaiDeveloperDocs"
-    ]);
+    assert.deepEqual(Object.keys(backends).sort(compareStrings), ["context7", "exa", "googleDeveloperKnowledge", "openaiDeveloperDocs"]);
     assert.equal(backends.context7?.url, "https://mcp.context7.com/mcp");
     assert.equal(backends.context7?.bearer_token_env_var, "CONTEXT7_API_KEY");
     assert.equal(backends.googleDeveloperKnowledge?.url, "https://developerknowledge.googleapis.com/mcp");

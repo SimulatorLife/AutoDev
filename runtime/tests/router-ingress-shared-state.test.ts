@@ -13,6 +13,7 @@ import { SharedRouterStateClient, SharedRouterStateServer } from "../src/router/
 import { didWaitForProbe } from "../src/shared/bounded-wait.ts";
 import { ROUTER_INGRESS_CONTRACT_VERSION, SHARED_ROUTER_STATE_CONTRACT_VERSION } from "../src/shared/router-ingress-client.ts";
 import { publishRouterWorker } from "./support/router-worker-release.ts";
+import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
 
@@ -235,7 +236,7 @@ function workerHarnessSource(options: { xacpxAnnouncement?: "missing" | "wrong" 
 
 test("concurrent generations share concurrency limits, cooldowns, state persistence, Control API, and XACPX IPC", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "autodev-shared-state-"));
-    const socketDirectory = await mkdtemp("/tmp/adss-");
+    const socketDirectory = createShortTemporaryDirectory("adss-", DAEMON_SOCKET_RESERVED_BYTES);
     await chmod(socketDirectory, 0o700);
     const codexHome = path.join(root, "codex");
     const releases = path.join(root, "releases");
@@ -466,7 +467,7 @@ test("concurrent generations share concurrency limits, cooldowns, state persiste
 
 test("a worker without its assigned listening XACPX endpoint cannot replace a healthy generation", { timeout: 30_000 }, async () => {
     const root = await mkdtemp(path.join(tmpdir(), "autodev-xacpx-readiness-"));
-    const socketDirectory = await mkdtemp("/tmp/adxr-");
+    const socketDirectory = createShortTemporaryDirectory("adxr-", DAEMON_SOCKET_RESERVED_BYTES);
     const controlSocket = path.join(socketDirectory, "control.sock");
     const xacpxSocket = path.join(socketDirectory, "xacpx.sock");
     const releases = path.join(root, "releases");
@@ -526,7 +527,7 @@ test("a worker without its assigned listening XACPX endpoint cannot replace a he
 
 test("atomic cross-generation slot admission, explicit XACPX coordinator close, and control-secret rotation", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "autodev-ingress-atomic-"));
-    const socketDirectory = await mkdtemp(path.join("/tmp", "ad-ing-at-"));
+    const socketDirectory = createShortTemporaryDirectory("adia-", DAEMON_SOCKET_RESERVED_BYTES);
     await chmod(socketDirectory, 0o700);
     const codexHome = path.join(root, "codex");
     const releasesDirectory = path.join(root, "releases");

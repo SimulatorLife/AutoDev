@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 
 import { runInstallCommand } from "@simulatorlife/autodev-runtime/platform/install-command";
 import { installedGlobalMcpTargets, RUNTIME_MODULES } from "@simulatorlife/autodev-runtime/platform/install-materializer";
+import { createRouterIngressTemporaryDirectory } from "../support/test-helpers.ts";
 
 const repositoryRoot = fileURLToPath(new URL("../../", import.meta.url));
 const installerScriptPath = path.join(repositoryRoot, "scripts", "install.sh");
@@ -198,7 +199,7 @@ test("scripts/install.sh loads repository-root .env via --env-file-if-exists and
 });
 
 test("normal install checks required Keychain API keys without migrating or overwriting Keychain", async () => {
-    const temporaryDirectory = mkdtempSync(path.join(tmpdir(), "autodev-install-keychain-check-"));
+    const temporaryDirectory = createRouterIngressTemporaryDirectory("ikc-", ".codex");
     const root = realpathSync(temporaryDirectory);
     const previousDisable = process.env.AUTODEV_DISABLE_KEYCHAIN;
     const previousMinimax = process.env.MINIMAX_API_KEY;

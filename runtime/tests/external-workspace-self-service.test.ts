@@ -1455,7 +1455,7 @@ test("a gateway goal needs a fresh workspace revision after a direct edit", { sk
 test("SDK goal continuation fails closed when delegated work is active or unobservable", async () => {
     using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-task-evidence-"));
     const f = fixture(root.path);
-    using socketDirectory = mkdtempDisposableSync("/tmp/autodev-goal-scope-");
+    using socketDirectory = mkdtempDisposableSync(path.join(tmpdir(), "ags-"));
     const socketPath = path.join(socketDirectory.path, "scope.sock");
     let activity: "idle" | "approval_required" | "busy" | "unavailable" = "idle";
     await using router = createServer((socket) => {

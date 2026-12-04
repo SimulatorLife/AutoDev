@@ -15,9 +15,10 @@ import {
     scopedCodeGraphArguments,
     verifyCodeGraphWorkspaceStats
 } from "../src/shared/code-graph-workspace.ts";
+import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
 
 test("CGC namespace is canonical, workspace-specific and overrides inherited selection", () => {
-    const root = realpathSync(mkdtempSync("/tmp/autodev-cgc-scope-"));
+    const root = realpathSync(createShortTemporaryDirectory("adcs-", DAEMON_SOCKET_RESERVED_BYTES));
     try {
         const a = path.join(root, "a");
         const b = path.join(root, "b");
@@ -100,7 +101,7 @@ test("CGC namespace is canonical, workspace-specific and overrides inherited sel
 });
 
 test("gateway schedules only authorized graph calls using the admitted workspace", async (t) => {
-    const root = realpathSync(mkdtempSync("/tmp/autodev-cgc-gateway-"));
+    const root = realpathSync(createShortTemporaryDirectory("adcg-", DAEMON_SOCKET_RESERVED_BYTES));
     t.after(() => rmSync(root, { recursive: true, force: true }));
     const fixed = path.join(root, "fixed");
     const admitted = path.join(root, "admitted");

@@ -430,21 +430,12 @@ test("the gateway catalogue keeps the remote backends the clients never name", a
 
         // A registration that names a backend would reach it directly.
         const bypassing = join(directory, "bypass.jsonc");
-        await writeFile(
-            bypassing,
-            '{ "mcpServers": { "context7": { "url": "https://mcp.context7.com/mcp" } } }'
-        );
-        assert.throws(
-            () => renderBridgeMcpCatalogue(bypassing),
-            /declares a backend URL for context7/u
-        );
+        await writeFile(bypassing, '{ "mcpServers": { "context7": { "url": "https://mcp.context7.com/mcp" } } }');
+        assert.throws(() => renderBridgeMcpCatalogue(bypassing), /declares a backend URL for context7/u);
 
         // A backend for a server nobody registers is unreachable configuration.
         const orphaned = join(directory, "orphan.jsonc");
-        await writeFile(
-            orphaned,
-            '{ "mcpServers": {}, "gatewayBackends": { "context7": { "url": "https://mcp.context7.com/mcp" } } }'
-        );
+        await writeFile(orphaned, '{ "mcpServers": {}, "gatewayBackends": { "context7": { "url": "https://mcp.context7.com/mcp" } } }');
         assert.throws(() => renderBridgeMcpCatalogue(orphaned), /declares no mcpServers/u);
 
         const unregistered = join(directory, "unregistered.jsonc");

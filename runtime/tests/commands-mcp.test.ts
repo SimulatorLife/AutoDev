@@ -61,7 +61,12 @@ import {
     createWorkspaceLease,
     resolveCommandsScope
 } from "../src/mcp/commands-main.ts";
-import { classifyRegistryPath, rewriteRegistryUrls, startRegistryProxy } from "../src/mcp/commands-registry-proxy.ts";
+import {
+    classifyRegistryPath,
+    REGISTRY_PROXY_MAX_ACTIVE_REQUESTS,
+    rewriteRegistryUrls,
+    startRegistryProxy
+} from "../src/mcp/commands-registry-proxy.ts";
 import { type CommandWorkspaceLease, createCommandsMcpServer, effectiveCommands, isCommandEligibleInWorkspace } from "../src/mcp/commands-server.ts";
 import {
     configureCommandExecutionTelemetry,
@@ -69,6 +74,7 @@ import {
     setTestExporter,
     shutdownTelemetryForTest
 } from "../src/mcp/mcp-telemetry.ts";
+import { createShortTemporaryDirectory } from "../src/shared/short-temporary-directory.ts";
 
 /**
 A lease that records no command and does nothing when it is released.
@@ -1076,7 +1082,7 @@ test("approved catalogue reads reject symlinks, shared hard links and writable m
     }
 });
 
-test("approved catalogue reads are bounded and private state directories cannot redirect", () => {
+test("approved catalogue reads are bounded and private state directories cannot redirect", (t) => {
     const root = mkdtempSync(path.join(tmpdir(), "autodev-command-state-"));
     try {
         const approved = path.join(root, "commands.json");
@@ -1086,7 +1092,12 @@ test("approved catalogue reads are bounded and private state directories cannot 
         const workspaceKey = commandWorkspaceKey(root);
         const run = path.join(root, "run");
         const scratch = commandScratchRoot(run);
-        assert.equal(scratch, path.join(realpathSync(run), "command-scratch"));
+        // A short private root under the host's temporary directory, outside
+        // the operator's home, distinct per run directory.
+        assert.match(scratch, new RegExp(`^${realpathSync("/tmp")}/ad-[a-f0-9]{12}$`, "u"));
+        assert.equal(statSync(scratch).mode & 0o077, 0);
+        assert.equal(commandScratchRoot(run), scratch);
+        t.after(() => rmSync(scratch, { recursive: true, force: true }));
         const redirectedRun = path.join(root, "redirected-run");
         symlinkSync(run, redirectedRun);
         assert.throws(() => commandScratchRoot(redirectedRun), /must not redirect/u);
@@ -1160,8 +1171,9 @@ test(
     "a command that serves local IPC listens on loopback and in its own scratch, and nowhere else",
     { skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec"), timeout: 30_000 },
     async () => {
-        // A short root: macOS socket paths are limited to 104 bytes.
-        const root = realpathSync(mkdtempSync("/tmp/autodev-listen-"));
+        // The fixture scope nests the execution's scratch three levels down,
+        // and the socket must still fit `sun_path`.
+        const root = realpathSync(createShortTemporaryDirectory("adl-", Buffer.byteLength("/scope-XXXXXX/scratch/XXXXXX/s.sock")));
         try {
             const scope = scopeFixture(root);
             const node = realpathSync(process.execPath);
@@ -1423,6 +1435,9 @@ test("a scope that overlaps a protected root, or an unapproved executable, is re
             executionClass: "dependency_install"
         });
         assert.equal(prepared.env.npm_config_registry, "http://127.0.0.1:5555");
+        // The package manager never asks for more than the proxy relays at once.
+        assert.equal(prepared.env.npm_config_network_concurrency, String(REGISTRY_PROXY_MAX_ACTIVE_REQUESTS));
+        assert.equal(prepared.env.npm_config_maxsockets, String(REGISTRY_PROXY_MAX_ACTIVE_REQUESTS));
         for (const registryEndpoint of [
             "http://example.invalid:5555",
             "https://127.0.0.1:5555",

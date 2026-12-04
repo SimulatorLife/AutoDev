@@ -35,7 +35,12 @@ function isArtifactSegment(value: string): boolean {
 
 const MAX_METADATA_BYTES = 16 * 1024 * 1024;
 const MAX_TARBALL_BYTES = 256 * 1024 * 1024;
-const MAX_ACTIVE_REQUESTS = 8;
+/**
+How many requests the proxy relays at once; more are refused as busy. A
+confined package manager is told the same number, so it never asks for more
+than the proxy serves.
+*/
+export const REGISTRY_PROXY_MAX_ACTIVE_REQUESTS = 8;
 const UPSTREAM_DEADLINE_MS = 120_000;
 
 export interface RegistryProxyOptions {
@@ -304,7 +309,7 @@ export async function startRegistryProxy(options: RegistryProxyOptions): Promise
             response.end(JSON.stringify({ error: "path is not served by the registry proxy" }));
             return;
         }
-        if (active >= MAX_ACTIVE_REQUESTS) {
+        if (active >= REGISTRY_PROXY_MAX_ACTIVE_REQUESTS) {
             fail(response, 503, "registry proxy is busy");
             return;
         }
@@ -325,7 +330,7 @@ export async function startRegistryProxy(options: RegistryProxyOptions): Promise
             kind
         });
     });
-    server.maxConnections = MAX_ACTIVE_REQUESTS * 4;
+    server.maxConnections = REGISTRY_PROXY_MAX_ACTIVE_REQUESTS * 4;
     server.headersTimeout = 10_000;
     server.requestTimeout = 30_000;
     server.keepAliveTimeout = 5000;

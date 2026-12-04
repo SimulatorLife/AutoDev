@@ -50,6 +50,7 @@ import {
 import { withXacpxLaunchEnvironment } from "../src/xacpx/mcp-launch-environment.ts";
 import type { XacpxTaskRecord } from "../src/xacpx/orchestration-contracts.ts";
 import { startXacpxOrchestrationIpcServer } from "../src/xacpx/orchestration-ipc.ts";
+import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
 
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 // ACP sessions are admitted to the shared MCP gateway: give this run's
@@ -1132,7 +1133,7 @@ test("delegated ACP quota banners are failed tasks with a provider cooldown, not
                 .onRequest(AGENT_METHODS.session_close, async () => ({}))
         })
     });
-    const directory = realpathSync(mkdtempSync("/tmp/autodev-acp-quota-"));
+    const directory = realpathSync(createShortTemporaryDirectory("adaq-", DAEMON_SOCKET_RESERVED_BYTES));
     const socketPath = path.join(directory, "ipc.sock");
     const handle = await startXacpxOrchestrationIpcServer({
         socketPath,

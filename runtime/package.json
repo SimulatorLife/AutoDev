@@ -95,6 +95,7 @@
     "./shared/error-message": "./src/shared/error-message.ts",
     "./shared/executables": "./src/shared/executables.ts",
     "./shared/managed-toolchain": "./src/shared/managed-toolchain.ts",
+    "./shared/short-temporary-directory": "./src/shared/short-temporary-directory.ts",
     "./shared/execution-contract": "./src/shared/execution-contract.ts",
     "./shared/git-commit-identity": "./src/shared/git-commit-identity.ts",
     "./shared/installed-skills": "./src/shared/installed-skills.ts",

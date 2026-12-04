@@ -129,8 +129,7 @@ async function assertRemoteBehavior(client: Client, grant: string): Promise<void
         (await client.listTools()).tools.map((tool) => tool.name),
         ["fixture"]
     );
-    const call = (mode: string) =>
-        client.callTool({ name: "fixture", arguments: { mode }, _meta: { [SESSION_GRANT_META_KEY]: grant } });
+    const call = (mode: string) => client.callTool({ name: "fixture", arguments: { mode }, _meta: { [SESSION_GRANT_META_KEY]: grant } });
     await assert.rejects(
         call("http"),
         (error: unknown) =>

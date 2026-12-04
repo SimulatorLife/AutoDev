@@ -22,6 +22,7 @@ import { getFinishedSpans, resetTelemetryExporter, setTelemetryExporter } from "
 import { didWaitForProbe } from "../src/shared/bounded-wait.ts";
 import { queryIngressStatus, uniqueGenerationId } from "../src/shared/router-ingress-client.ts";
 import { publishRouterWorker, routerWorkerTree } from "./support/router-worker-release.ts";
+import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
 
 const TOKEN = "isolated-ingress-management-secret-0123456789";
 
@@ -407,7 +408,7 @@ test("a worker's running delegated executions hold its retirement until they set
 });
 
 test("activation and rollback reject changed releases and preserve the active worker", async (t) => {
-    const directory = await mkdtemp("/tmp/adi-verify-");
+    const directory = createShortTemporaryDirectory("adiv-", DAEMON_SOCKET_RESERVED_BYTES);
     const releases = path.join(directory, "releases");
     const worker = workerSource();
     const prior = publishRouterWorker(releases, worker);
@@ -476,7 +477,7 @@ test("activation and rollback reject changed releases and preserve the active wo
 });
 
 test("collection retains an old release while its worker is starting", { timeout: 20_000 }, async (t) => {
-    const directory = await mkdtemp("/tmp/adi-starting-");
+    const directory = createShortTemporaryDirectory("adis-", DAEMON_SOCKET_RESERVED_BYTES);
     const releases = path.join(directory, "releases");
     const started = path.join(directory, "starting");
     const gate = path.join(directory, "continue");
@@ -529,7 +530,7 @@ test("collection retains an old release while its worker is starting", { timeout
 });
 
 test("collection reclaims the release of a worker that fails before readiness", async (t) => {
-    const directory = await mkdtemp("/tmp/adi-start-fail-");
+    const directory = createShortTemporaryDirectory("adisf-", DAEMON_SOCKET_RESERVED_BYTES);
     const releases = path.join(directory, "releases");
     const candidate = routerWorkerTree(releases, "process.exit(7);");
     const old = materializeRuntimeSourceGeneration(releases, candidate, 1000);
@@ -592,7 +593,7 @@ test("three overlapping releases stay protected until the oldest worker exits", 
 });
 
 test("the installed ingress keeps its release after its initial worker retires", { timeout: 20_000 }, async (t) => {
-    const home = await realpath(await mkdtemp("/tmp/adi-"));
+    const home = await realpath(createShortTemporaryDirectory("adi-", DAEMON_SOCKET_RESERVED_BYTES));
     t.after(() => rm(home, { recursive: true, force: true }));
     const socket = ingressControlSocketPath(home);
     const repositoryRoot = path.resolve(import.meta.dirname, "../..");
@@ -685,7 +686,7 @@ test("the installed ingress keeps its release after its initial worker retires",
 });
 
 test("an invalid Control API listener is refused before the ingress listens on anything", async () => {
-    const directory = await mkdtemp("/tmp/adic-");
+    const directory = createShortTemporaryDirectory("adic-", DAEMON_SOCKET_RESERVED_BYTES);
     try {
         await chmod(directory, 0o700);
         const controlSocket = path.join(directory, "control.sock");
@@ -740,7 +741,7 @@ test("control socket refuses to bind in a directory others can reach", async () 
 });
 
 test("ingress restart restores the committed release and its rollback", async (t) => {
-    const directory = await mkdtemp("/tmp/adi-restore-");
+    const directory = createShortTemporaryDirectory("adir-", DAEMON_SOCKET_RESERVED_BYTES);
     const releases = path.join(directory, "releases");
     const prior = publishRouterWorker(releases, workerSource());
     const selected = publishRouterWorker(releases, workerSource() + "\n// Selected");
@@ -835,7 +836,7 @@ test("ingress restart restores the committed release and its rollback", async (t
 });
 
 test("an unavailable session history prevents fresh admission until writes recover", async (t) => {
-    const directory = await mkdtemp("/tmp/adi-history-");
+    const directory = createShortTemporaryDirectory("adih-", DAEMON_SOCKET_RESERVED_BYTES);
     const releases = path.join(directory, "releases");
     const entry = publishRouterWorker(releases, workerSource());
     const ingress = await startIngress(directory, releases, {
@@ -871,7 +872,7 @@ test("an unavailable session history prevents fresh admission until writes recov
 });
 
 test("a cutover with an unwritable selection record leaves the active worker serving", async (t) => {
-    const directory = await mkdtemp("/tmp/adi-commit-");
+    const directory = createShortTemporaryDirectory("adic-", DAEMON_SOCKET_RESERVED_BYTES);
     const releases = path.join(directory, "releases");
     const entry = publishRouterWorker(releases, workerSource());
     const handle = await startIngress(directory, releases);

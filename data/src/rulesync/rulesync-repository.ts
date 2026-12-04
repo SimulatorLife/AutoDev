@@ -21,7 +21,16 @@ import {
     type RuleSyncValidationIssue,
     type SkillDefinition
 } from "@simulatorlife/autodev-core";
-import { applyEdits, type EditResult, type FormattingOptions, type JSONPath, modify, parse, type ParseError, printParseErrorCode } from "jsonc-parser";
+import {
+    applyEdits,
+    type EditResult,
+    type FormattingOptions,
+    type JSONPath,
+    modify,
+    parse,
+    type ParseError,
+    printParseErrorCode
+} from "jsonc-parser";
 
 import { atomicWrite } from "../files/atomic-write.ts";
 import { COMMANDS_SOURCE, parseRuleSyncCommand, type RuleSyncCommand, RuleSyncCommandValidationError } from "./command-parser.ts";
@@ -1068,7 +1077,10 @@ function mcpLaunchEdits(
     // The registrations a client reads: the base declaration, and the target's
     // own entry when it has one.
     const registrationPaths: JSONPath[] = input.hasOwnEntry
-        ? [["mcpServers", input.name], [input.target, "mcpServers", input.name]]
+        ? [
+              ["mcpServers", input.name],
+              [input.target, "mcpServers", input.name]
+          ]
         : [["mcpServers", input.name]];
     return [
         // The gateway's own backend for this server.

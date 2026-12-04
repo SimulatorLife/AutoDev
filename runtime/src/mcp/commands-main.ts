@@ -887,16 +887,31 @@ export function releaseCommandLease(
     };
 }
 
+const COMMAND_SCRATCH_PARENT = "/tmp";
+const COMMAND_SCRATCH_DIGEST_LENGTH = 12;
+
 /**
 The private root every command execution's own scratch is created in.
 
 Each execution gets a fresh private child that only it may read or write, so
-the root needs no per-workspace level: that isolation is per execution. A
-shallow root also keeps `TMPDIR` short, because a Unix socket path a command
-creates there must fit `sockaddr_un` (104 bytes on macOS).
+the root needs no per-workspace level: that isolation is per execution. The
+root lives directly under the host's temporary directory, named by a digest
+of the run directory, rather than inside the Runtime's home:
+
+- `TMPDIR` stays short. A Unix socket path a command creates there must fit
+  `sockaddr_un` (104 bytes on macOS), and a daemon a test starts nests its
+  sockets a few directories deeper.
+- No ancestor is the operator's home, so nothing the operator keeps there
+  (a tool's user-level project marker, for one) is an ancestor of the
+  command's working files.
+
+The directory must be owned by this user with no group or other access and
+must not redirect; a directory another user created first is refused.
 */
 export function commandScratchRoot(runDirectory: string): string {
-    return privateCommandDirectory(runDirectory, "command-scratch");
+    const run = ensureCommandRunDirectory(runDirectory);
+    const digest = createHash("sha256").update(run).digest("hex").slice(0, COMMAND_SCRATCH_DIGEST_LENGTH);
+    return privateDirectory(path.join(realpathSync(COMMAND_SCRATCH_PARENT), `ad-${digest}`));
 }
 
 /**
@@ -940,7 +955,7 @@ function privateCommandRoot(runDirectory: string, kind: "command-cache" | "comma
     return privateDirectory(path.join(privateCommandDirectory(runDirectory, kind), scopeKey));
 }
 
-function privateCommandDirectory(runDirectory: string, kind: "command-scratch" | "command-cache" | "command-tasks"): string {
+function privateCommandDirectory(runDirectory: string, kind: "command-cache" | "command-tasks"): string {
     return privateDirectory(path.join(ensureCommandRunDirectory(runDirectory), kind));
 }
 

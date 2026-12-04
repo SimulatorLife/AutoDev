@@ -18,6 +18,7 @@ import { parse as parseRawToml } from "smol-toml";
 
 import { SharedRouterStateClient, SharedRouterStateServer } from "../../runtime/src/router/shared-state-ipc.ts";
 import { ingressControlSocketPath, routerSharedStateSocketPath } from "../../runtime/src/shared/router-ingress-client.ts";
+import { createRouterIngressTemporaryDirectory } from "../support/test-helpers.ts";
 
 const parseToml = (source: string): Record<string, unknown> => structuredClone(parseRawToml(source)) as Record<string, unknown>;
 
@@ -184,7 +185,7 @@ function fixture(): {
     roleFile: string;
     codex: string;
 } {
-    const root = mkdtempSync(join(tmpdir(), "autodev-provider-agent-"));
+    const root = createRouterIngressTemporaryDirectory("pa-", ".codex");
     const codexHome = join(root, ".codex");
     const workspace = join(root, "workspace");
     mkdirSync(join(codexHome, "agents"), { recursive: true });
@@ -1096,8 +1097,14 @@ test("browser-tester provider run injects only its bounded Playwright MCP and st
         // The browser reaches its backend through the shared gateway, so the
         // role does not replace the base configuration's launch with one of
         // its own.
-        assert.equal(call.args.some((argument) => argument.startsWith("mcp_servers.playwright.command=")), false);
-        assert.equal(call.args.some((argument) => argument.startsWith("mcp_servers.playwright.args=")), false);
+        assert.equal(
+            call.args.some((argument) => argument.startsWith("mcp_servers.playwright.command=")),
+            false
+        );
+        assert.equal(
+            call.args.some((argument) => argument.startsWith("mcp_servers.playwright.args=")),
+            false
+        );
         assert.equal(call.environment.AUTODEV_CONTROL_API_TOKEN, undefined);
         assert.equal(call.environment.AUTODEV_PLAYTEST_CONTROL_API_TOKEN, undefined);
         assert.equal(call.environment.OPENAI_API_KEY, undefined);

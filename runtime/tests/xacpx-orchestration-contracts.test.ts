@@ -11,6 +11,7 @@ import {
     xacpxTaskEventSchema,
     xacpxTaskRecordSchema
 } from "../src/xacpx/orchestration-contracts.ts";
+import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
 
 /**
 A task record shaped the way the orchestration IPC server produces one.
@@ -170,7 +171,7 @@ test("the RPC envelope degrades a non-object params to an empty object", () => {
 });
 
 test("the coordinator journal refuses a checkpoint whose task breaks the contract", () => {
-    const root = realpathSync(mkdtempSync("/tmp/autodev-xacpx-contract-"));
+    const root = realpathSync(createShortTemporaryDirectory("adxc-", DAEMON_SOCKET_RESERVED_BYTES));
     try {
         const journal = openXacpxCoordinatorJournal(`${root}/journal`, "coordinator-1", root);
         try {

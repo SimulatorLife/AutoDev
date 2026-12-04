@@ -22,6 +22,7 @@ import { readLocalAdmission } from "../src/shared/local-admission.ts";
 import { didHandleAcpRoute } from "../src/xacpx/http.ts";
 import { resolveAcpPermissionResponse, XacpxSessionManager } from "../src/xacpx/manager.ts";
 import { startXacpxOrchestrationIpcServer } from "../src/xacpx/orchestration-ipc.ts";
+import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
 
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const COPILOT_MODEL = "gpt-5.3-codex";
@@ -683,7 +684,7 @@ for (const failCleanup of [false, true]) {
                     }
                 })
             });
-            const root = mkdtempSync("/tmp/ad-acp-cancel-");
+            const root = createShortTemporaryDirectory("adac-", DAEMON_SOCKET_RESERVED_BYTES);
             const socketPath = path.join(root, "ipc.sock");
             const server = await startXacpxOrchestrationIpcServer({
                 socketPath,
@@ -759,7 +760,7 @@ for (const failCleanup of [false, true]) {
 }
 
 test("XACPX reports real ACP progress, distinguishes silence, and filters stuck tasks", { timeout: 15_000 }, async (t) => {
-    const root = mkdtempSync("/tmp/ad-acp-progress-");
+    const root = createShortTemporaryDirectory("adap-", DAEMON_SOCKET_RESERVED_BYTES);
     const socketPath = path.join(root, "ipc.sock");
     const entered = Promise.withResolvers<void>();
     const releaseUpdate = Promise.withResolvers<void>();
@@ -895,7 +896,7 @@ test("XACPX reports real ACP progress, distinguishes silence, and filters stuck 
 });
 
 test("unresponsive ACP prompt cancellation settles through transport cleanup", { timeout: 15_000 }, async () => {
-    const root = mkdtempSync("/tmp/ad-acp-no-cancel-");
+    const root = createShortTemporaryDirectory("adanc-", DAEMON_SOCKET_RESERVED_BYTES);
     const entered = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
     let closed = 0;

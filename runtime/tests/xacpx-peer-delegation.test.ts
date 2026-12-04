@@ -44,6 +44,7 @@ import { ExecutorCleanupFailure } from "../src/xacpx/executor-supervisor.ts";
 import { XacpxSessionManager } from "../src/xacpx/manager.ts";
 import { startXacpxOrchestrationIpcServer, type XacpxPeerRequestRecord, type XacpxPeerWatchResult } from "../src/xacpx/orchestration-ipc.ts";
 import { boundPeerResult, sanitizePeerCompletionError } from "../src/xacpx/peer-delegation.ts";
+import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
 
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 ensureLocalAdmission(process.env.CODEX_HOME!);
@@ -161,7 +162,7 @@ async function spawnWorker(
 }
 
 test("real upstream xacpx mcp-stdio exercises all seven peer RPC methods end to end", { timeout: 30_000 }, async () => {
-    const home = realpathSync(mkdtempSync("/tmp/autodev-peer-mcp-"));
+    const home = realpathSync(createShortTemporaryDirectory("adpm-", DAEMON_SOCKET_RESERVED_BYTES));
     const codexHome = path.join(home, ".codex");
     const workspace = path.join(home, "workspace");
     mkdirSync(codexHome, { recursive: true });
@@ -429,7 +430,7 @@ test("real upstream xacpx mcp-stdio exercises all seven peer RPC methods end to 
 });
 
 test("peer RPC enforces coordinator/worker authorization, isolation, queueing, bounding, and error sanitization", async () => {
-    const root = realpathSync(mkdtempSync("/tmp/autodev-peer-auth-"));
+    const root = realpathSync(createShortTemporaryDirectory("adpa-", DAEMON_SOCKET_RESERVED_BYTES));
     const socketPath = path.join(root, "ipc.sock");
     const promptOrder: string[] = [];
     const activeTurnGate = Promise.withResolvers<void>();
@@ -741,7 +742,7 @@ test("peer coordinator affinity pins all seven peer RPCs to the owning worker ge
     assert.equal(orchestrationPeerRequestId("peer.confirm", { requestId: "r2" }), "r2");
     assert.equal(orchestrationPeerRequestId("peer.cancel", { requestId: "r3" }), "r3");
 
-    const root = realpathSync(mkdtempSync("/tmp/autodev-peer-affinity-"));
+    const root = realpathSync(createShortTemporaryDirectory("adpa-", DAEMON_SOCKET_RESERVED_BYTES));
     const publicSocket = path.join(root, "public.sock");
     const gen1Socket = path.join(root, "gen1.sock");
     const gen2Socket = path.join(root, "gen2.sock");
@@ -925,7 +926,7 @@ test("peer coordinator affinity pins all seven peer RPCs to the owning worker ge
 });
 
 test("checkGatewayXacpx verifies live tool surface and peer_list backend readiness", async () => {
-    const home = realpathSync(mkdtempSync("/tmp/autodev-xacpx-ready-"));
+    const home = realpathSync(createShortTemporaryDirectory("adxr-", DAEMON_SOCKET_RESERVED_BYTES));
     const codexHome = path.join(home, ".codex");
     const workspace = path.join(home, "workspace");
     mkdirSync(workspace, { recursive: true });
@@ -1064,7 +1065,7 @@ test("checkGatewayXacpx verifies live tool surface and peer_list backend readine
 });
 
 test("coordinator journal preserves completed work across IPC worker restart and quarantines uncertain execution", async () => {
-    const root = realpathSync(mkdtempSync("/tmp/autodev-xacpx-recovery-"));
+    const root = realpathSync(createShortTemporaryDirectory("adxr-", DAEMON_SOCKET_RESERVED_BYTES));
     const workspace = path.join(root, "workspace");
     const foreign = path.join(root, "foreign");
     const journal = path.join(root, "journal");
@@ -1183,7 +1184,7 @@ test("coordinator journal preserves completed work across IPC worker restart and
 });
 
 test("live journal owner reconciles only exact idle legacy quarantine without stopping unrelated coordinators", async () => {
-    const root = realpathSync(mkdtempSync("/tmp/autodev-xacpx-live-recovery-"));
+    const root = realpathSync(createShortTemporaryDirectory("adxlr-", DAEMON_SOCKET_RESERVED_BYTES));
     const journalRoot = path.join(root, "journal");
     const socketPath = path.join(root, "ipc.sock");
     const foreign = path.join(root, "foreign");
@@ -1302,7 +1303,7 @@ test("live journal owner reconciles only exact idle legacy quarantine without st
 });
 
 test("ACP launch gate settles even an immediately exiting executor", { timeout: 15_000 }, async () => {
-    const root = realpathSync(mkdtempSync("/tmp/autodev-acp-fast-"));
+    const root = realpathSync(createShortTemporaryDirectory("adaf-", DAEMON_SOCKET_RESERVED_BYTES));
     const journalRoot = path.join(root, "journal");
     const coordinatorSession = "fast-executor";
     const marker = path.join(root, "provider.json");
@@ -1377,7 +1378,7 @@ test("ACP launch gate settles even an immediately exiting executor", { timeout: 
 });
 
 test("independent ACP supervisor settles after broker death and restores coordinator without replay", { timeout: 20_000 }, async () => {
-    const root = realpathSync(mkdtempSync("/tmp/autodev-acp-receipts-"));
+    const root = realpathSync(createShortTemporaryDirectory("adar-", DAEMON_SOCKET_RESERVED_BYTES));
     const journalRoot = path.join(root, "journal");
     const socketPath = path.join(root, "ipc.sock");
     const coordinatorSession = "receipt-fixture";
@@ -1508,7 +1509,7 @@ test("independent ACP supervisor settles after broker death and restores coordin
 });
 
 test("legacy journal recovery requires an exact offline operator attestation", async () => {
-    const root = realpathSync(mkdtempSync("/tmp/autodev-acp-legacy-"));
+    const root = realpathSync(createShortTemporaryDirectory("adal-", DAEMON_SOCKET_RESERVED_BYTES));
     const journalRoot = path.join(root, "journal");
     const coordinatorSession = "legacy-fixture";
     const journal = openXacpxCoordinatorJournal(journalRoot, coordinatorSession, root);
@@ -1566,7 +1567,7 @@ test("settled ephemeral and failed persistent turns publish clean checkpoints be
         { parallel: true, stopReason: "end_turn", status: "completed" },
         { parallel: false, stopReason: "refusal", status: "failed" }
     ] as const) {
-        const root = realpathSync(mkdtempSync("/tmp/autodev-xacpx-settled-"));
+        const root = realpathSync(createShortTemporaryDirectory("adxs-", DAEMON_SOCKET_RESERVED_BYTES));
         const journal = path.join(root, "journal");
         const socketPath = path.join(root, "ipc.sock");
         const coordinatorSession = "settled-fixture";
@@ -1622,7 +1623,7 @@ test("settled ephemeral and failed persistent turns publish clean checkpoints be
 });
 
 test("shutdown checkpoints idle coordinators independently of unsettled work in another scope", async () => {
-    const root = realpathSync(mkdtempSync("/tmp/autodev-xacpx-drain-"));
+    const root = realpathSync(createShortTemporaryDirectory("adxd-", DAEMON_SOCKET_RESERVED_BYTES));
     const journal = path.join(root, "journal");
     const socketPath = path.join(root, "ipc.sock");
     const started = Promise.withResolvers<void>();
@@ -1682,7 +1683,7 @@ test("shutdown checkpoints idle coordinators independently of unsettled work in 
 });
 
 test("sequential delegation reuses only an idle persistent worker in the same coordinator and cwd", async () => {
-    const root = realpathSync(mkdtempSync("/tmp/autodev-xacpx-reuse-"));
+    const root = realpathSync(createShortTemporaryDirectory("adxr-", DAEMON_SOCKET_RESERVED_BYTES));
     const socketPath = path.join(root, "ipc.sock");
     const otherCwd = path.join(root, "other");
     mkdirSync(otherCwd);
@@ -1774,7 +1775,7 @@ test("sequential delegation reuses only an idle persistent worker in the same co
 });
 
 test("recovered receipt-aware coordinator requires exact trusted attestation and retains receipt evidence", async () => {
-    const root = realpathSync(mkdtempSync("/tmp/autodev-acp-ticket-recovery-"));
+    const root = realpathSync(createShortTemporaryDirectory("adatr-", DAEMON_SOCKET_RESERVED_BYTES));
     const journalRoot = path.join(root, "journal");
     const socketPath = path.join(root, "ipc.sock");
     const coordinatorSession = "ticket-recovery";
@@ -1906,7 +1907,7 @@ test("recovered receipt-aware coordinator requires exact trusted attestation and
 });
 
 test("offline operator recovery refuses malformed receipts without modifying the checkpoint", () => {
-    const root = realpathSync(mkdtempSync("/tmp/autodev-acp-invalid-receipt-"));
+    const root = realpathSync(createShortTemporaryDirectory("adair-", DAEMON_SOCKET_RESERVED_BYTES));
     const journalRoot = path.join(root, "journal");
     const coordinatorSession = "invalid-receipt";
     const journal = openXacpxCoordinatorJournal(journalRoot, coordinatorSession, root);
@@ -1953,7 +1954,7 @@ test("offline operator recovery refuses malformed receipts without modifying the
 
 for (const scenario of ["startup-rejected", "live-close"] as const) {
     test(`live coordinator automatically recovers late supervisor settlement (${scenario}) without replay`, { timeout: 15_000 }, async () => {
-        const root = realpathSync(mkdtempSync("/tmp/autodev-acp-late-settlement-"));
+        const root = realpathSync(createShortTemporaryDirectory("adals-", DAEMON_SOCKET_RESERVED_BYTES));
         const isLiveCloseFailure = scenario === "live-close";
         const journalRoot = path.join(root, "journal");
         const socketPath = path.join(root, "ipc.sock");
@@ -2067,7 +2068,7 @@ for (const scenario of ["startup-rejected", "live-close"] as const) {
 }
 
 test("workspace switch requires owner-acknowledged idle close even when MCP task inventory is empty", { timeout: 30_000 }, async () => {
-    const root = realpathSync(mkdtempSync("/tmp/autodev-workspace-settlement-"));
+    const root = realpathSync(createShortTemporaryDirectory("adws-", DAEMON_SOCKET_RESERVED_BYTES));
     const home = path.join(root, "home");
     const codexHome = path.join(home, ".codex");
     const projectA = path.join(home, "AutoDev");

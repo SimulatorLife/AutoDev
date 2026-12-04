@@ -30,6 +30,7 @@ import {
     commandResultSchema,
     isPackageRegistryRequired
 } from "./commands-catalogue.ts";
+import { REGISTRY_PROXY_MAX_ACTIVE_REQUESTS } from "./commands-registry-proxy.ts";
 
 const SANDBOX = "/usr/bin/sandbox-exec";
 /**
@@ -283,6 +284,10 @@ export function commandSandboxProfile(
                 ...readRoots.map(subtree),
                 ...(observationCacheRoot ? [subtree(observationCacheRoot)] : []),
                 ...["/dev/null", "/dev/random", "/dev/urandom", "/private/etc/localtime"].map(literal),
+                // The host's public TLS configuration and trust store. LibreSSL
+                // reads openssl.cnf at initialisation, so Git and openssl fail
+                // to start without it; it holds no credentials.
+                subtree("/private/etc/ssl"),
                 // A process's own open descriptors; reopening one grants nothing new.
                 subtree("/dev/fd")
             ].join(" ") +
@@ -297,8 +302,17 @@ export function commandSandboxProfile(
             ")",
         // Workspace files can contain secrets too. Never grant dotenv/registry
         // credentials or agent-private auth directories by virtue of the cwd.
-        String.raw`(deny file-read-data file-write* (regex #"/(\.env(\.[^/]*)?|\.npmrc|\.netrc|\.git-credentials)(/|$)"))`,
-        String.raw`(deny file-read-data file-write* (regex #"/(\.ssh|\.aws|\.gnupg|\.config/gh)(/|$)"))`,
+        // The execution's own scratch is exempt: it starts empty and is private
+        // to this execution, so a credential-named file there is one the
+        // command made itself (a test's fixture home), never a host secret.
+        String.raw`(deny file-read-data file-write* (require-all (regex #"/(\.env(\.[^/]*)?|\.npmrc|\.netrc|\.git-credentials)(/|$)") ` +
+            "(require-not " +
+            subtree(scratch) +
+            ")))",
+        String.raw`(deny file-read-data file-write* (require-all (regex #"/(\.ssh|\.aws|\.gnupg|\.config/gh)(/|$)") ` +
+            "(require-not " +
+            subtree(scratch) +
+            ")))",
         // Runtime state is denied except for the two precisely admitted,
         // private writable roots. The credential rules above still apply there.
         String.raw`(deny file-read-data file-write* (require-all (regex #"/(\.codex|\.autodev)(/|$)") ` +
@@ -555,6 +569,9 @@ nor the private cache. The approved executable names the namespace the
 program that runs certainly reads, and npm's is written alongside it because
 it is the convention the other Node package managers follow.
 
+The package manager never asks the approved proxy for more concurrent
+requests than it relays.
+
 The package manager must also not phone home for anything but the packages:
 its store and the lock it takes beside it stay inside the private cache
 rather than in the operator's home. And the package manager that runs is the
@@ -571,7 +588,13 @@ function packageManagerEnvironment(executable: string, cache: string, registry: 
         audit: "false",
         store_dir: path.join(cache, "pnpm-store")
     };
-    if (registry) settings.registry = registry;
+    if (registry) {
+        settings.registry = registry;
+        // The proxy refuses requests beyond its own limit as busy; pnpm's
+        // default concurrency is higher, so a cold install would fail.
+        settings.network_concurrency = String(REGISTRY_PROXY_MAX_ACTIVE_REQUESTS);
+        settings.maxsockets = String(REGISTRY_PROXY_MAX_ACTIVE_REQUESTS);
+    }
     const environment: Record<string, string> = {};
     for (const [setting, value] of Object.entries(settings)) {
         for (const namespace of namespaces) {

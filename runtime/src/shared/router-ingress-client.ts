@@ -40,11 +40,23 @@ export const SHARED_ROUTER_STATE_RPC_ACTIONS = [
 export type SharedRouterStateAction = (typeof SHARED_ROUTER_STATE_RPC_ACTIONS)[number];
 
 /**
+Where the ingress keeps its sockets below the Codex home.
+*/
+export const ROUTER_INGRESS_RELATIVE_DIRECTORY = path.join("run", "router-ingress");
+
+/**
+The longest ingress directory under the Codex home that still leaves room
+for the ingress's longest socket name within macOS's 104-byte `sun_path`.
+A longer home uses a digest-named directory under `/tmp` instead.
+*/
+export const PREFERRED_INGRESS_DIRECTORY_MAX_BYTES = 76;
+
+/**
 Canonical private ingress directory, including the macOS Unix path limit.
 */
 export function ingressSocketDirectory(codexHome: string): string {
-    const preferred = path.join(codexHome, "run", "router-ingress");
-    if (Buffer.byteLength(preferred, "utf8") <= 76) return preferred;
+    const preferred = path.join(codexHome, ROUTER_INGRESS_RELATIVE_DIRECTORY);
+    if (Buffer.byteLength(preferred, "utf8") <= PREFERRED_INGRESS_DIRECTORY_MAX_BYTES) return preferred;
     const digest = createHash("sha256").update(preferred).digest("hex").slice(0, 16);
     return path.join("/tmp", `autodev-router-ingress-${digest}`);
 }

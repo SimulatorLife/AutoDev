@@ -11,7 +11,7 @@ import {
     rmSync,
     unlinkSync
 } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 
 import { RuleSyncRepository } from "@simulatorlife/autodev-data";
@@ -150,6 +150,7 @@ export const RUNTIME_MODULES = [
     "runtime/src/shared/executable-path.ts",
     "runtime/src/shared/executables.ts",
     "runtime/src/shared/managed-toolchain.ts",
+    "runtime/src/shared/short-temporary-directory.ts",
     "runtime/src/shared/acp-executors.ts",
     "runtime/src/shared/code-graph-workspace.ts",
     "runtime/src/shared/runtime-secrets.ts",
@@ -1625,7 +1626,7 @@ export function materializeCommands(options: Pick<MaterializeOptions, "repositor
     const codexCommands = loadCodexCommands(options.repositoryRoot);
     const catalog = new Set(codexCommands.map((command) => command.name));
     mkdirSync(promptsDirectory, { recursive: true, mode: 0o700 });
-    const projectedHome = mkdtempSync(path.join(options.repositoryRoot, ".autodev-commands-home-"));
+    const projectedHome = mkdtempSync(path.join(tmpdir(), "autodev-commands-home-"));
     try {
         runRulesyncGenerate(
             options.repositoryRoot,

@@ -16,6 +16,7 @@ import {
 } from "../src/platform/install-state.ts";
 import { didWaitForProbe } from "../src/shared/bounded-wait.ts";
 import { queryIngressStatus } from "../src/shared/router-ingress-client.ts";
+import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
 
 const ingressEntry = fileURLToPath(new URL("../src/router/ingress-main.ts", import.meta.url));
 
@@ -44,7 +45,7 @@ async function stopIngress(child: ChildProcess, signal: NodeJS.Signals) {
 }
 
 test("live secret rotation preserves socket ownership and survives an ingress crash", { timeout: 30_000 }, async (t) => {
-    const home = await mkdtemp("/tmp/adi-owner-");
+    const home = createShortTemporaryDirectory("adio-", DAEMON_SOCKET_RESERVED_BYTES);
     t.after(() => rm(home, { recursive: true, force: true }));
     const initial = await ensureIngressControlSecret(home);
     const environment = ingressEnvironment(home);
@@ -119,7 +120,7 @@ test("live secret rotation preserves socket ownership and survives an ingress cr
 });
 
 test("a busy external XACPX socket is preserved when ingress startup rolls back", async (t) => {
-    const home = await mkdtemp("/tmp/adi-owner-");
+    const home = createShortTemporaryDirectory("adio-", DAEMON_SOCKET_RESERVED_BYTES);
     t.after(() => rm(home, { recursive: true, force: true }));
     await ensureIngressControlSecret(home);
     const environment = ingressEnvironment(home);
@@ -152,7 +153,7 @@ test("a busy external XACPX socket is preserved when ingress startup rolls back"
 });
 
 test("offline rotation refuses to replace the secret of a listener without the socket lock", async (t) => {
-    const home = await mkdtemp("/tmp/adi-owner-");
+    const home = createShortTemporaryDirectory("adio-", DAEMON_SOCKET_RESERVED_BYTES);
     t.after(() => rm(home, { recursive: true, force: true }));
     const initial = await ensureIngressControlSecret(home);
     const socket = ingressControlSocketPath(home);
@@ -211,7 +212,7 @@ async function readSingleJsonLine(socketPath: string, payload: string): Promise<
 }
 
 test("abruptly closing an XACPX orchestration client socket does not crash the Router ingress supervisor", { timeout: 15_000 }, async (t) => {
-    const home = await mkdtemp("/tmp/adi-owner-");
+    const home = createShortTemporaryDirectory("adio-", DAEMON_SOCKET_RESERVED_BYTES);
     t.after(() => rm(home, { recursive: true, force: true }));
     const secret = await ensureIngressControlSecret(home);
     const environment = ingressEnvironment(home);
@@ -253,7 +254,7 @@ test("abruptly closing an XACPX orchestration client socket does not crash the R
 });
 
 test("abruptly closing a client socket does not crash the XACPX orchestration IPC server", { timeout: 15_000 }, async (t) => {
-    const directory = await mkdtemp("/tmp/adi-orch-ipc-");
+    const directory = createShortTemporaryDirectory("adioi-", DAEMON_SOCKET_RESERVED_BYTES);
     t.after(() => rm(directory, { recursive: true, force: true }));
     const socketPath = path.join(directory, "orch.sock");
     const moduleUrl = new URL("../src/xacpx/orchestration-ipc.ts", import.meta.url).href;
@@ -297,7 +298,7 @@ test("abruptly closing a client socket does not crash the XACPX orchestration IP
 });
 
 test("XacpxOrchestrationSocketRouter survives a client disconnect while forwarding a worker reply", { timeout: 15_000 }, async (t) => {
-    const directory = await mkdtemp("/tmp/adi-xacpx-proxy-");
+    const directory = createShortTemporaryDirectory("adixp-", DAEMON_SOCKET_RESERVED_BYTES);
     t.after(() => rm(directory, { recursive: true, force: true }));
     const publicSocket = path.join(directory, "public.sock");
     const workerSocket = path.join(directory, "worker.sock");

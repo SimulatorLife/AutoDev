@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import * as lifecycleModule from "@simulatorlife/autodev-runtime/router/lifecycle";
 import { RouterLifecycle } from "@simulatorlife/autodev-runtime/router/lifecycle";
 
-import { freePort } from "../support/test-helpers.ts";
+import { freePort, createRouterIngressTemporaryDirectory } from "../support/test-helpers.ts";
 
 test("the lifecycle module publishes one path into the capability", () => {
     // The owner and the accessor that reaches it are the whole surface. The
@@ -149,7 +149,7 @@ test("shutdown force-closes lingering connections once the drain window ends", a
 });
 
 test("the router process exits on SIGTERM with a request still in flight, and persists its state", async () => {
-    const codexHome = await mkdtemp(join(tmpdir(), "autodev-router-exit-"));
+    const codexHome = createRouterIngressTemporaryDirectory("rx-");
     const port = await freePort();
     const environment: NodeJS.ProcessEnv = {
         ...process.env,

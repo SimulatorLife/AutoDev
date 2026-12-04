@@ -136,7 +136,9 @@ test("console launcher refuses to run and gives clear error if BUILD_ID is missi
             env: {
                 ...process.env,
                 AUTODEV_REPO_ROOT: fakeRepository,
-                CODEX_HOME: join(directory, "codex")
+                CODEX_HOME: join(directory, "codex"),
+                // The launcher's own Node resolution is not the subject here.
+                AUTODEV_NODE_BIN: process.execPath
             }
         });
 

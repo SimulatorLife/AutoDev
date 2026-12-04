@@ -35,11 +35,12 @@ import {
 } from "@simulatorlife/autodev-runtime/platform/runtime-source-generation";
 
 import { runtimeSourceGenerationName, type RuntimeSourceTree } from "../../runtime/src/shared/runtime-source-release.ts";
+import { createRouterIngressTemporaryDirectory } from "../support/test-helpers.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 function codexHome(): string {
-    return mkdtempSync(path.join(tmpdir(), "autodev-generation-"));
+    return createRouterIngressTemporaryDirectory("gen-");
 }
 
 function tree(files: Record<string, string>, nodeModules = "/nonexistent/node_modules"): RuntimeSourceTree {

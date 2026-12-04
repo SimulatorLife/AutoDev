@@ -603,16 +603,13 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     }
 );
 
-test(
-    "a stateful server is provisioned per session, so one session never inherits another's browser",
-    { timeout: 15_000 },
-    async () => {
-        using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-session-scoped-"));
-        const base = realpathSync(root.path);
-        const script = path.join(base, "backend.mjs");
-        writeFileSync(
-            script,
-            String.raw`import { createInterface } from "node:readline";
+test("a stateful server is provisioned per session, so one session never inherits another's browser", { timeout: 15_000 }, async () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-session-scoped-"));
+    const base = realpathSync(root.path);
+    const script = path.join(base, "backend.mjs");
+    writeFileSync(
+        script,
+        String.raw`import { createInterface } from "node:readline";
 const send = (message) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\n");
 createInterface({ input: process.stdin }).on("line", (line) => {
   const request = JSON.parse(line);
@@ -627,103 +624,102 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   }
 });
 `
-        );
-        const workspace = path.join(base, "workspace");
-        mkdirSync(workspace);
-        const provisioned: string[] = [];
-        const pool = await startChatgptBackendPool(
-            {
-                version: 1,
-                servers: {
-                    "local.browser-tester.playwright": {
-                        kind: "admitted",
-                        role: "browser-tester",
-                        server: "playwright",
-                        tools: ["where"]
-                    }
-                }
-            },
-            {
-                gatewayEnv: {},
-                admission: {
-                    secret: SECRET,
-                    catalogueWorkspace: workspace,
-                    provision: (server, role, admittedWorkspace, session) => {
-                        provisioned.push(`${role}:${server}:${session ?? "none"}`);
-                        return {
-                            server,
-                            command: process.execPath,
-                            args: [script],
-                            cwd: admittedWorkspace,
-                            ...(session && { env: { FIXTURE_SESSION: session } })
-                        };
-                    }
+    );
+    const workspace = path.join(base, "workspace");
+    mkdirSync(workspace);
+    const provisioned: string[] = [];
+    const pool = await startChatgptBackendPool(
+        {
+            version: 1,
+            servers: {
+                "local.browser-tester.playwright": {
+                    kind: "admitted",
+                    role: "browser-tester",
+                    server: "playwright",
+                    tools: ["where"]
                 }
             }
-        );
-        try {
-            const url = `http://127.0.0.1:${pool.port}/mcp/local.browser-tester.playwright`;
-            const headers = {
-                authorization: `Bearer ${pool.token}`,
-                "content-type": "application/json"
-            };
-            const opened = await fetch(url, {
+        },
+        {
+            gatewayEnv: {},
+            admission: {
+                secret: SECRET,
+                catalogueWorkspace: workspace,
+                provision: (server, role, admittedWorkspace, session) => {
+                    provisioned.push(`${role}:${server}:${session ?? "none"}`);
+                    return {
+                        server,
+                        command: process.execPath,
+                        args: [script],
+                        cwd: admittedWorkspace,
+                        ...(session && { env: { FIXTURE_SESSION: session } })
+                    };
+                }
+            }
+        }
+    );
+    try {
+        const url = `http://127.0.0.1:${pool.port}/mcp/local.browser-tester.playwright`;
+        const headers = {
+            authorization: `Bearer ${pool.token}`,
+            "content-type": "application/json"
+        };
+        const opened = await fetch(url, {
+            method: "POST",
+            headers,
+            body: JSON.stringify({
+                jsonrpc: "2.0",
+                id: 1,
+                method: "initialize",
+                params: { protocolVersion: "2025-03-26", capabilities: {} }
+            }),
+            signal: AbortSignal.timeout(5000)
+        });
+        const session = opened.headers.get("mcp-session-id")!;
+        const where = async (grant: string) => {
+            const response = await fetch(url, {
                 method: "POST",
-                headers,
+                headers: { ...headers, "mcp-session-id": session },
                 body: JSON.stringify({
                     jsonrpc: "2.0",
                     id: 1,
-                    method: "initialize",
-                    params: { protocolVersion: "2025-03-26", capabilities: {} }
+                    method: "tools/call",
+                    params: {
+                        name: "where",
+                        arguments: {},
+                        _meta: { [SESSION_GRANT_META_KEY]: grant, progressToken: undefined }
+                    }
                 }),
                 signal: AbortSignal.timeout(5000)
             });
-            const session = opened.headers.get("mcp-session-id")!;
-            const where = async (grant: string) => {
-                const response = await fetch(url, {
-                    method: "POST",
-                    headers: { ...headers, "mcp-session-id": session },
-                    body: JSON.stringify({
-                        jsonrpc: "2.0",
-                        id: 1,
-                        method: "tools/call",
-                        params: {
-                            name: "where",
-                            arguments: {},
-                            _meta: { [SESSION_GRANT_META_KEY]: grant, progressToken: undefined }
-                        }
-                    }),
-                    signal: AbortSignal.timeout(5000)
-                });
-                const body = await readJsonRpcReply(response);
-                return JSON.parse(body.result.content[0].text);
-            };
-            const grantFor = (grantSession: string) =>
-                issueSessionGrant(SECRET, {
-                    workspace,
-                    role: "browser-tester",
-                    session: grantSession
-                });
+            const body = await readJsonRpcReply(response);
+            return JSON.parse(body.result.content[0].text);
+        };
+        const grantFor = (grantSession: string) =>
+            issueSessionGrant(SECRET, {
+                workspace,
+                role: "browser-tester",
+                session: grantSession
+            });
 
-            const first = await where(grantFor("browser-session-1"));
-            const second = await where(grantFor("browser-session-2"));
-            // The browser's state belongs to one session: two sessions in one
-            // workspace are served by two backends.
-            assert.equal(first.session, "browser-session-1");
-            assert.equal(second.session, "browser-session-2");
-            assert.notEqual(first.session, second.session);
-            // The catalogue's own discovery backend is provisioned once; the
-            // session's browser is provisioned per session.
-            assert.deepEqual(provisioned, [
-                "browser-tester:playwright:none",
-                "browser-tester:playwright:browser-session-1",
-                "browser-tester:playwright:browser-session-2"
-            ]);
-        } finally {
-            await pool.close();
-        }
+        const first = await where(grantFor("browser-session-1"));
+        const second = await where(grantFor("browser-session-2"));
+        // The browser's state belongs to one session: two sessions in one
+        // workspace are served by two backends.
+        assert.equal(first.session, "browser-session-1");
+        assert.equal(second.session, "browser-session-2");
+        assert.notEqual(first.session, second.session);
+        // The catalogue's own discovery backend is provisioned once; the
+        // session's browser is provisioned per session.
+        assert.deepEqual(provisioned, [
+            "browser-tester:playwright:none",
+            "browser-tester:playwright:browser-session-1",
+            "browser-tester:playwright:browser-session-2"
+        ]);
+    } finally {
+        await pool.close();
     }
-);
+});
 
 test(
     "admitted local surfaces with identical launch specs coalesce catalogue discovery onto one spawn while preserving per-role tool grants",
