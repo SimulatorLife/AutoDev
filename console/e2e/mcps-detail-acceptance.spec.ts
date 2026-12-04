@@ -115,7 +115,10 @@ reported. The claim is the Runtime's, and the row says which.
 async function assertConnectionIsObserved(page: Page, server: string, health: string): Promise<void> {
     const row = serverRow(page, server);
     const cell = await cellInRow(page, row, CONNECTION_COLUMN);
-    await expect(cell).toHaveText(`Runtime health: ${health}`);
+    // The connection badge is the claim the column is about. The cell also
+    // carries the server's pending calls and native tasks, so the badge is
+    // read rather than the whole cell.
+    await expect(cell.locator("[data-status]")).toHaveText(`Runtime health: ${health}`);
     await expect(cell.locator("[data-mcp-connection-observed]")).toHaveAttribute("data-mcp-connection-observed", "true");
 }
 
