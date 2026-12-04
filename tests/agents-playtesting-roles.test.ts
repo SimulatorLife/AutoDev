@@ -32,7 +32,7 @@ function playtestEnabledTools(servers: Record<string, unknown>): string[] {
     const server = servers.playtest;
     assert.ok(server && typeof server === "object", "expected [mcp_servers.playtest] to be declared");
     const tools = (server as Record<string, unknown>).enabled_tools;
-    assert.ok(Array.isArray(tools), `[mcp_servers.${name}].enabled_tools must be an array`);
+    assert.ok(Array.isArray(tools), "[mcp_servers.playtest].enabled_tools must be an array");
     return tools as string[];
 }
 

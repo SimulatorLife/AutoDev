@@ -593,10 +593,10 @@ patched_schema_path = Path(sys.argv[2]).resolve()
 repo = base / "ts-repo"
 repo.mkdir()
 (repo / "sample.ts").write_text(
-    "export function alpha(x: number): number { return beta(x); }\\n"
-    "export function beta(y: number): number { return y + 1; }\\n"
-    "export class Service { run(z: string) { return alpha(z.length); } }\\n"
-    "export interface Config { name: string; }\\n",
+    "export function alpha(x: number): number { return beta(x); }\n"
+    "export function beta(y: number): number { return y + 1; }\n"
+    "export class Service { run(z: string) { return alpha(z.length); } }\n"
+    "export interface Config { name: string; }\n",
     encoding="utf-8",
 )
 db_path = str(base / "test.db")
@@ -616,7 +616,7 @@ mgr = FalkorDBManager(db_path=db_path, socket_path=sock_path_1)
 try:
     with mgr.get_driver().session() as s:
         for label, var in schema_mod.POSITIONAL_IDENTITY_LABELS.items():
-            s.run(f"CREATE INDEX FOR ({{var}}:{{label}}) ON ({{var}}.name, {{var}}.path, {{var}}.line_number, {{var}}.occurrence_index)")
+            s.run(f"CREATE INDEX FOR ({var}:{label}) ON ({var}.name, {var}.path, {var}.line_number, {var}.occurrence_index)")
     gb = GraphBuilder(mgr, JobManager(), asyncio.new_event_loop())
     asyncio.run(gb.build_graph_from_path_async(repo))
 finally:
