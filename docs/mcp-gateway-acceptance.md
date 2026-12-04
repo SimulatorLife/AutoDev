@@ -136,6 +136,20 @@ directly:
   `orchestrator.commands requires a platform conversation identity (_meta
   "openai/session")`.
 
+**The drift is visible in the Control API, not only in the files.** The live
+`GET /control/mcp-applied` (the installed catalogue against the declaration)
+reported exactly the gap this document describes: the declared servers are
+the gateway adapter (`command: bash`, no URL, no bearer token), the applied
+servers are still `https://mcp.context7.com/mcp` with
+`bearer_token_env_var: CONTEXT7_API_KEY`, `https://mcp.exa.ai/mcp`,
+`https://developers.openai.com/mcp` and
+`https://developerknowledge.googleapis.com/mcp` with the `X-Goog-Api-Key`
+header. The reconciliation status is `pending`, with the desired and
+observed generations differing and the last observation dated 2026-11-28.
+`GET /control/mcp-runtime` reported the gateway's own live evidence for the
+same period — three observed servers, each with its health, tool counts,
+errors and role attribution.
+
 **What the installer will publish.** The projection was generated for every
 managed CLI target (`claudecode`, `codexcli`, `copilot`, `antigravity-cli`)
 from the canonical declaration, into a scratch root:
