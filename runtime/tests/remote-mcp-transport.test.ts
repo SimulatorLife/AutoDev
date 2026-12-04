@@ -196,7 +196,156 @@ test("the warm MCP pool redacts upstream HTTP and JSON-RPC diagnostics", { timeo
         });
         await assertRemoteBehavior(client, grant);
     } finally {
-        await client.close().catch(() => {});
+        try {
+            await client.close();
+        } catch {
+            // The connection never opened, so there is nothing to close.
+        }
+        await pool?.close();
+        await fixture.close();
+    }
+});
+
+test("a remote backend refuses a call that does not carry its role's grant", { timeout: 30_000 }, async () => {
+    const fixture = await remoteFixture();
+    let pool: Awaited<ReturnType<typeof startChatgptBackendPool>> | undefined;
+    const client = new Client({ name: "remote-authorization-test", version: "1" });
+    try {
+        pool = await startChatgptBackendPool(
+            {
+                version: 1,
+                servers: {
+                    "local.orchestrator.fixture": {
+                        kind: "remote",
+                        role: "orchestrator",
+                        server: "fixture",
+                        url: fixture.url,
+                        bearer_token_env_var: "FIXTURE_TOKEN",
+                        tools: ["fixture"]
+                    }
+                }
+            },
+            {
+                gatewayEnv: {},
+                secretEnv: { FIXTURE_TOKEN: SECRET },
+                admission: {
+                    secret: ADMISSION_SECRET,
+                    catalogueWorkspace: process.cwd(),
+                    provision: () => {
+                        throw new Error("a remote backend provisions no workspace");
+                    }
+                }
+            }
+        );
+        await client.connect(
+            new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${pool.port}/mcp/local.orchestrator.fixture`), {
+                requestInit: { headers: { Authorization: `Bearer ${pool.token}` } }
+            })
+        );
+        const call = (grant: string | undefined) =>
+            client.callTool({
+                name: "fixture",
+                arguments: { mode: "success" },
+                ...(grant !== undefined && { _meta: { [SESSION_GRANT_META_KEY]: grant } })
+            });
+        // The caller's authority is its own grant, so a call without one never
+        // reaches the backend.
+        await assert.rejects(
+            call(undefined),
+            (error: unknown) =>
+                error instanceof McpError && error.message.includes("needs a valid AutoDev session grant") && !error.message.includes(SECRET)
+        );
+        // A grant for another role is a different authority than the one the
+        // backend is published for.
+        const otherRole = issueSessionGrant(ADMISSION_SECRET, {
+            workspace: process.cwd(),
+            role: "explorer",
+            session: newGrantSession()
+        });
+        await assert.rejects(
+            call(otherRole),
+            (error: unknown) =>
+                error instanceof McpError && error.message.includes("is for the explorer role, not orchestrator") && !error.message.includes(SECRET)
+        );
+        // The role's own grant is the only one that reaches the backend.
+        const grant = issueSessionGrant(ADMISSION_SECRET, {
+            workspace: process.cwd(),
+            role: "orchestrator",
+            session: newGrantSession()
+        });
+        assert.match(JSON.stringify(await call(grant)), /ordinary tool result/u);
+    } finally {
+        try {
+            await client.close();
+        } catch {
+            // The connection never opened, so there is nothing to close.
+        }
+        await pool?.close();
+        await fixture.close();
+    }
+});
+
+test("a published remote backend refuses a call with no conversation binding", { timeout: 30_000 }, async () => {
+    const fixture = await remoteFixture();
+    let pool: Awaited<ReturnType<typeof startChatgptBackendPool>> | undefined;
+    const client = new Client({ name: "remote-conversation-authorization-test", version: "1" });
+    try {
+        pool = await startChatgptBackendPool(
+            {
+                version: 1,
+                servers: {
+                    "orchestrator.fixture": {
+                        kind: "remote",
+                        role: "orchestrator",
+                        server: "fixture",
+                        url: fixture.url,
+                        bearer_token_env_var: "FIXTURE_TOKEN",
+                        tools: ["fixture"]
+                    }
+                }
+            },
+            {
+                gatewayEnv: {},
+                secretEnv: { FIXTURE_TOKEN: SECRET },
+                admission: {
+                    secret: ADMISSION_SECRET,
+                    catalogueWorkspace: process.cwd(),
+                    provision: () => {
+                        throw new Error("a remote backend provisions no workspace");
+                    },
+                    resolveExternal: () => null
+                }
+            }
+        );
+        await client.connect(
+            new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${pool.port}/mcp/orchestrator.fixture`), {
+                requestInit: { headers: { Authorization: `Bearer ${pool.token}` } }
+            })
+        );
+        // A published surface has no session grant: its authority is the
+        // conversation's own binding to a workspace.
+        await assert.rejects(
+            client.callTool({ name: "fixture", arguments: { mode: "success" } }),
+            (error: unknown) =>
+                error instanceof McpError &&
+                error.message.includes("requires a platform conversation identity") &&
+                !error.message.includes(SECRET)
+        );
+        await assert.rejects(
+            client.callTool({
+                name: "fixture",
+                arguments: { mode: "success" },
+                _meta: { "openai/session": "conversation-fixture-identity" }
+            }),
+            (error: unknown) =>
+                error instanceof McpError && error.message.includes("is not authorized for a workspace") && !error.message.includes(SECRET)
+        );
+    } finally {
+        try {
+            await client.close();
+        } catch {
+            // The connection never opened, so there is nothing to close.
+        }
         await pool?.close();
         await fixture.close();
     }
