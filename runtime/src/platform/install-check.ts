@@ -2,17 +2,18 @@ import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, readlink
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 
-import { renderAgentDirectory, renderExecutionContract, runBridgeMcpCatalogue, runCompose } from "@simulatorlife/autodev-runtime/config";
+import { renderAgentDirectory, renderBridgeMcpCatalogue, renderExecutionContract, runBridgeMcpCatalogue, runCompose } from "@simulatorlife/autodev-runtime/config";
 import { autodevHome } from "@simulatorlife/autodev-runtime/shared/autodev-home";
 import { listBundledPlugins } from "@simulatorlife/autodev-runtime/shared/bundled-plugins";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { findAgyBinary, resolveCommandOnPath } from "@simulatorlife/autodev-runtime/shared/executables";
 import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared/output";
-import { isKeychainAvailable } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
+import { isKeychainAvailable, readRuntimeSecret, resolveManagedSecret } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
 import { requireSupportedNodeRuntime } from "../config/node-runtime.ts";
+import { requiredRemoteSecretNames } from "../config/render-chatgpt-supergateway.ts";
 import { runtimeSourceGenerationName, type RuntimeSourceTree } from "../shared/runtime-source-release.ts";
 import { resolveRuntimeSourcePath } from "../shared/runtime-source-root.ts";
 import { compareStrings } from "../shared/sorting.ts";
@@ -64,6 +65,7 @@ import {
 } from "./install-state.ts";
 import { doesLaunchAgentMatch, resolveLaunchAgentValues } from "./macos/launchagent.ts";
 import { reconcileMcodeProfiles } from "./mcode-profile.ts";
+import { unavailableServers } from "./mcp-gateway-policy-review.ts";
 import { doesRuntimeFileMatch, doesRuntimeLinkMatch, doesSkillLinkMatch, runRulesyncGenerate, runtimeTarget } from "./runtime-files.ts";
 import { stalePaths } from "./runtime-reconciliation.ts";
 import { currentRuntimeSourceGeneration, RUNTIME_SOURCE_LINK } from "./runtime-source-generation.ts";
@@ -187,6 +189,42 @@ function checkSecrets(options: { codexHome: string }, failures: { value: number 
             `stale-plaintext-secret ${secretName} in ${environmentFile} (store in macOS Keychain and remove plaintext entry from ${environmentFile})`
         );
         failures.value = 1;
+    }
+}
+
+/**
+The declared remote backends the gateway cannot authenticate.
+
+The gateway owns the remote backends and resolves their credentials in its
+own environment, so a declared backend whose credential is not configured is
+left out of the catalogue rather than offered and failing at call time. The
+operator is told here which server that is and which credential it needs,
+because a server that silently does not appear is indistinguishable from one
+that was never declared. This is reported, not failed: a missing credential
+is an operator input, not a broken installation.
+*/
+export function checkRemoteBackendCredentials(repositoryRoot: string, environment: NodeJS.ProcessEnv = process.env): void {
+    const source = path.join(repositoryRoot, ".rulesync", "mcp.jsonc");
+    if (!existsSync(source)) return;
+    let catalogue: Record<string, Record<string, unknown>>;
+    try {
+        catalogue = JSON.parse(renderBridgeMcpCatalogue(source)) as Record<string, Record<string, unknown>>;
+    } catch {
+        // The catalogue's own validation belongs to the render step, which
+        // reports the reason; the check does not repeat it.
+        return;
+    }
+    const unavailable = unavailableServers({
+        catalogue,
+        // The declaration names every backend it publishes; the roles that
+        // hold them are the gateway's concern, not the installer's.
+        roleAllowedServers: new Set(Object.keys(catalogue)),
+        requiredSecretNames: (server: string, descriptor: Record<string, unknown>) =>
+            descriptor.url === undefined ? [] : requiredRemoteSecretNames(descriptor),
+        hasSecret: (name: string) => Boolean(resolveManagedSecret(name, environment) ?? readRuntimeSecret(name, environment))
+    });
+    for (const [server, names] of unavailable) {
+        writeLine(`unavailable-mcp-backend ${server} needs ${names.join(", ")}`);
     }
 }
 
@@ -849,6 +887,7 @@ export function runInstallCheck(overrides: InstallCheckOptions = {}): number {
         checkDependencies(paths, failures);
         checkManagedToolchain(paths, failures);
         checkSecrets({ codexHome: paths.codexHome }, failures);
+        checkRemoteBackendCredentials(paths.repositoryRoot);
         staleCheck(
             {
                 repositoryRoot: paths.repositoryRoot,
