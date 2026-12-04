@@ -763,7 +763,7 @@ async function renderSessionScopedPage(
             resolvedState.chatgptReference?.kind === "conversation"
                 ? React.createElement(
                       "p",
-                      { className: "text-sm text-muted-foreground", role: "status", "data-chatgpt-alias": "exact" },
+                      { className: "text-sm text-fg-muted", role: "status", "data-chatgpt-alias": "exact" },
                       "Matched an observed exact internal session ID."
                   )
                 : null,
