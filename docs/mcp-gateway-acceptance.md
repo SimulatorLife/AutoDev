@@ -76,8 +76,10 @@ clients' configuration, not the mechanism.
 
 ## Live evidence
 
-Exercised on this machine against the running gateway
-(`generation-NKA8a7`, `mcpPort` 3312, role `orchestrator`), on 2026-12-04.
+Exercised on this machine on 2026-12-04: against the running gateway
+(`generation-NKA8a7`, `mcpPort` 3312, role `orchestrator`), and — for the
+remote backends — against a backend pool started from this checkout with
+the canonical declaration's own backend specs.
 The adapter is the one every managed client launches, so a call through it
 is a call through the client's own registration path.
 
