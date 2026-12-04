@@ -42,6 +42,8 @@ import { externalMcpBackend, filesystemSandboxProfile, observeGoalFilesystemPath
 import { GOAL_UI_CLAIM_TOOL, GOAL_UI_HTML, GOAL_UI_MIME, GOAL_UI_STATUS_TOOL, GOAL_UI_TOOL, GOAL_UI_URI } from "../src/mcp/chatgpt-goal-ui.ts";
 import { probeSupergateway } from "../src/mcp/chatgpt-supergateway-probe.ts";
 import { CommandScheduler } from "../src/mcp/command-scheduler.ts";
+import { chatgptGoalSetInputSchema } from "../src/mcp/chatgpt-goals.ts";
+import { observeCommandWorkspaceRevision } from "../src/mcp/command-input-revision.ts";
 import { admitExternalWorkspace } from "../src/mcp/external-workspace-admission.ts";
 import { createGatewayAdmission, ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
 import { WORKSPACE_CONTROL_TOOLS } from "../src/mcp/workspace-control.ts";
@@ -181,16 +183,16 @@ function admitExternalConversation(options: {
     readonly workspace: string;
     readonly role: string;
     readonly conversationId: string;
-}): void {
+}) {
     ensureLocalAdmission(options.codexHome);
-    admitExternalWorkspace({
+    return admitExternalWorkspace({
         codexHome: options.codexHome,
         env: { HOME: options.home, CODEX_HOME: options.codexHome },
         conversationKey: conversationDigest(options.conversationId),
         role: options.role,
         workspace: options.workspace,
         admittedBy: "integration-test"
-    });
+    }).binding;
 }
 
 function inConversation(client: Client, conversationId: string) {
@@ -4254,7 +4256,7 @@ test(
                 process.execPath,
                 process.env.PATH ?? "/usr/bin:/bin"
             );
-            admitExternalConversation({
+            const deadlineBinding = admitExternalConversation({
                 home,
                 codexHome,
                 workspace,
@@ -4391,6 +4393,36 @@ test(
             );
             rmSync(hostedRelease);
             rmSync(hostedGate);
+
+            // Settled hosted runs -- delivered, and cancelled with nobody left to
+            // collect the result -- are not active workspace work, so a goal whose
+            // checks passed on the current revision completes.
+            const goals = admission.workspaceControl!.goals;
+            goals.set(
+                deadlineBinding,
+                chatgptGoalSetInputSchema.parse({
+                    title: "Complete after hosted runs",
+                    idempotencyKey: "hosted-runs-settle",
+                    expectedRevision: 0,
+                    acceptanceCriteria: ["Tests pass"],
+                    requiredChecks: ["test"]
+                })
+            );
+            const currentRevision = await observeCommandWorkspaceRevision(workspace, undefined, true);
+            assert.ok(currentRevision.revision, JSON.stringify(currentRevision));
+            goals.recordObservedCheck(deadlineBinding, {
+                source: "gateway_command",
+                name: "test",
+                outcome: "passed",
+                workspaceRevision: currentRevision.revision
+            });
+            const completion = await callPrimary({
+                name: "workspace__update_goal",
+                arguments: { expectedRevision: 1, idempotencyKey: "hosted-runs-complete", status: "completion_requested", evidence: ["Tests passed"] }
+            });
+            assert.partialDeepStrictEqual(completion.structuredContent, { goalStatus: "completed", verificationStatus: "verified" });
+            assert.equal((completion.structuredContent as { completionHeldBy?: string }).completionHeldBy, undefined);
+            goals.clear(deadlineBinding, { idempotencyKey: "hosted-runs-clear", expectedRevision: 2 });
 
             // Exercise native MCP through the same combined surface. Each
             // connection is fresh, just as it can be across hosted requests.

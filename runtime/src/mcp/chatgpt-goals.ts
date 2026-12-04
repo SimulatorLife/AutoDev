@@ -552,6 +552,10 @@ export const chatgptGoalMutationOutputSchema = z.strictObject({
     unknownChecks: checkNamesSchema.optional(),
     blockedChecks: checkNamesSchema.optional(),
     remediatedValidatorFailures: checkNamesSchema.optional(),
+    /**
+  Why a verified completion request was held open instead of completing.
+  */
+    completionHeldBy: z.string().min(1).max(500).optional(),
     stopReason: stopReasonSchema.nullable().optional()
 });
 
@@ -651,6 +655,10 @@ export interface ChatgptGoalUpdateOptions {
     readonly requiresResumeCommand?: boolean;
     readonly resumeBlockedReason?: string;
     readonly hasActiveWork?: boolean;
+    /**
+  The gateway's fixed summary of the active work, when there is some.
+  */
+    readonly activeWorkSummary?: string;
     /**
   Current workspace digests by exclusion key (`workspaceExclusionKey`); null
   where that observation could not be completed.
@@ -1328,13 +1336,23 @@ export function canRequestGoalCompletion(goal: ChatgptGoal): boolean {
     );
 }
 
+/**
+Why a verified goal cannot complete yet, or null when nothing holds it.
+*/
+function goalCompletionHold(goal: ChatgptGoal, options: ChatgptGoalUpdateOptions, hasPendingCommand: () => boolean): string | null {
+    if (goal.inFlightDispatch !== null) return "A continuation dispatch for this goal is still in flight.";
+    if (options.hasActiveWork !== false) return options.activeWorkSummary ?? "The gateway could not verify that workspace work has settled.";
+    if (hasPendingCommand()) return "A workspace command for this goal has not settled.";
+    return null;
+}
+
 function verifyGoalCompletion(
     candidate: ChatgptGoal,
     previous: ChatgptGoal,
     options: ChatgptGoalUpdateOptions,
     nowIso: string,
     hasPendingCommand: () => boolean
-): { readonly goal: ChatgptGoal; readonly verification?: ChatgptGoalVerificationSummary } {
+): { readonly goal: ChatgptGoal; readonly verification?: ChatgptGoalVerificationSummary; readonly completionHeldBy?: string } {
     if (candidate.status !== "completion_requested") return { goal: candidate };
     if (!canRequestGoalCompletion(previous)) {
         throw new Error("Resume the paused or blocked goal before requesting completion.");
@@ -1365,7 +1383,8 @@ function verifyGoalCompletion(
         };
     }
     const verification = evaluateGoalVerification(goal);
-    if (verification.status === "verified" && goal.inFlightDispatch === null && options.hasActiveWork === false && !hasPendingCommand()) {
+    const completionHeldBy = verification.status === "verified" ? goalCompletionHold(goal, options, hasPendingCommand) : null;
+    if (completionHeldBy === null && verification.status === "verified") {
         return {
             goal: {
                 ...goal,
@@ -1390,7 +1409,7 @@ function verifyGoalCompletion(
             continuationRequest: "not_requested"
         };
     }
-    return { goal, verification };
+    return { goal, verification, ...(completionHeldBy && { completionHeldBy }) };
 }
 
 const continuationPreemptingStatuses = new Set<ChatgptGoalStatus>(["paused", "cancelled", "blocked", "completion_requested"]);
@@ -2393,9 +2412,11 @@ export function createChatgptGoalStore(
                         updatedAt: nowIso
                     });
 
-                    const { goal: verifiedGoal, verification } = verifyGoalCompletion(candidate, current.goal, options, nowIso, () =>
-                        hasPendingWorkspaceCommand(binding.workspace)
-                    );
+                    const {
+                        goal: verifiedGoal,
+                        verification,
+                        completionHeldBy
+                    } = verifyGoalCompletion(candidate, current.goal, options, nowIso, () => hasPendingWorkspaceCommand(binding.workspace));
                     const revision = current.revision + 1;
                     const updatedGoal = recoverInactiveDispatch(verifiedGoal, revision, now);
                     const goal: ChatgptGoal = {
@@ -2415,7 +2436,8 @@ export function createChatgptGoalStore(
                             failedChecks: [...verification.failedChecks],
                             staleChecks: [...verification.staleChecks],
                             remediatedValidatorFailures: [...verification.remediatedValidatorFailures]
-                        })
+                        }),
+                        ...(completionHeldBy && { completionHeldBy })
                     };
                     return {
                         record: {

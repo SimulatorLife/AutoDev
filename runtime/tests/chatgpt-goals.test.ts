@@ -2489,10 +2489,12 @@ test("gateway-observed verification promotes completion only when fresh checks p
             remainingWork: [],
             evidence: ["Re-ran typecheck and test"]
         }),
-        { hasActiveWork: true }
+        { hasActiveWork: true, activeWorkSummary: "Commands is still running or queued for this workspace." }
     );
     assert.equal(whileBusy.goalStatus, "completion_requested");
     assert.equal(whileBusy.verificationStatus, "verified");
+    // A held completion says why, instead of silently staying requested.
+    assert.equal(whileBusy.completionHeldBy, "Commands is still running or queued for this workspace.");
 
     const withoutCapacity = store.update(
         BINDING_A,
@@ -2522,6 +2524,7 @@ test("gateway-observed verification promotes completion only when fresh checks p
     );
     assert.equal(finalized.goalStatus, "completed");
     assert.equal(finalized.verificationStatus, "verified");
+    assert.equal(finalized.completionHeldBy, undefined);
     const done = store.get(BINDING_A).goal;
     assert.equal(done?.status, "completed");
     assert.equal(done?.stopReason?.code, "completed_verified");

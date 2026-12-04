@@ -851,7 +851,7 @@ export function createWorkspaceControlServer(options: {
         request: { readonly metadata: unknown; readonly signal: AbortSignal }
     ): Promise<ChatgptGoalUpdateOptions> => {
         const activity = await inspectCurrentScopeActivity(scope, request.metadata);
-        if (activity?.busy !== false) return { hasActiveWork: true };
+        if (activity?.busy !== false) return { hasActiveWork: true, ...(activity?.summary && { activeWorkSummary: activity.summary }) };
         const observe = options.observeWorkspaceRevision;
         if (!observe) return { hasActiveWork: false };
         const freshPasses = (goal?.verifiedChecks ?? []).filter(
@@ -877,7 +877,8 @@ export function createWorkspaceControlServer(options: {
             workspaceRevisionFailure ??= observation.failure;
         }
         const currentActivity = await inspectCurrentScopeActivity(scope, request.metadata);
-        if (currentActivity?.busy !== false) return { hasActiveWork: true };
+        if (currentActivity?.busy !== false)
+            return { hasActiveWork: true, ...(currentActivity?.summary && { activeWorkSummary: currentActivity.summary }) };
         return {
             hasActiveWork: false,
             workspaceRevisions,

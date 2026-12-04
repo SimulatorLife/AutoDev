@@ -636,7 +636,6 @@ interface TaskPin {
     readonly invocation: GatewayInvocation;
     goalCommand?: GoalCommandObservation;
     goalCommandOutcome?: GoalCommandEvidenceOutcome;
-    goalCommandSettled?: boolean;
     readonly ttl: number | null;
     readonly createdAt: number;
     status: Task["status"] | "terminal_unknown";
@@ -906,7 +905,7 @@ class PooledBackendController {
         return (
             this.uncertainTaskBackend !== null ||
             this.pending.values().some((request) => request.taskOwner === owner) ||
-            this.taskPins.values().some((pin) => pin.owner === owner && (!canIgnoreSettledGoalResults || pin.goalCommandSettled !== true))
+            this.taskPins.values().some((pin) => pin.owner === owner && (!canIgnoreSettledGoalResults || isTaskPinActiveWork(pin)))
         );
     }
 
@@ -1073,10 +1072,9 @@ class PooledBackendController {
                     toolResult.isError === true
                 );
                 pin.goalCommandOutcome = classifyGoalCommandResult(command, toolResult.isError === true);
-                pin.goalCommandSettled = command?.cleanupVerified === true || command?.status === "startup_failure";
                 // Keep the correlation while execution settlement is unverified so
                 // a later result read can repair missing or unavailable evidence.
-                if (pin.goalCommandSettled) delete pin.goalCommand;
+                if (command?.cleanupVerified === true || command?.status === "startup_failure") delete pin.goalCommand;
             } catch {
                 // The caller can still fetch its result when the goal store is busy.
             }
@@ -2745,6 +2743,19 @@ function didRecordGoalCommandCheck(
         ...extra,
         detail
     });
+}
+
+/**
+Whether a retained task still stands for work a goal must wait on: a run
+that has not ended, or a goal check whose result has not been recorded with
+verified cleanup. A finished run's retained result is not active work;
+lingering processes are found by the Commands scheduler and its recovery
+leases, which goal activity inspection consults next. A hosted run's
+evidence is recorded from the call that delivered it, so its pin carries no
+goal correlation.
+*/
+function isTaskPinActiveWork(pin: TaskPin): boolean {
+    return (pin.status !== "terminal_unknown" && !isTerminal(pin.status)) || pin.goalCommand !== undefined;
 }
 
 export function classifyGoalCommandResult(command: CommandResult | null, hasToolError: boolean): GoalCommandEvidenceOutcome {
