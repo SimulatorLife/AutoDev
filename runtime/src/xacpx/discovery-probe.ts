@@ -6,8 +6,8 @@ import { startXacpxOrchestrationIpcServer } from "./orchestration-ipc.ts";
 
 /**
 Catalogue discovery must never register a coordinator against the live
-Router or depend on its startup order. Installer probes and live gateway
-catalogue controllers use this private discovery-only instance of the
+Router or depend on its startup order. The installer probe and the live
+gateway catalogue controller use this private discovery-only instance of the
 canonical orchestration IPC server. A short physical path also fits macOS's
 Unix socket path limit.
 */
@@ -35,24 +35,5 @@ export async function startXacpxDiscoveryProbe(workspace: string, repositoryRoot
     } catch (error) {
         rmSync(directory, { recursive: true, force: true });
         throw error;
-    }
-}
-
-export async function withXacpxDiscoveryProbe<T>(
-    workspace: string,
-    repositoryRoot: string,
-    environment: Record<string, string>,
-    run: (environment: Record<string, string>) => Promise<T>
-): Promise<T> {
-    const probe = await startXacpxDiscoveryProbe(workspace, repositoryRoot);
-    try {
-        return await run({
-            ...environment,
-            XACPX_ORCHESTRATION_SOCKET: probe.socketPath,
-            AUTODEV_XACPX_WORKSPACE: workspace,
-            AUTODEV_XACPX_COORDINATOR_SESSION: "gateway:policy-probe"
-        });
-    } finally {
-        await probe.close();
     }
 }

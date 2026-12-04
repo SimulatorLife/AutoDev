@@ -13,11 +13,11 @@ import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 
 import { chatgptPoolServerKey, localPoolServerKey, qualifiedToolNames, supergatewayConfigSchema } from "../config/render-chatgpt-supergateway.ts";
+import { withXacpxDiscoveryProbe } from "../router/xacpx-discovery.ts";
 import { didStopChild, didWaitForProbe } from "../shared/bounded-wait.ts";
 import { isEntryPoint } from "../shared/entry-point.ts";
 import { compareStrings } from "../shared/sorting.ts";
 import { MCP_SERVER_XACPX } from "../shared/tool-names.ts";
-import { withXacpxDiscoveryProbe } from "../xacpx/discovery-probe.ts";
 import {
     CHATGPT_MCP_POOL_PORT_ENV,
     CHATGPT_MCP_POOL_TOKEN_ENV,

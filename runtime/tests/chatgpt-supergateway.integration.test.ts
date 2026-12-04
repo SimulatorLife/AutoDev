@@ -75,6 +75,7 @@ import {
     superviseChild,
     verifyPublishedInventory
 } from "../src/platform/mcp-gateway-service.ts";
+import { withXacpxDiscoveryProbe } from "../src/router/xacpx-discovery.ts";
 import { didStopChild } from "../src/shared/bounded-wait.ts";
 import { resolveCocoIndexBinary, resolveCommandOnPath } from "../src/shared/executables.ts";
 import { roleContract } from "../src/shared/execution-contract.ts";
@@ -1344,6 +1345,7 @@ function serviceFixture(root: string) {
         hasSecret: (name) => name === "CONTEXT7_API_KEY",
         discoverTools: async (server, _descriptor, _paths, _workspace, _node, environment) =>
             fixtureToolNamesForServer(server, environment.AUTODEV_AGENT_ROLE!),
+        discoveryProbe: withXacpxDiscoveryProbe,
         launchValues: () => ({
             ...paths,
             nodeBin: process.execPath,
@@ -1505,7 +1507,7 @@ test("the MCP gateway service reviews role surfaces, reconciles idempotently, an
         // The LaunchAgent runs the gateway from the resolved Runtime generation,
         // with interactive QoS for its sandboxed MCP children.
         const plist = readFileSync(plistFile, "utf8");
-        assert.ok(plist.includes(path.join(repository, "runtime", "src", "platform", "mcp-gateway-service.ts")));
+        assert.ok(plist.includes(path.join(repository, "runtime", "src", "cli", "mcp-gateway-service.ts")));
         assert.match(plist, /<key>ProcessType<\/key>\s*<string>Interactive<\/string>/u);
         assert.deepEqual(Object.keys(first.grants).sort(compareStrings), ["cocoindex-code", "codegraphcontext", "filesystem", "lsp", "xacpx"]);
         assert.ok(first.grants.filesystem!.includes("write_file"));
@@ -1646,7 +1648,7 @@ test("the MCP gateway service reviews role surfaces, reconciles idempotently, an
                     HOME: paths.home,
                     AUTODEV_CHATGPT_TUNNEL_API_KEY: "never-forwarded"
                 },
-                { spawnProcess, backend: gatewayDeps.backend }
+                { spawnProcess, backend: gatewayDeps.backend, discoveryProbe: withXacpxDiscoveryProbe }
             ),
             1,
             "an unexpected Supergateway exit fails the job so launchd restarts it"

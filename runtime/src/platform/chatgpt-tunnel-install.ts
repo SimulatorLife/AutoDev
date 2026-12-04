@@ -390,7 +390,7 @@ function tunnelLaunchValues(paths: ServicePaths, state: InstalledState, values: 
         ...values,
         service: {
             node: state.node,
-            runner: installedServiceRunner(paths, "chatgpt-tunnel-install.ts"),
+            runner: installedServiceRunner(paths, "platform/chatgpt-tunnel-install.ts"),
             repositoryRoot: paths.repositoryRoot,
             codexHome: paths.codexHome,
             workingDirectory: directory,

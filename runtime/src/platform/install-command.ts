@@ -172,7 +172,7 @@ export async function runInstallCommand(arguments_: readonly string[] = [], over
             // qualify the same installed Runtime and dependency generation.
             // The gateway is mandatory independently of the optional tunnel.
             runNodeModule(
-                installedServiceRunner({ repositoryRoot, home, codexHome }, "mcp-gateway-service.ts"),
+                installedServiceRunner({ repositoryRoot, home, codexHome }, "cli/mcp-gateway-service.ts"),
                 ["reconcile", repositoryRoot, home, codexHome],
                 environment
             );

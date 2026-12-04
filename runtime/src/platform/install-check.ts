@@ -859,7 +859,7 @@ export function runInstallCheck(overrides: InstallCheckOptions = {}): number {
         );
         checkLaunchAgents(paths, failures);
         for (const [name, module] of [
-            ["MCP gateway readiness", "platform/mcp-gateway-service.ts"],
+            ["MCP gateway readiness", "cli/mcp-gateway-service.ts"],
             ["configured ChatGPT tunnel readiness", "platform/chatgpt-tunnel-install.ts"]
         ] as const) {
             const result = runCommandSync(

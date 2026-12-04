@@ -68,7 +68,6 @@ import { requiredLaunchSecretNames } from "../mcp/launcher.ts";
 import { listPaginatedMcpTools } from "../mcp/tool-discovery.ts";
 import { WORKSPACE_CONTROL_SERVER } from "../mcp/workspace-control.ts";
 import { didWaitForProbe } from "../shared/bounded-wait.ts";
-import { isEntryPoint } from "../shared/entry-point.ts";
 import { resolveCommandOnPath, runtimeBinDirectory } from "../shared/executables.ts";
 import { declaredRoleNames, roleContract } from "../shared/execution-contract.ts";
 import { localAdmissionPaths, mcpGatewayDirectory, readLocalAdmission } from "../shared/local-admission.ts";
@@ -79,8 +78,8 @@ import { postRuntimeObservation } from "../shared/runtime-observation.ts";
 import { readRuntimeSecret, resolveManagedSecret } from "../shared/runtime-secrets.ts";
 import { compareStrings } from "../shared/sorting.ts";
 import { MCP_SERVER_COMMANDS, MCP_SERVER_FILESYSTEM, MCP_SERVER_XACPX } from "../shared/tool-names.ts";
+import type { XacpxDiscoveryProbe } from "../shared/xacpx-discovery.ts";
 import { probeEmptyXacpxPeerList } from "../shared/xacpx-peer-listing.ts";
-import { withXacpxDiscoveryProbe } from "../xacpx/discovery-probe.ts";
 import { acquireCodeGraphReadLease, createAdmittedCodeGraphEnsurer } from "./code-graph-ensure.ts";
 import { approvedCommandCataloguePath, installedCommandCatalogueDigest } from "./command-catalogue-approval.ts";
 import { httpHealthProbe } from "./health-probe.ts";
@@ -312,10 +311,11 @@ export function installedRuntimeSource(paths: ServicePaths): string {
 A service entry point in the resolved installed Runtime generation. The
 LaunchAgent names the generation, not the `src` link, so installing a new
 Runtime changes the job definition and reconciliation restarts the service
-instead of leaving it running superseded code.
+instead of leaving it running superseded code. The path is relative to the
+installed Runtime's source root.
 */
-export function installedServiceRunner(paths: ServicePaths, module: string): string {
-    return path.join(realpathSync(installedRuntimeSource(paths)), "platform", module);
+export function installedServiceRunner(paths: ServicePaths, relativePath: string): string {
+    return path.join(realpathSync(installedRuntimeSource(paths)), relativePath);
 }
 
 /**
@@ -479,6 +479,10 @@ export interface McpGatewayDependencies {
         gatewayEnvironment: Record<string, string>,
         environment: NodeJS.ProcessEnv
     ): Promise<string[]>;
+    // The isolated XACPX coordinator the catalogue discovery runs against. The
+    // platform layer may not depend on the XACPX layer, so the composition root
+    // injects the probe that starts one.
+    discoveryProbe?: XacpxDiscoveryProbe;
     launchValues(paths: ServicePaths): LaunchAgentValues;
     // Whether a LaunchAgent's own process owns and serves `port`.
     ready(job: ServiceLaunchd, label: string, port: number): Promise<boolean>;
@@ -533,7 +537,8 @@ async function discoverServerTools(
     gatewayEnvironment: Record<string, string>,
     environment: NodeJS.ProcessEnv,
     backendResolver: typeof externalMcpBackend,
-    role: string
+    role: string,
+    discoveryProbe: XacpxDiscoveryProbe | undefined
 ): Promise<string[]> {
     const discover = async (discoveryEnvironment: Record<string, string>): Promise<string[]> => {
         const isReadOnly = roleContract(role).readOnly === true;
@@ -606,9 +611,13 @@ async function discoverServerTools(
             await Promise.allSettled([client.close(), transport.close()]);
         }
     };
-    return server === MCP_SERVER_XACPX && descriptor.url === undefined
-        ? withXacpxDiscoveryProbe(workspace, paths.repositoryRoot, gatewayEnvironment, discover)
-        : discover(gatewayEnvironment);
+    if (server !== MCP_SERVER_XACPX || descriptor.url !== undefined) return discover(gatewayEnvironment);
+    // The XACPX backend is discovered against an isolated coordinator, never
+    // against the live Router. The platform layer may not depend on the XACPX
+    // layer, so the composition root injects the probe that starts one.
+    if (!discoveryProbe)
+        throw new Error(`MCP gateway (${role}): XACPX discovery needs the isolated coordinator probe, which the composition root must supply.`);
+    return discoveryProbe(workspace, paths.repositoryRoot, gatewayEnvironment, discover);
 }
 
 const reviewedCacheEntrySchema = z
@@ -757,7 +766,8 @@ async function resolveReviewedFromRoleContract(
                 currentGatewayEnvironment,
                 currentEnvironment,
                 dependencies.backend,
-                role
+                role,
+                dependencies.discoveryProbe
             ));
 
     const candidates = Object.entries(catalogue).filter(([server, descriptor]) => {
@@ -989,7 +999,7 @@ function gatewayLaunchValues(paths: ServicePaths, state: McpGatewayState, values
         ...values,
         service: {
             node: state.node,
-            runner: installedServiceRunner(paths, "mcp-gateway-service.ts"),
+            runner: installedServiceRunner(paths, "cli/mcp-gateway-service.ts"),
             repositoryRoot: paths.repositoryRoot,
             codexHome: paths.codexHome,
             workingDirectory: state.workspace,
@@ -1472,6 +1482,10 @@ export async function runMcpGatewayDaemon(
     dependencies: {
         spawnProcess?: typeof spawn;
         backend?: typeof externalMcpBackend;
+        // The isolated XACPX coordinator the catalogue launches against; the
+        // composition root injects it because the platform layer may not
+        // depend on the XACPX layer.
+        discoveryProbe?: XacpxDiscoveryProbe;
     } = {}
 ): Promise<number> {
     const directory = mcpGatewayDirectory(paths.codexHome);
@@ -1568,9 +1582,12 @@ export async function runMcpGatewayDaemon(
     // Supergateway builds its inventory eagerly. A catalogue launch must not
     // register against a Router that may still be booting or changing generation.
     // Actual tool/task calls still use the live Router socket in gatewayEnv.
-    return Object.values(poolConfig.servers).some((spec) => spec.kind !== "remote" && spec.server === MCP_SERVER_XACPX)
-        ? withXacpxDiscoveryProbe(state.workspace, paths.repositoryRoot, gatewayEnvironment, (probe) => serve(probe.XACPX_ORCHESTRATION_SOCKET))
-        : serve();
+    if (Object.values(poolConfig.servers).every((spec) => spec.kind === "remote" || spec.server !== MCP_SERVER_XACPX)) return serve();
+    if (!dependencies.discoveryProbe) {
+        process.stderr.write("AutoDev MCP gateway catalogue needs the isolated XACPX coordinator probe, which the composition root must supply\n");
+        return 1;
+    }
+    return dependencies.discoveryProbe(state.workspace, paths.repositoryRoot, gatewayEnvironment, (probe) => serve(probe.XACPX_ORCHESTRATION_SOCKET));
 }
 
 /**
@@ -1625,25 +1642,4 @@ Wait until the gateway answers `/readyz`.
 export function didWaitForMcpGateway(mcpPort: number, timeoutMs = 30_000): Promise<boolean> {
     const probe = httpHealthProbe(`http://127.0.0.1:${mcpPort}/readyz`);
     return didWaitForProbe({ sleep, probe }, timeoutMs);
-}
-
-if (isEntryPoint(import.meta.url)) {
-    const [mode, repositoryRoot, home, codexHome] = process.argv.slice(2);
-    if (!repositoryRoot || !home || !codexHome) throw new Error("Expected gateway mode and install paths");
-    const paths = { repositoryRoot, home, codexHome };
-    if (mode === "run") {
-        process.exitCode = await runMcpGatewayDaemon(paths);
-    } else if (mode === "check") {
-        process.exitCode = (await isMcpGatewayReady(paths)) ? 0 : 1;
-    } else if (mode === "reconcile") {
-        try {
-            await ensureMcpGateway(paths);
-        } catch (error) {
-            // Only locally constructed errors are printed; subprocess failures may
-            // carry sensitive output.
-            const isSafe = error instanceof Error && !("stdout" in error) && !("stderr" in error) && !(error instanceof z.ZodError);
-            process.stderr.write((isSafe ? error.message : "MCP gateway setup failed; inspect local configuration") + "\n");
-            process.exitCode = 1;
-        }
-    } else throw new Error("Invalid MCP gateway mode");
 }
