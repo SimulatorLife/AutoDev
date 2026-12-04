@@ -23,7 +23,20 @@ const CONVERGENCE_EXPLANATION = {
     "not-observed": "The runtime has not yet reported observed state for this resource; convergence is unknown."
 } as const satisfies Record<ConvergenceStatus, string>;
 
-function explanationFor(status: ConvergenceStatus): string {
+/**
+The pending state has two causes, and they need different instructions.
+
+An apply that the runtime has not observed yet is resolved by a restart or
+by the observation hook. A declaration that nothing has applied at all is
+not: the applied configuration simply predates it, and only publishing the
+declaration converges it. Telling an operator to restart a process whose
+applied configuration was never written sends them to the wrong action.
+*/
+export const PENDING_NOT_APPLIED_EXPLANATION =
+    "The applied configuration does not match the current declaration, and no apply has been recorded for it. Publish the current declaration to converge; restarting the process will not change what is applied.";
+
+function explanationFor(status: ConvergenceStatus, lastApplyAt: string | null): string {
+    if (status === "pending" && !lastApplyAt) return PENDING_NOT_APPLIED_EXPLANATION;
     return CONVERGENCE_EXPLANATION[status];
 }
 
@@ -103,7 +116,7 @@ export function deriveReconciliationStatus(
         lastApplyAt: evidence.lastApplyAt,
         lastObservationAt: evidence.lastObservationAt,
         lastError: evidence.lastError,
-        explanation: explanationFor(convergence)
+        explanation: explanationFor(convergence, evidence.lastApplyAt)
     };
 }
 

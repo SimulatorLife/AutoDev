@@ -15,6 +15,7 @@ import {
     type ControlApiHooksAppliedResponse,
     type ControlApiHooksResponse,
     isRecord,
+    PENDING_NOT_APPLIED_EXPLANATION,
     PLAYTEST_LAUNCH_REQUEST_SCHEMA,
     playtestAssignmentManifestHashInput,
     type PlaytestComparison,
@@ -1154,7 +1155,7 @@ function hookReconciliation(): ReconciliationView {
             lastError: null,
             explanation: declarationState.hooks.converged
                 ? FIXTURE_CONVERGED_EXPLANATION
-                : "Apply wrote the latest desired generation, but the running runtime has not observed it yet. Restart the affected process or wait for the observation hook to refresh."
+                : PENDING_NOT_APPLIED_EXPLANATION
         },
         history: []
     };
@@ -4319,7 +4320,7 @@ function didHandleCatalogResourceRead(url: URL, response: ServerResponse): boole
                     lastError: null,
                     explanation: declarationState.mcp.converged
                         ? FIXTURE_CONVERGED_EXPLANATION
-                        : "Apply wrote the latest desired generation, but the running runtime has not observed it yet. Restart the affected process or wait for the observation hook to refresh."
+                        : PENDING_NOT_APPLIED_EXPLANATION
                 },
                 history: []
             }

@@ -105,6 +105,19 @@ describe("deriveReconciliationStatus", () => {
         assert.equal(status.convergence, "pending");
         assert.match(status.explanation, /has not observed it yet/u);
     });
+
+    test("tells an operator to publish the declaration when nothing has applied it", () => {
+        // The applied configuration predates the declaration and no apply was
+        // ever recorded, so a restart cannot converge it: only publishing can.
+        const status = deriveReconciliationStatus(
+            makeEvidence({ observedGeneration: "generation-0", lastApplyAt: null }),
+            { hasObservation: true }
+        );
+        assert.equal(status.convergence, "pending");
+        assert.match(status.explanation, /no apply has been recorded/u);
+        assert.match(status.explanation, /Publish the current declaration/u);
+        assert.doesNotMatch(status.explanation, /Restart the affected process/u);
+    });
 });
 
 describe("trimOperationHistory", () => {
