@@ -136,6 +136,13 @@ directly:
   `orchestrator.commands requires a platform conversation identity (_meta
   "openai/session")`.
 
+**The installed registrations hold no duplicates and keep what is not ours.**
+`~/.codex/config.toml` declares each canonical server exactly once — no
+duplicate registration — and also `cua_repl` and `node_repl`, which are the
+operator's own entries and are left alone by the projection. The run-scoped
+`playtest` server is `enabled = false` there and absent from the Claude,
+Copilot and Antigravity blocks, so it never reaches a global registration.
+
 **The drift is visible in the Control API, not only in the files.** The live
 `GET /control/mcp-applied` (the installed catalogue against the declaration)
 reported exactly the gap this document describes: the declared servers are
