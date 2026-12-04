@@ -73,9 +73,7 @@ import {
 import { DISCOVERY_ALLOWED_PEER_RPC_METHODS, PEER_RPC_METHODS, PeerDelegationController } from "./peer-delegation.ts";
 
 export type {
-    XacpxPeerEndpointReference,
     XacpxPeerRequestRecord,
-    XacpxPeerRequestStatus,
     XacpxPeerWatchResult,
     XacpxTaskEventRecord,
     XacpxTaskRecord,

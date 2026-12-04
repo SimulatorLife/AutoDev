@@ -53,10 +53,10 @@ How long after submission a new accepted prompt must appear. Shorter than the
 store's settlement window so the coordinator, not expiry, records ambiguity.
 */
 export const BROWSER_DELIVERY_WINDOW_MS = Math.min(45_000, CONTINUATION_SETTLEMENT_WINDOW_MS - 10_000);
-export const BROWSER_CONTINUATION_INTERVAL_MS = 2000;
+const BROWSER_CONTINUATION_INTERVAL_MS = 2000;
 export const BROWSER_TAB_CLOSED_REASON = "The enrolled tab was closed (the browser bridge no longer holds it).";
 
-export interface BrowserContinuationEvent {
+interface BrowserContinuationEvent {
     readonly decision: BrowserContinuationDecision;
     readonly lifecycle: ChatgptTabLifecycle | null;
     /**

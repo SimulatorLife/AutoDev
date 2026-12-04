@@ -551,7 +551,7 @@ const delegatedWorkViewSchema = z
     })
     .readonly();
 
-export const chatgptGoalOperatorViewSchema = z
+const chatgptGoalOperatorViewSchema = z
     .object({
         recordKey: chatgptGoalRecordKeySchema,
         recordVersion: z.union([z.literal(1), z.literal(2)]),

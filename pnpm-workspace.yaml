@@ -44,6 +44,24 @@ patchedDependencies:
   "@jackwener/opencli@2.0.3": patches/@jackwener__opencli@2.0.3.patch
   quota-axi@0.1.70: patches/quota-axi@0.1.70.patch
   supergateway@4.3.1: patches/supergateway@4.3.1.patch
+# Transitive versions that carry advisories no direct dependency can raise.
+# Each override stays inside the vulnerable package's own major line, so the
+# API the depending package was written against does not change, and each one
+# names its parent so a sibling consumer keeps the version it already pins.
+overrides:
+  # cross-spawn < 7.1.0 spawns batch files through cmd.exe on Windows
+  # (GHSA-1250823, critical). ESLint and the MCP SDK both call its stable
+  # `spawn(command, arguments, options)` signature.
+  cross-spawn: ^7.1.2
+  # The MCP TypeScript SDK < 1.24.0 leaves DNS-rebinding protection off and
+  # < 1.32.0 re-sends headers across redirects (GHSA-1113213, GHSA-1244498).
+  # The pinned @modelcontextprotocol/server-github pulls 1.0.1, and 1.x keeps
+  # its published API stable.
+  "@modelcontextprotocol/server-github>@modelcontextprotocol/sdk": ^1.32.2
+  # @toon-format/toon < 2.3.1 can pollute a prototype while decoding
+  # (GHSA-1164819). quota-axi pins 2.1.0 and its local patch does not touch
+  # the decoder; rulesync stays on the 4.x line it was published against.
+  "quota-axi>@toon-format/toon": ^2.3.1
 # The dependencies that ship agent skills (acpx, quota-axi, @jackwener/opencli,
 # @tanstack/react-table) are installed for their CLIs and libraries, not for
 # their skills. RuleSync owns every skill this repository distributes: it

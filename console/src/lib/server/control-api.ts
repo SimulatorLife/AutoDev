@@ -920,7 +920,7 @@ export function patchProviderEnabled(
 Deadline for an operator-requested provider re-check, which runs both the
 provider's live probe and its model listing (`agy models` can take up to 30s).
 */
-export const PROVIDER_CHECK_CONTROL_API_TIMEOUT_MS = 35_000;
+const PROVIDER_CHECK_CONTROL_API_TIMEOUT_MS = 35_000;
 
 /**
 Server-only typed POST re-checking one provider: Runtime runs its live probe

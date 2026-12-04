@@ -10,7 +10,6 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "quota-axi": "catalog:",
     "zod": "catalog:"
   },
   "devDependencies": {

@@ -36,10 +36,10 @@ import {
     verifySessionGrant
 } from "./session-grant.ts";
 
-export const EXTERNAL_WORKSPACES_FILENAME = "external-workspaces.json";
-export const MAX_ACTIVE_EXTERNAL_BINDINGS = 256;
-export const MAX_PENDING_EXTERNAL_REQUESTS = 64;
-export const PENDING_EXTERNAL_REQUEST_TTL_MS = 30 * 60 * 1000;
+const EXTERNAL_WORKSPACES_FILENAME = "external-workspaces.json";
+const MAX_ACTIVE_EXTERNAL_BINDINGS = 256;
+const MAX_PENDING_EXTERNAL_REQUESTS = 64;
+const PENDING_EXTERNAL_REQUEST_TTL_MS = 30 * 60 * 1000;
 
 const conversationKeySchema = z.string().refine(isChatgptConversationDigest, "Invalid conversation digest");
 const roleSchema = z.string().regex(/^[a-z0-9-]+$/u);
@@ -107,7 +107,7 @@ const externalWorkspacesStoreSchema = z
     })
     .strict();
 
-export type ExternalWorkspacesStore = z.infer<typeof externalWorkspacesStoreSchema>;
+type ExternalWorkspacesStore = z.infer<typeof externalWorkspacesStoreSchema>;
 
 export class ExternalWorkspaceAdmissionError extends Error {
     readonly code:

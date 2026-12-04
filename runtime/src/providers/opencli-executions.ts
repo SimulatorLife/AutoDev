@@ -17,7 +17,7 @@ import { z } from "zod";
 import { ensurePrivateSqliteFile } from "../shared/private-service-files.ts";
 
 export const OPENCLI_EXECUTION_STATES = ["admitted", "running", "cancelling", "completed", "failed", "cancelled"] as const;
-export type OpencliExecutionState = (typeof OPENCLI_EXECUTION_STATES)[number];
+type OpencliExecutionState = (typeof OPENCLI_EXECUTION_STATES)[number];
 
 export const OPENCLI_SETTLEMENT_REASONS = [
     "completed",
@@ -29,14 +29,14 @@ export const OPENCLI_SETTLEMENT_REASONS = [
 ] as const;
 export type OpencliSettlementReason = (typeof OPENCLI_SETTLEMENT_REASONS)[number];
 
-export const opencliExecutionResultSchema = z.strictObject({
+const opencliExecutionResultSchema = z.strictObject({
     outputText: z.string(),
     exitCode: z.literal(0),
     conversationId: z.string().min(1)
 });
 export type OpencliExecutionResult = z.infer<typeof opencliExecutionResultSchema>;
 
-export const opencliExecutionErrorSchema = z.strictObject({
+const opencliExecutionErrorSchema = z.strictObject({
     message: z.string(),
     code: z.string(),
     exitCode: z.number().int().nullable()

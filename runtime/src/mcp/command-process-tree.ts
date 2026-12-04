@@ -16,7 +16,6 @@ import {
     type CommandOptions,
     type CommandOutcome,
     runCheckedCommand,
-    runCommand,
     runCommandSync
 } from "../shared/subprocess.ts";
 
@@ -26,7 +25,7 @@ const CLEANUP_BUDGET_MS = 5000;
 const FREEZE_ROUNDS = 8;
 const FREEZE_INTERVAL_MS = 25;
 export const PROCESS_OBSERVATION_INTERVAL_MS = 1000;
-export const PROCESS_OBSERVATION_MAX_CONSECUTIVE_FAILURES = 5;
+const PROCESS_OBSERVATION_MAX_CONSECUTIVE_FAILURES = 5;
 const PROCESS_LINE = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(.+?)\s*$/u;
 const EXECUTOR_GATE_ARGUMENT = "--executor-launch-gate";
 const EXECUTOR_GATE_MAX_BYTES = 1024 * 1024;
@@ -235,14 +234,6 @@ export function readProcessStartIdentitySync(pid: number): string | null {
     return startIdentity(
         pid,
         runCommandSync(PROCESS_LIST, startIdentityArguments(pid), { ...processListOptions, maxOutput: START_IDENTITY_OUTPUT_LIMIT })
-    );
-}
-
-export async function readProcessStartIdentity(pid: number): Promise<string | null> {
-    if (!Number.isSafeInteger(pid) || pid <= 0) return null;
-    return startIdentity(
-        pid,
-        await runCommand(PROCESS_LIST, startIdentityArguments(pid), { ...processListOptions, maxOutput: START_IDENTITY_OUTPUT_LIMIT })
     );
 }
 

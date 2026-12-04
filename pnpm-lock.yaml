@@ -224,6 +224,11 @@ catalogs:
       specifier: 6.0.3
       version: 6.0.3
 
+overrides:
+  cross-spawn: ^7.1.2
+  '@modelcontextprotocol/server-github>@modelcontextprotocol/sdk': ^1.32.2
+  quota-axi>@toon-format/toon: ^2.3.1
+
 patchedDependencies:
   '@ganglion/xacpx@0.24.10': 3db53dc62b219a1c71dd63970fa3af8283dbc3820e64a8a5a9f83c245155cfaf
   '@jackwener/opencli@2.0.3': 414ee12be2a8db783d4e91c623067ea1fe7254b30f4955018b0432c5a9a0aa96
@@ -394,9 +399,6 @@ importers:
 
   core:
     dependencies:
-      quota-axi:
-        specifier: 'catalog:'
-        version: 0.1.70(patch_hash=1360c378d3c720eb0e6ee20377fab2874748f972d31c5a7e28b782238651b685)
       zod:
         specifier: 'catalog:'
         version: 4.6.7
@@ -476,7 +478,7 @@ importers:
         version: 2.4.1
       '@modelcontextprotocol/server-github':
         specifier: 2025.4.8
-        version: 2025.4.8
+        version: 2025.4.8(supports-color@7.2.0)
       '@openai/codex':
         specifier: 0.172.0
         version: 0.172.0
@@ -1439,9 +1441,6 @@ packages:
     peerDependencies:
       '@modelcontextprotocol/server': ^2.4.0
 
-  '@modelcontextprotocol/sdk@1.0.1':
-    resolution: {integrity: sha512-slLdFaxQJ9AlRg+hw28iiTtGvShAOgOKXcD0F91nUcRYiOMuS9ZBYjcdNZRXW9G5JQ511GRTdUy1zQVZDpJ+4w==}
-
   '@modelcontextprotocol/sdk@1.32.2':
     resolution: {integrity: sha512-SWsVtH/0vULSQStoZ6xxH2K09Li8fXYTMC64ZeogCdpZ3XSi1eCPOByV1OpuJxuI3OcmHhosDWYyii07tpPsLw==}
     engines: {node: '>=18'}
@@ -2241,8 +2240,8 @@ packages:
     resolution: {integrity: sha512-zQvlxSNi2qGM3L4jh85Z6hqMfdIR5qOfD9KHOU32nuKFJGN0RlJ7UvV1lsPb1fPVhpFYI0VP3jJGxLdLDpTKjQ==}
     engines: {node: '>=20'}
 
-  '@toon-format/toon@2.1.0':
-    resolution: {integrity: sha512-JwWptdF5eOA0HaQxbKAzkpQtR4wSWTEfDlEy/y3/4okmOAX1qwnpLZMmtEWr+ncAhTTY1raCKH0kteHhSXnQqg==}
+  '@toon-format/toon@2.3.1':
+    resolution: {integrity: sha512-sWqEMeAJGMda9qRrfPKrX3C4c33CO9SJuvJzzrcBEn5sbDB+k6pSLkDsfN0rVnLQwR97MV3sDgVbcxQNsq8xVw==}
 
   '@toon-format/toon@4.4.0':
     resolution: {integrity: sha512-A6UcsVoWbNdhdLNhJbe6JpRlocmf/DZGG57fur3bd8oQtsjBaKWo2hHbOU2zTuy+byUmLIOyP1xJeitopCZzpQ==}
@@ -3003,8 +3002,8 @@ packages:
     resolution: {integrity: sha512-tJtZBBHA6vjIAaF6EnIaq6laBBP9aq/Y3ouVJjEfoHbRBcHBAHYcMh/w8LDrk2PvIMMq8gmopa5D4V8RmbrxGw==}
     engines: {node: '>= 0.10'}
 
-  cross-spawn@7.0.6:
-    resolution: {integrity: sha512-uV2QOWP2nWzsy2aMp8aRibhi9dlzF5Hgh5SHaB9OiTGEyDTiJJyx0uy51QXdyWbtAHNua4XJzUKca3OzKUd3vA==}
+  cross-spawn@7.1.2:
+    resolution: {integrity: sha512-8BPK2r+sKWC8sDinRwLwrFMq2lXTBBwzYYEB9LiCznfMurOi4FOvQflq3XOLGG+HPdMSVpe+k/s96+AtDEOgPg==}
     engines: {node: '>= 8'}
 
   csstype@3.2.4:
@@ -5081,7 +5080,7 @@ snapshots:
     dependencies:
       '@agentclientprotocol/sdk': 2.9.1(@modelcontextprotocol/server@2.4.0)(zod@4.6.7)
       '@openai/codex': 0.172.0
-      cross-spawn: 7.0.6
+      cross-spawn: 7.1.2
       diff: 9.0.0
       open: 11.0.4
       vscode-jsonrpc: 9.0.3
@@ -5761,7 +5760,7 @@ snapshots:
   '@modelcontextprotocol/client@2.4.0':
     dependencies:
       '@modelcontextprotocol/core': 2.4.0
-      cross-spawn: 7.0.6
+      cross-spawn: 7.1.2
       eventsource: 3.0.7
       eventsource-parser: 3.1.1
       jose: 6.2.18
@@ -5778,12 +5777,6 @@ snapshots:
       '@modelcontextprotocol/server': 2.4.0
       hono: 4.13.19
 
-  '@modelcontextprotocol/sdk@1.0.1':
-    dependencies:
-      content-type: 1.0.5
-      raw-body: 3.0.2
-      zod: 3.25.76
-
   '@modelcontextprotocol/sdk@1.32.2(supports-color@7.2.0)(zod@3.25.76)':
     dependencies:
       '@hono/node-server': 2.1.11(hono@4.13.19)
@@ -5791,7 +5784,7 @@ snapshots:
       ajv-formats: 3.0.1
       content-type: 1.0.5
       cors: 2.8.6
-      cross-spawn: 7.0.6
+      cross-spawn: 7.1.2
       eventsource: 3.0.7
       eventsource-parser: 3.1.1
       express: 5.3.0(supports-color@7.2.0)
@@ -5813,7 +5806,7 @@ snapshots:
       ajv-formats: 3.0.1
       content-type: 1.0.5
       cors: 2.8.6
-      cross-spawn: 7.0.6
+      cross-spawn: 7.1.2
       eventsource: 3.0.7
       eventsource-parser: 3.1.1
       express: 5.3.0(supports-color@7.2.0)
@@ -5836,15 +5829,18 @@ snapshots:
       minimatch: 11.0.9
       zod: 4.6.7
 
-  '@modelcontextprotocol/server-github@2025.4.8':
+  '@modelcontextprotocol/server-github@2025.4.8(supports-color@7.2.0)':
     dependencies:
-      '@modelcontextprotocol/sdk': 1.0.1
+      '@modelcontextprotocol/sdk': 1.32.2(supports-color@7.2.0)(zod@3.25.76)
       '@types/node': 22.20.5
       '@types/node-fetch': 2.6.13
       node-fetch: 3.3.2
       universal-user-agent: 7.0.3
       zod: 3.25.76
       zod-to-json-schema: 3.25.2(zod@3.25.76)
+    transitivePeerDependencies:
+      - '@cfworker/json-schema'
+      - supports-color
 
   '@modelcontextprotocol/server@2.4.0':
     dependencies:
@@ -6404,7 +6400,7 @@ snapshots:
     dependencies:
       '@tanstack/store': 0.11.2
 
-  '@toon-format/toon@2.1.0': {}
+  '@toon-format/toon@2.3.1': {}
 
   '@toon-format/toon@4.4.0': {}
 
@@ -6823,7 +6819,7 @@ snapshots:
 
   axi-sdk-js@0.1.14:
     dependencies:
-      '@toon-format/toon': 2.1.0
+      '@toon-format/toon': 2.3.1
 
   b4a@1.9.0: {}
 
@@ -7070,7 +7066,7 @@ snapshots:
       object-assign: 4.1.1
       vary: 1.1.2
 
-  cross-spawn@7.0.6:
+  cross-spawn@7.1.2:
     dependencies:
       path-key: 3.1.1
       shebang-command: 2.0.0
@@ -7421,7 +7417,7 @@ snapshots:
       '@humanwhocodes/retry': 0.4.3
       '@types/estree': 1.0.10
       ajv: 6.15.0
-      cross-spawn: 7.0.6
+      cross-spawn: 7.1.2
       debug: 4.4.3(supports-color@7.2.0)
       escape-string-regexp: 4.0.0
       eslint-scope: 9.1.2
@@ -8727,7 +8723,7 @@ snapshots:
 
   quota-axi@0.1.70(patch_hash=1360c378d3c720eb0e6ee20377fab2874748f972d31c5a7e28b782238651b685):
     dependencies:
-      '@toon-format/toon': 2.1.0
+      '@toon-format/toon': 2.3.1
       axi-sdk-js: 0.1.14
       proxy-from-env: 2.1.0
       undici: 6.29.1
@@ -9141,7 +9137,7 @@ snapshots:
       '@modelcontextprotocol/server': 2.4.0
       body-parser: 1.20.9(supports-color@7.2.0)
       cors: 2.8.6
-      cross-spawn: 7.0.6
+      cross-spawn: 7.1.2
       express: 4.22.3(supports-color@7.2.0)
       jsonc-parser: 3.3.1
       uuid: 11.1.1

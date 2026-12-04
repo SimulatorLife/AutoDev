@@ -29,7 +29,7 @@ import type { CommandSchedulerQuiescence } from "../mcp/command-scheduler.ts";
 import { mcpGatewayDirectory } from "../mcp/gateway-admission.ts";
 import { privateRead, privateWrite } from "../shared/private-service-files.ts";
 
-export const REPLACEMENT_DRAIN_SIGNAL = "SIGUSR2";
+const REPLACEMENT_DRAIN_SIGNAL = "SIGUSR2";
 /**
 How long one renewal holds the drain.
 */

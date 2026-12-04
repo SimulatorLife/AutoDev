@@ -23,7 +23,7 @@ import {
     type XacpxPeerWatchResult
 } from "./orchestration-contracts.ts";
 
-export type { XacpxPeerEndpointReference, XacpxPeerRequestRecord, XacpxPeerRequestStatus, XacpxPeerWatchResult } from "./orchestration-contracts.ts";
+export type { XacpxPeerRequestRecord, XacpxPeerWatchResult } from "./orchestration-contracts.ts";
 
 export const PEER_RPC_METHODS = new Set<string>([
     "peer.delegate",

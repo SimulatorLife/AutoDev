@@ -27,7 +27,7 @@ const nullableEpochSchema = epochSchema.nullable();
 The page's report is untrusted input from a browser: validate its shape and
 reject anything beyond the documented metadata.
 */
-export const chatgptTurnStateSchema = z.strictObject({
+const chatgptTurnStateSchema = z.strictObject({
     host: z.string().max(253),
     conversationId: z
         .string()

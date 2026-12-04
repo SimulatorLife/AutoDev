@@ -29,7 +29,7 @@ export type XacpxTaskStatus = z.infer<typeof xacpxTaskStatusSchema>;
 
 export const TERMINAL_XACPX_TASK_STATES: ReadonlySet<XacpxTaskStatus> = new Set(["completed", "failed", "cancelled"]);
 
-export const xacpxTaskEventTypeSchema = z.enum(["created", "progress", "status_changed", "attention_required", "cancel_requested"]);
+const xacpxTaskEventTypeSchema = z.enum(["created", "progress", "status_changed", "attention_required", "cancel_requested"]);
 
 export const xacpxTaskEventSchema = z
     .object({
@@ -90,15 +90,15 @@ export const xacpxScopeActivitySchema = z.enum(["idle", "busy", "approval_requir
 export const xacpxPeerRequestStatusSchema = z.enum(["needs_confirmation", "running", "completed", "failed", "delivered", "cancelled"]);
 export type XacpxPeerRequestStatus = z.infer<typeof xacpxPeerRequestStatusSchema>;
 
-export const xacpxPeerEndpointReferenceSchema = z
+const xacpxPeerEndpointReferenceSchema = z
     .object({
         alias: z.string(),
         workspace: z.string().optional()
     })
     .strict();
-export type XacpxPeerEndpointReference = Readonly<z.infer<typeof xacpxPeerEndpointReferenceSchema>>;
+type XacpxPeerEndpointReference = Readonly<z.infer<typeof xacpxPeerEndpointReferenceSchema>>;
 
-export const xacpxPeerTargetSchema = z
+const xacpxPeerTargetSchema = z
     .object({
         alias: z.string(),
         workspace: z.string()
@@ -129,7 +129,7 @@ export const xacpxPeerRequestRecordSchema = z
     .strict();
 export type XacpxPeerRequestRecord = Readonly<z.infer<typeof xacpxPeerRequestRecordSchema>>;
 
-export const xacpxPeerWatchResultSchema = z
+const xacpxPeerWatchResultSchema = z
     .object({
         status: z.enum(["terminal", "timeout"]),
         request: xacpxPeerRequestRecordSchema
@@ -152,9 +152,7 @@ export const xacpxRpcRequestSchema = z.object({
     method: z.string(),
     params: xacpxRpcParametersSchema
 });
-export type XacpxRpcRequest = z.infer<typeof xacpxRpcRequestSchema>;
-
-export const xacpxRpcErrorSchema = z
+const xacpxRpcErrorSchema = z
     .object({
         code: z.string(),
         message: z.string()
