@@ -198,7 +198,10 @@ export async function runGatewayClient(context: GatewayClientContext): Promise<v
         };
         transport.onerror = (error) => {
             if (!isStopping && transport === upstream) {
-                writeErrorLine(`autodev mcp gateway: ${remoteTransportErrorMessage(error)}`);
+                // The client's own log is what an operator reads when a server
+                // never comes up, so it carries the same specific reason the
+                // client receives.
+                writeErrorLine(`autodev mcp gateway: ${unpublishedSurfaceFailure(context, connection.role, error) ?? remoteTransportErrorMessage(error)}`);
             }
         };
         transport.onmessage = onMessage;

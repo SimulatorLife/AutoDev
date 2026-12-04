@@ -283,6 +283,10 @@ test("the gateway adapter names the server and role the gateway does not publish
         stderr: "pipe"
     });
     const client = new Client({ name: "gateway-unpublished-test", version: "1" });
+    let stderr = "";
+    transport.stderr?.on("data", (chunk: Buffer) => {
+        stderr += chunk.toString();
+    });
     try {
         await assert.rejects(
             client.connect(transport, { timeout: 5000 }),
@@ -292,6 +296,8 @@ test("the gateway adapter names the server and role the gateway does not publish
                 error.message.includes("'orchestrator'") &&
                 error.message.includes("does not publish")
         );
+        // The client's own log carries the same reason, not only the status.
+        assert.match(stderr, /does not publish 'context7' for role 'orchestrator'/u);
     } finally {
         try {
             await client.close();

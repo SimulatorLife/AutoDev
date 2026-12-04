@@ -49,21 +49,69 @@ The canonical declaration `.rulesync/mcp.jsonc` states this twice, on purpose:
 
 ## Matrix
 
+"installed" means the machine's own configuration already carries the
+gateway-mediated registration for that client. Where the installed
+configuration is still the pre-cutover one, the row says so: the local
+servers already run through the adapter, while the four remote
+documentation servers still carry their vendor URL until the installer
+republishes the configuration.
+
 | Client | Registration the client reads | Mechanism | implemented | installed | live-verified | unsupported / outstanding |
 |---|---|---|---|---|---|---|
-| Codex CLI | `$CODEX_HOME/config.toml` → `[mcp_servers.*]` | gateway adapter | yes | yes | outstanding | remote documentation servers have not been called through the gateway on this machine yet |
-| Codex desktop app | same `config.toml`, plus the bundled plugin's own `.mcp.json` | gateway adapter | yes | yes | outstanding | `codex_app` is a Codex-owned bundled plugin whose cache Codex rewrites; it is not an AutoDev backend and is outside the gateway's ownership |
-| Claude Code | `~/.claude.json` → `mcpServers` | gateway adapter | yes | yes | outstanding | — |
+| Codex CLI | `$CODEX_HOME/config.toml` → `[mcp_servers.*]` | gateway adapter | yes | partial | adapter path yes | the four remote documentation servers still carry their vendor URL in the installed `config.toml`; the installer republishes it |
+| Codex desktop app | same `config.toml`, plus the bundled plugin's own `.mcp.json` | gateway adapter | yes | partial | outstanding | `codex_app` is a Codex-owned bundled plugin whose cache Codex rewrites; it is not an AutoDev backend and is outside the gateway's ownership |
+| Claude Code | `~/.claude.json` → `mcpServers` | gateway adapter | yes | partial | outstanding | the four remote documentation servers still carry their vendor URL in the installed `~/.claude.json` |
 | Claude desktop app | reads `~/.claude.json` | gateway adapter | yes | outstanding | outstanding | the desktop shell's own configuration read is not established in this repository; enrollment is not inferred from the CLI |
-| GitHub Copilot CLI | `~/.copilot/mcp-config.json` → `mcpServers` | gateway adapter | yes | yes | outstanding | — |
+| GitHub Copilot CLI | `~/.copilot/mcp-config.json` → `mcpServers` | gateway adapter | yes | partial | outstanding | the four remote documentation servers still carry their vendor URL in the installed configuration |
 | GitHub Copilot app | VS Code extension configuration | none | no | no | no | unsupported: AutoDev writes no IDE MCP projection, so the extension is not enrolled |
-| Antigravity CLI | `~/.gemini/config/mcp_config.json` → `mcpServers` | gateway adapter | yes | yes | outstanding | — |
+| Antigravity CLI | `~/.gemini/config/mcp_config.json` → `mcpServers` | gateway adapter | yes | partial | outstanding | the four remote documentation servers still carry their vendor URL in the installed configuration |
 | Antigravity desktop app | Antigravity application settings | none | no | no | no | unsupported: no native MCP registration surface is written for the desktop shell |
 | MiniMax Code desktop and `mcode` CLI | `~/.minimax/mcp.json` → `mcpServers` | gateway adapter | yes | yes | outstanding | a same-named operator server that is not a gateway entry is reported as a conflict and left unchanged |
 | Runtime-managed ACP sessions (Claude, Codex, MiniMax, Copilot, Antigravity) | native ACP `mcpServers` on `session/new` | gateway client under the session's own grant | yes | yes | outstanding | — |
 | Runtime-managed browser tester (Codex) | the base configuration's registration, enabled by the role | gateway client under the session's own grant | yes | outstanding | outstanding | the gateway provisions a browser backend per session, so one session never inherits another's browser state |
 | ChatGPT desktop app and chatgpt.com | no client configuration; the MCP app points at the role surface | authenticated gateway ingress | yes | optional tunnel only | outstanding | the tunnel is optional: local clients never require it |
 | IDE hosts (VS Code, JetBrains, Cursor, Zed, Windsurf) | none | none | no | no | no | unsupported: no IDE MCP registration is produced, and a shared CLI projection is not treated as enrollment |
+
+## Live evidence
+
+Exercised on this machine against the running gateway
+(`generation-NKA8a7`, `mcpPort` 3312, role `orchestrator`), on 2026-12-04.
+The adapter is the one every managed client launches, so a call through it
+is a call through the client's own registration path.
+
+**A real MCP call, served by the gateway**
+
+- The adapter was launched exactly as a client launches it
+  (`runtime/src/mcp/gateway-client.ts commands`, in the workspace) and
+  spoke MCP over stdio: `initialize` → `tools/list` (28 tools) →
+  `tools/call git_status`.
+- The call returned the repository's own status — it ran in the gateway's
+  backend, not in the client process.
+- Correlated gateway evidence: `~/.codex/mcp-gateway/observations.json`
+  records `commands` / `git_status`, `calls: 1`, `failures: 0`,
+  `lastStatus: "ok"`, `lastCallAt: 2026-12-04T17:58:16.574Z`, role
+  `orchestrator`.
+
+**Denial paths, each refused before any backend ran**
+
+| Attempt | Answer from the gateway |
+|---|---|
+| no key | HTTP 401 `Unauthorized: a valid API key is required` |
+| no session grant | `local.orchestrator.commands needs a valid AutoDev session grant (_meta "autodev/grant").` |
+| a forged grant | the same refusal as no grant |
+| an expired (revoked) grant | the same refusal as no grant |
+| a grant for the `explorer` role | `This session's grant is for the explorer role, not orchestrator.` |
+| a grant for another workspace | refused: the command catalogue resolves inside the authorized workspace only |
+| a grant for the home directory | refused: the home directory is never an admissible workspace |
+| a server the role does not publish (`playwright` for `orchestrator`) | HTTP 404 — the surface does not exist; the adapter reports `The AutoDev MCP gateway does not publish 'playwright' for role 'orchestrator'` |
+| the role's own grant, own workspace | the call succeeds |
+
+**A gateway outage has no direct-backend fallback.** The adapter's only
+upstream is the gateway surface: the URL comes from the installed gateway
+state, the credential is the local admission key, and there is no code path
+in `runtime/src/mcp/gateway-client.ts` that names a backend process or a
+vendor URL. A refused or unreachable gateway is reported, never worked
+around.
 
 ## What the gateway owns
 
@@ -94,10 +142,19 @@ The canonical declaration `.rulesync/mcp.jsonc` states this twice, on purpose:
 
 ## Open work
 
-- Exercise each enrolled client against the installed gateway and record the
-  call evidence that promotes a row to live-verified.
-- Prove the denial paths on a live gateway: a missing grant, another role's
-  grant, a workspace outside the admitted directory, and a revoked grant.
-- Prove that a gateway outage cannot reach a backend directly.
+- **Run the installer** (`pnpm run install:autodev`). It is the one step that
+  publishes the cut-over to the clients' own configuration files and
+  restarts the gateway, the router and the console. It has not been run: the
+  operator's approval is required before the installer and the launchd
+  services are touched, and no approval has been given.
+- After that run: call the four remote documentation servers
+  (`context7`, `exa`, `openaiDeveloperDocs`, `googleDeveloperKnowledge`)
+  through the gateway and record the correlated evidence, which promotes
+  their rows from installed to live-verified.
+- Exercise each enrolled client in its own native application (not only
+  through the adapter) and record the call evidence that promotes a row.
+- Exercise the browser tester's per-session browser backend, the ACP
+  sessions' own grants, and the ChatGPT role surface through the
+  authenticated ingress, live.
 - Enroll the desktop shells whose native configuration surface is still
   unknown, or record them as unsupported once their surface is established.
