@@ -96,7 +96,6 @@ const xacpxPeerEndpointReferenceSchema = z
         workspace: z.string().optional()
     })
     .strict();
-type XacpxPeerEndpointReference = Readonly<z.infer<typeof xacpxPeerEndpointReferenceSchema>>;
 
 const xacpxPeerTargetSchema = z
     .object({
@@ -129,13 +128,18 @@ export const xacpxPeerRequestRecordSchema = z
     .strict();
 export type XacpxPeerRequestRecord = Readonly<z.infer<typeof xacpxPeerRequestRecordSchema>>;
 
-const xacpxPeerWatchResultSchema = z
-    .object({
-        status: z.enum(["terminal", "timeout"]),
-        request: xacpxPeerRequestRecordSchema
-    })
-    .strict();
-export type XacpxPeerWatchResult = Readonly<z.infer<typeof xacpxPeerWatchResultSchema>>;
+/**
+The outcome of watching one delegated peer request: the request record as it
+stood when the watch settled, and whether it settled terminal or timed out.
+
+The shape is stated as a type because nothing parses it at runtime -- the
+watch builds the record in process and hands it to the caller -- so a
+validator here would never run.
+*/
+export type XacpxPeerWatchResult = Readonly<{
+    status: "terminal" | "timeout";
+    request: XacpxPeerRequestRecord;
+}>;
 
 /**
 The Unix-domain-socket JSON-lines envelope. Unknown envelope keys are ignored

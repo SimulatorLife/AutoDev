@@ -64,7 +64,6 @@ export const WORKSPACE_CONTROL_TOOLS = [
     GOAL_UI_CLAIM_TOOL,
     GOAL_UI_STATUS_TOOL
 ] as const;
-type WorkspaceControlTool = (typeof WORKSPACE_CONTROL_TOOLS)[number];
 
 /**
 Self-contained server instructions forwarded via MCP `initialize`.
