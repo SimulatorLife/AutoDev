@@ -1103,7 +1103,7 @@ function pendingRunPanel(input: {
     return React.createElement(
         "section",
         {
-            className: "grid gap-3 rounded-lg border border-warning/50 bg-surface-raised p-4",
+            className: "grid gap-3 rounded-lg border border-warning/40 bg-surface-raised p-4",
             "aria-label": "Pending playtest request",
             "data-request-id": launch.requestId,
             "aria-live": "polite"

@@ -1,3 +1,5 @@
+import { SUCCESS_TONE_CLASS } from "./tones.ts";
+
 /**
 The Console's one definition of a state-coloured button.
 
@@ -22,7 +24,7 @@ state. See the family note in `components/ui/tones.ts`.
 */
 
 export const STATE_PILL_TONE_CLASS = {
-    on: "bg-success/15 text-success border-success/60 hover:border-success/70",
+    on: `${SUCCESS_TONE_CLASS} hover:border-success/70`,
     off: "bg-warning/10 text-warning border-warning/60 hover:border-warning/70",
     unknown: "bg-neutral/15 text-fg-muted border-neutral/60"
 } as const;

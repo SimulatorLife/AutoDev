@@ -1453,7 +1453,7 @@ function spectatorFrame(
         "div",
         {
             className:
-                "relative aspect-video max-h-[500px] w-full overflow-hidden rounded-xl border border-border bg-black flex items-center justify-center shadow-inner",
+                "relative aspect-video max-h-125 w-full overflow-hidden rounded-xl border border-border bg-black flex items-center justify-center shadow-inner",
             "data-testid": "spectator-game-screen"
         },
         image,
@@ -2217,7 +2217,7 @@ function highlightClipCard(episode: PlaytestEpisode, workspaceId: string, scope:
         alt: `${clip.title} (steps ${clip.startStep}–${clip.endStep})`,
         loading: "lazy",
         decoding: "async",
-        className: "max-h-[24rem] w-full rounded object-contain",
+        className: "max-h-96 w-full rounded object-contain",
         "data-playtest-highlight-img": clip.id
     });
     const title = React.createElement("span", { className: "text-sm font-medium text-fg" }, clip.title);
@@ -2285,7 +2285,7 @@ function recordedFrameCard(
         alt: `Recorded game frame ${frameIndex + 1}${frame.step === undefined ? "" : ` at step ${frame.step}`}`,
         loading: "lazy",
         decoding: "async",
-        className: "max-h-[32rem] w-full rounded object-contain",
+        className: "max-h-128 w-full rounded object-contain",
         "data-playtest-frame": frame.id
     });
     const captionText = `Recorded frame ${frameIndex + 1}${frame.step === undefined ? "" : ` · step ${frame.step}`}. Image retrieval is workspace-authorized.`;

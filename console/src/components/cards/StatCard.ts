@@ -106,7 +106,7 @@ export function StatCard({ title, value, subtitle, trend, badge }: StatCardPrope
     return React.createElement(
         "dl",
         {
-            className: "bg-surface border border-border rounded-lg p-5 shadow-sm flex flex-col justify-between h-full min-h-[104px]"
+            className: "bg-surface border border-border rounded-lg p-5 shadow-sm flex flex-col justify-between h-full min-h-26"
         },
         React.createElement("div", { className: "flex flex-col justify-between h-full" }, heading, description)
     );

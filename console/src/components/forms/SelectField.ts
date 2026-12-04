@@ -191,7 +191,7 @@ export function SelectField({
                     // padding, chevron space and disabled behavior remain on every select.
                     className: `${CONTROL_CLASS}${
                         tone === "warning"
-                            ? " data-[tone=warning]:border-warning/50 data-[tone=warning]:bg-warning/15 data-[tone=warning]:text-warning"
+                            ? " data-[tone=warning]:border-warning/60 data-[tone=warning]:bg-warning/15 data-[tone=warning]:text-warning"
                             : ""
                     }`,
                     ...(testId !== undefined && { "data-select": testId }),

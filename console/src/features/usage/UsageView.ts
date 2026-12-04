@@ -22,7 +22,7 @@ import { type ColumnDef } from "@tanstack/react-table";
 import React from "react";
 
 import { StatCard } from "../../components/cards/StatCard.ts";
-import { BarChart } from "../../components/charts/BarChart.ts";
+import { BarChart, CHART_PALETTE } from "../../components/charts/BarChart.ts";
 import { FilterBar } from "../../components/filters/FilterBar.ts";
 import { AutoSubmitSelectField } from "../../components/forms/AutoSubmitSelectField.ts";
 import { SelectField } from "../../components/forms/SelectField.ts";
@@ -162,24 +162,6 @@ const SUB_DOLLAR_COST_FORMATTER = new Intl.NumberFormat("en-US", {
 const CONTEXT_COMPACTION_EMPTY_MESSAGE = "No source-confirmed compactions were observed in this time range.";
 const PROVIDER_HOP_EMPTY_MESSAGE = "No provider hops were observed in this time range.";
 const NOT_APPLICABLE_STATUS = "not-applicable" as const;
-
-/**
-The chart palette, named once.
-
-Every breakdown on this page draws its bars with one of these series
-colours and its values with the matching text colour. The pairs live here
-instead of at every chart because a colour is a property of the page, not
-of one breakdown: the third series on the page is the same colour whether
-it is the third chart of one section or the third chart of another, and a
-reader who learns that once should not have to re-learn it from a literal.
-*/
-const CHART_PALETTE = {
-    series1: { bar: "bg-chart-1", value: "text-chart-1" },
-    series2: { bar: "bg-chart-2", value: "text-chart-2" },
-    series3: { bar: "bg-chart-3", value: "text-chart-3" },
-    series4: { bar: "bg-chart-4", value: "text-chart-4" },
-    series5: { bar: "bg-chart-5", value: "text-chart-5" }
-} as const;
 
 export function formatTokenCount(value: number | null): string {
     if (value === null) return NOT_OBSERVED_LABEL;

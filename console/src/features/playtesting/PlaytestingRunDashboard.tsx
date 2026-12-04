@@ -1114,7 +1114,7 @@ function PlaytestingLaunchDialog({
         {
             ref: dialogReference,
             className:
-                "m-auto max-h-[calc(100dvh-2rem)] w-[min(52rem,calc(100%-2rem))] overflow-y-auto rounded-xl border border-border bg-surface p-0 text-fg shadow-2xl backdrop:bg-black/70",
+                "m-auto max-h-[calc(100dvh-2rem)] w-[min(52rem,calc(100%-2rem))] overflow-y-auto rounded-xl border border-border bg-surface p-0 text-fg shadow-2xl backdrop:bg-scrim",
             "aria-labelledby": "playtesting-new-dialog-title",
             "data-testid": "playtesting-new-dialog",
             onClose
@@ -1198,7 +1198,7 @@ function PlaytestingRunStatusDisclosure({
     return React.createElement(
         "details",
         {
-            className: "rounded-lg border border-border bg-surface/70",
+            className: "rounded-lg border border-border bg-surface/50",
             open: totalCount > 0,
             "data-testid": "playtesting-run-status-disclosure"
         },

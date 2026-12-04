@@ -192,10 +192,10 @@ third appearance.
 
 So the field label has one treatment now, taken from `SECTION_LABEL_CLASS`
 exactly as `DetailValue` takes it, and the value gets `DetailValue`'s
-monospace treatment. The box keeps the `rounded border bg-background/40 p-3`
+monospace treatment. The box keeps the `rounded border bg-background/50 p-3`
 shape all three sites had already agreed on.
 */
-export const FIELD_BOX_CLASS = "rounded border border-border bg-background/40 p-3";
+export const FIELD_BOX_CLASS = "rounded border border-border bg-background/50 p-3";
 
 export interface FieldBoxProperties {
     readonly label: string;

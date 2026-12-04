@@ -34,7 +34,7 @@ import { type ColumnDef } from "@tanstack/react-table";
 import React from "react";
 
 import { StatCard } from "../../components/cards/StatCard.ts";
-import { BarChart, type BarChartDatum } from "../../components/charts/BarChart.ts";
+import { BarChart, type BarChartDatum, CHART_PALETTE } from "../../components/charts/BarChart.ts";
 import { CALLOUT_ERROR_CLASS, CALLOUT_WARNING_CLASS } from "../../components/layout/Callout.ts";
 import { SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { PAGE_SECTION_STACK_CLASS } from "../../components/layout/PageBody.ts";
@@ -126,13 +126,6 @@ const COST_FORMATTER = new Intl.NumberFormat("en-US", {
     minimumFractionDigits: 2,
     maximumFractionDigits: 4
 });
-const CHART_PALETTE = {
-    series1: { bar: "bg-chart-1", value: "text-chart-1" },
-    series2: { bar: "bg-chart-2", value: "text-chart-2" },
-    series3: { bar: "bg-chart-3", value: "text-chart-3" },
-    series4: { bar: "bg-chart-4", value: "text-chart-4" },
-    series5: { bar: "bg-chart-5", value: "text-chart-5" }
-} as const;
 const NO_FAILURES_MESSAGE = "No tool call failed in this session's observed rollouts.";
 const NO_EVENTS_MESSAGE = "No router event was observed for this session in the router logs.";
 const NO_ITEMS_MESSAGE = "No rollout item was observed for this session.";

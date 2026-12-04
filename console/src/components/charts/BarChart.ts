@@ -67,6 +67,23 @@ small one, so it is floored — the exact value is printed beside it either way.
 */
 const MIN_BAR_WIDTH_PERCENT = 1.5;
 
+/**
+The chart palette, named once for every chart in the Console.
+
+Each series pairs a bar fill with the matching value text colour, both from
+the theme's `--color-chart-*` tokens. A colour is a property of the series,
+not of one chart: the third series is the same colour on every usage and
+diagnostics page, and a reader who learns that once should not have to
+re-learn it from a literal each page spelled out for itself.
+*/
+export const CHART_PALETTE = {
+    series1: { bar: "bg-chart-1", value: "text-chart-1" },
+    series2: { bar: "bg-chart-2", value: "text-chart-2" },
+    series3: { bar: "bg-chart-3", value: "text-chart-3" },
+    series4: { bar: "bg-chart-4", value: "text-chart-4" },
+    series5: { bar: "bg-chart-5", value: "text-chart-5" }
+} as const;
+
 export function BarChart({ data, label, notObservedMessage, emptyMessage, barClass, valueClass = "text-fg" }: BarChartProperties): React.JSX.Element {
     // Unobserved and empty are different facts, so they keep different
     // components -- but they occupy the same slot in the same panel, so they

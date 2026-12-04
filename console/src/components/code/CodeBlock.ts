@@ -51,7 +51,7 @@ source. The editor borrows the control's border, background, and focus tokens
 and declares its own padding instead.
 */
 export const CODE_EDITOR_CLASS =
-    "w-full min-h-[32rem] resize-y overflow-auto rounded border border-border-strong bg-input p-4 font-mono text-xs leading-relaxed text-fg-secondary transition-colors hover:border-fg-muted disabled:cursor-not-allowed disabled:opacity-60";
+    "w-full min-h-128 resize-y overflow-auto rounded border border-border-strong bg-input p-4 font-mono text-xs leading-relaxed text-fg-secondary transition-colors hover:border-fg-muted disabled:cursor-not-allowed disabled:opacity-60";
 
 /**
 Height caps for a standalone block. A closed set rather than a free-form
@@ -65,13 +65,13 @@ export const CODE_BLOCK_HEIGHT_CLASS = {
     /**
   The default for a supporting block, such as a diff or a system prompt.
   */
-    secondary: "max-h-[32rem]",
+    secondary: "max-h-128",
     /**
   Taller, for a block that is the page's primary document rather than a
   supporting one -- the canonical source an operator came to edit. A
   supporting block beside it stays on `secondary`, which is the point.
   */
-    primary: "max-h-[40rem]"
+    primary: "max-h-160"
 } as const;
 
 export type CodeBlockHeight = keyof typeof CODE_BLOCK_HEIGHT_CLASS;

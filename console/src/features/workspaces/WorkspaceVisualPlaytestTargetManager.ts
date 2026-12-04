@@ -212,7 +212,7 @@ function TargetRevocationControl({
         React.createElement(
             "details",
             {
-                className: "rounded-md border border-error/50 p-3",
+                className: "rounded-md border border-error/60 p-3",
                 "data-visual-target-revoke": target.targetId
             },
             React.createElement("summary", { className: "cursor-pointer text-sm font-medium text-error" }, "Revoke target"),

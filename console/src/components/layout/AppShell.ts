@@ -11,6 +11,7 @@ import { Breadcrumbs, type BreadcrumbsProperties } from "../navigation/Breadcrum
 import { NavigationLink } from "../navigation/NavigationLink.ts";
 import { LoadingSpinner } from "../status/LoadingSpinner.ts";
 import { MUTED_META_CLASS, MUTED_TEXT_CLASS, SECTION_LABEL_CLASS } from "../ui/text-classes.ts";
+import { ERROR_TONE_CLASS } from "../ui/tones.ts";
 import { HydrationMarker } from "./HydrationMarker.ts";
 import { PageBody } from "./PageBody.ts";
 import { DETAIL_PANEL_CLASS, DETAIL_PANEL_SHAPE } from "./Panel.ts";
@@ -137,7 +138,7 @@ export function AppShell({ activeSection, title, counts, children, actions, desc
         "div",
         {
             // w-full excludes the classic vertical scrollbar gutter.
-            className: "relative flex h-screen w-full bg-background text-fg overflow-hidden font-sans"
+            className: "relative flex h-screen w-full bg-background text-fg overflow-hidden"
         },
         React.createElement(SkipLink),
         React.createElement(AppNav, { activeSection, counts }),
@@ -354,7 +355,7 @@ export function ConsoleErrorPage({ error, reset, activeSection, title }: Console
             : React.createElement(
                   "span",
                   {
-                      className: "rounded border border-error/60 bg-error/15 px-2 py-0.5 font-mono text-xs text-error"
+                      className: `rounded border px-2 py-0.5 font-mono text-xs ${ERROR_TONE_CLASS}`
                   },
                   `digest: ${error.digest}`
               );

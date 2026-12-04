@@ -12299,7 +12299,7 @@ test("ProvidersView renders configuration columns and live provider counts", () 
         assert.ok(activePrioritySelect.includes(sharedClass), `P1 uses shared select style ${sharedClass}`);
     }
     assert.match(disabledPrioritySelect, /data-tone="warning"/u);
-    assert.match(disabledPrioritySelect, /data-\[tone=warning\]:border-warning\/50/u);
+    assert.match(disabledPrioritySelect, /data-\[tone=warning\]:border-warning\/60/u);
     assert.match(disabledPrioritySelect, /data-\[tone=warning\]:bg-warning\/15/u);
     assert.match(disabledPrioritySelect, /data-\[tone=warning\]:text-warning/u);
     assert.doesNotMatch(activePrioritySelect, /data-tone="warning"/u);

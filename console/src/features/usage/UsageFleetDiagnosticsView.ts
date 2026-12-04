@@ -23,7 +23,7 @@ import { type ColumnDef } from "@tanstack/react-table";
 import React from "react";
 
 import { StatCard } from "../../components/cards/StatCard.ts";
-import { BarChart, type BarChartDatum } from "../../components/charts/BarChart.ts";
+import { BarChart, type BarChartDatum, CHART_PALETTE } from "../../components/charts/BarChart.ts";
 import { CALLOUT_ERROR_CLASS } from "../../components/layout/Callout.ts";
 import { SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { LIST_PANEL_CLASS } from "../../components/layout/Panel.ts";
@@ -61,10 +61,6 @@ const TOKEN_FORMATTER = new Intl.NumberFormat("en-US", {
     notation: "compact",
     maximumFractionDigits: 1
 });
-const CHART_PALETTE = {
-    series1: { bar: "bg-chart-1", value: "text-chart-1" },
-    series2: { bar: "bg-chart-2", value: "text-chart-2" }
-} as const;
 
 /**
 What every hook chart says when the window held no PreToolUse denial.

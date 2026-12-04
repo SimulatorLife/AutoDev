@@ -382,7 +382,7 @@ export function CommandPalette({ activeSection }: CommandPaletteProperties): Rea
             "kbd",
             {
                 "data-nav-label": "true",
-                className: "inline-block min-w-[2.5rem] rounded border border-border px-1 text-center font-sans text-xs text-fg-muted"
+                className: "inline-block min-w-10 rounded border border-border px-1 text-center font-sans text-xs text-fg-muted"
             },
             shortcut?.badge ?? ""
         )
@@ -529,7 +529,7 @@ export function CommandPalette({ activeSection }: CommandPaletteProperties): Rea
                 // rendered inside the header would be fixed to the header and not to
                 // the window.
                 backdrop: React.createElement("div", {
-                    className: "fixed inset-0 z-50 bg-black/60",
+                    className: "fixed inset-0 z-50 bg-scrim",
                     "data-command-palette-backdrop": true
                 }),
                 className:

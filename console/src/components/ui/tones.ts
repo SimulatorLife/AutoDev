@@ -2,7 +2,7 @@
 The one owner of the Console's status tones.
 
 A tone is the background/text/border trio a state-coloured element wears at
-15% background and 40% border opacity. These five literals were written out
+15% background and 60% border opacity. These five literals were written out
 sixteen times across five files: three times inside the status badge's own
 variant map, where `valid`, `ready` and `converged` each spelled out the same
 success trio, and the rest at call sites that decided a tone inline.

@@ -105,7 +105,7 @@ export function TabNav({
                     ...(tab.ariaLabel !== undefined && { "aria-label": tab.ariaLabel }),
                     className: `inline-block px-4 py-2.5 text-sm font-medium border-b-2 transition-colors no-underline  ${
                         isActive
-                            ? "border-accent text-accent bg-surface/40"
+                            ? "border-accent text-accent bg-surface/50"
                             : "border-transparent text-fg-muted hover:text-fg hover:border-border-strong"
                     }`
                 };

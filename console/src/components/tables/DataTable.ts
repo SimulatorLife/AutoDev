@@ -417,7 +417,7 @@ export function DataTable<T extends RowData>({ data, columns, keyExtractor, empt
     const widths = new Map(columnWidths(leafColumns).map((width, index) => [leafColumns[index]!.id, width]));
 
     const tableRegionProperties = {
-        className: "overflow-x-auto rounded-lg border border-border bg-surface/60 shadow",
+        className: "overflow-x-auto rounded-lg border border-border bg-surface/50 shadow",
         // The region scrolls sideways when the viewport cannot hold the table's
         // content budget, and a region that scrolls has to be reachable by
         // keyboard. The permission matrix was the case that needed it: its cells
@@ -443,7 +443,7 @@ export function DataTable<T extends RowData>({ data, columns, keyExtractor, empt
         },
         React.createElement(
             "thead",
-            { className: "bg-background/60 text-fg-muted font-medium" },
+            { className: "bg-background/50 text-fg-muted font-medium" },
             ...table.getHeaderGroups().map((headerGroup) =>
                 React.createElement(
                     "tr",

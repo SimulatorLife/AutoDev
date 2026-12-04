@@ -24,7 +24,7 @@ The treatment for a region that would otherwise be a whole table. It keeps
 the table's border so the box reads as the thing standing in for it rather
 than as a stray notice floating on the page.
 */
-export const EMPTY_BOX_CLASS = "bg-surface/40 text-fg-muted rounded-lg border border-border p-8 text-center";
+export const EMPTY_BOX_CLASS = "bg-surface/50 text-fg-muted rounded-lg border border-border p-8 text-center";
 
 /**
 The treatment for an empty series inside an existing region -- a chart, a

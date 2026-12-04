@@ -62,7 +62,7 @@ export function ProviderResetDialog({ returnTo }: { readonly returnTo: string })
                 "aria-labelledby": titleId,
                 "aria-describedby": descriptionId,
                 "data-provider-reset-dialog": "true",
-                className: "m-auto w-[min(28rem,calc(100vw-2rem))] rounded border border-border-strong bg-surface p-4 text-fg backdrop:bg-black/50",
+                className: "m-auto w-[min(28rem,calc(100vw-2rem))] rounded border border-border-strong bg-surface p-4 text-fg backdrop:bg-scrim",
                 // Dismissal returns the focus to the control that opened the dialog.
                 onClose: () => openerReference.current?.focus(),
                 // A click on the backdrop lands on the dialog element itself.

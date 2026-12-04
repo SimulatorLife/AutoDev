@@ -13,6 +13,7 @@ import { HydrationMarker } from "../src/components/layout/HydrationMarker.ts";
 import { DETAIL_PANEL_SHAPE } from "../src/components/layout/Panel.ts";
 import type { BreadcrumbsProperties } from "../src/components/navigation/Breadcrumbs.ts";
 import { MUTED_META_CLASS } from "../src/components/ui/text-classes.ts";
+import { ERROR_TONE_CLASS } from "../src/components/ui/tones.ts";
 import { canonicalSectionFromPath } from "../src/lib/routes.ts";
 import { type ControlApiConfig, readControlApiConfig } from "../src/lib/server/control-api.ts";
 
@@ -171,7 +172,7 @@ export function ResourceUnavailable({ title, code, message, hint }: UnavailableP
             // `break-words` is the last resort, not the plan: it only cuts a group
             // that cannot fit a line even on its own. The break opportunities that
             // do the real work are the `<wbr>` elements inside.
-            className: "max-w-full break-words rounded border border-error/60 bg-error/15 px-2 py-0.5 font-mono text-xs text-error"
+            className: `max-w-full break-words rounded border px-2 py-0.5 font-mono text-xs ${ERROR_TONE_CLASS}`
         },
         breakableToken(code)
     );
