@@ -111,7 +111,15 @@ upstream is the gateway surface: the URL comes from the installed gateway
 state, the credential is the local admission key, and there is no code path
 in `runtime/src/mcp/gateway-client.ts` that names a backend process or a
 vendor URL. A refused or unreachable gateway is reported, never worked
-around.
+around — pinned by `runtime/tests/gateway-client.test.ts` ("the adapter
+fails closed when the gateway is unreachable, and reaches no backend"), which
+points the adapter at a dead port and requires the client to be refused.
+
+**The optional tunnel is not in the local path.** The local surface
+authenticates with the local admission key, which the tunnel never receives:
+no file under `~/.codex/chatgpt-tunnel`, `~/.codex/mcp-gateway` or
+`~/.codex/src` holds the local key or the admission secret on this machine,
+so the local clients' traffic cannot depend on the external ingress.
 
 ## What the gateway owns
 

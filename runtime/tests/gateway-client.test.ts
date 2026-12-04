@@ -248,6 +248,52 @@ test("gateway adapter renews an expired gateway session without the client recon
     }
 });
 
+test("the adapter fails closed when the gateway is unreachable, and reaches no backend", { timeout: 20_000 }, async () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-gateway-client-outage-"));
+    const home = realpathSync(root.path);
+    const codexHome = path.join(home, ".codex");
+    const workspace = path.join(home, "project");
+    mkdirSync(workspace);
+    ensureLocalAdmission(codexHome);
+    // A port nothing listens on: the gateway is down. The adapter has no other
+    // upstream, so the client must be refused rather than served.
+    const closed = createServer();
+    closed.listen(0, "127.0.0.1");
+    await once(closed, "listening");
+    const address = closed.address();
+    assert.ok(address && typeof address !== "string");
+    await new Promise<void>((resolve) => closed.close(() => resolve()));
+    writeFileSync(path.join(codexHome, "mcp-gateway", "gateway.json"), JSON.stringify({ mcpPort: address.port }), { mode: 0o600 });
+    const transport = new StdioClientTransport({
+        command: process.execPath,
+        args: [path.resolve(import.meta.dirname, "../src/mcp/gateway-client.ts"), "commands"],
+        cwd: workspace,
+        env: {
+            HOME: home,
+            CODEX_HOME: codexHome,
+            AUTODEV_HOME: path.join(home, ".autodev")
+        },
+        stderr: "pipe"
+    });
+    let stderr = "";
+    transport.stderr?.on("data", (chunk: Buffer) => {
+        stderr += chunk.toString();
+    });
+    const client = new Client({ name: "gateway-outage-test", version: "1" });
+    try {
+        // The client is refused: no tools are served from anywhere else.
+        await assert.rejects(client.connect(transport, { timeout: 5000 }));
+        await assert.rejects(client.listTools());
+        assert.match(stderr, /autodev mcp gateway:/u);
+    } finally {
+        try {
+            await client.close();
+        } catch {
+            // The connection never opened, so there is nothing to close.
+        }
+    }
+});
+
 test("the gateway adapter names the server and role the gateway does not publish", { timeout: 15_000 }, async () => {
     using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-gateway-client-unpublished-"));
     const home = realpathSync(root.path);
