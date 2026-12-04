@@ -168,6 +168,11 @@ directly:
   `orchestrator.commands requires a platform conversation identity (_meta
   "openai/session")`.
 
+**The delegation surface runs through the gateway too.** The gateway's own
+observations record `xacpx` — the interface a Runtime-managed session
+delegates through — with two calls, no failures and role `orchestrator`,
+served by the gateway's backend rather than by the client.
+
 **The installed registrations hold no duplicates and keep what is not ours.**
 `~/.codex/config.toml` declares each canonical server exactly once — no
 duplicate registration — and also `cua_repl` and `node_repl`, which are the
