@@ -8,15 +8,15 @@ library: it is the one place that binds the platform layer's gateway service
 to the Router layer's XACPX discovery gateway, which the platform layer may
 not depend on itself.
 */
-import { z } from "zod";
-
 import {
     defaultMcpGatewayDependencies,
     ensureMcpGateway,
     isMcpGatewayReady,
     runMcpGatewayDaemon,
     type ServicePaths
-} from "../platform/mcp-gateway-service.ts";
+} from "@simulatorlife/autodev-runtime/platform";
+import { z } from "zod";
+
 import { withXacpxDiscoveryProbe } from "../router/xacpx-discovery.ts";
 import { isEntryPoint } from "../shared/entry-point.ts";
 
