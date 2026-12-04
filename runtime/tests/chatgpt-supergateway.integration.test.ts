@@ -786,7 +786,7 @@ test("externalMcpBackend resolves wrapper Node shims to the direct Node binary f
     }
 });
 
-test("OS sandbox denies protected file reads and loopback network", { skip: process.platform !== "darwin" }, async () => {
+test("[host] OS sandbox denies protected file reads and loopback network", { skip: process.platform !== "darwin" }, async () => {
     const { createServer } = await import("node:net");
     const root = createTemporaryRoot("external-mcp-sandbox-");
     const workspace = path.join(root, "workspace");

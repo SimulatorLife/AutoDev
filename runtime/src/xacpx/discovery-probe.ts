@@ -1,9 +1,9 @@
 import { rmSync } from "node:fs";
 import path from "node:path";
 
+import { createShortTemporaryDirectory } from "../shared/short-temporary-directory.ts";
 import { XacpxSessionManager } from "./manager.ts";
 import { startXacpxOrchestrationIpcServer } from "./orchestration-ipc.ts";
-import { createShortTemporaryDirectory } from "../shared/short-temporary-directory.ts";
 
 /**
 Catalogue discovery must never register a coordinator against the live

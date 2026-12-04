@@ -35,6 +35,7 @@ import { findMcodeBinary } from "../src/shared/executables.ts";
 import { declaredDelegatedRoleNames, roleContract } from "../src/shared/execution-contract.ts";
 import { readLocalAdmission } from "../src/shared/local-admission.ts";
 import { findPnpmGlobalBinary } from "../src/shared/managed-toolchain.ts";
+import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
 import { identifySkillRead } from "../src/shared/skill-reads.ts";
 import { didHandleAcpRoute, XACPX_TURN_OBSERVATION } from "../src/xacpx/http.ts";
 import {
@@ -50,7 +51,6 @@ import {
 import { withXacpxLaunchEnvironment } from "../src/xacpx/mcp-launch-environment.ts";
 import type { XacpxTaskRecord } from "../src/xacpx/orchestration-contracts.ts";
 import { startXacpxOrchestrationIpcServer } from "../src/xacpx/orchestration-ipc.ts";
-import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
 
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 // ACP sessions are admitted to the shared MCP gateway: give this run's
@@ -143,7 +143,7 @@ test("Antigravity PreToolUse payloads enforce file-surface, ccc block, and read-
     assert.equal(evaluateRoleSandboxHook(readonlyMcpWrite, {}).denied, false);
 });
 
-test("MCP launcher resolves newly added github and xacpx servers", () => {
+test("[host] MCP launcher resolves newly added github and xacpx servers", () => {
     const githubCommand = resolveMcpCommand("github");
     assert.equal(existsSync(githubCommand.binary), true);
     assert.deepEqual(githubCommand.args, ["stdio", "--toolsets", "context,repos,issues,pull_requests,users"]);

@@ -72,7 +72,8 @@ pnpm run format:check        # Prettier; `pnpm run format` rewrites
 pnpm run lint                # ESLint; `pnpm run lint:fix` applies safe fixes
 pnpm run typecheck
 pnpm run knip                # unused files, dependencies, and exports
-pnpm test
+pnpm test                    # skips `[host] ` tests, so it also passes confined
+pnpm run test:host           # only the `[host] ` tests: run unconfined
 pnpm run validate:inventory  # migration gate; fails while legacy files remain
 pnpm run validate:actionlint
 pnpm run validate:shell

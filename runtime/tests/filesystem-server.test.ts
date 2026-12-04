@@ -57,7 +57,7 @@ test("a Runtime generation reads provider directories from its bundled policy", 
     assert.deepEqual(localFilesystemReadOnlyDirectories(runtimeSource, home), [plans]);
 });
 
-test("only the local gateway filesystem backend can read policy provider directories", { skip: process.platform !== "darwin" }, async () => {
+test("[host] only the local gateway filesystem backend can read policy provider directories", { skip: process.platform !== "darwin" }, async () => {
     using root = mkdtempDisposableSync(path.join(tmpdir(), "fs-provider-"));
     const repository = fileURLToPath(new URL("../../", import.meta.url));
     const physicalRoot = realpathSync(root.path);

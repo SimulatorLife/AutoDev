@@ -173,7 +173,7 @@ test("OpenLIT bootstrap overwrites stale console/.env.local and enforces mode 06
     }
 });
 
-test("OpenLIT bootstrap with non-canonical secret-file does not touch repository console/.env.local without explicit REPO_ROOT", () => {
+test("[host] OpenLIT bootstrap with non-canonical secret-file does not touch repository console/.env.local without explicit REPO_ROOT", () => {
     const secretDirectory = mkdtempSync(join(tmpdir(), "autodev-openlit-secrets-custom-"));
     const secretFile = join(secretDirectory, "isolated-secrets.env");
     const repositoryConsoleEnvironment = join(repositoryRoot, "console", ".env.local");

@@ -2245,7 +2245,7 @@ test("Playtesting run credentials cannot authorize cross-session analysis", asyn
     }
 });
 
-test("authorized human-study API registers consent, imports idempotently, suppresses withdrawal, and exposes no identities", async () => {
+test("[host] authorized human-study API registers consent, imports idempotently, suppresses withdrawal, and exposes no identities", async () => {
     const root = mkdtempSync(path.join(tmpdir(), "autodev-human-study-api-"));
     const repositoryRoot = path.join(root, "repo");
     mkdirSync(path.join(repositoryRoot, "config"), { recursive: true });

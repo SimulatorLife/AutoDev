@@ -563,7 +563,7 @@ function findInstalledCgcVenv(): {
     return null;
 }
 
-test("patched FalkorDB schema preserves TypeScript symbols and parameters across RDB reloads", (t) => {
+test("[host] patched FalkorDB schema preserves TypeScript symbols and parameters across RDB reloads", (t) => {
     const installed = findInstalledCgcVenv();
     if (!installed) {
         assert.fail("local codegraphcontext pipx venv is required for the RDB reload integration test");

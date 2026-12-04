@@ -238,7 +238,7 @@ function releaseHeldDecisions(held: readonly HeldDecision[]): void {
     }
 }
 
-test("visual reports persist checkpoints and cold-owner recovery preserves partial or unavailable state", { timeout: 60_000 }, async () => {
+test("[host] visual reports persist checkpoints and cold-owner recovery preserves partial or unavailable state", { timeout: 60_000 }, async () => {
     const gameServer = createGameFixtureServer();
     const gamePort = await listen(gameServer);
 

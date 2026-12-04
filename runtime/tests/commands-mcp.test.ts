@@ -343,7 +343,9 @@ test("parameters are validated, substituted literally, and never interpolated", 
     assert.throws(() => resolveCommandArguments(definition, { message: "ok", extra: "no" }), CommandCatalogueError);
 });
 
-test("a role's grant decides the effective command set, and a read-only role gets none", () => {
+test("a role's grant decides the effective command set, and a read-only role gets none", (t) => {
+    const root = mkdtempSync(path.join(tmpdir(), "grant-"));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
     const worker = effectiveCommands({
         role: "worker",
         workspaceId: null,
@@ -366,7 +368,7 @@ test("a role's grant decides the effective command set, and a read-only role get
                 role: "explorer",
                 workspaceId: null,
                 catalogue: parseCommandCatalogue(catalogue),
-                scope: scopeFixture("/tmp"),
+                scope: scopeFixture(root),
                 taskDirectory: taskDirectoryFixture(),
                 isAuthorized: () => true,
                 tryAcquireWorkspace: () => null
@@ -380,7 +382,7 @@ test("a role's grant decides the effective command set, and a read-only role get
                 role: "orchestrator",
                 workspaceId: null,
                 catalogue: parseCommandCatalogue(catalogue),
-                scope: scopeFixture("/tmp"),
+                scope: scopeFixture(root),
                 taskDirectory: taskDirectoryFixture(),
                 isAuthorized: () => false,
                 tryAcquireWorkspace: () => null
@@ -445,7 +447,7 @@ test(
 );
 
 test(
-    "a command that is still running when the backend closes is failed, never completed",
+    "[host] a command that is still running when the backend closes is failed, never completed",
     {
         skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec")
     },
@@ -513,7 +515,7 @@ test(
 );
 
 test(
-    "a command whose grant ends mid-flight is failed, not left running",
+    "[host] a command whose grant ends mid-flight is failed, not left running",
     {
         skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec")
     },
@@ -586,7 +588,7 @@ test(
 );
 
 test(
-    "registered commands match discovery, and request cancellation and revocation stop execution",
+    "[host] registered commands match discovery, and request cancellation and revocation stop execution",
     {
         skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec")
     },
@@ -680,7 +682,7 @@ test(
 );
 
 test(
-    "a command that fails is a failed task, and never a completed one",
+    "[host] a command that fails is a failed task, and never a completed one",
     {
         skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec"),
         timeout: 20_000
@@ -777,7 +779,7 @@ test(
 );
 
 test(
-    "goal-scoped builds observe freshness without sharing execution",
+    "[host] goal-scoped builds observe freshness without sharing execution",
     {
         skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec"),
         timeout: 20_000
@@ -857,7 +859,7 @@ test(
 );
 
 test(
-    "two independently admitted MCP clients join one real confined execution",
+    "[host] two independently admitted MCP clients join one real confined execution",
     {
         skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec"),
         timeout: 40_000
@@ -1082,7 +1084,7 @@ test("approved catalogue reads reject symlinks, shared hard links and writable m
     }
 });
 
-test("approved catalogue reads are bounded and private state directories cannot redirect", (t) => {
+test("[host] approved catalogue reads are bounded and private state directories cannot redirect", (t) => {
     const root = mkdtempSync(path.join(tmpdir(), "autodev-command-state-"));
     try {
         const approved = path.join(root, "commands.json");
@@ -1130,7 +1132,7 @@ test("approved catalogue reads are bounded and private state directories cannot 
 const NOTIFYUTIL = "/usr/bin/notifyutil";
 
 test(
-    "a confined command cannot reach a host IPC service",
+    "[host] a confined command cannot reach a host IPC service",
     {
         skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec") || !existsSync(NOTIFYUTIL)
     },
@@ -1168,7 +1170,7 @@ test(
 );
 
 test(
-    "a command that serves local IPC listens on loopback and in its own scratch, and nowhere else",
+    "[host] a command that serves local IPC listens on loopback and in its own scratch, and nowhere else",
     { skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec"), timeout: 30_000 },
     async () => {
         // The fixture scope nests the execution's scratch three levels down,
@@ -1250,7 +1252,7 @@ test("only a dependency install may reach the network, and only the registry pro
 });
 
 test(
-    "each execution gets a fresh private scratch that is removed once its processes are gone",
+    "[host] each execution gets a fresh private scratch that is removed once its processes are gone",
     { skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec"), timeout: 30_000 },
     async () => {
         const prefix = path.join(tmpdir(), "autodev-command-scratch-");
@@ -1379,7 +1381,7 @@ test("only a Git workspace mutation receives the Runtime commit identity", () =>
 });
 
 test(
-    "a confined command cannot read the operator's Git configuration",
+    "[host] a confined command cannot read the operator's Git configuration",
     {
         skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec")
     },
@@ -1506,7 +1508,7 @@ test("workspace keys are physical, stable and shared across symlink aliases", ()
     }
 });
 
-test("the admitted command workspace cannot be redirected after scope resolution", () => {
+test("[host] the admitted command workspace cannot be redirected after scope resolution", () => {
     const root = mkdtempSync(path.join(tmpdir(), "autodev-command-workspace-identity-"));
     try {
         const workspace = path.join(root, "workspace");
@@ -1694,7 +1696,7 @@ test("registry proxy relays scoped packages and refuses unapproved request forms
 });
 
 test(
-    "a confined command keeps literal arguments, cannot write outside the workspace and cannot read secrets",
+    "[host] a confined command keeps literal arguments, cannot write outside the workspace and cannot read secrets",
     {
         skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec")
     },
@@ -1737,7 +1739,7 @@ test(
 );
 
 test(
-    "confined commands can use private Runtime roots without reading sibling Runtime state",
+    "[host] confined commands can use private Runtime roots without reading sibling Runtime state",
     {
         skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec")
     },
@@ -1768,7 +1770,7 @@ test(
 );
 
 test(
-    "a command in AutoDev's own checkout cannot change the effective policy",
+    "[host] a command in AutoDev's own checkout cannot change the effective policy",
     {
         skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec")
     },
@@ -1856,7 +1858,7 @@ test(
 );
 
 test(
-    "a command that outlives its deadline is stopped and reported as timed out",
+    "[host] a command that outlives its deadline is stopped and reported as timed out",
     {
         skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec")
     },
@@ -1876,7 +1878,7 @@ test(
 );
 
 test(
-    "a cancelled command is stopped and reported as cancelled",
+    "[host] a cancelled command is stopped and reported as cancelled",
     {
         skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec")
     },
@@ -1899,7 +1901,7 @@ test(
 );
 
 test(
-    "output beyond the bound is reported as truncated rather than buffered without limit",
+    "[host] output beyond the bound is reported as truncated rather than buffered without limit",
     {
         skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec")
     },
@@ -1921,7 +1923,7 @@ test(
 );
 
 test(
-    "multi-hundred-KB validation output completes with its real exit status and preserves head and tail",
+    "[host] multi-hundred-KB validation output completes with its real exit status and preserves head and tail",
     {
         skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec")
     },
@@ -2074,7 +2076,7 @@ test("the installed catalogue is a valid, generic catalogue", () => {
     assert.equal(Object.hasOwn(parsed.commands, "format_check"), false);
 });
 
-test("the host's sandbox tooling really confines, so the negative tests mean something", () => {
+test("[host] the host's sandbox tooling really confines, so the negative tests mean something", () => {
     // A profile that denies everything must actually stop the process; if it
     // did not, every negative confinement test above would be vacuous.
     const denied = spawnSync("/usr/bin/sandbox-exec", ["-p", "(version 1)(deny default)", "/usr/bin/true"], { stdio: "ignore" });
@@ -2124,7 +2126,7 @@ test("two workspaces never share a writable cache", () => {
 });
 
 test(
-    "read-only Git inspection succeeds while the mutation guard is held",
+    "[host] read-only Git inspection succeeds while the mutation guard is held",
     {
         skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec")
     },

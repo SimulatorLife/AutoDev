@@ -2,9 +2,8 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { rm } from "node:fs/promises";
 import { connect, type Socket } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -12,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import * as lifecycleModule from "@simulatorlife/autodev-runtime/router/lifecycle";
 import { RouterLifecycle } from "@simulatorlife/autodev-runtime/router/lifecycle";
 
-import { freePort, createRouterIngressTemporaryDirectory } from "../support/test-helpers.ts";
+import { createRouterIngressTemporaryDirectory, freePort } from "../support/test-helpers.ts";
 
 test("the lifecycle module publishes one path into the capability", () => {
     // The owner and the accessor that reaches it are the whole surface. The

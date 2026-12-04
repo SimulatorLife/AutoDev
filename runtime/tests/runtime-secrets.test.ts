@@ -142,7 +142,7 @@ test("writeKeychainSecret passes secret via stdin to security -i and trusts /usr
     );
 });
 
-test("real macOS security CLI round-trips Keychain items unattended in an isolated keychain", { skip: process.platform !== "darwin" }, () => {
+test("[host] real macOS security CLI round-trips Keychain items unattended in an isolated keychain", { skip: process.platform !== "darwin" }, () => {
     const f = fixture();
     const keychain = path.join(f.root, "autodev-test.keychain-db");
     try {

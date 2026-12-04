@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, mkdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 
 import { ensureIngressControlSecret, ingressControlTokenFile, ingressSocketDirectory } from "@simulatorlife/autodev-runtime/platform/install-state";
 import { writeKeychainSecret } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
+
 import { createRouterIngressTemporaryDirectory } from "../support/test-helpers.ts";
 
 const repositoryRoot = new URL("../..", import.meta.url).pathname;
@@ -89,7 +89,7 @@ test("OpenLIT ingress launcher supplies protected OTLP and control-only listener
     }
 });
 
-test("model router launcher preserves explicit MINIMAX_API_KEY over .env and falls back to macOS Keychain", async () => {
+test("[host] model router launcher preserves explicit MINIMAX_API_KEY over .env and falls back to macOS Keychain", async () => {
     const directory = createRouterIngressTemporaryDirectory("ol-", "codex-home");
     try {
         const codexHome = join(directory, "codex-home");

@@ -151,7 +151,7 @@ checkout. A symlink into the checkout, or a hard link to a file the
 checkout's `node_modules` also links, would let an edit in the workspace
 change what the installed services run.
 */
-test("the deployed closure shares no file or link with the editable checkout", () => {
+test("[host] the deployed closure shares no file or link with the editable checkout", () => {
     const home = temporary("autodev-closure-home-");
     try {
         const { nodeModules } = materializeRuntimeDependencyClosure(repositoryRoot, home, deployWithPnpm);

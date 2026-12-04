@@ -12,8 +12,8 @@ import { startRouterIngressProcess } from "../src/router/ingress-main.ts";
 import { SharedRouterStateClient, SharedRouterStateServer } from "../src/router/shared-state-ipc.ts";
 import { didWaitForProbe } from "../src/shared/bounded-wait.ts";
 import { ROUTER_INGRESS_CONTRACT_VERSION, SHARED_ROUTER_STATE_CONTRACT_VERSION } from "../src/shared/router-ingress-client.ts";
-import { publishRouterWorker } from "./support/router-worker-release.ts";
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
+import { publishRouterWorker } from "./support/router-worker-release.ts";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
 
@@ -113,8 +113,7 @@ function workerHarnessSource(options: { xacpxAnnouncement?: "missing" | "wrong" 
     return [
         `import { createServer as createHttpServer } from ${httpUrl};`,
         `import { createServer as createUnixServer } from ${netUrl};`,
-        'import { existsSync, watch, writeFileSync } from "node:fs";',
-        'import { dirname } from "node:path";',
+        'import { existsSync, writeFileSync } from "node:fs";',
         `import { ConcurrencyManager } from ${concurrencyUrl};`,
         `import { ProviderCooldowns } from ${cooldownUrl};`,
         `import { SharedRouterStateClient, sumCountsExcludingGeneration } from ${sharedStateUrl};`,
@@ -162,12 +161,14 @@ function workerHarnessSource(options: { xacpxAnnouncement?: "missing" | "wrong" 
         "        const reply = JSON.stringify({ id: req.id, ok: true, result: { generationId: id, coordinatorSession: cs, known: sessions.has(cs) } }) + '\\n';",
         "        const startedFile = req.method === 'task.watch' && req.params?.fixtureStartedFile;",
         "        if (startedFile) {",
-        "          const watcher = watch(dirname(startedFile), () => {",
+        // Poll for the release: fs.watch needs the host's FSEvents service,
+        // which a confined test run cannot reach.
+        "          const poll = setInterval(() => {",
         "            if (!existsSync(startedFile + '.release')) return;",
-        "            watcher.close();",
+        "            clearInterval(poll);",
         "            sock.write(reply);",
-        "          });",
-        "          sock.once('close', () => watcher.close());",
+        "          }, 10);",
+        "          sock.once('close', () => clearInterval(poll));",
         "          writeFileSync(startedFile, id);",
         "          continue;",
         "        }",

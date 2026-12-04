@@ -5,7 +5,7 @@ import test from "node:test";
 import { claudeQuotaAxiEnvironment } from "../src/providers/claude-credential.ts";
 import { keychainAccount } from "../src/shared/runtime-secrets.ts";
 
-test("the Keychain account falls back to the OS account when USER is missing", () => {
+test("[host] the Keychain account falls back to the OS account when USER is missing", () => {
     assert.equal(keychainAccount({ USER: "claude-user" }), "claude-user");
     assert.equal(keychainAccount({ USER: "", LOGNAME: "root" }), userInfo().username);
 });

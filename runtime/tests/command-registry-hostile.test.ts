@@ -32,7 +32,7 @@ interface UpstreamRequest {
 }
 
 test(
-    "a registry that answers with a crafted body cannot steer the confined child",
+    "[host] a registry that answers with a crafted body cannot steer the confined child",
     {
         skip: !hasSandbox
     },

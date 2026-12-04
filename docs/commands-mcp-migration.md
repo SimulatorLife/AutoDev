@@ -173,6 +173,18 @@ launchd services and the live provider surfaces still carry the previous state.
   rule that parses, so the grant covers the whole host's loopback: any
   service listening there is reachable from the suite and must authenticate
   its callers. The catalogue rejects the flag on any other execution class.
+- **The suite splits into a confined lane and a host lane.** `pnpm test`
+  (what `commands__test` runs) skips every test whose name starts with
+  `[host] `, and `pnpm run test:host` runs exactly those. A host test needs
+  something no confined command may have: a nested Seatbelt profile (the
+  tests proving the generated profile really confines, and everything that
+  runs a command through the supervisor), the setuid `/bin/ps` that process
+  start identity reads, the Keychain, the host's Python, `uv`, Chromium or
+  Xcode toolchain, the network, or the operator's own checkout files. The
+  host lane is not a Commands command: it runs repository code unconfined,
+  so it belongs to the operator and CI (`gates.yml` runs both lanes), never
+  to an agent. Tag a test `[host] ` only for one of those reasons; anything
+  else a confined run trips over is a fixture bug to fix.
 - `runtime/src/mcp/commands-server.ts` registers one native SDK task tool per
   approved command. The effective tool set is the intersection of the
   approved catalogue, the canonical role contract
@@ -761,14 +773,14 @@ The installed typecheck reported `inputFreshness: unverified` (`input_changed`, 
 - **Declared outputs, not ignored directories.** Live observation found three outputs the catalogue had not declared: `console/tsconfig.tsbuildinfo` (typecheck), `.eslintcache` (lint) and pnpm 12's task ledger `node_modules/.pnpm-task-run-state-v1/`, which every pnpm-run command writes. They are declared per command in `generatedOutputs`; nothing else is excluded.
 - **Evidence names its exclusions.** A command result carries `workspaceExclusions` next to `workspaceRevision`. Goal completion observes the workspace once per distinct exclusion set and compares each verified check against the revision for its own set, so a check made with isolated scratch is never compared with a revision taken without it.
 
-**Installed evidence (2026-12-04, catalogue `sha256:e9bd6302…`).** `commands__typecheck` through the installed gateway returned exit 0 with `inputFreshness: "unchanged"` and a verified `workspaceRevision`; both observations completed over 135,045 entries in about 3.5 s each with zero cache misses. Runs that overlapped other agents' edits correctly reported `changed`. The full suite through `commands__test` still fails inside the command sandbox, though it passes unconfined. Since `sha256:d59525da…` the `test` command declares `allowsLocalListening`, and `listen EPERM` is gone, but 149 runtime tests still fail there (2026-12-04) on capabilities no narrow grant can supply:
+**Installed evidence (2026-12-04, catalogue `sha256:e9bd6302…`).** `commands__typecheck` through the installed gateway returned exit 0 with `inputFreshness: "unchanged"` and a verified `workspaceRevision`; both observations completed over 135,045 entries in about 3.5 s each with zero cache misses. Runs that overlapped other agents' edits correctly reported `changed`. Since `sha256:d59525da…` the `test` command declares `allowsLocalListening`. The rest of the confined failures were settled on 2026-12-04 by splitting the suite into a confined lane and a host lane (see "The suite splits into a confined lane and a host lane" above), not by more grants:
 
-- **Nested Seatbelt.** About 56 tests confine a child with `sandbox-exec` themselves, and a `(deny default)` profile cannot permit `sandbox_apply` (`sandbox-exec: sandbox_apply: Operation not permitted`).
-- **Setuid executables.** Process start-identity tests run `/bin/ps`, which is setuid root; macOS refuses to exec a setuid binary inside any Seatbelt profile, even `(allow default)`.
-- **Host services.** Keychain, Chromium visual-browser and Python/SciPy worker tests need Mach services and host files the profile denies.
-- **Fixed `/tmp` roots.** Tests that create short socket roots directly under `/tmp` cannot write there.
+- **Host lane (112 tests, named `[host] ...`).** Nested Seatbelt (a `(deny default)` profile cannot permit `sandbox_apply`, so every test that proves a generated profile confines, or runs a command through the supervisor, is host-bound), setuid `/bin/ps` (macOS refuses to exec a setuid binary inside any Seatbelt profile), the Keychain and the user database, the host's Python, `uv`, Chromium and Xcode toolchain (`/usr/bin/git` and `python3` are `xcrun` stubs; `node-gyp` builds `fs-ext`), the network, and the operator's own checkout files.
+- **Fixture bugs, fixed.** Socket roots made directly under `/tmp` now come from `createShortTemporaryDirectory`, which prefers `TMPDIR`; Router homes use `createRouterIngressTemporaryDirectory`, sized so the ingress and XACPX sockets never fall back to `/tmp`; hermetic environments pass `TMPDIR`; gate files are polled instead of watched (`fs.watch` needs the host's FSEvents service).
+- **Profile gaps, fixed.** The command may read `/dev/zero`, `/dev/fd` and the public TLS configuration under `/private/etc/ssl`; credential-named files inside its own per-execution scratch (a test's fixture home) are not host secrets; and pnpm's request concurrency matches the registry proxy's limit (`REGISTRY_PROXY_MAX_ACTIVE_REQUESTS`), so a confined install no longer gets 503s.
+- **A Runtime bug, fixed.** With `USER` unset and the user database unreachable, `keychainAccount` threw, and the throw took down the whole `/control/providers` view with an empty 500. The account is now `null` in that case and the lookup skips the account-scoped item.
 
-Running the whole suite inside the command sandbox therefore needs a policy decision, not more grants.
+Measured 2026-12-04 through the same supervisor path `commands__test` uses: the confined lane passes in every workspace (root 1,269, runtime 1,337, console 1,055, core 491, data 357; 0 failed). Unconfined, `pnpm test` passes with the same counts and `pnpm run test:host` passes all 112 host tests.
 
 The dangling links themselves are an operational hazard (a pnpm install run in a temporary checkout whose `node_modules` were symlinked to this one); `pnpm install --offline --frozen-lockfile` in the checkout relinks them.
 
@@ -991,8 +1003,8 @@ answers them.
 
 ### Evidence behind the checked items
 
-- `pnpm typecheck` and `pnpm test` pass across the workspace (root, core, data,
-  console, runtime), including the Commands MCP unit, integration and
+- `pnpm typecheck`, `pnpm test` and `pnpm run test:host` pass across the
+  workspace (root, core, data, console, runtime), including the Commands MCP unit, integration and
   real-OS security suites (`runtime/tests/commands-mcp.test.ts`,
   `runtime/tests/commands-mcp-integration.test.ts`).
 - The confinement is proven by running commands under the real

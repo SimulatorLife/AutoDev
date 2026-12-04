@@ -803,7 +803,7 @@ test("real Node fixture process: capability negotiation, step with event, and ou
     }
 });
 
-test("real Python fixture process: capability negotiation and a legal step round-trip in a second host language", async () => {
+test("[host] real Python fixture process: capability negotiation and a legal step round-trip in a second host language", async () => {
     const child = spawn("python3", [join(fixturesDirectory, "python-stdio-adapter.py")], { stdio: ["pipe", "pipe", "pipe"] });
     const streams: PlaytestAdapterStreams = {
         stdin: child.stdin!,

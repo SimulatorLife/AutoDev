@@ -243,7 +243,7 @@ test("pre-release observation retries are bounded and cancellation prevents laun
 });
 
 test(
-    "real private launch gate preserves observed PID, exact argv and environment",
+    "[host] real private launch gate preserves observed PID, exact argv and environment",
     {
         timeout: 10_000,
         skip: typeof process.execve !== "function"
@@ -323,7 +323,7 @@ test(
 );
 
 test(
-    "closing an unreleased or incomplete private launch gate never executes a payload",
+    "[host] closing an unreleased or incomplete private launch gate never executes a payload",
     {
         timeout: 10_000,
         skip: typeof process.execve !== "function"

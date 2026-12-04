@@ -21,7 +21,7 @@ import { startRegistryProxy } from "../src/mcp/commands-registry-proxy.ts";
 import { connectThroughSandbox, hasSandbox, scopeFixture } from "./support/confined-network.ts";
 
 test(
-    "a confined command reaches the registry proxy's port and nothing else",
+    "[host] a confined command reaches the registry proxy's port and nothing else",
     {
         skip: !hasSandbox
     },

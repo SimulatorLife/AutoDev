@@ -128,7 +128,8 @@
   "scripts": {
     "autodev": "node src/cli/autodev.ts",
     "openlit:verify-usage": "node src/platform/verify-deployed-usage.ts",
-    "test": "node --import ./tests/support/isolate-autodev-state.ts --test",
+    "test": "node --import ./tests/support/isolate-autodev-state.ts --test --test-skip-pattern='^\\[host\\] '",
+    "test:host": "node --import ./tests/support/isolate-autodev-state.ts --test --test-name-pattern='^\\[host\\] '",
     "typecheck": "node node_modules/typescript7/lib/tsc.js --build tsconfig.browser.json && node node_modules/typescript7/lib/tsc.js --noEmit"
   },
   "dependencies": {

@@ -91,6 +91,14 @@ jobs:
         if: always()
         run: pnpm test
 
+      # Tests named `[host] ...` need what a confined command cannot have: a
+      # nested Seatbelt profile, setuid `/bin/ps`, the Keychain, the host's
+      # Python, Chromium or network. `pnpm test` skips them so it passes inside
+      # the Commands sandbox; this lane runs exactly those, unconfined.
+      - name: Host integration tests
+        if: always()
+        run: pnpm run test:host
+
   sandbox:
     # The playtesting sandbox runs an approved container, and a container needs
     # a daemon. A macOS runner has no Docker daemon, so the sandbox contract

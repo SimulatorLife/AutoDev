@@ -134,7 +134,7 @@ async function openDriver(input: {
     });
 }
 
-test("visual browser uses transient context, redacts text fields, stores real frames, and dispatches semantic input", async () => {
+test("[host] visual browser uses transient context, redacts text fields, stores real frames, and dispatches semantic input", async () => {
     const source = await listen(
         () => `<!doctype html><html><body>
     <button id="start" onclick="this.textContent='Started'">Start race</button>
@@ -203,7 +203,7 @@ test("visual browser uses transient context, redacts text fields, stores real fr
     }
 });
 
-test("the observation says which screen the game is on, what it read out, and that it is loading", async () => {
+test("[host] the observation says which screen the game is on, what it read out, and that it is loading", async () => {
     // The progress detector compares what the player sees now with what they
     // saw before. The page has to say which screen it is on, what it has read
     // out, and whether it is still loading, or the comparison has nothing to
@@ -238,7 +238,7 @@ test("the observation says which screen the game is on, what it read out, and th
     }
 });
 
-test("the observation reads the progress the page reports", async () => {
+test("[host] the observation reads the progress the page reports", async () => {
     const source = await listen(
         () => `<!doctype html><html><head><title>Race Briefing</title></head><body>
     <progress id="loading" max="100" value="42"></progress>
@@ -267,7 +267,7 @@ test("the observation reads the progress the page reports", async () => {
     }
 });
 
-test("the first frame waits for the game to paint", async () => {
+test("[host] the first frame waits for the game to paint", async () => {
     // A game that draws into a canvas has no DOM to read: the observation is
     // the frame. Capturing it before the scene is painted reports a blank
     // screen, whatever the player actually sees.
@@ -310,7 +310,7 @@ test("the first frame waits for the game to paint", async () => {
     }
 });
 
-test("the first frame waits for a game whose canvas appears after the document loads", async () => {
+test("[host] the first frame waits for a game whose canvas appears after the document loads", async () => {
     // A game creates its canvas once it has booted, so at first the document
     // has no canvas at all and nothing the player can see. Treating that as
     // "the page has nothing to wait for" captures the empty screen.
@@ -354,7 +354,7 @@ test("the first frame waits for a game whose canvas appears after the document l
     }
 });
 
-test("visual browser blocks cross-origin requests before they reach another host", async () => {
+test("[host] visual browser blocks cross-origin requests before they reach another host", async () => {
     let offOriginRequests = 0;
     const external = await listen(() => {
         offOriginRequests += 1;
@@ -381,7 +381,7 @@ test("visual browser blocks cross-origin requests before they reach another host
     }
 });
 
-test("visual browser refuses a game action that attempts unapproved navigation", async () => {
+test("[host] visual browser refuses a game action that attempts unapproved navigation", async () => {
     let externalRequests = 0;
     const external = await listen(() => {
         externalRequests += 1;
@@ -425,7 +425,7 @@ test("visual browser refuses a game action that attempts unapproved navigation",
     }
 });
 
-test("a fresh visual session does not inherit cookies from a prior browser context", async () => {
+test("[host] a fresh visual session does not inherit cookies from a prior browser context", async () => {
     const requestCookies: string[] = [];
     const source = await listen((_path, _count, cookies) => {
         requestCookies.push(cookies);
@@ -450,7 +450,7 @@ test("a fresh visual session does not inherit cookies from a prior browser conte
     }
 });
 
-test("visual browser refuses a visible password gate before capturing a frame", async () => {
+test("[host] visual browser refuses a visible password gate before capturing a frame", async () => {
     const source = await listen(
         () => `<!doctype html><html><body>
     <label for="password">Password</label><input id="password" type="password">
@@ -472,7 +472,7 @@ test("visual browser refuses a visible password gate before capturing a frame", 
     }
 });
 
-test("visual browser stops before further input when a password gate appears mid-session", async () => {
+test("[host] visual browser stops before further input when a password gate appears mid-session", async () => {
     const source = await listen(
         () => `<!doctype html><html><body>
     <button id="continue" onclick="document.body.insertAdjacentHTML('beforeend','<input type=password>')">Continue</button>
@@ -518,7 +518,7 @@ test("visual browser stops before further input when a password gate appears mid
     }
 });
 
-test("visual browser dispatches a control that moved after the observation", async () => {
+test("[host] visual browser dispatches a control that moved after the observation", async () => {
     // A game that re-renders its layout moves a button without changing what
     // the button is. The observation promised that button, so the action must
     // still reach it: the page is read again before the input is dispatched,
@@ -583,7 +583,7 @@ test("visual browser dispatches a control that moved after the observation", asy
     }
 });
 
-test("visual browser refuses coordinate input when the captured canvas frame changes", async () => {
+test("[host] visual browser refuses coordinate input when the captured canvas frame changes", async () => {
     // The frame has to change after the observation and before the action.
     // The test asks the page to change and waits for the page to say it did,
     // so the refusal is never a race against a loaded machine.
@@ -650,7 +650,7 @@ test("visual browser refuses coordinate input when the captured canvas frame cha
     }
 });
 
-test("a decision that arrives late in the episode is still acted on", async () => {
+test("[host] a decision that arrives late in the episode is still acted on", async () => {
     // A model that needs most of the approved budget to answer is still
     // answering inside the budget the operator approved. The observation it
     // answers is the latest one, and the page is read again before the input
@@ -688,7 +688,7 @@ test("a decision that arrives late in the episode is still acted on", async () =
     }
 });
 
-test("visual driver availability is cached per process and never relaunches a browser to check", () => {
+test("[host] visual driver availability is cached per process and never relaunches a browser to check", () => {
     resetPlaytestVisualBrowserDriverAvailabilityCache();
     let calls = 0;
     const probe = {
@@ -708,7 +708,7 @@ test("visual driver availability is cached per process and never relaunches a br
     resetPlaytestVisualBrowserDriverAvailabilityCache();
 });
 
-test("the open is bounded by the approved episode budget", { timeout: 60_000 }, async () => {
+test("[host] the open is bounded by the approved episode budget", { timeout: 60_000 }, async () => {
     // A browser that never answers used to hold the episode open for as long
     // as the browser cared to stay silent. The approved wall-time budget is
     // the only bound that covers the whole open, so the open runs under it.
@@ -742,7 +742,7 @@ test("the open is bounded by the approved episode budget", { timeout: 60_000 }, 
     }
 });
 
-test("the open does not wait for the page's load event", async () => {
+test("[host] the open does not wait for the page's load event", async () => {
     // A game that is still being built keeps a request pending, and the load
     // event waits for it. The document is what navigation owes the driver:
     // whether the game has painted is the observation's business.
@@ -776,7 +776,7 @@ test("the open does not wait for the page's load event", async () => {
     }
 });
 
-test("a browser that cannot be closed does not hold the episode", { timeout: 60_000 }, async () => {
+test("[host] a browser that cannot be closed does not hold the episode", { timeout: 60_000 }, async () => {
     // The failure path has to give the browser back and finish: an episode
     // that cannot report its own failure is worse than one that reports it
     // late.

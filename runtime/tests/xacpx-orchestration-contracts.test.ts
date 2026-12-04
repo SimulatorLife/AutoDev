@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { realpathSync, rmSync } from "node:fs";
 import test from "node:test";
 
+import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
 import { operatorRecoveryRequestSchema } from "../src/shared/xacpx-recovery-contract.ts";
 import { openXacpxCoordinatorJournal } from "../src/xacpx/coordinator-journal.ts";
 import {
@@ -11,7 +12,6 @@ import {
     xacpxTaskEventSchema,
     xacpxTaskRecordSchema
 } from "../src/xacpx/orchestration-contracts.ts";
-import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
 
 /**
 A task record shaped the way the orchestration IPC server produces one.

@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -1393,7 +1392,7 @@ test("provider-agent help is a successful typed CLI path", () => {
     assert.match(output, /Usage: run-provider-agent\.sh/);
 });
 
-test("the provider agent never carries a remote MCP credential into the model process", async () => {
+test("[host] the provider agent never carries a remote MCP credential into the model process", async () => {
     const f = fixture();
     try {
         const documentationRoleFile = join(f.env.CODEX_HOME!, "agents", "docs-researcher.toml");

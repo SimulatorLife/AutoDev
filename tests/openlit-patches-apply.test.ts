@@ -1333,7 +1333,7 @@ test("path literal matching preserves route and API suffix rules", () => {
     }
 });
 
-test("openlit patch set applies cleanly to pinned commit", { timeout: 180_000 }, () => {
+test("[host] openlit patch set applies cleanly to pinned commit", { timeout: 180_000 }, () => {
     const directory = freshClone();
 
     // Check and apply each patch against the tree produced by all predecessors.
@@ -1910,7 +1910,7 @@ test("apply-patches refuses a non-empty work directory without deleting it", () 
     }
 });
 
-test("apply-patches.sh applies the full patch series to a fresh empty work directory", { timeout: 180_000 }, () => {
+test("[host] apply-patches.sh applies the full patch series to a fresh empty work directory", { timeout: 180_000 }, () => {
     const workDirectory = mkdtempSync(join(tmpdir(), "autodev-openlit-apply-script-"));
     try {
         const result = run("bash", [join(repositoryRoot, "scripts/openlit/apply-patches.sh")], repositoryRoot, {
@@ -2073,7 +2073,7 @@ test("OpenLIT patches do not add a producer-facing Collector sidecar", () => {
     }
 });
 
-test("27-remove-otter-chat-docs-onboarding-chrome removes Otter/chat/docs/onboarding surfaces", () => {
+test("[host] 27-remove-otter-chat-docs-onboarding-chrome removes Otter/chat/docs/onboarding surfaces", () => {
     // Resolve the patch out of the directory rather than hand-typing its path.
     // The name used to be written without the `.patch` suffix, so `existsSync`
     // probed a path that never existed and this test failed on its first

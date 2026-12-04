@@ -19,10 +19,10 @@ import { RoutingPolicy } from "../src/router/routing.ts";
 import { ROUTING_POLICY } from "../src/router/routing-state.ts";
 import { roleContract } from "../src/shared/execution-contract.ts";
 import { readLocalAdmission } from "../src/shared/local-admission.ts";
+import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
 import { didHandleAcpRoute } from "../src/xacpx/http.ts";
 import { resolveAcpPermissionResponse, XacpxSessionManager } from "../src/xacpx/manager.ts";
 import { startXacpxOrchestrationIpcServer } from "../src/xacpx/orchestration-ipc.ts";
-import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
 
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const COPILOT_MODEL = "gpt-5.3-codex";

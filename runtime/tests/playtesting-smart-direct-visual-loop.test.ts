@@ -54,7 +54,7 @@ function approval(origin: string): WorkspaceVisualPlaytestTargetApproval {
     };
 }
 
-test("a Smart-direct response drives one admitted action through the isolated visual browser", async () => {
+test("[host] a Smart-direct response drives one admitted action through the isolated visual browser", async () => {
     const game = createServer((_request, response) => {
         response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
         response.end(`<!doctype html><html><body>

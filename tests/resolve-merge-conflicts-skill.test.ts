@@ -74,7 +74,7 @@ function runHelper(repository: string, ...arguments_: string[]): { readonly stat
     return { status: result.status, stdout: result.stdout };
 }
 
-test("the conflict helper reports the conflicted files and their index stages", () => {
+test("[host] the conflict helper reports the conflicted files and their index stages", () => {
     const repository = conflictedRepository();
     try {
         const { status, stdout } = runHelper(repository, "--json");
@@ -135,7 +135,7 @@ test("the conflict helper leaves the conflicted repository untouched", () => {
     }
 });
 
-test("the conflict helper's context and line budget shape its output", () => {
+test("[host] the conflict helper's context and line budget shape its output", () => {
     const repository = conflictedRepository();
     try {
         const wide = runHelper(repository, "--file", "a.txt", "--context", "5");
@@ -151,7 +151,7 @@ test("the conflict helper's context and line budget shape its output", () => {
     }
 });
 
-test("the conflict helper exposes the flags the skill documents", () => {
+test("[host] the conflict helper exposes the flags the skill documents", () => {
     const help = spawnSync("python3", [helperPath, "--help"], {
         encoding: "utf8"
     }).stdout;

@@ -182,7 +182,7 @@ function makeSubagentPolicy(providers: readonly string[]): RoutingPolicy {
     return policy;
 }
 
-test("process-tree observer tolerates isolated transient snapshot glitches and fails closed on persistent failures", async () => {
+test("[host] process-tree observer tolerates isolated transient snapshot glitches and fails closed on persistent failures", async () => {
     const selfPid = process.pid;
     const selfStart = readProcessStartIdentitySync(selfPid);
     assert.ok(selfStart, "current process must report an OS start identity");
@@ -240,7 +240,7 @@ test("process-tree observer tolerates isolated transient snapshot glitches and f
     assert.ok(transientCount >= 2);
 });
 
-test("CommandProcessTree.terminate retries transient snapshot failures within budget", async () => {
+test("[host] CommandProcessTree.terminate retries transient snapshot failures within budget", async () => {
     const selfPid = process.pid;
     const selfStart = readProcessStartIdentitySync(selfPid)!;
     let calls = 0;
@@ -404,7 +404,7 @@ test("delegated turns report running worker operations until their turn settles"
     }
 });
 
-test("OpenCLI durable execution store handles lost responses, idempotency, graceful shutdown, and crash fail-closed", async (t) => {
+test("[host] OpenCLI durable execution store handles lost responses, idempotency, graceful shutdown, and crash fail-closed", async (t) => {
     const root = makeTemporaryRoot("autodev-opencli-store-");
     t.after(() => rmSync(root, { recursive: true, force: true }));
     const storeDirectory = path.join(root, "opencli-executions");
@@ -832,7 +832,7 @@ test("startup unleased journal reconciliation clears settled journals and preser
     }
 });
 
-test("Commands MCP lease detects PID reuse via OS start identity and scheduler auto-reconciles late supervisor settlement", async () => {
+test("[host] Commands MCP lease detects PID reuse via OS start identity and scheduler auto-reconciles late supervisor settlement", async () => {
     const root = makeTemporaryRoot("autodev-cmd-lease-");
     const runDirectory = path.join(root, "run");
     mkdirSync(runDirectory, { mode: 0o700 });

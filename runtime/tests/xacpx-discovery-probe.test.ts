@@ -61,7 +61,7 @@ test("peer discovery distinguishes unsupported RPC, failed calls and isolation f
     );
 });
 
-test("isolated XACPX discovery lists real vendor tools without altering live configuration", { timeout: 30_000 }, async () => {
+test("[host] isolated XACPX discovery lists real vendor tools without altering live configuration", { timeout: 30_000 }, async () => {
     const home = mkdtempSync(path.join(tmpdir(), "xacpx-discovery-test-"));
     const codexHome = path.join(home, ".codex");
     const workspace = path.join(home, "workspace");

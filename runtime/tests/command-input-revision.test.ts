@@ -88,7 +88,7 @@ function revision(
 }
 
 test(
-    "command observations stay verified when the approved command creates its generated outputs",
+    "[host] command observations stay verified when the approved command creates its generated outputs",
     { skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec") },
     async () => {
         const { root, workspace, dispose } = fixture();
@@ -285,7 +285,7 @@ test("private inputs and in-tree symbolic links participate in revision checks",
 });
 
 test(
-    "confined workspace observation matches the workspace part of the command probe",
+    "[host] confined workspace observation matches the workspace part of the command probe",
     {
         skip: process.platform !== "darwin"
     },
@@ -310,7 +310,7 @@ test(
 );
 
 test(
-    "a confined revision includes the socket entry while Commands cannot talk to its server",
+    "[host] a confined revision includes the socket entry while Commands cannot talk to its server",
     {
         skip: process.platform !== "darwin"
     },
@@ -363,7 +363,7 @@ test("a pipe remains an unsupported command input", { skip: process.platform ===
 });
 
 test(
-    "a denied external file symlink contributes metadata without granting data access",
+    "[host] a denied external file symlink contributes metadata without granting data access",
     {
         skip: process.platform !== "darwin"
     },
@@ -398,7 +398,7 @@ test(
 );
 
 test(
-    "goal observations can verify a larger workspace with bounded host concurrency",
+    "[host] goal observations can verify a larger workspace with bounded host concurrency",
     {
         skip: process.platform !== "darwin",
         timeout: 25_000
@@ -493,7 +493,7 @@ test("an isolated path is outside the inputs, but its own path stays checked", (
 });
 
 test(
-    "an approved command cannot read or write its isolated paths",
+    "[host] an approved command cannot read or write its isolated paths",
     { skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec") },
     async () => {
         const { root, workspace, dispose } = fixture();
@@ -541,7 +541,7 @@ test(
 );
 
 test(
-    "package-manager churn in a toolchain root does not change the execution identity",
+    "[host] package-manager churn in a toolchain root does not change the execution identity",
     { skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec") },
     async () => {
         const { root, workspace, dispose } = fixture();

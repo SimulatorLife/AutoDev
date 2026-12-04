@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { appendFileSync, closeSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeSync } from "node:fs";
+import { appendFileSync, closeSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeSync } from "node:fs";
 import { createServer as createHttpServer, type Server as HttpServer } from "node:http";
 import { type AddressInfo, createConnection } from "node:net";
 import path from "node:path";
@@ -29,6 +29,7 @@ import { checkGatewayXacpx } from "../src/platform/mcp-gateway-task-listing.ts";
 import { RouterIngress } from "../src/router/ingress.ts";
 import { XacpxOrchestrationSocketRouter } from "../src/router/xacpx-ipc-proxy.ts";
 import { privateWrite } from "../src/shared/private-service-files.ts";
+import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
 import {
     orchestrationCoordinatorSession,
     orchestrationPeerRequestId,
@@ -44,7 +45,6 @@ import { ExecutorCleanupFailure } from "../src/xacpx/executor-supervisor.ts";
 import { XacpxSessionManager } from "../src/xacpx/manager.ts";
 import { startXacpxOrchestrationIpcServer, type XacpxPeerRequestRecord, type XacpxPeerWatchResult } from "../src/xacpx/orchestration-ipc.ts";
 import { boundPeerResult, sanitizePeerCompletionError } from "../src/xacpx/peer-delegation.ts";
-import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
 
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 ensureLocalAdmission(process.env.CODEX_HOME!);
@@ -161,7 +161,7 @@ async function spawnWorker(
     return created;
 }
 
-test("real upstream xacpx mcp-stdio exercises all seven peer RPC methods end to end", { timeout: 30_000 }, async () => {
+test("[host] real upstream xacpx mcp-stdio exercises all seven peer RPC methods end to end", { timeout: 30_000 }, async () => {
     const home = realpathSync(createShortTemporaryDirectory("adpm-", DAEMON_SOCKET_RESERVED_BYTES));
     const codexHome = path.join(home, ".codex");
     const workspace = path.join(home, "workspace");
@@ -1302,7 +1302,7 @@ test("live journal owner reconciles only exact idle legacy quarantine without st
     }
 });
 
-test("ACP launch gate settles even an immediately exiting executor", { timeout: 15_000 }, async () => {
+test("[host] ACP launch gate settles even an immediately exiting executor", { timeout: 15_000 }, async () => {
     const root = realpathSync(createShortTemporaryDirectory("adaf-", DAEMON_SOCKET_RESERVED_BYTES));
     const journalRoot = path.join(root, "journal");
     const coordinatorSession = "fast-executor";
@@ -1377,7 +1377,7 @@ test("ACP launch gate settles even an immediately exiting executor", { timeout: 
     }
 });
 
-test("independent ACP supervisor settles after broker death and restores coordinator without replay", { timeout: 20_000 }, async () => {
+test("[host] independent ACP supervisor settles after broker death and restores coordinator without replay", { timeout: 20_000 }, async () => {
     const root = realpathSync(createShortTemporaryDirectory("adar-", DAEMON_SOCKET_RESERVED_BYTES));
     const journalRoot = path.join(root, "journal");
     const socketPath = path.join(root, "ipc.sock");

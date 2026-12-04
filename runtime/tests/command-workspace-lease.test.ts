@@ -400,7 +400,7 @@ test("there is no lease to release for a workspace that holds none", () => {
     }
 });
 
-test("the lease records the command that ran, and the operating system agrees it ran", async () => {
+test("[host] the lease records the command that ran, and the operating system agrees it ran", async () => {
     const root = mkdtempSync(path.join(tmpdir(), "autodev-command-lease-"));
     try {
         const lease = createWorkspaceLease(root, WORKSPACE_KEY);

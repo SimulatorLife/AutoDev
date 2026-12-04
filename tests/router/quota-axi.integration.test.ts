@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
-import { tmpdir } from "node:os";
 import path, { join } from "node:path";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
@@ -12,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { type ControlApiProvidersResponse, publicQuotaEntry } from "@simulatorlife/autodev-core";
 
 import { quotaAxiArgs as quotaAxiArguments } from "../../runtime/src/router/quota-poll.ts";
+import { createRouterIngressTemporaryDirectory } from "../support/test-helpers.ts";
 
 const CONTROL_API_TOKEN = "quota-axi-integration-test-token-0123456789";
 const CONTROL_API_ACTOR = "quota-viewer";
@@ -60,7 +60,7 @@ async function stopRouter(child: ChildProcess): Promise<void> {
 }
 
 test("the router publishes the quota-axi CLI output with the audit tier removed on the providers API", async () => {
-    const temporaryDirectory = mkdtempSync(join(tmpdir(), "autodev-quota-axi-test-"));
+    const temporaryDirectory = createRouterIngressTemporaryDirectory("qa-");
     const temporaryHome = realpathSync(temporaryDirectory);
     // The expected reading is the one the Runtime asks for: the same command
     // line, from the Runtime's own owner of it, and the same public tier the
@@ -238,7 +238,7 @@ test("the router publishes the quota-axi CLI output with the audit tier removed 
 });
 
 test("the router includes the resolved agy CLI directory on quota-axi PATH", async () => {
-    const temporaryHomeDirectory = mkdtempSync(join(tmpdir(), "autodev-quota-axi-agy-test-"));
+    const temporaryHomeDirectory = createRouterIngressTemporaryDirectory("qagy-");
     const temporaryHome = realpathSync(temporaryHomeDirectory);
     const fakeBinDirectory = join(temporaryHome, ".local", "bin");
     const temporaryDirectory = join(temporaryHome, "tmp");
@@ -391,7 +391,7 @@ test("a quota read that fails publishes no report and leaves the router serving"
     // failed" exit that still carries an authoritative report. The router must
     // treat it as a failed read: no report, no crash, and a line that says why
     // the Console is showing no quota.
-    const temporaryDirectory = mkdtempSync(join(tmpdir(), "autodev-quota-axi-failure-test-"));
+    const temporaryDirectory = createRouterIngressTemporaryDirectory("qaf-");
     const temporaryHome = realpathSync(temporaryDirectory);
     const unreadableSnapshot = join(temporaryHome, "no-such-snapshot.json");
     const portReservation = createServer();

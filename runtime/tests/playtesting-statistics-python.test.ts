@@ -103,7 +103,7 @@ const GUARDRAILS = Array.from({ length: 30 })
     .fill(-1)
     .concat(Array.from({ length: 70 }).fill(0));
 
-test("worker manifest returns the locked library tag and §4 fixture bounds", async () => {
+test("[host] worker manifest returns the locked library tag and §4 fixture bounds", async () => {
     const id = randomUUID();
     const response = await callWorker({
         jsonrpc: "2.0",
@@ -124,7 +124,7 @@ test("worker manifest returns the locked library tag and §4 fixture bounds", as
     assert.ok(Math.abs(expected.clarity.upper - -0.21) < 0.01);
 });
 
-test("worker bootstrap returns the §4 completion primary bounds exactly", async () => {
+test("[host] worker bootstrap returns the §4 completion primary bounds exactly", async () => {
     const id = randomUUID();
     const response = await callWorker({
         jsonrpc: "2.0",
@@ -150,7 +150,7 @@ test("worker bootstrap returns the §4 completion primary bounds exactly", async
     assert.equal(Math.abs(upper - 0.16) < 0.005, true, `upper=${upper}`);
 });
 
-test("worker bootstrap returns the §4 clarity guardrail bounds exactly", async () => {
+test("[host] worker bootstrap returns the §4 clarity guardrail bounds exactly", async () => {
     const id = randomUUID();
     const response = await callWorker({
         jsonrpc: "2.0",
@@ -170,7 +170,7 @@ test("worker bootstrap returns the §4 clarity guardrail bounds exactly", async 
     assert.equal(Math.abs(upper - -0.21) < 0.005, true, `upper=${upper}`);
 });
 
-test("worker bootstrap rejects NaN input with a stable invalid-input envelope", async () => {
+test("[host] worker bootstrap rejects NaN input with a stable invalid-input envelope", async () => {
     const id = randomUUID();
     const response = await callWorker({
         jsonrpc: "2.0",
@@ -183,7 +183,7 @@ test("worker bootstrap rejects NaN input with a stable invalid-input envelope", 
     assert.equal(response.error!.data?.category, "invalid-input");
 });
 
-test("worker bootstrap rejects non-positive resamples with a stable error envelope", async () => {
+test("[host] worker bootstrap rejects non-positive resamples with a stable error envelope", async () => {
     const id = randomUUID();
     const response = await callWorker({
         jsonrpc: "2.0",
@@ -196,7 +196,7 @@ test("worker bootstrap rejects non-positive resamples with a stable error envelo
     assert.equal(response.error!.data?.category, "invalid-input");
 });
 
-test("worker bootstrap rejects confidenceLevel outside (0,1)", async () => {
+test("[host] worker bootstrap rejects confidenceLevel outside (0,1)", async () => {
     const id = randomUUID();
     const response = await callWorker({
         jsonrpc: "2.0",
@@ -208,7 +208,7 @@ test("worker bootstrap rejects confidenceLevel outside (0,1)", async () => {
     assert.equal(response.error!.code, -32_602);
 });
 
-test("worker returns an exact SciPy binomial interval for independent preference responses", async () => {
+test("[host] worker returns an exact SciPy binomial interval for independent preference responses", async () => {
     const id = randomUUID();
     const response = await callWorker({
         jsonrpc: "2.0",
@@ -227,7 +227,7 @@ test("worker returns an exact SciPy binomial interval for independent preference
     assert.ok(Math.abs((interval.upper as number) - Number("0.9332604888222655")) < 1e-12);
 });
 
-test("exact binomial preference intervals preserve all-success and all-failure uncertainty", async () => {
+test("[host] exact binomial preference intervals preserve all-success and all-failure uncertainty", async () => {
     for (const [successes, expectedLower, expectedUpper] of [
         [5, Number("0.47817624989501856"), 1],
         [0, 0, Number("0.5218237501049814")]
@@ -244,7 +244,7 @@ test("exact binomial preference intervals preserve all-success and all-failure u
     }
 });
 
-test("exact binomial interval rejects invalid counts, confidence and unknown params", async () => {
+test("[host] exact binomial interval rejects invalid counts, confidence and unknown params", async () => {
     const invalidCases = [
         { successes: -1, trials: 5 },
         { successes: 6, trials: 5 },
@@ -266,7 +266,7 @@ test("exact binomial interval rejects invalid counts, confidence and unknown par
     }
 });
 
-test("worker multipletests applies Benjamini-Hochberg FDR", async () => {
+test("[host] worker multipletests applies Benjamini-Hochberg FDR", async () => {
     const id = randomUUID();
     const response = await callWorker({
         jsonrpc: "2.0",
@@ -295,7 +295,7 @@ test("worker multipletests applies Benjamini-Hochberg FDR", async () => {
     assert.ok(Math.abs(pAdj[3]! - 0.5) < 1e-9);
 });
 
-test("worker multipletests rejects unsupported method names", async () => {
+test("[host] worker multipletests rejects unsupported method names", async () => {
     const id = randomUUID();
     const response = await callWorker({
         jsonrpc: "2.0",
@@ -308,7 +308,7 @@ test("worker multipletests rejects unsupported method names", async () => {
     assert.equal(response.error!.data?.category, "invalid-input");
 });
 
-test("worker rejects unknown method names as invalid-input", async () => {
+test("[host] worker rejects unknown method names as invalid-input", async () => {
     const id = randomUUID();
     const response = await callWorker({
         jsonrpc: "2.0",
@@ -320,7 +320,7 @@ test("worker rejects unknown method names as invalid-input", async () => {
     assert.equal(response.error!.code, -32_602);
 });
 
-test("worker emits manifest libraryVersion derived from resolved packages, not declared pins", async () => {
+test("[host] worker emits manifest libraryVersion derived from resolved packages, not declared pins", async () => {
     // Confirms the runtime check is on the *resolved* versions: if a
     // future change drops and rebinds a transitive dependency, the worker
     // reports whatever scikit / statsmodels / numpy uv actually installed.

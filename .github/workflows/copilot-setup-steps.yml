@@ -96,6 +96,7 @@ jobs:
         run: |
           pnpm run typecheck
           pnpm test
+          pnpm run test:host
 
       - name: Validate provider scripts
         shell: bash

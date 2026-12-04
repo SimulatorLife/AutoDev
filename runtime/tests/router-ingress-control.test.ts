@@ -21,8 +21,8 @@ import { startRouterIngressProcess } from "../src/router/ingress-main.ts";
 import { getFinishedSpans, resetTelemetryExporter, setTelemetryExporter } from "../src/router/telemetry.ts";
 import { didWaitForProbe } from "../src/shared/bounded-wait.ts";
 import { queryIngressStatus, uniqueGenerationId } from "../src/shared/router-ingress-client.ts";
-import { publishRouterWorker, routerWorkerTree } from "./support/router-worker-release.ts";
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
+import { publishRouterWorker, routerWorkerTree } from "./support/router-worker-release.ts";
 
 const TOKEN = "isolated-ingress-management-secret-0123456789";
 
@@ -482,13 +482,15 @@ test("collection retains an old release while its worker is starting", { timeout
     const started = path.join(directory, "starting");
     const gate = path.join(directory, "continue");
     const source = [
-        'import { watch, writeFileSync as announce } from "node:fs";',
+        // Poll for the gate: fs.watch needs the host's FSEvents service,
+        // which a confined test run cannot reach.
+        'import { existsSync, writeFileSync as announce } from "node:fs";',
         "await new Promise((resolve) => {",
-        `  const watcher = watch(${JSON.stringify(directory)}, (_event, name) => {`,
-        '    if (name !== "continue") return;',
-        "    watcher.close();",
+        "  const poll = setInterval(() => {",
+        `    if (!existsSync(${JSON.stringify(gate)})) return;`,
+        "    clearInterval(poll);",
         "    resolve();",
-        "  });",
+        "  }, 10);",
         `  announce(${JSON.stringify(started)}, "starting");`,
         "});",
         'await import("./startup-dependency.ts");',

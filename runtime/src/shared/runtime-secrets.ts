@@ -42,9 +42,20 @@ export function isKeychainSecretName(name: string): name is KeychainSecretName {
 
 /**
 The Keychain item account; launchd may omit USER and inherit LOGNAME=root.
+
+`null` when USER is unset and the OS cannot name the account either (the
+user database is unreachable, as it is inside a confined process). Callers
+treat that as "no account-scoped item", never as an error that takes down
+whatever asked.
 */
-export function keychainAccount(environment: NodeJS.ProcessEnv = process.env): string {
-    return environment.USER?.trim() || userInfo().username;
+export function keychainAccount(environment: NodeJS.ProcessEnv = process.env): string | null {
+    const named = environment.USER?.trim();
+    if (named) return named;
+    try {
+        return userInfo().username;
+    } catch {
+        return null;
+    }
 }
 
 export function isKeychainAvailable(environment: NodeJS.ProcessEnv = process.env, dependencies: KeychainDeps = {}): boolean {
@@ -88,7 +99,8 @@ export function readKeychainSecret(
     if (!isKeychainAvailable(environment, dependencies)) return null;
     const runSecurity = dependencies.runSecurity ?? defaultRunSecurity;
     const extra = keychainFileArguments(environment);
-    const attempts: string[][] = [["find-generic-password", "-a", keychainAccount(environment), "-s", service, "-w", ...extra]];
+    const account = keychainAccount(environment);
+    const attempts: string[][] = account === null ? [] : [["find-generic-password", "-a", account, "-s", service, "-w", ...extra]];
     if (!options.exactAccount) {
         attempts.push(["find-generic-password", "-s", service, "-w", ...extra]);
     }
@@ -127,6 +139,9 @@ export function writeKeychainSecret(
     }
     const runSecurity = dependencies.runSecurity ?? defaultRunSecurity;
     const account = keychainAccount(environment);
+    if (account === null) {
+        throw new Error(`macOS Keychain account is unknown for storing ${service}; set USER`);
+    }
     const extra = keychainFileArguments(environment).map(escapeSecurityArgument);
     const command =
         [
@@ -157,8 +172,9 @@ export function didDeleteKeychainSecret(service: string, environment: NodeJS.Pro
     if (!isKeychainAvailable(environment, dependencies)) return false;
     const runSecurity = dependencies.runSecurity ?? defaultRunSecurity;
     const extra = keychainFileArguments(environment);
+    const account = keychainAccount(environment);
     const attempts: string[][] = [
-        ["delete-generic-password", "-a", keychainAccount(environment), "-s", service, ...extra],
+        ...(account === null ? [] : [["delete-generic-password", "-a", account, "-s", service, ...extra]]),
         ["delete-generic-password", "-s", service, ...extra]
     ];
     let isDeleted = false;

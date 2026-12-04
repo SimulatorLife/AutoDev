@@ -283,7 +283,7 @@ export function commandSandboxProfile(
             [
                 ...readRoots.map(subtree),
                 ...(observationCacheRoot ? [subtree(observationCacheRoot)] : []),
-                ...["/dev/null", "/dev/random", "/dev/urandom", "/private/etc/localtime"].map(literal),
+                ...["/dev/null", "/dev/zero", "/dev/random", "/dev/urandom", "/private/etc/localtime"].map(literal),
                 // The host's public TLS configuration and trust store. LibreSSL
                 // reads openssl.cnf at initialisation, so Git and openssl fail
                 // to start without it; it holds no credentials.

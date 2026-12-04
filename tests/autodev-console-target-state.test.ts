@@ -450,6 +450,13 @@ test("monorepo layout, console features, and control API match target state exac
     }
 });
 
+/**
+The flags that split a suite into its confined lane and its host lane: tests
+named `[host] ...` need host capabilities a confined command cannot have.
+*/
+const HOST_TEST_SKIP = String.raw`--test-skip-pattern='^\[host\] '`;
+const HOST_TEST_ONLY = String.raw`--test-name-pattern='^\[host\] '`;
+
 test("root quality scripts validate all code workspaces", () => {
     const manifest = JSON.parse(readFileSync(new URL("package.json", repositoryRoot), "utf8")) as { scripts: Record<string, string> };
 
@@ -465,10 +472,22 @@ test("root quality scripts validate all code workspaces", () => {
         // state-isolation helper, because a test that persisted the routing
         // policy without isolating its state file overwrote the live router's --
         // but it may not narrow the discovery to a glob of files.
+        // A workspace with host tests skips them by name, which narrows
+        // nothing it discovers: `test:host` runs exactly the skipped ones.
+        const hostTests = workspaceManifest.scripts["test:host"];
         const testScript = workspaceManifest.scripts.test ?? "";
-        assert.doesNotMatch(testScript, /[*?[\]]/u, `${workspace} must not select its tests with a shell glob`);
+        if (hostTests !== undefined) {
+            assert.ok(testScript.endsWith(` ${HOST_TEST_SKIP}`), `${workspace} must skip exactly its host tests`);
+            assert.equal(
+                hostTests,
+                testScript.replace(HOST_TEST_SKIP, HOST_TEST_ONLY),
+                `${workspace} test:host must run exactly the tests its suite skips`
+            );
+        }
+        const discovery = testScript.replace(` ${HOST_TEST_SKIP}`, "");
+        assert.doesNotMatch(discovery, /[*?[\]]/u, `${workspace} must not select its tests with a shell glob`);
         assert.equal(
-            testScript
+            discovery
                 .replace(/^node\b/u, "")
                 .replace(/--import\s+\S+/u, "")
                 .trim(),
@@ -476,6 +495,9 @@ test("root quality scripts validate all code workspaces", () => {
             `${workspace} must use Node's recursive test discovery without shell globs`
         );
     }
+    assert.ok(manifest.scripts["test:root"]?.includes(HOST_TEST_SKIP), "the root suite must skip its host tests");
+    assert.equal(manifest.scripts["test:root:host"], manifest.scripts["test:root"]?.replace(HOST_TEST_SKIP, HOST_TEST_ONLY));
+    assert.match(manifest.scripts["test:host"] ?? "", /test:root:host.*--recursive.*--workspace-concurrency=1.*test:host/u);
 });
 
 test("canonical migration tracker records the current repository quality-gate evidence", () => {

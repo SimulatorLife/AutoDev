@@ -224,7 +224,7 @@ test(
 );
 
 test(
-    "a cancelled command leaves no descendant running, not even a detached one",
+    "[host] a cancelled command leaves no descendant running, not even a detached one",
     {
         skip: process.platform !== "darwin" || !existsSync(SANDBOX)
     },
@@ -258,7 +258,7 @@ test(
 );
 
 test(
-    "an expired command leaves no descendant running, not even a detached one",
+    "[host] an expired command leaves no descendant running, not even a detached one",
     {
         skip: process.platform !== "darwin" || !existsSync(SANDBOX)
     },
@@ -287,7 +287,7 @@ test(
 );
 
 test(
-    "a detached descendant can finish legitimate work while its command is running",
+    "[host] a detached descendant can finish legitimate work while its command is running",
     {
         skip: process.platform !== "darwin" || !existsSync(SANDBOX)
     },
@@ -325,7 +325,7 @@ test(
 );
 
 test(
-    "normal completion reaps an observed detached descendant holding inherited output pipes",
+    "[host] normal completion reaps an observed detached descendant holding inherited output pipes",
     {
         skip: process.platform !== "darwin" || !existsSync(SANDBOX)
     },
@@ -398,7 +398,7 @@ test(
 );
 
 test(
-    "the process tree is read from the operating system, not from the command",
+    "[host] the process tree is read from the operating system, not from the command",
     {
         skip: process.platform !== "darwin" || !existsSync(SANDBOX)
     },
@@ -440,7 +440,7 @@ test(
 );
 
 test(
-    "independent supervision cleans up observed descendants after abrupt broker death and permits verified reclaim",
+    "[host] independent supervision cleans up observed descendants after abrupt broker death and permits verified reclaim",
     {
         skip: process.platform !== "darwin" || !existsSync(SANDBOX),
         timeout: 45_000
@@ -516,7 +516,7 @@ test(
 );
 
 test(
-    "confined command cannot inherit the supervisor recovery descriptor",
+    "[host] confined command cannot inherit the supervisor recovery descriptor",
     { skip: process.platform !== "darwin" || !existsSync(SANDBOX) },
     async (t) => {
         const supervisorFdPrefix = path.join(tmpdir(), "autodev-supervisor-fd-");

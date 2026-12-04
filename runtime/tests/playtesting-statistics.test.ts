@@ -100,7 +100,7 @@ test("EXPECTED_LOCK_TAG carries the §4 pin order", () => {
     assert.equal(EXPECTED_LOCK_TAG, "scipy-1.17.0/numpy-2.3.5/statsmodels-0.14.6");
 });
 
-test("RuntimePlaytestStatAnalysis returns the locked SciPy exact preference interval", async () => {
+test("[host] RuntimePlaytestStatAnalysis returns the locked SciPy exact preference interval", async () => {
     const analysis = new RuntimePlaytestStatAnalysis();
     const interval = await analysis.exactBinomialProportionInterval({
         successes: 7,
@@ -116,7 +116,7 @@ test("RuntimePlaytestStatAnalysis returns the locked SciPy exact preference inte
     assert.ok(Math.abs(interval.upper - Number("0.9332604888222655")) < 1e-12);
 });
 
-test("SciPy exact interval flows through Core's frozen preference decision gates", async () => {
+test("[host] SciPy exact interval flows through Core's frozen preference decision gates", async () => {
     const analysis = new RuntimePlaytestStatAnalysis();
     const plan = {
         analysisPlanRef: "synthetic-preference-analysis-v1",

@@ -74,6 +74,9 @@ async function readClaude(arguments_: readonly string[]) {
         chmodSync(path.join(bin, "security"), 0o755);
         const environment: NodeJS.ProcessEnv = {
             HOME: root,
+            // A hermetic environment still names its temporary directory, or
+            // quota-axi's own scratch falls back to the host's shared /tmp.
+            TMPDIR: root,
             PATH: [bin, path.dirname(process.execPath), "/usr/bin", "/bin"].join(path.delimiter),
             NODE_OPTIONS: `--import=${preload}`,
             CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-test-inference-only"

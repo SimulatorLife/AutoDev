@@ -78,7 +78,7 @@ function provisionedRoots(workspace: string): { readonly scratch: string; readon
 }
 
 test(
-    "a client discovers exactly the commands its role holds, and runs one",
+    "[host] a client discovers exactly the commands its role holds, and runs one",
     {
         skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec")
     },
@@ -148,7 +148,7 @@ test(
 );
 
 test(
-    "a role with a narrower grant sees only its own commands",
+    "[host] a role with a narrower grant sees only its own commands",
     {
         skip: process.platform !== "darwin"
     },
@@ -184,7 +184,7 @@ test(
 );
 
 test(
-    "a read-only role is refused the command surface entirely",
+    "[host] a read-only role is refused the command surface entirely",
     {
         skip: process.platform !== "darwin"
     },
@@ -205,7 +205,7 @@ test(
 );
 
 test(
-    "the native task lifecycle is available to a client that drives it",
+    "[host] the native task lifecycle is available to a client that drives it",
     {
         skip: process.platform !== "darwin"
     },
@@ -247,7 +247,7 @@ test(
 );
 
 test(
-    "the server runs commands when launched exactly as the gateway launches it",
+    "[host] the server runs commands when launched exactly as the gateway launches it",
     {
         skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec")
     },
@@ -321,7 +321,7 @@ test(
 );
 
 test(
-    "the workspace's scratch and cache live outside it",
+    "[host] the workspace's scratch and cache live outside it",
     {
         skip: process.platform !== "darwin"
     },
@@ -361,7 +361,7 @@ test(
 );
 
 test(
-    "a command's output is bounded and its exit status is the observed one",
+    "[host] a command's output is bounded and its exit status is the observed one",
     {
         skip: process.platform !== "darwin"
     },
@@ -388,7 +388,7 @@ test(
 );
 
 test(
-    "the server writes its private roots with owner-only permissions",
+    "[host] the server writes its private roots with owner-only permissions",
     {
         skip: process.platform !== "darwin"
     },
@@ -409,7 +409,7 @@ test(
 );
 
 test(
-    "a commit made through the command surface is attributed to the agent",
+    "[host] a commit made through the command surface is attributed to the agent",
     {
         skip: process.platform !== "darwin"
     },

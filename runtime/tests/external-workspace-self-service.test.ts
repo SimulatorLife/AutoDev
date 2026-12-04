@@ -1309,7 +1309,7 @@ test("a restarted gateway verifies a budget-paused goal after unfinished Command
     }
 });
 
-test("a gateway goal needs a fresh workspace revision after a direct edit", { skip: process.platform !== "darwin" }, async () => {
+test("[host] a gateway goal needs a fresh workspace revision after a direct edit", { skip: process.platform !== "darwin" }, async () => {
     using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-source-evidence-"));
     const f = fixture(root.path);
     const environment = { HOME: f.home, CODEX_HOME: f.codexHome };
@@ -2121,7 +2121,7 @@ test("SDK goal continuation fails closed when delegated work is active or unobse
     }
 });
 
-test("only a signed ACP worker running for the goal can contribute scoped evidence", async () => {
+test("[host] only a signed ACP worker running for the goal can contribute scoped evidence", async () => {
     using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-delegate-"));
     const f = fixture(root.path);
     const environment = { HOME: f.home, CODEX_HOME: f.codexHome };
