@@ -58,15 +58,15 @@ republishes the configuration.
 
 | Client | Registration the client reads | Mechanism | implemented | installed | live-verified | unsupported / outstanding |
 |---|---|---|---|---|---|---|
-| Codex CLI | `$CODEX_HOME/config.toml` → `[mcp_servers.*]` | gateway adapter | yes | partial | adapter path yes | the four remote documentation servers still carry their vendor URL in the installed `config.toml`; the installer republishes it |
+| Codex CLI | `$CODEX_HOME/config.toml` → `[mcp_servers.*]` | gateway adapter | yes | partial | native client yes | the client's own view (`codex mcp list`) shows every local server on the gateway adapter; the four remote documentation servers still carry their vendor URL in the installed `config.toml`, which the installer republishes |
 | Codex desktop app | same `config.toml`, plus the bundled plugin's own `.mcp.json` | gateway adapter | yes | partial | outstanding | `codex_app` is a Codex-owned bundled plugin whose cache Codex rewrites; it is not an AutoDev backend and is outside the gateway's ownership |
-| Claude Code | `~/.claude.json` → `mcpServers` | gateway adapter | yes | partial | outstanding | the four remote documentation servers still carry their vendor URL in the installed `~/.claude.json` |
+| Claude Code | `~/.claude.json` → `mcpServers` | gateway adapter | yes | partial | native client yes | `claude mcp list` connects `filesystem`, `commands`, `lsp`, `cocoindex-code`, `codegraphcontext` and `xacpx` through the gateway; the four remote documentation servers still carry their vendor URL in the installed `~/.claude.json` |
 | Claude desktop app | reads `~/.claude.json` | gateway adapter | yes | outstanding | outstanding | the desktop shell's own configuration read is not established in this repository; enrollment is not inferred from the CLI |
-| GitHub Copilot CLI | `~/.copilot/mcp-config.json` → `mcpServers` | gateway adapter | yes | partial | outstanding | the four remote documentation servers still carry their vendor URL in the installed configuration |
+| GitHub Copilot CLI | `~/.copilot/mcp-config.json` → `mcpServers` | gateway adapter | yes | partial | outstanding | the Copilot CLI is not installed on this machine, so only its configuration file was read; the four remote documentation servers still carry their vendor URL in it |
 | GitHub Copilot app | VS Code extension configuration | none | no | no | no | unsupported: AutoDev writes no IDE MCP projection, so the extension is not enrolled |
-| Antigravity CLI | `~/.gemini/config/mcp_config.json` → `mcpServers` | gateway adapter | yes | partial | outstanding | the four remote documentation servers still carry their vendor URL in the installed configuration |
+| Antigravity CLI | `~/.gemini/config/mcp_config.json` → `mcpServers` | gateway adapter | yes | partial | outstanding | the Antigravity CLI is not installed on this machine, so only its configuration file was read; the four remote documentation servers still carry their vendor URL in it |
 | Antigravity desktop app | Antigravity application settings | none | no | no | no | unsupported: no native MCP registration surface is written for the desktop shell |
-| MiniMax Code desktop and `mcode` CLI | `~/.minimax/mcp.json` → `mcpServers` | gateway adapter | yes | yes | outstanding | a same-named operator server that is not a gateway entry is reported as a conflict and left unchanged |
+| MiniMax Code desktop and `mcode` CLI | `~/.minimax/mcp.json` → `mcpServers` | gateway adapter | yes | yes | outstanding | the `mcode` CLI exposes no MCP listing command, so only the configuration file was read; a same-named operator server that is not a gateway entry is reported as a conflict and left unchanged |
 | Runtime-managed ACP sessions (Claude, Codex, MiniMax, Copilot, Antigravity) | native ACP `mcpServers` on `session/new` | gateway client under the session's own grant | yes | yes | outstanding | — |
 | Runtime-managed browser tester (Codex) | the base configuration's registration, enabled by the role | gateway client under the session's own grant | yes | outstanding | outstanding | the gateway provisions a browser backend per session, so one session never inherits another's browser state |
 | ChatGPT desktop app and chatgpt.com | no client configuration; the MCP app points at the role surface | authenticated gateway ingress | yes | optional tunnel only | ingress surface yes | the local ingress endpoint was exercised directly (authentication, combined role-scoped tools, a call refused without a conversation identity); the ChatGPT app itself and the tunnel were not exercised |
@@ -78,6 +78,29 @@ Exercised on this machine against the running gateway
 (`generation-NKA8a7`, `mcpPort` 3312, role `orchestrator`), on 2026-12-04.
 The adapter is the one every managed client launches, so a call through it
 is a call through the client's own registration path.
+
+**The clients' own views, read from the real CLIs.** These are the clients'
+readings of their effective configuration, not fixtures:
+
+- `claude mcp list` (Claude Code 2.1.280) connects six servers through the
+  gateway — `filesystem`, `commands`, `lsp`, `cocoindex-code`,
+  `codegraphcontext`, `xacpx` — each reported `✔ Connected`, each launched
+  as the gateway adapter.
+- The same listing reports `github` and `playwright` as refused with
+  `-32603: Remote MCP request failed (HTTP 404)`: the root role's contract
+  does not publish them, and the gateway refuses them rather than serving a
+  server the role does not hold. (The updated adapter names the server and
+  the role in that refusal; the installed client still runs the previous
+  adapter, which reports only the status.)
+- The same listing reports the four remote documentation servers as
+  `Skipped — MCP server "…" has a "url" but no "type"`. The client refuses
+  those entries outright, which is the bypass the installer removes: after
+  the cut-over they are the gateway adapter like every other server.
+- `codex mcp list` (Codex CLI 0.171.0) lists every local server on the
+  gateway adapter, and the four remote servers in Codex's own `Url / Bearer
+  Token Env Var` table with `https://mcp.context7.com/mcp` and
+  `CONTEXT7_API_KEY`. The operator's own `cua_repl` and `node_repl` entries
+  are present and untouched.
 
 **A real MCP call, served by the gateway**
 
