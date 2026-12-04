@@ -312,6 +312,8 @@ function resolveValidatedExternalServers(
                 tools: uniqueTools,
                 poolSpec: {
                     kind: "remote",
+                    role,
+                    server: name,
                     url: descriptor.url,
                     ...(bearerVariable !== undefined && {
                         bearer_token_env_var: bearerVariable

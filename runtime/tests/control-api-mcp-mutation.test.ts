@@ -107,44 +107,63 @@ test("the MCP catalog carries the revision a write is compared against", async (
     assert.match(String(result.body?.revision), /^[a-f0-9]{64}$/u);
 });
 
-test("a canonical MCP write changes the declaration and the applied configuration", async () => {
+test("a canonical MCP write changes the gateway backend and the applied configuration", async () => {
     const options = fixture();
     const catalog = await call("GET", "/control/mcps", options);
     const revision = String(catalog.body?.revision);
 
-    const result = await call("PATCH", "/control/mcps/lsp", options, {
+    // The gateway owns the backends it serves, so a write names a remote
+    // backend rather than a process a client could launch itself.
+    const result = await call("PATCH", "/control/mcps/openaiDeveloperDocs", options, {
         expectedRevision: revision,
-        launch: { command: "node", args: ["server.js"] }
+        launch: { url: "https://other.test/mcp" }
     });
     assert.equal(result.statusCode, 200);
     assert.equal(result.body?.schema, "autodev-control-mcp-server-patch-v2");
-    assert.equal(result.body?.name, "lsp");
+    assert.equal(result.body?.name, "openaiDeveloperDocs");
     assert.equal(result.body?.target, "codexcli");
     assert.equal(result.body?.changed, true);
     assert.notEqual(result.body?.revision, revision);
 
-    // The canonical declaration carries the new launch configuration, and the
-    // target's own approval mode survived the write.
+    // The canonical declaration carries the new backend, and the target's own
+    // approval mode survived the write.
     const declaration = readFileSync(path.join(options.repositoryRoot, ".rulesync", "mcp.jsonc"), "utf8");
-    assert.match(declaration, /"command": "node"/u);
+    assert.match(declaration, /https:\/\/other\.test\/mcp/u);
     assert.match(declaration, /"default_tools_approval_mode": "approve"/u);
     // The comment outside the edited entry is still there.
     assert.match(declaration, /The shared declaration\./u);
+    // The registration a client reads is the gateway-facing adapter, never the
+    // backend the gateway reaches.
+    assert.doesNotMatch(declaration, /"url": "https:\/\/other\.test\/mcp"[\s\S]{0,80}"command"/u);
 
     // The applied configuration is the new one, not the one that was declared
     // before the write.
     const catalogue = JSON.parse(readFileSync(path.join(options.codexHome, "provider-runtime", "mcp-servers.json"), "utf8")) as Record<
         string,
-        { command?: string; args?: string[] }
+        { url?: string }
     >;
-    assert.equal(catalogue.lsp?.command, "node");
-    assert.deepEqual(catalogue.lsp?.args, ["server.js"]);
+    assert.equal(catalogue.openaiDeveloperDocs?.url, "https://other.test/mcp");
 
     // The runtime observed what it published, so the two agree.
     const reconciliation = result.body?.reconciliation as {
         status: { convergence: string };
     };
     assert.equal(reconciliation.status.convergence, "converged");
+});
+
+test("a canonical MCP write cannot give a client a process of its own", async () => {
+    const options = fixture();
+    const catalog = await call("GET", "/control/mcps", options);
+    const result = await call("PATCH", "/control/mcps/lsp", options, {
+        expectedRevision: String(catalog.body?.revision),
+        launch: { command: "node", args: ["server.js"] }
+    });
+    // The gateway launches the servers it confines, so a declaration of a
+    // process is refused rather than projected into a client configuration.
+    assert.equal(result.statusCode, 400);
+    assert.equal((result.body?.error as { code?: string } | undefined)?.code, "autodev_control_mcp_invalid_declaration");
+    const declaration = readFileSync(path.join(options.repositoryRoot, ".rulesync", "mcp.jsonc"), "utf8");
+    assert.doesNotMatch(declaration, /"command": "node"/u);
 });
 
 test("a canonical MCP write is refused when the declaration changed since it was read", async () => {
@@ -198,11 +217,11 @@ test("the MCP declaration a write targets is the one the runtime applies", async
         launch: { url: "https://other.test/mcp" }
     });
     assert.equal(result.statusCode, 200);
-    // The declaration the target receives is the one that changed, and the
-    // shared declaration is left alone: a target's own declaration is its own.
+    // The gateway's backend is the one that changed, and the registration a
+    // client reads is the gateway-facing adapter.
     const declaration = readFileSync(path.join(options.repositoryRoot, ".rulesync", "mcp.jsonc"), "utf8");
     assert.match(declaration, /https:\/\/other\.test\/mcp/u);
-    assert.match(declaration, /https:\/\/developers\.openai\.com\/mcp/u);
+    assert.match(declaration, /run-autodev-mcp\.sh\\" openaiDeveloperDocs/u);
     const catalogue = JSON.parse(readFileSync(path.join(options.codexHome, "provider-runtime", "mcp-servers.json"), "utf8")) as Record<
         string,
         { url?: string }
@@ -215,12 +234,25 @@ const HEADER_SECRET = "Bearer FIXTURE_SECRET";
 
 test("a canonical MCP write preserves header values and publishes only header names", async () => {
     // A server no role uses, so the role renderer is not asked to carry the
-    // header value this test is about.
-    const probe = (indent: string): string =>
+    // header value this test is about. Its registration is the gateway-facing
+    // adapter and its backend is the one the gateway reaches.
+    const adapter = (indent: string): string =>
+        [
+            '"headerProbe": {',
+            '  "command": "bash",',
+            '  "args": ["-lc", "exec \\"${AUTODEV_HOME:-$HOME/.autodev}/hooks/run-autodev-mcp.sh\\" headerProbe"]',
+            "},"
+        ]
+            .map((line) => indent + line)
+            .join("\n");
+    const backend = (indent: string): string =>
         ['"headerProbe": {', '  "url": "https://probe.example.test/mcp",', '  "headers": { "Authorization": "' + HEADER_SECRET + '" }', "},"]
             .map((line) => indent + line)
             .join("\n");
-    const declaration = DECLARATION.replaceAll(/("mcpServers": \{\n)/gu, (opening: string) => opening + probe(" ".repeat(4)) + "\n");
+    const declaration = DECLARATION.replaceAll(/("mcpServers": \{\n)/gu, (opening: string) => opening + adapter(" ".repeat(4)) + "\n").replaceAll(
+        /("gatewayBackends": \{\n)/gu,
+        (opening: string) => opening + backend(" ".repeat(4)) + "\n"
+    );
     const options = fixture(declaration);
     const catalog = await call("GET", "/control/mcps", options);
     const result = await call("PATCH", "/control/mcps/headerProbe", options, {

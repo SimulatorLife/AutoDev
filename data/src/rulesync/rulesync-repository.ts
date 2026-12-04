@@ -21,7 +21,7 @@ import {
     type RuleSyncValidationIssue,
     type SkillDefinition
 } from "@simulatorlife/autodev-core";
-import { applyEdits, type EditResult, type FormattingOptions, modify, parse, type ParseError, printParseErrorCode } from "jsonc-parser";
+import { applyEdits, type EditResult, type FormattingOptions, type JSONPath, modify, parse, type ParseError, printParseErrorCode } from "jsonc-parser";
 
 import { atomicWrite } from "../files/atomic-write.ts";
 import { COMMANDS_SOURCE, parseRuleSyncCommand, type RuleSyncCommand, RuleSyncCommandValidationError } from "./command-parser.ts";
@@ -590,21 +590,25 @@ function isMcpConfig(value: unknown): value is Record<string, unknown> {
     return isRecord(value) && (value.disabled === undefined || typeof value.disabled === "boolean");
 }
 
-function projectBaseMcpServer(config: Record<string, unknown>): MutableMcpServer {
+function projectBaseMcpServer(config: Record<string, unknown>, backend: Record<string, unknown> | undefined): MutableMcpServer {
+    // The gateway's backend is what the server reaches. A server the gateway
+    // proxies over HTTP is reported as that remote backend; a server the
+    // gateway launches is reported as the registration the client launches.
+    const effective = backend ?? config;
     const arguments_ =
-        Array.isArray(config.args) && config.args.every((argument) => typeof argument === "string") ? (config.args as string[]) : undefined;
-    const environmentKeys = isRecord(config.env) ? Object.keys(config.env).sort(COLLATOR.compare) : undefined;
+        Array.isArray(effective.args) && effective.args.every((argument) => typeof argument === "string") ? (effective.args as string[]) : undefined;
+    const environmentKeys = isRecord(effective.env) ? Object.keys(effective.env).sort(COLLATOR.compare) : undefined;
     const defaultToolsApprovalMode = typeof config.default_tools_approval_mode === "string" ? config.default_tools_approval_mode : undefined;
 
     return {
         enabled: config.disabled !== true,
-        transport: mcpTransport(config),
+        transport: mcpTransport(effective),
         targetOverrides: [],
-        ...(typeof config.command === "string" && { command: config.command }),
+        ...(typeof effective.command === "string" && { command: effective.command }),
         ...(arguments_ && { args: arguments_ }),
-        ...(typeof config.url === "string" && { url: config.url }),
+        ...(typeof effective.url === "string" && { url: effective.url }),
         ...(environmentKeys && { envKeys: environmentKeys }),
-        ...(typeof config.cwd === "string" && { cwd: config.cwd }),
+        ...(typeof effective.cwd === "string" && { cwd: effective.cwd }),
         ...(defaultToolsApprovalMode && { defaultToolsApprovalMode })
     };
 }
@@ -617,7 +621,10 @@ name it. The alternative -- a second pass that re-walks the same structures
 to find the fault -- is a second copy of the rules, and a second copy of a
 validation rule drifts toward accepting what the first one refuses.
 */
-function parseBaseMcpServers(declarations: Record<string, unknown>):
+function parseBaseMcpServers(
+    declarations: Record<string, unknown>,
+    backends: Record<string, unknown>
+):
     | {
           readonly servers: Map<string, MutableMcpServer>;
           readonly invalid: null;
@@ -643,7 +650,7 @@ function parseBaseMcpServers(declarations: Record<string, unknown>):
         if (!isMcpConfig(config)) {
             return { servers: null, invalid: { name, reason: "declaration" } };
         }
-        servers.set(name, projectBaseMcpServer(config));
+        servers.set(name, projectBaseMcpServer(config, isRecord(backends[name]) ? backends[name] : undefined));
     }
     return { servers, invalid: null };
 }
@@ -765,7 +772,8 @@ function parseMcpState(content: string): RuleSyncMcpState | null {
         };
     }
 
-    const { servers, invalid } = parseBaseMcpServers(declarations);
+    const backends = isRecord(document.gatewayBackends) ? document.gatewayBackends : {};
+    const { servers, invalid } = parseBaseMcpServers(declarations, backends);
     if (servers === null) {
         return {
             source,
@@ -827,7 +835,6 @@ A write owns the launch keys and leaves these alone: the enablement, the
 approval mode and the tool allowlist are the target's own settings, and a
 launch edit has no business changing them.
 */
-const MCP_GOVERNANCE_KEYS = ["disabled", "default_tools_approval_mode", "enabled_tools"] as const;
 
 type McpLaunchKeys = {
     command?: string;
@@ -900,7 +907,22 @@ function effectiveMcpEntry(base: Record<string, unknown> | undefined, override: 
 /**
 The keys a declaration spells a launch key with, in either spelling.
 */
-const MCP_LAUNCH_FILE_KEYS = ["command", "args", "cwd", "url", "bearer_token_env_var", "http_headers", "headers"] as const;
+
+/**
+The gateway-facing adapter every managed MCP registration launches.
+
+A client never launches a backend: it launches the shared gateway's client,
+which admits the launch directory as the workspace and relays the server's
+calls to the gateway's surface for the session's role. The declaration and
+the writes that maintain it use this one form, so no client configuration
+can drift into naming a backend of its own.
+*/
+export function gatewayAdapterLaunch(name: string): { readonly command: string; readonly args: readonly string[] } {
+    return {
+        command: "bash",
+        args: ["-lc", `exec "\${AUTODEV_HOME:-$HOME/.autodev}/hooks/run-autodev-mcp.sh" ${name}`]
+    };
+}
 
 const MCP_SERVER_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
 const MCP_TARGET_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
@@ -1018,40 +1040,17 @@ function mcpHttpHeadersKey(effective: Record<string, unknown>): string {
 }
 
 /**
-The entry a target that does not declare the server receives.
+The edits that write one server's gateway backend and its registration.
 
-RuleSync replaces a server wholesale for the target that declares one, so
-the entry is written complete: the shared entry's launch configuration and
-the target's own governance keys are carried over, and the write's own keys
-are applied on top.
-*/
-function mcpCreatedEntry(effective: Record<string, unknown>, update: NormalizedMcpLaunchUpdate): Record<string, unknown> {
-    const entry: Record<string, unknown> = {};
-    for (const key of MCP_LAUNCH_FILE_KEYS) {
-        const value = effective[key];
-        if (value !== undefined) entry[key] = value;
-    }
-    for (const key of MCP_GOVERNANCE_KEYS) {
-        const value = effective[key];
-        if (value !== undefined) entry[key] = value;
-    }
-    for (const [key, value] of Object.entries(update)) {
-        const fileKey = key === "http_headers" ? mcpHttpHeadersKey(entry) : key;
-        if (value === null) delete entry[fileKey];
-        else entry[fileKey] = value;
-    }
-    return entry;
-}
+The gateway owns a server's backend: the declaration's `gatewayBackends`
+section says which backend the gateway reaches and with which credential
+references, and the registration says that a client reaches it through the
+gateway. A write therefore lands in the gateway's section, and the
+registration it maintains is the gateway-facing adapter -- never a backend
+the client could launch itself.
 
-/**
-The edits that write one server's launch configuration.
-
-A target that already declares the server gets its launch keys edited one
-by one, so the rest of the entry -- its enablement, its approval mode, its
-tool allowlist, and any comment inside it -- is left as it is. A target
-that does not declare the server gets a complete entry: RuleSync replaces
-a server wholesale for the target that declares one, so an entry carrying
-only the changed key would take the server's launch configuration with it.
+A target that already declares the server keeps its enablement, approval
+mode and tool allowlist: only the launch keys are rewritten.
 */
 function mcpLaunchEdits(
     content: string,
@@ -1060,24 +1059,44 @@ function mcpLaunchEdits(
         readonly name: string;
         readonly effective: Record<string, unknown>;
         readonly hasOwnEntry: boolean;
+        readonly backend: Record<string, unknown>;
         readonly update: NormalizedMcpLaunchUpdate;
     }
 ): EditResult {
-    const entryPath = [input.target, "mcpServers", input.name];
     const options = { formattingOptions: JSONC_FORMATTING };
-    if (!input.hasOwnEntry) {
-        return modify(content, entryPath, mcpCreatedEntry(input.effective, input.update), options);
+    const adapter = gatewayAdapterLaunch(input.name);
+    // The registrations a client reads: the base declaration, and the target's
+    // own entry when it has one.
+    const registrationPaths: JSONPath[] = input.hasOwnEntry
+        ? [["mcpServers", input.name], [input.target, "mcpServers", input.name]]
+        : [["mcpServers", input.name]];
+    return [
+        // The gateway's own backend for this server.
+        ...modify(content, ["gatewayBackends", input.name], mcpBackendEntry(input.update, input.backend), options),
+        ...registrationPaths.flatMap((registrationPath) => modify(content, registrationPath, { ...adapter }, options))
+    ];
+}
+
+/**
+The gateway's backend entry one write produces.
+
+The launch keys are the backend's own: its URL and the credential
+references the gateway resolves in its own environment.
+*/
+function mcpBackendEntry(update: NormalizedMcpLaunchUpdate, backend: Record<string, unknown>): Record<string, unknown> {
+    const entry: Record<string, unknown> = {};
+    for (const key of ["url", "bearer_token_env_var"]) {
+        const value = backend[key];
+        if (value !== undefined) entry[key] = value;
     }
-    const edits: EditResult = [];
-    for (const [key, value] of Object.entries(input.update)) {
-        const fileKey = key === "http_headers" ? mcpHttpHeadersKey(input.effective) : key;
-        if (value === null) {
-            edits.push(...modify(content, [...entryPath, fileKey], undefined, options));
-            continue;
-        }
-        edits.push(...modify(content, [...entryPath, fileKey], value, options));
+    const headers = backend.headers ?? backend.http_headers;
+    if (isRecord(headers)) entry[mcpHttpHeadersKey(backend)] = headers;
+    for (const [key, value] of Object.entries(update)) {
+        const fileKey = key === "http_headers" ? mcpHttpHeadersKey(entry) : key;
+        if (value === null) delete entry[fileKey];
+        else entry[fileKey] = value;
     }
-    return edits;
+    return entry;
 }
 
 /**
@@ -1102,7 +1121,11 @@ function mcpLaunchConfig(name: string, content: string, target: string): McpServ
         targetServers !== null && Object.hasOwn(targetServers, name) ? targetServers[name] : undefined
     );
     if (entry === null) return { name };
-    return publishMcpLaunchConfig(name, mcpLaunchKeys(entry));
+    // What the gateway applies is the backend it owns; the registration a
+    // client reads is the gateway-facing adapter.
+    const backends = isRecord(document.gatewayBackends) ? document.gatewayBackends : {};
+    const backend = isRecord(backends[name]) ? backends[name] : undefined;
+    return publishMcpLaunchConfig(name, mcpLaunchKeys(backend ?? entry));
 }
 
 /**
@@ -1961,9 +1984,10 @@ export class RuleSyncRepository {
         }
 
         const base = isRecord(document.mcpServers) ? document.mcpServers : {};
+        const backends = isRecord(document.gatewayBackends) ? document.gatewayBackends : {};
         const overrides: Record<string, unknown> = {};
         for (const [name, value] of Object.entries(document)) {
-            if (name === "$schema" || name === "mcpServers" || !isRecord(value) || !isRecord(value.mcpServers)) continue;
+            if (["$schema", "mcpServers", "gatewayBackends"].includes(name) || !isRecord(value) || !isRecord(value.mcpServers)) continue;
             overrides[name] = value.mcpServers;
         }
         const targetOverrides = isRecord(overrides[target]) ? overrides[target] : {};
@@ -1975,7 +1999,10 @@ export class RuleSyncRepository {
                 const baseConfig = isRecord(base[name]) ? base[name] : undefined;
                 const entry = effectiveMcpEntry(baseConfig, Object.hasOwn(targetOverrides, name) ? targetOverrides[name] : undefined);
                 if (entry === null) return null;
-                const launch = mcpLaunchKeys(entry);
+                // What the gateway applies is the backend it owns; the
+                // registration a client reads is the gateway-facing adapter.
+                const backend = isRecord(backends[name]) ? backends[name] : undefined;
+                const launch = mcpLaunchKeys(backend ?? entry);
                 // A server the projection would drop is not part of the declared
                 // configuration: RuleSync writes a server that has no launch
                 // configuration and is not disabled as nothing at all, so declaring it
@@ -2082,6 +2109,7 @@ export class RuleSyncRepository {
             }
 
             const base = isRecord(document.mcpServers) ? document.mcpServers : {};
+            const backends = isRecord(document.gatewayBackends) ? document.gatewayBackends : {};
             const targetBlock = isRecord(document[target]) ? document[target] : null;
             const targetServers = targetBlock !== null && isRecord(targetBlock.mcpServers) ? targetBlock.mcpServers : null;
             const hasOwnEntry = targetServers !== null && Object.hasOwn(targetServers, name);
@@ -2089,12 +2117,18 @@ export class RuleSyncRepository {
             if (effective === null) {
                 throw new RuleSyncMcpValidationError(`MCP server "${name}" is not declared for the target "${target}".`);
             }
+            if (update.command !== undefined || update.args !== undefined || update.cwd !== undefined) {
+                throw new RuleSyncMcpValidationError(
+                    `The shared MCP gateway launches the servers it confines, so "${name}" cannot declare a process of its own. Declare a remote backend (url) instead.`
+                );
+            }
 
             const edits = mcpLaunchEdits(content, {
                 target,
                 name,
                 effective,
                 hasOwnEntry: hasOwnEntry && targetServers !== null,
+                backend: isRecord(backends[name]) ? (backends[name] as Record<string, unknown>) : {},
                 update
             });
             const updated = applyEdits(content, edits);

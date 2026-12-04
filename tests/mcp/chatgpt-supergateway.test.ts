@@ -212,11 +212,15 @@ test("remote Streamable HTTP descriptors render credential-free pool routes and 
     const pool = JSON.parse(renderChatgptBackendPoolConfig(remoteCatalogue, surfaces, "/project")).servers;
     assert.deepEqual(pool["orchestrator.openaiDeveloperDocs"], {
         kind: "remote",
+        role: "orchestrator",
+        server: "openaiDeveloperDocs",
         url: "https://developers.openai.com/mcp",
         tools: ["search_openai_docs"]
     });
     assert.deepEqual(pool["orchestrator.context7"], {
         kind: "remote",
+        role: "orchestrator",
+        server: "context7",
         url: "https://mcp.context7.com/mcp",
         bearer_token_env_var: "CONTEXT7_API_KEY",
         tools: ["resolve-library-id", "query-docs"]
@@ -591,6 +595,8 @@ test("pooled Supergateway config renders loopback Streamable HTTP upstreams pair
             },
             "orchestrator.context7": {
                 kind: "remote",
+                role: "orchestrator",
+                server: "context7",
                 url: "https://mcp.context7.com/mcp",
                 bearer_token_env_var: "CONTEXT7_API_KEY",
                 tools: ["query-docs"]

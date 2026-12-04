@@ -8,7 +8,14 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { parseJsoncObject } from "@simulatorlife/autodev-data/files";
+
 const root = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
+/**
+The server declarations the Codex target block carries.
+*/
+const codexMcpServers = (document: Record<string, unknown>): Record<string, Record<string, any>> =>
+    (document.codexcli as { mcpServers?: Record<string, Record<string, unknown>> } | undefined)?.mcpServers ?? {};
 const workflows = path.join(root, ".github", "workflows");
 const prompts = path.join(root, ".rulesync", "commands");
 const readWorkflow = (name: string): Promise<string> => readFile(path.join(workflows, name), "utf8");
@@ -360,8 +367,8 @@ test("MiniMax invocation configures headless OpenAI-compatible authentication", 
 test("local provider tooling resolves the playwright MCP from a pinned Runtime dependency", async () => {
     // `.rulesync/mcp.jsonc` is the only place the Playwright launch is declared;
     // role TOMLs carry only per-role settings and are rendered with it.
-    const mcpSource = JSON.parse(await readFile(path.join(root, ".rulesync", "mcp.jsonc"), "utf8"));
-    const playwright = mcpSource.codexcli.mcpServers.playwright;
+    const mcpSource = parseJsoncObject(await readFile(path.join(root, ".rulesync", "mcp.jsonc"), "utf8"), "mcp.jsonc");
+    const playwright = codexMcpServers(mcpSource).playwright!;
     assert.equal(playwright.command, "bash");
     assert.match(playwright.args.at(-1), /run-autodev-mcp\.sh" playwright$/);
     const configs = [path.join(root, ".rulesync", "mcp.jsonc")];
@@ -398,14 +405,14 @@ test("local provider tooling resolves the playwright MCP from a pinned Runtime d
 });
 
 test("the user-level MCP servers are self-sufficient, so no repository needs to redeclare them", async () => {
-    const source = JSON.parse(await readFile(path.join(root, ".rulesync", "mcp.jsonc"), "utf8"));
-    const mcpServers = source.codexcli.mcpServers;
+    const source = parseJsoncObject(await readFile(path.join(root, ".rulesync", "mcp.jsonc"), "utf8"), "mcp.jsonc");
+    const mcpServers = codexMcpServers(source);
     // Each server must carry every setting a project would otherwise re-add
     // locally. A project-local block shadows the user-level one by name, which is
     // how an unpinned `dlx @latest` override silently replaced the pinned
     // devDependency in a target repository.
     for (const server of ["lsp", "playwright"]) {
-        const settings = mcpServers[server];
+        const settings = mcpServers[server]!;
         assert.equal(settings.command, "bash", server);
         assert.match(settings.args.at(-1), /run-autodev-mcp\.sh"/, server);
         assert.equal(settings.default_tools_approval_mode, "approve", server);
@@ -422,9 +429,9 @@ test("root website research uses native search while Playwright stays role-scope
             .join("\n")
     ) as { codexcli?: { tools?: { web_search?: boolean } } };
     assert.equal(permissions.codexcli?.tools?.web_search, false);
-    const mcp = JSON.parse(await readFile(path.join(root, ".rulesync", "mcp.jsonc"), "utf8"));
-    assert.equal(Boolean(mcp.codexcli.mcpServers.playwright.disabled), true);
-    assert.equal(Boolean(mcp.codexcli.mcpServers.exa.disabled), true);
+    const mcp = parseJsoncObject(await readFile(path.join(root, ".rulesync", "mcp.jsonc"), "utf8"), "mcp.jsonc");
+    assert.equal(Boolean(codexMcpServers(mcp).playwright?.disabled), true);
+    assert.equal(Boolean(codexMcpServers(mcp).exa?.disabled), true);
     for (const role of ["docs-researcher", "smart", "orchestrator"]) {
         const source = await readFile(path.join(root, "agents", "roles", `${role}.toml`), "utf8");
         assert.match(source, /web_search = false/, role);

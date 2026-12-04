@@ -7,6 +7,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { compareStrings } from "@simulatorlife/autodev-core";
+import { parseJsoncObject } from "@simulatorlife/autodev-data/files";
 import { parse } from "smol-toml";
 
 type JsonObject = Record<string, unknown>;
@@ -35,7 +36,9 @@ function readJson(path: string): JsonObject {
     return JSON.parse(readFileSync(path, "utf8")) as JsonObject;
 }
 function source(): JsonObject {
-    return readJson(mcpSource);
+    // The canonical declaration is JSONC: it documents the gateway's backend
+    // section next to the registrations it projects.
+    return parseJsoncObject(readFileSync(mcpSource, "utf8"), mcpSource);
 }
 function serverMap(value: unknown): Record<string, McpServer> {
     assert.ok(value && typeof value === "object" && !Array.isArray(value));
@@ -115,7 +118,7 @@ test("source declares each launch definition consistently", () => {
     const shared = serverMap(document.mcpServers);
     assert.deepEqual(
         Object.keys(document).sort(compareStrings),
-        ["$schema", "antigravity-cli", "claudecode", "codexcli", "copilotcli", "mcpServers"].sort(compareStrings)
+        ["$schema", "antigravity-cli", "claudecode", "codexcli", "copilotcli", "gatewayBackends", "mcpServers"].sort(compareStrings)
     );
     assert.deepEqual(Object.keys(shared).sort(compareStrings), [
         "cocoindex-code",
@@ -132,13 +135,23 @@ test("source declares each launch definition consistently", () => {
         "playwright",
         "xacpx"
     ]);
-    assert.equal(shared.context7?.url, "https://mcp.context7.com/mcp");
-    assert.equal(shared.context7?.bearer_token_env_var, "CONTEXT7_API_KEY");
-    assert.equal(shared.googleDeveloperKnowledge?.url, "https://developerknowledge.googleapis.com/mcp");
-    assert.deepEqual(shared.googleDeveloperKnowledge?.headers, {
+    // The gateway owns the remote backends; the declaration names them apart
+    // from the registrations clients project.
+    const backends = serverMap(document.gatewayBackends);
+    assert.deepEqual(Object.keys(backends).sort(compareStrings), [
+        "context7",
+        "exa",
+        "googleDeveloperKnowledge",
+        "openaiDeveloperDocs"
+    ]);
+    assert.equal(backends.context7?.url, "https://mcp.context7.com/mcp");
+    assert.equal(backends.context7?.bearer_token_env_var, "CONTEXT7_API_KEY");
+    assert.equal(backends.googleDeveloperKnowledge?.url, "https://developerknowledge.googleapis.com/mcp");
+    assert.deepEqual(backends.googleDeveloperKnowledge?.headers, {
         "X-Goog-Api-Key": "${GOOGLE_DEVELOPER_KNOWLEDGE_API_KEY}"
     });
-    assert.equal(shared.exa?.url, "https://mcp.exa.ai/mcp");
+    assert.equal(backends.exa?.url, "https://mcp.exa.ai/mcp");
+    assert.equal(backends.openaiDeveloperDocs?.url, "https://developers.openai.com/mcp");
     for (const target of ["codexcli", "claudecode", "copilotcli", "antigravity-cli"]) {
         const targetServers = declared(target);
         assert.deepEqual(
@@ -154,11 +167,26 @@ test("source declares each launch definition consistently", () => {
                 assert.equal(server.command, "bash");
                 assert.deepEqual(server.args, ["-lc", `${launchCommand}${name}`]);
             }
+            // No client registration names a backend: every managed server
+            // reaches its backend through the shared gateway.
+            assert.equal(Object.hasOwn(server, "url"), false, `${target}/${name}`);
+            assert.equal(Object.hasOwn(server, "bearer_token_env_var"), false, `${target}/${name}`);
             if (Object.hasOwn(shared, name)) {
-                for (const key of ["command", "args", "url"]) assert.deepEqual(server[key], shared[name]?.[key]);
+                for (const key of ["command", "args"]) assert.deepEqual(server[key], shared[name]?.[key]);
             }
         }
     }
+    // Every gateway backend is a registered server, and every registered
+    // server that is not a local backend declares the remote one it owns.
+    for (const name of Object.keys(backends)) {
+        assert.ok(Object.hasOwn(shared, name), name);
+    }
+    assert.deepEqual(
+        Object.keys(shared)
+            .filter((name) => !Object.hasOwn(backends, name))
+            .sort(compareStrings),
+        ["cocoindex-code", "codegraphcontext", "commands", "filesystem", "github", "lsp", "playtest", "playwright", "xacpx"]
+    );
 });
 
 test("Codex projection matches the Codex declaration without mutating the portable source", () => {

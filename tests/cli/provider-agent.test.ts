@@ -1383,7 +1383,7 @@ test("provider-agent help is a successful typed CLI path", () => {
     assert.match(output, /Usage: run-provider-agent\.sh/);
 });
 
-test("provider agent injects CONTEXT7_API_KEY only into context7 roles with Keychain and override precedence", async () => {
+test("the provider agent never carries a remote MCP credential into the model process", async () => {
     const f = fixture();
     try {
         const documentationRoleFile = join(f.env.CODEX_HOME!, "agents", "docs-researcher.toml");
@@ -1396,8 +1396,12 @@ test("provider agent injects CONTEXT7_API_KEY only into context7 roles with Keyc
         const credentialFile = join(f.root, "provider.env");
         writeFileSync(
             credentialFile,
-            ["MINIMAX_API_KEY=minimax-from-file", "CONTEXT7_API_KEY=ctx7-from-file", "AUTODEV_CHATGPT_TUNNEL_API_KEY=tunnel-from-file"].join("\n") +
-                "\n",
+            [
+                "MINIMAX_API_KEY=minimax-from-file",
+                "CONTEXT7_API_KEY=ctx7-from-file",
+                "GOOGLE_DEVELOPER_KNOWLEDGE_API_KEY=google-from-file",
+                "AUTODEV_CHATGPT_TUNNEL_API_KEY=tunnel-from-file"
+            ].join("\n") + "\n",
             { mode: 0o600 }
         );
         const calls: Array<{ env: NodeJS.ProcessEnv }> = [];
@@ -1411,6 +1415,7 @@ test("provider agent injects CONTEXT7_API_KEY only into context7 roles with Keyc
             ...f.env,
             MINIMAX_API_KEY: undefined,
             CONTEXT7_API_KEY: undefined,
+            GOOGLE_DEVELOPER_KNOWLEDGE_API_KEY: undefined,
             AUTODEV_CHATGPT_TUNNEL_API_KEY: undefined,
             CODEX_ENV_FILE: credentialFile
         };
@@ -1422,7 +1427,11 @@ test("provider agent injects CONTEXT7_API_KEY only into context7 roles with Keyc
             ),
             0
         );
-        assert.equal(calls[0]?.env.CONTEXT7_API_KEY, "ctx7-from-file");
+        // The shared gateway resolves the remote servers' credentials in its
+        // own environment. A model process never holds one, even for the role
+        // whose contract grants that server.
+        assert.equal(calls[0]?.env.CONTEXT7_API_KEY, undefined);
+        assert.equal(calls[0]?.env.GOOGLE_DEVELOPER_KNOWLEDGE_API_KEY, undefined);
         assert.equal(calls[0]?.env.MINIMAX_API_KEY, undefined);
         assert.equal(calls[0]?.env.AUTODEV_CHATGPT_TUNNEL_API_KEY, undefined);
 
@@ -1450,10 +1459,12 @@ test("provider agent injects CONTEXT7_API_KEY only into context7 roles with Keyc
                 ),
                 0
             );
-            assert.equal(calls[1]?.env.CONTEXT7_API_KEY, "ctx7-from-keychain");
+            assert.equal(calls[1]?.env.CONTEXT7_API_KEY, undefined);
             assert.equal(calls[1]?.env.MINIMAX_API_KEY, undefined);
             assert.equal(calls[1]?.env.AUTODEV_CHATGPT_TUNNEL_API_KEY, undefined);
 
+            // An explicit override in the environment does not reach the model
+            // process either.
             assert.equal(
                 await runProviderAgent(
                     ["--role", "docs-researcher", "--cwd", join(f.root, "workspace"), "--prompt-file", promptFile],
@@ -1462,7 +1473,7 @@ test("provider agent injects CONTEXT7_API_KEY only into context7 roles with Keyc
                 ),
                 0
             );
-            assert.equal(calls[2]?.env.CONTEXT7_API_KEY, "ctx7-explicit-override");
+            assert.equal(calls[2]?.env.CONTEXT7_API_KEY, undefined);
         }
     } finally {
         rmSync(f.root, { recursive: true, force: true });

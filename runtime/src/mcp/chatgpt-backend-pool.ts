@@ -310,6 +310,17 @@ const pooledLocalBackendSchema = z
 const pooledRemoteBackendSchema = z
     .object({
         kind: z.literal("remote"),
+        /**
+    The role whose contract publishes this backend. A remote backend has no
+    workspace of its own, so its authority is the caller's grant for this
+    role: the pool refuses a call whose grant or conversation names another.
+    */
+        role: z.string().regex(/^[a-z0-9-]+$/u),
+        /**
+    The canonical MCP server this backend serves, for attribution and
+    diagnostics.
+    */
+        server: z.string().min(1),
         url: z.string().min(1),
         bearer_token_env_var: z
             .string()
@@ -725,6 +736,7 @@ interface ControllerDiscoveryOptions {
 class PooledBackendController {
     private readonly spec: PooledBackendSpec;
     private readonly workspaceControl: WorkspaceControl | undefined;
+    private readonly admission: GatewayAdmission | undefined;
     private readonly changeExternalWorkspace: ChatgptBackendPoolOptions["changeExternalWorkspace"];
     private readonly isExternalSwitching: ChatgptBackendPoolOptions["isExternalSwitching"];
     private readonly inspectScopeActivity: ChatgptBackendPoolOptions["inspectScopeActivity"];
@@ -784,6 +796,7 @@ class PooledBackendController {
         this.name = name;
         this.spec = spec;
         this.workspaceControl = options.admission?.workspaceControl;
+        this.admission = options.admission;
         this.changeExternalWorkspace = options.changeExternalWorkspace;
         this.isExternalSwitching = options.isExternalSwitching;
         this.inspectScopeActivity = options.inspectScopeActivity;
@@ -2053,6 +2066,38 @@ class PooledBackendController {
         return this.spec.kind === WORKSPACE_CONTROL_BACKEND_KIND && hasGoalUiResource(this.allowed);
     }
 
+    /**
+  A remote backend is shared by every session of its role and has no
+  workspace of its own, so the caller's own grant is its authority: a local
+  surface requires a session grant for the server's role, a published
+  surface a conversation authorized for that role. A static registration
+  alone never confers execution authority over a remote backend.
+    */
+    private remoteAuthorizationFailure(message: JsonRecord): string | null {
+        if (this.spec.kind !== "remote") return null;
+        const role = this.spec.role;
+        const parameters = isRecord(message.params) ? message.params : {};
+        const meta = isRecord(parameters._meta) ? parameters._meta : {};
+        if (this.name.startsWith("local.")) {
+            const admission = this.admission;
+            if (!admission) return `${this.spec.server} needs gateway admission, which is not configured`;
+            const claims = verifySessionGrant(admission.secret, meta[SESSION_GRANT_META_KEY]);
+            if (!claims) return `${this.spec.server} needs a valid AutoDev session grant (_meta "${SESSION_GRANT_META_KEY}").`;
+            if (claims.role !== role) return `This session's grant is for the ${claims.role} role, not ${role}.`;
+            return null;
+        }
+        const conversationKey = chatgptConversationKey(meta);
+        if (!conversationKey) {
+            return `${this.spec.server} requires a platform conversation identity (_meta "${CHATGPT_CONVERSATION_META_KEY}").`;
+        }
+        const claims = this.admission?.resolveExternal?.(conversationKey, role) ?? null;
+        if (!claims) {
+            return `External conversation ${conversationKey} (role ${role}) is not authorized for a workspace.`;
+        }
+        if (claims.role !== role) return `This conversation's grant is for the ${claims.role} role, not ${role}.`;
+        return null;
+    }
+
     async handleRequest(
         message: JsonRecord,
         sessionId: string | null,
@@ -2094,6 +2139,14 @@ class PooledBackendController {
 
         if (method === "ping") {
             return { jsonrpc: "2.0", id, result: {} };
+        }
+
+        // A remote backend is shared by every session of its role, so its
+        // authority is the caller's own grant, verified before the request
+        // reaches the backend.
+        if (method === TOOL_CALL_METHOD || method.startsWith("tasks/")) {
+            const refusal = this.remoteAuthorizationFailure(message);
+            if (refusal) return errorResponse(id, refusal);
         }
 
         if (method === "initialize") {

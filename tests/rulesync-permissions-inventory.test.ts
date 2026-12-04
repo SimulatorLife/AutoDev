@@ -201,7 +201,9 @@ test("Codex Rulesync permissions are consolidated while subagent generation rema
     // The retired `chatgpt` contract entry must not come back.
     assert.equal(Object.hasOwn(providers, "chatgpt"), false);
     const mcpTargets = asObject(rulesyncMcp);
-    const providerTargets = Object.keys(mcpTargets).filter((name) => name !== "$schema" && name !== "mcpServers");
+    // `gatewayBackends` is the gateway's own backend section, not a client's
+    // target block.
+    const providerTargets = Object.keys(mcpTargets).filter((name) => !["$schema", "mcpServers", "gatewayBackends"].includes(name));
     for (const target of providerTargets) {
         const servers = asObject(asObject(mcpTargets[target]).mcpServers);
         assert.equal(Object.hasOwn(servers, "autodev_spawn"), false, `${target} must not declare a separate spawn server`);

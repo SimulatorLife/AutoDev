@@ -9,8 +9,10 @@ import { McpError } from "@modelcontextprotocol/sdk/types.js";
 
 import { startChatgptBackendPool } from "../src/mcp/chatgpt-backend-pool.ts";
 import { createRemoteMcpTransport, remoteTransportErrorMessage } from "../src/mcp/remote-transport.ts";
+import { issueSessionGrant, newGrantSession, SESSION_GRANT_META_KEY } from "../src/mcp/session-grant.ts";
 
 const SECRET = "synthetic-private-credential-fixture";
+const ADMISSION_SECRET = "synthetic-gateway-admission-secret";
 const RPC_ERROR = -32_042;
 
 test("remote transport diagnostics never expose raw URLs or exception contents", () => {
@@ -122,12 +124,13 @@ async function remoteFixture() {
     };
 }
 
-async function assertRemoteBehavior(client: Client): Promise<void> {
+async function assertRemoteBehavior(client: Client, grant: string): Promise<void> {
     assert.deepEqual(
         (await client.listTools()).tools.map((tool) => tool.name),
         ["fixture"]
     );
-    const call = (mode: string) => client.callTool({ name: "fixture", arguments: { mode } });
+    const call = (mode: string) =>
+        client.callTool({ name: "fixture", arguments: { mode }, _meta: { [SESSION_GRANT_META_KEY]: grant } });
     await assert.rejects(
         call("http"),
         (error: unknown) =>
@@ -160,8 +163,10 @@ test("the warm MCP pool redacts upstream HTTP and JSON-RPC diagnostics", { timeo
             {
                 version: 1,
                 servers: {
-                    "orchestrator.fixture": {
+                    "local.orchestrator.fixture": {
                         kind: "remote",
+                        role: "orchestrator",
+                        server: "fixture",
                         url: fixture.url,
                         bearer_token_env_var: "FIXTURE_TOKEN",
                         tools: ["fixture"]
@@ -170,15 +175,27 @@ test("the warm MCP pool redacts upstream HTTP and JSON-RPC diagnostics", { timeo
             },
             {
                 gatewayEnv: {},
-                secretEnv: { FIXTURE_TOKEN: SECRET }
+                secretEnv: { FIXTURE_TOKEN: SECRET },
+                admission: {
+                    secret: ADMISSION_SECRET,
+                    catalogueWorkspace: process.cwd(),
+                    provision: () => {
+                        throw new Error("a remote backend provisions no workspace");
+                    }
+                }
             }
         );
         await client.connect(
-            new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${pool.port}/mcp/orchestrator.fixture`), {
+            new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${pool.port}/mcp/local.orchestrator.fixture`), {
                 requestInit: { headers: { Authorization: `Bearer ${pool.token}` } }
             })
         );
-        await assertRemoteBehavior(client);
+        const grant = issueSessionGrant(ADMISSION_SECRET, {
+            workspace: process.cwd(),
+            role: "orchestrator",
+            session: newGrantSession()
+        });
+        await assertRemoteBehavior(client, grant);
     } finally {
         await client.close().catch(() => {});
         await pool?.close();

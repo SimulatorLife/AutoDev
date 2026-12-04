@@ -2631,17 +2631,17 @@ test("Control API surfaces all 13 typed resource families", async () => {
         const context7 = mcps.body.servers.find((server: { name: string }) => server.name === "context7");
         assert.ok(context7);
         assert.equal(context7.enabled, true);
-        assert.deepEqual(context7.targetOverrides, [{ target: "codexcli", enabled: false }]);
+        assert.deepEqual(context7.targetOverrides, [{ target: "codexcli", enabled: false, defaultToolsApprovalMode: "approve" }]);
         const googleDeveloperKnowledge = mcps.body.servers.find((server: { name: string }) => server.name === "googleDeveloperKnowledge");
         assert.ok(googleDeveloperKnowledge);
         assert.equal(googleDeveloperKnowledge.enabled, true);
         assert.equal(googleDeveloperKnowledge.url, "https://developerknowledge.googleapis.com/mcp");
-        assert.deepEqual(googleDeveloperKnowledge.targetOverrides, [{ target: "codexcli", enabled: false }]);
+        assert.deepEqual(googleDeveloperKnowledge.targetOverrides, [{ target: "codexcli", enabled: false, defaultToolsApprovalMode: "approve" }]);
         const exa = mcps.body.servers.find((server: { name: string }) => server.name === "exa");
         assert.ok(exa);
         assert.equal(exa.enabled, true);
         assert.equal(exa.url, "https://mcp.exa.ai/mcp");
-        assert.deepEqual(exa.targetOverrides, [{ target: "codexcli", enabled: false }]);
+        assert.deepEqual(exa.targetOverrides, [{ target: "codexcli", enabled: false, defaultToolsApprovalMode: "approve" }]);
         // The public /control/mcps summary omits authentication headers and env
         // var names so no credential or auth reference leaks into the listing.
         assert.doesNotMatch(JSON.stringify(mcps.body), /CONTEXT7_API_KEY|GOOGLE_DEVELOPER_KNOWLEDGE_API_KEY|MCP_TOKEN|bearer_token/u);

@@ -401,6 +401,63 @@ test("bridge MCP catalogues are deterministic and preserve launch authentication
     }
 });
 
+test("the gateway catalogue keeps the remote backends the clients never name", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "autodev-mcp-gateway-backends-"));
+    try {
+        const source = join(directory, "mcp.jsonc");
+        await writeFile(
+            source,
+            [
+                "{",
+                '  "mcpServers": {',
+                '    "filesystem": { "command": "bash", "args": ["-lc", "adapter filesystem"] },',
+                '    "context7": { "command": "bash", "args": ["-lc", "adapter context7"] }',
+                "  },",
+                '  "gatewayBackends": {',
+                '    "context7": { "url": "https://mcp.context7.com/mcp", "bearer_token_env_var": "CONTEXT7_API_KEY" }',
+                "  }",
+                "}"
+            ].join("\n")
+        );
+        const catalogue = JSON.parse(renderBridgeMcpCatalogue(source)) as Record<string, Record<string, unknown>>;
+        // The catalogue is the gateway's own view: the remote backend and its
+        // credential reference, never the client's adapter.
+        assert.deepEqual(catalogue.context7, {
+            url: "https://mcp.context7.com/mcp",
+            bearer_token_env_var: "CONTEXT7_API_KEY"
+        });
+        assert.deepEqual(catalogue.filesystem, { command: "bash", args: ["-lc", "adapter filesystem"] });
+
+        // A registration that names a backend would reach it directly.
+        const bypassing = join(directory, "bypass.jsonc");
+        await writeFile(
+            bypassing,
+            '{ "mcpServers": { "context7": { "url": "https://mcp.context7.com/mcp" } } }'
+        );
+        assert.throws(
+            () => renderBridgeMcpCatalogue(bypassing),
+            /declares a backend URL for context7/u
+        );
+
+        // A backend for a server nobody registers is unreachable configuration.
+        const orphaned = join(directory, "orphan.jsonc");
+        await writeFile(
+            orphaned,
+            '{ "mcpServers": {}, "gatewayBackends": { "context7": { "url": "https://mcp.context7.com/mcp" } } }'
+        );
+        assert.throws(() => renderBridgeMcpCatalogue(orphaned), /declares no mcpServers/u);
+
+        const unregistered = join(directory, "unregistered.jsonc");
+        await writeFile(
+            unregistered,
+            '{ "mcpServers": { "filesystem": { "command": "bash" } }, "gatewayBackends": { "context7": { "url": "https://mcp.context7.com/mcp" } } }'
+        );
+        assert.throws(() => renderBridgeMcpCatalogue(unregistered), /unregistered server: context7/u);
+    } finally {
+        await rm(directory, { recursive: true, force: true });
+    }
+});
+
 test("execution-contract provider delegation is explicit and rejects legacy fields", () => {
     assert.deepEqual(
         validateProviderContracts({

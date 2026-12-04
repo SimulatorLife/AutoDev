@@ -15,7 +15,7 @@ import { declaredRoleNames, hasRoleContract, providerCapabilities, roleContract 
 import { gitCommitIdentityEnv } from "@simulatorlife/autodev-runtime/shared/git-commit-identity";
 import { managedToolchainPath } from "@simulatorlife/autodev-runtime/shared/managed-toolchain";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
-import { readRuntimeSecret, resolveManagedSecret } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
+import { readRuntimeSecret } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
 import { resolveRuntimeSourcePath, resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 import { runCommand } from "@simulatorlife/autodev-runtime/shared/subprocess";
 
@@ -564,20 +564,11 @@ function providerCodexEnvironment(
             delete providerEnvironment[key];
         }
     }
-    if (roleContract(options.role).mcp.includes("context7")) {
-        const context7Key = resolveManagedSecret("CONTEXT7_API_KEY", providerEnvironment);
-        if (context7Key) providerEnvironment.CONTEXT7_API_KEY = context7Key;
-    } else {
-        delete providerEnvironment.CONTEXT7_API_KEY;
-    }
-    if (roleContract(options.role).mcp.includes("googleDeveloperKnowledge")) {
-        const googleDocumentationKey = resolveManagedSecret("GOOGLE_DEVELOPER_KNOWLEDGE_API_KEY", providerEnvironment);
-        if (googleDocumentationKey) {
-            providerEnvironment.GOOGLE_DEVELOPER_KNOWLEDGE_API_KEY = googleDocumentationKey;
-        }
-    } else {
-        delete providerEnvironment.GOOGLE_DEVELOPER_KNOWLEDGE_API_KEY;
-    }
+    // The shared MCP gateway owns the remote servers' credentials. A model
+    // process never holds them: it reaches every managed MCP server through
+    // the gateway, which resolves its own credentials.
+    delete providerEnvironment.CONTEXT7_API_KEY;
+    delete providerEnvironment.GOOGLE_DEVELOPER_KNOWLEDGE_API_KEY;
     if (options.role === BROWSER_TESTER_ROLE) {
         return browserTesterEnvironment(options, providerEnvironment, executionEnvironment);
     }
