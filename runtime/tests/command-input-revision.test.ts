@@ -11,9 +11,10 @@ import {
     COMMAND_INPUT_PROBE,
     commandInputObservation,
     observeCommandWorkspaceRevision,
+    observeWithRaceRecovery,
     workspaceDigestFromCommandInputs,
-    workspaceDigestFromRevision
-} from "../src/mcp/command-input-revision.ts";
+    workspaceDigestFromRevision,
+    type WorkspaceRevisionObservation} from "../src/mcp/command-input-revision.ts";
 import type { CommandDefinition } from "../src/mcp/commands-catalogue.ts";
 import { type ApprovedCommandScope, commandSandboxProfile, runApprovedCommand } from "../src/mcp/commands-execution.ts";
 
@@ -32,7 +33,7 @@ function runProbe(
     roots: readonly string[],
     maxEntries = 1000,
     maxBytes = 100_000,
-    generatedOutputs: readonly { readonly path: string; readonly kind: "file" | "directory" }[] = []
+    generatedOutputs: readonly { readonly path: string; readonly kind: "file" | "directory" | "isolated" }[] = []
 ): { readonly output: string; readonly revision: string; readonly diagnostics: Record<string, unknown> } {
     const cacheFile = path.join(path.dirname(roots[0]!), "revision-cache.json.gz");
     const arguments_ = [
@@ -41,6 +42,7 @@ function runProbe(
         COMMAND_INPUT_PROBE,
         String(maxEntries),
         String(maxBytes),
+        "60000",
         cacheFile,
         "[]",
         JSON.stringify(generatedOutputs),
@@ -79,7 +81,7 @@ function revision(
     roots: readonly string[],
     maxEntries = 1000,
     maxBytes = 100_000,
-    generatedOutputs: readonly { readonly path: string; readonly kind: "file" | "directory" }[] = []
+    generatedOutputs: readonly { readonly path: string; readonly kind: "file" | "directory" | "isolated" }[] = []
 ): string {
     return runProbe(roots, maxEntries, maxBytes, generatedOutputs).revision;
 }
@@ -441,3 +443,236 @@ test(
         }
     }
 );
+
+test("a dangling link is a stable input, and its target appearing is a change", () => {
+    const { workspace, dispose } = fixture();
+    try {
+        mkdirSync(path.join(workspace, "node_modules"));
+        // A hoisted dependency link left pointing into a removed worktree.
+        symlinkSync("../../removed-worktree/node_modules/dependency", path.join(workspace, "node_modules", "dependency"));
+        writeFileSync(path.join(workspace, "source.ts"), "export {};");
+        const before = revision([workspace]);
+        assert.equal(revision([workspace]), before);
+
+        mkdirSync(path.join(path.dirname(workspace), "removed-worktree", "node_modules", "dependency"), { recursive: true });
+        assert.throws(() => revision([workspace]), { stderr: "uncovered_link" });
+    } finally {
+        dispose();
+    }
+});
+
+test("an isolated path is outside the inputs, but its own path stays checked", () => {
+    const { workspace, dispose } = fixture();
+    const isolated = [{ path: "tmp", kind: "isolated" as const }];
+    try {
+        writeFileSync(path.join(workspace, "source.ts"), "export {};");
+        mkdirSync(path.join(workspace, "tmp"));
+        writeFileSync(path.join(workspace, "tmp", "report.json"), "{}");
+        symlinkSync("../tmp/report.json", path.join(workspace, "report-link.json"));
+        const before = revision([workspace], 1000, 100_000, isolated);
+
+        // Concurrent scratch activity there is not an input.
+        writeFileSync(path.join(workspace, "tmp", "report.json"), '{"changed":true}');
+        mkdirSync(path.join(workspace, "tmp", "agent-validation"));
+        writeFileSync(path.join(workspace, "tmp", "agent-validation", "copy.ts"), "export {};");
+        assert.equal(revision([workspace], 1000, 100_000, isolated), before);
+
+        // Without the declaration every one of those entries is an input.
+        assert.notEqual(revision([workspace]), revision([workspace], 1000, 100_000, isolated));
+
+        writeFileSync(path.join(workspace, "source.ts"), "export const changed = true;");
+        assert.notEqual(revision([workspace], 1000, 100_000, isolated), before);
+
+        rmSync(path.join(workspace, "tmp"), { recursive: true });
+        symlinkSync("source.ts", path.join(workspace, "tmp"));
+        assert.throws(() => revision([workspace], 1000, 100_000, isolated), { stderr: "unsupported_input" });
+    } finally {
+        dispose();
+    }
+});
+
+test(
+    "an approved command cannot read or write its isolated paths",
+    { skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec") },
+    async () => {
+        const { root, workspace, dispose } = fixture();
+        const scratch = path.join(root, "scratch");
+        const cache = path.join(root, "cache");
+        mkdirSync(scratch, { mode: 0o700 });
+        mkdirSync(cache, { mode: 0o700 });
+        const shell = realpathSync("/bin/sh");
+        const scope: ApprovedCommandScope = {
+            workspace,
+            scratch,
+            cache,
+            toolchainRoots: [path.dirname(shell), path.dirname(realpathSync(process.execPath))],
+            executables: { sh: shell }
+        };
+        const run = (script: string) => {
+            const definition: CommandDefinition = {
+                description: "Probe isolation",
+                executable: "sh",
+                args: ["-c", script],
+                parameters: {},
+                timeoutMs: 3000,
+                executionClass: "validation",
+                concurrency: "exclusive",
+                coalescing: "verified_inputs",
+                isolatedPaths: ["tmp"]
+            };
+            return runApprovedCommand("isolation", definition, definition.args, scope, AbortSignal.timeout(10_000));
+        };
+        try {
+            mkdirSync(path.join(workspace, "tmp"));
+            writeFileSync(path.join(workspace, "tmp", "secret.txt"), "scratch");
+            writeFileSync(path.join(workspace, "source.ts"), "export {};");
+            assert.equal((await run("cat source.ts")).status, "succeeded");
+            const read = await run("cat tmp/secret.txt");
+            assert.equal(read.status, "failed");
+            assert.match(read.stderr, /not permitted/u);
+            assert.equal((await run("ls tmp")).status, "failed");
+            assert.equal((await run("echo x > tmp/new.txt")).status, "failed");
+            assert.equal(existsSync(path.join(workspace, "tmp", "new.txt")), false);
+        } finally {
+            dispose();
+        }
+    }
+);
+
+test(
+    "package-manager churn in a toolchain root does not change the execution identity",
+    { skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec") },
+    async () => {
+        const { root, workspace, dispose } = fixture();
+        const scratch = path.join(root, "scratch");
+        const cache = path.join(root, "cache");
+        const toolchain = path.join(root, "pnpm-home");
+        mkdirSync(scratch, { mode: 0o700 });
+        mkdirSync(cache, { mode: 0o700 });
+        mkdirSync(path.join(toolchain, "bin"), { recursive: true });
+        const node = realpathSync(process.execPath);
+        const scope: ApprovedCommandScope = {
+            workspace,
+            scratch,
+            cache,
+            toolchainRoots: [toolchain, path.join(toolchain, "bin"), path.dirname(node)],
+            executables: { node }
+        };
+        const definition: CommandDefinition = {
+            description: "Validate",
+            executable: "node",
+            args: ["--version"],
+            parameters: {},
+            timeoutMs: 3000,
+            executionClass: "validation",
+            concurrency: "exclusive",
+            coalescing: "verified_inputs"
+        };
+        try {
+            writeFileSync(path.join(workspace, "source.ts"), "export {};");
+            const observation = commandInputObservation("catalogue-revision", "validate", definition, definition.args, scope);
+            assert.ok(observation);
+            const before = await observation.revision(AbortSignal.timeout(10_000));
+            assert.ok(before, JSON.stringify(observation.diagnostics?.()));
+            // pnpm creates and removes `_tmp_*` entries in its home on every run.
+            mkdirSync(path.join(toolchain, "_tmp_1234_abcdef"));
+            rmSync(path.join(toolchain, "_tmp_1234_abcdef"), { recursive: true });
+            writeFileSync(path.join(toolchain, ".DS_Store"), "x");
+            assert.equal(await observation.revision(AbortSignal.timeout(10_000)), before);
+            assert.equal(observation.failure?.(), undefined);
+        } finally {
+            dispose();
+        }
+    }
+);
+
+test("a raced observation pass is repeated within the original deadline only", async () => {
+    const raced: WorkspaceRevisionObservation = {
+        revision: null,
+        failure: "input_changed",
+        diagnostics: {
+            purpose: "command_coalescing",
+            stage: "coverage",
+            classification: "filesystem_race",
+            elapsedMs: 1,
+            entriesInspected: 1,
+            bytesProcessed: 0,
+            cacheHits: 0,
+            cacheMisses: 0,
+            inputClass: "vcs"
+        }
+    };
+    const settled: WorkspaceRevisionObservation = { revision: "a".repeat(64), diagnostics: { ...raced.diagnostics!, stage: "complete" } };
+    const budgets: number[] = [];
+    let passes = 0;
+    const recovered = await observeWithRaceRecovery(1000, undefined, (remainingMs) => {
+        budgets.push(remainingMs);
+        return Promise.resolve(++passes < 2 ? raced : settled);
+    });
+    assert.equal(recovered.revision, "a".repeat(64));
+    assert.equal(recovered.diagnostics?.attempts, 2);
+    assert.ok(budgets[1]! <= 1000);
+
+    passes = 0;
+    const unsettled = await observeWithRaceRecovery(1000, undefined, () => {
+        passes++;
+        return Promise.resolve(raced);
+    });
+    assert.equal(unsettled.failure, "input_changed");
+    assert.equal(unsettled.diagnostics?.attempts, 3);
+    assert.equal(passes, 3);
+
+    passes = 0;
+    const other = await observeWithRaceRecovery(1000, undefined, () => {
+        passes++;
+        return Promise.resolve({ revision: null, failure: "entry_limit" } as const);
+    });
+    assert.equal(other.failure, "entry_limit");
+    assert.equal(passes, 1);
+});
+
+test("a failed pass names the kind of input it stopped at, never the path", { skip: process.platform === "win32" }, () => {
+    const { workspace, dispose } = fixture();
+    try {
+        mkdirSync(path.join(workspace, "node_modules", "package"), { recursive: true });
+        execFileSync("mkfifo", [path.join(workspace, "node_modules", "package", "pipe")]);
+        let output = "";
+        try {
+            revision([workspace]);
+        } catch (error) {
+            output = (error as { stdout?: string }).stdout ?? "";
+        }
+        const reported = JSON.parse(output) as { failure: string; diagnostics: { inputClass?: string } };
+        assert.equal(reported.failure, "unsupported_input");
+        assert.equal(reported.diagnostics.inputClass, "dependencies");
+        assert.doesNotMatch(output, /node_modules|package|pipe/u);
+    } finally {
+        dispose();
+    }
+});
+
+test("the probe stops at its own deadline and reports where, before its supervisor would", () => {
+    const { workspace, dispose } = fixture();
+    try {
+        writeFileSync(path.join(workspace, "source.ts"), "export {};");
+        let output = "";
+        try {
+            execFileSync(
+                process.execPath,
+                ["--input-type=module", "--eval", COMMAND_INPUT_PROBE, "1000", "100000", "-1", "", "[]", "[]", workspace],
+                {
+                    encoding: "utf8",
+                    stdio: ["ignore", "pipe", "pipe"]
+                }
+            );
+        } catch (error) {
+            output = (error as { stdout?: string }).stdout ?? "";
+        }
+        const reported = JSON.parse(output) as { failure: string; diagnostics: { stage: string; classification: string } };
+        assert.equal(reported.failure, "observation_timeout");
+        assert.equal(reported.diagnostics.stage, "coverage");
+        assert.equal(reported.diagnostics.classification, "capacity_limit");
+    } finally {
+        dispose();
+    }
+});

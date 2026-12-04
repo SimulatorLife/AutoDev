@@ -20,6 +20,7 @@ import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { runCheckedCommandSync, runCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess";
 import { z } from "zod";
@@ -62,6 +63,7 @@ import { createChatgptSessionObserver } from "../mcp/chatgpt-session-observation
 import { verifyLiveMcpInventory } from "../mcp/chatgpt-supergateway-probe.ts";
 import { CommandScheduler } from "../mcp/command-scheduler.ts";
 import { readBridgeMcpCatalogue } from "../mcp/filesystem-server.ts";
+import { requiredLaunchSecretNames } from "../mcp/launcher.ts";
 import {
     createGatewayAdmission,
     ensureLocalAdmission,
@@ -105,6 +107,7 @@ import {
 } from "./mcp-gateway-replacement.ts";
 import { RUNTIME_SOURCE_LINK } from "./runtime-source-generation.ts";
 import { sleep } from "./sleep.ts";
+import { inspectManagedToolchain } from "./toolchain-preflight.ts";
 
 export const MCP_GATEWAY_LABEL = "com.codex.autodev-mcp-gateway";
 export const MCP_GATEWAY_WORKSPACE_ENV = "AUTODEV_MCP_GATEWAY_WORKSPACE";
@@ -441,17 +444,22 @@ export function mcpGatewaySurfaceStatus(
     };
 }
 
-function remoteSecretAvailability(
+/**
+The secrets a catalogue server needs before it can be offered: a remote
+server's bearer and header templates, or a local server's launch secrets.
+*/
+function requiredSecretNames(server: string, descriptor: Record<string, unknown>): readonly string[] {
+    return descriptor.url === undefined ? requiredLaunchSecretNames(server) : requiredRemoteSecretNames(descriptor);
+}
+
+function secretAvailability(
     catalogue: Record<string, Record<string, unknown>>,
     hasSecret: (name: string, currentEnvironment: NodeJS.ProcessEnv) => boolean,
     environment: NodeJS.ProcessEnv
 ): Record<string, boolean> {
     const names = new Set<string>();
-    for (const descriptor of Object.values(catalogue)) {
-        if (descriptor.url === undefined) continue;
-        for (const secretName of requiredRemoteSecretNames(descriptor)) {
-            names.add(secretName);
-        }
+    for (const [server, descriptor] of Object.entries(catalogue)) {
+        for (const secretName of requiredSecretNames(server, descriptor)) names.add(secretName);
     }
     return Object.fromEntries([...names].sort(compareStrings).map((name) => [name, hasSecret(name, environment)]));
 }
@@ -518,6 +526,8 @@ function createRemoteMcpTransport(
     });
 }
 
+const DISCOVERY_STDERR_TAIL_CHARS = 2000;
+
 async function discoverServerTools(
     server: string,
     descriptor: Record<string, unknown>,
@@ -559,6 +569,15 @@ async function discoverServerTools(
                       });
                   })()
                 : createRemoteMcpTransport(server, descriptor, environment);
+        // The backend's own last words, bounded, so a backend that exits
+        // during discovery is reported by name and cause rather than as a
+        // bare "Connection closed".
+        let stderrTail = "";
+        if (transport instanceof StdioClientTransport) {
+            transport.stderr?.on("data", (chunk: Buffer) => {
+                stderrTail = (stderrTail + chunk.toString("utf8")).slice(-DISCOVERY_STDERR_TAIL_CHARS);
+            });
+        }
         try {
             await client.connect(transport, { timeout: 20_000 });
             const discovered: string[] = [];
@@ -579,6 +598,14 @@ async function discoverServerTools(
                 }
             }
             return uniqueTools;
+        } catch (error) {
+            const detail = stderrTail.trim();
+            throw new Error(
+                `MCP gateway (${role}): tool discovery for ${server} failed: ${errorMessage(error)}${detail ? `\n${server} stderr (last ${DISCOVERY_STDERR_TAIL_CHARS} characters):\n${detail}` : ""}`,
+                {
+                    cause: error
+                }
+            );
         } finally {
             await Promise.allSettled([client.close(), transport.close()]);
         }
@@ -690,7 +717,7 @@ async function resolveReviewedFromRoleContract(
         readCanonicalContractRaw(paths),
         rawPolicy,
         catalogue,
-        remoteSecretAvailability(catalogue, hasSecret, environment),
+        secretAvailability(catalogue, hasSecret, environment),
         commandCatalogue,
         realpathSync(installedRuntimeSource(paths)),
         workspace
@@ -738,11 +765,15 @@ async function resolveReviewedFromRoleContract(
             ));
 
     const candidates = Object.entries(catalogue).filter(([server, descriptor]) => {
-        if (!roleAllowedServers.has(server) || descriptor.env !== undefined) return false;
+        if (
+            !roleAllowedServers.has(server) ||
+            descriptor.env !== undefined ||
+            requiredSecretNames(server, descriptor).some((secretName) => !hasSecret(secretName, environment))
+        )
+            return false;
         if (descriptor.url !== undefined) {
             if (descriptor.command !== undefined || !isApprovedRemoteUrl(descriptor.url)) return false;
-            if (descriptor.http_headers !== undefined && !isApprovedHeaderTemplates(descriptor.http_headers)) return false;
-            return requiredRemoteSecretNames(descriptor).every((secretName) => hasSecret(secretName, environment));
+            return descriptor.http_headers === undefined || isApprovedHeaderTemplates(descriptor.http_headers);
         }
         if (server === MCP_SERVER_COMMANDS && commandCatalogue === null) return false;
         return typeof descriptor.command === "string" && Boolean(descriptor.command.trim()) && hasExternalMcpProfile(server);
@@ -1462,6 +1493,14 @@ export async function runMcpGatewayDaemon(
         return 1;
     }
     const gatewayEnvironment = chatgptSupergatewayEnvironment(paths, state.workspace, state.node, state.servicePath, { role: state.role });
+    // Commands and every agent executor this gateway serves use the managed
+    // toolchain; report a missing or incompatible executable once, here.
+    try {
+        const { problems } = inspectManagedToolchain(paths.repositoryRoot, { ...environment, HOME: paths.home, CODEX_HOME: paths.codexHome });
+        for (const problem of problems) process.stderr.write(`AutoDev MCP gateway preflight: managed toolchain: ${problem}\n`);
+    } catch (error) {
+        process.stderr.write(`AutoDev MCP gateway preflight: managed toolchain could not be inspected: ${errorMessage(error)}\n`);
+    }
     const poolConfig = chatgptBackendPoolConfigSchema.parse(JSON.parse(poolRaw));
     const serve = async (xacpxCatalogueSocket?: string): Promise<number> => {
         let backendPool: ChatgptBackendPoolHandle | undefined;

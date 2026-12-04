@@ -1376,6 +1376,7 @@ function serviceFixture(root: string) {
             xacpx: { command: "/fixture/xacpx", args: [] },
             commands: { command: "/fixture/commands", args: [] },
             playwright: { command: "/fixture/playwright", args: [] },
+            github: { command: "/fixture/github", args: [] },
             openaiDeveloperDocs: { url: "https://example.test/openai/mcp" },
             context7: {
                 url: "https://example.test/context7/mcp",
@@ -1652,6 +1653,24 @@ test("the MCP gateway service reviews role surfaces, reconciles idempotently, an
         assert.ok(seen[0]?.env[CHATGPT_MCP_POOL_PORT_ENV]);
         assert.ok(seen[0]?.env[CHATGPT_MCP_POOL_TOKEN_ENV]);
         assert.equal(seen[0]?.env.AUTODEV_CHATGPT_TUNNEL_API_KEY, undefined);
+
+        // A local server whose launch needs a runtime secret is left out while
+        // the secret is absent -- discovery never starts it, so it cannot fail
+        // the gateway for every other server -- and offered once it exists.
+        const discovered: string[] = [];
+        const recordingDiscovery: NonNullable<McpGatewayDependencies["discoverTools"]> = async (server, ...rest) => {
+            discovered.push(server);
+            return server === "github" ? ["get_me", "search_repositories"] : gatewayDeps.discoverTools!(server, ...rest);
+        };
+        const withoutToken = await ensureMcpGateway(paths, { HOME: paths.home }, undefined, { ...gatewayDeps, discoverTools: recordingDiscovery });
+        assert.ok(!discovered.includes("github"), discovered.join(", "));
+        const withToken = await ensureMcpGateway(paths, { HOME: paths.home }, undefined, {
+            ...gatewayDeps,
+            hasSecret: (name) => name === "CONTEXT7_API_KEY" || name === "AUTODEV_GITHUB_TOKEN",
+            discoverTools: recordingDiscovery
+        });
+        assert.ok(discovered.includes("github"), discovered.join(", "));
+        assert.notEqual(withToken.policyDigest, withoutToken.policyDigest);
     } finally {
         rmSync(root, { recursive: true, force: true });
     }
@@ -4187,8 +4206,9 @@ test(
             writeFileSync(
                 path.join(workspace, "fixture.mjs"),
                 [
-                    'import { existsSync } from "node:fs";',
+                    'import { appendFileSync, existsSync } from "node:fs";',
                     'import { setTimeout as delay } from "node:timers/promises";',
+                    String.raw`appendFileSync("runs.log", "run\n");`,
                     'if (existsSync(".task-gate")) {',
                     '    while (!existsSync(".task-release")) await delay(25);',
                     "} else {",
@@ -4255,7 +4275,10 @@ test(
                 commandsScheduler: new CommandScheduler(),
                 admission,
                 // A real test invocation lasts longer than this generic RPC deadline.
-                toolCallTimeoutMs: 500
+                toolCallTimeoutMs: 500,
+                // Stands in for the hosted tunnel deadline: long enough for the
+                // ordinary 1.5-second run, short enough to exercise the receipt.
+                hostedResponseBudgetMs: 4000
             });
             gateway = await startSupergatewayServer(
                 resolveSupergateway(path.join(repository, "runtime", "src")),
@@ -4297,6 +4320,56 @@ test(
             const followup = await callPrimary({ name: "commands__test", arguments: {} }, undefined, { timeout: 30_000 });
             assert.notEqual(followup.isError, true, JSON.stringify(followup));
             assert.match(JSON.stringify(followup), /approved-command-completed/u);
+
+            // A hosted call outliving its response budget answers with a typed
+            // receipt; the run continues, identical calls rejoin it, a dropped
+            // connection loses nothing, and only one run ever starts.
+            const runLog = path.join(workspace, "runs.log");
+            const runs = () => readFileSync(runLog, "utf8").split("\n").filter(Boolean).length;
+            const hostedGate = path.join(workspace, ".task-gate");
+            const hostedRelease = path.join(workspace, ".task-release");
+            writeFileSync(hostedGate, "");
+            const runsBefore = runs();
+            const receiptOf = (receipt: Awaited<ReturnType<typeof callPrimary>>) => {
+                const meta = (receipt._meta as Record<string, { status?: string; taskId?: string }> | undefined)?.["autodev/hosted-command"];
+                assert.equal(receipt.isError, true, JSON.stringify(receipt));
+                assert.equal(meta?.status, "working", JSON.stringify(receipt));
+                assert.match(JSON.stringify(receipt.content), /call commands__test again with the same arguments/iu);
+                return meta!.taskId!;
+            };
+            const firstReceipt = receiptOf(await callPrimary({ name: "commands__test", arguments: {} }, undefined, { timeout: 30_000 }));
+            const dropping = await connect();
+            const dropped = inConversation(dropping, "command-deadline-conv")({ name: "commands__test", arguments: {} }, undefined, {
+                timeout: 30_000
+            });
+            void dropped.catch(() => undefined);
+            await delay(300);
+            await dropping.close();
+            assert.equal(receiptOf(await callPrimary({ name: "commands__test", arguments: {} }, undefined, { timeout: 30_000 })), firstReceipt);
+            assert.equal(runs(), runsBefore + 1);
+            writeFileSync(hostedRelease, "");
+            const recovered = await callPrimary({ name: "commands__test", arguments: {} }, undefined, { timeout: 30_000 });
+            assert.notEqual(recovered.isError, true, JSON.stringify(recovered));
+            assert.match(JSON.stringify(recovered), /approved-command-completed/u);
+            assert.equal(runs(), runsBefore + 1);
+            rmSync(hostedRelease);
+
+            // Explicitly cancelling the call cancels the task serving it.
+            const cancelling = new AbortController();
+            const cancelledCall = callPrimary({ name: "commands__test", arguments: {} }, undefined, { timeout: 30_000, signal: cancelling.signal });
+            void cancelledCall.catch(() => undefined);
+            await delay(1000);
+            cancelling.abort();
+            await delay(500);
+            const afterCancel = receiptOf(await callPrimary({ name: "commands__test", arguments: {} }, undefined, { timeout: 30_000 }));
+            assert.notEqual(afterCancel, firstReceipt);
+            writeFileSync(hostedRelease, "");
+            assert.match(
+                JSON.stringify(await callPrimary({ name: "commands__test", arguments: {} }, undefined, { timeout: 30_000 })),
+                /approved-command-completed/u
+            );
+            rmSync(hostedRelease);
+            rmSync(hostedGate);
 
             // Exercise native MCP through the same combined surface. Each
             // connection is fresh, just as it can be across hosted requests.

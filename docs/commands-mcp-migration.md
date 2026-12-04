@@ -340,6 +340,19 @@ additional filesystem roots, dependencies or fallback executables are granted.
 Regression fixtures cover partial executable availability, invalid dot names,
 scope resolution and PATH precedence. Local execution remains pending.
 
+**One toolchain for every execution path (2026-12-04).** An XACPX validator
+failed `pnpm` with exit 127 while Commands ran it successfully. Commands found
+pnpm through the pnpm home, whereas ACP executors received only the Runtime's
+Node directory in front of the launchd PATH, which has no pnpm. Both now
+resolve the same pair through `shared/managed-toolchain`: Commands resolves
+`node` to the Runtime's Node and `pnpm`/`pnpx` to the pnpm home, and every
+agent executor (ACP profiles, provider CLIs, CLI version probes, playtest
+decisions) leads PATH with a content-addressed directory that links exactly
+those three tools. `runtimeNodePath` is removed. `install-check` and the MCP
+gateway's startup preflight (`platform/toolchain-preflight.ts`) report a
+missing or mismatched executable with its supported fix. No npm, NVM,
+Corepack or provider-specific fallback exists.
+
 Workspace-wide admission still needs to converge on one trusted state root:
 `autodevRunDirectory()` can use `CODEX_HOME` in gateway launches and
 `AUTODEV_HOME` in managed launches. Independent locks in those homes do not
@@ -723,6 +736,24 @@ waits. Use native progress only where qualified. Record actual execution
 spans once and subscriber admission/wait/outcome spans separately.
 
 Do not retry a mutating command or an uncertain submission automatically. On failure distinguish rejected, startup failure, nonzero exit, timed out, cancelled and uncertain outcomes. Retain uncertainty when completion or termination cannot be established.
+
+### Input observation: dangling links, isolated scratch and race recovery (2026-12-04)
+
+The installed typecheck reported `inputFreshness: unverified` (`input_changed`, `filesystem_race` coverage) after exiting 0. The revalidated root cause was deterministic, not a race: the checkout contained dangling `node_modules` links (hoisted links into a deleted temporary checkout), and the probe treated each unresolvable link as a coverage change on every recheck. Root-level fixes, all fail-closed:
+
+- **Dangling links are a stable input.** An unresolvable link (`ENOENT`, `ENOTDIR`, `ELOOP`) is recorded with its raw target and error code; the recheck verifies the same state. A link that later resolves, or resolves differently, is a change.
+- **Isolated scratch, declared and enforced.** A verified-input validation command may declare `isolatedPaths` (the catalogue uses `tmp`). The sandbox denies the command both reading and writing there, so the path cannot be an input, and observation records only its identity (and any link pointing into it). Overlap with `generatedOutputs` is rejected. Nothing else is ignored.
+- **Toolchain roots identify the installation, not its activity.** The execution identity keeps each toolchain root's physical path, device, inode, mode and birth time, not its mtime/ctime, which change whenever pnpm or another process writes beneath it. Replacing the toolchain still changes the identity.
+- **Bounded race recovery.** Only `input_changed` is retried, at most `OBSERVATION_MAX_ATTEMPTS` (3) times inside the original observation deadline. `diagnostics.attempts` reports the count, and a genuinely changing workspace still ends unverified.
+- **Cheaper traversal, same coverage.** Metadata I/O and hashing run concurrently with fixed limits, the private digest cache skips unchanged files by coverage signature, the probe enforces its own deadline (half the command budget, at least the budget minus 2 s) and keeps partial digests so a cold cache converges. On the real checkout (about 112,000 entries) a warm observation takes about 2.8 s; it previously took about 11 s.
+- **Privacy-safe diagnostics.** A failure reports its stage, classification, counts, elapsed time, attempts and the input class (`source`, `dependencies`, `vcs`, `excluded_path`, `cache`), never a path.
+- **Per-execution scratch.** `HOME`/`TMPDIR` was one persistent scratch directory per workspace, so every run's leftovers accumulated (about 360,000 entries, mostly test temp homes) and were observed as inputs until the entry limit failed observation. Each execution now gets a fresh private child of `<run>/command-scratch/` (a bare random name, keeping Unix socket paths under the 104-byte macOS limit); the sandbox grants it only that directory, and it is removed once the execution's processes are verified gone. The scratch root is no longer an input, and the probe judges link coverage with the same readable roots a command has.
+- **Declared outputs, not ignored directories.** Live observation found three outputs the catalogue had not declared: `console/tsconfig.tsbuildinfo` (typecheck), `.eslintcache` (lint) and pnpm 12's task ledger `node_modules/.pnpm-task-run-state-v1/`, which every pnpm-run command writes. They are declared per command in `generatedOutputs`; nothing else is excluded.
+- **Evidence names its exclusions.** A command result carries `workspaceExclusions` next to `workspaceRevision`. Goal completion observes the workspace once per distinct exclusion set and compares each verified check against the revision for its own set, so a check made with isolated scratch is never compared with a revision taken without it.
+
+**Installed evidence (2026-12-04, catalogue `sha256:e9bd6302…`).** `commands__typecheck` through the installed gateway returned exit 0 with `inputFreshness: "unchanged"` and a verified `workspaceRevision`; both observations completed over 135,045 entries in about 3.5 s each with zero cache misses. Runs that overlapped other agents' edits correctly reported `changed`. The full suite through `commands__test` still fails inside the command sandbox: tests that bind loopback TCP or Unix sockets get `listen EPERM`, and a PID start-identity test cannot inspect processes. Granting the `test` command loopback/IPC listening is a permission decision that remains open; the same suite passes unconfined.
+
+The dangling links themselves are an operational hazard (a pnpm install run in a temporary checkout whose `node_modules` were symlinked to this one); `pnpm install --offline --frozen-lockfile` in the checkout relinks them.
 
 ## 6. Security and authorization
 

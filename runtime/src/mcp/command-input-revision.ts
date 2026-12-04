@@ -17,7 +17,10 @@ import {
     type CommandInputObservationDiagnostics,
     commandInputObservationDiagnosticsSchema,
     type CommandInputObservationFailure,
-    commandInputObservationFailureSchema
+    commandInputObservationFailureSchema,
+    type ExcludedInput,
+    excludedInputsOf,
+    OBSERVATION_MAX_ATTEMPTS
 } from "./commands-catalogue.ts";
 import {
     type ApprovedCommandScope,
@@ -111,25 +114,76 @@ async function observeWithLimits(
 }
 
 /**
+Repeat an observation pass that met a concurrent change, within the one
+deadline the measurement already has: each pass gets only what is left of
+it, so recovery never extends the observation. The last pass decides, and a
+measurement that never settles stays unverified.
+*/
+export async function observeWithRaceRecovery(
+    timeoutMs: number,
+    signal: AbortSignal | undefined,
+    pass: (remainingMs: number) => Promise<WorkspaceRevisionObservation>
+): Promise<WorkspaceRevisionObservation> {
+    const startedAt = performance.now();
+    let observation = await pass(timeoutMs);
+    let attempts = 1;
+    while (observation.failure === "input_changed" && attempts < OBSERVATION_MAX_ATTEMPTS && !signal?.aborted) {
+        const remainingMs = Math.round(timeoutMs - (performance.now() - startedAt));
+        if (remainingMs <= 0) break;
+        attempts++;
+        // eslint-disable-next-line no-await-in-loop -- passes are sequential by definition
+        observation = await pass(remainingMs);
+    }
+    return observation.diagnostics ? { ...observation, diagnostics: { ...observation.diagnostics, attempts } } : observation;
+}
+
+/**
+The identity of a toolchain root directory: which directory it is, not when
+something inside it last changed. Package managers create and remove
+temporary entries in their home directory on every run, which moves its
+modification time without changing a single approved executable; those
+executables carry their own full file identity.
+*/
+function executionRootIdentity(directory: string): readonly string[] {
+    const physical = realpathSync(directory);
+    const stat = statSync(physical, { bigint: true });
+    return [physical, stat.dev, stat.ino, stat.mode, stat.birthtimeNs].map(String);
+}
+
+/**
+The probe's own deadline: early enough that it can stop, persist its proved
+digests and report where it stopped before its supervisor terminates it.
+*/
+function probeDeadlineMs(timeoutMs: number): number {
+    return Math.max(Math.floor(timeoutMs / 2), timeoutMs - 2000);
+}
+
+/**
 Fixed code passed to the installed Node binary; not a shell and not
 workspace-controlled code. Full content hashes, file identities and a
 second metadata pass prevent reusing a partial or raced observation.
 Unknown, inaccessible or oversized input coverage declines coalescing.
 */
 export const COMMAND_INPUT_PROBE = `
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import {
-  closeSync, constants, fstatSync, lstatSync, openSync, readFileSync,
-  readdirSync, readlinkSync, readSync, realpathSync, renameSync, unlinkSync,
-  writeFileSync
+  closeSync, constants, lstatSync, openSync, readFileSync, realpathSync,
+  renameSync, unlinkSync, writeFileSync, writeSync
 } from "node:fs";
+import { lstat, open, readdir, readlink, realpath } from "node:fs/promises";
 import { gunzipSync, gzipSync } from "node:zlib";
 import path from "node:path";
 
-const [maxEntriesText, maxBytesText, cacheFile, readRootsJson, generatedOutputsJson, ...roots] = process.argv.slice(1);
+const [maxEntriesText, maxBytesText, deadlineText, cacheFile, readRootsJson, excludedJson, ...roots] = process.argv.slice(1);
 const maxEntries = Number(maxEntriesText);
 const maxBytes = Number(maxBytesText);
 const startedAt = performance.now();
+// The probe stops itself before its supervisor would, so the digests it has
+// already proved are kept for the next pass instead of being lost with it.
+const deadline = startedAt + Number(deadlineText);
+const checkDeadline = () => {
+  if (performance.now() > deadline) fail("observation_timeout");
+};
 const observed = [];
 const cachedFiles = new Map();
 let stage = "coverage";
@@ -137,7 +191,6 @@ let entriesInspected = 0;
 let bytesProcessed = 0;
 let cacheHits = 0;
 let cacheMisses = 0;
-const buffer = Buffer.alloc(64 * 1024);
 const identity = (stat) => [
   stat.dev, stat.ino, stat.mode, stat.size, stat.mtimeNs, stat.ctimeNs,
   stat.birthtimeNs, stat.nlink
@@ -147,25 +200,70 @@ const directoryIdentity = (stat) => [
 ].map(String).join(":");
 const within = (root, file) => file === root || file.startsWith(root + path.sep);
 const inaccessible = (error) => error?.code === "EACCES" || error?.code === "EPERM";
+// A link whose target does not resolve is a stable, observable state: the
+// command meets exactly the same missing target. Only a change of that state
+// between passes is a change of input.
+const unresolvable = (error) => error?.code === "ENOENT" || error?.code === "ENOTDIR" || error?.code === "ELOOP";
 class ObservationFailure extends Error {}
-const fail = (reason) => { throw new ObservationFailure(reason); };
+const fail = (reason, file) => {
+  const failure = new ObservationFailure(reason);
+  failure.inputPath = file;
+  throw failure;
+};
+const located = (error, file) => {
+  if (error !== null && typeof error === "object" && error.inputPath === undefined) error.inputPath = file;
+  return error;
+};
+// Bounded parallelism: metadata calls overlap in the thread pool, so a
+// loaded host is not walked one blocking system call at a time. A slot is
+// handed directly to the next waiter, so the bound is never exceeded.
+// The queue is consumed by index: a whole-tree pass queues one waiter per
+// entry, and shifting an array of that size would make the pass quadratic.
+function limiter(concurrency) {
+  let active = 0;
+  let waiting = [];
+  let head = 0;
+  return async (operation) => {
+    if (active < concurrency) active++;
+    else await new Promise((resolve) => waiting.push(resolve));
+    try {
+      return await operation();
+    } finally {
+      if (head < waiting.length) {
+        const next = waiting[head];
+        waiting[head++] = undefined;
+        if (head === waiting.length) {
+          waiting = [];
+          head = 0;
+        }
+        next();
+      } else {
+        active--;
+      }
+    }
+  };
+}
+const io = limiter(32);
+const fileSlot = limiter(16);
+const HASH_CHUNK_BYTES = 1024 * 1024;
 const readableRoots = JSON.parse(readRootsJson).map((root) => {
   try { return realpathSync(root); } catch { return root; }
 });
 const workspaceRoot = roots[0];
-const generatedOutputs = JSON.parse(generatedOutputsJson).map((output) => {
+const excluded = JSON.parse(excludedJson).map((output) => {
   if (!workspaceRoot || typeof output?.path !== "string" ||
       !/^[A-Za-z0-9._-]+(?:\\/[A-Za-z0-9._-]+)*$/u.test(output.path) ||
       output.path.split("/").some((segment) => segment === "." || segment === "..") ||
-      !["file", "directory"].includes(output.kind))
+      !["file", "directory", "isolated"].includes(output.kind))
     fail("unsupported_input");
   const file = path.resolve(workspaceRoot, ...output.path.split("/"));
   if (!within(workspaceRoot, file) || file === workspaceRoot) fail("unsupported_input");
   return { file, kind: output.kind };
 });
-const generatedOutputsByPath = new Map(generatedOutputs.map((output) => [output.file, output]));
+const excludedByPath = new Map(excluded.map((output) => [output.file, output]));
+const isolated = excluded.filter((output) => output.kind === "isolated");
 
-function validateGeneratedOutput(output) {
+function validateExcluded(output) {
   const segments = path.relative(workspaceRoot, output.file).split(path.sep);
   let current = workspaceRoot;
   for (const [index, segment] of segments.entries()) {
@@ -175,21 +273,22 @@ function validateGeneratedOutput(output) {
       entry = lstatSync(current, { bigint: true });
     } catch (error) {
       if (error?.code === "ENOENT") return;
-      throw error;
+      throw located(error, current);
     }
     const leaf = index === segments.length - 1;
     if (entry.isSymbolicLink() || (!leaf && !entry.isDirectory()) ||
         (leaf && output.kind === "directory" && !entry.isDirectory()) ||
-        (leaf && output.kind === "file" && !entry.isFile()))
-      fail("unsupported_input");
+        (leaf && output.kind === "file" && !entry.isFile()) ||
+        (leaf && output.kind === "isolated" && !entry.isDirectory() && !entry.isFile()))
+      fail("unsupported_input", current);
   }
 }
 
 function visibleNames(directory, names, root) {
   return names.filter((name) => {
-    const output = root === workspaceRoot ? generatedOutputsByPath.get(path.join(directory, name)) : undefined;
+    const output = root === workspaceRoot ? excludedByPath.get(path.join(directory, name)) : undefined;
     if (!output) return true;
-    validateGeneratedOutput(output);
+    validateExcluded(output);
     return false;
   });
 }
@@ -221,6 +320,8 @@ function writeCache() {
     const files = observed
       .filter((entry) => entry.regularFile && /^[a-f0-9]{64}$/u.test(entry.contentDigest))
       .map((entry) => [entry.file, entry.signature, entry.contentDigest]);
+    // An unchanged cache needs no rewrite: every digest was a hit.
+    if (cacheMisses === 0 && files.length === cachedFiles.size) return;
     const compressed = gzipSync(JSON.stringify({ version: 1, files }), { level: 1 });
     if (compressed.length > 32 * 1024 * 1024) return;
     temporary = cacheFile + "." + process.pid + "." + Date.now() + ".tmp";
@@ -245,7 +346,7 @@ function failureFor(error) {
 }
 
 function classify(reason) {
-  if (reason === "entry_limit" || reason === "byte_limit") return "capacity_limit";
+  if (reason === "entry_limit" || reason === "byte_limit" || reason === "observation_timeout") return "capacity_limit";
   if (reason === "input_changed") return "filesystem_race";
   if (reason === "uncovered_link" || reason === "unsupported_input" ||
       reason === "filesystem_inaccessible") return "filesystem_access";
@@ -255,8 +356,25 @@ function classify(reason) {
   return "unknown";
 }
 
-function emit(revision, failure, kind) {
-  process.stdout.write(JSON.stringify({
+// The kind of input a failed pass stopped at, never the path: enough to say
+// whether dependencies, version control or sources were moving.
+function inputClassOf(file) {
+  if (typeof file !== "string") return undefined;
+  const index = roots.findIndex((root) => within(root, file));
+  if (index === 1) return "cache";
+  if (index !== 0) return undefined;
+  if (excluded.some((output) => within(output.file, file))) return "excluded_path";
+  const segments = path.relative(workspaceRoot, file).split(path.sep);
+  if (segments[0] === ".git") return "vcs";
+  if (segments.includes("node_modules")) return "dependencies";
+  return "source";
+}
+
+function emit(revision, failure, kind, inputPath) {
+  const inputClass = failure ? inputClassOf(inputPath) : undefined;
+  // Synchronous: the process exits right after, with walks possibly still
+  // pending, and an asynchronous pipe write could be lost.
+  writeSync(1, JSON.stringify({
     revision,
     failure,
     diagnostics: {
@@ -266,7 +384,8 @@ function emit(revision, failure, kind) {
       entriesInspected,
       bytesProcessed,
       cacheHits,
-      cacheMisses
+      cacheMisses,
+      ...(inputClass && { inputClass })
     }
   }));
 }
@@ -286,144 +405,204 @@ function deniedExternalFile(resolved) {
   fail("uncovered_link");
 }
 
-function visit(file, root, hash) {
-  if (entriesInspected >= maxEntries) fail("entry_limit");
-  entriesInspected++;
-  const initial = lstatSync(file, { bigint: true });
-  const directory = initial.isDirectory();
-  const signature = directory ? directoryIdentity(initial) : identity(initial);
-  const entry = { file, root, signature, hash, directory };
-  observed.push(entry);
-  if (initial.isSymbolicLink()) {
-    const target = readlinkSync(file);
-    const resolved = realpathSync(file);
-    if (!roots.some((candidate) => within(candidate, resolved)))
-      entry.deniedLinkIdentity = deniedExternalFile(resolved);
-    entry.rawLink = target;
-    entry.resolvedLink = resolved;
+async function visitLink(entry) {
+  const { file } = entry;
+  entry.rawLink = await io(() => readlink(file));
+  let resolved;
+  try {
+    resolved = await io(() => realpath(file));
+  } catch (error) {
+    if (!unresolvable(error)) throw error;
+    entry.unresolvedLink = error.code;
     return;
   }
-  if (initial.isDirectory()) {
-    if (!within(root, realpathSync(file))) fail("input_changed");
-    let names;
-    try {
-      names = visibleNames(file, readdirSync(file).sort(), root);
-    } catch (error) {
-      if (!inaccessible(error)) throw error;
-      entry.signature = identity(initial);
-      entry.deniedDirectory = true;
-      return;
-    }
-    entry.names = names;
-    for (const name of names) visit(path.join(file, name), root, hash);
+  entry.resolvedLink = resolved;
+  // The command is denied the isolated target, exactly as it is denied an
+  // unreadable external file: only the link itself is an input.
+  if (isolated.some((output) => within(output.file, resolved))) {
+    entry.isolatedLink = true;
     return;
   }
-  if (initial.isSocket()) return;
-  if (!initial.isFile()) fail("unsupported_input");
-  entry.regularFile = true;
+  if (!roots.some((candidate) => within(candidate, resolved)))
+    entry.deniedLinkIdentity = deniedExternalFile(resolved);
 }
 
-function hashFile(entry) {
-  let fd;
+async function visit(file, root, hash) {
+  if (entriesInspected >= maxEntries) fail("entry_limit", file);
+  checkDeadline();
+  entriesInspected++;
   try {
-    fd = openSync(entry.file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    const initial = await io(() => lstat(file, { bigint: true }));
+    const directory = initial.isDirectory();
+    const entry = { file, root, signature: directory ? directoryIdentity(initial) : identity(initial), hash, directory };
+    if (initial.isSymbolicLink()) {
+      await visitLink(entry);
+      return entry;
+    }
+    if (directory) {
+      if (!within(root, await io(() => realpath(file)))) fail("input_changed", file);
+      let names;
+      try {
+        names = visibleNames(file, (await io(() => readdir(file))).sort(), root);
+      } catch (error) {
+        if (!inaccessible(error)) throw error;
+        entry.signature = identity(initial);
+        entry.deniedDirectory = true;
+        return entry;
+      }
+      entry.names = names;
+      entry.children = await Promise.all(names.map((name) => visit(path.join(file, name), root, hash)));
+      return entry;
+    }
+    if (initial.isSocket()) return entry;
+    if (!initial.isFile()) fail("unsupported_input", file);
+    entry.regularFile = true;
+    return entry;
   } catch (error) {
-    if (!inaccessible(error)) throw error;
-    entry.contentDigest = createHash("sha256").update("denied-file").digest("hex");
+    throw located(error, file);
+  }
+}
+
+function flatten(entry) {
+  observed.push(entry);
+  for (const child of entry.children ?? []) flatten(child);
+}
+
+async function hashFile(entry) {
+  // The coverage pass already holds this file's full identity, and the
+  // private cache maps exactly that identity to its digest; the recheck pass
+  // still proves the identity held to the end.
+  const cached = cachedFiles.get(entry.file);
+  if (cached?.signature === entry.signature) {
+    entry.contentDigest = cached.digest;
+    cacheHits++;
     return;
   }
-  try {
-    const before = fstatSync(fd, { bigint: true });
-    if (identity(before) !== entry.signature || !before.isFile()) fail("input_changed");
-    const cached = cachedFiles.get(entry.file);
-    if (cached?.signature === entry.signature) {
-      entry.contentDigest = cached.digest;
-      cacheHits++;
+  await fileSlot(async () => {
+    checkDeadline();
+    let handle;
+    try {
+      handle = await open(entry.file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    } catch (error) {
+      if (!inaccessible(error)) throw located(error, entry.file);
+      entry.contentDigest = createHash("sha256").update("denied-file").digest("hex");
       return;
     }
-    cacheMisses++;
-    if (before.size > BigInt(maxBytes - bytesProcessed)) fail("byte_limit");
-    const content = createHash("sha256");
-    let count;
-    let length = 0;
-    do {
-      count = readSync(fd, buffer, 0, buffer.length, null);
-      bytesProcessed += count;
-      length += count;
-      if (bytesProcessed > maxBytes) fail("byte_limit");
-      content.update(buffer.subarray(0, count));
-    } while (count !== 0);
-    if (BigInt(length) !== before.size ||
-        identity(fstatSync(fd, { bigint: true })) !== entry.signature)
-      fail("input_changed");
-    entry.contentDigest = content.digest("hex");
-  } finally {
-    closeSync(fd);
+    try {
+      const before = await handle.stat({ bigint: true });
+      if (identity(before) !== entry.signature || !before.isFile()) fail("input_changed", entry.file);
+      cacheMisses++;
+      if (before.size > BigInt(maxBytes - bytesProcessed)) fail("byte_limit", entry.file);
+      const content = createHash("sha256");
+      // One read per file up to 1 MiB, then 1 MiB chunks: every read is a
+      // thread-pool round trip, which dominates hashing under CPU contention.
+      const buffer = Buffer.allocUnsafe(Math.min(Number(before.size) + 1, HASH_CHUNK_BYTES));
+      let length = 0;
+      for (;;) {
+        const { bytesRead } = await handle.read(buffer, 0, buffer.length, null);
+        if (bytesRead === 0) break;
+        bytesProcessed += bytesRead;
+        length += bytesRead;
+        if (bytesProcessed > maxBytes) fail("byte_limit", entry.file);
+        content.update(buffer.subarray(0, bytesRead));
+      }
+      if (BigInt(length) !== before.size ||
+          identity(await handle.stat({ bigint: true })) !== entry.signature)
+        fail("input_changed", entry.file);
+      entry.contentDigest = content.digest("hex");
+    } catch (error) {
+      throw located(error, entry.file);
+    } finally {
+      await handle.close();
+    }
+  });
+}
+
+async function recheck(entry) {
+  const { file, signature, resolvedLink, deniedLinkIdentity, unresolvedLink, directory, deniedDirectory } = entry;
+  try {
+    const current = await io(() => lstat(file, { bigint: true }));
+    const currentSignature = directory && !deniedDirectory ? directoryIdentity(current) : identity(current);
+    if (currentSignature !== signature) fail("input_changed", file);
+    if (unresolvedLink !== undefined) {
+      try {
+        await io(() => realpath(file));
+      } catch (error) {
+        if (unresolvable(error) && error.code === unresolvedLink) return;
+        if (!unresolvable(error)) throw error;
+      }
+      fail("input_changed", file);
+    }
+    if ((resolvedLink !== undefined && await io(() => realpath(file)) !== resolvedLink) ||
+        (deniedLinkIdentity !== undefined &&
+          deniedExternalFile(resolvedLink) !== deniedLinkIdentity))
+      fail("input_changed", file);
+    if (directory) {
+      if (!current.isDirectory()) fail("input_changed", file);
+      if (deniedDirectory) {
+        try {
+          await io(() => readdir(file));
+          fail("input_changed", file);
+        } catch (error) {
+          if (error instanceof ObservationFailure || !inaccessible(error)) throw error;
+        }
+      } else {
+        const names = visibleNames(file, (await io(() => readdir(file))).sort(), entry.root);
+        if (JSON.stringify(names) !== JSON.stringify(entry.names)) fail("input_changed", file);
+      }
+    }
+  } catch (error) {
+    throw located(error, file);
   }
 }
 
 try {
   readCachedFiles();
-  for (const output of generatedOutputs) validateGeneratedOutput(output);
-  const hashes = roots.map((root) => {
-    if (realpathSync(root) !== root) fail("input_changed");
+  for (const output of excluded) validateExcluded(output);
+  const hashes = [];
+  for (const root of roots) {
+    if (realpathSync(root) !== root) fail("input_changed", root);
     const hash = createHash("sha256");
-    visit(root, root, hash);
-    return hash;
-  });
+    hashes.push(hash);
+    flatten(await visit(root, root, hash));
+  }
   stage = "hash";
+  await Promise.all(observed.filter((entry) => entry.regularFile).map(hashFile));
   for (const entry of observed) {
     const {
       file, signature, hash, rawLink, deniedDirectory, regularFile,
-      deniedLinkIdentity, resolvedLink, directory
+      deniedLinkIdentity, resolvedLink, unresolvedLink, isolatedLink
     } = entry;
     hash.update(JSON.stringify([file, signature]));
-    if (deniedLinkIdentity !== undefined) {
+    if (unresolvedLink !== undefined) {
+      hash.update(JSON.stringify(["unresolved-link", rawLink, unresolvedLink]));
+    } else if (isolatedLink) {
+      hash.update(JSON.stringify(["isolated-link", rawLink, resolvedLink]));
+    } else if (deniedLinkIdentity !== undefined) {
       hash.update(JSON.stringify(["denied-external-file", rawLink, resolvedLink, deniedLinkIdentity]));
     } else if (rawLink !== undefined) {
       hash.update(JSON.stringify(["link", rawLink]));
     } else if (deniedDirectory) {
       hash.update("denied-directory");
     } else if (regularFile) {
-      hashFile(entry);
       hash.update(entry.contentDigest);
     }
   }
   stage = "recheck";
-  for (const entry of observed) {
-    const { file, signature, resolvedLink, deniedLinkIdentity, directory, deniedDirectory } = entry;
-    const current = lstatSync(file, { bigint: true });
-    const currentSignature = directory && !deniedDirectory ? directoryIdentity(current) : identity(current);
-    if (currentSignature !== signature ||
-        (resolvedLink !== undefined && realpathSync(file) !== resolvedLink) ||
-        (deniedLinkIdentity !== undefined &&
-          deniedExternalFile(resolvedLink) !== deniedLinkIdentity))
-      fail("input_changed");
-    if (directory) {
-      if (!current.isDirectory()) fail("input_changed");
-      if (deniedDirectory) {
-        try {
-          readdirSync(file);
-          fail("input_changed");
-        } catch (error) {
-          if (error instanceof ObservationFailure || !inaccessible(error)) throw error;
-        }
-      } else {
-        const names = visibleNames(file, readdirSync(file).sort(), entry.root);
-        if (JSON.stringify(names) !== JSON.stringify(entry.names)) fail("input_changed");
-      }
-    }
-  }
-  for (const output of generatedOutputs) validateGeneratedOutput(output);
+  await Promise.all(observed.map(recheck));
+  for (const output of excluded) validateExcluded(output);
   const digests = hashes.map((hash) => hash.digest("hex"));
   const combined = createHash("sha256").update(JSON.stringify(digests)).digest("hex");
   writeCache();
   stage = "complete";
   emit(combined + " " + digests[0], null, "none");
+  process.exit(0);
 } catch (error) {
   const failure = failureFor(error);
-  emit(null, failure, classify(failure));
-  process.exitCode = 1;
+  // Every digest already computed is valid for its exact file identity.
+  if (stage === "hash") writeCache();
+  emit(null, failure, classify(failure), error?.inputPath);
+  process.exit(1);
 }
 `;
 
@@ -512,77 +691,82 @@ export type WorkspaceRevisionObservation =
 export function observeCommandWorkspaceRevision(
     workspace: string,
     signal?: AbortSignal,
-    canUseGoalObservation = false
+    canUseGoalObservation = false,
+    excludedInputs: readonly ExcludedInput[] = []
 ): Promise<WorkspaceRevisionObservation> {
     const purpose = canUseGoalObservation ? "goal_validation" : "command_coalescing";
-    return observeWithLimits(canUseGoalObservation, purpose, async (limits) => {
-        const startedAt = performance.now();
-        const failed = (
-            failure: CommandInputObservationFailure,
-            stage: CommandInputObservationDiagnostics["stage"],
-            classification: CommandInputObservationDiagnostics["classification"]
-        ): WorkspaceRevisionObservation => ({
-            revision: null,
-            failure,
-            diagnostics: observationDiagnostics(purpose, stage, classification, performance.now() - startedAt)
-        });
-        try {
-            const physicalWorkspace = realpathSync(workspace);
-            if (physicalWorkspace !== workspace) return failed("execution_identity_changed", "execution_identity", "filesystem_race");
-            const node = realpathSync(process.execPath);
-            const toolchainRoots = [path.dirname(node)];
-            const cache = revisionCache([physicalWorkspace]);
-            const profile = commandSandboxProfile(workspace, "/dev/null", "/dev/null", toolchainRoots, {
-                readOnly: true,
-                ...(cache && { observationCacheRoot: cache.directory })
+    return observeWithLimits(canUseGoalObservation, purpose, (allowance) =>
+        observeWithRaceRecovery(allowance.timeoutMs, signal, async (timeoutMs) => {
+            const limits = { ...allowance, timeoutMs };
+            const startedAt = performance.now();
+            const failed = (
+                failure: CommandInputObservationFailure,
+                stage: CommandInputObservationDiagnostics["stage"],
+                classification: CommandInputObservationDiagnostics["classification"]
+            ): WorkspaceRevisionObservation => ({
+                revision: null,
+                failure,
+                diagnostics: observationDiagnostics(purpose, stage, classification, performance.now() - startedAt)
             });
-            const readRoots = commandSandboxReadRoots(workspace, "/dev/null", "/dev/null", toolchainRoots);
-            const result = await runCommand(
-                "/usr/bin/sandbox-exec",
-                [
-                    "-p",
-                    profile,
-                    node,
-                    "--input-type=module",
-                    "--eval",
-                    COMMAND_INPUT_PROBE,
-                    String(limits.maxEntries),
-                    String(limits.maxBytes),
-                    cache?.file ?? "",
-                    JSON.stringify(readRoots),
-                    "[]",
-                    workspace
-                ],
-                {
-                    cwd: workspace,
-                    env: {},
-                    stdio: ["ignore", "pipe", "ignore"],
-                    timeoutMs: limits.timeoutMs,
-                    maxOutput: 1024,
-                    signal
+            try {
+                const physicalWorkspace = realpathSync(workspace);
+                if (physicalWorkspace !== workspace) return failed("execution_identity_changed", "execution_identity", "filesystem_race");
+                const node = realpathSync(process.execPath);
+                const toolchainRoots = [path.dirname(node)];
+                const cache = revisionCache([physicalWorkspace]);
+                const profile = commandSandboxProfile(workspace, "/dev/null", "/dev/null", toolchainRoots, {
+                    readOnly: true,
+                    ...(cache && { observationCacheRoot: cache.directory })
+                });
+                const readRoots = commandSandboxReadRoots(workspace, "/dev/null", "/dev/null", toolchainRoots);
+                const result = await runCommand(
+                    "/usr/bin/sandbox-exec",
+                    [
+                        "-p",
+                        profile,
+                        node,
+                        "--input-type=module",
+                        "--eval",
+                        COMMAND_INPUT_PROBE,
+                        String(limits.maxEntries),
+                        String(limits.maxBytes),
+                        String(probeDeadlineMs(limits.timeoutMs)),
+                        cache?.file ?? "",
+                        JSON.stringify(readRoots),
+                        JSON.stringify(excludedInputs),
+                        workspace
+                    ],
+                    {
+                        cwd: workspace,
+                        env: {},
+                        stdio: ["ignore", "pipe", "ignore"],
+                        timeoutMs: limits.timeoutMs,
+                        maxOutput: 1024,
+                        signal
+                    }
+                );
+                if (result.status !== 0) {
+                    if (result.failure === "cancelled" || signal?.aborted) return failed("observation_cancelled", "probe_start", "unknown");
+                    // The probe classifies its own failures on stdout before exiting non-zero.
+                    if (result.stdout) {
+                        const reported = parseProbeOutput(result.stdout, purpose);
+                        if (reported.failure !== "observation_failed") return reported;
+                    }
+                    if (result.failure === "timeout") return failed("observation_timeout", "probe_start", "unknown");
+                    const code = (result.error as NodeJS.ErrnoException | undefined)?.code;
+                    if (code === "ENOENT") return failed("sandbox_unavailable", "probe_start", "sandbox_unavailable");
+                    if (code === "EMFILE" || code === "ENFILE") return failed("resource_exhausted", "probe_start", "resource_limit");
+                    return failed("observation_failed", "probe_start", "unknown");
                 }
-            );
-            if (result.status !== 0) {
-                if (result.failure === "cancelled" || signal?.aborted) return failed("observation_cancelled", "probe_start", "unknown");
-                // The probe classifies its own failures on stdout before exiting non-zero.
-                if (result.stdout) {
-                    const reported = parseProbeOutput(result.stdout, purpose);
-                    if (reported.failure !== "observation_failed") return reported;
-                }
-                if (result.failure === "timeout") return failed("observation_timeout", "probe_start", "unknown");
-                const code = (result.error as NodeJS.ErrnoException | undefined)?.code;
-                if (code === "ENOENT") return failed("sandbox_unavailable", "probe_start", "sandbox_unavailable");
-                if (code === "EMFILE" || code === "ENFILE") return failed("resource_exhausted", "probe_start", "resource_limit");
+                const observed = parseProbeOutput(result.stdout, purpose);
+                if (observed.revision === null) return observed;
+                const revision = workspaceDigestFromCommandInputs(result.stdout);
+                return revision ? { ...observed, revision } : failed("observation_failed", "hash", "unknown");
+            } catch {
                 return failed("observation_failed", "probe_start", "unknown");
             }
-            const observed = parseProbeOutput(result.stdout, purpose);
-            if (observed.revision === null) return observed;
-            const revision = workspaceDigestFromCommandInputs(result.stdout);
-            return revision ? { ...observed, revision } : failed("observation_failed", "hash", "unknown");
-        } catch {
-            return failed("observation_failed", "probe_start", "unknown");
-        }
-    });
+        })
+    );
 }
 
 /**
@@ -614,6 +798,7 @@ export function commandInputObservation(
 ): CommandInputObservation | null {
     const canCoalesce = definition.coalescing === "verified_inputs";
     if (!canCoalesce && !canUseGoalObservation) return null;
+    const excludedInputs = excludedInputsOf(definition);
     const purpose = canCoalesce ? (canUseGoalObservation ? "command_coalescing_and_goal_validation" : "command_coalescing") : "goal_validation";
     let lastFailure: CommandInputObservationFailure | undefined;
     let lastDiagnostics = observationDiagnostics(purpose, "execution_identity", "unknown");
@@ -623,7 +808,7 @@ export function commandInputObservation(
         diagnostics: () => lastDiagnostics
     };
     const effectiveKey = (): string => {
-        const prepared = prepareCommand(scope, definition, argv);
+        const prepared = prepareCommand(scope, definition, argv, scope.scratch);
         return createHash("sha256")
             .update(
                 JSON.stringify([
@@ -639,7 +824,7 @@ export function commandInputObservation(
                         .sort(compareEntriesByKey)
                         .map(([name, file]) => [name, executionFileIdentity(file)]),
                     executionFileIdentity(process.execPath),
-                    scope.toolchainRoots.map(executionFileIdentity)
+                    scope.toolchainRoots.map(executionRootIdentity)
                 ])
             )
             .digest("hex");
@@ -649,7 +834,9 @@ export function commandInputObservation(
     let node: string;
     try {
         key = effectiveKey();
-        roots = [scope.workspace, scope.scratch, scope.cache].map((root) => realpathSync(root));
+        // Each execution's scratch is fresh and private to it, so the scratch
+        // root holds no input a command can read; the cache persists and does.
+        roots = [scope.workspace, scope.cache].map((root) => realpathSync(root));
         node = realpathSync(process.execPath);
     } catch {
         return unavailable;
@@ -663,7 +850,9 @@ export function commandInputObservation(
             node
         }
     };
-    const readRoots = JSON.stringify(commandSandboxReadRoots(scope.workspace, scope.scratch, scope.cache, scope.toolchainRoots));
+    // What any command of this scope can read: each execution's scratch is a
+    // fresh private directory, so no part of the scratch root is readable.
+    const readRoots = JSON.stringify(commandSandboxReadRoots(scope.workspace, "/dev/null", scope.cache, scope.toolchainRoots));
     const observe = async (
         { maxEntries, maxBytes, timeoutMs }: InputObservationLimits,
         signal: AbortSignal
@@ -684,9 +873,10 @@ export function commandInputObservation(
             COMMAND_INPUT_PROBE,
             String(maxEntries),
             String(maxBytes),
+            String(probeDeadlineMs(timeoutMs)),
             cache?.file ?? "",
             readRoots,
-            JSON.stringify(definition.generatedOutputs ?? []),
+            JSON.stringify(excludedInputs),
             ...roots
         ];
         const probeDefinition: CommandDefinition = {
@@ -710,6 +900,7 @@ export function commandInputObservation(
     };
     return {
         ...(canCoalesce && { coalescingKey: key }),
+        excludedInputs,
         failure: () => lastFailure,
         diagnostics: () => lastDiagnostics,
         async revision(signal) {
@@ -725,7 +916,9 @@ export function commandInputObservation(
                     lastDiagnostics = observationDiagnostics(purpose, "execution_identity", "filesystem_race");
                     return null;
                 }
-                const observation = await observeWithLimits(canUseGoalObservation, purpose, (limits) => observe(limits, signal));
+                const observation = await observeWithLimits(canUseGoalObservation, purpose, (limits) =>
+                    observeWithRaceRecovery(limits.timeoutMs, signal, (timeoutMs) => observe({ ...limits, timeoutMs }, signal))
+                );
                 lastFailure = observation.failure;
                 if (observation.diagnostics) lastDiagnostics = observation.diagnostics;
                 return observation.revision;

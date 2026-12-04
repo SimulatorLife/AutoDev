@@ -15,7 +15,8 @@ import {
     evaluateGoalVerification,
     goalBindingDigests,
     MAX_GOAL_COMMAND_LENGTH,
-    parseChatgptGoalCommand
+    parseChatgptGoalCommand,
+    workspaceExclusionKey
 } from "../src/mcp/chatgpt-goals.ts";
 import { tryAcquireRuntimeDirectoryLease } from "../src/shared/runtime-directory-lease.ts";
 
@@ -2517,7 +2518,7 @@ test("gateway-observed verification promotes completion only when fresh checks p
             remainingWork: [],
             evidence: ["All checks passed and settled"]
         }),
-        { hasActiveWork: false, workspaceRevision }
+        { hasActiveWork: false, workspaceRevisions: { [workspaceExclusionKey(undefined)]: workspaceRevision } }
     );
     assert.equal(finalized.goalStatus, "completed");
     assert.equal(finalized.verificationStatus, "verified");

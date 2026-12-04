@@ -888,10 +888,15 @@ export function releaseCommandLease(
 }
 
 /**
-The private scratch root one scope's commands run in.
+The private root every command execution's own scratch is created in.
+
+Each execution gets a fresh private child that only it may read or write, so
+the root needs no per-workspace level: that isolation is per execution. A
+shallow root also keeps `TMPDIR` short, because a Unix socket path a command
+creates there must fit `sockaddr_un` (104 bytes on macOS).
 */
-export function commandScratchRoot(runDirectory: string, workspaceKey: string): string {
-    return privateCommandRoot(runDirectory, "command-scratch", workspaceKey);
+export function commandScratchRoot(runDirectory: string): string {
+    return privateCommandDirectory(runDirectory, "command-scratch");
 }
 
 /**
@@ -928,21 +933,24 @@ export function commandTaskRoot(runDirectory: string, role: string, workspaceKey
     return privateCommandRoot(runDirectory, "command-tasks", commandScopeKey(role, workspaceKey));
 }
 
-function privateCommandRoot(runDirectory: string, kind: "command-scratch" | "command-cache" | "command-tasks", scopeKey: string): string {
+function privateCommandRoot(runDirectory: string, kind: "command-cache" | "command-tasks", scopeKey: string): string {
     if (!/^(?:[a-f0-9]{16}|[a-z0-9][a-z0-9_-]{0,63}-[a-f0-9]{16})$/u.test(scopeKey)) {
         throw new CommandsAdmissionError("Invalid command workspace key.");
     }
-    const physicalRun = ensureCommandRunDirectory(runDirectory);
-    const parent = path.join(physicalRun, kind);
-    const root = path.join(parent, scopeKey);
-    for (const directory of [parent, root]) {
-        mkdirSync(directory, { recursive: true, mode: 0o700 });
-        commandDirectoryIdentity(directory, true);
-        if (realpathSync(directory) !== directory) {
-            throw new CommandsAdmissionError("Command state directory must be private and must not redirect.");
-        }
+    return privateDirectory(path.join(privateCommandDirectory(runDirectory, kind), scopeKey));
+}
+
+function privateCommandDirectory(runDirectory: string, kind: "command-scratch" | "command-cache" | "command-tasks"): string {
+    return privateDirectory(path.join(ensureCommandRunDirectory(runDirectory), kind));
+}
+
+function privateDirectory(directory: string): string {
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
+    commandDirectoryIdentity(directory, true);
+    if (realpathSync(directory) !== directory) {
+        throw new CommandsAdmissionError("Command state directory must be private and must not redirect.");
     }
-    return root;
+    return directory;
 }
 
 export interface CommandsServerOptions {
@@ -1022,7 +1030,7 @@ export function resolveCommandsScope(options: CommandsServerOptions): ResolvedCo
     const executables = resolveTrustedExecutables([...effective.values().map((entry) => entry.executable)], environment, home);
     const scope: ApprovedCommandScope = {
         workspace,
-        scratch: commandScratchRoot(runDirectory, workspaceKey),
+        scratch: commandScratchRoot(runDirectory),
         cache: commandCacheRoot(runDirectory, workspaceKey),
         toolchainRoots: executables.toolchainRoots,
         executables: executables.executables,

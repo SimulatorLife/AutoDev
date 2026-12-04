@@ -20,23 +20,6 @@ const NUMERIC_COLLATOR = new Intl.Collator(undefined, { numeric: true });
 const OPENCLI_PACKAGE = "@jackwener/opencli";
 
 /**
-Node-based vendor entry points use the same Node as the Runtime.
-*/
-export function runtimeNodePath(environment: NodeJS.ProcessEnv): string {
-    return [...new Set([path.dirname(process.execPath), ...(environment.PATH ?? "").split(path.delimiter).filter(Boolean)])].join(path.delimiter);
-}
-
-/**
-Find a CLI installed globally by pnpm even under launchd's minimal PATH.
-PNPM_HOME can override the platform default without depending on a shell profile.
-*/
-export function findPnpmGlobalBinary(name: string, home = homedir(), environment: NodeJS.ProcessEnv = process.env): string | null {
-    const pnpmHome = environment.PNPM_HOME?.trim() || path.join(home, process.platform === "darwin" ? "Library/pnpm" : ".local/share/pnpm");
-    const candidate = path.join(pnpmHome, "bin", name);
-    return isExecutable(candidate) ? candidate : null;
-}
-
-/**
 An agent CLI is resolved from this Runtime generation's production
 dependency closure, never from a checkout, login-shell PATH or global
 installation. Only an explicit operator override may select another copy.

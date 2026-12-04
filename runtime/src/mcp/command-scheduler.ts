@@ -10,8 +10,9 @@ import { workspaceDigestFromRevision } from "./command-input-revision.ts";
 import {
     type CommandInputObservationDiagnostics,
     type CommandInputObservationFailure,
-    commandMayHaveChangedWorkspace,
-    type CommandResult
+    type CommandResult,
+    type ExcludedInput,
+    isWorkspaceChangePossible
 } from "./commands-catalogue.ts";
 import type { CommandWorkspaceLease } from "./commands-server.ts";
 
@@ -24,6 +25,10 @@ export interface CommandInputObservation {
   Null means the complete relevant inputs could not be observed.
   */
     revision(signal: AbortSignal): Promise<string | null>;
+    /**
+  The workspace entries every revision of this observation leaves out.
+  */
+    readonly excludedInputs?: readonly ExcludedInput[];
     /**
   Bounded reason from this submission's most recent observation.
   */
@@ -543,7 +548,10 @@ export class CommandScheduler {
                             result = {
                                 ...result,
                                 inputFreshness,
-                                ...(workspaceRevision && { workspaceRevision }),
+                                ...(workspaceRevision && {
+                                    workspaceRevision,
+                                    workspaceExclusions: [...(request.inputObservation.excludedInputs ?? [])]
+                                }),
                                 ...(inputObservationFailure && { inputObservationFailure }),
                                 inputObservationDiagnostics: [initialDiagnostics, finalDiagnostics].filter(
                                     (entry): entry is CommandInputObservationDiagnostics => entry !== undefined
@@ -575,7 +583,7 @@ export class CommandScheduler {
                 // Preserve the launch receipt until physical execution settles,
                 // independently of who reads the command result.
                 settleWorkspaceCommand?.({
-                    mayHaveChanged: !isCleanupVerified || commandMayHaveChangedWorkspace(outcome.result, false),
+                    mayHaveChanged: !isCleanupVerified || isWorkspaceChangePossible(outcome.result, false),
                     cleanupVerified: isCleanupVerified
                 });
             } catch {

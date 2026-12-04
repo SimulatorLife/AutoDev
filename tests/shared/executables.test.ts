@@ -6,7 +6,8 @@ import test from "node:test";
 import { pathToFileURL } from "node:url";
 
 import type * as ExecutablesModule from "@simulatorlife/autodev-runtime/shared/executables";
-import { findPnpmGlobalBinary, resolveCommandOnPath } from "@simulatorlife/autodev-runtime/shared/executables";
+import { resolveCommandOnPath } from "@simulatorlife/autodev-runtime/shared/executables";
+import { findPnpmGlobalBinary } from "@simulatorlife/autodev-runtime/shared/managed-toolchain";
 
 /**
 A home directory with nothing in it, so every lookup in a test starts from

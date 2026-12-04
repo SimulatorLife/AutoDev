@@ -79,6 +79,15 @@ const GITHUB_MCP_CONTROLLED_ENVIRONMENT = [
 ];
 
 /**
+The runtime secrets a server's launch refuses to start without. A gateway
+that offers a server checks these first, so an unconfigured optional server
+is left out instead of failing discovery for every other server.
+*/
+export function requiredLaunchSecretNames(server: string): readonly string[] {
+    return server === MCP_SERVER_GITHUB ? [GITHUB_MCP_TOKEN_SECRET] : [];
+}
+
+/**
 The environment the GitHub MCP server runs with: the launcher's own, without
 any inherited tool or credential selection, plus the token from the runtime
 secret as the one variable the server reads it from.

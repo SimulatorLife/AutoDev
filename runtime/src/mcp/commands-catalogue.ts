@@ -77,6 +77,19 @@ const generatedOutputSchema = z.strictObject({
     kind: z.enum(["file", "directory"])
 });
 
+/**
+A workspace entry a command's input observation leaves out: an exact output
+the command writes (`file`/`directory`) or a path its confinement denies it
+entirely (`isolated`). A workspace digest is meaningful only together with
+the exclusions it was computed under.
+*/
+export const excludedInputSchema = z.strictObject({
+    path: generatedOutputPathSchema,
+    kind: z.enum(["file", "directory", "isolated"])
+});
+export type ExcludedInput = z.infer<typeof excludedInputSchema>;
+export const MAX_EXCLUDED_INPUTS = 32;
+
 function overlappingGeneratedOutputIndex(paths: readonly string[]): number | null {
     for (const [index, outputPath] of paths.entries()) {
         if (
@@ -107,6 +120,13 @@ const commandDefinitionSchema = z
     observer checks each path and kind, then excludes only those entries.
     */
         generatedOutputs: z.array(generatedOutputSchema).max(16).optional(),
+        /**
+    Workspace paths this command can neither read nor write. The Seatbelt
+    profile denies them, so incidental activity there (agent scratch, reports
+    other commands write) is provably not an input, and the input observer
+    excludes them while still rejecting a symbolic link on their path.
+    */
+        isolatedPaths: z.array(generatedOutputPathSchema).max(16).optional(),
         /**
     Whether the command needs the approved package-registry boundary.
 
@@ -146,12 +166,23 @@ const commandDefinitionSchema = z
                 message: "Only verified-input validation commands may declare generated outputs"
             });
         }
-        const overlappingIndex = overlappingGeneratedOutputIndex(definition.generatedOutputs?.map(({ path }) => path) ?? []);
+        if (definition.isolatedPaths?.length && (definition.executionClass !== "validation" || definition.coalescing !== "verified_inputs")) {
+            context.addIssue({
+                code: "custom",
+                path: ["isolatedPaths"],
+                message: "Only verified-input validation commands may declare isolated paths"
+            });
+        }
+        const generatedPaths = definition.generatedOutputs?.map(({ path }) => path) ?? [];
+        const overlappingIndex = overlappingGeneratedOutputIndex([...generatedPaths, ...(definition.isolatedPaths ?? [])]);
         if (overlappingIndex !== null) {
             context.addIssue({
                 code: "custom",
-                path: ["generatedOutputs", overlappingIndex, "path"],
-                message: "Generated output paths must be unique and non-overlapping"
+                path:
+                    overlappingIndex < generatedPaths.length
+                        ? ["generatedOutputs", overlappingIndex, "path"]
+                        : ["isolatedPaths", overlappingIndex - generatedPaths.length],
+                message: "Generated output and isolated paths must be unique and non-overlapping"
             });
         }
         for (const [name, parameter] of Object.entries(definition.parameters)) {
@@ -352,6 +383,16 @@ export function commandInputSchema(definition: CommandDefinition) {
 /**
 Public bounded observation failures, never a filesystem path or raw error.
 */
+/**
+The bounded number of observation passes one measurement may take.
+*/
+export const OBSERVATION_MAX_ATTEMPTS = 3;
+
+/**
+Privacy-safe input classes a failed observation pass reports.
+*/
+export const commandInputClasses = ["source", "dependencies", "vcs", "excluded_path", "cache"] as const;
+
 export const commandInputObservationFailureSchema = z.enum([
     "execution_identity_unavailable",
     "execution_identity_changed",
@@ -393,7 +434,16 @@ export const commandInputObservationDiagnosticsSchema = z.strictObject({
         .nonnegative()
         .max(16 * 1024 ** 3),
     cacheHits: z.number().int().nonnegative().max(225_000),
-    cacheMisses: z.number().int().nonnegative().max(225_000)
+    cacheMisses: z.number().int().nonnegative().max(225_000),
+    /**
+  Observation passes this measurement took. A pass that met a concurrent
+  change is repeated a bounded number of times; the last pass decides.
+  */
+    attempts: z.number().int().min(1).max(OBSERVATION_MAX_ATTEMPTS).optional(),
+    /**
+  Which kind of input a failed pass stopped at -- never the path itself.
+  */
+    inputClass: z.enum(commandInputClasses).optional()
 });
 export type CommandInputObservationDiagnostics = z.infer<typeof commandInputObservationDiagnosticsSchema>;
 
@@ -423,6 +473,10 @@ export const commandResultSchema = z.strictObject({
         .string()
         .regex(/^[a-f0-9]{64}$/u)
         .optional(),
+    /**
+  The exclusions `workspaceRevision` was computed under.
+  */
+    workspaceExclusions: z.array(excludedInputSchema).max(MAX_EXCLUDED_INPUTS).optional(),
     inputObservationFailure: commandInputObservationFailureSchema.optional(),
     inputObservationDiagnostics: z.array(commandInputObservationDiagnosticsSchema).max(2).optional(),
     cleanupVerified: z.boolean().optional(),
@@ -431,6 +485,17 @@ export const commandResultSchema = z.strictObject({
 });
 export type CommandResult = z.infer<typeof commandResultSchema>;
 
-export function commandMayHaveChangedWorkspace(result: CommandResult, isReadOnly: boolean): boolean {
+/**
+The workspace entries a command's input observation leaves out, in the one
+canonical order every comparison of workspace digests uses.
+*/
+export function excludedInputsOf(definition: Pick<CommandDefinition, "generatedOutputs" | "isolatedPaths">): readonly ExcludedInput[] {
+    return [
+        ...(definition.generatedOutputs ?? []),
+        ...(definition.isolatedPaths ?? []).map((isolatedPath) => ({ path: isolatedPath, kind: "isolated" as const }))
+    ];
+}
+
+export function isWorkspaceChangePossible(result: CommandResult, isReadOnly: boolean): boolean {
     return !isReadOnly && result.status !== "startup_failure" && result.inputFreshness !== "unchanged";
 }

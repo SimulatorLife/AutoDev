@@ -19,8 +19,9 @@ import path from "node:path";
 import type { McpServer } from "@agentclientprotocol/sdk";
 import { acpExecutorCommand, type AcpProviderId, findAcpExecutor } from "@simulatorlife/autodev-runtime/shared/acp-executors";
 import { autodevHome } from "@simulatorlife/autodev-runtime/shared/autodev-home";
-import { findClaudeBinary, findCodexBinary, runtimeNodePath } from "@simulatorlife/autodev-runtime/shared/executables";
+import { findClaudeBinary, findCodexBinary } from "@simulatorlife/autodev-runtime/shared/executables";
 import { roleContract } from "@simulatorlife/autodev-runtime/shared/execution-contract";
+import { managedToolchainPath } from "@simulatorlife/autodev-runtime/shared/managed-toolchain";
 import { COPILOT_DECLARED_MODEL_IDS, COPILOT_DEFAULT_MODEL } from "@simulatorlife/autodev-runtime/shared/provider-model-ids";
 import { resolveManagedSecret } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
 
@@ -113,7 +114,7 @@ function executorHostEnvironment(environment: NodeJS.ProcessEnv, program: string
         const value = environment[name];
         if (value) host[name] = value;
     }
-    const searchPath = runtimeNodePath(environment).split(path.delimiter).filter(Boolean);
+    const searchPath = managedToolchainPath(environment).split(path.delimiter).filter(Boolean);
     const programDirectory = path.isAbsolute(program) ? path.dirname(program) : null;
     host.PATH = [...new Set([...searchPath.slice(0, 1), ...(programDirectory ? [programDirectory] : []), ...searchPath.slice(1)])].join(
         path.delimiter

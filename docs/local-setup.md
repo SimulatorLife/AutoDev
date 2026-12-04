@@ -9,7 +9,21 @@ by `packageManager` in `package.json`, then use
 `pnpm runtime set node "$(cat .node-version)" -g` from the repository root to provision Node
 without npm, npx, NVM, or Corepack. The repository's `.node-version` is
 understood by pnpm's `node` shim. Keep `PNPM_HOME/bin` on PATH
-(`~/Library/pnpm/bin` on macOS). The installer does not edit `.zprofile`. Where this file describes native role TOMLs or other transitional inputs, do not treat them as a competing long-term source of truth; RuleSync is the target canonical source for every agent-facing configuration surface it natively supports.
+(`~/Library/pnpm/bin` on macOS). The installer does not edit `.zprofile`.
+
+**Managed agent toolchain:** every AutoDev-managed process resolves one
+Node/pnpm pair (`runtime/src/shared/managed-toolchain.ts`): Node is the
+Runtime's own pinned binary, and pnpm is `$PNPM_HOME/bin/pnpm` (or the
+platform default). Commands MCP executes those two directly. ACP providers,
+XACPX workers, provider CLIs and playtest analysts get them at the front of
+PATH through one content-addressed directory under the AutoDev run directory
+(`toolchain/<digest>/bin`) that holds only `node`, `pnpm` and `pnpx`, so agents
+never inherit other globally installed CLIs from the pnpm home. The install
+check (`ok managed toolchain ...`) and the MCP gateway's startup preflight
+report a Node outside `engines.node`, a missing pnpm, an unpublishable
+directory or a pnpm that differs from `packageManager`, each with its fix.
+
+Where this file describes native role TOMLs or other transitional inputs, do not treat them as a competing long-term source of truth; RuleSync is the target canonical source for every agent-facing configuration surface it natively supports.
 
 The `scripts/` tree is the tracked home for the local-PC setup previously kept in RacingGame. It includes provider proxies/routers, Codex role and model configuration, launch agents, installation/ensure scripts, and provider health checks.
 

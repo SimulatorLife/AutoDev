@@ -23,6 +23,9 @@
       "executionClass": "validation",
       "concurrency": "exclusive",
       "coalescing": "verified_inputs",
+      "isolatedPaths": [
+        "tmp"
+      ],
       "generatedOutputs": [
         {
           "path": "console/.next",
@@ -31,6 +34,18 @@
         {
           "path": "console/next-env.d.ts",
           "kind": "file"
+        },
+        {
+          "path": "runtime/dist/browser-types",
+          "kind": "directory"
+        },
+        {
+          "path": "console/tsconfig.tsbuildinfo",
+          "kind": "file"
+        },
+        {
+          "path": "node_modules/.pnpm-task-run-state-v1",
+          "kind": "directory"
         }
       ]
     },
@@ -44,7 +59,16 @@
       "executionClass": "validation",
       "concurrency": "exclusive",
       "coalescing": "verified_inputs",
-      "requiresPackageRegistry": true
+      "isolatedPaths": [
+        "tmp"
+      ],
+      "requiresPackageRegistry": true,
+      "generatedOutputs": [
+        {
+          "path": "node_modules/.pnpm-task-run-state-v1",
+          "kind": "directory"
+        }
+      ]
     },
     "lint_fix": {
       "description": "Apply automated lint corrections.",
@@ -350,7 +374,16 @@
       "timeoutMs": 300000,
       "executionClass": "validation",
       "concurrency": "exclusive",
-      "coalescing": "verified_inputs"
+      "coalescing": "verified_inputs",
+      "isolatedPaths": [
+        "tmp"
+      ],
+      "generatedOutputs": [
+        {
+          "path": "node_modules/.pnpm-task-run-state-v1",
+          "kind": "directory"
+        }
+      ]
     },
     "knip_production": {
       "description": "Analyze production code for unused files, exports and dependencies using the project's configured production Knip script.",
@@ -362,7 +395,16 @@
       "timeoutMs": 300000,
       "executionClass": "validation",
       "concurrency": "exclusive",
-      "coalescing": "verified_inputs"
+      "coalescing": "verified_inputs",
+      "isolatedPaths": [
+        "tmp"
+      ],
+      "generatedOutputs": [
+        {
+          "path": "node_modules/.pnpm-task-run-state-v1",
+          "kind": "directory"
+        }
+      ]
     },
     "duplicates": {
       "description": "Detect duplicated code using the project's configured jscpd token-clone scan.",
@@ -374,7 +416,13 @@
       "timeoutMs": 300000,
       "executionClass": "validation",
       "concurrency": "exclusive",
-      "coalescing": "verified_inputs"
+      "coalescing": "verified_inputs",
+      "generatedOutputs": [
+        {
+          "path": "node_modules/.pnpm-task-run-state-v1",
+          "kind": "directory"
+        }
+      ]
     },
     "duplicates_similar": {
       "description": "Detect near-duplicate functions using the project's configured jscpd similarity scan.",
@@ -386,7 +434,13 @@
       "timeoutMs": 300000,
       "executionClass": "validation",
       "concurrency": "exclusive",
-      "coalescing": "verified_inputs"
+      "coalescing": "verified_inputs",
+      "generatedOutputs": [
+        {
+          "path": "node_modules/.pnpm-task-run-state-v1",
+          "kind": "directory"
+        }
+      ]
     },
     "lint": {
       "description": "Run the project's lint checks without applying source fixes.",
@@ -398,7 +452,20 @@
       "timeoutMs": 300000,
       "executionClass": "validation",
       "concurrency": "exclusive",
-      "coalescing": "verified_inputs"
+      "coalescing": "verified_inputs",
+      "isolatedPaths": [
+        "tmp"
+      ],
+      "generatedOutputs": [
+        {
+          "path": ".eslintcache",
+          "kind": "file"
+        },
+        {
+          "path": "node_modules/.pnpm-task-run-state-v1",
+          "kind": "directory"
+        }
+      ]
     },
     "format_fix": {
       "description": "Apply the project's canonical formatting rules using its format script.",

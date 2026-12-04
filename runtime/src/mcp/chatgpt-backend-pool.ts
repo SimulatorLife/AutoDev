@@ -96,7 +96,7 @@ import type { ChatgptSessionObserver } from "./chatgpt-session-observation.ts";
 import { createCocoIndexDaemonSupervisor } from "./cocoindex-daemon.ts";
 import { observeCommandWorkspaceRevision } from "./command-input-revision.ts";
 import type { CommandScheduler } from "./command-scheduler.ts";
-import { type CommandResult, commandResultSchema } from "./commands-catalogue.ts";
+import { type CommandResult, commandResultSchema, type ExcludedInput } from "./commands-catalogue.ts";
 import {
     collectNativeTaskEvidence,
     type GatewayCallObservations,
@@ -142,6 +142,47 @@ const TOOL_CALL_TIMEOUT_MS = 60_000;
 // The scheduler bounds queueing plus execution by the approved definition.
 // Allow the executor's bounded process-tree/output settlement to finish.
 const COMMAND_SETTLEMENT_ALLOWANCE_MS = 30_000;
+
+/**
+OpenAI's Secure MCP Tunnel ends every hosted request after 120 seconds, and
+ordinary ChatGPT does not request native MCP task execution. A ChatGPT call
+to an approved command that may outlast that deadline therefore runs as a
+native Commands task the pool owns for the conversation: the call answers
+with the result when it settles within this budget, and otherwise with a
+typed receipt before the tunnel would cut it off. The task keeps running; the
+same call from the same conversation waits on that same task again, so a
+retry never starts a second run and a dropped connection loses nothing.
+*/
+export const HOSTED_REQUEST_DEADLINE_MS = 120_000;
+export const HOSTED_RESPONSE_BUDGET_MS = 100_000;
+/**
+The `_meta` key of a hosted receipt for a command still running.
+*/
+export const HOSTED_COMMAND_META_KEY = "autodev/hosted-command";
+
+/**
+The answer to a hosted call whose command is still running.
+*/
+export function hostedCommandRunningResult(tool: string, taskId: string, elapsedMs: number): JsonRecord {
+    const seconds = Math.round(elapsedMs / 1000);
+    return {
+        content: [
+            {
+                type: "text",
+                text:
+                    `commands__${tool} is still running (${seconds}s; task ${taskId}). It continues without this request. ` +
+                    `Call commands__${tool} again with the same arguments to keep waiting for this same run and receive its result; ` +
+                    "no second run is started. Do not report a result until one is returned."
+            }
+        ],
+        isError: true,
+        _meta: { [HOSTED_COMMAND_META_KEY]: { status: "working", taskId, elapsedMs: Math.round(elapsedMs) } }
+    };
+}
+
+export function isHostedCommandReceipt(result: unknown): boolean {
+    return isRecord(result) && isRecord(result._meta) && isRecord(result._meta[HOSTED_COMMAND_META_KEY]);
+}
 
 export function commandRequestTimeout(ordinaryTimeoutMs: number, approvedTimeoutMs: number | undefined): number {
     return approvedTimeoutMs === undefined ? ordinaryTimeoutMs : Math.max(ordinaryTimeoutMs, approvedTimeoutMs + COMMAND_SETTLEMENT_ALLOWANCE_MS);
@@ -390,6 +431,11 @@ export interface ChatgptBackendPoolOptions {
   Maximum duration for initialize/list/ping requests.
   */
     readonly requestTimeoutMs?: number;
+    /**
+  How long a hosted call to a long command waits before answering with a
+  running receipt; defaults to `HOSTED_RESPONSE_BUDGET_MS`.
+  */
+    readonly hostedResponseBudgetMs?: number;
     /**
   Most concurrently retained conversations per conversation-scoped backend.
   */
@@ -690,11 +736,17 @@ class PooledBackendController {
     private readonly idleTimeoutMs: number;
     private readonly toolCallTimeoutMs: number;
     private readonly requestTimeoutMs: number;
+    private readonly hostedResponseBudgetMs: number;
     private readonly discoveryCache: CatalogueDiscoveryCache | null;
     private readonly discoveryKey: string | null;
     private readonly shareDiscovery: boolean;
     private readonly observations: GatewayCallObservations | null;
     private readonly chatgptSessions: ChatgptSessionObserver | undefined;
+    /**
+  Hosted command calls running as native tasks, by owner, tool and
+  arguments, to the task that serves them.
+  */
+    private readonly hostedCommandTasks = new Map<string, string>();
     private readonly ensureCodeGraphWorkspace: ((workspace: string) => void) | undefined;
     private readonly acquireCodeGraphReadLease: ChatgptBackendPoolOptions["acquireCodeGraphReadLease"];
     private readonly ensureCocoIndexDaemon: (() => Promise<void>) | undefined;
@@ -743,6 +795,7 @@ class PooledBackendController {
         this.idleTimeoutMs = options.idleTimeoutMs ?? DEFAULT_BACKEND_IDLE_TIMEOUT_MS;
         this.toolCallTimeoutMs = options.toolCallTimeoutMs ?? TOOL_CALL_TIMEOUT_MS;
         this.requestTimeoutMs = options.requestTimeoutMs ?? REQUEST_TIMEOUT_MS;
+        this.hostedResponseBudgetMs = options.hostedResponseBudgetMs ?? HOSTED_RESPONSE_BUDGET_MS;
         this.discoveryCache = discovery?.cache ?? null;
         this.discoveryKey = discovery ? discoveryCacheKey(spec) : null;
         this.shareDiscovery = discovery?.shareDiscovery === true && this.discoveryKey !== null;
@@ -1424,7 +1477,8 @@ class PooledBackendController {
                     inspectScopeActivity: this.inspectScopeActivity
                 }),
                 ...(this.commandsScheduler && {
-                    observeWorkspaceRevision: (workspace, signal) => observeCommandWorkspaceRevision(workspace, signal, true)
+                    observeWorkspaceRevision: (workspace, signal, excludedInputs) =>
+                        observeCommandWorkspaceRevision(workspace, signal, true, excludedInputs)
                 }),
                 changeWorkspace: this.changeExternalWorkspace ?? (() => Promise.reject(new Error("Workspace switching is unavailable.")))
             });
@@ -1598,6 +1652,84 @@ class PooledBackendController {
             this.handleBackendExit(live, `External MCP backend "${this.name}" exited (code=${code}, signal=${signal})${startupFailure}`);
         });
         return live;
+    }
+
+    /**
+  Serve one hosted call to a long approved command through a native task:
+  create it (or rejoin the one an identical earlier call from this owner
+  created), then wait on its result for what remains of the hosted budget.
+
+  A dropped connection only ends the wait; the task and its result stay with
+  the owner for the next identical call. Only an explicit cancellation of the
+  call cancels the task (`handleCancellation`).
+  */
+    private async hostedCommandCall(
+        backend: LiveBackend,
+        toolName: string,
+        parameters: JsonRecord,
+        id: JsonRpcId,
+        sessionId: string | null,
+        owner: string,
+        signal: AbortSignal | undefined,
+        invocation: GatewayInvocation
+    ): Promise<JsonRecord> {
+        const startedAt = performance.now();
+        const key = createHash("sha256")
+            .update(JSON.stringify([owner, toolName, parameters.arguments ?? {}]))
+            .digest("hex");
+        this.pruneTaskPins();
+        let taskId = this.hostedCommandTasks.get(key);
+        let pin = taskId === undefined ? undefined : this.taskPins.get(taskId);
+        if (taskId === undefined || !pin || pin.backend !== backend || pin.owner !== owner || pin.status === "cancelled") {
+            this.hostedCommandTasks.delete(key);
+            // Creation is not tied to the connection: once requested, the task
+            // must be owned and retrievable whether or not this request survives.
+            const created = await this.sendRawRequest(
+                backend,
+                TOOL_CALL_METHOD,
+                { ...parameters, task: {} },
+                id,
+                sessionId,
+                this.toolCallTimeoutMs,
+                owner,
+                undefined,
+                undefined,
+                invocation
+            );
+            const receipt = CreateTaskResultSchema.safeParse(created.result);
+            if (!receipt.success) return created;
+            taskId = receipt.data.task.taskId;
+            pin = this.taskPins.get(taskId);
+            if (!pin) return errorResponse(id, "Backend task creation unavailable", -32_603);
+            this.hostedCommandTasks.set(key, taskId);
+        }
+        const budget = new AbortController();
+        const remainingMs = this.hostedResponseBudgetMs - (performance.now() - startedAt);
+        const timer = setTimeout(() => budget.abort(), Math.max(0, remainingMs));
+        timer.unref();
+        try {
+            const waitSignal = signal ? AbortSignal.any([signal, budget.signal]) : budget.signal;
+            const reply = await this.sendRawRequest(
+                backend,
+                TASK_RESULT_METHOD,
+                { taskId },
+                id,
+                sessionId,
+                commandRequestTimeout(this.toolCallTimeoutMs, backend.commandTimeoutMs?.(toolName)),
+                owner,
+                waitSignal,
+                pin
+            );
+            if (budget.signal.aborted && !signal?.aborted) {
+                return { jsonrpc: "2.0", id, result: hostedCommandRunningResult(toolName, taskId, Date.now() - pin.createdAt) };
+            }
+            // A result the caller is no longer there to receive stays with the
+            // task for the next identical call.
+            if (!signal?.aborted && "result" in reply) this.hostedCommandTasks.delete(key);
+            return reply;
+        } finally {
+            clearTimeout(timer);
+        }
     }
 
     private sendRawRequest(
@@ -1901,6 +2033,21 @@ class PooledBackendController {
         const [entry] = matches;
         if (!entry || matches.length !== 1) return;
         this.cancelPending(entry);
+        // Explicitly cancelling a hosted command call cancels the task serving it.
+        const hosted = entry.method === TASK_RESULT_METHOD && entry.taskId !== undefined ? entry.taskId : undefined;
+        if (hosted === undefined || entry.taskPin === undefined || !this.hostedCommandTasks.values().toArray().includes(hosted)) return;
+        for (const [key, taskId] of this.hostedCommandTasks) if (taskId === hosted) this.hostedCommandTasks.delete(key);
+        void this.sendRawRequest(
+            entry.backend,
+            "tasks/cancel",
+            { taskId: hosted },
+            requestId,
+            sessionId,
+            this.requestTimeoutMs,
+            entry.taskOwner,
+            undefined,
+            entry.taskPin
+        );
     }
 
     private hasApprovedUiResource(): boolean {
@@ -2165,7 +2312,18 @@ class PooledBackendController {
                                 invocation,
                                 goalCommand
                             );
-                        let response = await sendToolCall(backend);
+                        // Only hosted ChatGPT requests carry the tunnel deadline;
+                        // local clients wait on their own terms.
+                        const isHostedCommand =
+                            !this.name.startsWith("local.") &&
+                            chatgptConversationKey(parameters?._meta) !== null &&
+                            owner !== null &&
+                            parameters?.task === undefined &&
+                            (backend.commandTimeoutMs?.(toolName) ?? 0) > this.hostedResponseBudgetMs;
+                        let response =
+                            isHostedCommand && forwardedParameters
+                                ? await this.hostedCommandCall(backend, toolName, forwardedParameters, id, sessionId, owner, signal, invocation)
+                                : await sendToolCall(backend);
                         if (
                             this.spec.kind === "stdio" &&
                             this.spec.server === MCP_SERVER_XACPX &&
@@ -2486,6 +2644,7 @@ function didRecordGoalCommandCheck(
     extra: {
         readonly stale?: boolean;
         readonly workspaceRevision?: string;
+        readonly workspaceExclusions?: readonly ExcludedInput[];
     } = {}
 ): boolean {
     if (!isGoalWorkspaceRoot || !GOAL_VERIFICATION_COMMANDS.has(tool)) return false;
@@ -2649,7 +2808,8 @@ function recordGoalCommandResult(
         ...(outcome === "passed" &&
             command?.inputFreshness === "unchanged" &&
             command.workspaceRevision && {
-                workspaceRevision: command.workspaceRevision
+                workspaceRevision: command.workspaceRevision,
+                ...(command.workspaceExclusions && { workspaceExclusions: command.workspaceExclusions })
             })
     });
     return command;
@@ -2788,6 +2948,22 @@ async function observeGoalToolOutcome(
             return;
         }
         if (!goalScope || !attempt.expectedGoalId) return;
+        if (server === MCP_SERVER_COMMANDS && isHostedCommandReceipt(resultObject)) {
+            // The run continues; its real outcome is recorded when an identical
+            // call returns it.
+            didRecordGoalCommandCheck(
+                workspaceControl.goals,
+                toolName,
+                {
+                    scope: goalScope,
+                    attempt: { ...attempt, expectedGoalId: attempt.expectedGoalId },
+                    isGoalWorkspaceRoot: toolWorkspace === undefined || toolWorkspace === goalScope.workspace
+                },
+                "pending",
+                `commands__${toolName}: still running past the hosted request deadline; outcome=pending.`
+            );
+            return;
+        }
         if (server === MCP_SERVER_COMMANDS) {
             recordGoalCommandResult(
                 workspaceControl.goals,

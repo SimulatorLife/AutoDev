@@ -2,6 +2,7 @@ import { accessSync, closeSync, constants, openSync, readSync, realpathSync, sta
 import path from "node:path";
 
 import { readNodeRuntimeRange } from "../config/node-runtime.ts";
+import { pnpmHome } from "../shared/managed-toolchain.ts";
 import { runCommandSync } from "../shared/subprocess.ts";
 
 export type HostArch = "arm64" | "amd64";
@@ -133,13 +134,13 @@ resolves its runtime in the repository before launchd takes over.
 */
 export function resolveServiceNode({ repositoryRoot, home, environment = process.env, host = hostArch(), candidates }: ServiceNodeOptions): string {
     const range = readNodeRuntimeRange(repositoryRoot);
-    const pnpmHome = environment.PNPM_HOME?.trim() || path.join(home, "Library", "pnpm");
+    const pnpmHomeDirectory = pnpmHome(environment, home);
     const probeEnvironment = {
         HOME: home,
         PATH: environment.PATH,
-        PNPM_HOME: pnpmHome
+        PNPM_HOME: pnpmHomeDirectory
     };
-    const binaries = candidates ?? [process.execPath, path.join(pnpmHome, "bin", "node")];
+    const binaries = candidates ?? [process.execPath, path.join(pnpmHomeDirectory, "bin", "node")];
     let fallback: string | null = null;
     for (const candidate of binaries) {
         const identity = probeNode(candidate, repositoryRoot, probeEnvironment);

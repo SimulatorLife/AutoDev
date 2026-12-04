@@ -13,12 +13,13 @@ is constrained independently of the command's own text.
 */
 import { fork } from "node:child_process";
 import { createHash } from "node:crypto";
-import { accessSync, constants, realpathSync, statSync } from "node:fs";
+import { accessSync, constants, mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { arePathsOverlapping, isPathWithin, resolvePathWithExistingAncestor } from "@simulatorlife/autodev-data/files";
-import { findExecutable, findPnpmGlobalBinary } from "@simulatorlife/autodev-runtime/shared/executables";
+import { findExecutable } from "@simulatorlife/autodev-runtime/shared/executables";
+import { findPnpmGlobalBinary, managedNode } from "@simulatorlife/autodev-runtime/shared/managed-toolchain";
 import { runCheckedCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess";
 
 import type { SupervisedCommandStart } from "./command-supervisor.ts";
@@ -163,7 +164,10 @@ export function resolveTrustedExecutables(
     for (const name of uniqueNames) {
         try {
             if (!commandExecutableNameSchema.safeParse(name).success) continue;
-            const resolved = findPnpmGlobalBinary(name, home, environment) ?? findExecutable(name, TRUSTED_EXECUTABLE_PATH);
+            // Node is the Runtime's own pinned binary, the one every managed
+            // process and the input probe run; never a second copy elsewhere.
+            const resolved =
+                name === "node" ? managedNode() : (findPnpmGlobalBinary(name, home, environment) ?? findExecutable(name, TRUSTED_EXECUTABLE_PATH));
             if (!resolved || !path.isAbsolute(resolved)) {
                 throw new Error("Executable is unavailable.");
             }
@@ -250,6 +254,10 @@ export function commandSandboxProfile(
         readonly registryPort?: number;
         readonly readOnly?: boolean;
         readonly observationCacheRoot?: string;
+        /**
+    Workspace-relative paths the command may neither read nor write.
+    */
+        readonly isolatedPaths?: readonly string[];
     } = {}
 ): string {
     const readRoots = commandSandboxReadRoots(workspace, scratch, cache, toolchainRoots);
@@ -291,7 +299,16 @@ export function commandSandboxProfile(
             subtree(cache) +
             (observationCacheRoot ? " " + subtree(observationCacheRoot) : "") +
             "))))",
-        "(allow file-read-data (require-all " + subtree(workspace) + String.raw` (regex #"/\.env\.example$")))`
+        "(allow file-read-data (require-all " + subtree(workspace) + String.raw` (regex #"/\.env\.example$")))`,
+        // Declared isolation: incidental activity there is provably not an
+        // input, because the command cannot see it at all.
+        ...(options.isolatedPaths?.length
+            ? [
+                  "(deny file-read-data file-write* " +
+                      options.isolatedPaths.map((isolatedPath) => subtree(path.join(workspace, ...isolatedPath.split("/")))).join(" ") +
+                      ")"
+              ]
+            : [])
     ];
     if (options.registryPort !== undefined) {
         // The only reachable network peer is the trusted registry proxy, on one
@@ -335,10 +352,20 @@ Nothing here consults the caller's environment or working directory: the
 workspace, the executables and the toolchain all come from the scope the
 Runtime established.
 */
+/**
+Prepare one command's confined launch.
+
+`executionScratch` is the command's own `HOME`/`TMPDIR`: a fresh private
+child of the scope's scratch root for a real execution, so no execution reads
+another's leftovers and nothing accumulates between runs. Callers that only
+need the command's identity or launchability pass the scratch root itself;
+the name of a per-execution directory is not part of what a command is.
+*/
 export function prepareCommand(
     scope: ApprovedCommandScope,
     definition: CommandDefinition,
-    arguments_: readonly string[] = definition.args
+    arguments_: readonly string[],
+    executionScratch: string
 ): PreparedCommand {
     if (process.platform !== "darwin") {
         throw new Error("Commands MCP requires qualified macOS process confinement.");
@@ -348,25 +375,27 @@ export function prepareCommand(
         throw new Error("Dependency installation requires an approved package-registry boundary.");
     }
     const workspace = directory(scope.workspace);
-    const scratch = directory(scope.scratch);
+    const scratchRoot = directory(scope.scratch);
+    const scratch = directory(executionScratch);
     const cache = directory(scope.cache);
     const roots = scope.toolchainRoots.map(directory);
-    for (const root of [scratch, cache]) {
+    for (const root of [scratchRoot, scratch, cache]) {
         assertPrivateCommandRoot(root);
     }
     if (
         workspace === path.parse(workspace).root ||
-        scratch === path.parse(scratch).root ||
+        scratchRoot === path.parse(scratchRoot).root ||
         cache === path.parse(cache).root ||
-        arePathsOverlapping(workspace, scratch) ||
+        !isPathWithin(scratchRoot, scratch) ||
+        arePathsOverlapping(workspace, scratchRoot) ||
         arePathsOverlapping(workspace, cache) ||
-        arePathsOverlapping(scratch, cache) ||
+        arePathsOverlapping(scratchRoot, cache) ||
         roots.length === 0 ||
         roots.some(
             (root) =>
                 root === path.parse(root).root ||
                 arePathsOverlapping(root, workspace) ||
-                arePathsOverlapping(root, scratch) ||
+                arePathsOverlapping(root, scratchRoot) ||
                 arePathsOverlapping(root, cache)
         )
     ) {
@@ -478,6 +507,7 @@ export function prepareCommand(
             commandSandboxProfile(workspace, scratch, cache, roots, {
                 ...(registryPort && { registryPort }),
                 ...(definition.concurrency === "read_only" && { readOnly: true }),
+                ...(definition.isolatedPaths?.length && { isolatedPaths: definition.isolatedPaths }),
                 ...(scope.inputRevisionCacheRoot && {
                     observationCacheRoot: scope.inputRevisionCacheRoot
                 })
@@ -576,10 +606,17 @@ export async function runApprovedCommand(
             outputTruncated: false
         };
     }
+    // A fresh private HOME/TMPDIR for this execution only, removed once its
+    // processes are verified gone: leftovers can neither accumulate in the
+    // shared scratch root nor be read by a later command.
+    // A bare random name keeps TMPDIR short enough for Unix socket paths.
+    const executionScratch = mkdtempSync(directory(scope.scratch) + path.sep);
+    const removeExecutionScratch = (): void => rmSync(executionScratch, { recursive: true, force: true });
     let prepared: PreparedCommand;
     try {
-        prepared = prepareCommand(scope, definition, arguments_);
+        prepared = prepareCommand(scope, definition, arguments_, executionScratch);
     } catch (error) {
+        removeExecutionScratch();
         if (!(error instanceof CommandExecutableUnavailableError)) throw error;
         return {
             commandId,
@@ -626,7 +663,9 @@ export async function runApprovedCommand(
             isFinished = true;
             clearTimeout(timer);
             signal.removeEventListener("abort", cancel);
-            if (!isVerified) onCleanupUncertain?.();
+            // A process that may still run keeps its scratch.
+            if (isVerified) removeExecutionScratch();
+            else onCleanupUncertain?.();
             resolve(result);
         };
         const disconnect = (): void => {

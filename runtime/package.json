@@ -93,6 +93,7 @@
     "./shared/env": "./src/shared/env.ts",
     "./shared/error-message": "./src/shared/error-message.ts",
     "./shared/executables": "./src/shared/executables.ts",
+    "./shared/managed-toolchain": "./src/shared/managed-toolchain.ts",
     "./shared/execution-contract": "./src/shared/execution-contract.ts",
     "./shared/installed-skills": "./src/shared/installed-skills.ts",
     "./shared/mcp-headers": "./src/shared/mcp-headers.ts",

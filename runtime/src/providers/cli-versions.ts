@@ -22,9 +22,9 @@ import {
     findCodexBinary,
     findCopilotBinary,
     findMcodeBinary,
-    findOpencliCommand,
-    runtimeNodePath
+    findOpencliCommand
 } from "@simulatorlife/autodev-runtime/shared/executables";
+import { managedToolchainPath } from "@simulatorlife/autodev-runtime/shared/managed-toolchain";
 import { execa } from "execa";
 
 import { settledWithin } from "../shared/bounded-wait.ts";
@@ -233,7 +233,7 @@ export async function captureCliVersion(
             ...(signal !== undefined && { cancelSignal: signal }),
             env: {
                 ...(environment ?? process.env),
-                PATH: runtimeNodePath(environment ?? process.env),
+                PATH: managedToolchainPath(environment ?? process.env),
                 ...(command.command === "agy" && {
                     AGY_CLI_DISABLE_AUTO_UPDATE: "true"
                 })

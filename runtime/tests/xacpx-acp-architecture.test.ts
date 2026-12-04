@@ -33,6 +33,7 @@ import { ACP_PROVIDER_IDS } from "../src/shared/acp-executors.ts";
 import { autodevHome, autodevStateHome } from "../src/shared/autodev-home.ts";
 import { findMcodeBinary } from "../src/shared/executables.ts";
 import { declaredDelegatedRoleNames, roleContract } from "../src/shared/execution-contract.ts";
+import { findPnpmGlobalBinary } from "../src/shared/managed-toolchain.ts";
 import { identifySkillRead } from "../src/shared/skill-reads.ts";
 import { didHandleAcpRoute, XACPX_TURN_OBSERVATION } from "../src/xacpx/http.ts";
 import {
@@ -142,7 +143,8 @@ test("Antigravity PreToolUse payloads enforce file-surface, ccc block, and read-
 
 test("MCP launcher resolves newly added github and xacpx servers", () => {
     const githubCommand = resolveMcpCommand("github");
-    assert.equal(existsSync(githubCommand.args[0]!), true);
+    assert.equal(existsSync(githubCommand.binary), true);
+    assert.deepEqual(githubCommand.args, ["stdio", "--toolsets", "context,repos,issues,pull_requests,users"]);
     const xacpxCommand = resolveMcpCommand("xacpx", {
         AUTODEV_XACPX_COORDINATOR_SESSION: "coord-1",
         AUTODEV_XACPX_WORKSPACE: "AutoDev"
@@ -453,9 +455,13 @@ test("the Claude and Codex ACP adapters run from the Runtime's own dependencies 
         assert.deepEqual(rest, []);
         const packageSegment = `${path.sep}${path.join(...packageName.split("/"))}${path.sep}`;
         assert.ok(entry?.includes(packageSegment), `${provider} entry ${entry} is in ${packageName}`);
-        // The Runtime's Node directory leads PATH, so the adapter's own Node
-        // subprocesses resolve the same Node.
-        assert.equal(spec.env.PATH?.split(path.delimiter)[0], path.dirname(process.execPath));
+        // The managed toolchain leads PATH, so the adapter's own Node
+        // subprocesses resolve the same Node, and an agent's shell finds the
+        // same pnpm Commands runs.
+        const lead = spec.env.PATH!.split(path.delimiter)[0]!;
+        assert.equal(realpathSync(path.join(lead, "node")), realpathSync(process.execPath));
+        const pnpm = findPnpmGlobalBinary("pnpm", homedir(), {});
+        if (pnpm) assert.equal(realpathSync(path.join(lead, "pnpm")), realpathSync(pnpm));
         // The adapter actually starts from that launch.
         const version = spawnSync(spec.program, [...spec.programArgs, "--version"], { env: spec.env, encoding: "utf8", input: "", timeout: 20_000 });
         assert.equal(version.status, 0, version.stderr);

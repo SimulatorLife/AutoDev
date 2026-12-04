@@ -9,8 +9,10 @@ import { isPathWithin } from "@simulatorlife/autodev-data/files";
 import { parseTomlFile, type TomlTable, type TomlValue } from "@simulatorlife/autodev-runtime/config";
 import { linkCodexLogin } from "@simulatorlife/autodev-runtime/shared/codex-login";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
-import { resolveCodexBinary, runtimeNodePath } from "@simulatorlife/autodev-runtime/shared/executables";
+import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
+import { resolveCodexBinary } from "@simulatorlife/autodev-runtime/shared/executables";
 import { declaredRoleNames, hasRoleContract, providerCapabilities, roleContract } from "@simulatorlife/autodev-runtime/shared/execution-contract";
+import { managedToolchainPath } from "@simulatorlife/autodev-runtime/shared/managed-toolchain";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { readRuntimeSecret, resolveManagedSecret } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
 import { resolveRuntimeSourcePath, resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
@@ -20,7 +22,6 @@ import { gitCommitIdentityEnv } from "@simulatorlife/autodev-runtime/telemetry";
 import { SharedRouterStateClient } from "../router/shared-state-ipc.ts";
 import { ingressControlSocketPath, routerSharedStateSocketPath } from "../shared/router-ingress-client.ts";
 import { compareStrings } from "../shared/sorting.ts";
-import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 
 const repositoryRoot = path.resolve(resolveRuntimeSourceRoot(import.meta.dirname));
 const CODEX_CONFIG_FILE = "config.toml";
@@ -545,7 +546,7 @@ function providerCodexEnvironment(
         : {
               ...loadEnvironmentFile(executionEnvironment.CODEX_ENV_FILE?.trim() || path.join(options.codexHome, ".env"), executionEnvironment)
           };
-    providerEnvironment.PATH = runtimeNodePath(providerEnvironment);
+    providerEnvironment.PATH = managedToolchainPath(providerEnvironment);
     // Control credentials and unrelated provider/tunnel
     // keys are never sent to the model process: roles run on Codex's own
     // account. Playtest MCP reads its dedicated runner token directly from the

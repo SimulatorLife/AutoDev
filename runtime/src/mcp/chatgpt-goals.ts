@@ -17,7 +17,13 @@ import { z } from "zod";
 import { assertPrivateDirectory, ensurePrivateDirectory, privateRead, privateWrite } from "../shared/private-service-files.ts";
 import { tryAcquireRuntimeDirectoryLease } from "../shared/runtime-directory-lease.ts";
 import type { SettleWorkspaceCommand } from "./command-scheduler.ts";
-import { type CommandInputObservationFailure, commandInputObservationFailureSchema } from "./commands-catalogue.ts";
+import {
+    type CommandInputObservationFailure,
+    commandInputObservationFailureSchema,
+    type ExcludedInput,
+    excludedInputSchema,
+    MAX_EXCLUDED_INPUTS
+} from "./commands-catalogue.ts";
 
 const MAX_SCOPES = 1024;
 const MAX_RECENT_IDEMPOTENCY_KEYS = 128;
@@ -253,6 +259,11 @@ const verifiedCheckSchema = z.strictObject({
     observedAt: z.iso.datetime(),
     startedAt: z.iso.datetime().optional(),
     workspaceRevision: z.string().regex(RECORD_KEY_PATTERN).optional(),
+    /**
+  The workspace entries `workspaceRevision` leaves out. Completion compares
+  the check against a fresh observation under exactly these exclusions.
+  */
+    workspaceExclusions: z.array(excludedInputSchema).max(MAX_EXCLUDED_INPUTS).optional(),
     stale: z.boolean().default(false),
     invalidatedAt: z.iso.datetime().nullable().default(null),
     detail: z
@@ -640,9 +651,20 @@ export interface ChatgptGoalUpdateOptions {
     readonly requiresResumeCommand?: boolean;
     readonly resumeBlockedReason?: string;
     readonly hasActiveWork?: boolean;
-    readonly workspaceRevision?: string | null;
+    /**
+  Current workspace digests by exclusion key (`workspaceExclusionKey`); null
+  where that observation could not be completed.
+  */
+    readonly workspaceRevisions?: Readonly<Record<string, string | null>>;
     readonly workspaceRevisionFailure?: CommandInputObservationFailure;
     readonly now?: number;
+}
+
+/**
+The key a check's workspace digest is compared under: its exclusions.
+*/
+export function workspaceExclusionKey(exclusions: readonly ExcludedInput[] | undefined): string {
+    return JSON.stringify((exclusions ?? []).map(({ path: entryPath, kind }) => [entryPath, kind]));
 }
 
 export interface ChatgptGoalProviderBlocker {
@@ -770,6 +792,7 @@ export interface ChatgptGoalStore {
             readonly startedAt?: string;
             readonly expectedGoalId?: string;
             readonly workspaceRevision?: string;
+            readonly workspaceExclusions?: readonly ExcludedInput[];
             readonly stale?: boolean;
         }
     ): boolean;
@@ -1325,16 +1348,17 @@ function verifyGoalCompletion(
     let goal = candidate;
     if (options.workspaceRevisionFailure === "observation_capacity") {
         goal = { ...goal, workspaceRevisionFailure: options.workspaceRevisionFailure };
-    } else if (options.workspaceRevision !== undefined) {
+    } else if (options.workspaceRevisions !== undefined) {
+        const revisions = options.workspaceRevisions;
+        const isUnobserved = Object.values(revisions).includes(null);
         goal = {
             ...goal,
-            workspaceRevisionFailure:
-                options.workspaceRevisionFailure ?? (options.workspaceRevision === null ? goal.workspaceRevisionFailure : undefined),
+            workspaceRevisionFailure: options.workspaceRevisionFailure ?? (isUnobserved ? goal.workspaceRevisionFailure : undefined),
             verifiedChecks: goal.verifiedChecks.map((check) =>
                 check.source === "gateway_command" &&
                 check.outcome === "passed" &&
                 !check.stale &&
-                check.workspaceRevision !== options.workspaceRevision
+                check.workspaceRevision !== (revisions[workspaceExclusionKey(check.workspaceExclusions)] ?? null)
                     ? { ...check, stale: true, invalidatedAt: nowIso }
                     : check
             )
@@ -2468,6 +2492,7 @@ export function createChatgptGoalStore(
                             prior.startedAt === startedAt &&
                             prior.observedAt === observedAt &&
                             prior.workspaceRevision === check.workspaceRevision &&
+                            workspaceExclusionKey(prior.workspaceExclusions) === workspaceExclusionKey(check.workspaceExclusions) &&
                             prior.outcome === check.outcome &&
                             prior.stale === isStale
                     )
@@ -2480,7 +2505,10 @@ export function createChatgptGoalStore(
                     outcome: check.outcome,
                     observedAt,
                     startedAt,
-                    ...(check.workspaceRevision && { workspaceRevision: check.workspaceRevision }),
+                    ...(check.workspaceRevision && {
+                        workspaceRevision: check.workspaceRevision,
+                        ...(check.workspaceExclusions?.length && { workspaceExclusions: [...check.workspaceExclusions] })
+                    }),
                     stale: isStale,
                     invalidatedAt: isStale ? observedAt : null,
                     ...(check.detail && { detail: check.detail.slice(0, 240) })

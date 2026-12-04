@@ -17,7 +17,8 @@ import path from "node:path";
 
 import { isRecord } from "@simulatorlife/autodev-core";
 import { hasCodexLogin, linkCodexLogin, operatorCodexHome } from "@simulatorlife/autodev-runtime/shared/codex-login";
-import { resolveCodexBinary, runtimeNodePath } from "@simulatorlife/autodev-runtime/shared/executables";
+import { resolveCodexBinary } from "@simulatorlife/autodev-runtime/shared/executables";
+import { managedToolchainPath } from "@simulatorlife/autodev-runtime/shared/managed-toolchain";
 import { type CommandFailure, runCommand } from "@simulatorlife/autodev-runtime/shared/subprocess";
 
 const CATALOG_FILE = "decision-model-catalog.json";
@@ -258,7 +259,7 @@ async function runCodexProcess(
     if (request.signal.aborted) throw new CodexDecisionError("aborted", "The decision was aborted.");
     const result = await runCommand(binary, arguments_, {
         cwd: request.workspacePath,
-        env: { ...environment, PATH: runtimeNodePath(environment) },
+        env: { ...environment, PATH: managedToolchainPath(environment) },
         stdio: ["pipe", "pipe", "ignore"],
         input: request.prompt,
         maxOutput: request.maxOutputBytes,

@@ -27,7 +27,7 @@ import test from "node:test";
 import type { CommandDefinition } from "../src/mcp/commands-catalogue.ts";
 import { runApprovedCommand } from "../src/mcp/commands-execution.ts";
 import { startRegistryProxy } from "../src/mcp/commands-registry-proxy.ts";
-import { findPnpmGlobalBinary } from "../src/shared/executables.ts";
+import { findPnpmGlobalBinary } from "../src/shared/managed-toolchain.ts";
 
 const SANDBOX = "/usr/bin/sandbox-exec";
 const PACKAGE = "autodev-fixture-pkg";

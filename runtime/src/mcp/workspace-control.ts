@@ -44,9 +44,11 @@ import {
     computeGoalRemainingBudget,
     evaluateGoalVerification,
     goalProbeBridgeOutcomeSchema,
-    type GoalProbeScope
+    type GoalProbeScope,
+    workspaceExclusionKey
 } from "./chatgpt-goals.ts";
 import type { WorkspaceRevisionObservation } from "./command-input-revision.ts";
+import type { CommandInputObservationFailure, ExcludedInput } from "./commands-catalogue.ts";
 
 export const WORKSPACE_CONTROL_SERVER = "workspace";
 export const WORKSPACE_CONTROL_TOOLS = [
@@ -297,7 +299,11 @@ export function createWorkspaceControlServer(options: {
     readonly conversationIdentity?: (metadata: unknown) => string | null;
     readonly isWorkspaceChanging?: (key: string, role: string) => boolean;
     readonly inspectScopeActivity?: InspectWorkspaceScopeActivity;
-    readonly observeWorkspaceRevision?: (workspace: string, signal: AbortSignal) => Promise<WorkspaceRevisionObservation>;
+    readonly observeWorkspaceRevision?: (
+        workspace: string,
+        signal: AbortSignal,
+        excludedInputs: readonly ExcludedInput[]
+    ) => Promise<WorkspaceRevisionObservation>;
     readonly changeWorkspace: (key: string, role: string, nomination: string, metadata: unknown) => Promise<{ workspace: string; session: string }>;
 }): McpServer {
     const server = new McpServer(
@@ -846,21 +852,36 @@ export function createWorkspaceControlServer(options: {
     ): Promise<ChatgptGoalUpdateOptions> => {
         const activity = await inspectCurrentScopeActivity(scope, request.metadata);
         if (activity?.busy !== false) return { hasActiveWork: true };
-        if (!options.observeWorkspaceRevision) return { hasActiveWork: false };
-        const hasFreshPass = goal?.verifiedChecks.some((check) => check.source === "gateway_command" && check.outcome === "passed" && !check.stale);
-        if (!hasFreshPass) return { hasActiveWork: false, workspaceRevision: null };
+        const observe = options.observeWorkspaceRevision;
+        if (!observe) return { hasActiveWork: false };
+        const freshPasses = (goal?.verifiedChecks ?? []).filter(
+            (check) => check.source === "gateway_command" && check.outcome === "passed" && !check.stale
+        );
+        if (freshPasses.length === 0) return { hasActiveWork: false, workspaceRevisions: {} };
 
-        const observation = await options.observeWorkspaceRevision(scope.workspace, request.signal);
-        if (request.signal.aborted) throw new Error("Goal verification was cancelled.");
+        // One observation per distinct set of exclusions the fresh evidence
+        // was measured under; each check is compared with its own.
+        const exclusionSets = new Map(
+            freshPasses.map((check) => [workspaceExclusionKey(check.workspaceExclusions), check.workspaceExclusions ?? []])
+        );
+        const workspaceRevisions: Record<string, string | null> = {};
+        let workspaceRevisionFailure: CommandInputObservationFailure | undefined;
+        for (const [key, exclusions] of exclusionSets) {
+            // eslint-disable-next-line no-await-in-loop -- observations share one bounded goal-observation capacity
+            const observation = await observe(scope.workspace, request.signal, exclusions);
+            if (request.signal.aborted) throw new Error("Goal verification was cancelled.");
+            if (observation.failure === "observation_capacity") {
+                return { hasActiveWork: true, workspaceRevisionFailure: observation.failure };
+            }
+            workspaceRevisions[key] = observation.revision;
+            workspaceRevisionFailure ??= observation.failure;
+        }
         const currentActivity = await inspectCurrentScopeActivity(scope, request.metadata);
         if (currentActivity?.busy !== false) return { hasActiveWork: true };
-        if (observation.failure === "observation_capacity") {
-            return { hasActiveWork: true, workspaceRevisionFailure: observation.failure };
-        }
         return {
             hasActiveWork: false,
-            workspaceRevision: observation.revision,
-            ...(observation.failure && { workspaceRevisionFailure: observation.failure })
+            workspaceRevisions,
+            ...(workspaceRevisionFailure && { workspaceRevisionFailure })
         };
     };
 

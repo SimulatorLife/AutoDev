@@ -30,9 +30,9 @@ import {
     type CommandCatalogue,
     type CommandDefinition,
     commandInputSchema,
-    commandMayHaveChangedWorkspace,
     type CommandResult,
     commandResultSchema,
+    isWorkspaceChangePossible,
     parseCommandCatalogue,
     resolveCommandArguments
 } from "./commands-catalogue.ts";
@@ -245,7 +245,7 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
         const inputSchema = commandInputSchema(definition);
         // Do not advertise a tool the scope cannot actually launch.
         try {
-            prepareCommand(grant.scope, definition);
+            prepareCommand(grant.scope, definition, definition.args, grant.scope.scratch);
         } catch {
             continue;
         }
@@ -407,7 +407,7 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
                                         resultPayload({
                                             ...result,
                                             cleanupVerified: isCleanupVerified,
-                                            workspaceMayHaveChanged: commandMayHaveChangedWorkspace(result, definition.concurrency === "read_only"),
+                                            workspaceMayHaveChanged: isWorkspaceChangePossible(result, definition.concurrency === "read_only"),
                                             ...(isCleanupVerified && { settledAt: new Date().toISOString() })
                                         })
                                     );

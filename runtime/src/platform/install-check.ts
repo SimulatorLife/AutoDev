@@ -67,6 +67,7 @@ import { reconcileMcodeProfiles } from "./mcode-profile.ts";
 import { runRulesyncGenerate, runtimeFileMatches, runtimeLinkMatches, runtimeTarget, skillLinkMatches } from "./runtime-files.ts";
 import { stalePaths } from "./runtime-reconciliation.ts";
 import { currentRuntimeSourceGeneration, RUNTIME_SOURCE_LINK } from "./runtime-source-generation.ts";
+import { inspectManagedToolchain } from "./toolchain-preflight.ts";
 import { userLevelSkills } from "./user-level-skills.ts";
 
 export interface InstallCheckOptions {
@@ -768,6 +769,13 @@ function checkGlobalExcludes(paths: RunInstallPaths, failures: { value: number }
     }
 }
 
+function checkManagedToolchain(paths: RunInstallPaths, failures: { value: number }): void {
+    const report = inspectManagedToolchain(paths.repositoryRoot, { ...process.env, HOME: paths.home, CODEX_HOME: paths.codexHome });
+    for (const problem of report.problems) writeLine(`missing-or-drifted managed toolchain: ${problem}`);
+    if (report.problems.length > 0) failures.value = 1;
+    else writeLine(`ok managed toolchain (Node ${report.node.version}, pnpm ${report.pnpm.version ?? "unknown"} at ${report.binDirectory})`);
+}
+
 function checkDependencies(paths: RunInstallPaths, failures: { value: number }): void {
     const options = resolveDependencyOptions(process.env);
     if (checkCocoIndex(options) !== 0) failures.value = 1;
@@ -835,6 +843,7 @@ export function runInstallCheck(overrides: InstallCheckOptions = {}): number {
         checkGitExcludes(paths, failures);
         checkGlobalExcludes(paths, failures);
         checkDependencies(paths, failures);
+        checkManagedToolchain(paths, failures);
         checkSecrets({ codexHome: paths.codexHome }, failures);
         staleCheck(
             {

@@ -7,6 +7,7 @@ import {
     linkSync,
     mkdirSync,
     mkdtempSync,
+    readdirSync,
     readFileSync,
     realpathSync,
     renameSync,
@@ -79,6 +80,16 @@ function inertLease(onRelease: () => void = () => {}): CommandWorkspaceLease {
         noteCommand: () => {},
         release: onRelease
     };
+}
+
+
+/**
+A command prepared for its identity and launchability, as advertising and
+coalescing prepare it: against the scope's scratch root rather than a
+per-execution directory.
+*/
+function prepareIdentity(scope: ApprovedCommandScope, definition: CommandDefinition) {
+    return prepareCommand(scope, definition, definition.args, scope.scratch);
 }
 
 const PRINTF = realpathSync("/usr/bin/printf");
@@ -415,7 +426,7 @@ test(
             };
             const definition = { ...fixture, executable: "fixture-tool", args: [] };
             // The scope admitted the executable; it is gone by the time it runs.
-            prepareCommand(toolScope, definition);
+            prepareIdentity(toolScope, definition);
             rmSync(tool);
             const result = await runApprovedCommand("fixture", definition, [], toolScope, new AbortController().signal);
             assert.equal(result.status, "startup_failure");
@@ -929,7 +940,7 @@ test(
             assert.ok(observedRevision);
             for (const response of results) {
                 const result = response.structuredContent as CommandResult;
-                assert.equal(result.status, "succeeded");
+                assert.equal(result.status, "succeeded", JSON.stringify({ ...result, stdout: undefined, stderr: undefined }));
                 assert.equal(result.stdout, "shared");
                 assert.equal(result.inputFreshness, "unchanged");
                 assert.equal(result.workspaceRevision, observedRevision);
@@ -1075,11 +1086,11 @@ test("approved catalogue reads are bounded and private state directories cannot 
 
         const workspaceKey = commandWorkspaceKey(root);
         const run = path.join(root, "run");
-        const scratch = commandScratchRoot(run, workspaceKey);
-        assert.equal(scratch, path.join(realpathSync(run), "command-scratch", workspaceKey));
+        const scratch = commandScratchRoot(run);
+        assert.equal(scratch, path.join(realpathSync(run), "command-scratch"));
         const redirectedRun = path.join(root, "redirected-run");
         symlinkSync(run, redirectedRun);
-        assert.throws(() => commandScratchRoot(redirectedRun, workspaceKey), /must not redirect/u);
+        assert.throws(() => commandScratchRoot(redirectedRun), /must not redirect/u);
         assert.throws(() => createWorkspaceLease(redirectedRun, workspaceKey), /must not redirect/u);
         chmodSync(run, 0o777);
         assert.throws(() => createWorkspaceLease(run, workspaceKey), /must not redirect/u);
@@ -1091,7 +1102,7 @@ test("approved catalogue reads are bounded and private state directories cannot 
         assert.throws(() => commandCacheRoot(run, workspaceKey), /must not redirect/u);
         rmSync(scratch, { recursive: true });
         symlinkSync(outside, scratch);
-        assert.throws(() => commandScratchRoot(run, workspaceKey), /must not redirect/u);
+        assert.throws(() => commandScratchRoot(run), /must not redirect/u);
 
         // The durable task records live in their own private scope, named by the
         // role and the workspace, so one role's records are never another's.
@@ -1174,11 +1185,48 @@ test("only a dependency install may reach the network, and only the registry pro
     assert.doesNotMatch(profile, /\(allow network\*/u);
 });
 
+test(
+    "each execution gets a fresh private scratch that is removed once its processes are gone",
+    { skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec"), timeout: 30_000 },
+    async () => {
+        const prefix = path.join(tmpdir(), "autodev-command-scratch-");
+        const root = realpathSync(mkdtempSync(prefix));
+        try {
+            const scope = scopeFixture(root);
+            // A leftover in the shared root is invisible to the command.
+            writeFileSync(path.join(scope.scratch, "leftover"), "from an earlier run");
+            const definition = {
+                ...fixture,
+                executable: "sh",
+                args: ["-c", 'printf "%s|" "$HOME" "$TMPDIR"; ls -A "$TMPDIR"; : > "$TMPDIR/written"; cat "$HOME/../leftover" 2>/dev/null || printf denied']
+            } satisfies CommandDefinition;
+            const runs = [];
+            for (let index = 0; index < 2; index += 1) {
+                runs.push(await runApprovedCommand("fixture", definition, definition.args, scope, new AbortController().signal));
+            }
+            const homes = runs.map((result) => {
+                assert.equal(result.status, "succeeded", result.stderr);
+                const [home, temporary, rest] = result.stdout.split("|", 3);
+                assert.equal(home, temporary);
+                assert.equal(path.dirname(home!), realpathSync(scope.scratch));
+                // Empty at start, and the shared root's contents are unreadable.
+                assert.equal(rest, "denied");
+                return home;
+            });
+            assert.notEqual(homes[0], homes[1]);
+            // Nothing a settled run wrote remains.
+            assert.deepEqual(readdirSync(scope.scratch), ["leftover"]);
+        } finally {
+            rmSync(root, { recursive: true, force: true });
+        }
+    }
+);
+
 test("a command's environment carries no operator credentials and no host paths", () => {
     const root = mkdtempSync(path.join(tmpdir(), "autodev-command-env-"));
     try {
         const scope = scopeFixture(root);
-        const prepared = prepareCommand(scope, fixture);
+        const prepared = prepareIdentity(scope, fixture);
         assert.equal(prepared.cwd, realpathSync(scope.workspace));
         const scratch = realpathSync(scope.scratch);
         const cache = realpathSync(scope.cache);
@@ -1240,19 +1288,19 @@ test("only a Git workspace mutation receives the Runtime commit identity", () =>
             executables: { ...scope.executables, ...git.executables },
             toolchainRoots: [...new Set([...scope.toolchainRoots, ...git.toolchainRoots])]
         };
-        const mutation = prepareCommand(commitScope, {
+        const mutation = prepareIdentity(commitScope, {
             ...fixture,
             executable: "git",
             args: ["commit", "-m", "Fixture commit"],
             executionClass: "workspace_mutation"
         });
-        const inspection = prepareCommand(commitScope, {
+        const inspection = prepareIdentity(commitScope, {
             ...fixture,
             executable: "git",
             args: ["status", "--short"],
             concurrency: "read_only"
         });
-        const validation = prepareCommand(commitScope, fixture);
+        const validation = prepareIdentity(commitScope, fixture);
         for (const [name, value] of Object.entries(identity)) {
             assert.equal(mutation.env[name], value);
             assert.equal(inspection.env[name], undefined);
@@ -1296,16 +1344,16 @@ test("a scope that overlaps a protected root, or an unapproved executable, is re
     const root = mkdtempSync(path.join(tmpdir(), "autodev-command-scope-"));
     try {
         const scope = scopeFixture(root);
-        assert.throws(() => prepareCommand(scope, { ...fixture, executable: "unknown" }), /not been approved/u);
+        assert.throws(() => prepareIdentity(scope, { ...fixture, executable: "unknown" }), /not been approved/u);
         // The scratch may not be the workspace, and the workspace may not be the
         // filesystem root.
-        assert.throws(() => prepareCommand({ ...scope, scratch: scope.workspace }, fixture), /overlaps/u);
-        assert.throws(() => prepareCommand({ ...scope, workspace: "/" }, fixture), /overlaps|not a directory/u);
+        assert.throws(() => prepareIdentity({ ...scope, scratch: scope.workspace }, fixture), /overlaps/u);
+        assert.throws(() => prepareIdentity({ ...scope, workspace: "/" }, fixture), /overlaps|not a directory/u);
         // Dependency installation needs an approved egress, and without one it
         // is refused rather than silently allowed.
         assert.throws(
             () =>
-                prepareCommand(scope, {
+                prepareIdentity(scope, {
                     ...fixture,
                     executionClass: "dependency_install"
                 }),
@@ -1315,7 +1363,7 @@ test("a scope that overlaps a protected root, or an unapproved executable, is re
             ...scope,
             registryEndpoint: "http://127.0.0.1:5555"
         };
-        const prepared = prepareCommand(withRegistry, {
+        const prepared = prepareIdentity(withRegistry, {
             ...fixture,
             executionClass: "dependency_install"
         });
@@ -1328,7 +1376,7 @@ test("a scope that overlaps a protected root, or an unapproved executable, is re
             "http://127.0.0.1:5555/?token=fixture"
         ]) {
             assert.throws(
-                () => prepareCommand({ ...scope, registryEndpoint }, { ...fixture, executionClass: "dependency_install" }),
+                () => prepareIdentity({ ...scope, registryEndpoint }, { ...fixture, executionClass: "dependency_install" }),
                 /loopback registry endpoint/u
             );
         }
@@ -1359,7 +1407,7 @@ test(
         try {
             const scope = scopeFixture(root);
             const nodeDirectory = path.dirname(realpathSync(process.execPath));
-            const prepared = prepareCommand({ ...scope, toolchainRoots: [...scope.toolchainRoots, nodeDirectory] }, fixture);
+            const prepared = prepareIdentity({ ...scope, toolchainRoots: [...scope.toolchainRoots, nodeDirectory] }, fixture);
             const entries = prepared.env.PATH!.split(path.delimiter);
             const workspaceBin = path.join(realpathSync(scope.workspace), "node_modules", ".bin");
             assert.equal(entries[0], nodeDirectory);
@@ -1630,7 +1678,7 @@ test(
         const state = path.join(root, ".autodev");
         const run = path.join(state, "run");
         const key = commandWorkspaceKey(scope.workspace);
-        const scratch = commandScratchRoot(run, key);
+        const scratch = commandScratchRoot(run);
         const cache = commandCacheRoot(run, key);
         const sibling = path.join(run, "private-token");
         writeFileSync(sibling, "outside-private-state");
@@ -1677,7 +1725,7 @@ test(
         const scope = scopeFixture(root);
         const run = path.join(home, "run");
         const key = commandWorkspaceKey(workspace);
-        const scratch = commandScratchRoot(run, key);
+        const scratch = commandScratchRoot(run);
         const cache = commandCacheRoot(run, key);
         const approvedScope = { ...scope, workspace, scratch, cache };
         const command = {
@@ -1835,8 +1883,20 @@ test("the installed catalogue is a valid, generic catalogue", () => {
     const parsed = parseCommandCatalogueText(readFileSync(cataloguePath, "utf8"));
     assert.deepEqual(parsed.commands.typecheck?.generatedOutputs, [
         { path: "console/.next", kind: "directory" },
-        { path: "console/next-env.d.ts", kind: "file" }
+        { path: "console/next-env.d.ts", kind: "file" },
+        { path: "runtime/dist/browser-types", kind: "directory" },
+        { path: "console/tsconfig.tsbuildinfo", kind: "file" },
+        { path: "node_modules/.pnpm-task-run-state-v1", kind: "directory" }
     ]);
+    // Every verified-input command runs through pnpm, which records each run
+    // in its task ledger: an output of the command, never one of its inputs.
+    for (const definition of Object.values(parsed.commands)) {
+        if (definition.coalescing !== "verified_inputs") continue;
+        assert.ok(
+            definition.generatedOutputs?.some((output) => output.path === "node_modules/.pnpm-task-run-state-v1"),
+            definition.description
+        );
+    }
     const ids = Object.keys(parsed.commands);
     for (const required of [
         "install_dependencies",
@@ -1957,7 +2017,7 @@ test("the command scratch and cache are private", () => {
             assert.equal(mode, "700");
         }
         chmodSync(scope.scratch, 0o755);
-        assert.throws(() => prepareCommand(scope, fixture), /private/u);
+        assert.throws(() => prepareIdentity(scope, fixture), /private/u);
     } finally {
         rmSync(root, { recursive: true, force: true });
     }
