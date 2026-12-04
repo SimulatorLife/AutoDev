@@ -306,12 +306,18 @@ so the local clients' traffic cannot depend on the external ingress.
   restarts the gateway, the router and the console. It has not been run: the
   operator's approval is required before the installer and the launchd
   services are touched, and no approval has been given.
-- After that run: call the four remote documentation servers
-  (`context7`, `exa`, `openaiDeveloperDocs`, `googleDeveloperKnowledge`)
-  through the gateway and record the correlated evidence, which promotes
-  their rows from installed to live-verified.
+- After that run: call the four remote documentation servers through the
+  gateway *from the clients*, and record the correlated evidence. The
+  gateway's own path to all four is already verified against their real
+  endpoints, so what this step adds is the clients' side of it.
+- Store `GOOGLE_DEVELOPER_KNOWLEDGE_API_KEY` (Keychain or the owner-only
+  `~/.codex/openlit-secrets.env`) if `googleDeveloperKnowledge` should be
+  served at all; without it the gateway refuses that server and says so.
 - Exercise each enrolled client in its own native application (not only
   through the adapter) and record the call evidence that promotes a row.
+  Claude Code, the Codex CLI and the MiniMax desktop app have already
+  reported their own registrations; a tool call made *through* them is
+  still outstanding.
 - Exercise the browser tester's per-session browser backend, the ACP
   sessions' own grants, and the ChatGPT role surface through the
   authenticated ingress, live.
