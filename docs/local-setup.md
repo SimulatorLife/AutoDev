@@ -102,7 +102,7 @@ surfaces, opens a fresh MCP session, and performs only `tasks/list` when it is
 advertised. It prints role, negotiated protocol and a bounded status (no task
 handles, results or credentials). An empty set of surfaces or any non-OK status
 exits nonzero. A `method-not-found` result is expected with the confirmed
-Supergateway 4.3.1 combined-task routing limitation; `not-advertised`,
+Supergateway 4.4.0 combined-task routing limitation; `not-advertised`,
 `listing-failed` and `initialize-failed` distinguish other failures.
 `unexpected-tasks` indicates an isolation concern, and `listing-incomplete`
 is not a pass. This is a loopback listing check only, not full lifecycle or

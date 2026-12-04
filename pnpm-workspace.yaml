@@ -9,11 +9,11 @@ packages:
 # here with `catalog:`, so the two can never disagree.
 catalog:
   "@opentelemetry/api": ^1.10.0
-  "@opentelemetry/sdk-metrics": ^3.1.1
-  "@opentelemetry/sdk-trace": ^3.1.1
+  "@opentelemetry/sdk-metrics": ^3.1.2
+  "@opentelemetry/sdk-trace": ^3.1.2
   "@types/node": ^26.6.11
   cockatiel: 4.0.0
-  playwright-core: 1.65.1
+  playwright-core: 1.65.2
   quota-axi: 0.1.70
   smol-toml: ^1.9.1
   typescript: 7.0.2
@@ -43,7 +43,7 @@ patchedDependencies:
   "@ganglion/xacpx@0.24.10": patches/@ganglion__xacpx@0.24.10.patch
   "@jackwener/opencli@2.0.3": patches/@jackwener__opencli@2.0.3.patch
   quota-axi@0.1.70: patches/quota-axi@0.1.70.patch
-  supergateway@4.3.1: patches/supergateway@4.3.1.patch
+  supergateway@4.4.0: patches/supergateway@4.4.0.patch
 # Transitive versions that carry advisories no direct dependency can raise.
 # Each override stays inside the vulnerable package's own major line, so the
 # API the depending package was written against does not change, and each one
@@ -74,4 +74,3 @@ skills:
   dirs: []
 minimumReleaseAgeExclude:
   - "@types/node@26.6.11"
-  - rulesync@43.14.0 || 43.16.0 || 43.17.0
