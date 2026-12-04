@@ -9,11 +9,13 @@ import {
     isExecutable,
     resolveCocoIndexBinary,
     resolveCodeGraphContextBinary,
+    resolveGitHubMcpBinary,
     resolveRuntimePackageBin,
     runtimeBinDirectory
 } from "@simulatorlife/autodev-runtime/shared/executables";
 import { declaredDelegatedRoleNames } from "@simulatorlife/autodev-runtime/shared/execution-contract";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
+import { readRuntimeSecret } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 import { resolveSkillRoots } from "@simulatorlife/autodev-runtime/shared/skill-reads";
 import { runCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess";
@@ -48,6 +50,51 @@ export type McpName =
     | typeof MCP_SERVER_GITHUB
     | typeof MCP_SERVER_PLAYTEST
     | typeof MCP_SERVER_XACPX;
+/**
+The GitHub MCP server's toolsets: the server's own default set, named
+explicitly so a release that changes its default cannot widen or narrow the
+surface AutoDev grants. They carry the repository, issue, pull request and
+user tools the `github` server has always offered, plus the identity read
+(`get_me`) the `context` toolset adds.
+*/
+export const GITHUB_MCP_TOOLSETS = ["context", "repos", "issues", "pull_requests", "users"] as const;
+
+/**
+The runtime secret holding the token the GitHub MCP server acts with.
+*/
+export const GITHUB_MCP_TOKEN_SECRET = "AUTODEV_GITHUB_TOKEN";
+
+/**
+Environment variables the GitHub MCP server reads to choose its tools or its
+credential. Any inherited copy is dropped: `GITHUB_TOOLSETS` takes
+precedence over `--toolsets`, so an inherited value would replace the granted
+surface, and the token is supplied only from the runtime secret.
+*/
+const GITHUB_MCP_CONTROLLED_ENVIRONMENT = [
+    "GITHUB_TOOLSETS",
+    "GITHUB_TOOLS",
+    "GITHUB_READ_ONLY",
+    "GITHUB_PERSONAL_ACCESS_TOKEN",
+    GITHUB_MCP_TOKEN_SECRET
+];
+
+/**
+The environment the GitHub MCP server runs with: the launcher's own, without
+any inherited tool or credential selection, plus the token from the runtime
+secret as the one variable the server reads it from.
+
+A missing token fails closed. There is no `gh auth` or OAuth fallback, so the
+server never acts with a credential the operator did not give AutoDev.
+*/
+export function githubMcpEnvironment(environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+    const token = readRuntimeSecret(GITHUB_MCP_TOKEN_SECRET, environment);
+    if (!token) throw new Error(`AutoDev GitHub MCP server needs ${GITHUB_MCP_TOKEN_SECRET} in the runtime secrets; it will not start without it`);
+    const child: NodeJS.ProcessEnv = { ...environment };
+    for (const name of GITHUB_MCP_CONTROLLED_ENVIRONMENT) delete child[name];
+    child.GITHUB_PERSONAL_ACCESS_TOKEN = token;
+    return child;
+}
+
 /**
 `pathPrepend` holds directories the server needs ahead of the caller's PATH.
 lsp-mcp-server spawns its language servers (`typescript-language-server`)
@@ -120,11 +167,9 @@ export function resolveMcpCommand(name: string, environment: NodeJS.ProcessEnv =
         return { binary, args: ["mcp", "start"], pathPrepend: [] };
     }
     if (tool === MCP_SERVER_GITHUB) {
-        return {
-            binary: node,
-            args: [resolveRuntimePackageBin("@modelcontextprotocol/server-github", "mcp-server-github")],
-            pathPrepend: [nodeBin]
-        };
+        const binary = resolveGitHubMcpBinary(environment);
+        if (!binary) throw new Error("AutoDev GitHub MCP server is missing; run the AutoDev installer or set AUTODEV_GITHUB_MCP_BIN");
+        return { binary, args: ["stdio", "--toolsets", GITHUB_MCP_TOOLSETS.join(",")], pathPrepend: [] };
     }
     if (tool === MCP_SERVER_XACPX) {
         const arguments_ = [resolveRuntimePackageBin("@ganglion/xacpx", "xacpx"), "mcp-stdio"];
@@ -288,13 +333,14 @@ function runMcpCommand(
 ): number | Promise<number> {
     const command = resolveMcpCommand(name, environment);
     if (!isExecutable(command.binary)) throw new Error(`AutoDev MCP binary is missing or not executable: ${command.binary}`);
+    const serverEnvironment = name === MCP_SERVER_GITHUB ? githubMcpEnvironment(environment) : environment;
     const childEnvironment =
         command.pathPrepend.length > 0
             ? {
-                  ...environment,
-                  PATH: [...command.pathPrepend, environment.PATH ?? ""].filter(Boolean).join(path.delimiter)
+                  ...serverEnvironment,
+                  PATH: [...command.pathPrepend, serverEnvironment.PATH ?? ""].filter(Boolean).join(path.delimiter)
               }
-            : environment;
+            : serverEnvironment;
     if (name === "cocoindex-code" && !findCocoindexProjectRoot(workspace)) {
         runCommandSync(command.binary, ["init"], {
             cwd: resolveCocoindexInitRoot(workspace, environment.HOME || homedir()),

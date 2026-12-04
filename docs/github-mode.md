@@ -34,7 +34,7 @@ Constraint: the CI agent workflows (`agent-invoke.yml` `@agent` comments, `targe
 
 ### 0. Pin the GitHub MCP server
 
-- Install `github-mcp-server` v2.2.0.
+- Install `github-mcp-server` (done: the installer installs the Homebrew formula, 2.3.0 when this was written, and the launcher runs it; see the `github-mcp-server` paragraph in `docs/local-setup.md`).
 - Run `tools/list` with `--toolsets pull_requests`.
 - Commit the tool, method and event enums as `tests/fixtures/github-mcp-server/v2.2.0-tools.json`.
 - The README lists consolidated tools: `pull_request_read`, `pull_request_review_write` (create/submit_pending/delete_pending/resolve_thread), `add_comment_to_pending_review`, `add_reply_to_pull_request_comment`, `create_pull_request`, `update_pull_request`, `merge_pull_request` (`expectedHeadSha`). The exact method strings still need to be confirmed against `tools/list`.
@@ -81,10 +81,10 @@ Constraint: the CI agent workflows (`agent-invoke.yml` `@agent` comments, `targe
 
 - `.rulesync/mcp.jsonc`: declare `github` under `codexcli` only, using `run-autodev-mcp.sh github`. Set `null` under `copilotcli`.
 - `runtime/src/mcp/launcher.ts`:
-  - add `github` to `McpName`, with `resolveGitHubMcpBinary` in `runtime/src/shared/executables.ts`;
+  - add `github` to `McpName`, with `resolveGitHubMcpBinary` in `runtime/src/shared/executables.ts` (done for the `github-worker` role, which runs the server's default toolsets; github-pr delivery still narrows its roles to the toolsets below);
   - args: `stdio --toolsets pull_requests,actions`. The `actions` toolset is only for reading failed job logs; the hook denies its write tools (rerun, dispatch, cancel);
-  - read `AUTODEV_GITHUB_TOKEN` via `readRuntimeSecret`. If it is missing, exit 2 with a clear message (fail closed, no `gh auth` fallback);
-  - pass the token only as `GITHUB_PERSONAL_ACCESS_TOKEN` in the child env, and strip any inherited `GITHUB_TOOLSETS`.
+  - read `AUTODEV_GITHUB_TOKEN` via `readRuntimeSecret`. If it is missing, exit 2 with a clear message (fail closed, no `gh auth` fallback) (done);
+  - pass the token only as `GITHUB_PERSONAL_ACCESS_TOKEN` in the child env, and strip any inherited `GITHUB_TOOLSETS` (done, together with `GITHUB_TOOLS` and `GITHUB_READ_ONLY`).
 - `enabled_tools` per role in `agents/roles/*.toml`:
 
   | Role             | `enabled_tools`                                                                                               |

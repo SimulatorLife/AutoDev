@@ -309,6 +309,29 @@ export function resolveCodeGraphContextBinary(environment: NodeJS.ProcessEnv = p
 }
 
 /**
+The official GitHub MCP server (`github-mcp-server`): `AUTODEV_GITHUB_MCP_BIN`
+as given, else the first executable on PATH, else Homebrew's `bin`.
+
+Homebrew's directory is searched because launchd starts the gateway with a
+minimal PATH that does not carry it, and Homebrew is how the installer puts
+the server there. `HOMEBREW_PREFIX` names that directory when it is set; the
+two standard prefixes are used otherwise. An override that does not name an
+executable is an error rather than a fall-through, so an operator's explicit
+choice is never silently replaced with another copy.
+*/
+export function resolveGitHubMcpBinary(environment: NodeJS.ProcessEnv = process.env): string | null {
+    const configured = environment.AUTODEV_GITHUB_MCP_BIN?.trim();
+    if (configured) {
+        const resolved = resolveCommandOnPath(configured, environment);
+        if (resolved) return path.resolve(resolved);
+        throw new Error(`AUTODEV_GITHUB_MCP_BIN is not an executable path: ${configured}`);
+    }
+    const prefix = environment.HOMEBREW_PREFIX?.trim();
+    const homebrewBins = prefix ? [path.join(prefix, "bin")] : ["/opt/homebrew/bin", "/usr/local/bin"];
+    return findExecutable("github-mcp-server", [environment.PATH ?? "", ...homebrewBins].filter(Boolean).join(path.delimiter));
+}
+
+/**
 The CocoIndex Code CLI (`ccc`): `AUTODEV_COCOINDEX_BIN` as given, else
 pipx's `~/.local/bin` install, else the first executable on PATH.
 

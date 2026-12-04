@@ -23,7 +23,14 @@ import { checkCodeGraphDatabase } from "./code-graph-ensure.ts";
 import { createCodexMcpSource } from "./codex-mcp-source.ts";
 import { createCodexPermissionsSource } from "./codex-permissions-source.ts";
 import { commandCatalogueApproval, pendingCommandCatalogueMessage } from "./command-catalogue-approval.ts";
-import { checkAntigravity, checkCocoIndex, checkCodeGraphContext, checkPythonLanguageServer, resolveDependencyOptions } from "./dependencies.ts";
+import {
+    checkAntigravity,
+    checkCocoIndex,
+    checkCodeGraphContext,
+    checkGitHubMcpServer,
+    checkPythonLanguageServer,
+    resolveDependencyOptions
+} from "./dependencies.ts";
 import {
     checkHookTrust,
     generateRepositoryRulesync,
@@ -766,6 +773,7 @@ function checkDependencies(paths: RunInstallPaths, failures: { value: number }):
     if (checkCocoIndex(options) !== 0) failures.value = 1;
     if (checkCodeGraphContext(options) !== 0) failures.value = 1;
     if (checkPythonLanguageServer(options) !== 0) failures.value = 1;
+    if (checkGitHubMcpServer(options) !== 0) failures.value = 1;
     if (
         checkAntigravity(options, undefined, {
             ...process.env,

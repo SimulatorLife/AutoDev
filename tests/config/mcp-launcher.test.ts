@@ -8,6 +8,8 @@ import { fileURLToPath } from "node:url";
 
 import {
     findCocoindexProjectRoot,
+    GITHUB_MCP_TOOLSETS,
+    githubMcpEnvironment,
     resolveCocoindexInitRoot,
     resolveMcpCommand,
     resolveMcpWorkspace,
@@ -74,11 +76,9 @@ test("MCP launcher runs Node servers from the Runtime's own dependency tree with
         }).args.slice(1),
         ["--no-sandbox", "--isolated"]
     );
-    for (const server of ["filesystem", "github"]) {
-        const command = resolveMcpCommand(server, {});
-        assert.equal(command.binary, process.execPath);
-        assert.equal(isRuntimeDependency(command.args[0]!), true, server);
-    }
+    const filesystem = resolveMcpCommand("filesystem", {});
+    assert.equal(filesystem.binary, process.execPath);
+    assert.equal(isRuntimeDependency(filesystem.args[0]!), true);
     assert.deepEqual(
         resolveMcpCommand("cocoindex-code", {
             AUTODEV_COCOINDEX_BIN: "/custom/ccc"
@@ -549,4 +549,106 @@ test("the launcher passes its caller's server arguments to the server", () => {
     assert.doesNotMatch(result.stderr, /requires AUTODEV_MCP_ROLE/u);
     assert.match(result.stderr, /resolves inside the authorized workspace/u);
     assert.notEqual(result.status, 0);
+});
+
+/**
+A `github-mcp-server` stand-in that records the arguments it ran with and the
+GitHub variables it saw.
+*/
+function fakeGitHubMcpServer(directory: string): { readonly binary: string; readonly seen: string } {
+    const binary = join(directory, "github-mcp-server");
+    const seen = join(directory, "seen");
+    writeFileSync(binary, `#!/usr/bin/env bash\n{ printf 'arg=%s\\n' "$@"; env | grep -E '^(GITHUB_|AUTODEV_GITHUB_)' | sort; } > "${seen}"\n`);
+    chmodSync(binary, 0o755);
+    return { binary, seen };
+}
+
+test("the GitHub MCP server is the official binary, run over stdio with the granted toolsets named", () => {
+    const directory = createIsolatedTemporaryDirectory("autodev-github-mcp-");
+    try {
+        const { binary } = fakeGitHubMcpServer(directory);
+        const expected = { binary, args: ["stdio", "--toolsets", "context,repos,issues,pull_requests,users"], pathPrepend: [] };
+        // An operator override, the caller's PATH and Homebrew's bin all find it.
+        assert.deepEqual(resolveMcpCommand("github", { AUTODEV_GITHUB_MCP_BIN: binary }), expected);
+        assert.deepEqual(resolveMcpCommand("github", { PATH: directory, HOMEBREW_PREFIX: join(directory, "no-brew") }), expected);
+        mkdirSync(join(directory, "brew", "bin"), { recursive: true });
+        const brewed = fakeGitHubMcpServer(join(directory, "brew", "bin")).binary;
+        assert.equal(resolveMcpCommand("github", { PATH: "/usr/bin:/bin", HOMEBREW_PREFIX: join(directory, "brew") }).binary, brewed);
+        assert.deepEqual([...GITHUB_MCP_TOOLSETS], expected.args[2]!.split(","));
+    } finally {
+        rmSync(directory, { recursive: true, force: true });
+    }
+});
+
+test("a missing GitHub MCP server, or an override that names nothing, fails instead of running another copy", () => {
+    const directory = createIsolatedTemporaryDirectory("autodev-github-mcp-missing-");
+    try {
+        assert.throws(
+            () => resolveMcpCommand("github", { PATH: directory, HOMEBREW_PREFIX: directory }),
+            /GitHub MCP server is missing; run the AutoDev installer or set AUTODEV_GITHUB_MCP_BIN/u
+        );
+        fakeGitHubMcpServer(directory);
+        assert.throws(
+            () => resolveMcpCommand("github", { PATH: directory, AUTODEV_GITHUB_MCP_BIN: join(directory, "absent") }),
+            /AUTODEV_GITHUB_MCP_BIN is not an executable path/u
+        );
+    } finally {
+        rmSync(directory, { recursive: true, force: true });
+    }
+});
+
+test("the GitHub MCP server gets the runtime token as its only credential and no inherited tool selection", () => {
+    const directory = createIsolatedTemporaryDirectory("autodev-github-mcp-environment-");
+    try {
+        const secretFile = join(directory, "openlit-secrets.env");
+        writeFileSync(secretFile, "AUTODEV_GITHUB_TOKEN=file-token\n");
+        const inherited = {
+            HOME: directory,
+            AUTODEV_OPENLIT_SECRET_FILE: secretFile,
+            GITHUB_TOOLSETS: "all",
+            GITHUB_TOOLS: "delete_repository",
+            GITHUB_READ_ONLY: "0",
+            GITHUB_PERSONAL_ACCESS_TOKEN: "inherited-token",
+            KEEP: "kept"
+        };
+        const child = githubMcpEnvironment(inherited);
+        assert.equal(child.GITHUB_PERSONAL_ACCESS_TOKEN, "file-token");
+        for (const name of ["GITHUB_TOOLSETS", "GITHUB_TOOLS", "GITHUB_READ_ONLY", "AUTODEV_GITHUB_TOKEN"])
+            assert.equal(child[name], undefined, name);
+        assert.equal(child.KEEP, "kept");
+        // A token in the process environment wins over the secret file, as for every runtime secret.
+        assert.equal(githubMcpEnvironment({ ...inherited, AUTODEV_GITHUB_TOKEN: "process-token" }).GITHUB_PERSONAL_ACCESS_TOKEN, "process-token");
+        // No token fails closed, whatever credential was inherited.
+        assert.throws(
+            () => githubMcpEnvironment({ ...inherited, AUTODEV_OPENLIT_SECRET_FILE: join(directory, "absent.env") }),
+            /needs AUTODEV_GITHUB_TOKEN in the runtime secrets/u
+        );
+    } finally {
+        rmSync(directory, { recursive: true, force: true });
+    }
+});
+
+test("runMcp starts the GitHub MCP server with the granted toolsets and the runtime token", () => {
+    const directory = createIsolatedTemporaryDirectory("autodev-github-mcp-run-");
+    try {
+        const { binary, seen } = fakeGitHubMcpServer(directory);
+        const status = runMcp("github", directory, {
+            HOME: directory,
+            PATH: "/usr/bin:/bin",
+            AUTODEV_MCP_WORKSPACE: directory,
+            AUTODEV_GITHUB_MCP_BIN: binary,
+            AUTODEV_GITHUB_TOKEN: "runtime-token",
+            GITHUB_TOOLSETS: "all"
+        });
+        assert.equal(status, 0);
+        assert.deepEqual(readFileSync(seen, "utf8").trim().split("\n"), [
+            "arg=stdio",
+            "arg=--toolsets",
+            "arg=context,repos,issues,pull_requests,users",
+            "AUTODEV_GITHUB_MCP_BIN=" + binary,
+            "GITHUB_PERSONAL_ACCESS_TOKEN=runtime-token"
+        ]);
+    } finally {
+        rmSync(directory, { recursive: true, force: true });
+    }
 });

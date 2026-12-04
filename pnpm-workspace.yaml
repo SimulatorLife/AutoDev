@@ -53,11 +53,6 @@ overrides:
   # (GHSA-1250823, critical). ESLint and the MCP SDK both call its stable
   # `spawn(command, arguments, options)` signature.
   cross-spawn: ^7.1.2
-  # The MCP TypeScript SDK < 1.24.0 leaves DNS-rebinding protection off and
-  # < 1.32.0 re-sends headers across redirects (GHSA-1113213, GHSA-1244498).
-  # The pinned @modelcontextprotocol/server-github pulls 1.0.1, and 1.x keeps
-  # its published API stable.
-  "@modelcontextprotocol/server-github>@modelcontextprotocol/sdk": ^1.32.2
   # @toon-format/toon < 2.3.1 can pollute a prototype while decoding
   # (GHSA-1164819). quota-axi pins 2.1.0 and its local patch does not touch
   # the decoder; rulesync stays on the 4.x line it was published against.

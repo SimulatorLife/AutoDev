@@ -8,7 +8,8 @@ import {
     resolveAgyBinary,
     resolveCocoIndexBinary,
     resolveCodeGraphContextBinary,
-    resolveCommandOnPath
+    resolveCommandOnPath,
+    resolveGitHubMcpBinary
 } from "@simulatorlife/autodev-runtime/shared/executables";
 import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { runCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess";
@@ -24,6 +25,7 @@ export interface DependencyOptions {
     readonly skipPipx: boolean;
     readonly skipAntigravity: boolean;
     readonly updateAntigravity: boolean;
+    readonly skipGitHubMcp: boolean;
 }
 
 export interface DependencyDependencies {
@@ -39,6 +41,8 @@ const DEFAULT_CODEGRAPHCONTEXT_PACKAGE = "codegraphcontext==0.6.13";
 const DEFAULT_PYTHON_LANGUAGE_SERVER_PACKAGE = "python-lsp-server==1.15.0";
 const AGY_INSTALLER_URL = "https://antigravity.google/cli/install.sh";
 const AGY_INSTALL_TIMEOUT_MS = 180_000;
+const GITHUB_MCP_FORMULA = "github-mcp-server";
+const GITHUB_MCP_INSTALL_TIMEOUT_MS = 300_000;
 function defaultDependencies(): DependencyDependencies {
     return {
         commandPath: (command) => resolveCommandOnPath(command),
@@ -79,7 +83,8 @@ export function resolveDependencyOptions(environment: NodeJS.ProcessEnv = proces
         codegraphcontextBin: environment.AUTODEV_CODEGRAPHCONTEXT_BIN,
         skipPipx: environment.AUTODEV_SKIP_PIPX_INSTALL === "1",
         skipAntigravity: environment.AUTODEV_SKIP_AGY_INSTALL === "1",
-        updateAntigravity: environment.AUTODEV_UPDATE_AGY === "1"
+        updateAntigravity: environment.AUTODEV_UPDATE_AGY === "1",
+        skipGitHubMcp: environment.AUTODEV_SKIP_GITHUB_MCP_INSTALL === "1"
     };
 }
 
@@ -321,6 +326,58 @@ export function checkAntigravity(
     return 0;
 }
 
+/**
+The official GitHub MCP server is a Go binary that Homebrew distributes, not
+a package in the Runtime's dependency closure. Adopt an installed copy (an
+`AUTODEV_GITHUB_MCP_BIN` override included) or install the formula. An
+override that is not executable fails rather than being installed over.
+*/
+export function installGitHubMcpServer(
+    options = resolveDependencyOptions(),
+    dependencies = defaultDependencies(),
+    environment: NodeJS.ProcessEnv = process.env
+): number {
+    if (options.skipGitHubMcp) {
+        writeErrorLine("skipping GitHub MCP server installation (AUTODEV_SKIP_GITHUB_MCP_INSTALL=1)");
+        return 0;
+    }
+    const existing = resolveGitHubMcpBinary(environment);
+    if (existing) {
+        writeErrorLine(`ok GitHub MCP server (${existing})`);
+        return 0;
+    }
+    const brew = dependencies.commandPath("brew");
+    if (!brew) fail(`Homebrew is required to install the GitHub MCP server (brew install ${GITHUB_MCP_FORMULA})`);
+    writeErrorLine("installing the GitHub MCP server with Homebrew");
+    const invocation = homebrewInvocation(brew, ["install", GITHUB_MCP_FORMULA], dependencies);
+    if (dependencies.run(invocation.command, invocation.args, environment, GITHUB_MCP_INSTALL_TIMEOUT_MS) !== 0)
+        fail("GitHub MCP server installation failed");
+    const installed = resolveGitHubMcpBinary(environment);
+    if (!installed) fail("GitHub MCP server installation did not produce a runnable github-mcp-server");
+    writeErrorLine(`ok GitHub MCP server (${installed})`);
+    return 0;
+}
+
+export function checkGitHubMcpServer(options = resolveDependencyOptions(), environment: NodeJS.ProcessEnv = process.env): number {
+    if (options.skipGitHubMcp) {
+        writeLine("skipping GitHub MCP server check (AUTODEV_SKIP_GITHUB_MCP_INSTALL=1)");
+        return 0;
+    }
+    let binary: string | null;
+    try {
+        binary = resolveGitHubMcpBinary(environment);
+    } catch (error) {
+        writeLine(error instanceof Error ? error.message : String(error));
+        return 1;
+    }
+    if (!binary) {
+        writeLine("missing GitHub MCP server (github-mcp-server); run the AutoDev installer");
+        return 1;
+    }
+    writeLine(`ok GitHub MCP server (${binary})`);
+    return 0;
+}
+
 export function checkCocoIndex(options = resolveDependencyOptions(), environment: NodeJS.ProcessEnv = process.env): number {
     if (options.skipCocoIndex) {
         writeLine("skipping CocoIndex Code executable check (AUTODEV_SKIP_COCOINDEX_INSTALL=1)");
@@ -390,6 +447,8 @@ function cli(argv: string[]): number {
     const options = resolveDependencyOptions();
     if (argv[0] === "install-antigravity" && argv.length === 1) return installAntigravity(options);
     if (argv[0] === "check-antigravity" && argv.length === 1) return checkAntigravity(options);
+    if (argv[0] === "install-github-mcp" && argv.length === 1) return installGitHubMcpServer(options);
+    if (argv[0] === "check-github-mcp" && argv.length === 1) return checkGitHubMcpServer(options);
     if (argv[0] === "install-cocoindex" && argv.length === 1) return installCocoIndex(options);
     if (argv[0] === "install-codegraphcontext" && argv.length === 1) return installCodeGraphContext(options);
     if (argv[0] === "install-pylsp" && argv.length === 1) return installPythonLanguageServer(options);
@@ -397,7 +456,7 @@ function cli(argv: string[]): number {
     if (argv[0] === "check-codegraphcontext" && argv.length === 1) return checkCodeGraphContext(options);
     if (argv[0] === "check-pylsp" && argv.length === 1) return checkPythonLanguageServer(options);
     throw new Error(
-        "usage: dependencies install-antigravity|check-antigravity|install-cocoindex|install-codegraphcontext|install-pylsp|check-cocoindex|check-codegraphcontext|check-pylsp"
+        "usage: dependencies install-antigravity|check-antigravity|install-github-mcp|check-github-mcp|install-cocoindex|install-codegraphcontext|install-pylsp|check-cocoindex|check-codegraphcontext|check-pylsp"
     );
 }
 

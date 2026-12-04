@@ -17,6 +17,7 @@ import {
     installAntigravity,
     installCocoIndex,
     installCodeGraphContext,
+    installGitHubMcpServer,
     installPythonLanguageServer,
     resolveDependencyOptions
 } from "./dependencies.ts";
@@ -150,6 +151,7 @@ export async function runInstallCommand(arguments_: readonly string[] = [], over
                     ...process.env,
                     HOME: home
                 }) !== 0 ||
+                installGitHubMcpServer(dependencyOptions) !== 0 ||
                 installOpencliBrowser({ repositoryRoot, codexHome }) !== 0
             )
                 return 1;

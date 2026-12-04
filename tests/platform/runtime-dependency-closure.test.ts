@@ -199,7 +199,6 @@ test("the deployed closure shares no file or link with the editable checkout", (
         // The MCP backends the launcher runs are part of the closure.
         for (const name of [
             "@modelcontextprotocol/server-filesystem",
-            "@modelcontextprotocol/server-github",
             "@playwright/mcp",
             "lsp-mcp-server",
             "typescript-language-server",

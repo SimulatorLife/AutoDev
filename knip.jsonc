@@ -88,7 +88,6 @@
         "@github/copilot",
         "@minimax-ai/code",
         "@modelcontextprotocol/server-filesystem",
-        "@modelcontextprotocol/server-github",
         "@openai/codex",
         "@playwright/mcp",
         "acpx",

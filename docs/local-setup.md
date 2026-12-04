@@ -1188,6 +1188,24 @@ document an exact-version installation flag; this native dependency is not lockf
 `AUTODEV_SKIP_AGY_INSTALL=1` opts out of installation and dependency checks. The vendor
 installer may configure the shell PATH; AutoDev itself resolves the absolute path.
 
+The `github` MCP server is GitHub's official `github-mcp-server`, a native binary
+rather than a Runtime package. The installer adopts an installed copy, or runs
+`brew install github-mcp-server` when none is found, and `--check` reports
+whether it resolves. The launcher looks for it on `PATH` and then in Homebrew's
+`bin` (`$HOMEBREW_PREFIX/bin`, else `/opt/homebrew/bin` and `/usr/local/bin`),
+because launchd starts the gateway without Homebrew on `PATH`.
+`AUTODEV_GITHUB_MCP_BIN` selects an operator-owned executable; an override that
+is not executable is an error, never a fall-through to another copy.
+`AUTODEV_SKIP_GITHUB_MCP_INSTALL=1` opts out of installation and the check. The
+server runs as `github-mcp-server stdio --toolsets context,repos,issues,pull_requests,users`,
+the server's own default set, named so that a release changing its default cannot
+change the granted surface. It acts only with `AUTODEV_GITHUB_TOKEN` from the
+runtime secrets (the process environment, else `$CODEX_HOME/openlit-secrets.env`),
+passed to it as `GITHUB_PERSONAL_ACCESS_TOKEN`; an inherited `GITHUB_TOOLSETS`,
+`GITHUB_TOOLS`, `GITHUB_READ_ONLY` or `GITHUB_PERSONAL_ACCESS_TOKEN` is dropped.
+Without the token the server does not start (the launcher exits 2): there is no
+`gh auth` or OAuth fallback. Only the `github-worker` role enables it.
+
 The installer provisions `CODEX_ROUTER_OPENCLI_API_KEY` the same way for the
 opencli bridge (`com.codex.opencli-proxy`, `127.0.0.1:4004`), which the Router
 and `run-autodev-opencli-proxy.sh` both load. opencli itself is not a global
@@ -1492,7 +1510,11 @@ the following in that private file:
   Private repositories still require this token, configured as a fine-grained
   personal access token scoped only to the bound repository, with read-only
   **Actions** permission (plus the read-only **Metadata** permission that GitHub
-  always adds), and a short expiry.
+  always adds), and a short expiry. The `github` MCP server acts with this
+  same token, so a host that enables the `github-worker` role must also grant
+  it the repository permissions that role's GitHub tools use (contents, issues
+  and pull requests); a token limited to Actions reads leaves those tools
+  failing with GitHub's own permission errors.
 
 When querying private repositories without a token, when requests return 403
 Forbidden, or when unauthenticated or authenticated requests are rate-limited

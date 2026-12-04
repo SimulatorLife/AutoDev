@@ -1,18 +1,20 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 
 import {
     checkAntigravity,
     checkCocoIndex,
     checkCodeGraphContext,
+    checkGitHubMcpServer,
     type DependencyDependencies,
     type DependencyOptions,
     installAntigravity,
     installCocoIndex,
     installCodeGraphContext,
+    installGitHubMcpServer,
     installPythonLanguageServer,
     resolveDependencyOptions
 } from "@simulatorlife/autodev-runtime/platform/dependencies";
@@ -28,6 +30,7 @@ function options(overrides: Partial<DependencyOptions> = {}): DependencyOptions 
         skipPipx: false,
         skipAntigravity: false,
         updateAntigravity: false,
+        skipGitHubMcp: false,
         ...overrides
     };
 }
@@ -63,6 +66,7 @@ test("dependency options read the installer skip switches", () => {
             AUTODEV_SKIP_PIPX_INSTALL: "1",
             AUTODEV_SKIP_AGY_INSTALL: "1",
             AUTODEV_UPDATE_AGY: "1",
+            AUTODEV_SKIP_GITHUB_MCP_INSTALL: "1",
             AUTODEV_CODEGRAPHCONTEXT_BIN: "/custom/codegraphcontext"
         }),
         {
@@ -75,7 +79,8 @@ test("dependency options read the installer skip switches", () => {
             codegraphcontextBin: "/custom/codegraphcontext",
             skipPipx: true,
             skipAntigravity: true,
-            updateAntigravity: true
+            updateAntigravity: true,
+            skipGitHubMcp: true
         }
     );
 });
@@ -268,4 +273,114 @@ test("the dependency checks find the pipx installs the MCP launcher finds", () =
     assert.equal(checkCodeGraphContext(options(), dependencies(), environment), 0);
     assert.equal(checkCocoIndex(options(), environment), 0);
     rmSync(home, { recursive: true, force: true });
+});
+
+function placeGitHubMcpServer(binDirectory: string): string {
+    mkdirSync(binDirectory, { recursive: true });
+    const binary = join(binDirectory, "github-mcp-server");
+    writeFileSync(binary, "#!/bin/sh\nexit 0\n");
+    chmodSync(binary, 0o755);
+    return binary;
+}
+
+/**
+Dependencies whose Homebrew records each call and, when `places` is set,
+installs the formula by placing the binary in the prefix's `bin`.
+*/
+function brewDependencies(prefix: string, settings: { brew?: string | null; places?: boolean; status?: number } = {}) {
+    const runs: string[][] = [];
+    const dependencies_ = dependencies({
+        commandPath: (command) => (command === "brew" ? (settings.brew === undefined ? "/opt/homebrew/bin/brew" : settings.brew) : null),
+        run: (command, arguments_) => {
+            runs.push([command, ...arguments_]);
+            if (settings.places) placeGitHubMcpServer(join(prefix, "bin"));
+            return settings.status ?? 0;
+        }
+    });
+    return { dependencies: dependencies_, runs };
+}
+
+/**
+Every line written to stdout or stderr, in order, until the mocks are restored.
+*/
+function captureOutput(t: TestContext): string[] {
+    const lines: string[] = [];
+    const isWriteRecorded = (chunk: string | Uint8Array): boolean => {
+        lines.push(String(chunk));
+        return true;
+    };
+    t.mock.method(process.stdout, "write", isWriteRecorded);
+    t.mock.method(process.stderr, "write", isWriteRecorded);
+    return lines;
+}
+
+/**
+A Homebrew prefix of its own and an environment that finds nothing elsewhere.
+*/
+function withHomebrewPrefix(run: (prefix: string, environment: NodeJS.ProcessEnv) => void): void {
+    const prefix = mkdtempSync(join(tmpdir(), "autodev-github-mcp-brew-"));
+    try {
+        run(prefix, { PATH: join(prefix, "empty"), HOMEBREW_PREFIX: prefix });
+    } finally {
+        rmSync(prefix, { recursive: true, force: true });
+    }
+}
+
+test("an installed GitHub MCP server is adopted without running Homebrew", (t) => {
+    withHomebrewPrefix((prefix, environment) => {
+        const binary = placeGitHubMcpServer(join(prefix, "bin"));
+        const { dependencies: dependencies_, runs } = brewDependencies(prefix);
+        const lines = captureOutput(t);
+        assert.equal(installGitHubMcpServer(options(), dependencies_, environment), 0);
+        t.mock.restoreAll();
+        assert.deepEqual(runs, []);
+        assert.deepEqual(lines, [`ok GitHub MCP server (${binary})\n`]);
+    });
+});
+
+test("a missing GitHub MCP server is installed from its Homebrew formula", (t) => {
+    withHomebrewPrefix((prefix, environment) => {
+        const { dependencies: dependencies_, runs } = brewDependencies(prefix, { places: true });
+        captureOutput(t);
+        assert.equal(installGitHubMcpServer(options(), dependencies_, environment), 0);
+        t.mock.restoreAll();
+        assert.deepEqual(runs, [["/opt/homebrew/bin/brew", "install", "github-mcp-server"]]);
+    });
+});
+
+test("GitHub MCP server installation fails without Homebrew, on a failed install, or when nothing runnable appears", (t) => {
+    withHomebrewPrefix((prefix, environment) => {
+        captureOutput(t);
+        assert.throws(
+            () => installGitHubMcpServer(options(), brewDependencies(prefix, { brew: null }).dependencies, environment),
+            /Homebrew is required/u
+        );
+        assert.throws(
+            () => installGitHubMcpServer(options(), brewDependencies(prefix, { status: 1 }).dependencies, environment),
+            /GitHub MCP server installation failed/u
+        );
+        assert.throws(
+            () => installGitHubMcpServer(options(), brewDependencies(prefix).dependencies, environment),
+            /did not produce a runnable github-mcp-server/u
+        );
+        t.mock.restoreAll();
+    });
+});
+
+test("the GitHub MCP server check reports presence, absence and a broken override", (t) => {
+    withHomebrewPrefix((prefix, environment) => {
+        const lines = captureOutput(t);
+        assert.equal(checkGitHubMcpServer(options(), environment), 1);
+        const binary = placeGitHubMcpServer(join(prefix, "bin"));
+        assert.equal(checkGitHubMcpServer(options(), environment), 0);
+        assert.equal(checkGitHubMcpServer(options(), { ...environment, AUTODEV_GITHUB_MCP_BIN: join(prefix, "absent") }), 1);
+        assert.equal(checkGitHubMcpServer(options({ skipGitHubMcp: true }), environment), 0);
+        t.mock.restoreAll();
+        assert.deepEqual(lines, [
+            "missing GitHub MCP server (github-mcp-server); run the AutoDev installer\n",
+            `ok GitHub MCP server (${binary})\n`,
+            `AUTODEV_GITHUB_MCP_BIN is not an executable path: ${join(prefix, "absent")}\n`,
+            "skipping GitHub MCP server check (AUTODEV_SKIP_GITHUB_MCP_INSTALL=1)\n"
+        ]);
+    });
 });
