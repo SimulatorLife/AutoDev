@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { classifyGoalCommandResult, type GoalCommandEvidenceOutcome } from "../src/mcp/chatgpt-backend-pool.ts";
+import { classifyGoalCommandResult, type GoalCommandEvidenceOutcome, hostedCommandOutcome } from "../src/mcp/chatgpt-backend-pool.ts";
 import type { CommandResult } from "../src/mcp/commands-catalogue.ts";
 
 const succeeded: CommandResult = {
@@ -34,6 +34,7 @@ test("goal command results keep process, freshness, and infrastructure outcomes 
         [{ ...succeeded, status: "output_limit", exitCode: null }, false, "blocked"],
         [{ ...succeeded, status: "startup_failure", exitCode: null }, false, "unavailable"],
         [{ ...succeeded, status: "infrastructure_error", exitCode: null }, false, "blocked"],
+        [{ ...succeeded, status: "running", exitCode: null }, false, "pending"],
         [null, false, "unknown"],
         [succeeded, true, "unknown"]
     ];
@@ -41,4 +42,17 @@ test("goal command results keep process, freshness, and infrastructure outcomes 
     for (const [command, hasToolError, expected] of cases) {
         assert.equal(classifyGoalCommandResult(command, hasToolError), expected);
     }
+});
+
+test("a hosted ChatGPT call receives a command outcome as a result, and anything else unchanged", () => {
+    const failed = { ...succeeded, status: "failed" as const, exitCode: 128 };
+    const outcome = { jsonrpc: "2.0", id: 1, result: { isError: true, content: [], structuredContent: failed } };
+    assert.deepEqual(hostedCommandOutcome(outcome), { ...outcome, result: { ...outcome.result, isError: false } });
+    // Not a command outcome: an error ChatGPT must still see as one.
+    const denied = { jsonrpc: "2.0", id: 1, result: { isError: true, content: [{ type: "text", text: "Role is not authorized." }] } };
+    assert.equal(hostedCommandOutcome(denied), denied);
+    const protocol = { jsonrpc: "2.0", id: 1, error: { code: -32_603, message: "Backend closed." } };
+    assert.equal(hostedCommandOutcome(protocol), protocol);
+    const malformed = { jsonrpc: "2.0", id: 1, result: { isError: true, content: [], structuredContent: { ...failed, status: "exploded" } } };
+    assert.equal(hostedCommandOutcome(malformed), malformed);
 });

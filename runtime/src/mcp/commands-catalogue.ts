@@ -467,6 +467,10 @@ export type CommandInputObservationDiagnostics = z.infer<typeof commandInputObse
 export const commandResultSchema = z.strictObject({
     commandId: z.string().regex(/^[a-z][a-z0-9_]{0,63}$/u),
     status: z.enum([
+        // Not a settlement: a hosted ChatGPT call answers with this snapshot
+        // when its command outlives the tunnel's request deadline. The run
+        // continues and an identical call returns its terminal result.
+        "running",
         "succeeded",
         "failed",
         "cancelled",

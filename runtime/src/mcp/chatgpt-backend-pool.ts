@@ -161,23 +161,50 @@ The `_meta` key of a hosted receipt for a command still running.
 const HOSTED_COMMAND_META_KEY = "autodev/hosted-command";
 
 /**
-The answer to a hosted call whose command is still running.
+The answer to a hosted call whose command is still running: a `running`
+command result, not an error, because ChatGPT raises every `isError` result
+as an `INVALID_ARGUMENT` runtime exception.
 */
 function hostedCommandRunningResult(tool: string, taskId: string, elapsedMs: number): JsonRecord {
-    const seconds = Math.round(elapsedMs / 1000);
+    const durationMs = Math.round(elapsedMs);
+    const snapshot: CommandResult = {
+        commandId: tool,
+        status: "running",
+        exitCode: null,
+        durationMs,
+        stdout: "",
+        stderr: "",
+        outputTruncated: false
+    };
     return {
         content: [
             {
                 type: "text",
                 text:
-                    `commands__${tool} is still running (${seconds}s; task ${taskId}). It continues without this request. ` +
+                    `commands__${tool} is still running (${Math.round(durationMs / 1000)}s; task ${taskId}). It continues without this request. ` +
                     `Call commands__${tool} again with the same arguments to keep waiting for this same run and receive its result; ` +
                     "no second run is started. Do not report a result until one is returned."
             }
         ],
-        isError: true,
-        _meta: { [HOSTED_COMMAND_META_KEY]: { status: "working", taskId, elapsedMs: Math.round(elapsedMs) } }
+        structuredContent: snapshot,
+        _meta: { [HOSTED_COMMAND_META_KEY]: { status: "working", taskId, elapsedMs: durationMs } }
     };
+}
+
+/**
+Deliver a Commands outcome to a hosted ChatGPT call as an ordinary result.
+A command that ran and did not succeed is still a delivered, structured
+outcome (`status`, exit code, bounded output), but ChatGPT raises every
+`isError` result as an `INVALID_ARGUMENT` runtime exception, which hides it
+and makes it indistinguishable from a transport or delivery failure. Only a
+result that carries a valid command outcome is delivered this way; protocol
+errors and anything else stay errors. Goal evidence and telemetry are
+recorded from the backend's own result before this.
+*/
+export function hostedCommandOutcome(response: JsonRecord): JsonRecord {
+    const result = isRecord(response.result) ? response.result : null;
+    if (result?.isError !== true || !commandResultSchema.safeParse(result.structuredContent).success) return response;
+    return { ...response, result: { ...result, isError: false } };
 }
 
 function isHostedCommandReceipt(result: unknown): boolean {
@@ -2723,6 +2750,10 @@ function didRecordGoalCommandCheck(
 export function classifyGoalCommandResult(command: CommandResult | null, hasToolError: boolean): GoalCommandEvidenceOutcome {
     if (!command || (hasToolError && command.status === "succeeded")) return "unknown";
     switch (command.status) {
+        case "running": {
+            // A hosted snapshot of a run that has not settled yet.
+            return "pending";
+        }
         case "succeeded": {
             if (command.cleanupVerified !== true) return "blocked";
             if (command.exitCode !== 0) return "unknown";
@@ -3240,7 +3271,10 @@ class ScopedController {
                     }
                 }
             }
-            return response;
+            const isHostedChatgptCall = !this.name.startsWith("local.") && chatgptConversationKey(parameters?._meta) !== null;
+            return response && isHostedChatgptCall && resolution.server === MCP_SERVER_COMMANDS && parameters?.task === undefined
+                ? hostedCommandOutcome(response)
+                : response;
         } finally {
             finishMutation();
             finishOwner();

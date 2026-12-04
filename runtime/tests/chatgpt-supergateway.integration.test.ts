@@ -4236,7 +4236,7 @@ test(
                     args: [path.join(repository, "runtime/src/mcp/launcher.ts"), "commands"]
                 }
             };
-            const grants = { commands: ["test", "git_status"] };
+            const grants = { commands: ["test", "git_status", "git_show"] };
             writeFileSync(
                 config,
                 renderGatewayConfig(
@@ -4318,6 +4318,12 @@ test(
                 arguments: {}
             });
             assert.equal(status.isError, false, JSON.stringify(status));
+            // A hosted command that runs and fails is a delivered, structured
+            // outcome rather than an error ChatGPT would raise as an exception.
+            const failedShow = await callInspector({ name: "commands__git_show", arguments: { revision: "no-such-revision-xyz" } });
+            assert.equal(failedShow.isError ?? false, false, JSON.stringify(failedShow));
+            assert.equal((failedShow.structuredContent as { status?: string }).status, "failed", JSON.stringify(failedShow));
+            assert.notEqual((failedShow.structuredContent as { exitCode?: number }).exitCode, 0);
             const result = await execution;
             assert.notEqual(result.isError, true, JSON.stringify(result));
             assert.match(JSON.stringify(result), /approved-command-completed/u);
@@ -4338,7 +4344,16 @@ test(
             const runsBefore = runs();
             const receiptOf = (receipt: Awaited<ReturnType<typeof callPrimary>>) => {
                 const meta = (receipt._meta as Record<string, { status?: string; taskId?: string }> | undefined)?.["autodev/hosted-command"];
-                assert.equal(receipt.isError, true, JSON.stringify(receipt));
+                // ChatGPT raises every isError result as an exception, so a run
+                // still in progress is a typed `running` result, never an error.
+                assert.equal(receipt.isError ?? false, false, JSON.stringify(receipt));
+                assert.deepEqual(
+                    {
+                        commandId: (receipt.structuredContent as { commandId?: string }).commandId,
+                        status: (receipt.structuredContent as { status?: string }).status
+                    },
+                    { commandId: "test", status: "running" }
+                );
                 assert.equal(meta?.status, "working", JSON.stringify(receipt));
                 assert.match(JSON.stringify(receipt.content), /call commands__test again with the same arguments/iu);
                 return meta!.taskId!;
