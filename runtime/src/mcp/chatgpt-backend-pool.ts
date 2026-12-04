@@ -1505,7 +1505,9 @@ class PooledBackendController {
             return this.inMemoryBackend(client, () => server.close(), "Workspace control transport closed");
         }
         if (this.spec.kind === "remote") {
-            const transport = createRemoteMcpTransport(this.spec, this.name, this.secretEnv);
+            // The credential refusal names the server the operator declared,
+            // not the pool's route key, which is a gateway internal.
+            const transport = createRemoteMcpTransport(this.spec, this.spec.server, this.secretEnv);
             let isClosed = false;
             let sendChain: Promise<void> = Promise.resolve();
             const sendQueuedMessage = async (previousSend: Promise<void>, message: unknown, releaseSend: () => void): Promise<void> => {

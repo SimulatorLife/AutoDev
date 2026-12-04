@@ -350,3 +350,66 @@ test("a published remote backend refuses a call with no conversation binding", {
         await fixture.close();
     }
 });
+
+test("a remote backend's missing credential is named by the server, not the pool route", { timeout: 30_000 }, async () => {
+    const fixture = await remoteFixture();
+    let pool: Awaited<ReturnType<typeof startChatgptBackendPool>> | undefined;
+    try {
+        pool = await startChatgptBackendPool(
+            {
+                version: 1,
+                servers: {
+                    "local.orchestrator.fixture": {
+                        kind: "remote",
+                        role: "orchestrator",
+                        server: "fixture",
+                        url: fixture.url,
+                        bearer_token_env_var: "FIXTURE_ABSENT_TOKEN",
+                        tools: ["fixture"]
+                    }
+                }
+            },
+            {
+                gatewayEnv: {},
+                secretEnv: {},
+                admission: {
+                    secret: ADMISSION_SECRET,
+                    catalogueWorkspace: process.cwd(),
+                    provision: () => {
+                        throw new Error("a remote backend provisions no workspace");
+                    }
+                }
+            }
+        );
+        // The pool answers over its own HTTP surface, so the refusal is read
+        // from the response the client receives.
+        const surface = `http://127.0.0.1:${pool.port}/mcp/local.orchestrator.fixture`;
+        const post = (body: Record<string, unknown>, headers: Record<string, string> = {}) =>
+            fetch(surface, {
+                method: "POST",
+                headers: {
+                    "content-type": "application/json",
+                    accept: "application/json, text/event-stream",
+                    authorization: `Bearer ${pool?.token ?? ""}`,
+                    ...headers
+                },
+                body: JSON.stringify(body)
+            });
+        const initialize = await post({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "initialize",
+            params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "credential-label-test", version: "1" } }
+        });
+        // The backend is opened during the handshake, so the credential is
+        // missing when the client first reaches the server.
+        const body = await initialize.text();
+        // The operator declared a server called "fixture"; the pool's route key
+        // is a gateway internal and must not be what they are told.
+        assert.match(body, /Missing credential for remote MCP server fixture: FIXTURE_ABSENT_TOKEN/u);
+        assert.doesNotMatch(body, /local\.orchestrator/u);
+    } finally {
+        await pool?.close();
+        await fixture.close();
+    }
+});
