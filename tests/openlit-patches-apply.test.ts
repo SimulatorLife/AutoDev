@@ -65,31 +65,35 @@ function patchHunkCounts(header: string): { oldCount: number; newCount: number }
     return oldCount === null || newCount === null ? null : { oldCount, newCount };
 }
 
+function patchHunkBodyCounts(lines: readonly string[], startIndex: number): { oldCount: number; newCount: number } {
+    let oldCount = 0;
+    let newCount = 0;
+    for (let index = startIndex; index < lines.length; index += 1) {
+        const line = lines[index] ?? "";
+        if (line.startsWith("@@ ") || line.startsWith("diff --git ")) break;
+        if (line.startsWith(String.raw`\ No newline`)) continue;
+        if (line.startsWith(" ")) {
+            oldCount += 1;
+            newCount += 1;
+        } else if (line.startsWith("-")) {
+            oldCount += 1;
+        } else if (line.startsWith("+")) {
+            newCount += 1;
+        } else {
+            break;
+        }
+    }
+    return { oldCount, newCount };
+}
+
 function assertPatchHunkCounts(patchPath: string): void {
     const lines = readFileSync(patchPath, "utf8").split("\n");
     for (let index = 0; index < lines.length; index += 1) {
         const counts = patchHunkCounts(lines[index] ?? "");
         if (!counts) continue;
-
-        let actualOld = 0;
-        let actualNew = 0;
-        for (let bodyIndex = index + 1; bodyIndex < lines.length; bodyIndex += 1) {
-            const line = lines[bodyIndex] ?? "";
-            if (line.startsWith("@@ ") || line.startsWith("diff --git ")) break;
-            if (line.startsWith(String.raw`\ No newline`)) continue;
-            if (line.startsWith(" ")) {
-                actualOld += 1;
-                actualNew += 1;
-            } else if (line.startsWith("-")) {
-                actualOld += 1;
-            } else if (line.startsWith("+")) {
-                actualNew += 1;
-            } else {
-                break;
-            }
-        }
-        assert.equal(actualOld, counts.oldCount, `${patchPath}:${index + 1} old-line hunk count`);
-        assert.equal(actualNew, counts.newCount, `${patchPath}:${index + 1} new-line hunk count`);
+        const actualCounts = patchHunkBodyCounts(lines, index + 1);
+        assert.equal(actualCounts.oldCount, counts.oldCount, `${patchPath}:${index + 1} old-line hunk count`);
+        assert.equal(actualCounts.newCount, counts.newCount, `${patchPath}:${index + 1} new-line hunk count`);
     }
 }
 
@@ -1413,8 +1417,8 @@ test("openlit patch set applies cleanly to pinned commit", { timeout: 180_000 },
         "src/client/src/app/(playground)/autodev/api/runtime/route.ts",
         "src/client/src/app/(playground)/autodev/api/providers/[provider]/roles/[role]/route.ts"
     ];
-    for (const rel of removedAutoDevelopmentProductFiles) {
-        assert.equal(existsSync(join(directory, rel)), false, `patch 28 removes the temporary OpenLIT AutoDev surface: ${rel}`);
+    for (const relativePath of removedAutoDevelopmentProductFiles) {
+        assert.equal(existsSync(join(directory, relativePath)), false, `patch 28 removes the temporary OpenLIT AutoDev surface: ${relativePath}`);
     }
 
     const removedDashboardAuthoringFiles = [
@@ -1428,12 +1432,12 @@ test("openlit patch set applies cleanly to pinned commit", { timeout: 180_000 },
         "src/client/src/components/(playground)/manage-dashboard/board-creator/components/variables/index.ts",
         "src/client/src/clickhouse/migrations/add-board-variables-column-migration.ts"
     ];
-    for (const rel of removedDashboardAuthoringFiles) {
-        assert.equal(existsSync(join(directory, rel)), false, `patches 33-34 remove generic dashboard authoring: ${rel}`);
+    for (const relativePath of removedDashboardAuthoringFiles) {
+        assert.equal(existsSync(join(directory, relativePath)), false, `patches 33-34 remove generic dashboard authoring: ${relativePath}`);
     }
-    for (const rel of expected) {
-        const full = join(directory, rel);
-        assert.ok(statSync(full).isFile(), `expected file after patch: ${rel}`);
+    for (const relativePath of expected) {
+        const full = join(directory, relativePath);
+        assert.ok(statSync(full).isFile(), `expected file after patch: ${relativePath}`);
     }
     const autoDevelopmentMemoryAdapter = readFileSync(join(directory, "src/client/src/lib/platform/connectors/memory/autodev/adapter.ts"), "utf8");
     assert.match(autoDevelopmentMemoryAdapter, /forwardToControlApi/u);
@@ -1760,9 +1764,9 @@ test("openlit patch set applies cleanly to pinned commit", { timeout: 180_000 },
         "src/client/src/lib/platform/gpu/temperature.ts",
         "src/client/src/lib/platform/gpu/utilization.ts"
     ];
-    for (const rel of removedGpuPaths) {
-        const full = join(directory, rel);
-        assert.equal(existsSync(full), false, `15-remove-gpu-product must remove: ${rel}`);
+    for (const relativePath of removedGpuPaths) {
+        const full = join(directory, relativePath);
+        assert.equal(existsSync(full), false, `15-remove-gpu-product must remove: ${relativePath}`);
     }
     const dashboardType = readFileSync(join(directory, "src/client/src/app/(playground)/dashboard/dashboard-type.tsx"), "utf8");
     assert.doesNotMatch(dashboardType, /GPUDashboard/u, "dashboard-type.tsx must not import or render GPUDashboard");
@@ -1820,8 +1824,8 @@ test("openlit patch set applies cleanly to pinned commit", { timeout: 180_000 },
             "src/opamp-server/main.go",
             "src/opamp-server/setup-supervisor.sh"
         ];
-        for (const rel of removedControllerDiscoveryPaths) {
-            assert.equal(existsSync(join(directory, rel)), false, `18-remove-openlit-controller-discovery must remove: ${rel}`);
+        for (const relativePath of removedControllerDiscoveryPaths) {
+            assert.equal(existsSync(join(directory, relativePath)), false, `18-remove-openlit-controller-discovery must remove: ${relativePath}`);
         }
 
         const receiverConfig = readFileSync(join(directory, "assets/otel-collector-config.yaml"), "utf8");
@@ -1941,7 +1945,7 @@ test("apply-patches.sh applies the full patch series to a fresh empty work direc
         // Patch 80 retires the page-only proxy routes after their earlier
         // patches have applied; generic Memory APIs remain asserted separately.
         assert.equal(existsSync(join(workDirectory, "src/client/src/app/api/memory/route.ts")), true);
-        for (const rel of [
+        for (const relativePath of [
             "src/client/src/app/api/memory/[id]/actions/route.ts",
             "src/client/src/app/api/memory/cohorts/route.ts",
             "src/client/src/app/api/memory/experiences/[id]/outcomes/route.ts",
@@ -1950,7 +1954,7 @@ test("apply-patches.sh applies the full patch series to a fresh empty work direc
             "src/client/src/app/api/memory/experiences/[id]/use-assessments/route.ts",
             "src/client/src/app/api/memory/use-cohorts/route.ts"
         ]) {
-            assert.equal(existsSync(join(workDirectory, rel)), false, `${rel} is retired`);
+            assert.equal(existsSync(join(workDirectory, relativePath)), false, `${relativePath} is retired`);
         }
 
         // 15-remove-gpu-product removes the GPU dashboard and metrics
@@ -2104,7 +2108,7 @@ test("27-remove-otter-chat-docs-onboarding-chrome removes Otter/chat/docs/onboar
             "patch 27 must not reintroduce a chat import: " + banned.source
         );
     }
-    const dir = freshClone();
+    const directory = freshClone();
     try {
         // Patch 27 is an ordered migration step, not an upstream-only patch. Its
         // hunks intentionally build on the AutoDev/OpenLIT changes from 01-26.
@@ -2113,14 +2117,14 @@ test("27-remove-otter-chat-docs-onboarding-chrome removes Otter/chat/docs/onboar
             .split("\n")
             .filter((file) => file.endsWith(".patch") && file < patch);
         for (const predecessor of predecessors) {
-            const apply = run("git", ["apply", join(PATCHES_DIR, predecessor)], dir);
+            const apply = run("git", ["apply", join(PATCHES_DIR, predecessor)], directory);
             assert.equal(apply.status, 0, `predecessor ${predecessor} failed before patch 27: ${apply.stderr}`);
         }
-        const check = run("git", ["apply", "--check", patchPath], dir);
+        const check = run("git", ["apply", "--check", patchPath], directory);
         assert.equal(check.status, 0, "git apply --check failed: " + check.stderr);
-        const apply = run("git", ["apply", patchPath], dir);
+        const apply = run("git", ["apply", patchPath], directory);
         assert.equal(apply.status, 0, "git apply failed: " + apply.stderr);
-        const client = join(dir, "src/client");
+        const client = join(directory, "src/client");
         const bannedFiles = [
             "src/app/(playground)/chat/page.tsx",
             "src/app/(playground)/chat/settings/page.tsx",
@@ -2143,33 +2147,33 @@ test("27-remove-otter-chat-docs-onboarding-chrome removes Otter/chat/docs/onboar
             "src/lib/platform/kubernetes/index.ts",
             "src/lib/chat"
         ];
-        for (const rel of bannedFiles) {
-            assert.equal(existsSync(join(client, rel)), false, "27-remove-otter-chat-docs-onboarding-chrome must remove " + rel);
+        for (const relativePath of bannedFiles) {
+            assert.equal(existsSync(join(client, relativePath)), false, "27-remove-otter-chat-docs-onboarding-chrome must remove " + relativePath);
         }
-        const docsGrep = run("grep", ["-rln", "docs.openlit.io", join(client, "src")], dir);
-        const docsOffenders = [];
-        for (const line of docsGrep.stdout.split("")) {
+        const documentationSearch = run("grep", ["-rln", "docs.openlit.io", join(client, "src")], directory);
+        const documentationOffenders = [];
+        for (const line of documentationSearch.stdout.split("")) {
             if (!line) continue;
-            const rel = line.slice(dir.length + 1);
-            if (rel.includes("__tests__") || rel.endsWith("openground/sdk-usage-dialog.tsx") || rel.endsWith("agents/no-coding-agents.tsx")) continue;
-            docsOffenders.push(rel);
+            const relativePath = line.slice(directory.length + 1);
+            if (relativePath.includes("__tests__") || relativePath.endsWith("openground/sdk-usage-dialog.tsx") || relativePath.endsWith("agents/no-coding-agents.tsx")) continue;
+            documentationOffenders.push(relativePath);
         }
         assert.deepEqual(
-            docsOffenders,
+            documentationOffenders,
             [],
             "27-remove-otter-chat-docs-onboarding-chrome must leave no docs.openlit.io references in the patched client (excluded: openground SDK usage and OpenLIT CLI install snippet)"
         );
         const otterGrep = run(
             "grep",
             ["-rln", "--include=*.ts", "--include=*.tsx", "-e", "ask-otter-panel", "-e", "OtterSidebar", join(client, "src")],
-            dir
+            directory
         );
         const otterOffenders = [];
         for (const line of otterGrep.stdout.split("")) {
             if (!line) continue;
-            const rel = line.slice(dir.length + 1);
-            if (rel.includes("__tests__")) continue;
-            otterOffenders.push(rel);
+            const relativePath = line.slice(directory.length + 1);
+            if (relativePath.includes("__tests__")) continue;
+            otterOffenders.push(relativePath);
         }
         assert.deepEqual(
             otterOffenders,
@@ -2177,7 +2181,7 @@ test("27-remove-otter-chat-docs-onboarding-chrome removes Otter/chat/docs/onboar
             "27-remove-otter-chat-docs-onboarding-chrome must leave no Otter/chat surface references in the patched client"
         );
     } finally {
-        rmSync(dir, { recursive: true, force: true });
+        rmSync(directory, { recursive: true, force: true });
     }
 });
 test("openlit pin metadata matches the published digest and image tag", () => {

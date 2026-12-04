@@ -59,8 +59,12 @@ test("RouterEventRecorder records events and maintains ring buffer", () => {
     const recorder = new RouterEventRecorder({
         maxRecentEvents: 3,
         routerInstanceId: "test-router-id",
-        logger: (event) => logged.push(event),
-        onEvent: (event) => listenerEvents.push(event)
+        logger: (event) => {
+            logged.push(event);
+        },
+        onEvent: (event) => {
+            listenerEvents.push(event);
+        }
     });
 
     const event1 = recorder.record({

@@ -1573,11 +1573,11 @@ function notRecordedReviewCompleteness(schemaLabel: string): PlaytestSessionRevi
 
 function migrateLegacyReview(raw: Readonly<Record<string, unknown>>): PlaytestSessionReview {
     const isVersionOne = raw.schema === PLAYTESTS_SESSION_REVIEW_SCHEMA_V1;
-    const isVersionFour = raw.schema === PLAYTESTS_SESSION_REVIEW_SCHEMA_V4;
-    const isVersionFive = raw.schema === PLAYTESTS_SESSION_REVIEW_SCHEMA_V5;
     if (!isVersionOne && raw.evidencePacket === undefined) {
         throw new PlaytestSourceUnavailableError("ClickHouse legacy review is missing its evidence-packet field");
     }
+    const isVersionFour = raw.schema === PLAYTESTS_SESSION_REVIEW_SCHEMA_V4;
+    const isVersionFive = raw.schema === PLAYTESTS_SESSION_REVIEW_SCHEMA_V5;
     if (!isVersionOne) {
         try {
             assertEvidencePacketReference(raw.evidencePacket);

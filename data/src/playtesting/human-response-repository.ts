@@ -57,7 +57,16 @@ const WRITER_LOCK_METADATA_MAX_BYTES = 1024;
 const HUMAN_PREFERENCE_ANSWERS = new Set(["A", "B", "tie", "unable-to-judge"]);
 const LOCK_SLEEP_CELL = new Int32Array(new SharedArrayBuffer(4));
 const DEFAULT_RESTRICTED_HUMAN_STUDY_PATH = ["playtesting", "human-studies"] as const;
-let defaultRestrictedHumanResponseRepository: RestrictedHumanResponseRepository | null = null;
+const defaultRestrictedHumanResponseRepository = (() => {
+    let repository: RestrictedHumanResponseRepository | undefined;
+    return (): RestrictedHumanResponseRepository => {
+        if (repository) return repository;
+        repository = new RestrictedHumanResponseRepository({
+            rootDirectory: defaultRestrictedHumanStudyRoot()
+        });
+        return repository;
+    };
+})();
 
 interface WriterLockOwner {
     readonly pid: number;
@@ -206,7 +215,7 @@ export interface PlaytestHumanPairedDifferenceSummary {
     readonly meanDifference: number | null;
 }
 
-function preferenceResponseMatchesStudy(response: HumanStudyPreferenceResponse, study: HumanPlaytestStudy): boolean {
+function doesPreferenceResponseMatchStudy(response: HumanStudyPreferenceResponse, study: HumanPlaytestStudy): boolean {
     const plan = study.preferencePlan;
     if (
         plan === undefined ||
@@ -434,7 +443,7 @@ function newState(study: HumanPlaytestStudy): StudyState {
     };
 }
 
-function sameStudy(left: HumanPlaytestStudy, right: HumanPlaytestStudy): boolean {
+function isSameStudy(left: HumanPlaytestStudy, right: HumanPlaytestStudy): boolean {
     const serialize = (study: HumanPlaytestStudy): string =>
         JSON.stringify(
             Object.keys(study)
@@ -796,7 +805,7 @@ export class RestrictedHumanResponseRepository {
                         !preference.responseId ||
                         !preference.pseudonymousParticipantId ||
                         !Number.isSafeInteger(preference.revision) ||
-                        !preferenceResponseMatchesStudy(preference, state.study)
+                        !doesPreferenceResponseMatchStudy(preference, state.study)
                 ) ||
                 state.consents.some(
                     (consent) =>
@@ -875,7 +884,7 @@ export class RestrictedHumanResponseRepository {
         this.withWriterLock(() => {
             const prior = this.readState(study.studyId);
             if (prior) {
-                if (!sameStudy(prior.study, study)) {
+                if (!isSameStudy(prior.study, study)) {
                     throw new TypeError("Registered study metadata cannot be silently replaced.");
                 }
                 return;
@@ -885,10 +894,10 @@ export class RestrictedHumanResponseRepository {
     }
     recordConsent(studyId: string, participantId: string, consentVersion: string, consentScope: string): void {
         this.withWriterLock(() => {
-            const state = this.requireState(studyId);
             if (!participantId.trim() || !consentVersion.trim() || !consentScope.trim()) {
                 throw new TypeError("Consent requires participant, version, and scope.");
             }
+            const state = this.requireState(studyId);
             if (state.withdrawnTokens.includes(hashParticipant(state, participantId))) {
                 throw new TypeError("A withdrawn participant cannot be re-consented.");
             }
@@ -1194,8 +1203,8 @@ export class RestrictedHumanResponseRepository {
         participantId: string,
         _options: { readonly pairedArmBuildIds?: HumanStudyPairedArmBuildIds } = {}
     ): HumanResponseWithdrawalReport {
-        const state = this.requireState(studyId);
         if (!participantId.trim()) throw new TypeError("Withdrawal requires a participant pseudonym.");
+        const state = this.requireState(studyId);
         const token = hashParticipant(state, participantId);
         if (!state.withdrawnTokens.includes(token)) {
             if (state.revision > 0) {
@@ -1443,8 +1452,5 @@ export function defaultRestrictedHumanStudyRoot(environment: NodeJS.ProcessEnv =
 One Data-owned owner-only store for the Runtime process.
 */
 export function getDefaultRestrictedHumanResponseRepository(): RestrictedHumanResponseRepository {
-    defaultRestrictedHumanResponseRepository ??= new RestrictedHumanResponseRepository({
-        rootDirectory: defaultRestrictedHumanStudyRoot()
-    });
-    return defaultRestrictedHumanResponseRepository;
+    return defaultRestrictedHumanResponseRepository();
 }

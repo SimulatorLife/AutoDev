@@ -14,7 +14,7 @@ import {
     LOCAL_CONTROL_API_ACTOR
 } from "@simulatorlife/autodev-core";
 
-import { handleControlApiRequest } from "../src/control-api/request-handler.ts";
+import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { applyGatewayOperatorGoalAction, listGatewayOperatorGoals } from "../src/mcp/chatgpt-goal-operator.ts";
 import { createGoalProbePermits, GOAL_UI_URI } from "../src/mcp/chatgpt-goal-ui.ts";
 import { chatgptGoalSetInputSchema, chatgptGoalUpdateInputSchema, createChatgptGoalStore } from "../src/mcp/chatgpt-goals.ts";
@@ -30,7 +30,7 @@ async function withControlServer(codexHome: string, token: string, run: (baseUrl
     const server = http.createServer((request, response) => {
         const url = new URL(request.url ?? "/", "http://127.0.0.1");
         void (async () => {
-            const handled = await handleControlApiRequest(request, response, url.pathname, { codexHome });
+            const handled = await didHandleControlApiRequest(request, response, url.pathname, { codexHome });
             if (!handled) {
                 response.writeHead(404).end();
             }

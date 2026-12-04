@@ -5,7 +5,7 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
-import { isPathWithin, pathsOverlap, physicalPath } from "@simulatorlife/autodev-data/files";
+import { isPathWithin, arePathsOverlapping, physicalPath } from "@simulatorlife/autodev-data/files";
 import { z } from "zod";
 
 import { findRuntimePackageDirectory } from "../shared/executables.ts";
@@ -123,7 +123,7 @@ function filesystemReadOnlyRoots(
     const skills = options.skillRoots ?? resolveSkillRoots(repositoryRoot);
     const providerRoots = options.surface === "local" ? localFilesystemReadOnlyDirectories(runtimeSource, home) : [];
     const roots = [...skills.filter((directory) => existsSync(directory)), ...providerRoots];
-    return [...new Set(roots.map(physicalPath))].filter((directory) => !pathsOverlap(directory, workspace));
+    return [...new Set(roots.map(physicalPath))].filter((directory) => !arePathsOverlapping(directory, workspace));
 }
 
 /**

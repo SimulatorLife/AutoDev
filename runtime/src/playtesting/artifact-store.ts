@@ -58,6 +58,7 @@ import path from "node:path";
 
 import { isRecord, type PlaytestArtifactReference, SHA256_PATTERN } from "@simulatorlife/autodev-core";
 import { isPathWithin } from "@simulatorlife/autodev-data/files";
+import { z } from "zod";
 
 function encodeWindowEntries(
     entries: readonly unknown[],
@@ -364,23 +365,30 @@ Canonical lifecycle state of an artifact reference.
 export type PlaytestArtifactState = "present" | "expired" | "missing" | "not-authorized" | "corrupted";
 
 /**
-Opaque on-disk metadata for one artifact (blob or window).
+Opaque on-disk metadata for one artifact (blob or window). The schema is the
+one contract for the persisted record: reads are checked against it and the
+type is inferred from it. Metadata written before `pendingCommitId` existed
+reads as committed (`null`).
 */
-interface PlaytestArtifactMetadata {
-    readonly artifactId: string;
-    readonly workspaceId: string;
-    readonly kind: "blob" | "window";
-    readonly sha256: string;
-    readonly bytes: number;
-    readonly mediaType: string;
-    readonly lineCount: number;
-    readonly createdAt: number;
-    readonly expiresAt: number;
-    /**
+const playtestArtifactMetadataSchema = z
+    .object({
+        artifactId: z.string().min(1),
+        workspaceId: z.string().min(1),
+        kind: z.enum(["blob", "window"]),
+        sha256: z.string().regex(SHA256_PATTERN),
+        bytes: z.int().nonnegative(),
+        mediaType: z.string().min(1),
+        lineCount: z.int().nonnegative(),
+        createdAt: z.number(),
+        expiresAt: z.number(),
+        /**
   Non-null while another durable store has not yet recorded this reference.
   */
-    readonly pendingCommitId: string | null;
-}
+        pendingCommitId: z.string().regex(ARTIFACT_ID_PATTERN).nullable().default(null)
+    })
+    .readonly();
+
+type PlaytestArtifactMetadata = z.infer<typeof playtestArtifactMetadataSchema>;
 
 /**
 Request payload for writeArtifact.
@@ -788,46 +796,11 @@ function readMetadata(metadataFile: string, fileSystem: PlaytestArtifactFileSyst
     } catch (error) {
         throw new PlaytestArtifactFormatError(`Artifact metadata at ${metadataFile} is not valid JSON: ${(error as Error).message}`);
     }
-    if (!isRecord(parsed)) {
-        throw new PlaytestArtifactFormatError("Artifact metadata must be a JSON object.");
+    const metadata = playtestArtifactMetadataSchema.safeParse(parsed);
+    if (!metadata.success) {
+        throw new PlaytestArtifactFormatError(`Artifact metadata at ${metadataFile} is invalid: ${z.prettifyError(metadata.error)}`);
     }
-    const requiredStrings = ["artifactId", "workspaceId", "kind", "sha256", "mediaType"] as const;
-    for (const field of requiredStrings) {
-        if (typeof parsed[field] !== "string" || !parsed[field]) {
-            throw new PlaytestArtifactFormatError(`Artifact metadata field ${field} must be a non-empty string.`);
-        }
-    }
-    if (parsed.kind !== "blob" && parsed.kind !== "window") {
-        throw new PlaytestArtifactFormatError(`Artifact metadata kind must be "blob" or "window".`);
-    }
-    if (!SHA256_PATTERN.test(parsed.sha256 as string)) {
-        throw new PlaytestArtifactFormatError("Artifact metadata sha256 must be a SHA-256 hex digest.");
-    }
-    if (!Number.isSafeInteger(parsed.bytes) || (parsed.bytes as number) < 0) {
-        throw new PlaytestArtifactFormatError("Artifact metadata bytes must be a non-negative integer.");
-    }
-    if (!Number.isSafeInteger(parsed.lineCount) || (parsed.lineCount as number) < 0) {
-        throw new PlaytestArtifactFormatError("Artifact metadata lineCount must be a non-negative integer.");
-    }
-    if (!Number.isFinite(parsed.createdAt) || !Number.isFinite(parsed.expiresAt)) {
-        throw new PlaytestArtifactFormatError("Artifact metadata timestamps must be finite numbers.");
-    }
-    const pendingCommitId = parsed.pendingCommitId ?? null;
-    if (pendingCommitId !== null && (typeof pendingCommitId !== "string" || !ARTIFACT_ID_PATTERN.test(pendingCommitId))) {
-        throw new PlaytestArtifactFormatError("Artifact metadata pendingCommitId must be a valid opaque token or null.");
-    }
-    return {
-        artifactId: parsed.artifactId as string,
-        workspaceId: parsed.workspaceId as string,
-        kind: parsed.kind,
-        sha256: parsed.sha256 as string,
-        bytes: parsed.bytes as number,
-        mediaType: parsed.mediaType as string,
-        lineCount: parsed.lineCount as number,
-        createdAt: parsed.createdAt as number,
-        expiresAt: parsed.expiresAt as number,
-        pendingCommitId: pendingCommitId as string | null
-    };
+    return metadata.data;
 }
 
 function writeMetadata(metadataFile: string, metadata: PlaytestArtifactMetadata, fileSystem: PlaytestArtifactFileSystem): void {

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { mock } from "node:test";
 
 import { DEFAULT_CLICKHOUSE_REQUEST_TIMEOUT_MS, runParameterizedClickHouseStatement } from "../../src/clickhouse/clickhouse-client.ts";
 
@@ -32,16 +32,15 @@ function answeringFetch(): typeof globalThis.fetch {
 }
 
 async function withFetch(fetchImpl: typeof globalThis.fetch, body: (requests: RecordedRequest[]) => Promise<void>): Promise<void> {
-    const originalFetch = fetch;
     const requests: RecordedRequest[] = [];
-    globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    const fetchMock = mock.method(globalThis, "fetch", (async (url: string | URL | Request, init?: RequestInit): Promise<Response> => {
         requests.push({ signal: init?.signal ?? null });
         return fetchImpl(url, init);
-    }) as typeof globalThis.fetch;
+    }) as typeof globalThis.fetch);
     try {
         await body(requests);
     } finally {
-        globalThis.fetch = originalFetch;
+        fetchMock.mock.restore();
     }
 }
 

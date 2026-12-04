@@ -84,7 +84,7 @@ export function isControlApiAuditEnvelope(value: unknown): value is ControlApiAu
         return false;
     }
     if (typeof value.restartRequired !== "boolean") return false;
-    return !carriesRawContent(value.changes);
+    return !hasRawContent(value.changes);
 }
 
 /**
@@ -95,7 +95,7 @@ fail-closed response so raw bodies can never reach the Console history.
 */
 const RAW_CONTENT_KEYS: ReadonlySet<string> = new Set(["body", "content", "markdown", "prompt", "promptBody", "promptText", "raw", "text"]);
 
-function carriesRawContent(changes: unknown): boolean {
+function hasRawContent(changes: unknown): boolean {
     if (!isRecord(changes)) return false;
     return Object.keys(changes).some((key) => RAW_CONTENT_KEYS.has(key));
 }

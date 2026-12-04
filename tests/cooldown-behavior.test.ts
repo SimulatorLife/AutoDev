@@ -26,7 +26,8 @@ function cleanState() {
 }
 
 function applySetup(setup: JsonRecord[] | undefined): void {
-    for (const step of setup ?? []) {
+    const steps = setup ?? [];
+    for (const step of steps) {
         if (step && typeof step === "object" && typeof step.disable === "string") {
             routing.setProviderAssignment(step.disable, "subagent", {
                 priority: "disabled",

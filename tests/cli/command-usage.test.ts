@@ -224,7 +224,7 @@ test("help advertises exactly what each command accepts", async () => {
     // rejected as unsupported, and a value it does not show must be.
     const rows = advertisedCommands(await capture(["--", "--help"]));
     assert.deepEqual(
-        [...rows.keys()],
+        rows.keys().toArray(),
         ["check", "render", "router", "provider", "hook", "repo", "diagnostics", "playtest", "install", "lease", "gateway", "xacpx"]
     );
 

@@ -524,6 +524,92 @@ function threadModelLabel(thread: SessionThreadTrace, summary: SessionRouterSumm
     return thread.model ?? NOT_OBSERVED_LABEL;
 }
 
+function sessionTokenStats(aggregates: SessionDiagnosticsReport["aggregates"]): React.JSX.Element {
+    const newInputTokens = count(aggregates.inputTokens - aggregates.cachedInputTokens);
+    const cachedInputTokens = count(aggregates.cachedInputTokens);
+    const outputTokens = count(aggregates.outputTokens);
+    const reasoningTokens = count(aggregates.reasoningOutputTokens);
+    const cacheDrops = count(aggregates.cacheDrops);
+    return React.createElement(
+        StatGrid,
+        { columns: 4 },
+        React.createElement(StatCard, {
+            title: "Total tokens",
+            value: tokens(aggregates.totalTokens),
+            subtitle: `${newInputTokens} new + ${cachedInputTokens} cached in / ${outputTokens} out`
+        }),
+        React.createElement(StatCard, {
+            title: "Reasoning share",
+            value: percent(aggregates.reasoningPct),
+            subtitle: `${reasoningTokens} reasoning tokens`
+        }),
+        React.createElement(StatCard, {
+            title: "Cache-read rate",
+            value: percent(aggregates.cacheHitPct),
+            subtitle: `${cachedInputTokens} cached tokens`
+        }),
+        React.createElement(StatCard, {
+            title: "Peak input",
+            value: tokens(aggregates.peakInputTokens),
+            subtitle: `${cacheDrops} cache drop(s)`
+        })
+    );
+}
+
+function routerTurnStats(aggregates: SessionDiagnosticsReport["aggregates"], estimatedCostUsd: number | null): React.JSX.Element {
+    return React.createElement(
+        StatGrid,
+        { columns: 4 },
+        React.createElement(StatCard, {
+            title: "Router requests",
+            value: count(aggregates.routerRequests),
+            subtitle: `${count(aggregates.routerFailures)} failed`
+        }),
+        React.createElement(StatCard, {
+            title: "Router skipped",
+            value: count(aggregates.routerSkippedTotal),
+            subtitle: `${count(aggregates.routerRetries)} retried`
+        }),
+        React.createElement(StatCard, {
+            title: "Turns",
+            value: count(aggregates.turnsTotal),
+            subtitle: `${count(aggregates.gapsCount)} gap(s) of 60s or more`
+        }),
+        React.createElement(StatCard, {
+            title: "Estimated cost",
+            value: cost(estimatedCostUsd),
+            subtitle: "OpenLIT's pricing estimate for the session"
+        })
+    );
+}
+
+function contextPromptToolStats(aggregates: SessionDiagnosticsReport["aggregates"]): React.JSX.Element {
+    return React.createElement(
+        StatGrid,
+        { columns: 4 },
+        React.createElement(StatCard, {
+            title: "Compactions",
+            value: count(aggregates.compactions),
+            subtitle: `${count(aggregates.contextCompactedEvents)} context_compacted events`
+        }),
+        React.createElement(StatCard, {
+            title: "Largest replacement",
+            value: count(aggregates.maxReplacementItems),
+            subtitle: `${count(aggregates.maxReplacementBytes)} bytes, ${count(aggregates.maxReplacementImages)} image(s)`
+        }),
+        React.createElement(StatCard, {
+            title: "Prompt overhead",
+            value: count(aggregates.maxInitialDeveloperBytes),
+            subtitle: `${count(aggregates.maxSkillsCatalogBytes)} bytes of skill catalog`
+        }),
+        React.createElement(StatCard, {
+            title: "Tool calls",
+            value: count(aggregates.toolCallsTotal),
+            subtitle: `${count(aggregates.toolFailuresTotal)} failed, ${count(aggregates.preToolUseBlocks)} hook-blocked`
+        })
+    );
+}
+
 function renderOverview(
     report: SessionDiagnosticsReport,
     spans: UsageSessionEvidence | null,
@@ -534,9 +620,13 @@ function renderOverview(
     const failuresByCategory = chartData(aggregates.toolFailuresByCategory);
     const skippedByReason = chartData(aggregates.routerSkippedByReason);
     const tools = chartData(aggregates.toolCallsByName);
+    const topTools = tools.slice(0, 10);
     const turns = chartData(aggregates.turnsByOutcome);
 
     const acpPins = report.acpPins ?? [];
+    const sessionThreadColumns = threadColumns(state, report.router);
+    const skillRows = sessionSkillUsage(report);
+    const sessionSkillColumns = skillUsageColumns(state);
 
     return [
         React.createElement(
@@ -599,91 +689,9 @@ function renderOverview(
                       })
                   )
                 : null,
-            panel(
-                "Session tokens",
-                React.createElement(
-                    StatGrid,
-                    { columns: 4 },
-                    React.createElement(StatCard, {
-                        title: "Total tokens",
-                        value: tokens(aggregates.totalTokens),
-                        // Every request re-sends the whole conversation, so a long turn's
-                        // total is dominated by cache re-reads; show them apart from new input.
-                        subtitle: `${count(
-                            aggregates.inputTokens - aggregates.cachedInputTokens
-                        )} new + ${count(aggregates.cachedInputTokens)} cached in / ${count(aggregates.outputTokens)} out`
-                    }),
-                    React.createElement(StatCard, {
-                        title: "Reasoning share",
-                        value: percent(aggregates.reasoningPct),
-                        subtitle: `${count(aggregates.reasoningOutputTokens)} reasoning tokens`
-                    }),
-                    React.createElement(StatCard, {
-                        title: "Cache-read rate",
-                        value: percent(aggregates.cacheHitPct),
-                        subtitle: `${count(aggregates.cachedInputTokens)} cached tokens`
-                    }),
-                    React.createElement(StatCard, {
-                        title: "Peak input",
-                        value: tokens(aggregates.peakInputTokens),
-                        subtitle: `${count(aggregates.cacheDrops)} cache drop(s)`
-                    })
-                )
-            ),
-            panel(
-                "Router and turns",
-                React.createElement(
-                    StatGrid,
-                    { columns: 4 },
-                    React.createElement(StatCard, {
-                        title: "Router requests",
-                        value: count(aggregates.routerRequests),
-                        subtitle: `${count(aggregates.routerFailures)} failed`
-                    }),
-                    React.createElement(StatCard, {
-                        title: "Router skipped",
-                        value: count(aggregates.routerSkippedTotal),
-                        subtitle: `${count(aggregates.routerRetries)} retried`
-                    }),
-                    React.createElement(StatCard, {
-                        title: "Turns",
-                        value: count(aggregates.turnsTotal),
-                        subtitle: `${count(aggregates.gapsCount)} gap(s) of 60s or more`
-                    }),
-                    React.createElement(StatCard, {
-                        title: "Estimated cost",
-                        value: cost(spans?.estimatedCostUsd ?? null),
-                        subtitle: "OpenLIT's pricing estimate for the session"
-                    })
-                )
-            ),
-            panel(
-                "Context, prompts and tools",
-                React.createElement(
-                    StatGrid,
-                    { columns: 4 },
-                    React.createElement(StatCard, {
-                        title: "Compactions",
-                        value: count(aggregates.compactions),
-                        subtitle: `${count(aggregates.contextCompactedEvents)} context_compacted events`
-                    }),
-                    React.createElement(StatCard, {
-                        title: "Largest replacement",
-                        value: count(aggregates.maxReplacementItems),
-                        subtitle: `${count(aggregates.maxReplacementBytes)} bytes, ${count(aggregates.maxReplacementImages)} image(s)`
-                    }),
-                    React.createElement(StatCard, {
-                        title: "Prompt overhead",
-                        value: count(aggregates.maxInitialDeveloperBytes),
-                        subtitle: `${count(aggregates.maxSkillsCatalogBytes)} bytes of skill catalog`
-                    }),
-                    React.createElement(StatCard, {
-                        title: "Tool calls",
-                        value: count(aggregates.toolCallsTotal),
-                        subtitle: `${count(aggregates.toolFailuresTotal)} failed, ${count(aggregates.preToolUseBlocks)} hook-blocked`
-                    })
-                )
-            ),
+            panel("Session tokens", sessionTokenStats(aggregates)),
+            panel("Router and turns", routerTurnStats(aggregates, spans?.estimatedCostUsd ?? null)),
+            panel("Context, prompts and tools", contextPromptToolStats(aggregates)),
             panel(
                 "Requests by provider",
                 React.createElement(BarChart, {
@@ -707,7 +715,7 @@ function renderOverview(
             panel(
                 "Top tool calls",
                 React.createElement(BarChart, {
-                    data: tools.slice(0, 10),
+                    data: topTools,
                     label: "Top tool calls",
                     notObservedMessage: "No tool call was observed.",
                     emptyMessage: "No tool call was observed.",
@@ -740,7 +748,7 @@ function renderOverview(
                 "Threads",
                 React.createElement<DataTableProperties<SessionThreadTrace>>(DataTable, {
                     data: report.threads,
-                    columns: threadColumns(state, report.router),
+                    columns: sessionThreadColumns,
                     keyExtractor: (thread) => thread.id,
                     emptyMessage: "No thread was observed for this session.",
                     label: "Session threads"
@@ -749,8 +757,8 @@ function renderOverview(
             panel(
                 "Skill usage",
                 React.createElement<DataTableProperties<SessionSkillUsage>>(DataTable, {
-                    data: sessionSkillUsage(report),
-                    columns: skillUsageColumns(state),
+                    data: skillRows,
+                    columns: sessionSkillColumns,
                     keyExtractor: (usage) => usage.skill,
                     emptyMessage: "No thread read a SKILL.md in this session.",
                     label: "Session skill usage"
@@ -877,6 +885,7 @@ function itemColumns(): readonly ColumnDef<DataTableFeatures, SessionThreadItem,
 
 function renderThreadDetail(thread: SessionThreadTrace, routerSummary: SessionRouterSummary | undefined): React.JSX.Element {
     const efficiency = thread.efficiency;
+    const promptRepresentations = promptSizeUnits(efficiency?.prompt);
     return React.createElement(
         DetailGrid,
         { columns: 3 },
@@ -887,7 +896,7 @@ function renderThreadDetail(thread: SessionThreadTrace, routerSummary: SessionRo
             { label: "Initial developer prompt" },
             React.createElement(InlineDisplayToggle, {
                 label: "Initial developer prompt size",
-                representations: promptSizeUnits(efficiency?.prompt),
+                representations: promptRepresentations,
                 dataAttribute: "initial-developer-prompt"
             })
         ),
@@ -932,6 +941,61 @@ function renderThreadDetail(thread: SessionThreadTrace, routerSummary: SessionRo
     );
 }
 
+function renderSelectedThreadPanels(
+    thread: SessionThreadTrace,
+    report: SessionDiagnosticsReport,
+    state: SessionDiagnosticsViewState
+): React.JSX.Element {
+    const routerSummary = report.router.find((summary) => summary.thread === thread.id);
+    const threadDetailPanel = panel("Thread detail", renderThreadDetail(thread, routerSummary));
+    const turnsPanel = panel(
+        "Turns",
+        React.createElement<DataTableProperties<SessionThreadTrace["turns"][number]>>(DataTable, {
+            data: thread.turns,
+            columns: turnColumns(),
+            keyExtractor: (turn) => `${thread.id}:${turn.turnId}:${turn.started ?? ""}`,
+            emptyMessage: "No turn was observed for this thread.",
+            label: "Thread turns"
+        })
+    );
+    const gapsPanel = panel(
+        "Silences of a minute or more",
+        React.createElement<DataTableProperties<SessionThreadTrace["gaps"][number]>>(DataTable, {
+            data: thread.gaps,
+            columns: gapColumns(),
+            keyExtractor: (gap) => `${thread.id}:${gap.at}:${gap.before}`,
+            emptyMessage: "No silence of a minute or more was observed.",
+            label: "Thread gaps"
+        })
+    );
+    const itemColumnDefinitions = itemColumns();
+    const rolloutItemsPanel =
+        state.threadId === undefined
+            ? React.createElement("div")
+            : panel(
+                  "Rollout items",
+                  React.createElement(
+                      "div",
+                      { className: PANEL_CONTENT_STACK_CLASS },
+                      React.createElement<DataTableProperties<SessionThreadItem>>(DataTable, {
+                          data: report.itemsPage.items,
+                          columns: itemColumnDefinitions,
+                          keyExtractor: (item) => `${item.threadId}:${item.at}:${item.kind}`,
+                          emptyMessage: NO_ITEMS_MESSAGE,
+                          label: "Rollout items"
+                      }),
+                      React.createElement(Pagination, {
+                          label: "Rollout items",
+                          offset: report.itemsPage.offset,
+                          limit: report.itemsPage.limit,
+                          total: report.itemsPage.total,
+                          hrefForOffset: (offset) => sessionViewHref(state, { itemsOffset: offset })
+                      })
+                  )
+              );
+    return React.createElement("div", { className: PAGE_SECTION_STACK_CLASS }, threadDetailPanel, turnsPanel, gapsPanel, rolloutItemsPanel);
+}
+
 function renderThreads(report: SessionDiagnosticsReport, state: SessionDiagnosticsViewState): React.JSX.Element {
     const selected = state.threadId ? report.threads.filter((thread) => thread.id === state.threadId) : report.threads;
     const thread = selected[0] ?? null;
@@ -959,66 +1023,15 @@ function renderThreads(report: SessionDiagnosticsReport, state: SessionDiagnosti
             )
         )
     ];
+    const threadContent =
+        thread === null
+            ? React.createElement("p", { className: MUTED_BODY_CLASS }, "No thread was observed for this session.")
+            : renderSelectedThreadPanels(thread, report, state);
     return React.createElement(
         "div",
         { className: PAGE_SECTION_STACK_CLASS },
         React.createElement("nav", { "aria-label": "Thread filter", className: "flex flex-wrap gap-3" }, ...threadLinks),
-        thread === null
-            ? React.createElement("p", { className: MUTED_BODY_CLASS }, "No thread was observed for this session.")
-            : React.createElement(
-                  "div",
-                  { className: PAGE_SECTION_STACK_CLASS },
-                  panel(
-                      "Thread detail",
-                      renderThreadDetail(
-                          thread,
-                          report.router.find((summary) => summary.thread === thread.id)
-                      )
-                  ),
-                  panel(
-                      "Turns",
-                      React.createElement<DataTableProperties<SessionThreadTrace["turns"][number]>>(DataTable, {
-                          data: thread.turns,
-                          columns: turnColumns(),
-                          keyExtractor: (turn) => `${thread.id}:${turn.turnId}:${turn.started ?? ""}`,
-                          emptyMessage: "No turn was observed for this thread.",
-                          label: "Thread turns"
-                      })
-                  ),
-                  panel(
-                      "Silences of a minute or more",
-                      React.createElement<DataTableProperties<SessionThreadTrace["gaps"][number]>>(DataTable, {
-                          data: thread.gaps,
-                          columns: gapColumns(),
-                          keyExtractor: (gap) => `${thread.id}:${gap.at}:${gap.before}`,
-                          emptyMessage: "No silence of a minute or more was observed.",
-                          label: "Thread gaps"
-                      })
-                  ),
-                  state.threadId === undefined
-                      ? React.createElement("div")
-                      : panel(
-                            "Rollout items",
-                            React.createElement(
-                                "div",
-                                { className: PANEL_CONTENT_STACK_CLASS },
-                                React.createElement<DataTableProperties<SessionThreadItem>>(DataTable, {
-                                    data: report.itemsPage.items,
-                                    columns: itemColumns(),
-                                    keyExtractor: (item) => `${item.threadId}:${item.at}:${item.kind}`,
-                                    emptyMessage: NO_ITEMS_MESSAGE,
-                                    label: "Rollout items"
-                                }),
-                                React.createElement(Pagination, {
-                                    label: "Rollout items",
-                                    offset: report.itemsPage.offset,
-                                    limit: report.itemsPage.limit,
-                                    total: report.itemsPage.total,
-                                    hrefForOffset: (offset) => sessionViewHref(state, { itemsOffset: offset })
-                                })
-                            )
-                        )
-              )
+        threadContent
     );
 }
 
@@ -1118,6 +1131,60 @@ function failureColumns(): readonly ColumnDef<DataTableFeatures, FailureRow, unk
     ];
 }
 
+function routerFailureColumns(): readonly ColumnDef<DataTableFeatures, RouterFailureRow, unknown>[] {
+    return [
+        failureAtColumn<RouterFailureRow>(),
+        {
+            id: "thread",
+            header: "Thread",
+            cell: ({ row: { original: row } }) => row.thread,
+            meta: { weight: 200, align: "tokens" }
+        },
+        {
+            id: "provider",
+            header: "Provider",
+            cell: ({ row: { original: row } }) => row.provider,
+            meta: { weight: 120, align: "tokens" }
+        },
+        {
+            id: "status",
+            header: "Status",
+            cell: ({ row: { original: row } }) => (row.status === null ? NOT_OBSERVED_LABEL : String(row.status)),
+            meta: { weight: 80, align: "tokens" }
+        },
+        {
+            id: "class",
+            header: "Failure class",
+            cell: ({ row: { original: row } }) => row.failureClass,
+            meta: { weight: 220, align: "tokens" }
+        }
+    ];
+}
+
+function bridgeAlertElement(alert: SessionDiagnosticsReport["bridgeAlerts"][number]): React.JSX.Element {
+    const samples = alert.samples.map((sample, index) =>
+        React.createElement("p", { key: `${alert.file}:${index}`, className: MUTED_BODY_CLASS }, sample)
+    );
+    return React.createElement(
+        "div",
+        { key: alert.file, className: "flex flex-col gap-1" },
+        React.createElement("p", { className: MUTED_META_CLASS }, `${alert.file}: ${alert.count} matching line(s)`),
+        ...samples
+    );
+}
+
+function bridgeAlertsPanel(bridgeAlerts: SessionDiagnosticsReport["bridgeAlerts"]): React.JSX.Element {
+    const content =
+        bridgeAlerts.length === 0
+            ? React.createElement("p", { className: MUTED_BODY_CLASS }, "No bridge log line reported a problem in the observed tail.")
+            : React.createElement(
+                  "div",
+                  { className: PANEL_CONTENT_STACK_CLASS },
+                  ...bridgeAlerts.map(bridgeAlertElement)
+              );
+    return panel("Bridge log alerts", content);
+}
+
 function renderFailures(report: SessionDiagnosticsReport, state: SessionDiagnosticsViewState): React.JSX.Element {
     const allRows = failureRows(report);
     const rows = state.failureCategory ? allRows.filter((row) => row.category === state.failureCategory) : allRows;
@@ -1155,6 +1222,22 @@ function renderFailures(report: SessionDiagnosticsReport, state: SessionDiagnost
             failureClass: failure.failureClass ?? NOT_OBSERVED_LABEL
         }))
     );
+    const toolFailureTable = React.createElement<DataTableProperties<FailureRow>>(DataTable, {
+        data: rows,
+        columns: failureColumns(),
+        keyExtractor: (row) => row.key,
+        emptyMessage: NO_FAILURES_MESSAGE,
+        label: "Tool failures"
+    });
+    const routerFailureTable = React.createElement<DataTableProperties<RouterFailureRow>>(DataTable, {
+        data: routerFailures,
+        columns: routerFailureColumns(),
+        keyExtractor: (row) => row.key,
+        emptyMessage: "No router request failed for this session.",
+        label: "Router failures"
+    });
+    const bridgeAlerts = bridgeAlertsPanel(report.bridgeAlerts);
+
     return React.createElement(
         "div",
         { className: PAGE_SECTION_STACK_CLASS },
@@ -1166,78 +1249,9 @@ function renderFailures(report: SessionDiagnosticsReport, state: SessionDiagnost
             },
             ...categoryLinks
         ),
-        panel(
-            "Tool failures",
-            React.createElement<DataTableProperties<FailureRow>>(DataTable, {
-                data: rows,
-                columns: failureColumns(),
-                keyExtractor: (row) => row.key,
-                emptyMessage: NO_FAILURES_MESSAGE,
-                label: "Tool failures"
-            })
-        ),
-        panel(
-            "Router failures",
-            React.createElement<DataTableProperties<RouterFailureRow>>(DataTable, {
-                data: routerFailures,
-                columns: [
-                    failureAtColumn<RouterFailureRow>(),
-                    {
-                        id: "thread",
-                        header: "Thread",
-                        cell: ({ row: { original: row } }) => row.thread,
-                        meta: { weight: 200, align: "tokens" }
-                    },
-                    {
-                        id: "provider",
-                        header: "Provider",
-                        cell: ({ row: { original: row } }) => row.provider,
-                        meta: { weight: 120, align: "tokens" }
-                    },
-                    {
-                        id: "status",
-                        header: "Status",
-                        cell: ({ row: { original: row } }) => (row.status === null ? NOT_OBSERVED_LABEL : String(row.status)),
-                        meta: { weight: 80, align: "tokens" }
-                    },
-                    {
-                        id: "class",
-                        header: "Failure class",
-                        cell: ({ row: { original: row } }) => row.failureClass,
-                        meta: { weight: 220, align: "tokens" }
-                    }
-                ],
-                keyExtractor: (row) => row.key,
-                emptyMessage: "No router request failed for this session.",
-                label: "Router failures"
-            })
-        ),
-        panel(
-            "Bridge log alerts",
-            report.bridgeAlerts.length === 0
-                ? React.createElement("p", { className: MUTED_BODY_CLASS }, "No bridge log line reported a problem in the observed tail.")
-                : React.createElement(
-                      "div",
-                      { className: PANEL_CONTENT_STACK_CLASS },
-                      ...report.bridgeAlerts.map((alert) =>
-                          React.createElement(
-                              "div",
-                              { key: alert.file, className: "flex flex-col gap-1" },
-                              React.createElement("p", { className: MUTED_META_CLASS }, `${alert.file}: ${alert.count} matching line(s)`),
-                              ...alert.samples.map((sample, index) =>
-                                  React.createElement(
-                                      "p",
-                                      {
-                                          key: `${alert.file}:${index}`,
-                                          className: MUTED_BODY_CLASS
-                                      },
-                                      sample
-                                  )
-                              )
-                          )
-                      )
-                  )
-        )
+        panel("Tool failures", toolFailureTable),
+        panel("Router failures", routerFailureTable),
+        bridgeAlerts
     );
 }
 
@@ -1252,6 +1266,68 @@ Router Requests.
 */
 
 function renderRequests(report: SessionDiagnosticsReport, state: SessionDiagnosticsViewState): React.JSX.Element {
+    const routerEventsPanel = panel(
+            "Router events",
+            React.createElement(
+                "div",
+                { className: PANEL_CONTENT_STACK_CLASS },
+                React.createElement<DataTableProperties<SessionRouterEventRow>>(DataTable, {
+                    data: report.eventsPage.items,
+                    columns: [
+                        {
+                            id: "at",
+                            header: TIME_UTC_HEADER,
+                            cell: ({ row: { original: event } }) =>
+                                React.createElement(InstantDisplay, {
+                                    value: event.at,
+                                    label: "Event time"
+                                }),
+                            meta: { weight: 170, align: "tokens" }
+                        },
+                        {
+                            id: "phase",
+                            header: "Phase",
+                            cell: ({ row: { original: event } }) => event.phase,
+                            meta: { weight: 120, align: "tokens" }
+                        },
+                        {
+                            id: "provider",
+                            header: "Provider",
+                            cell: ({ row: { original: event } }) => event.provider ?? NOT_OBSERVED_LABEL,
+                            meta: { weight: 120, align: "tokens" }
+                        },
+                        {
+                            id: "model",
+                            header: "Model",
+                            cell: ({ row: { original: event } }) => event.model ?? NOT_OBSERVED_LABEL,
+                            meta: { weight: 140, align: "tokens" }
+                        },
+                        {
+                            id: "outcome",
+                            header: "Outcome",
+                            cell: ({ row: { original: event } }) => event.outcome ?? NOT_OBSERVED_LABEL,
+                            meta: { weight: 110, align: "tokens" }
+                        },
+                        {
+                            id: "elapsed",
+                            header: "Elapsed (ms)",
+                            cell: ({ row: { original: event } }) => (event.elapsedMs === null ? NOT_OBSERVED_LABEL : String(event.elapsedMs)),
+                            meta: { weight: 110, align: "tokens" }
+                        }
+                    ],
+                    keyExtractor: (event: SessionRouterEventRow) => `${event.at}:${event.requestId}:${event.phase}`,
+                    emptyMessage: NO_EVENTS_MESSAGE,
+                    label: "Router events"
+                }),
+                React.createElement(Pagination, {
+                    label: "Router events",
+                    offset: report.eventsPage.offset,
+                    limit: report.eventsPage.limit,
+                    total: report.eventsPage.total,
+                    hrefForOffset: (offset) => sessionViewHref(state, { eventsOffset: offset })
+                })
+            )
+        );
     return React.createElement(
         "div",
         { className: PAGE_SECTION_STACK_CLASS },
@@ -1320,68 +1396,7 @@ function renderRequests(report: SessionDiagnosticsReport, state: SessionDiagnost
                 label: "Router summary"
             })
         ),
-        panel(
-            "Router events",
-            React.createElement(
-                "div",
-                { className: PANEL_CONTENT_STACK_CLASS },
-                React.createElement<DataTableProperties<SessionRouterEventRow>>(DataTable, {
-                    data: report.eventsPage.items,
-                    columns: [
-                        {
-                            id: "at",
-                            header: TIME_UTC_HEADER,
-                            cell: ({ row: { original: event } }) =>
-                                React.createElement(InstantDisplay, {
-                                    value: event.at,
-                                    label: "Event time"
-                                }),
-                            meta: { weight: 170, align: "tokens" }
-                        },
-                        {
-                            id: "phase",
-                            header: "Phase",
-                            cell: ({ row: { original: event } }) => event.phase,
-                            meta: { weight: 120, align: "tokens" }
-                        },
-                        {
-                            id: "provider",
-                            header: "Provider",
-                            cell: ({ row: { original: event } }) => event.provider ?? NOT_OBSERVED_LABEL,
-                            meta: { weight: 120, align: "tokens" }
-                        },
-                        {
-                            id: "model",
-                            header: "Model",
-                            cell: ({ row: { original: event } }) => event.model ?? NOT_OBSERVED_LABEL,
-                            meta: { weight: 140, align: "tokens" }
-                        },
-                        {
-                            id: "outcome",
-                            header: "Outcome",
-                            cell: ({ row: { original: event } }) => event.outcome ?? NOT_OBSERVED_LABEL,
-                            meta: { weight: 110, align: "tokens" }
-                        },
-                        {
-                            id: "elapsed",
-                            header: "Elapsed (ms)",
-                            cell: ({ row: { original: event } }) => (event.elapsedMs === null ? NOT_OBSERVED_LABEL : String(event.elapsedMs)),
-                            meta: { weight: 110, align: "tokens" }
-                        }
-                    ],
-                    keyExtractor: (event: SessionRouterEventRow) => `${event.at}:${event.requestId}:${event.phase}`,
-                    emptyMessage: NO_EVENTS_MESSAGE,
-                    label: "Router events"
-                }),
-                React.createElement(Pagination, {
-                    label: "Router events",
-                    offset: report.eventsPage.offset,
-                    limit: report.eventsPage.limit,
-                    total: report.eventsPage.total,
-                    hrefForOffset: (offset) => sessionViewHref(state, { eventsOffset: offset })
-                })
-            )
-        )
+        routerEventsPanel
     );
 }
 
@@ -1465,6 +1480,7 @@ function renderSpans(
         return React.createElement("p", { className: MUTED_BODY_CLASS }, "The telemetry store reported no span evidence for this session.");
     }
     const total = spans.total ?? spans.spans.length;
+    const columns = spanColumns();
     return React.createElement(
         "div",
         { className: "flex flex-col gap-4" },
@@ -1506,7 +1522,7 @@ function renderSpans(
             { className: LIST_PANEL_CLASS },
             React.createElement<DataTableProperties<UsageSessionSpanSummary>>(DataTable, {
                 data: spans.spans,
-                columns: spanColumns(),
+                columns,
                 keyExtractor: (span) => span.spanId,
                 emptyMessage: NO_SPANS_MESSAGE,
                 label: "Session spans"
@@ -1548,6 +1564,10 @@ export function SessionDiagnosticsView({
             return React.createElement("p", { className: MUTED_BODY_CLASS }, "The session diagnostics could not be read.");
         }
         if (report.nativeSession && state.tab !== "spans") {
+            const lastObserved = React.createElement(InstantDisplay, {
+                value: report.nativeSession.lastObservedAt,
+                label: "Last observed"
+            });
             return React.createElement(
                 "div",
                 { className: PANEL_CONTENT_STACK_CLASS },
@@ -1558,10 +1578,7 @@ export function SessionDiagnosticsView({
                     React.createElement(
                         DetailValue,
                         { label: "Last observed" },
-                        React.createElement(InstantDisplay, {
-                            value: report.nativeSession.lastObservedAt,
-                            label: "Last observed"
-                        })
+                        lastObserved
                     )
                 ),
                 React.createElement(

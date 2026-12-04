@@ -90,9 +90,9 @@ export function parseRouterStatus(raw: unknown): RouterStatusBody | null {
     return result;
 }
 
-function run(command: string, arguments_: string[]): string {
+function run(arguments_: string[]): string {
     try {
-        return execFileSync(command, arguments_, {
+        return execFileSync("ps", arguments_, {
             encoding: "utf8",
             timeout: 5000
         });
@@ -103,7 +103,7 @@ function run(command: string, arguments_: string[]): string {
 
 function providerProcesses(): string[] {
     // Command lines can carry prompts; keep the executable and flags only.
-    return run("ps", ["-Ao", "pid,ppid,etime,command"])
+    return run(["-Ao", "pid,ppid,etime,command"])
         .split("\n")
         .filter((line) => ACTIVE_PROCESS_REGEX.test(line))
         .map((line) => line.trim().split(WHITESPACE_SPLIT_REGEX).slice(0, 5).join(" "));
@@ -113,7 +113,7 @@ function providerProcesses(): string[] {
 Router and bridge processes, with when they started.
 */
 function services(): SessionLiveReport["services"] {
-    return run("ps", ["-Ao", "pid,lstart,command"])
+    return run(["-Ao", "pid,lstart,command"])
         .split("\n")
         .flatMap((line) => {
             const match = SERVICE_PROCESS_REGEX.exec(line);
@@ -182,7 +182,8 @@ export function deploymentDrift(codexHome: string, repositoryRoot: string | null
     const missing: string[] = [];
     let checked = 0;
     const visit = (directory: string): void => {
-        for (const entry of readdirSync(directory, { withFileTypes: true })) {
+        const entries = readdirSync(directory, { withFileTypes: true });
+        for (const entry of entries) {
             const filePath = path.join(directory, entry.name);
             if (entry.isDirectory()) {
                 visit(filePath);

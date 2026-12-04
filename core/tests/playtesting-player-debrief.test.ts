@@ -189,7 +189,7 @@ test("focus interpretation rejects out-of-vocabulary outcomes and over-budget co
                 ...completeReport(),
                 focusInterpretation: {
                     ...focusInterpretation,
-                    inScope: Array.from({ length: 4 }).fill("item")
+                    inScope: ["item", "item", "item", "item"]
                 }
             }),
         /in-scope items is invalid/u

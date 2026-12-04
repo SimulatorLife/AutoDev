@@ -14,7 +14,9 @@ export function canonicalSectionFromPath(pathname: string): CanonicalNavSection 
     return SECTION_BY_SLUG.get(slug) ?? null;
 }
 
-/** Keep the session and its historical window together in every diagnostics URL. */
+/**
+Keep the session and its historical window together in every diagnostics URL.
+*/
 export function usageSessionHref(
     scope: {
         readonly sessionId: string;

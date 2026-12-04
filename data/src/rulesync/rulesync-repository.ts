@@ -11,7 +11,7 @@ import {
     isHookEvent,
     isRecord,
     type McpServerDefinition,
-    type McpServerLaunchConfiguration,
+    type McpServerLaunchConfig,
     type McpServerTransport,
     type McpTargetOverride,
     type PromptVersion,
@@ -177,10 +177,6 @@ meets; this says why that one entry is a fault.
 */
 function readSkillEntry(skillsDirectory: string, entry: Dirent): SkillEntry {
     const skillLocation = `.rulesync/skills/${entry.name}/SKILL.md`;
-    const unreadable = (error: unknown): SkillEntry => ({
-        kind: "invalid",
-        issue: [skillLocation, `"${skillLocation}" could not be read: ${describeFileSystemError(error)}.`]
-    });
     if (entry.isSymbolicLink()) {
         return {
             kind: "invalid",
@@ -202,6 +198,10 @@ function readSkillEntry(skillsDirectory: string, entry: Dirent): SkillEntry {
             ]
         };
     }
+    const unreadable = (error: unknown): SkillEntry => ({
+        kind: "invalid",
+        issue: [skillLocation, `"${skillLocation}" could not be read: ${describeFileSystemError(error)}.`]
+    });
     const skillPath = path.join(skillsDirectory, entry.name, "SKILL.md");
     let skillStat: ReturnType<typeof lstatSync>;
     try {
@@ -564,7 +564,7 @@ export interface RuleSyncMcpLaunchUpdateResult {
     /**
   The launch configuration the target now declares.
   */
-    readonly launch: McpServerLaunchConfiguration;
+    readonly launch: McpServerLaunchConfig;
 }
 
 function mcpTransport(config: Record<string, unknown>): McpServerTransport {
@@ -845,7 +845,7 @@ RuleSync drops the canonical `headers` key for a subprocess server, because
 Codex accepts HTTP headers only on a URL server. Reading the same rule here
 keeps the declared launch configuration equal to the projected one.
 */
-function mcpServerIsStdio(config: Record<string, unknown>): boolean {
+function isStdioMcpServer(config: Record<string, unknown>): boolean {
     return typeof config.command === "string";
 }
 
@@ -870,7 +870,7 @@ function mcpLaunchKeys(config: Record<string, unknown>): McpLaunchKeys {
     if (
         isRecord(headers) &&
         Object.values(headers).every((value) => typeof value === "string") &&
-        (config.http_headers !== undefined || !mcpServerIsStdio(config))
+        (config.http_headers !== undefined || !isStdioMcpServer(config))
     ) {
         keys.http_headers = Object.fromEntries(Object.entries(headers).map(([name, value]) => [name, value as string]));
     }
@@ -1088,7 +1088,7 @@ Used to report what a write produced: the answer comes from the written
 document rather than from what the write intended, so a write that did not
 land says so.
 */
-function mcpLaunchConfig(name: string, content: string, target: string): McpServerLaunchConfiguration {
+function mcpLaunchConfig(name: string, content: string, target: string): McpServerLaunchConfig {
     const errors: ParseError[] = [];
     const document: unknown = parse(content, errors, {
         allowTrailingComma: true
@@ -1108,7 +1108,7 @@ function mcpLaunchConfig(name: string, content: string, target: string): McpServ
 /**
 Publish launch keys under their Control API names, preserving absent keys.
 */
-function publishMcpLaunchConfig(name: string, launch: ReturnType<typeof mcpLaunchKeys>): McpServerLaunchConfiguration {
+function publishMcpLaunchConfig(name: string, launch: ReturnType<typeof mcpLaunchKeys>): McpServerLaunchConfig {
     const published: {
         name: string;
         command?: string;
@@ -1729,7 +1729,7 @@ export class RuleSyncRepository {
         }
         // A revision nobody committed is an unknown version, not an unavailable
         // history: the repository answered, and its answer was "no such commit".
-        if (tryGit(git, ["cat-file", "-e", `${versionHash}^{commit}`], 1024) === null) {
+        if (tryGit(git, ["cat-file", "-e", `${versionHash}^${"{commit}"}`], 1024) === null) {
             return { status: "not-found" };
         }
         const changedPaths = tryGit(git, ["diff-tree", "--root", "--no-commit-id", "--name-only", "-r", versionHash, "--", command.path], 8192);
@@ -1856,7 +1856,8 @@ export class RuleSyncRepository {
         const targetBlock = isRecord(targetDeclaration) ? targetDeclaration : undefined;
         const override = targetBlock !== undefined && isRecord(targetBlock.hooks) ? targetBlock.hooks : {};
         const events: HookEventDeclaration[] = [];
-        for (const [event, value] of Object.entries({ ...shared, ...override })) {
+        const hookDeclarations = { ...shared, ...override };
+        for (const [event, value] of Object.entries(hookDeclarations)) {
             if (!isHookEvent(event)) continue;
             const actions = parseHookActions(value);
             if (actions === null) continue;
@@ -1968,7 +1969,7 @@ export class RuleSyncRepository {
         const targetOverrides = isRecord(overrides[target]) ? overrides[target] : {};
 
         const names = new Set([...Object.keys(base), ...Object.keys(targetOverrides)]);
-        const servers: McpServerLaunchConfiguration[] = [...names]
+        const servers: McpServerLaunchConfig[] = [...names]
             .sort(COLLATOR.compare)
             .map((name) => {
                 const baseConfig = isRecord(base[name]) ? base[name] : undefined;
@@ -1982,7 +1983,7 @@ export class RuleSyncRepository {
                 if (Object.keys(launch).length === 0 && entry.disabled !== true) return null;
                 return publishMcpLaunchConfig(name, launch);
             })
-            .filter((server): server is McpServerLaunchConfiguration => server !== null);
+            .filter((server): server is McpServerLaunchConfig => server !== null);
         return { source, valid: true, issues: [], target, servers };
     }
 

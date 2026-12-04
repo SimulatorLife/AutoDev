@@ -52,7 +52,7 @@ async function sendIpcRequest(socketPath: string, method: string, parameters: Re
 }
 
 function copilotOnlyPolicy(): RoutingPolicy {
-    const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, {});
+    const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} });
     for (const provider of policy.providerIds()) {
         for (const tier of ["orchestrator", "subagent"] as const) {
             policy.setProviderAssignment(provider, tier, {

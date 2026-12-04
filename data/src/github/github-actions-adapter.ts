@@ -61,7 +61,7 @@ function validateWorkflowCount(totalCount: unknown, actualCount: number): void {
 }
 
 function assertRequestWithinTimeout(controller: AbortController, startedAt: number, timeoutMs: number): void {
-    if (!controller.signal.aborted && !(performance.now() - startedAt >= timeoutMs)) {
+    if (!controller.signal.aborted && performance.now() - startedAt < timeoutMs) {
         return;
     }
 
@@ -228,7 +228,7 @@ async function collectPaginatedItems(
     pages: AsyncIterable<PaginatedResponse>,
     field: string,
     limit: number,
-    rejectOverflow: boolean
+    shouldRejectOverflow: boolean
 ): Promise<{ items: unknown[]; totalCount: unknown }> {
     const items: unknown[] = [];
     let totalCount: unknown;
@@ -239,7 +239,7 @@ async function collectPaginatedItems(
         if (page.incompleteResults === true || (hasNextPage && page.items.length === 0)) {
             throwPartialResult(`GitHub Actions API returned an incomplete ${field} collection`);
         }
-        if (rejectOverflow) {
+        if (shouldRejectOverflow) {
             totalCount = validateWorkflowPage(page, items.length, hasNextPage, totalCount, limit);
         }
         items.push(...page.items);
@@ -268,7 +268,7 @@ function requiredIdentifier(
 ): number {
     const value = record[field];
     if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0) {
-        throw invalidRecord(collection, index, field);
+        throw invalidRecord(GITHUB_WORKFLOW_RUN_RECORD, index, field);
     }
     return value;
 }
@@ -298,12 +298,7 @@ function optionalString(
     return value;
 }
 
-function optionalNullableString(
-    record: Record<string, unknown>,
-    field: string,
-    collection: typeof GITHUB_WORKFLOW_RECORD | typeof GITHUB_WORKFLOW_RUN_RECORD,
-    index: number
-): string | null {
+function optionalNullableString(record: Record<string, unknown>, field: string, index: number): string | null {
     const value = record[field];
     if (value === undefined || value === null) return null;
     if (typeof value !== "string") throw invalidRecord(collection, index, field);
@@ -332,14 +327,14 @@ function parseWorkflowRun(item: unknown, index: number): GithubWorkflowRun {
 
     return {
         id: requiredIdentifier(item, "id", GITHUB_WORKFLOW_RUN_RECORD, index),
-        name: optionalNullableString(item, "name", GITHUB_WORKFLOW_RUN_RECORD, index),
+        name: optionalNullableString(item, "name", index),
         workflowId: requiredIdentifier(item, "workflow_id", GITHUB_WORKFLOW_RUN_RECORD, index),
         workflowPath: optionalString(item, "path", GITHUB_WORKFLOW_RUN_RECORD, index),
-        headBranch: optionalNullableString(item, "head_branch", GITHUB_WORKFLOW_RUN_RECORD, index),
+        headBranch: optionalNullableString(item, "head_branch", index),
         headSha: optionalString(item, "head_sha", GITHUB_WORKFLOW_RUN_RECORD, index),
         event: requiredString(item, "event", GITHUB_WORKFLOW_RUN_RECORD, index),
         status: requiredString(item, "status", GITHUB_WORKFLOW_RUN_RECORD, index),
-        conclusion: optionalNullableString(item, "conclusion", GITHUB_WORKFLOW_RUN_RECORD, index),
+        conclusion: optionalNullableString(item, "conclusion", index),
         htmlUrl: optionalString(item, "html_url", GITHUB_WORKFLOW_RUN_RECORD, index),
         createdAt: optionalString(item, "created_at", GITHUB_WORKFLOW_RUN_RECORD, index),
         updatedAt: optionalString(item, "updated_at", GITHUB_WORKFLOW_RUN_RECORD, index),
@@ -375,7 +370,7 @@ function throwHttpError(status: number, data: unknown, token: string | undefined
     );
 }
 
-function rethrowRequestError(error: unknown, controller: AbortController, timedOut: boolean, timeoutMs: number, token: string | undefined): never {
+function rethrowRequestError(error: unknown, controller: AbortController, isTimedOut: boolean, timeoutMs: number, token: string | undefined): never {
     if (error instanceof GithubActionsApiError) throw error;
     const errorRecord = isRecord(error) ? error : undefined;
     const cause = errorRecord?.cause;
@@ -385,7 +380,7 @@ function rethrowRequestError(error: unknown, controller: AbortController, timedO
             : cause && typeof cause === "object" && "name" in cause
               ? (cause as { name: string }).name
               : "";
-    if (errorName === "AbortError" || errorName === "TimeoutError" || timedOut || controller.signal.aborted) {
+    if (errorName === "AbortError" || errorName === "TimeoutError" || isTimedOut || controller.signal.aborted) {
         throw requestTimeoutError(timeoutMs);
     }
 
@@ -554,9 +549,8 @@ export class GithubActionsAdapter {
         }
     }
 
-    listWorkflows(owner: string, repository_: string, token?: string): Promise<readonly GithubApiWorkflow[]> {
-        return Promise.resolve().then(() => {
-            const repository = this.validateRepository(owner, repository_);
+    async listWorkflows(owner: string, repository_: string, token?: string): Promise<readonly GithubApiWorkflow[]> {
+        const repository = this.validateRepository(owner, repository_);
             return this.withOctokit(token, async (octokit) => {
                 const result = await collectPaginatedItems(
                     octokit.paginate.iterator(octokit.rest.actions.listRepoWorkflows, {
@@ -570,13 +564,11 @@ export class GithubActionsAdapter {
                 );
                 validateWorkflowCount(result.totalCount, result.items.length);
                 return result.items.map(parseApiWorkflow);
-            });
         });
     }
 
-    listRecentRuns(owner: string, repository_: string, token?: string, options: { limit?: number } = {}): Promise<readonly GithubWorkflowRun[]> {
-        return Promise.resolve().then(() => {
-            const repository = this.validateRepository(owner, repository_);
+    async listRecentRuns(owner: string, repository_: string, token?: string, options: { limit?: number } = {}): Promise<readonly GithubWorkflowRun[]> {
+        const repository = this.validateRepository(owner, repository_);
             const limit = boundedRunsLimit(options.limit);
             return this.withOctokit(token, async (octokit) => {
                 const result = await collectPaginatedItems(
@@ -590,7 +582,6 @@ export class GithubActionsAdapter {
                     false
                 );
                 return result.items.map((item, index) => parseWorkflowRun(item, index)).slice(0, limit);
-            });
         });
     }
 

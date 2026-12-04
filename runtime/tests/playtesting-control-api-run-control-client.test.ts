@@ -8,7 +8,7 @@ import test from "node:test";
 
 import { PLAYTEST_LAUNCH_REQUEST_SCHEMA, type PlaytestLaunchRequest } from "@simulatorlife/autodev-core";
 
-import { handleControlApiRequest } from "../src/control-api/request-handler.ts";
+import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { PlaytestArtifactStore } from "../src/playtesting/artifact-store.ts";
 import { createPlaytestControlApiRunClient, playtestControlApiRunClientFromEnvironment } from "../src/playtesting/control-api-run-control-client.ts";
 import { createPlaytestMcpServer } from "../src/playtesting/mcp.ts";
@@ -818,7 +818,7 @@ test("Playtesting MCP delegates run lifecycle through the authenticated shared C
             headers: Object.fromEntries(new Headers(init?.headers).entries())
         }) as IncomingMessage;
         const response = responseRecorder();
-        const handled = await handleControlApiRequest(request, response as unknown as ServerResponse, url.pathname, {
+        const handled = await didHandleControlApiRequest(request, response as unknown as ServerResponse, url.pathname, {
             repositoryRoot,
             playtestingRunControl: runOwner
         });

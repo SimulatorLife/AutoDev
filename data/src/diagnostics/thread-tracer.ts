@@ -577,7 +577,7 @@ function recordGapAndItems(
     record: RolloutPayload,
     at: string | null,
     payload: ResponseItemPayload | EventMessagePayload | undefined,
-    withItems: boolean,
+    shouldIncludeItems: boolean,
     accumulator: ThreadTraceAccumulator
 ): void {
     const isResponse = record.type === "response_item";
@@ -585,7 +585,7 @@ function recordGapAndItems(
     if (!isResponse && !isTurnishEvent) return;
     const label = traceItemLabel(payload, isResponse);
     recordTraceGap(at, label, accumulator);
-    if (withItems && isResponse && at && payload)
+    if (shouldIncludeItems && isResponse && at && payload)
         accumulator.items.push({
             at,
             kind: payload.type,
@@ -625,7 +625,10 @@ function recordToolCallOutput(
     if (!failure) return;
     const callId = typeof payload.call_id === "string" ? payload.call_id : "";
     const input = callId ? accumulator.callInputs.get(callId) : undefined;
-    const detail = redactSecrets(excerpt(text.slice(Math.max(0, failure.index - 40))));
+    const start = Math.max(0, failure.index - 40);
+    const failureText = text.slice(start);
+    const failureExcerpt = excerpt(failureText);
+    const detail = redactSecrets(failureExcerpt);
     accumulator.toolFailures.push({
         at: at ?? "",
         tool: (callId && accumulator.callTools.get(callId)) || "?",
@@ -670,7 +673,7 @@ export function countCodePoints(text: string): number {
         const high = text.charCodeAt(index);
         if (high < 0xd8_00 || high > 0xdb_ff) continue;
         const low = text.charCodeAt(index + 1);
-        if (!(low >= 0xdc_00) || !(low <= 0xdf_ff)) {
+        if (low < 0xdc_00 || low > 0xdf_ff) {
             continue;
         }
 
@@ -971,20 +974,20 @@ function incrementCount(accumulator: ThreadTraceAccumulator, key: string): void 
     accumulator.counts[key] = (accumulator.counts[key] ?? 0) + 1;
 }
 
-function accumulateTraceRecord(record: RolloutPayload, withItems: boolean, accumulator: ThreadTraceAccumulator): void {
+function accumulateTraceRecord(record: RolloutPayload, shouldIncludeItems: boolean, accumulator: ThreadTraceAccumulator): void {
     const at = typeof record.timestamp === "string" ? record.timestamp : null;
     recordCompactionRecord(record, accumulator);
     if (record.type === "response_item") {
         const payload = isResponseItemPayload(record.payload) ? record.payload : undefined;
         incrementCount(accumulator, `response_item:${payload?.type ?? ""}`);
-        recordGapAndItems(record, at, payload, withItems, accumulator);
+        recordGapAndItems(record, at, payload, shouldIncludeItems, accumulator);
         recordToolUsage(record, at, payload, accumulator);
         return;
     }
     if (record.type === "event_msg") {
         const payload = isEventMessagePayload(record.payload) ? record.payload : undefined;
         incrementCount(accumulator, `event_msg:${payload?.type ?? ""}`);
-        recordGapAndItems(record, at, payload, withItems, accumulator);
+        recordGapAndItems(record, at, payload, shouldIncludeItems, accumulator);
         recordTurnEvent(record, at, payload, accumulator);
         if (payload) {
             recordTokenEfficiency(payload, accumulator);
@@ -999,7 +1002,7 @@ function skillReadSummary(counts: ReadonlyMap<string, number>): {
     skillsRead: string[];
     skillReadCounts: Record<string, number>;
 } {
-    const skillsRead = [...counts.keys()].sort(compareStrings);
+    const skillsRead = counts.keys().toArray().sort(compareStrings);
     const skillReadCounts: Record<string, number> = {};
     for (const skill of skillsRead) skillReadCounts[skill] = counts.get(skill) ?? 0;
     return { skillsRead, skillReadCounts };

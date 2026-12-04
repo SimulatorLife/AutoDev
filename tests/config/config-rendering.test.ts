@@ -36,7 +36,7 @@ test("native role rendering round-trips literal prompts and structured MCP confi
         const prompts = join(root, "roles");
         mkdirSync(prompts);
         const base = [
-            'Preserve """ and $& and $$ and \\n literally.',
+            String.raw`Preserve """ and $& and $$ and \n literally.`,
             "[mcp_servers.not-a-real-server]",
             "# role-access: read-only",
             "{{AUTODEV_LEAF_PROMPT}}"
@@ -351,9 +351,10 @@ test("the root config takes the orchestrator role's per-server MCP settings", as
 });
 
 test("no role TOML declares a spawn MCP server; every provider spawns through Codex exec", () => {
-    const roleDir = join(import.meta.dirname, "../../agents/roles");
-    for (const roleName of readdirSync(roleDir).filter((name) => name.endsWith(".toml"))) {
-        const role = parse(readFileSync(join(roleDir, roleName), "utf8")) as {
+    const roleDirectory = join(import.meta.dirname, "../../agents/roles");
+    for (const roleName of readdirSync(roleDirectory)) {
+        if (!roleName.endsWith(".toml")) continue;
+        const role = parse(readFileSync(join(roleDirectory, roleName), "utf8")) as {
             mcp_servers?: Record<string, unknown>;
         };
         assert.equal(role.mcp_servers?.autodev_spawn, undefined, `${roleName} must not declare a separate spawn MCP server`);
@@ -780,8 +781,9 @@ test("every AutoDev user-level skill is explicitly gated on root config and ever
     };
 
     checkSurface(join(import.meta.dirname, "../../config/config.autodev.toml"));
-    const rolesDir = join(import.meta.dirname, "../../agents/roles");
-    for (const file of readdirSync(rolesDir).filter((name) => name.endsWith(".toml"))) {
-        checkSurface(join(rolesDir, file));
+    const rolesDirectory = join(import.meta.dirname, "../../agents/roles");
+    for (const file of readdirSync(rolesDirectory)) {
+        if (!file.endsWith(".toml")) continue;
+        checkSurface(join(rolesDirectory, file));
     }
 });

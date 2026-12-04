@@ -165,7 +165,8 @@ function projectDeclaredServer(server: RuleSyncMcpState["servers"][number]): Dec
 function collectEnabledTools(server: RuleSyncMcpState["servers"][number]): Set<string> {
     const toolSet = new Set<string>();
     for (const override of server.targetOverrides) {
-        for (const tool of override.enabledTools ?? []) toolSet.add(tool);
+        const enabledTools = override.enabledTools ?? [];
+        for (const tool of enabledTools) toolSet.add(tool);
     }
     return toolSet;
 }
@@ -230,7 +231,8 @@ function applyRoleToolAllowlist(
     contract: ExecutionContractRole,
     role: string
 ): void {
-    for (const [server, names] of Object.entries(contract.mcpTools ?? {})) {
+    const serverTools = contract.mcpTools ?? {};
+    for (const [server, names] of Object.entries(serverTools)) {
         const declared = declaredByName.get(server);
         if (!declared) continue;
         for (const name of names) {
@@ -245,7 +247,8 @@ function applyRoleMcpList(
     contract: ExecutionContractRole,
     role: string
 ): void {
-    for (const server of contract.mcp ?? []) {
+    const serverNames = contract.mcp ?? [];
+    for (const server of serverNames) {
         const declared = declaredByName.get(server);
         if (!declared) continue;
         for (const name of declared.tools) {

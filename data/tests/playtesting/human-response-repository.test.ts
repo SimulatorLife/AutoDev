@@ -150,15 +150,11 @@ function preferenceRows(participants: readonly { readonly id: string; readonly a
     }));
 }
 
-function makePreferenceValidators(
-    repository: RestrictedHumanResponseRepository,
-    overrides: Partial<HumanStudyPreferenceImportValidators> = {}
-): HumanStudyPreferenceImportValidators {
+function makePreferenceValidators(repository: RestrictedHumanResponseRepository): HumanStudyPreferenceImportValidators {
     return {
         ...makeValidators(repository),
         isTrustedPreferenceQuestion: (_study, plan) => plan.questionHash === PREFERENCE_PLAN.questionHash,
-        isPreferencePairComplete: () => true,
-        ...overrides
+        isPreferencePairComplete: () => true
     };
 }
 

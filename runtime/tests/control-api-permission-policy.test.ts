@@ -6,7 +6,7 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import test from "node:test";
 
-import { handleControlApiRequest } from "../src/control-api/request-handler.ts";
+import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { errorCode, responseBody, responseRecorder } from "./support/control-api-harness.ts";
 import { sha256 } from "./support/hash.ts";
 
@@ -109,7 +109,7 @@ async function call(
 }> {
     const response = responseRecorder();
     await withControlApiCredential(async () => {
-        await handleControlApiRequest(request(method, url, body, actor, token), response, url, options);
+        await didHandleControlApiRequest(request(method, url, body, actor, token), response, url, options);
     });
     return {
         statusCode: response.statusCode,

@@ -2,7 +2,7 @@ import {
     CHATGPT_OBSERVED_PROVIDER,
     type ClientSurface,
     CONTROL_API_LIVE_SESSION_IDENTITY_LIMIT,
-    safeAutoDevSessionId
+    safeAutoDevelopmentSessionId
 } from "@simulatorlife/autodev-core";
 
 import { nativeSessionIdentity, type NativeSessionObservation } from "../shared/native-session-observation.ts";
@@ -360,7 +360,7 @@ export function createAgentActivityTracker({
                 subject,
                 kind,
                 tag,
-                sessionId: safeAutoDevSessionId(sessionId),
+                sessionId: safeAutoDevelopmentSessionId(sessionId),
                 parentRequestId,
                 state: "active",
                 provider: null,
@@ -381,7 +381,7 @@ export function createAgentActivityTracker({
             };
             subjects.set(subject, rec);
         } else if (sessionId !== undefined) {
-            rec.sessionId = safeAutoDevSessionId(sessionId);
+            rec.sessionId = safeAutoDevelopmentSessionId(sessionId);
         }
         return rec;
     }
@@ -416,7 +416,7 @@ export function createAgentActivityTracker({
             clientSurface = null,
             timestamp
         } = options;
-        const safeSessionId = safeAutoDevSessionId(sessionId);
+        const safeSessionId = safeAutoDevelopmentSessionId(sessionId);
         const rec = ensure(subject, {
             kind,
             tag,
@@ -599,7 +599,7 @@ export function createAgentActivityTracker({
         if (model !== null && model !== undefined) rec.model = model;
         if (role !== null && role !== undefined) rec.role = role;
         if (workspace !== null && workspace !== undefined) rec.workspace = workspace;
-        if (sessionId !== undefined) rec.sessionId = safeAutoDevSessionId(sessionId);
+        if (sessionId !== undefined) rec.sessionId = safeAutoDevelopmentSessionId(sessionId);
         const at = instantOf(timestamp);
         if (rec.state === "subagent_wait") {
             rec.updatedAt = at;
@@ -798,7 +798,7 @@ export function createAgentActivityTracker({
         const attributionTimes = new Map<string, { provider: number; model: number; role: number }>();
         let unattributedLiveActivityCount = 0;
         for (const activity of listLive({}, at)) {
-            const sessionId = safeAutoDevSessionId(activity.sessionId);
+            const sessionId = safeAutoDevelopmentSessionId(activity.sessionId);
             if (!sessionId) {
                 unattributedLiveActivityCount += 1;
                 continue;

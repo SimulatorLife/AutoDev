@@ -103,13 +103,13 @@ test("every canonical resource says what it is for, in one sentence", () => {
         const purpose = canonicalSectionPurpose(section);
         assert.ok(
             purpose.length > 0,
-            `${section} must say what it is for: a header that names a resource ` + "without saying what it owns leaves the operator to guess."
+            `${section} must say what it is for: a header that names a resource without saying what it owns leaves the operator to guess.`
         );
         assert.ok(purpose.endsWith("."), `${section}'s purpose is a sentence, so it ends with a full stop.`);
         assert.equal(purpose, purpose.trim(), `${section}'s purpose carries no leading or trailing whitespace.`);
         assert.ok(
             purpose.length <= 140,
-            `${section}'s purpose is ${String(purpose.length)} characters: it is a ` + "line under the title, not a paragraph beside it."
+            `${section}'s purpose is ${String(purpose.length)} characters: it is a line under the title, not a paragraph beside it.`
         );
         assert.equal(sentences.has(purpose), false, `${section} must not share its purpose sentence with another resource.`);
         sentences.add(purpose);

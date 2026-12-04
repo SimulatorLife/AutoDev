@@ -12,7 +12,7 @@ import { InMemorySpanExporter } from "@opentelemetry/sdk-trace";
 import { EXTERNAL_WORKSPACE_ADMISSION_CONTROL_PATH, EXTERNAL_WORKSPACE_ADMISSION_SCHEMA_ID } from "@simulatorlife/autodev-core";
 
 import { dispatchGatewayCommand } from "../src/cli/gateway.ts";
-import { handleControlApiRequest } from "../src/control-api/request-handler.ts";
+import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { startChatgptBackendPool } from "../src/mcp/chatgpt-backend-pool.ts";
 import { createChatgptSessionObserver } from "../src/mcp/chatgpt-session-observation.ts";
 import {
@@ -762,7 +762,7 @@ test("Control API external workspace admissions route enforces operator auth, re
                 }
             }) as unknown as IncomingMessage;
             const response = responseRecorder();
-            await handleControlApiRequest(request, response, EXTERNAL_WORKSPACE_ADMISSION_CONTROL_PATH, {
+            await didHandleControlApiRequest(request, response, EXTERNAL_WORKSPACE_ADMISSION_CONTROL_PATH, {
                 repositoryRoot: REPOSITORY_ROOT,
                 codexHome
             });

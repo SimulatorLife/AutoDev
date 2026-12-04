@@ -181,7 +181,7 @@ test("a proposal that declares a command twice is never offered for approval", (
             file,
             readFileSync(file, "utf8").replace(
                 '"commands": {',
-                `"commands": {\n    "git_status": ${JSON.stringify({
+                () => `"commands": {\n    "git_status": ${JSON.stringify({
                     description: "Inspect working tree status.",
                     executable: "git",
                     args: ["status"],

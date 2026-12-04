@@ -779,7 +779,7 @@ test("typed and explicit delegated task lookups show an exact task in the shared
             assert.ok(header.includes(taskId));
             assert.match(markup, /completed/u);
         }
-        assert.deepEqual(requests, Array(2).fill("http://control.test/control/diagnostics/tasks/lookup?taskId=" + taskId));
+        assert.deepEqual(requests, new Array(2).fill("http://control.test/control/diagnostics/tasks/lookup?taskId=" + taskId));
     } finally {
         restoreControl();
         restore();

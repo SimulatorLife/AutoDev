@@ -50,18 +50,17 @@ test("session navigation keeps the exact custom historical date bounds", () => {
     const customRange = { startDate: "2026-09-03", endDate: "2026-09-08" };
     for (const tab of ["overview", "threads", "failures", "requests", "spans"]) {
         const markup = render(tab, undefined, sessionDiagnosticsReport(), customRange);
-        const links = [...markup.matchAll(/href="(\/usage\?[^"]+)"/gu)]
-            .map((match) => {
+        const links = Array.from(markup.matchAll(/href="(\/usage\?[^"]+)"/gu), (match) => {
                 const href = match[1];
                 assert.ok(href);
                 return new URL(href.replaceAll("&amp;", "&"), "https://console.invalid").searchParams;
             })
-            .filter((params) => params.get("sessionId") === DIAGNOSTICS_SESSION_ID);
+            .filter((parameters) => parameters.get("sessionId") === DIAGNOSTICS_SESSION_ID);
         assert.ok(links.length >= 5, tab);
-        for (const params of links) {
-            assert.equal(params.get("range"), "CUSTOM");
-            assert.equal(params.get("startDate"), customRange.startDate);
-            assert.equal(params.get("endDate"), customRange.endDate);
+        for (const parameters of links) {
+            assert.equal(parameters.get("range"), "CUSTOM");
+            assert.equal(parameters.get("startDate"), customRange.startDate);
+            assert.equal(parameters.get("endDate"), customRange.endDate);
         }
     }
 });
@@ -74,12 +73,12 @@ test("shared session URL builder preserves custom span paging and preset scope",
         tab: "spans"
     };
     const changes = { spanOffset: 200, spanLimit: 50, spanSort: "asc", spanId: "abc" };
-    const params = new URL(usageSessionHref(scope, changes), "https://console.invalid").searchParams;
-    assert.equal(params.get("sessionId"), DIAGNOSTICS_SESSION_ID);
-    assert.equal(params.get("startDate"), scope.customRange.startDate);
-    assert.equal(params.get("endDate"), scope.customRange.endDate);
-    assert.equal(params.get("spanOffset"), "200");
-    assert.equal(params.get("spanId"), "abc");
+    const parameters = new URL(usageSessionHref(scope, changes), "https://console.invalid").searchParams;
+    assert.equal(parameters.get("sessionId"), DIAGNOSTICS_SESSION_ID);
+    assert.equal(parameters.get("startDate"), scope.customRange.startDate);
+    assert.equal(parameters.get("endDate"), scope.customRange.endDate);
+    assert.equal(parameters.get("spanOffset"), "200");
+    assert.equal(parameters.get("spanId"), "abc");
     const preset = new URL(usageSessionHref({ ...scope, range: "24H" }, changes), "https://console.invalid").searchParams;
     assert.equal(preset.get("range"), "24H");
     assert.equal(preset.has("startDate"), false);

@@ -62,32 +62,99 @@ function getPath(object: unknown, dotted: string): unknown {
         );
 }
 
+function evaluateStatusOperation(name: string, op: ContractOp, status: Record<string, unknown>): void {
+    switch (op.op) {
+        case "status_field": {
+            const value = getPath(status, op.field!);
+            assert.equal(value, op.expected, `${name}: ${op.field}`);
+            break;
+        }
+        case "status_deep_equal": {
+            const value = getPath(status, op.field!);
+            assert.deepEqual(value, op.expected, `${name}: ${op.field}`);
+            break;
+        }
+        case "status_no_key": {
+            assert.equal(Object.hasOwn(status, op.key!), false, `${name}: ${op.key} must not appear on status.agents`);
+            break;
+        }
+        case "status_shape": {
+            const target = op.field ? getPath(status, op.field) : status;
+            const keys = Object.keys((target as Record<string, unknown>) ?? {}).sort(compareStrings);
+            assert.deepEqual(keys, [...(op.expected as string[])].sort(compareStrings), `${name}: shape${op.field ? ` of ${op.field}` : ""}`);
+            break;
+        }
+        default: {
+            throw new Error(`${name}: unknown op ${op.op}`);
+        }
+    }
+}
+
 function evalOps(name: string, operations: ContractOp[], context: { status: Record<string, unknown> }): void {
     for (const op of operations) {
-        switch (op.op) {
-            case "status_field": {
-                const value = getPath(context.status, op.field!);
-                assert.equal(value, op.expected, `${name}: ${op.field}`);
-                break;
+        evaluateStatusOperation(name, op, context.status);
+    }
+}
+
+function runScenarioOperation(name: string, op: ContractOp, slotSequence: number): number {
+    switch (op.op) {
+        case "beginAgent": {
+            agentActivity.beginRequest(op.subject!, {
+                requestId: op.requestId ?? op.subject,
+                kind: (op.kind ?? "session") as "session" | "bridge_subagent",
+                provider: op.provider ?? null,
+                model: op.model ?? null,
+                role: op.role ?? null,
+                origin: op.origin ?? null,
+                workspace: op.workspace ?? null
+            });
+            return slotSequence;
+        }
+        case "applyLifecycle": {
+            agentActivity.applyLifecycleEvent(op.subject!, { state: op.state! });
+            return slotSequence;
+        }
+        case "beginSlot": {
+            const nextSlotSequence = slotSequence + 1;
+            const subject = op.subject ?? `subagent_slot:${op.sessionKey}:${nextSlotSequence}`;
+            agentActivity.beginRequest(subject, {
+                requestId: subject,
+                kind: SUBAGENT_SLOT_KIND as "session",
+                tag: op.sessionKey
+            });
+            return nextSlotSequence;
+        }
+        case "acquire": {
+            const denial = getDefaultConcurrencyManager().tryAcquireSubagentSlot(op.sessionKey!);
+            if (denial !== null && denial !== "max_concurrent_threads_per_session") {
+                throw new Error(`${name}: unexpected denial ${denial}`);
             }
-            case "status_deep_equal": {
-                const value = getPath(context.status, op.field!);
-                assert.deepEqual(value, op.expected, `${name}: ${op.field}`);
-                break;
-            }
-            case "status_no_key": {
-                assert.equal(Object.hasOwn(context.status, op.key!), false, `${name}: ${op.key} must not appear on status.agents`);
-                break;
-            }
-            case "status_shape": {
-                const target = op.field ? getPath(context.status, op.field) : context.status;
-                const keys = Object.keys((target as Record<string, unknown>) ?? {}).sort(compareStrings);
-                assert.deepEqual(keys, [...(op.expected as string[])].sort(compareStrings), `${name}: shape${op.field ? ` of ${op.field}` : ""}`);
-                break;
-            }
-            default: {
-                throw new Error(`${name}: unknown op ${op.op}`);
-            }
+            return slotSequence;
+        }
+        case "release": {
+            getDefaultConcurrencyManager().releaseSubagentSlot(op.sessionKey!);
+            return slotSequence;
+        }
+        case "recordDenial": {
+            getDefaultConcurrencyManager().recordConcurrencyDenial({
+                requestId: op.requestId,
+                role: op.role,
+                requestedModel: op.requestedModel,
+                sessionScope: op.sessionScope,
+                reason: op.reason ?? ""
+            });
+            return slotSequence;
+        }
+        case "status_field":
+        case "status_deep_equal":
+        case "status_no_key":
+        case "status_shape": {
+            const status = agentsStatus(Date.now());
+            evalOps(name, [op], { status });
+            return slotSequence;
+        }
+        default: {
+            throw new Error(`${name}: unknown op ${op.op}`);
         }
     }
 }
@@ -97,67 +164,9 @@ function runScenario(name: string, scenario: ContractScenario): void {
     getDefaultConcurrencyManager().resetConcurrencyTelemetry();
     agentActivity.reset();
     try {
-        for (const op of scenario.operations ?? []) {
-            switch (op.op) {
-                case "beginAgent": {
-                    agentActivity.beginRequest(op.subject!, {
-                        requestId: op.requestId ?? op.subject,
-                        kind: (op.kind ?? "session") as "session" | "bridge_subagent",
-                        provider: op.provider ?? null,
-                        model: op.model ?? null,
-                        role: op.role ?? null,
-                        origin: op.origin ?? null,
-                        workspace: op.workspace ?? null
-                    });
-                    break;
-                }
-                case "applyLifecycle": {
-                    agentActivity.applyLifecycleEvent(op.subject!, { state: op.state! });
-                    break;
-                }
-                case "beginSlot": {
-                    slotSequence += 1;
-                    const subject = op.subject ?? `subagent_slot:${op.sessionKey}:${slotSequence}`;
-                    agentActivity.beginRequest(subject, {
-                        requestId: subject,
-                        kind: SUBAGENT_SLOT_KIND as "session",
-                        tag: op.sessionKey
-                    });
-                    break;
-                }
-                case "acquire": {
-                    const denial = getDefaultConcurrencyManager().tryAcquireSubagentSlot(op.sessionKey!);
-                    if (denial !== null && denial !== "max_concurrent_threads_per_session") {
-                        throw new Error(`${name}: unexpected denial ${denial}`);
-                    }
-                    break;
-                }
-                case "release": {
-                    getDefaultConcurrencyManager().releaseSubagentSlot(op.sessionKey!);
-                    break;
-                }
-                case "recordDenial": {
-                    getDefaultConcurrencyManager().recordConcurrencyDenial({
-                        requestId: op.requestId,
-                        role: op.role,
-                        requestedModel: op.requestedModel,
-                        sessionScope: op.sessionScope,
-                        reason: op.reason ?? ""
-                    });
-                    break;
-                }
-                case "status_field":
-                case "status_deep_equal":
-                case "status_no_key":
-                case "status_shape": {
-                    const status = agentsStatus(Date.now());
-                    evalOps(name, [op], { status });
-                    break;
-                }
-                default: {
-                    throw new Error(`${name}: unknown op ${op.op}`);
-                }
-            }
+        const operations = scenario.operations ?? [];
+        for (const op of operations) {
+            slotSequence = runScenarioOperation(name, op, slotSequence);
         }
         // Final trailing status assert against the schema and slot shape.
         const status = agentsStatus(Date.now());
@@ -411,7 +420,7 @@ describe("agent reconciliation contract: router event -> usage projection keying
     test("persisted-event replay keys usage by requestId and survives known fields without inventing an outcome", () => {
         resetRouterTelemetry();
         const temporaryFile = join(tmpdir(), `autodev-router-state-contract-${Date.now()}.json`);
-        const persistedEvent = (requestId: string | null, overrides: Record<string, unknown> = {}) => ({
+        const persistedEvent = (requestId: string | null) => ({
             schema: "autodev-router-event-v1",
             timestamp: new Date().toISOString(),
             routerInstanceId: "contract-replay",
@@ -437,8 +446,7 @@ describe("agent reconciliation contract: router event -> usage projection keying
             syscall: null,
             selection: null,
             normalizedItemIds: 0,
-            droppedReasoningItems: 0,
-            ...overrides
+            droppedReasoningItems: 0
         });
         try {
             writeFileSync(

@@ -22,15 +22,15 @@ function mcpServers(role: Record<string, unknown>): Record<string, unknown> {
     return servers as Record<string, unknown>;
 }
 
-function serverEnabled(servers: Record<string, unknown>, name: string): boolean {
+function isServerEnabled(servers: Record<string, unknown>, name: string): boolean {
     const server = servers[name];
     if (!server || typeof server !== "object") return false;
     return (server as Record<string, unknown>).enabled === true;
 }
 
-function enabledTools(servers: Record<string, unknown>, name: string): string[] {
-    const server = servers[name];
-    assert.ok(server && typeof server === "object", `expected [mcp_servers.${name}] to be declared`);
+function playtestEnabledTools(servers: Record<string, unknown>): string[] {
+    const server = servers.playtest;
+    assert.ok(server && typeof server === "object", "expected [mcp_servers.playtest] to be declared");
     const tools = (server as Record<string, unknown>).enabled_tools;
     assert.ok(Array.isArray(tools), `[mcp_servers.${name}].enabled_tools must be an array`);
     return tools as string[];
@@ -66,11 +66,11 @@ test("playtester.toml is read-only, leaf-only, and run/read-scoped", () => {
 
     const servers = mcpServers(role);
     for (const name of FORBIDDEN_SERVERS) {
-        assert.equal(serverEnabled(servers, name), false, `playtester must not enable [mcp_servers.${name}]`);
+        assert.equal(isServerEnabled(servers, name), false, `playtester must not enable [mcp_servers.${name}]`);
     }
 
-    assert.equal(serverEnabled(servers, "playtest"), true);
-    const tools = enabledTools(servers, "playtest");
+    assert.equal(isServerEnabled(servers, "playtest"), true);
+    const tools = playtestEnabledTools(servers);
     assert.deepEqual(
         [...tools].sort(compareStrings),
         [
@@ -114,13 +114,13 @@ test("playtest-analyst.toml reuses autodev/smart but overrides to read-only, evi
 
     const servers = mcpServers(role);
     for (const name of FORBIDDEN_SERVERS) {
-        assert.equal(serverEnabled(servers, name), false, `playtest-analyst must not enable [mcp_servers.${name}]`);
+        assert.equal(isServerEnabled(servers, name), false, `playtest-analyst must not enable [mcp_servers.${name}]`);
     }
     const tools = role.tools as Record<string, unknown> | undefined;
     assert.equal(tools?.web_search, false);
 
-    assert.equal(serverEnabled(servers, "playtest"), true);
-    const playtestTools = enabledTools(servers, "playtest");
+    assert.equal(isServerEnabled(servers, "playtest"), true);
+    const playtestTools = playtestEnabledTools(servers);
     assert.deepEqual(
         [...playtestTools].sort(compareStrings),
         [

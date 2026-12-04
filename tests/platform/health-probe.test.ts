@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { mock } from "node:test";
 
 import { httpHealthProbe } from "@simulatorlife/autodev-runtime/platform/health-probe";
 import { openlitHttpReady } from "@simulatorlife/autodev-runtime/platform/usage-stack";
@@ -18,17 +18,16 @@ interface FetchStub {
 Replace the global fetch so a probe can be exercised without a socket.
 */
 function stubFetch(respond: (url: string) => unknown): FetchStub {
-    const original = fetch;
     const calls: FetchCall[] = [];
-    globalThis.fetch = (async (input: unknown, init: RequestInit = {}) => {
+    const fetchMock = mock.method(globalThis, "fetch", (async (input: unknown, init: RequestInit = {}) => {
         const url = String(input);
         calls.push({ url, init });
         return respond(url);
-    }) as unknown as typeof globalThis.fetch;
+    }) as unknown as typeof globalThis.fetch);
     return {
         calls,
         restore: () => {
-            globalThis.fetch = original;
+            fetchMock.mock.restore();
         }
     };
 }

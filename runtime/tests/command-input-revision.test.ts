@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { once } from "node:events";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -9,11 +9,13 @@ import test from "node:test";
 
 import {
     COMMAND_INPUT_PROBE,
+    commandInputObservation,
     observeCommandWorkspaceRevision,
     workspaceDigestFromCommandInputs,
     workspaceDigestFromRevision
 } from "../src/mcp/command-input-revision.ts";
-import { commandSandboxProfile } from "../src/mcp/commands-execution.ts";
+import { type ApprovedCommandScope, commandSandboxProfile, runApprovedCommand } from "../src/mcp/commands-execution.ts";
+import type { CommandDefinition } from "../src/mcp/commands-catalogue.ts";
 
 function fixture(parent = os.tmpdir()): { root: string; workspace: string; dispose(): void } {
     const root = realpathSync(mkdtempSync(path.join(parent, "autodev-input-revision-")));
@@ -33,7 +35,7 @@ function runProbe(
     generatedOutputs: readonly { readonly path: string; readonly kind: "file" | "directory" }[] = []
 ): { readonly output: string; readonly revision: string; readonly diagnostics: Record<string, unknown> } {
     const cacheFile = path.join(path.dirname(roots[0]!), "revision-cache.json.gz");
-    const args = [
+    const arguments_ = [
         "--input-type=module",
         "--eval",
         COMMAND_INPUT_PROBE,
@@ -45,7 +47,7 @@ function runProbe(
         ...roots
     ];
     try {
-        const output = execFileSync(process.execPath, args, {
+        const output = execFileSync(process.execPath, arguments_, {
             encoding: "utf8",
             stdio: ["ignore", "pipe", "pipe"]
         });
@@ -82,6 +84,62 @@ function revision(
     return runProbe(roots, maxEntries, maxBytes, generatedOutputs).revision;
 }
 
+test(
+    "command observations stay verified when the approved command creates its generated outputs",
+    { skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec") },
+    async () => {
+        const { root, workspace, dispose } = fixture();
+        const scratch = path.join(root, "scratch");
+        const cache = path.join(root, "cache");
+        mkdirSync(scratch, { mode: 0o700 });
+        mkdirSync(cache, { mode: 0o700 });
+        const executable = realpathSync("/usr/bin/printf");
+        const shell = realpathSync("/bin/sh");
+        const node = realpathSync(process.execPath);
+        const scope: ApprovedCommandScope = {
+            workspace,
+            scratch,
+            cache,
+            toolchainRoots: [path.dirname(executable), path.dirname(shell), path.dirname(node)],
+            executables: { printf: executable, sh: shell, node }
+        };
+        const definition: CommandDefinition = {
+            description: "Create typecheck generated declarations",
+            executable: "sh",
+            args: [
+                "-c",
+                "mkdir -p console/.next && printf '%s' generated > console/.next/types.d.ts && printf '%s' generated > console/next-env.d.ts"
+            ],
+            parameters: {},
+            timeoutMs: 3000,
+            executionClass: "validation",
+            concurrency: "exclusive",
+            coalescing: "verified_inputs",
+            generatedOutputs: [
+                { path: "console/.next", kind: "directory" },
+                { path: "console/next-env.d.ts", kind: "file" }
+            ]
+        };
+        try {
+            const consoleDirectory = path.join(workspace, "console");
+            mkdirSync(consoleDirectory);
+            writeFileSync(path.join(consoleDirectory, "page.tsx"), "export const value = 1;");
+            const observation = commandInputObservation("catalogue-revision", "typecheck", definition, definition.args, scope);
+            assert.ok(observation);
+            const before = await observation.revision(AbortSignal.timeout(10_000));
+            assert.ok(before, JSON.stringify({ failure: observation.failure?.(), diagnostics: observation.diagnostics?.() }));
+
+            const result = await runApprovedCommand("typecheck", definition, definition.args, scope, AbortSignal.timeout(10_000));
+            assert.equal(result.status, "succeeded", result.stderr);
+            const after = await observation.revision(AbortSignal.timeout(10_000));
+            assert.equal(after, before);
+            assert.equal(observation.failure?.(), undefined);
+        } finally {
+            dispose();
+        }
+    }
+);
+
 test("input observation hashes content and includes dirty and untracked files", () => {
     const { workspace, dispose } = fixture();
     try {
@@ -110,9 +168,8 @@ test("declared generated outputs are excluded only from their command workspace 
         const consoleDirectory = path.join(workspace, "console");
         const generatedDirectory = path.join(consoleDirectory, ".next");
         const source = path.join(consoleDirectory, "page.tsx");
-        mkdirSync(generatedDirectory, { recursive: true });
+        mkdirSync(consoleDirectory, { recursive: true });
         writeFileSync(source, "export const value = 1;");
-        writeFileSync(path.join(generatedDirectory, "types.d.ts"), "type Generated = 1;");
         writeFileSync(path.join(consoleDirectory, "next-env.d.ts"), "next-env v1");
         const cache = path.join(root, "cache");
         mkdirSync(path.join(cache, "console", ".next"), { recursive: true });
@@ -120,15 +177,20 @@ test("declared generated outputs are excluded only from their command workspace 
         writeFileSync(cachedInput, "type Dependency = 1;");
         const before = revision([workspace, cache], 1000, 100_000, outputs);
 
+        mkdirSync(generatedDirectory);
+        writeFileSync(path.join(generatedDirectory, "types.d.ts"), "type Generated = 1;");
+        assert.equal(revision([workspace, cache], 1000, 100_000, outputs), before);
         writeFileSync(path.join(generatedDirectory, "types.d.ts"), "type Generated = 2;");
+        writeFileSync(path.join(generatedDirectory, "new-types.d.ts"), "type NewGenerated = 1;");
         writeFileSync(path.join(consoleDirectory, "next-env.d.ts"), "next-env v2");
         assert.equal(revision([workspace, cache], 1000, 100_000, outputs), before);
 
         writeFileSync(source, "export const value = 2;");
         assert.notEqual(revision([workspace, cache], 1000, 100_000, outputs), before);
         writeFileSync(source, "export const value = 1;");
+        const restoredSource = revision([workspace, cache], 1000, 100_000, outputs);
         writeFileSync(cachedInput, "type Dependency = 2;");
-        assert.notEqual(revision([workspace, cache], 1000, 100_000, outputs), before);
+        assert.notEqual(revision([workspace, cache], 1000, 100_000, outputs), restoredSource);
     } finally {
         dispose();
     }
@@ -137,13 +199,20 @@ test("declared generated outputs are excluded only from their command workspace 
 test("declared generated output paths must remain regular files or directories", () => {
     const { workspace, dispose } = fixture();
     const generatedDirectory = path.join(workspace, "console", ".next");
-    const outputs = [{ path: "console/.next", kind: "directory" as const }];
+    const outputs = [
+        { path: "console/.next", kind: "directory" as const },
+        { path: "console/next-env.d.ts", kind: "file" as const }
+    ];
     try {
         mkdirSync(path.dirname(generatedDirectory), { recursive: true });
         writeFileSync(generatedDirectory, "not a directory");
         assert.throws(() => revision([workspace], 1000, 100_000, outputs), { stderr: "unsupported_input" });
         rmSync(generatedDirectory);
         symlinkSync(path.dirname(generatedDirectory), generatedDirectory);
+        assert.throws(() => revision([workspace], 1000, 100_000, outputs), { stderr: "unsupported_input" });
+        rmSync(generatedDirectory);
+        mkdirSync(generatedDirectory);
+        mkdirSync(path.join(workspace, "console", "next-env.d.ts"));
         assert.throws(() => revision([workspace], 1000, 100_000, outputs), { stderr: "unsupported_input" });
     } finally {
         dispose();

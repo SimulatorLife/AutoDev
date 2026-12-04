@@ -3,6 +3,8 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 
+const COLLATOR = new Intl.Collator();
+
 import {
     antigravitySkillsStatus,
     expectedPermissionGrants,
@@ -92,7 +94,7 @@ test("permission update projects .rulesync/permissions.jsonc, preserves user gra
             []
         );
         assert.deepEqual(
-            config.permissions.allow.filter((entry) => entry.startsWith("mcp(codegraphcontext/")).sort((a, b) => a.localeCompare(b)),
+            config.permissions.allow.filter((entry) => entry.startsWith("mcp(codegraphcontext/")).sort(COLLATOR.compare),
             baseline.allow.filter((entry) => entry.startsWith("mcp(codegraphcontext/")).sort((a, b) => a.localeCompare(b))
         );
         assert.equal(config.permissions.allow.filter((entry) => entry === `read_file(${directory})`).length, 1);

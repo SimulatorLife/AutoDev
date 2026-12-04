@@ -49,7 +49,8 @@ test("every model a provider's catalogue names has a price row", () => {
     for (const [provider, cataloguePath] of Object.entries(PROVIDER_CATALOGUES)) {
         const priced = pricedModelIds(provider);
         const catalogue = JSON.parse(readFileSync(join(REPO_ROOT, cataloguePath), "utf8")) as { models?: Array<{ slug?: string }> };
-        for (const model of catalogue.models ?? []) {
+        const models = catalogue.models ?? [];
+        for (const model of models) {
             const slug = String(model.slug ?? "");
             assert.ok(priced.has(slug), `${provider} | ${slug} has no price row, so its attempts are never priced`);
         }

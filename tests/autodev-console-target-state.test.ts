@@ -89,7 +89,8 @@ test("AutoDev Console target stays reduced, unified, and TypeScript-first", () =
     assert.equal(treeSet.size, treeEntries.length, "resource-surface tree must not repeat a resource");
     const migration = readFileSync(migrationPath, "utf8");
     const implemented = new Set<string>(CANONICAL_NAVIGATION);
-    for (const item of treeEntries.filter((entry) => !implemented.has(entry))) {
+    for (const item of treeEntries) {
+        if (implemented.has(item)) continue;
         assert.ok(
             migration.includes(`The top-level ${item} route and navigation item are not implemented yet`),
             `Target-only resource "${item}" must be recorded as a migration gap`
@@ -338,9 +339,9 @@ test("documentation keeps one broad target-state authority", () => {
         assert.equal(existsSync(new URL(path, repositoryRoot)), false, `${path} must stay removed after consolidation`);
     }
 
-    const docsIndex = readFileSync(new URL("docs/README.md", repositoryRoot), "utf8");
-    assert.match(docsIndex, /one broad target-state authority/i);
-    assert.match(docsIndex, /autodev-console-target-state\.md/);
+    const documentationIndex = readFileSync(new URL("docs/README.md", repositoryRoot), "utf8");
+    assert.match(documentationIndex, /one broad target-state authority/i);
+    assert.match(documentationIndex, /autodev-console-target-state\.md/);
 
     for (const path of ["README.md", "docs/local-setup.md", "docs/provider-routing.md", "docs/prompt-ownership.md"]) {
         const content = readFileSync(new URL(path, repositoryRoot), "utf8");
@@ -886,13 +887,14 @@ test("canonical target records the remaining external-project adaptations", () =
 
 const globalsCssPath = new URL("console/app/globals.css", repositoryRoot);
 
-function collectTsFiles(dirUrl: URL): URL[] {
-    const dirPath = fileURLToPath(dirUrl);
-    if (!existsSync(dirPath)) return [];
+function collectTsFiles(directoryUrl: URL): URL[] {
+    const directoryPath = fileURLToPath(directoryUrl);
+    if (!existsSync(directoryPath)) return [];
     const results: URL[] = [];
-    for (const entry of readdirSync(dirPath, { withFileTypes: true })) {
+    const entries = readdirSync(directoryPath, { withFileTypes: true });
+    for (const entry of entries) {
         if (entry.name === "node_modules" || entry.name.startsWith(".")) continue;
-        const entryUrl = new URL(entry.name + (entry.isDirectory() ? "/" : ""), dirUrl);
+        const entryUrl = new URL(entry.name + (entry.isDirectory() ? "/" : ""), directoryUrl);
         if (entry.isDirectory()) {
             results.push(...collectTsFiles(entryUrl));
         } else if (/\.tsx?$/u.test(entry.name)) {
@@ -1486,10 +1488,8 @@ test("actual workspace package dependencies remain declared and acyclic", () => 
     const dependencies = new Map<string, string[]>();
     for (const [name, manifest] of manifests) {
         const owned: string[] = [];
-        for (const [dependency, version] of Object.entries({
-            ...manifest.dependencies,
-            ...manifest.devDependencies
-        })) {
+        const manifestDependencies = { ...manifest.dependencies, ...manifest.devDependencies };
+        for (const [dependency, version] of Object.entries(manifestDependencies)) {
             if (!dependency.startsWith("@simulatorlife/autodev-")) continue;
             assert.ok(version.startsWith("workspace:"), "Expected a workspace protocol for " + dependency);
             assert.ok(manifests.has(dependency), "Missing required workspace " + dependency);
@@ -1503,7 +1503,8 @@ test("actual workspace package dependencies remain declared and acyclic", () => 
         if (visited.has(name)) return;
         assert.ok(!active.has(name), "Workspace dependency cycle at " + name);
         active.add(name);
-        for (const dependency of dependencies.get(name) ?? []) check(dependency);
+        const childDependencies = dependencies.get(name) ?? [];
+        for (const dependency of childDependencies) check(dependency);
         active.delete(name);
         visited.add(name);
     };

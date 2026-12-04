@@ -5,7 +5,7 @@ import test from "node:test";
 
 import type { ControlApiLiveAgentCounts } from "@simulatorlife/autodev-core";
 
-import { handleControlApiRequest, setControlApiLiveAgentCountsSource } from "../src/control-api/request-handler.ts";
+import { didHandleControlApiRequest, setControlApiLiveAgentCountsSource } from "../src/control-api/request-handler.ts";
 import { responseBody, responseRecorder } from "./support/control-api-harness.ts";
 
 const SERVICE_TOKEN = "t".repeat(64);
@@ -24,7 +24,7 @@ function authenticatedRequest(): IncomingMessage {
 
 async function readRuntime(): Promise<Record<string, unknown> | null> {
     const response = responseRecorder();
-    await handleControlApiRequest(authenticatedRequest(), response, "/control/runtime");
+    await didHandleControlApiRequest(authenticatedRequest(), response, "/control/runtime");
     assert.equal(response.statusCode, 200);
     return responseBody(response);
 }

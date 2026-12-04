@@ -8,7 +8,7 @@ import test from "node:test";
 
 import { WorkspaceVisualPlaytestTargetRepository } from "@simulatorlife/autodev-data/workspaces";
 
-import { handleControlApiRequest } from "../src/control-api/request-handler.ts";
+import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { responseRecorder } from "./support/control-api-harness.ts";
 
 const TOKEN = "v".repeat(64);
@@ -97,7 +97,7 @@ async function call(
     body?: Record<string, unknown>
 ) {
     const response = responseRecorder();
-    await handleControlApiRequest(request(method, route, actor, body), response, new URL(route, "http://127.0.0.1").pathname, {
+    await didHandleControlApiRequest(request(method, route, actor, body), response, new URL(route, "http://127.0.0.1").pathname, {
         repositoryRoot: root,
         workspaceVisualPlaytestTargetRepository: repository
     });

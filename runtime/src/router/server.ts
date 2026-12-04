@@ -16,7 +16,7 @@ import { runCommand } from "@simulatorlife/autodev-runtime/shared/subprocess";
 import { handleControlApiDiagnosticsRequest, setControlApiDiagnosticsRouterStatusSource } from "../control-api/diagnostics.ts";
 import {
     getControlApiAvailability,
-    handleControlApiRequest,
+    didHandleControlApiRequest,
     setControlApiDiagnosticsHandler,
     setControlApiLiveSessionsSource,
     setControlApiProviderCheckSource,
@@ -45,6 +45,14 @@ import { ROUTING_POLICY } from "./routing-state.ts";
 import type { SharedRouterStateClient } from "./shared-state-ipc.ts";
 
 const IS_MAIN = isEntryPoint(import.meta.url);
+
+async function closeRetiredXacpxIpcHandle(handle: XacpxOrchestrationIpcHandle): Promise<void> {
+    try {
+        await handle.close();
+    } catch {
+        return;
+    }
+}
 
 /**
 How long the router waits for a cancelled quota read to settle before it
@@ -106,7 +114,7 @@ export function createControlApiServer(): Server {
         }
         void (async () => {
             try {
-                const handled = await handleControlApiRequest(request, response, pathname);
+                const handled = await didHandleControlApiRequest(request, response, pathname);
                 if (handled) return;
                 response.writeHead(404, { "cache-control": "no-store" });
                 response.end();
@@ -316,20 +324,21 @@ export function startRouterServer(port = PORT, host = HOST): Server {
     // ingress dies. Loss of its private parent IPC triggers the same cleanup
     // path as graceful retirement, rather than leaving an orphan generation.
     const onParentDisconnect = () => sigtermHandler("parent_disconnect");
-    const onUncaughtException = async (error: Error) => {
+    const finishFatalProcessError = async (phase: string, reason: unknown): Promise<void> => {
+        cleanup();
+        await Promise.all([closePlaytestingSafely(), closeXacpxSafely()]);
+        handleFatalProcessError(phase, reason);
+    };
+    const onUncaughtException = (error: Error): void => {
         // Client disconnects are intentionally ignored; keep the live server resources.
         if (isClientDisconnectError(error)) {
             handleFatalProcessError("uncaught_exception", error);
             return;
         }
-        cleanup();
-        await Promise.all([closePlaytestingSafely(), closeXacpxSafely()]);
-        handleFatalProcessError("uncaught_exception", error);
+        void finishFatalProcessError("uncaught_exception", error);
     };
-    const onUnhandledRejection = async (reason: unknown) => {
-        cleanup();
-        await Promise.all([closePlaytestingSafely(), closeXacpxSafely()]);
-        handleFatalProcessError("unhandled_rejection", reason);
+    const onUnhandledRejection = (reason: unknown): void => {
+        void finishFatalProcessError("unhandled_rejection", reason);
     };
     // This handler is reachable only from the ingress's private parent IPC,
     // not the public Router listener or the XACPX orchestration socket.
@@ -463,7 +472,7 @@ export function startRouterServer(port = PORT, host = HOST): Server {
                         })
                             .then((handle) => {
                                 if (isCleanedUp || processShutdown) {
-                                    void handle.close().catch(() => undefined);
+                                    void closeRetiredXacpxIpcHandle(handle);
                                     return;
                                 }
                                 xacpxIpcServer = handle;

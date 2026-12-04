@@ -336,6 +336,90 @@ export function liveSessionColumns(
     return shouldIncludeNativeTasks ? columns : columns.filter((column) => column.id !== "native-tasks");
 }
 
+function renderActiveSessionStats(active: UsageActiveSessions): React.JSX.Element {
+    return React.createElement(
+        StatGrid,
+        { columns: 3 },
+        React.createElement(StatCard, {
+            title: "Active Sessions",
+            value: formatCount(active.activeSessions),
+            subtitle: "Runtime concurrency count; identity list is separate"
+        }),
+        React.createElement(StatCard, {
+            title: "Identified Sessions",
+            value: formatCount(active.identifiedSessionCount),
+            subtitle: "Distinct source-confirmed IDs on live agent activity"
+        }),
+        React.createElement(StatCard, {
+            title: "Active Subagent Threads",
+            value: formatCount(active.activeSubagentThreads),
+            subtitle: "Runtime-reported live threads"
+        }),
+        React.createElement(StatCard, {
+            title: "In-flight Requests",
+            value: formatCount(active.inFlightRequests),
+            subtitle: "Runtime-reported provider requests"
+        }),
+        React.createElement(StatCard, {
+            title: "Router Lifecycle",
+            value: formatLifecycle(active.lifecycle, active.lifecycleChangedAt),
+            subtitle: "Runtime lifecycle state"
+        })
+    );
+}
+
+function renderActiveSessionNotices(active: UsageActiveSessions): React.ReactNode[] {
+    const notices: React.ReactNode[] = [];
+    if (active.sessionIdentitiesPartial) {
+        notices.push(
+            React.createElement(
+                "p",
+                { className: CALLOUT_WARNING_CLASS, role: "status" },
+                `The live session list reached its ${CONTROL_API_LIVE_SESSION_IDENTITY_LIMIT}-session limit; the identified-session count remains exact.`
+            )
+        );
+    }
+    if (active.unattributedLiveActivityCount !== null && active.unattributedLiveActivityCount > 0) {
+        notices.push(
+            React.createElement(
+                "p",
+                { className: CALLOUT_WARNING_CLASS, role: "status" },
+                `${formatCount(active.unattributedLiveActivityCount)} live activity record${active.unattributedLiveActivityCount === 1 ? "" : "s"} had no source-confirmed session ID. These records are omitted from the identified list, not guessed into a session.`
+            )
+        );
+    }
+    return notices;
+}
+
+function renderActiveSessionIdentities(
+    active: UsageActiveSessions,
+    activeMcpRuntime: ControlApiMcpRuntimeResponse | null
+): React.ReactNode {
+    if (active.sessionIdentities === null) {
+        return React.createElement(
+            "p",
+            { className: MUTED_BODY_CLASS, role: "status" },
+            "The Runtime did not report per-session identity; no session list is shown."
+        );
+    }
+    if (active.sessionIdentities.length === 0) {
+        return React.createElement(
+            "p",
+            { className: MUTED_BODY_CLASS, role: "status" },
+            active.unattributedLiveActivityCount === 0
+                ? "No identified live sessions were observed."
+                : "No live session IDs were identified; see the unattributed activity count above."
+        );
+    }
+    return React.createElement(DataTable<UsageActiveSessionIdentity>, {
+        data: active.sessionIdentities,
+        columns: liveSessionColumns(activeMcpRuntime),
+        keyExtractor: (session) => session.sessionId,
+        emptyMessage: "No identified live sessions were observed.",
+        label: "Live Runtime sessions"
+    });
+}
+
 function renderActiveSessionsScope(
     active: UsageActiveSessions | undefined,
     activeMcpRuntime: ControlApiMcpRuntimeResponse | null = null
@@ -357,84 +441,22 @@ function renderActiveSessionsScope(
         );
     }
 
+    const stats = renderActiveSessionStats(active);
+    const notices = renderActiveSessionNotices(active);
+    const identities = renderActiveSessionIdentities(active, activeMcpRuntime);
+    const taskEvidence = React.createElement(McpNativeTaskEvidence, {
+        runtime: activeMcpRuntime,
+        formatSessionId: redactedSessionLabel
+    });
+
     return React.createElement(
         "div",
         null,
         React.createElement("h2", { className: SECTION_HEADING_CLASS }, "Active Sessions"),
-        React.createElement(
-            "div",
-            { className: PAGE_SECTION_STACK_CLASS },
-            React.createElement(
-                StatGrid,
-                { columns: 3 },
-                React.createElement(StatCard, {
-                    title: "Active Sessions",
-                    value: formatCount(active.activeSessions),
-                    subtitle: "Runtime concurrency count; identity list is separate"
-                }),
-                React.createElement(StatCard, {
-                    title: "Identified Sessions",
-                    value: formatCount(active.identifiedSessionCount),
-                    subtitle: "Distinct source-confirmed IDs on live agent activity"
-                }),
-                React.createElement(StatCard, {
-                    title: "Active Subagent Threads",
-                    value: formatCount(active.activeSubagentThreads),
-                    subtitle: "Runtime-reported live threads"
-                }),
-                React.createElement(StatCard, {
-                    title: "In-flight Requests",
-                    value: formatCount(active.inFlightRequests),
-                    subtitle: "Runtime-reported provider requests"
-                }),
-                React.createElement(StatCard, {
-                    title: "Router Lifecycle",
-                    value: formatLifecycle(active.lifecycle, active.lifecycleChangedAt),
-                    subtitle: "Runtime lifecycle state"
-                })
-            ),
-            active.sessionIdentitiesPartial
-                ? React.createElement(
-                      "p",
-                      { className: CALLOUT_WARNING_CLASS, role: "status" },
-                      `The live session list reached its ${CONTROL_API_LIVE_SESSION_IDENTITY_LIMIT}-session limit; the identified-session count remains exact.`
-                  )
-                : null,
-            active.unattributedLiveActivityCount !== null && active.unattributedLiveActivityCount > 0
-                ? React.createElement(
-                      "p",
-                      { className: CALLOUT_WARNING_CLASS, role: "status" },
-                      `${formatCount(active.unattributedLiveActivityCount)} live activity record${active.unattributedLiveActivityCount === 1 ? "" : "s"} had no source-confirmed session ID. These records are omitted from the identified list, not guessed into a session.`
-                  )
-                : null,
-            active.sessionIdentities === null
-                ? React.createElement(
-                      "p",
-                      { className: MUTED_BODY_CLASS, role: "status" },
-                      "The Runtime did not report per-session identity; no session list is shown."
-                  )
-                : active.sessionIdentities.length === 0
-                  ? React.createElement(
-                        "p",
-                        { className: MUTED_BODY_CLASS, role: "status" },
-                        active.unattributedLiveActivityCount === 0
-                            ? "No identified live sessions were observed."
-                            : "No live session IDs were identified; see the unattributed activity count above."
-                    )
-                  : React.createElement(DataTable<UsageActiveSessionIdentity>, {
-                        data: active.sessionIdentities,
-                        columns: liveSessionColumns(activeMcpRuntime),
-                        keyExtractor: (session) => session.sessionId,
-                        emptyMessage: "No identified live sessions were observed.",
-                        label: "Live Runtime sessions"
-                    }),
-            React.createElement(McpNativeTaskEvidence, {
-                runtime: activeMcpRuntime,
-                formatSessionId: redactedSessionLabel
-            })
-        )
+        React.createElement("div", { className: PAGE_SECTION_STACK_CLASS }, stats, ...notices, identities, taskEvidence)
     );
 }
+
 
 function formatDimension(value: string): string {
     return value.trim().length === 0 ? "Not attributed" : value;
@@ -630,7 +652,8 @@ function renderFilterControls(
 function usageHref(selection: UsageFilterSelection, spanId?: string): string {
     const parameters = new URLSearchParams({ range: selection.range });
     for (const id of USAGE_VARIABLE_IDS) {
-        for (const value of selection.values[id] ?? []) parameters.append(id, value);
+        const selectedValues = selection.values[id] ?? [];
+        for (const value of selectedValues) parameters.append(id, value);
     }
     if (selection.customRange) {
         parameters.set("startDate", selection.customRange.startDate);
@@ -880,6 +903,50 @@ function renderRecentAttempts(traceList: UsageTraceList | undefined, selection: 
     );
 }
 
+function renderTraceDetailHeader(selection: UsageFilterSelection): React.JSX.Element {
+    const closeHref = usageHref(selection);
+    return React.createElement(
+        "div",
+        { className: "flex flex-wrap items-center justify-between gap-3" },
+        React.createElement("h2", { id: USAGE_TRACE_DETAIL_HEADING_ID, className: SECTION_HEADING_CLASS }, USAGE_TRACE_DETAIL_TITLE),
+        React.createElement(
+            NavigationLink,
+            {
+                href: closeHref,
+                className: `text-xs ${ACTION_LINK_CLASS}`
+            },
+            "Close trace detail"
+        )
+    );
+}
+
+function renderTraceDetailFacts(detail: UsageTraceDetail): React.JSX.Element {
+    const traceId = React.createElement("span", null, "Trace ID: ", React.createElement("code", { className: "font-mono text-fg" }, detail.traceId));
+    const spanCount = React.createElement("span", null, `${detail.spans.length} spans shown`);
+    const selectedSpan = React.createElement(
+        "span",
+        null,
+        "Selected span: ",
+        React.createElement("code", { className: "font-mono text-fg" }, detail.selectedSpanId)
+    );
+    const partialNotice = detail.partial
+        ? React.createElement(
+              "span",
+              { role: "status", className: "text-warning" },
+              "Trace is partial; additional spans were omitted by the bounded result limit."
+          )
+        : null;
+
+    return React.createElement(
+        "div",
+        { className: "flex flex-wrap gap-4 text-xs text-fg-secondary" },
+        traceId,
+        spanCount,
+        selectedSpan,
+        partialNotice
+    );
+}
+
 function renderTraceLookup(traceLookup: UsageTraceLookup, selection: UsageFilterSelection): React.JSX.Element {
     if (traceLookup.kind !== "observed") {
         const message: Record<Exclude<UsageTraceLookup["kind"], "observed" | "http-error">, string> = {
@@ -922,38 +989,8 @@ function renderTraceLookup(traceLookup: UsageTraceLookup, selection: UsageFilter
             "data-trace-state": "observed",
             "data-trace-partial": detail.partial ? "true" : "false"
         },
-        React.createElement(
-            "div",
-            { className: "flex flex-wrap items-center justify-between gap-3" },
-            React.createElement("h2", { id: USAGE_TRACE_DETAIL_HEADING_ID, className: SECTION_HEADING_CLASS }, USAGE_TRACE_DETAIL_TITLE),
-            React.createElement(
-                NavigationLink,
-                {
-                    href: usageHref(selection),
-                    className: `text-xs ${ACTION_LINK_CLASS}`
-                },
-                "Close trace detail"
-            )
-        ),
-        React.createElement(
-            "div",
-            { className: "flex flex-wrap gap-4 text-xs text-fg-secondary" },
-            React.createElement("span", null, "Trace ID: ", React.createElement("code", { className: "font-mono text-fg" }, detail.traceId)),
-            React.createElement("span", null, `${detail.spans.length} spans shown`),
-            React.createElement(
-                "span",
-                null,
-                "Selected span: ",
-                React.createElement("code", { className: "font-mono text-fg" }, detail.selectedSpanId)
-            ),
-            detail.partial
-                ? React.createElement(
-                      "span",
-                      { role: "status", className: "text-warning" },
-                      "Trace is partial; additional spans were omitted by the bounded result limit."
-                  )
-                : null
-        ),
+        renderTraceDetailHeader(selection),
+        renderTraceDetailFacts(detail),
         React.createElement<DataTableProperties<UsageTraceSpan>>(DataTable, {
             data: detail.spans,
             columns: traceSpanColumns(selection, detail.selectedSpanId),
@@ -973,6 +1010,56 @@ function launchSummaryCardValue(isApplicable: boolean, value: number | null, for
     return isApplicable ? formatter(value) : "Not applicable";
 }
 
+function renderLaunchSummaryCards(
+    summary: UsageAgentLaunchSummary,
+    isPreSelectionApplicable: boolean
+): React.JSX.Element {
+    return React.createElement(
+        StatGrid,
+        { columns: 4 },
+        React.createElement(StatCard, {
+            title: "Attempted",
+            value: launchSummaryCardValue(isPreSelectionApplicable, summary.attempted),
+            subtitle: "Total launch attempts submitted"
+        }),
+        React.createElement(StatCard, {
+            title: "Admitted",
+            value: formatCount(summary.admitted),
+            subtitle: "Passed capacity & policy checks"
+        }),
+        React.createElement(StatCard, {
+            title: "Rejected",
+            value: launchSummaryCardValue(isPreSelectionApplicable, summary.rejected),
+            subtitle: "Refused before admission"
+        }),
+        React.createElement(StatCard, {
+            title: "Launch Success Rate",
+            value: launchSummaryCardValue(isPreSelectionApplicable, summary.launchSuccessRatePercent, formatCacheRate),
+            subtitle: "Started / (started + rejected + failed before start)"
+        }),
+        React.createElement(StatCard, {
+            title: "Started",
+            value: formatCount(summary.started),
+            subtitle: "Entered active execution"
+        }),
+        React.createElement(StatCard, {
+            title: "Failed Before Start",
+            value: formatCount(summary.failedBeforeStart),
+            subtitle: "Admitted but failed before turn started"
+        }),
+        React.createElement(StatCard, {
+            title: "Pending",
+            value: launchSummaryCardValue(isPreSelectionApplicable, summary.pending),
+            subtitle: "Attempted minus resolved pre-start outcomes"
+        }),
+        React.createElement(StatCard, {
+            title: "Work Outcomes (OK / Fail / Cancel)",
+            value: `${formatCount(summary.succeeded)} / ${formatCount(summary.failed)} / ${formatCount(summary.cancelled)}`,
+            subtitle: "Post-start execution outcomes"
+        })
+    );
+}
+
 function renderLaunchSummaryGrid(
     kind: "root" | "child",
     title: string,
@@ -986,52 +1073,10 @@ function renderLaunchSummaryGrid(
             "data-agent-launches-kind": kind
         },
         React.createElement("h3", { className: SECTION_HEADING_CLASS }, title),
-        React.createElement(
-            StatGrid,
-            { columns: 4 },
-            React.createElement(StatCard, {
-                title: "Attempted",
-                value: launchSummaryCardValue(isPreSelectionApplicable, summary.attempted),
-                subtitle: "Total launch attempts submitted"
-            }),
-            React.createElement(StatCard, {
-                title: "Admitted",
-                value: formatCount(summary.admitted),
-                subtitle: "Passed capacity & policy checks"
-            }),
-            React.createElement(StatCard, {
-                title: "Rejected",
-                value: launchSummaryCardValue(isPreSelectionApplicable, summary.rejected),
-                subtitle: "Refused before admission"
-            }),
-            React.createElement(StatCard, {
-                title: "Launch Success Rate",
-                value: launchSummaryCardValue(isPreSelectionApplicable, summary.launchSuccessRatePercent, formatCacheRate),
-                subtitle: "Started / (started + rejected + failed before start)"
-            }),
-            React.createElement(StatCard, {
-                title: "Started",
-                value: formatCount(summary.started),
-                subtitle: "Entered active execution"
-            }),
-            React.createElement(StatCard, {
-                title: "Failed Before Start",
-                value: formatCount(summary.failedBeforeStart),
-                subtitle: "Admitted but failed before turn started"
-            }),
-            React.createElement(StatCard, {
-                title: "Pending",
-                value: launchSummaryCardValue(isPreSelectionApplicable, summary.pending),
-                subtitle: "Attempted minus resolved pre-start outcomes"
-            }),
-            React.createElement(StatCard, {
-                title: "Work Outcomes (OK / Fail / Cancel)",
-                value: `${formatCount(summary.succeeded)} / ${formatCount(summary.failed)} / ${formatCount(summary.cancelled)}`,
-                subtitle: "Post-start execution outcomes"
-            })
-        )
+        renderLaunchSummaryCards(summary, isPreSelectionApplicable)
     );
 }
+
 
 function renderAgentLaunchMetrics(metrics: UsageAgentLaunchMetrics): React.JSX.Element {
     if (metrics.status === NOT_APPLICABLE_STATUS) {
@@ -1164,6 +1209,43 @@ function renderAgentLaunchMetrics(metrics: UsageAgentLaunchMetrics): React.JSX.E
     );
 }
 
+function renderGitChangeSummaryCards(metrics: UsageGitChangeMetrics): React.JSX.Element {
+    return React.createElement(
+        StatGrid,
+        { columns: 3 },
+        React.createElement(StatCard, {
+            title: "Agent Commits",
+            value: formatCount(metrics.commits),
+            subtitle: "Commit identity confirmed"
+        }),
+        React.createElement(StatCard, {
+            title: "Files Changed",
+            value: formatCount(metrics.filesChanged),
+            subtitle: "Distinct paths; includes additions and deletions"
+        }),
+        React.createElement(StatCard, {
+            title: "Lines Added / Removed",
+            value: `${formatCount(metrics.linesAdded)} / ${formatCount(metrics.linesRemoved)}`,
+            subtitle: "Git numstat; unavailable when any diff is partial"
+        }),
+        React.createElement(StatCard, {
+            title: "Files Added",
+            value: formatCount(metrics.filesAdded),
+            subtitle: "Subset of files changed"
+        }),
+        React.createElement(StatCard, {
+            title: "Files Deleted",
+            value: formatCount(metrics.filesDeleted),
+            subtitle: "Subset of files changed"
+        }),
+        React.createElement(StatCard, {
+            title: "Partial Commits",
+            value: formatCount(metrics.partialCommits),
+            subtitle: "Binary or unsummarized diffs"
+        })
+    );
+}
+
 function renderGitChangeMetrics(metrics: UsageGitChangeMetrics): React.JSX.Element {
     if (metrics.status === NOT_APPLICABLE_STATUS) {
         const reason =
@@ -1223,40 +1305,7 @@ function renderGitChangeMetrics(metrics: UsageGitChangeMetrics): React.JSX.Eleme
                   "A Git breakdown reached its result limit; shown categories may be partial."
               )
             : null,
-        React.createElement(
-            StatGrid,
-            { columns: 3 },
-            React.createElement(StatCard, {
-                title: "Agent Commits",
-                value: formatCount(metrics.commits),
-                subtitle: "Commit identity confirmed"
-            }),
-            React.createElement(StatCard, {
-                title: "Files Changed",
-                value: formatCount(metrics.filesChanged),
-                subtitle: "Distinct paths; includes additions and deletions"
-            }),
-            React.createElement(StatCard, {
-                title: "Lines Added / Removed",
-                value: `${formatCount(metrics.linesAdded)} / ${formatCount(metrics.linesRemoved)}`,
-                subtitle: "Git numstat; unavailable when any diff is partial"
-            }),
-            React.createElement(StatCard, {
-                title: "Files Added",
-                value: formatCount(metrics.filesAdded),
-                subtitle: "Subset of files changed"
-            }),
-            React.createElement(StatCard, {
-                title: "Files Deleted",
-                value: formatCount(metrics.filesDeleted),
-                subtitle: "Subset of files changed"
-            }),
-            React.createElement(StatCard, {
-                title: "Partial Commits",
-                value: formatCount(metrics.partialCommits),
-                subtitle: "Binary or unsummarized diffs"
-            })
-        ),
+        renderGitChangeSummaryCards(metrics),
         React.createElement(
             "div",
             { className: gridRowClass(3, "gap-6") },
@@ -1323,191 +1372,165 @@ which pair of providers the agent moved between, why it moved, and where
 it moved -- and because none of the page's other history (requests,
 reliability, skills) can explain a change of provider.
 */
+type ProviderHopBreakdown = readonly Readonly<{ name: string; count: number }>[];
+
+function providerHopNotice(metrics: UsageMetricsData): React.JSX.Element | null {
+    const unsupportedFilters = metrics.providerHopsUnsupportedFilters;
+    const filterNotice =
+        unsupportedFilters.length === 0
+            ? null
+            : React.createElement(
+                  "p",
+                  {
+                      className: CALLOUT_WARNING_CLASS,
+                      role: "status",
+                      "data-provider-hop-scope": NOT_APPLICABLE_STATUS
+                  },
+                  `Provider hop data is unavailable for the selected ${unsupportedFilters.join(" and ")} filter${unsupportedFilters.length === 1 ? "" : "s"}; this source records a hop on the logical request that observed it, and that request does not carry those dimensions.`
+              );
+    const partialNotice = metrics.providerHopsBreakdownsPartial
+        ? React.createElement(
+              "p",
+              {
+                  className: CALLOUT_WARNING_CLASS,
+                  role: "status",
+                  "data-provider-hop-breakdowns": "partial"
+              },
+              "A provider hop breakdown reached its 20-row limit; the shown categories may be partial."
+          )
+        : null;
+    return React.createElement(React.Fragment, null, filterNotice, partialNotice);
+}
+
+function providerHopSummary(metrics: UsageMetricsData): React.JSX.Element {
+    const unsupportedFilters = metrics.providerHopsUnsupportedFilters;
+    const count = formatSignalCount(metrics.providerHops, unsupportedFilters);
+    const rate =
+        metrics.providerHopRatePercent === null && unsupportedFilters.length > 0
+            ? NOT_APPLICABLE_LABEL
+            : formatCacheRate(metrics.providerHopRatePercent);
+    const countCard = React.createElement(StatCard, {
+        title: "Provider Hops",
+        value: count,
+        subtitle: "Requests that changed the provider serving the agent"
+    });
+    const rateCard = React.createElement(StatCard, {
+        title: "Hops per Request",
+        value: rate,
+        subtitle: "Provider hops / logical routed requests"
+    });
+    return React.createElement(StatGrid, { columns: 2 }, countCard, rateCard);
+}
+
+function providerHopTimeChart(metrics: UsageMetricsData): React.JSX.Element {
+    const data =
+        metrics.providerHopsOverTime === null
+            ? null
+            : metrics.providerHopsOverTime.map((item) => ({
+                  label: item.bucket,
+                  displayLabel: bucketDisplay(item.bucket, "Provider hop time bucket"),
+                  value: item.count,
+                  valueText: formatCount(item.count)
+              }));
+    const unsupportedFilters = metrics.providerHopsUnsupportedFilters;
+    const title = React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Provider Hops Over Time");
+    const chart = React.createElement(BarChart, {
+        data,
+        label: "Provider hops by time bucket",
+        notObservedMessage: panelUnavailableMessage("Provider hop time-series data", unsupportedFilters),
+        emptyMessage: PROVIDER_HOP_EMPTY_MESSAGE,
+        barClass: CHART_PALETTE.series3.bar,
+        valueClass: CHART_PALETTE.series3.value
+    });
+    return React.createElement("div", { className: LIST_PANEL_CLASS }, title, chart);
+}
+
+function providerHopBreakdownPanel(
+    titleText: string,
+    breakdown: ProviderHopBreakdown | null | undefined,
+    chartLabel: string,
+    unavailableLabel: string,
+    palette: (typeof CHART_PALETTE)["series1"] | (typeof CHART_PALETTE)["series2"] | (typeof CHART_PALETTE)["series3"] | (typeof CHART_PALETTE)["series4"] | (typeof CHART_PALETTE)["series5"],
+    unsupportedFilters: readonly string[]
+): React.JSX.Element {
+    const data =
+        breakdown === null || breakdown === undefined
+            ? null
+            : breakdown.map((item) => ({
+                  label: formatDimension(item.name),
+                  value: item.count,
+                  valueText: formatCount(item.count)
+              }));
+    const title = React.createElement("h3", { className: SECTION_HEADING_CLASS }, titleText);
+    const chart = React.createElement(BarChart, {
+        data,
+        label: chartLabel,
+        notObservedMessage: panelUnavailableMessage(unavailableLabel, unsupportedFilters),
+        emptyMessage: PROVIDER_HOP_EMPTY_MESSAGE,
+        barClass: palette.bar,
+        valueClass: palette.value
+    });
+    return React.createElement("div", { className: LIST_PANEL_CLASS }, title, chart);
+}
+
 function renderProviderHopMetrics(metrics: UsageMetricsData): React.JSX.Element {
-    const providerHopUnsupportedFilters = metrics.providerHopsUnsupportedFilters;
-    return React.createElement(
-        "div",
-        null,
-        React.createElement(
-            "h2",
-            {
-                className: SECTION_HEADING_CLASS
-            },
-            "Provider hops"
-        ),
-        React.createElement(
-            "div",
-            { className: PAGE_SECTION_STACK_CLASS },
-            providerHopUnsupportedFilters.length > 0
-                ? React.createElement(
-                      "p",
-                      {
-                          className: CALLOUT_WARNING_CLASS,
-                          role: "status",
-                          "data-provider-hop-scope": NOT_APPLICABLE_STATUS
-                      },
-                      `Provider hop data is unavailable for the selected ${providerHopUnsupportedFilters.join(" and ")} filter${providerHopUnsupportedFilters.length === 1 ? "" : "s"}; this source records a hop on the logical request that observed it, and that request does not carry those dimensions.`
-                  )
-                : null,
-            metrics.providerHopsBreakdownsPartial
-                ? React.createElement(
-                      "p",
-                      {
-                          className: CALLOUT_WARNING_CLASS,
-                          role: "status",
-                          "data-provider-hop-breakdowns": "partial"
-                      },
-                      "A provider hop breakdown reached its 20-row limit; the shown categories may be partial."
-                  )
-                : null,
-            React.createElement(
-                StatGrid,
-                { columns: 2 },
-                React.createElement(StatCard, {
-                    title: "Provider Hops",
-                    value: formatSignalCount(metrics.providerHops, providerHopUnsupportedFilters),
-                    subtitle: "Requests that changed the provider serving the agent"
-                }),
-                React.createElement(StatCard, {
-                    title: "Hops per Request",
-                    value:
-                        metrics.providerHopRatePercent === null && providerHopUnsupportedFilters.length > 0
-                            ? NOT_APPLICABLE_LABEL
-                            : formatCacheRate(metrics.providerHopRatePercent),
-                    subtitle: "Provider hops / logical routed requests"
-                })
-            ),
-            React.createElement(
-                "div",
-                { className: LIST_PANEL_CLASS },
-                React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Provider Hops Over Time"),
-                React.createElement(BarChart, {
-                    data:
-                        metrics.providerHopsOverTime === null
-                            ? null
-                            : metrics.providerHopsOverTime.map((item) => ({
-                                  label: item.bucket,
-                                  displayLabel: bucketDisplay(item.bucket, "Provider hop time bucket"),
-                                  value: item.count,
-                                  valueText: formatCount(item.count)
-                              })),
-                    label: "Provider hops by time bucket",
-                    notObservedMessage: panelUnavailableMessage("Provider hop time-series data", providerHopUnsupportedFilters),
-                    emptyMessage: PROVIDER_HOP_EMPTY_MESSAGE,
-                    barClass: CHART_PALETTE.series3.bar,
-                    valueClass: CHART_PALETTE.series3.value
-                })
-            ),
-            React.createElement(
-                "div",
-                { className: gridRowClass(2, "gap-6") },
-                React.createElement(
-                    "div",
-                    { className: LIST_PANEL_CLASS },
-                    React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Provider Hops by Route"),
-                    React.createElement(BarChart, {
-                        data:
-                            metrics.providerHopsByRoute === null
-                                ? null
-                                : metrics.providerHopsByRoute.map((item) => ({
-                                      label: formatDimension(item.name),
-                                      value: item.count,
-                                      valueText: formatCount(item.count)
-                                  })),
-                        label: "Provider hops by the provider pair the agent moved between",
-                        notObservedMessage: panelUnavailableMessage("Provider hop route breakdown", providerHopUnsupportedFilters),
-                        emptyMessage: PROVIDER_HOP_EMPTY_MESSAGE,
-                        barClass: CHART_PALETTE.series1.bar,
-                        valueClass: CHART_PALETTE.series1.value
-                    })
-                ),
-                React.createElement(
-                    "div",
-                    { className: LIST_PANEL_CLASS },
-                    React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Provider Hops by Reason"),
-                    React.createElement(BarChart, {
-                        data:
-                            metrics.providerHopsByReason === null
-                                ? null
-                                : metrics.providerHopsByReason.map((item) => ({
-                                      label: formatDimension(item.name),
-                                      value: item.count,
-                                      valueText: formatCount(item.count)
-                                  })),
-                        label: "Provider hops by why the provider changed",
-                        notObservedMessage: panelUnavailableMessage("Provider hop reason breakdown", providerHopUnsupportedFilters),
-                        emptyMessage: PROVIDER_HOP_EMPTY_MESSAGE,
-                        barClass: CHART_PALETTE.series2.bar,
-                        valueClass: CHART_PALETTE.series2.value
-                    })
-                )
-            ),
-            React.createElement(
-                "div",
-                { className: gridRowClass(3, "gap-6") },
-                React.createElement(
-                    "div",
-                    { className: LIST_PANEL_CLASS },
-                    React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Provider Hops by Provider"),
-                    React.createElement(BarChart, {
-                        data:
-                            metrics.providerHopsByProvider === null
-                                ? null
-                                : metrics.providerHopsByProvider.map((item) => ({
-                                      label: formatDimension(item.name),
-                                      value: item.count,
-                                      valueText: formatCount(item.count)
-                                  })),
-                        label: "Provider hops by the provider that now serves the agent",
-                        notObservedMessage: panelUnavailableMessage("Provider hop provider breakdown", providerHopUnsupportedFilters),
-                        emptyMessage: PROVIDER_HOP_EMPTY_MESSAGE,
-                        barClass: CHART_PALETTE.series3.bar,
-                        valueClass: CHART_PALETTE.series3.value
-                    })
-                ),
-                React.createElement(
-                    "div",
-                    { className: LIST_PANEL_CLASS },
-                    React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Provider Hops by Workspace"),
-                    React.createElement(BarChart, {
-                        data:
-                            metrics.providerHopsByWorkspace === null
-                                ? null
-                                : metrics.providerHopsByWorkspace.map((item) => ({
-                                      label: formatDimension(item.name),
-                                      value: item.count,
-                                      valueText: formatCount(item.count)
-                                  })),
-                        label: "Provider hops by workspace",
-                        notObservedMessage: panelUnavailableMessage("Provider hop workspace breakdown", providerHopUnsupportedFilters),
-                        emptyMessage: PROVIDER_HOP_EMPTY_MESSAGE,
-                        barClass: CHART_PALETTE.series4.bar,
-                        valueClass: CHART_PALETTE.series4.value
-                    })
-                ),
-                React.createElement(
-                    "div",
-                    { className: LIST_PANEL_CLASS },
-                    React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Provider Hops by Agent Role"),
-                    React.createElement(BarChart, {
-                        data:
-                            metrics.providerHopsByRole === null
-                                ? null
-                                : metrics.providerHopsByRole.map((item) => ({
-                                      label: formatDimension(item.name),
-                                      value: item.count,
-                                      valueText: formatCount(item.count)
-                                  })),
-                        label: "Provider hops by agent role",
-                        notObservedMessage: panelUnavailableMessage("Provider hop agent-role breakdown", providerHopUnsupportedFilters),
-                        emptyMessage: PROVIDER_HOP_EMPTY_MESSAGE,
-                        barClass: CHART_PALETTE.series5.bar,
-                        valueClass: CHART_PALETTE.series5.value
-                    })
-                )
-            )
-        )
+    const heading = React.createElement("h2", { className: SECTION_HEADING_CLASS }, "Provider hops");
+    const notice = providerHopNotice(metrics);
+    const summary = providerHopSummary(metrics);
+    const timeChart = providerHopTimeChart(metrics);
+    const unsupportedFilters = metrics.providerHopsUnsupportedFilters;
+    const byRoute = providerHopBreakdownPanel(
+        "Provider Hops by Route",
+        metrics.providerHopsByRoute,
+        "Provider hops by the provider pair the agent moved between",
+        "Provider hop route breakdown",
+        CHART_PALETTE.series1,
+        unsupportedFilters
     );
+    const byReason = providerHopBreakdownPanel(
+        "Provider Hops by Reason",
+        metrics.providerHopsByReason,
+        "Provider hops by why the provider changed",
+        "Provider hop reason breakdown",
+        CHART_PALETTE.series2,
+        unsupportedFilters
+    );
+    const routeBreakdowns = React.createElement("div", { className: gridRowClass(2, "gap-6") }, byRoute, byReason);
+    const byProvider = providerHopBreakdownPanel(
+        "Provider Hops by Provider",
+        metrics.providerHopsByProvider,
+        "Provider hops by the provider that now serves the agent",
+        "Provider hop provider breakdown",
+        CHART_PALETTE.series3,
+        unsupportedFilters
+    );
+    const byWorkspace = providerHopBreakdownPanel(
+        "Provider Hops by Workspace",
+        metrics.providerHopsByWorkspace,
+        "Provider hops by workspace",
+        "Provider hop workspace breakdown",
+        CHART_PALETTE.series4,
+        unsupportedFilters
+    );
+    const byRole = providerHopBreakdownPanel(
+        "Provider Hops by Agent Role",
+        metrics.providerHopsByRole,
+        "Provider hops by agent role",
+        "Provider hop agent-role breakdown",
+        CHART_PALETTE.series5,
+        unsupportedFilters
+    );
+    const dimensionBreakdowns = React.createElement("div", { className: gridRowClass(3, "gap-6") }, byProvider, byWorkspace, byRole);
+    const content = React.createElement(
+        "div",
+        { className: PAGE_SECTION_STACK_CLASS },
+        notice,
+        summary,
+        timeChart,
+        routeBreakdowns,
+        dimensionBreakdowns
+    );
+    return React.createElement("div", null, heading, content);
 }
 
 interface UsageMcpServerRow {
@@ -1752,13 +1775,8 @@ function renderMcpServersPanel(mcpInventory: UsageMcpInventory | undefined): Rea
         label: "MCP servers"
     };
 
-    return React.createElement(
-        "div",
-        {
-            "data-mcp-inventory-status": isRuntimeObserved ? "observed" : "runtime-unavailable"
-        },
-        React.createElement("h3", { className: SECTION_HEADING_CLASS }, "MCP servers"),
-        windowNote,
+    const heading = React.createElement("h3", { className: SECTION_HEADING_CLASS }, "MCP servers");
+    const validationIssues =
         mcpInventory.sourceValidity === false && mcpInventory.validationIssues.length > 0
             ? React.createElement(
                   "div",
@@ -1769,512 +1787,375 @@ function renderMcpServersPanel(mcpInventory: UsageMcpInventory | undefined): Rea
                       subject: "MCP source"
                   })
               )
-            : null,
-        isRuntimeObserved
-            ? React.createElement(
-                  React.Fragment,
-                  null,
-                  isRuntimeStale
-                      ? React.createElement(
-                            "p",
-                            {
-                                className: `${CALLOUT_WARNING_CLASS} mb-3`,
-                                role: "status",
-                                "data-mcp-runtime-stale": "true"
-                            },
-                            "Runtime MCP observations are stale: the shared MCP gateway process has exited, so shown calls and failures reflect the last ledger written before exit."
-                        )
-                      : null,
-                  React.createElement(
-                      "p",
-                      { className: `${MUTED_BODY_CLASS} mb-3` },
-                      `${COUNT_FORMATTER.format(mcpInventory.servers.length)} configured · ${COUNT_FORMATTER.format(exposedCount)} exposed · ${COUNT_FORMATTER.format(usedCount)} used · ${COUNT_FORMATTER.format(exposedNeverUsedCount)} exposed, never used${staleCount > 0 ? ` · ${COUNT_FORMATTER.format(staleCount)} stale` : ""}`
-                  )
-              )
-            : React.createElement(
-                  "p",
-                  { className: `${CALLOUT_WARNING_CLASS} mb-3`, role: "status" },
-                  mcpInventory.runtimeFailure === null
-                      ? "Runtime MCP observations are not attached; calls and failures are shown as Not observed."
-                      : `Runtime MCP observations are unavailable (${mcpInventory.runtimeFailure.code}): ${mcpInventory.runtimeFailure.message} Calls and failures are shown as Not observed.`
-              ),
-        React.createElement(DataTable<UsageMcpServerRow>, tableProperties)
+            : null;
+    const staleNotice = isRuntimeStale
+        ? React.createElement(
+              "p",
+              {
+                  className: `${CALLOUT_WARNING_CLASS} mb-3`,
+                  role: "status",
+                  "data-mcp-runtime-stale": "true"
+              },
+              "Runtime MCP observations are stale: the shared MCP gateway process has exited, so shown calls and failures reflect the last ledger written before exit."
+          )
+        : null;
+    const summaryText = `${COUNT_FORMATTER.format(mcpInventory.servers.length)} configured · ${COUNT_FORMATTER.format(exposedCount)} exposed · ${COUNT_FORMATTER.format(usedCount)} used · ${COUNT_FORMATTER.format(exposedNeverUsedCount)} exposed, never used${staleCount > 0 ? ` · ${COUNT_FORMATTER.format(staleCount)} stale` : ""}`;
+    const summary = React.createElement("p", { className: `${MUTED_BODY_CLASS} mb-3` }, summaryText);
+    const observedNotice = React.createElement(React.Fragment, null, staleNotice, summary);
+    const runtimeFailureMessage =
+        mcpInventory.runtimeFailure === null
+            ? "Runtime MCP observations are not attached; calls and failures are shown as Not observed."
+            : `Runtime MCP observations are unavailable (${mcpInventory.runtimeFailure.code}): ${mcpInventory.runtimeFailure.message} Calls and failures are shown as Not observed.`;
+    const unavailableNotice = React.createElement(
+        "p",
+        { className: `${CALLOUT_WARNING_CLASS} mb-3`, role: "status" },
+        runtimeFailureMessage
+    );
+    const runtimeNotice = isRuntimeObserved ? observedNotice : unavailableNotice;
+    const table = React.createElement(DataTable<UsageMcpServerRow>, tableProperties);
+    return React.createElement(
+        "div",
+        { "data-mcp-inventory-status": isRuntimeObserved ? "observed" : "runtime-unavailable" },
+        heading,
+        windowNote,
+        validationIssues,
+        runtimeNotice,
+        table
     );
 }
 
-function renderHistoricalMetrics(metrics: UsageMetricsData, mcpInventory: UsageMcpInventory | undefined): React.JSX.Element {
-    const requestsByRole = metrics.requestsByRole;
-    const requestsByModel = metrics.requestsByModel;
-    const attemptsByProvider = metrics.attemptsByProvider;
-    const attemptsByModel = metrics.attemptsByModel;
-    const attemptErrorsByProvider = metrics.attemptErrorsByProvider;
-    const callsByTool = metrics.callsByTool;
-    const skillEventsByEvent = metrics.skillEventsByEvent;
-    const compactionUnsupportedFilters = metrics.contextCompactionsUnsupportedFilters;
+type UsageChartDatum = Readonly<{
+    label: string;
+    value: number;
+    valueText: string;
+    displayLabel?: React.ReactNode;
+}>;
 
+type UsageChartPalette = (typeof CHART_PALETTE)[keyof typeof CHART_PALETTE];
+
+function usageBreakdownData<Item extends Readonly<{ count: number }>>(
+    rows: readonly Item[] | null | undefined,
+    getName: (item: Item) => string
+): readonly UsageChartDatum[] | null {
+    if (rows === null || rows === undefined) return null;
+    return rows.map((item) => ({
+        label: formatDimension(getName(item)),
+        value: item.count,
+        valueText: formatCount(item.count)
+    }));
+}
+
+function usageTimeBucketData(
+    rows: readonly Readonly<{ bucket: string; count: number }>[] | null,
+    label: string
+): readonly UsageChartDatum[] | null {
+    if (rows === null) return null;
+    return rows.map((item) => ({
+        label: item.bucket,
+        displayLabel: bucketDisplay(item.bucket, label),
+        value: item.count,
+        valueText: formatCount(item.count)
+    }));
+}
+
+function usageBarChartPanel(
+    titleText: string,
+    data: readonly UsageChartDatum[] | null,
+    label: string,
+    notObservedMessage: string,
+    emptyMessage: string,
+    palette: UsageChartPalette
+): React.JSX.Element {
+    const title = React.createElement("h3", { className: SECTION_HEADING_CLASS }, titleText);
+    const chart = React.createElement(BarChart, {
+        data,
+        label,
+        notObservedMessage,
+        emptyMessage,
+        barClass: palette.bar,
+        valueClass: palette.value
+    });
+    return React.createElement("div", { className: LIST_PANEL_CLASS }, title, chart);
+}
+
+function usageRequestSummary(metrics: UsageMetricsData): React.JSX.Element {
+    const heading = React.createElement("h2", { className: SECTION_HEADING_CLASS }, "Requests & model usage");
+    const requestCard = React.createElement(StatCard, {
+        title: "Logical Routed Requests",
+        value: formatCount(metrics.logicalRequests),
+        subtitle: "autodev.routed_request"
+    });
+    const tokenCard = React.createElement(StatCard, {
+        title: "Input / Output Tokens",
+        value: `${formatTokenCount(metrics.totalInputTokens)} / ${formatTokenCount(metrics.totalOutputTokens)}`,
+        subtitle: "Physical attempt totals"
+    });
+    const cacheRateCard = React.createElement(StatCard, {
+        title: "Cache-read Rate",
+        value: formatCacheRate(metrics.cacheReadRate),
+        subtitle: "Cached / Input tokens"
+    });
+    const costCard = React.createElement(StatCard, {
+        title: "Estimated Cost",
+        value: formatEstimatedCost(metrics.estimatedCostUsd),
+        subtitle: "OpenLIT pricing estimate; not billed cost"
+    });
+    const cards = React.createElement(StatGrid, { columns: 4 }, requestCard, tokenCard, cacheRateCard, costCard);
+    return React.createElement("div", null, heading, cards);
+}
+
+function usageAttemptLatencySummary(metrics: UsageMetricsData): React.JSX.Element {
+    const heading = React.createElement("h2", { className: SECTION_HEADING_CLASS }, "Attempt latency");
+    const latencyCard = React.createElement(StatCard, {
+        title: "P95 Latency",
+        value: formatLatency(metrics.p95LatencyMs),
+        subtitle: "Physical attempt duration"
+    });
+    const queueCard = React.createElement(StatCard, {
+        title: "P95 Provider Queue",
+        value: formatLatency(metrics.p95ProviderQueueMs),
+        subtitle: "Waiting for the provider, e.g. a free browser tab"
+    });
+    const providerCard = React.createElement(StatCard, {
+        title: "P95 Provider On-site",
+        value: formatLatency(metrics.p95ProviderSiteMs),
+        subtitle: "On the provider once it took the attempt"
+    });
+    const cards = React.createElement(StatGrid, { columns: 3 }, latencyCard, queueCard, providerCard);
+    return React.createElement("div", null, heading, cards);
+}
+
+function usageRequestBreakdownCharts(metrics: UsageMetricsData): React.JSX.Element {
+    const requestsByRole = usageBreakdownData(metrics.requestsByRole, (item) => item.role);
+    const attemptsByProvider = usageBreakdownData(metrics.attemptsByProvider, (item) => item.provider);
+    const requestsByModel = usageBreakdownData(metrics.requestsByModel, (item) => item.model);
+    const attemptsByModel = usageBreakdownData(metrics.attemptsByModel, (item) => item.model);
+    const roleChart = usageBarChartPanel(
+        "Requests by Agent Role",
+        requestsByRole,
+        "Logical routed requests by agent role",
+        "Role telemetry not observed.",
+        "No logical requests were observed in this time range.",
+        CHART_PALETTE.series1
+    );
+    const providerChart = usageBarChartPanel(
+        "Physical Attempts by Provider",
+        attemptsByProvider,
+        "Physical attempts by provider",
+        "Provider attempt telemetry not observed.",
+        "No provider attempts were observed in this time range.",
+        CHART_PALETTE.series2
+    );
+    const modelChart = usageBarChartPanel(
+        "Requests by Model",
+        requestsByModel,
+        "Logical routed requests by model",
+        "Requested model telemetry not observed.",
+        "No logical requests were observed in this time range.",
+        CHART_PALETTE.series1
+    );
+    const servedModelChart = usageBarChartPanel(
+        "Physical Attempts by Model",
+        attemptsByModel,
+        "Physical attempts by model",
+        "Served model attempt telemetry not observed.",
+        "No provider attempts were observed in this time range.",
+        CHART_PALETTE.series2
+    );
+    return React.createElement("div", { className: gridRowClass(2, "gap-6") }, roleChart, providerChart, modelChart, servedModelChart);
+}
+
+function contextCompactionNotices(metrics: UsageMetricsData): React.JSX.Element {
+    const unsupportedFilters = metrics.contextCompactionsUnsupportedFilters;
+    const filterNotice =
+        unsupportedFilters.length === 0
+            ? null
+            : React.createElement(
+                  "p",
+                  {
+                      className: CALLOUT_WARNING_CLASS,
+                      role: "status",
+                      "data-context-compaction-scope": NOT_APPLICABLE_STATUS
+                  },
+                  `Context compaction data is unavailable for the selected ${unsupportedFilters.join(" and ")} filter${unsupportedFilters.length === 1 ? "" : "s"}; this source attributes compactions to logical requests, not those dimensions.`
+              );
+    const partialNotice = metrics.contextCompactionsBreakdownsPartial
+        ? React.createElement(
+              "p",
+              {
+                  className: CALLOUT_WARNING_CLASS,
+                  role: "status",
+                  "data-context-compaction-breakdowns": "partial"
+              },
+              "A compaction breakdown reached its 20-row limit; the shown categories may be partial."
+          )
+        : null;
+    return React.createElement(React.Fragment, null, filterNotice, partialNotice);
+}
+
+function contextCompactionSummary(metrics: UsageMetricsData): React.JSX.Element {
+    const unsupportedFilters = metrics.contextCompactionsUnsupportedFilters;
+    const attempts = React.createElement(StatCard, {
+        title: "Physical Attempts",
+        value: formatCount(metrics.physicalAttempts),
+        subtitle: "Provider/model attempt spans"
+    });
+    const failures = React.createElement(StatCard, {
+        title: "Failed Provider Attempts",
+        value: formatCount(metrics.failedAttempts),
+        subtitle: "GenAI attempt spans with error status"
+    });
+    const compactions = React.createElement(StatCard, {
+        title: "Context Compactions",
+        value: formatSignalCount(metrics.contextCompactions, unsupportedFilters),
+        subtitle: "Source-confirmed logical requests"
+    });
+    const rate =
+        metrics.contextCompactionRatePercent === null && unsupportedFilters.length > 0
+            ? NOT_APPLICABLE_LABEL
+            : formatCacheRate(metrics.contextCompactionRatePercent);
+    const compactionRate = React.createElement(StatCard, {
+        title: "Compactions per Request",
+        value: rate,
+        subtitle: "Compactions / logical routed requests"
+    });
+    return React.createElement(StatGrid, { columns: 4 }, attempts, failures, compactions, compactionRate);
+}
+
+function contextCompactionCharts(metrics: UsageMetricsData): React.JSX.Element {
+    const unsupportedFilters = metrics.contextCompactionsUnsupportedFilters;
+    const overTimeData = usageTimeBucketData(metrics.contextCompactionsOverTime, "Context compaction time bucket");
+    const overTimeChart = usageBarChartPanel(
+        "Context Compactions Over Time",
+        overTimeData,
+        "Source-confirmed context compactions by time bucket",
+        panelUnavailableMessage("Compaction time-series data", unsupportedFilters),
+        CONTEXT_COMPACTION_EMPTY_MESSAGE,
+        CHART_PALETTE.series3
+    );
+    const workspaceData = usageBreakdownData(metrics.contextCompactionsByWorkspace, (item) => item.name);
+    const modelData = usageBreakdownData(metrics.contextCompactionsByModel, (item) => item.name);
+    const agentData = usageBreakdownData(metrics.contextCompactionsByAgent, (item) => item.name);
+    const providerData = usageBreakdownData(metrics.contextCompactionsByProvider, (item) => item.name);
+    const workspaceChart = usageBarChartPanel(
+        "Context Compactions by Workspace",
+        workspaceData,
+        "Source-confirmed context compactions by workspace",
+        panelUnavailableMessage("Workspace compaction breakdown", unsupportedFilters),
+        CONTEXT_COMPACTION_EMPTY_MESSAGE,
+        CHART_PALETTE.series1
+    );
+    const modelChart = usageBarChartPanel(
+        "Context Compactions by Requested Model",
+        modelData,
+        "Source-confirmed context compactions by requested model",
+        panelUnavailableMessage("Requested-model compaction breakdown", unsupportedFilters),
+        CONTEXT_COMPACTION_EMPTY_MESSAGE,
+        CHART_PALETTE.series2
+    );
+    const agentChart = usageBarChartPanel(
+        "Context Compactions by Agent Role",
+        agentData,
+        "Source-confirmed context compactions by agent role",
+        panelUnavailableMessage("Agent-role compaction breakdown", unsupportedFilters),
+        CONTEXT_COMPACTION_EMPTY_MESSAGE,
+        CHART_PALETTE.series4
+    );
+    const providerChart = usageBarChartPanel(
+        "Context Compactions by Provider",
+        providerData,
+        "Source-confirmed context compactions by the provider that served them",
+        panelUnavailableMessage("Provider compaction breakdown", unsupportedFilters),
+        CONTEXT_COMPACTION_EMPTY_MESSAGE,
+        CHART_PALETTE.series5
+    );
+    const breakdownRow = React.createElement("div", { className: gridRowClass(2, "gap-6") }, workspaceChart, modelChart, agentChart, providerChart);
+    const attemptErrorsData = usageBreakdownData(metrics.attemptErrorsByProvider, (item) => item.provider);
+    const failedAttemptsChart = usageBarChartPanel(
+        "Failed attempts by provider",
+        attemptErrorsData,
+        "Failed provider attempts",
+        "Provider failure telemetry not observed.",
+        "No failed provider attempts were observed in this time range.",
+        CHART_PALETTE.series5
+    );
+    return React.createElement(React.Fragment, null, overTimeChart, breakdownRow, failedAttemptsChart);
+}
+
+function renderReliabilityAndContextMetrics(metrics: UsageMetricsData): React.JSX.Element {
+    const heading = React.createElement("h2", { className: SECTION_HEADING_CLASS }, "Reliability & context");
+    const notices = contextCompactionNotices(metrics);
+    const summary = contextCompactionSummary(metrics);
+    const charts = contextCompactionCharts(metrics);
+    const content = React.createElement("div", { className: PAGE_SECTION_STACK_CLASS }, notices, summary, charts);
+    return React.createElement("div", null, heading, content);
+}
+
+function renderSkillActivity(metrics: UsageMetricsData): React.JSX.Element {
+    const data = usageBreakdownData(metrics.skillEventsByEvent, (item) => item.event);
+    return usageBarChartPanel(
+        "Skill activity",
+        data,
+        "Skill observations by event",
+        "Skill telemetry not observed.",
+        "No skill observations were reported in this time range.",
+        CHART_PALETTE.series4
+    );
+}
+
+function renderMcpToolActivity(metrics: UsageMetricsData, mcpInventory: UsageMcpInventory | undefined): React.JSX.Element {
+    const heading = React.createElement("h2", { className: SECTION_HEADING_CLASS }, "MCP tool activity");
+    const calls = React.createElement(StatCard, {
+        title: "MCP Tool Calls",
+        value: formatCount(metrics.mcpCalls),
+        subtitle: "MCP tool-call round trips"
+    });
+    const duration = React.createElement(StatCard, {
+        title: "P95 Tool-call Duration",
+        value: formatLatency(metrics.p95McpDurationMs),
+        subtitle: "MCP tool-call round trip"
+    });
+    const errors = React.createElement(StatCard, {
+        title: "MCP Tool Errors",
+        value: formatCount(metrics.mcpErrors),
+        subtitle: "Errored MCP tool calls"
+    });
+    const summary = React.createElement(StatGrid, { columns: 3 }, calls, duration, errors);
+    const data = usageBreakdownData(metrics.callsByTool, (item) => item.tool);
+    const toolChart = usageBarChartPanel(
+        "MCP Calls by Tool Name",
+        data,
+        "MCP calls by tool name",
+        "Tool-call telemetry not observed.",
+        "No MCP tool calls were observed in this time range.",
+        CHART_PALETTE.series3
+    );
+    const servers = renderMcpServersPanel(mcpInventory);
+    return React.createElement(React.Fragment, null, heading, summary, toolChart, servers);
+}
+
+function renderHistoricalMetrics(metrics: UsageMetricsData, mcpInventory: UsageMcpInventory | undefined): React.JSX.Element {
+    const requestSummary = usageRequestSummary(metrics);
+    const latencySummary = usageAttemptLatencySummary(metrics);
+    const requestCharts = usageRequestBreakdownCharts(metrics);
+    const reliability = renderReliabilityAndContextMetrics(metrics);
+    const providerHops = renderProviderHopMetrics(metrics);
+    const skillActivity = renderSkillActivity(metrics);
+    const mcpActivity = renderMcpToolActivity(metrics, mcpInventory);
+    const agentLaunches = renderAgentLaunchMetrics(metrics.agentLaunches);
+    const gitChanges = renderGitChangeMetrics(metrics.gitChanges);
     return React.createElement(
         React.Fragment,
         null,
-        React.createElement(
-            "div",
-            null,
-            React.createElement(
-                "h2",
-                {
-                    className: SECTION_HEADING_CLASS
-                },
-                "Requests & model usage"
-            ),
-            React.createElement(
-                StatGrid,
-                { columns: 4 },
-                React.createElement(StatCard, {
-                    title: "Logical Routed Requests",
-                    value: formatCount(metrics.logicalRequests),
-                    subtitle: "autodev.routed_request"
-                }),
-                React.createElement(StatCard, {
-                    title: "Input / Output Tokens",
-                    value: `${formatTokenCount(metrics.totalInputTokens)} / ${formatTokenCount(metrics.totalOutputTokens)}`,
-                    subtitle: "Physical attempt totals"
-                }),
-                React.createElement(StatCard, {
-                    title: "Cache-read Rate",
-                    value: formatCacheRate(metrics.cacheReadRate),
-                    subtitle: "Cached / Input tokens"
-                }),
-                React.createElement(StatCard, {
-                    title: "Estimated Cost",
-                    value: formatEstimatedCost(metrics.estimatedCostUsd),
-                    subtitle: "OpenLIT pricing estimate; not billed cost"
-                })
-            )
-        ),
-        React.createElement(
-            "div",
-            null,
-            React.createElement("h2", { className: SECTION_HEADING_CLASS }, "Attempt latency"),
-            // Where an attempt's time went: its whole duration, then -- from the
-            // bridges that report it -- the wait for the provider and the time on it.
-            React.createElement(
-                StatGrid,
-                { columns: 3 },
-                React.createElement(StatCard, {
-                    title: "P95 Latency",
-                    value: formatLatency(metrics.p95LatencyMs),
-                    subtitle: "Physical attempt duration"
-                }),
-                React.createElement(StatCard, {
-                    title: "P95 Provider Queue",
-                    value: formatLatency(metrics.p95ProviderQueueMs),
-                    subtitle: "Waiting for the provider, e.g. a free browser tab"
-                }),
-                React.createElement(StatCard, {
-                    title: "P95 Provider On-site",
-                    value: formatLatency(metrics.p95ProviderSiteMs),
-                    subtitle: "On the provider once it took the attempt"
-                })
-            )
-        ),
-        React.createElement(
-            "div",
-            { className: gridRowClass(2, "gap-6") },
-            React.createElement(
-                "div",
-                {
-                    className: LIST_PANEL_CLASS
-                },
-                React.createElement(
-                    "h3",
-                    {
-                        className: SECTION_HEADING_CLASS
-                    },
-                    "Requests by Agent Role"
-                ),
-                React.createElement(BarChart, {
-                    data:
-                        requestsByRole === null || requestsByRole === undefined
-                            ? null
-                            : requestsByRole.map((item) => ({
-                                  label: formatDimension(item.role),
-                                  value: item.count,
-                                  valueText: formatCount(item.count)
-                              })),
-                    label: "Logical routed requests by agent role",
-                    notObservedMessage: "Role telemetry not observed.",
-                    emptyMessage: "No logical requests were observed in this time range.",
-                    barClass: CHART_PALETTE.series1.bar,
-                    valueClass: CHART_PALETTE.series1.value
-                })
-            ),
-            React.createElement(
-                "div",
-                {
-                    className: LIST_PANEL_CLASS
-                },
-                React.createElement(
-                    "h3",
-                    {
-                        className: SECTION_HEADING_CLASS
-                    },
-                    "Physical Attempts by Provider"
-                ),
-                React.createElement(BarChart, {
-                    data:
-                        attemptsByProvider === null || attemptsByProvider === undefined
-                            ? null
-                            : attemptsByProvider.map((item) => ({
-                                  label: formatDimension(item.provider),
-                                  value: item.count,
-                                  valueText: formatCount(item.count)
-                              })),
-                    label: "Physical attempts by provider",
-                    notObservedMessage: "Provider attempt telemetry not observed.",
-                    emptyMessage: "No provider attempts were observed in this time range.",
-                    barClass: CHART_PALETTE.series2.bar,
-                    valueClass: CHART_PALETTE.series2.value
-                })
-            ),
-            React.createElement(
-                "div",
-                {
-                    className: LIST_PANEL_CLASS
-                },
-                React.createElement(
-                    "h3",
-                    {
-                        className: SECTION_HEADING_CLASS
-                    },
-                    "Requests by Model"
-                ),
-                React.createElement(BarChart, {
-                    data:
-                        requestsByModel === null || requestsByModel === undefined
-                            ? null
-                            : requestsByModel.map((item) => ({
-                                  label: formatDimension(item.model),
-                                  value: item.count,
-                                  valueText: formatCount(item.count)
-                              })),
-                    label: "Logical routed requests by model",
-                    notObservedMessage: "Requested model telemetry not observed.",
-                    emptyMessage: "No logical requests were observed in this time range.",
-                    barClass: CHART_PALETTE.series1.bar,
-                    valueClass: CHART_PALETTE.series1.value
-                })
-            ),
-            React.createElement(
-                "div",
-                {
-                    className: LIST_PANEL_CLASS
-                },
-                React.createElement(
-                    "h3",
-                    {
-                        className: SECTION_HEADING_CLASS
-                    },
-                    "Physical Attempts by Model"
-                ),
-                React.createElement(BarChart, {
-                    data:
-                        attemptsByModel === null || attemptsByModel === undefined
-                            ? null
-                            : attemptsByModel.map((item) => ({
-                                  label: formatDimension(item.model),
-                                  value: item.count,
-                                  valueText: formatCount(item.count)
-                              })),
-                    label: "Physical attempts by model",
-                    notObservedMessage: "Served model attempt telemetry not observed.",
-                    emptyMessage: "No provider attempts were observed in this time range.",
-                    barClass: CHART_PALETTE.series2.bar,
-                    valueClass: CHART_PALETTE.series2.value
-                })
-            )
-        ),
-        React.createElement(
-            "div",
-            null,
-            React.createElement(
-                "h2",
-                {
-                    className: SECTION_HEADING_CLASS
-                },
-                "Reliability & context"
-            ),
-            React.createElement(
-                "div",
-                { className: PAGE_SECTION_STACK_CLASS },
-                compactionUnsupportedFilters.length > 0
-                    ? React.createElement(
-                          "p",
-                          {
-                              className: CALLOUT_WARNING_CLASS,
-                              role: "status",
-                              "data-context-compaction-scope": NOT_APPLICABLE_STATUS
-                          },
-                          `Context compaction data is unavailable for the selected ${compactionUnsupportedFilters.join(" and ")} filter${compactionUnsupportedFilters.length === 1 ? "" : "s"}; this source attributes compactions to logical requests, not those dimensions.`
-                      )
-                    : null,
-                metrics.contextCompactionsBreakdownsPartial
-                    ? React.createElement(
-                          "p",
-                          {
-                              className: CALLOUT_WARNING_CLASS,
-                              role: "status",
-                              "data-context-compaction-breakdowns": "partial"
-                          },
-                          "A compaction breakdown reached its 20-row limit; the shown categories may be partial."
-                      )
-                    : null,
-                React.createElement(
-                    StatGrid,
-                    { columns: 4 },
-                    React.createElement(StatCard, {
-                        title: "Physical Attempts",
-                        value: formatCount(metrics.physicalAttempts),
-                        subtitle: "Provider/model attempt spans"
-                    }),
-                    React.createElement(StatCard, {
-                        title: "Failed Provider Attempts",
-                        value: formatCount(metrics.failedAttempts),
-                        subtitle: "GenAI attempt spans with error status"
-                    }),
-                    React.createElement(StatCard, {
-                        title: "Context Compactions",
-                        value: formatSignalCount(metrics.contextCompactions, compactionUnsupportedFilters),
-                        subtitle: "Source-confirmed logical requests"
-                    }),
-                    React.createElement(StatCard, {
-                        title: "Compactions per Request",
-                        value:
-                            metrics.contextCompactionRatePercent === null && compactionUnsupportedFilters.length > 0
-                                ? NOT_APPLICABLE_LABEL
-                                : formatCacheRate(metrics.contextCompactionRatePercent),
-                        subtitle: "Compactions / logical routed requests"
-                    })
-                ),
-                React.createElement(
-                    "div",
-                    { className: LIST_PANEL_CLASS },
-                    React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Context Compactions Over Time"),
-                    React.createElement(BarChart, {
-                        data:
-                            metrics.contextCompactionsOverTime === null
-                                ? null
-                                : metrics.contextCompactionsOverTime.map((item) => ({
-                                      label: item.bucket,
-                                      displayLabel: bucketDisplay(item.bucket, "Context compaction time bucket"),
-                                      value: item.count,
-                                      valueText: formatCount(item.count)
-                                  })),
-                        label: "Source-confirmed context compactions by time bucket",
-                        notObservedMessage: panelUnavailableMessage("Compaction time-series data", compactionUnsupportedFilters),
-                        emptyMessage: CONTEXT_COMPACTION_EMPTY_MESSAGE,
-                        barClass: CHART_PALETTE.series3.bar,
-                        valueClass: CHART_PALETTE.series3.value
-                    })
-                ),
-                React.createElement(
-                    "div",
-                    { className: gridRowClass(2, "gap-6") },
-                    React.createElement(
-                        "div",
-                        { className: LIST_PANEL_CLASS },
-                        React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Context Compactions by Workspace"),
-                        React.createElement(BarChart, {
-                            data:
-                                metrics.contextCompactionsByWorkspace === null
-                                    ? null
-                                    : metrics.contextCompactionsByWorkspace.map((item) => ({
-                                          label: formatDimension(item.name),
-                                          value: item.count,
-                                          valueText: formatCount(item.count)
-                                      })),
-                            label: "Source-confirmed context compactions by workspace",
-                            notObservedMessage: panelUnavailableMessage("Workspace compaction breakdown", compactionUnsupportedFilters),
-                            emptyMessage: CONTEXT_COMPACTION_EMPTY_MESSAGE,
-                            barClass: CHART_PALETTE.series1.bar,
-                            valueClass: CHART_PALETTE.series1.value
-                        })
-                    ),
-                    React.createElement(
-                        "div",
-                        { className: LIST_PANEL_CLASS },
-                        React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Context Compactions by Requested Model"),
-                        React.createElement(BarChart, {
-                            data:
-                                metrics.contextCompactionsByModel === null
-                                    ? null
-                                    : metrics.contextCompactionsByModel.map((item) => ({
-                                          label: formatDimension(item.name),
-                                          value: item.count,
-                                          valueText: formatCount(item.count)
-                                      })),
-                            label: "Source-confirmed context compactions by requested model",
-                            notObservedMessage: panelUnavailableMessage("Requested-model compaction breakdown", compactionUnsupportedFilters),
-                            emptyMessage: CONTEXT_COMPACTION_EMPTY_MESSAGE,
-                            barClass: CHART_PALETTE.series2.bar,
-                            valueClass: CHART_PALETTE.series2.value
-                        })
-                    ),
-                    React.createElement(
-                        "div",
-                        { className: LIST_PANEL_CLASS },
-                        React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Context Compactions by Agent Role"),
-                        React.createElement(BarChart, {
-                            data:
-                                metrics.contextCompactionsByAgent === null
-                                    ? null
-                                    : metrics.contextCompactionsByAgent.map((item) => ({
-                                          label: formatDimension(item.name),
-                                          value: item.count,
-                                          valueText: formatCount(item.count)
-                                      })),
-                            label: "Source-confirmed context compactions by agent role",
-                            notObservedMessage: panelUnavailableMessage("Agent-role compaction breakdown", compactionUnsupportedFilters),
-                            emptyMessage: CONTEXT_COMPACTION_EMPTY_MESSAGE,
-                            barClass: CHART_PALETTE.series4.bar,
-                            valueClass: CHART_PALETTE.series4.value
-                        })
-                    ),
-                    React.createElement(
-                        "div",
-                        { className: LIST_PANEL_CLASS },
-                        React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Context Compactions by Provider"),
-                        React.createElement(BarChart, {
-                            data:
-                                metrics.contextCompactionsByProvider === null
-                                    ? null
-                                    : metrics.contextCompactionsByProvider.map((item) => ({
-                                          label: formatDimension(item.name),
-                                          value: item.count,
-                                          valueText: formatCount(item.count)
-                                      })),
-                            label: "Source-confirmed context compactions by the provider that served them",
-                            notObservedMessage: panelUnavailableMessage("Provider compaction breakdown", compactionUnsupportedFilters),
-                            emptyMessage: CONTEXT_COMPACTION_EMPTY_MESSAGE,
-                            barClass: CHART_PALETTE.series5.bar,
-                            valueClass: CHART_PALETTE.series5.value
-                        })
-                    )
-                ),
-                React.createElement(
-                    "div",
-                    { className: LIST_PANEL_CLASS },
-                    React.createElement(
-                        "h3",
-                        {
-                            className: SECTION_HEADING_CLASS
-                        },
-                        "Failed attempts by provider"
-                    ),
-                    React.createElement(BarChart, {
-                        data:
-                            attemptErrorsByProvider === null || attemptErrorsByProvider === undefined
-                                ? null
-                                : attemptErrorsByProvider.map((item) => ({
-                                      label: formatDimension(item.provider),
-                                      value: item.count,
-                                      valueText: formatCount(item.count)
-                                  })),
-                        label: "Failed provider attempts",
-                        notObservedMessage: "Provider failure telemetry not observed.",
-                        emptyMessage: "No failed provider attempts were observed in this time range.",
-                        barClass: CHART_PALETTE.series5.bar,
-                        valueClass: CHART_PALETTE.series5.value
-                    })
-                )
-            )
-        ),
-        renderProviderHopMetrics(metrics),
-        React.createElement(
-            "div",
-            { className: LIST_PANEL_CLASS },
-            React.createElement(
-                "h2",
-                {
-                    className: SECTION_HEADING_CLASS
-                },
-                "Skill activity"
-            ),
-            React.createElement(BarChart, {
-                data:
-                    skillEventsByEvent === null || skillEventsByEvent === undefined
-                        ? null
-                        : skillEventsByEvent.map((item) => ({
-                              label: formatDimension(item.event),
-                              value: item.count,
-                              valueText: formatCount(item.count)
-                          })),
-                label: "Skill observations by event",
-                notObservedMessage: "Skill telemetry not observed.",
-                emptyMessage: "No skill observations were reported in this time range.",
-                barClass: CHART_PALETTE.series4.bar,
-                valueClass: CHART_PALETTE.series4.value
-            })
-        ),
-        React.createElement(
-            "div",
-            null,
-            React.createElement(
-                "h2",
-                {
-                    className: SECTION_HEADING_CLASS
-                },
-                "MCP tool activity"
-            ),
-            React.createElement(
-                StatGrid,
-                { columns: 3 },
-                React.createElement(StatCard, {
-                    title: "MCP Tool Calls",
-                    value: formatCount(metrics.mcpCalls),
-                    subtitle: "MCP tool-call round trips"
-                }),
-                React.createElement(StatCard, {
-                    title: "P95 Tool-call Duration",
-                    value: formatLatency(metrics.p95McpDurationMs),
-                    subtitle: "MCP tool-call round trip"
-                }),
-                React.createElement(StatCard, {
-                    title: "MCP Tool Errors",
-                    value: formatCount(metrics.mcpErrors),
-                    subtitle: "Errored MCP tool calls"
-                })
-            )
-        ),
-        React.createElement(
-            "div",
-            {
-                className: LIST_PANEL_CLASS
-            },
-            React.createElement(
-                "h3",
-                {
-                    className: SECTION_HEADING_CLASS
-                },
-                "MCP Calls by Tool Name"
-            ),
-            React.createElement(BarChart, {
-                data:
-                    callsByTool === null || callsByTool === undefined
-                        ? null
-                        : callsByTool.map((item) => ({
-                              label: formatDimension(item.tool),
-                              value: item.count,
-                              valueText: formatCount(item.count)
-                          })),
-                label: "MCP calls by tool name",
-                notObservedMessage: "Tool-call telemetry not observed.",
-                emptyMessage: "No MCP tool calls were observed in this time range.",
-                barClass: CHART_PALETTE.series3.bar,
-                valueClass: CHART_PALETTE.series3.value
-            })
-        ),
-        renderMcpServersPanel(mcpInventory),
-        renderAgentLaunchMetrics(metrics.agentLaunches),
-        renderGitChangeMetrics(metrics.gitChanges)
+        requestSummary,
+        latencySummary,
+        requestCharts,
+        reliability,
+        providerHops,
+        skillActivity,
+        mcpActivity,
+        agentLaunches,
+        gitChanges
     );
 }
 
@@ -2313,7 +2194,7 @@ function bucketDisplay(bucket: string, label: string): React.ReactNode | undefin
     return value === null ? undefined : React.createElement(InstantDisplay, { value, label });
 }
 
-function usageMetricsObserved(metrics: UsageMetricsData | undefined): boolean {
+function areUsageMetricsObserved(metrics: UsageMetricsData | undefined): boolean {
     if (metrics === undefined) return false;
     const signals: readonly unknown[] = [
         metrics.logicalRequests,
@@ -2355,6 +2236,150 @@ function usageMetricsObserved(metrics: UsageMetricsData | undefined): boolean {
     return metrics.gitChanges.status === "observed" || metrics.agentLaunches.status === "observed" || signals.some((value) => value !== null);
 }
 
+type UsageBodyProperties = Omit<
+    Pick<
+        UsageViewProperties,
+        | "activeMcpRuntime"
+        | "activeSessions"
+        | "executionScope"
+        | "executionView"
+        | "fleetView"
+        | "metrics"
+        | "mcpInventory"
+        | "sessionView"
+        | "traceList"
+        | "traceLookup"
+    >,
+    never
+> & {
+    readonly selection: UsageFilterSelection;
+    readonly isActiveSessions: boolean;
+    readonly isDetailScoped: boolean;
+};
+
+function renderUsageFilterBar(
+    selection: UsageFilterSelection,
+    filterOptions: UsageFilterOptions,
+    selectedValues: UsageFilterSelection["values"],
+    isActiveSessions: boolean,
+    isDetailScoped: boolean,
+    executionScope: UsageViewProperties["executionScope"],
+    sessionScope: UsageViewProperties["sessionScope"],
+    todayUtc: string
+): React.JSX.Element {
+    const scopeSelect = React.createElement(isActiveSessions ? AutoSubmitSelectField : SelectField, {
+        name: "range",
+        // Not "Time range": this control now holds a selection that is
+        // not a time range, and a label that promises only a window
+        // would misdescribe one of its own options.
+        label: "Usage scope:",
+        defaultValue: selection.range,
+        options: [
+            { value: "ACTIVE_SESSIONS", label: "Active sessions" },
+            { value: "24H", label: "Last 24 hours" },
+            { value: "7D", label: "Last 7 days" },
+            { value: "1M", label: "Last 30 days" },
+            { value: "3M", label: "Last 90 days" },
+            { value: "CUSTOM", label: "Custom range" }
+        ]
+    });
+    const rangeField = React.createElement("div", { className: FIELD_GROUP_CLASS }, scopeSelect);
+    const rangeAndMeta = React.createElement(
+        "div",
+        { className: "flex min-w-0 flex-wrap gap-3 items-center" },
+        rangeField,
+        renderScopeMeta(selection, isActiveSessions, todayUtc)
+    );
+    const searchInput = React.createElement(TextField, {
+        id: "usage-session-id",
+        name: "sessionId",
+        label: "Search by ID:",
+        hideLabel: true,
+        defaultValue: executionScope?.id ?? sessionScope?.rawSessionId ?? "",
+        placeholder: "Session, thread, task or goal ID",
+        maxLength: 128,
+        className: "min-w-48 basis-56",
+        testId: "usage-session-id"
+    });
+    const clearHref = isDetailScoped ? usageHref(selection) : undefined;
+    const clearSessionLink =
+        clearHref === undefined
+            ? null
+            : React.createElement(
+                  NavigationLink,
+                  {
+                      href: clearHref,
+                      className: ACTION_LINK_CLASS,
+                      dataAttributes: { "data-usage-clear-session": "true" }
+                  },
+                  executionScope ? "Clear search" : "Clear session"
+              );
+    const additionalFilters = isDetailScoped ? null : renderFilterControls(isActiveSessions, filterOptions, selectedValues);
+
+    return React.createElement(
+        FilterBar,
+        {
+            label: "Usage filters",
+            action: "/usage",
+            submitTestId: "usage-apply",
+            submitMode: isActiveSessions ? "on-change" : "explicit"
+        },
+        rangeAndMeta,
+        React.createElement("input", { type: "hidden", name: "lookup", value: "1" }),
+        searchInput,
+        clearSessionLink,
+        additionalFilters
+    );
+}
+
+function renderSessionFleetFilterNotice(
+    selection: UsageFilterSelection,
+    isSessionScoped: boolean
+): React.ReactNode {
+    if (!isSessionScoped) return null;
+    const leftoverFilters = Object.entries(selection.values).filter(([, values]) => (values ?? []).length > 0);
+    if (leftoverFilters.length === 0) return null;
+
+    const filterNames = leftoverFilters.map(([name]) => name).join(", ");
+    return React.createElement(
+        "p",
+        { className: CALLOUT_WARNING_CLASS, role: "status" },
+        `This page is scoped to one session, so the fleet filters (${filterNames}) are not applied. Clear the session to use them.`
+    );
+}
+
+function renderUsageBody({
+    isActiveSessions,
+    isDetailScoped,
+    activeSessions,
+    activeMcpRuntime,
+    executionScope,
+    executionView,
+    fleetView,
+    mcpInventory,
+    metrics,
+    selection,
+    sessionView,
+    traceList,
+    traceLookup
+}: UsageBodyProperties): React.ReactNode {
+    if (isDetailScoped) return executionScope ? executionView : sessionView;
+
+    const traceDetail = !isActiveSessions && traceLookup ? renderTraceLookup(traceLookup, selection) : null;
+    const activeSessionView = isActiveSessions ? renderActiveSessionsScope(activeSessions, activeMcpRuntime) : null;
+    const history =
+        isActiveSessions || metrics === undefined
+            ? null
+            : React.createElement(
+                  React.Fragment,
+                  null,
+                  renderHistoricalMetrics(metrics, mcpInventory),
+                  renderRecentAttempts(traceList, selection)
+              );
+
+    return React.createElement(React.Fragment, null, fleetView, traceDetail, activeSessionView, history);
+}
+
 export function UsageView({
     metrics,
     filterOptions = UNKNOWN_FILTER_OPTIONS,
@@ -2377,13 +2402,41 @@ export function UsageView({
     // anything here. Rendering them would offer an operator a control that cannot
     // affect the reading in front of them.
     const isActiveSessions = selection.range === "ACTIVE_SESSIONS";
-    const isObserved = usageMetricsObserved(metrics);
+    const isObserved = areUsageMetricsObserved(metrics);
     // A session scope replaces the fleet body entirely: the page is about one
     // session, and the fleet-wide metrics would be a different question answered
     // beside it.
     const isSessionScoped = sessionScope !== undefined;
     const isDetailScoped = isSessionScoped || executionScope !== undefined;
-    const leftoverFleetFilters = Object.entries(selectedValues).filter(([, values]) => (values ?? []).length > 0);
+
+    const filterBar = renderUsageFilterBar(
+        selection,
+        filterOptions,
+        selectedValues,
+        isActiveSessions,
+        isDetailScoped,
+        executionScope,
+        sessionScope,
+        todayUtc
+    );
+    const sessionFilterNotice = renderSessionFleetFilterNotice(selection, isSessionScoped);
+    const freshnessControls =
+        isDetailScoped || freshness === undefined ? null : React.createElement(UsageFreshnessControls, freshness);
+    const usageBody = renderUsageBody({
+        isActiveSessions,
+        isDetailScoped,
+        activeSessions,
+        activeMcpRuntime,
+        executionScope,
+        executionView,
+        fleetView,
+        mcpInventory,
+        metrics,
+        selection,
+        sessionView,
+        traceList,
+        traceLookup
+    });
 
     return React.createElement(
         PageBody,
@@ -2392,94 +2445,12 @@ export function UsageView({
             attributes: {
                 "data-usage-observed": isObserved ? "true" : "false",
                 "data-usage-session-scoped": isSessionScoped ? "true" : "false",
-                ...(executionScope ? { "data-usage-execution-scoped": executionScope.kind } : {})
+                ...(executionScope && { "data-usage-execution-scoped": executionScope.kind })
             }
         },
-        React.createElement(
-            FilterBar,
-            {
-                label: "Usage filters",
-                action: "/usage",
-                submitTestId: "usage-apply",
-                submitMode: isActiveSessions ? "on-change" : "explicit"
-            },
-            React.createElement(
-                "div",
-                { className: "flex min-w-0 flex-wrap gap-3 items-center" },
-                React.createElement(
-                    "div",
-                    { className: FIELD_GROUP_CLASS },
-                    React.createElement(isActiveSessions ? AutoSubmitSelectField : SelectField, {
-                        name: "range",
-                        // Not "Time range": this control now holds a selection that is
-                        // not a time range, and a label that promises only a window
-                        // would misdescribe one of its own options.
-                        label: "Usage scope:",
-                        defaultValue: selection.range,
-                        options: [
-                            { value: "ACTIVE_SESSIONS", label: "Active sessions" },
-                            { value: "24H", label: "Last 24 hours" },
-                            { value: "7D", label: "Last 7 days" },
-                            { value: "1M", label: "Last 30 days" },
-                            { value: "3M", label: "Last 90 days" },
-                            { value: "CUSTOM", label: "Custom range" }
-                        ]
-                    })
-                ),
-                renderScopeMeta(selection, isActiveSessions, todayUtc)
-            ),
-            React.createElement("input", { type: "hidden", name: "lookup", value: "1" }),
-            React.createElement(TextField, {
-                id: "usage-session-id",
-                name: "sessionId",
-                label: "Search by ID:",
-                hideLabel: true,
-                defaultValue: executionScope?.id ?? sessionScope?.rawSessionId ?? "",
-                placeholder: "Session, thread, task or goal ID",
-                maxLength: 128,
-                className: "min-w-48 basis-56",
-                testId: "usage-session-id"
-            }),
-            isDetailScoped
-                ? React.createElement(
-                      NavigationLink,
-                      {
-                          href: usageHref(selection),
-                          className: ACTION_LINK_CLASS,
-                          dataAttributes: { "data-usage-clear-session": "true" }
-                      },
-                      executionScope ? "Clear search" : "Clear session"
-                  )
-                : null,
-            isDetailScoped ? null : renderFilterControls(isActiveSessions, filterOptions, selectedValues)
-        ),
-        isSessionScoped && leftoverFleetFilters.length > 0
-            ? React.createElement(
-                  "p",
-                  { className: CALLOUT_WARNING_CLASS, role: "status" },
-                  `This page is scoped to one session, so the fleet filters (${leftoverFleetFilters
-                      .map(([name]) => name)
-                      .join(", ")}) are not applied. Clear the session to use them.`
-              )
-            : null,
-        isDetailScoped || freshness === undefined ? null : React.createElement(UsageFreshnessControls, freshness),
-        isDetailScoped
-            ? executionScope ? executionView : sessionView
-            : React.createElement(
-                  React.Fragment,
-                  null,
-                  fleetView,
-                  !isActiveSessions && traceLookup ? renderTraceLookup(traceLookup, selection) : null,
-                  isActiveSessions
-                      ? renderActiveSessionsScope(activeSessions, activeMcpRuntime)
-                      : metrics === undefined
-                        ? null
-                        : React.createElement(
-                              React.Fragment,
-                              null,
-                              renderHistoricalMetrics(metrics, mcpInventory),
-                              renderRecentAttempts(traceList, selection)
-                          )
-              )
+        filterBar,
+        sessionFilterNotice,
+        freshnessControls,
+        usageBody
     );
 }

@@ -363,7 +363,8 @@ test("ACP pin ledger attributes threads without router events, discovers child A
         writeFileSync(realPins, "{}");
         const symlinkPins = path.join(runDirectory, "acp-pins.json");
         writeFileSync(symlinkPins, "{}");
-        await import("node:fs/promises").then(({ unlink }) => unlink(symlinkPins));
+        const { unlink } = await import("node:fs/promises");
+        await unlink(symlinkPins);
         symlinkSync(realPins, symlinkPins);
         const symlinkedReport = await report(home, emptyRouterLog, { id: ROOT });
         assert.equal(symlinkedReport.acpPins, undefined);

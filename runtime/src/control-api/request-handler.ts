@@ -94,7 +94,7 @@ import {
     type ReconciliationView,
     type SkillScopeFacts,
     type ToolCatalogItem,
-    workspaceConfigurationHealth,
+    workspaceConfigHealth,
     type WorkspaceRuntimeAvailability
 } from "@simulatorlife/autodev-core";
 import {
@@ -218,25 +218,25 @@ export type ControlApiDiagnosticsHandler = (
     repositoryRoot: string | undefined
 ) => Promise<boolean>;
 
-let diagnosticsHandler: ControlApiDiagnosticsHandler | null = null;
+
 
 /**
 Register the Control API's session-diagnostics routes.
 */
 export function setControlApiDiagnosticsHandler(handler: ControlApiDiagnosticsHandler | null): void {
-    diagnosticsHandler = handler;
+    controlApiSources.diagnosticsHandler = handler;
 }
 
 /**
 Answer a diagnostics request, when the family is registered.
 */
-function respondDiagnosticsRoute(
+function isRespondDiagnosticsRoute(
     request: IncomingMessage,
     response: ServerResponse,
     pathname: string,
     options: ControlApiRequestOptions
 ): Promise<boolean> {
-    const handler = diagnosticsHandler;
+    const handler = controlApiSources.diagnosticsHandler;
     if (handler === null) return Promise.resolve(false);
     return handler(request, response, pathname, options.codexHome, options.repositoryRoot);
 }
@@ -401,8 +401,8 @@ difference this distinction buys: an absent model has *unobserved* levels, so
 the Runtime cannot say it supports no effort, only that no catalog states
 which efforts it supports.
 */
-function providerReasoningLevels(provider: string, repositoryRoot: string = DEFAULT_REPO_ROOT): Map<string, ModelCatalogReasoningInfo> {
-    return catalogReasoningLevels(providerCatalogPath(provider, repositoryRoot));
+function providerReasoningLevels(provider: string): Map<string, ModelCatalogReasoningInfo> {
+    return catalogReasoningLevels(providerCatalogPath(provider));
 }
 
 /**
@@ -545,14 +545,14 @@ function actorSet(value: string | undefined): Set<string> {
 
 export function getControlApiAvailability(environment: NodeJS.ProcessEnv = process.env): ControlApiAvailability {
     const serviceToken = environment.AUTODEV_CONTROL_API_TOKEN?.trim() ?? "";
-    const viewers = actorSet(environment.AUTODEV_CONTROL_VIEWERS);
-    const operators = actorSet(environment.AUTODEV_CONTROL_OPERATORS);
     if (!serviceToken) {
         return {
             enabled: false,
             reason: "Configure AUTODEV_CONTROL_API_TOKEN."
         };
     }
+    const viewers = actorSet(environment.AUTODEV_CONTROL_VIEWERS);
+    const operators = actorSet(environment.AUTODEV_CONTROL_OPERATORS);
     // A private, service-authenticated request from the Console is the local
     // single-user identity. Explicit actor allowlists replace this local mode.
     if (viewers.size === 0 && operators.size === 0) operators.add(LOCAL_CONTROL_API_ACTOR);
@@ -570,7 +570,7 @@ function actorClaim(request: IncomingMessage): string | null {
     return actor && ACTOR_ID_PATTERN.test(actor) ? actor : null;
 }
 
-function secretMatches(actual: string, expected: string): boolean {
+function isSecretMatches(actual: string, expected: string): boolean {
     const a = Buffer.from(actual);
     const b = Buffer.from(expected);
     return a.length === b.length && timingSafeEqual(a, b);
@@ -589,7 +589,7 @@ export function authorizeControlApiRequest(
         };
     }
     const authorization = header(request, "authorization");
-    if (!authorization || !secretMatches(authorization, "Bearer " + availability.config.serviceToken)) {
+    if (!authorization || !isSecretMatches(authorization, "Bearer " + availability.config.serviceToken)) {
         return {
             authorized: false,
             status: 401,
@@ -749,19 +749,30 @@ Canonical session identities derived from the same live activity source.
 */
 export type ControlApiLiveSessionsSource = (now: number) => ControlApiLiveSessions;
 
-let providerHealthSource: ControlApiProviderHealthSource | null = null;
-let providerCheckSource: ControlApiProviderCheckSource | null = null;
-let providerQuotaAxiSource: (() => QuotaAxiReport | null) | null = null;
+
+
+
+
+const controlApiSources = {
+    diagnosticsHandler: null as ControlApiDiagnosticsHandler | null,
+    providerHealthSource: null as ControlApiProviderHealthSource | null,
+    providerCheckSource: null as ControlApiProviderCheckSource | null,
+    providerQuotaAxiSource: null as (() => QuotaAxiReport | null) | null,
+    liveAgentCountsSource: null as ControlApiLiveAgentCountsSource | null,
+    liveSessionsSource: null as ControlApiLiveSessionsSource | null,
+    providerModelDiscoverySource: null as (() => ControlApiProviderModelsResponse) | null,
+    providerCliVersionSource: null as (() => ControlApiProviderVersionsResponse) | null
+};
 
 /**
 The router registers its provider check here; a standalone Control API has none.
 */
 export function setControlApiProviderCheckSource(source: ControlApiProviderCheckSource | null): void {
-    providerCheckSource = source;
+    controlApiSources.providerCheckSource = source;
 }
-let liveAgentCountsSource: ControlApiLiveAgentCountsSource | null = null;
-let liveSessionsSource: ControlApiLiveSessionsSource | null = null;
-let providerModelDiscoverySource: (() => ControlApiProviderModelsResponse) | null = null;
+
+
+
 
 /**
 The router registers its live per-provider evidence here. Without a
@@ -769,14 +780,14 @@ registered source (for example a standalone Control API in tests) provider
 health is reported as unobserved rather than healthy.
 */
 export function setControlApiProviderHealthSource(source: ControlApiProviderHealthSource | null): void {
-    providerHealthSource = source;
+    controlApiSources.providerHealthSource = source;
 }
 
 /**
 Publish quota-axi's report without reshaping its provider-owned fields.
 */
 export function setControlApiProviderQuotaAxiSource(source: (() => QuotaAxiReport | null) | null): void {
-    providerQuotaAxiSource = source;
+    controlApiSources.providerQuotaAxiSource = source;
 }
 
 /**
@@ -784,24 +795,24 @@ The router registers its live activity projection here. A standalone Control
 API has no live evidence and reports `null` rather than an observed zero.
 */
 export function setControlApiLiveAgentCountsSource(source: ControlApiLiveAgentCountsSource | null): void {
-    liveAgentCountsSource = source;
+    controlApiSources.liveAgentCountsSource = source;
 }
 
 /**
 Register the source-confirmed, bounded live-session projection.
 */
 export function setControlApiLiveSessionsSource(source: ControlApiLiveSessionsSource | null): void {
-    liveSessionsSource = source;
+    controlApiSources.liveSessionsSource = source;
 }
 
 /**
 Register the Runtime-owned provider model discovery snapshot.
 */
 export function setControlApiProviderModelDiscoverySource(source: (() => ControlApiProviderModelsResponse) | null): void {
-    providerModelDiscoverySource = source;
+    controlApiSources.providerModelDiscoverySource = source;
 }
 
-let providerCliVersionSource: (() => ControlApiProviderVersionsResponse) | null = null;
+
 
 /**
 Register the Runtime-owned provider CLI version snapshot.
@@ -811,7 +822,7 @@ it says so for every provider rather than reporting a version it did not
 read.
 */
 export function setControlApiProviderCliVersionSource(source: (() => ControlApiProviderVersionsResponse) | null): void {
-    providerCliVersionSource = source;
+    controlApiSources.providerCliVersionSource = source;
 }
 
 function providerRoleConvergence(provider: string, role: ProviderRole): ReconciliationStatus {
@@ -998,7 +1009,7 @@ function agentModelsView(provider: string, priorities: ControlApiProviderRecord[
 function providersView(now: number): Record<string, unknown> {
     const names = ROUTING_POLICY.providerIds();
     const reasoningEffort = ROUTING_POLICY.config.orchestrator.reasoningEffort;
-    const health = providerHealthSource?.(now) ?? null;
+    const health = controlApiSources.providerHealthSource?.(now) ?? null;
     const providers = names.map((provider) => {
         const route = ROUTES.find((entry) => entry.provider === provider) ?? null;
         const isDisabled = !ROUTING_POLICY.isProviderEnabled(provider);
@@ -1077,7 +1088,7 @@ function providersView(now: number): Record<string, unknown> {
     return {
         schema: "autodev-control-providers-v5",
         orchestratorTier: ROUTING_POLICY.config.orchestrator.tier,
-        quotaAxi: providerQuotaAxiSource?.() ?? null,
+        quotaAxi: controlApiSources.providerQuotaAxiSource?.() ?? null,
         tiers: Object.entries(ROUTING_POLICY.effectiveTierGroups()).map(([tier, groups]) => ({ tier, groups })),
         providers
     } satisfies ControlApiProvidersResponse;
@@ -1709,36 +1720,34 @@ function mergeRuleSyncDeclaredTools(catalog: Map<string, ToolCatalogSource>, rul
 }
 
 function toolCatalogItems(catalog: Map<string, ToolCatalogSource>): ToolCatalogItem[] {
-    return Array.from(catalog.values())
-        .map((item) => {
-            const exposedRoles = Array.from(item.exposedRoles).sort(CONTROL_API_COLLATOR.compare);
-            const canonicalEditSurface =
-                item.sourceAuthority === "codex-native"
-                    ? {
-                          section: "agents" as const,
-                          identifier: "any",
-                          label: "Provider role exposure"
-                      }
-                    : item.server
-                      ? {
-                            section: "mcps" as const,
-                            identifier: item.server,
-                            label: `MCP ${item.server}`
-                        }
-                      : undefined;
-            return {
-                name: item.name,
-                source: item.source,
-                sourceAuthority: item.sourceAuthority,
-                ...(item.server && { server: item.server }),
-                exposedRoles,
-                availability: item.availability,
-                ...(canonicalEditSurface && { canonicalEditSurface })
-            };
-        })
-        .sort((left, right) =>
-            CONTROL_API_COLLATOR.compare(`${left.source}:${left.server ?? ""}:${left.name}`, `${right.source}:${right.server ?? ""}:${right.name}`)
-        );
+    return Array.from(catalog.values(), (item) => {
+        const exposedRoles = Array.from(item.exposedRoles).sort(CONTROL_API_COLLATOR.compare);
+        const canonicalEditSurface =
+            item.sourceAuthority === "codex-native"
+                ? {
+                      section: "agents" as const,
+                      identifier: "any",
+                      label: "Provider role exposure"
+                  }
+                : item.server
+                  ? {
+                        section: "mcps" as const,
+                        identifier: item.server,
+                        label: `MCP ${item.server}`
+                    }
+                  : undefined;
+        return {
+            name: item.name,
+            source: item.source,
+            sourceAuthority: item.sourceAuthority,
+            ...(item.server && { server: item.server }),
+            exposedRoles,
+            availability: item.availability,
+            ...(canonicalEditSurface && { canonicalEditSurface })
+        };
+    }).sort((left, right) =>
+        CONTROL_API_COLLATOR.compare(`${left.source}:${left.server ?? ""}:${left.name}`, `${right.source}:${right.server ?? ""}:${right.name}`)
+    );
 }
 
 function deriveCoverage(
@@ -1748,9 +1757,7 @@ function deriveCoverage(
     if (catalog.size === 0) {
         return rulesyncValidity === "valid" ? "unavailable" : "unknown";
     }
-    const hasRulesyncBacked = Array.from(catalog.values()).some(
-        (entry) => entry.sourceAuthority === "rulesync-mcp" || entry.sourceAuthority === "rulesync-plugin"
-    );
+    const hasRulesyncBacked = catalog.values().some((entry) => entry.sourceAuthority === "rulesync-mcp" || entry.sourceAuthority === "rulesync-plugin");
     if (hasRulesyncBacked) return "complete";
     return "partial";
 }
@@ -1977,8 +1984,8 @@ function runtimeView(now: number): Record<string, unknown> {
         lifecycle: runtime.getLifecycleStatus(),
         concurrency: getDefaultConcurrencyManager().concurrencyStatus(now),
         inFlightRequestCount: runtime.activeRequestCount,
-        liveAgents: liveAgentCountsSource?.(now) ?? null,
-        liveSessions: liveSessionsSource?.(now) ?? null
+        liveAgents: controlApiSources.liveAgentCountsSource?.(now) ?? null,
+        liveSessions: controlApiSources.liveSessionsSource?.(now) ?? null
     } satisfies ControlApiRuntimeResponse;
 }
 
@@ -2074,7 +2081,7 @@ function workspaceConfigDiff(arguments_: {
 
 function workspacesView(repositoryRoot?: string): Record<string, unknown> {
     const catalog = new ConfigRepository(repositoryRoot).readWorkspaceCatalog();
-    const liveAgents = liveAgentCountsSource?.(Date.now()) ?? null;
+    const liveAgents = controlApiSources.liveAgentCountsSource?.(Date.now()) ?? null;
     const knownRoles = configuredAgentRoleNames();
     return {
         schema: "autodev-control-workspaces-v3",
@@ -2093,7 +2100,7 @@ function workspacesView(repositoryRoot?: string): Record<string, unknown> {
             catalog.status === "valid"
                 ? catalog.workspaces.map((workspace) => ({
                       ...workspace,
-                      configuration: workspaceConfigurationHealth(workspace, knownRoles),
+                      configuration: workspaceConfigHealth(workspace, knownRoles),
                       runtime: workspaceRuntimeAvailability(workspace.id, liveAgents)
                   }))
                 : []
@@ -2214,7 +2221,7 @@ async function patchWorkspace(
     }
 
     const knownRoles = configuredAgentRoleNames();
-    const liveAgents = liveAgentCountsSource?.(Date.now()) ?? null;
+    const liveAgents = controlApiSources.liveAgentCountsSource?.(Date.now()) ?? null;
     auditMutation({
         actor: actor.actor,
         actorVerified: true,
@@ -2234,7 +2241,7 @@ async function patchWorkspace(
             changed: written.changed,
             workspace: {
                 ...written.workspace,
-                configuration: workspaceConfigurationHealth(written.workspace, knownRoles),
+                configuration: workspaceConfigHealth(written.workspace, knownRoles),
                 runtime: workspaceRuntimeAvailability(written.workspace.id, liveAgents)
             },
             // The observation is a second read of the canonical catalog, so a
@@ -2269,14 +2276,14 @@ async function evaluationsView(): Promise<ControlApiEvaluationsResponse> {
     } satisfies ControlApiEvaluationsResponse;
 }
 
-function agentEnablementRevision(role: string, alias: string, enabled: boolean, generation: number): string {
+function agentEnablementRevision(role: string, alias: string, isEnabled: boolean, generation: number): string {
     return createHash("sha256")
         .update(
             JSON.stringify({
                 kind: "agent-enable-v1",
                 role,
                 alias,
-                enabled,
+                isEnabled,
                 generation
             })
         )
@@ -2319,7 +2326,7 @@ function agentStatus(role: string, hasPrompt: boolean, allowedProviders: readonl
     if (enablement.kind === "unavailable" || !enablement.enabled) {
         return "unavailable";
     }
-    const health = providerHealthSource?.(Date.now()) ?? null;
+    const health = controlApiSources.providerHealthSource?.(Date.now()) ?? null;
     const eligibleProviders = allowedProviders.filter((provider) => {
         if (!ROUTING_POLICY.isProviderEnabled(provider)) return false;
         const route = ROUTES.find((entry) => entry.provider === provider);
@@ -2551,7 +2558,7 @@ function agentDetailView(role: string, repositoryRoot: string = DEFAULT_REPO_ROO
 }
 
 function providerModelsView(): ControlApiProviderModelsResponse {
-    const discovery = providerModelDiscoverySource?.();
+    const discovery = controlApiSources.providerModelDiscoverySource?.();
     if (discovery) return discovery;
     const providers = ROUTING_POLICY.providerIds().map((provider) => ({
         provider,
@@ -2570,7 +2577,7 @@ function providerModelsView(): ControlApiProviderModelsResponse {
 }
 
 function providerVersionsView(): ControlApiProviderVersionsResponse {
-    const versions = providerCliVersionSource?.();
+    const versions = controlApiSources.providerCliVersionSource?.();
     if (versions) return versions;
     const providers = ROUTING_POLICY.providerIds().map((provider) => ({
         provider,
@@ -2590,7 +2597,7 @@ function providerVersionsView(): ControlApiProviderVersionsResponse {
 }
 
 function providerDiscoveryFor(provider: string): ControlApiProviderModelDiscovery | null {
-    return providerModelDiscoverySource?.().providers.find((entry) => entry.provider === provider)?.discovery ?? null;
+    return controlApiSources.providerModelDiscoverySource?.().providers.find((entry) => entry.provider === provider)?.discovery ?? null;
 }
 
 function hasSelectableProviderModel(provider: string, model: string): boolean {
@@ -2628,7 +2635,7 @@ function modelsView(repositoryRoot: string = DEFAULT_REPO_ROOT): Record<string, 
             tiers: entry.tiers
         });
     }
-    const discovery = providerModelDiscoverySource?.();
+    const discovery = controlApiSources.providerModelDiscoverySource?.();
     const discoveryStatus = new Map((discovery?.providers ?? []).map((entry) => [entry.provider, entry.discovery.status]));
     const currentlyRouteableModels = new Set(
         (discovery?.providers ?? []).flatMap((entry) =>
@@ -3115,9 +3122,9 @@ is not an observation, and the list of role prompts is then not known -- an
 empty list there would claim the repository holds none, which is a claim
 about the read rather than about the repository.
 */
-function readRolePrompts(rolePromptsDir: string): Array<{ role: string; path: string }> | null {
+function readRolePrompts(rolePromptsDirectory: string): Array<{ role: string; path: string }> | null {
     try {
-        return readdirSync(rolePromptsDir)
+        return readdirSync(rolePromptsDirectory)
             .filter((file) => file.endsWith(".md"))
             .sort(CONTROL_API_COLLATOR.compare)
             .map((file) => ({
@@ -3141,8 +3148,8 @@ function promptsView(repositoryRoot: string = DEFAULT_REPO_ROOT): Record<string,
                   })
               }))
             : [];
-    const rolePromptsDir = path.join(repositoryRoot, "agents", "prompts", "roles");
-    const rolePrompts = readRolePrompts(rolePromptsDir);
+    const rolePromptsDirectory = path.join(repositoryRoot, "agents", "prompts", "roles");
+    const rolePrompts = readRolePrompts(rolePromptsDirectory);
     return {
         schema: "autodev-control-prompts-v2",
         source: commandState.source,
@@ -3636,7 +3643,7 @@ interface EnablementMutation {
   caller. Modelled as an explicit response union rather than a bare record so
   each resource mutation still satisfies its own wire contract.
   */
-    readonly result: (enabled: boolean, previous: boolean) => EnablementPatchResult;
+    readonly result: (isEnabled: boolean, isPrevious: boolean) => EnablementPatchResult;
 }
 
 async function patchEnablement(
@@ -3977,7 +3984,7 @@ async function patchProviderRole(
                 lastError: null
             },
             history: historyForResource(resource),
-            hasObservation: observedGeneration !== null
+            hasObservation: isObservedGeneration !== null
         });
         audit("ok", { ...auditChanges, previous }, undefined, auditReconciliation);
         sendJson(
@@ -4046,7 +4053,7 @@ async function patchProviderAgentModel(
         sendControlError(response, 403, "autodev_control_api_viewer_forbidden", "Operator access is required to change agent models.");
         return;
     }
-    if (!providerIsKnown(provider)) {
+    if (!isProviderIsKnown(provider)) {
         audit("error", null, "unknown_provider");
         sendControlError(response, 404, UNKNOWN_PROVIDER_ERROR, UNKNOWN_PROVIDER_MESSAGE);
         return;
@@ -4120,7 +4127,7 @@ async function patchProviderAgentModel(
 Whether the runtime currently serves this provider at all. Used by both
 provider-wide mutations to decide whether an applied change really landed.
 */
-function providerIsKnown(provider: string): boolean {
+function isProviderIsKnown(provider: string): boolean {
     return Object.hasOwn(ROUTING_POLICY.config.providers ?? {}, provider) || ROUTES.some((route) => route.provider === provider);
 }
 
@@ -4132,16 +4139,16 @@ from the same two generations so they cannot drift apart.
 function providerMutationReconciliation(
     resource: string,
     desiredGeneration: string,
-    observed: boolean
+    isObserved: boolean
 ): {
     audit: EnablementReconciliation;
     view: ReturnType<typeof buildReconciliationView>;
 } {
     const evidence = {
         desiredGeneration,
-        observedGeneration: observed ? desiredGeneration : null,
+        observedGeneration: isObserved ? desiredGeneration : null,
         lastApplyAt: new Date().toISOString(),
-        lastObservationAt: observed ? new Date().toISOString() : null,
+        lastObservationAt: isObserved ? new Date().toISOString() : null,
         lastError: null
     };
     return {
@@ -4282,12 +4289,12 @@ async function postProviderCheck(response: ServerResponse, actor: ControlApiActo
         sendControlError(response, 403, "autodev_control_api_viewer_forbidden", "Operator access is required to check a provider.");
         return;
     }
-    if (!providerIsKnown(provider)) {
+    if (!isProviderIsKnown(provider)) {
         audit("error", null, "unknown_provider");
         sendControlError(response, 404, UNKNOWN_PROVIDER_ERROR, UNKNOWN_PROVIDER_MESSAGE);
         return;
     }
-    const source = providerCheckSource;
+    const source = controlApiSources.providerCheckSource;
     if (source === null) {
         audit("error", null, "check_unavailable");
         sendControlError(response, 503, "autodev_control_api_provider_check_unavailable", "No router is running to check this provider with.");
@@ -4337,7 +4344,7 @@ async function patchProviderEnabled(
         sendControlError(response, 403, "autodev_control_api_viewer_forbidden", "Operator access is required to enable or disable a provider.");
         return;
     }
-    if (!providerIsKnown(provider)) {
+    if (!isProviderIsKnown(provider)) {
         audit("error", null, "unknown_provider");
         sendControlError(response, 404, UNKNOWN_PROVIDER_ERROR, UNKNOWN_PROVIDER_MESSAGE);
         return;
@@ -4424,7 +4431,7 @@ async function patchProviderLimits(request: IncomingMessage, response: ServerRes
         sendControlError(response, 403, "autodev_control_api_viewer_forbidden", "Operator access is required to change provider agent limits.");
         return;
     }
-    if (!providerIsKnown(provider)) {
+    if (!isProviderIsKnown(provider)) {
         audit("error", null, "unknown_provider");
         sendControlError(response, 404, UNKNOWN_PROVIDER_ERROR, UNKNOWN_PROVIDER_MESSAGE);
         return;
@@ -4786,12 +4793,12 @@ function patchModel(request: IncomingMessage, response: ServerResponse, actor: C
     });
 }
 
-function methodChangesState(method: string): boolean {
+function isMethodChangesState(method: string): boolean {
     return ["PATCH", "POST", "PUT", "DELETE"].includes(method);
 }
 
 function auditRejectedRequest(request: IncomingMessage, method: string, pathname: string, reason: string, actor?: ControlApiActor): void {
-    if (!methodChangesState(method)) return;
+    if (!isMethodChangesState(method)) return;
     auditMutation({
         actor: actor?.actor ?? actorClaim(request),
         actorVerified: actor !== undefined,
@@ -4859,7 +4866,7 @@ const READ_ONLY_COLLECTIONS: ReadonlyMap<string, ReadOnlyCollectionRenderer> = n
     [CONTROL_API_PATHS.github, (_actor, root) => githubWorkflowsView(root)]
 ]);
 
-async function readOnlyCollection(
+async function isReadOnlyCollection(
     pathname: string,
     method: string,
     response: ServerResponse,
@@ -4898,7 +4905,7 @@ async function readOnlyCollection(
     return true;
 }
 
-async function providerRoleRoute(
+async function isProviderRoleRoute(
     request: IncomingMessage,
     response: ServerResponse,
     actor: ControlApiActor,
@@ -4916,7 +4923,7 @@ async function providerRoleRoute(
     return true;
 }
 
-async function modelRoute(
+async function isModelRoute(
     request: IncomingMessage,
     response: ServerResponse,
     actor: ControlApiActor,
@@ -4965,7 +4972,7 @@ interface ReadOnlyDetailRoute {
     readonly read: (identifier: string) => ReadOnlyDetailResult;
 }
 
-function readOnlyDetailRoute(
+function isReadOnlyDetailRoute(
     request: IncomingMessage,
     response: ServerResponse,
     actor: ControlApiActor,
@@ -5243,7 +5250,7 @@ function promptHistoryPageNumber(raw: string | null, fallback: number): number |
     return Number(raw);
 }
 
-function promptVersionsRoute(
+function isPromptVersionsRoute(
     request: IncomingMessage,
     response: ServerResponse,
     actor: ControlApiActor,
@@ -5283,7 +5290,7 @@ function promptVersionsRoute(
                 ? promptVersionView(name, versionHash, options.repositoryRoot ?? DEFAULT_REPO_ROOT)
                 : promptVersionsView(name, page, options.repositoryRoot ?? DEFAULT_REPO_ROOT)
     };
-    return readOnlyDetailRoute(request, response, actor, method, pathname, name, route);
+    return isReadOnlyDetailRoute(request, response, actor, method, pathname, name, route);
 }
 
 /**
@@ -5374,7 +5381,7 @@ The canonical source is repository-owned, so this route reads it and nothing
 else: a skill is changed in its repository source and reconciled by the
 standard workflow.
 */
-async function skillContentRoute(
+function isSkillContentRoute(
     request: IncomingMessage,
     response: ServerResponse,
     actor: ControlApiActor,
@@ -5382,7 +5389,7 @@ async function skillContentRoute(
     pathname: string,
     name: string,
     options: ControlApiRequestOptions
-): Promise<boolean> {
+): boolean {
     const repositoryRoot = options.repositoryRoot ?? DEFAULT_REPO_ROOT;
     const repository = new RuleSyncRepository(repositoryRoot);
     const home = options.home ?? defaultHomeForReconciliation();
@@ -5394,23 +5401,23 @@ async function skillContentRoute(
     return true;
 }
 
-async function skillControlApiRoute(
+function isSkillControlApiRoute(
     request: IncomingMessage,
     response: ServerResponse,
     actor: ControlApiActor,
     method: string,
     pathname: string,
     options: ControlApiRequestOptions
-): Promise<boolean> {
+): boolean {
     const contentMatch = SKILL_CONTENT_PATH.exec(pathname);
     if (contentMatch) {
-        await skillContentRoute(request, response, actor, method, pathname, contentMatch[1]!, options);
+        isSkillContentRoute(request, response, actor, method, pathname, contentMatch[1]!, options);
         return true;
     }
     return false;
 }
 
-async function promptDetailRoute(
+function isPromptDetailRoute(
     request: IncomingMessage,
     response: ServerResponse,
     actor: ControlApiActor,
@@ -5418,13 +5425,13 @@ async function promptDetailRoute(
     pathname: string,
     name: string,
     options: ControlApiRequestOptions
-): Promise<boolean> {
+): boolean {
     if (method === "GET") {
         const route: ReadOnlyDetailRoute = {
             ...PROMPT_DETAIL_ROUTE,
             read: (identifier) => promptDetailView(identifier, options.repositoryRoot ?? DEFAULT_REPO_ROOT)
         };
-        return readOnlyDetailRoute(request, response, actor, method, pathname, name, route);
+        return isReadOnlyDetailRoute(request, response, actor, method, pathname, name, route);
     }
     auditRejectedRequest(request, method, pathname, AUDIT_REASON_METHOD_NOT_ALLOWED, actor);
     response.setHeader("allow", "GET");
@@ -5437,7 +5444,7 @@ async function promptDetailRoute(
     return true;
 }
 
-async function mcpServerRoute(
+async function isMcpServerRoute(
     request: IncomingMessage,
     response: ServerResponse,
     actor: ControlApiActor,
@@ -5464,7 +5471,7 @@ async function mcpServerRoute(
     return true;
 }
 
-function workspacePlaytestingApprovalRoute(
+function isWorkspacePlaytestingApprovalRoute(
     request: IncomingMessage,
     response: ServerResponse,
     pathname: string,
@@ -5492,7 +5499,7 @@ function workspacePlaytestingApprovalRoute(
     });
 }
 
-function workspaceVisualPlaytestTargetsRoute(
+function isWorkspaceVisualPlaytestTargetsRoute(
     request: IncomingMessage,
     response: ServerResponse,
     pathname: string,
@@ -5520,7 +5527,7 @@ function workspaceVisualPlaytestTargetsRoute(
     });
 }
 
-function playtestingHumanStudyRoute(
+function isPlaytestingHumanStudyRoute(
     request: IncomingMessage,
     response: ServerResponse,
     pathname: string,
@@ -5550,7 +5557,7 @@ function playtestingHumanStudyRoute(
     });
 }
 
-function playtestingRunControlRoute(
+function isPlaytestingRunControlRoute(
     request: IncomingMessage,
     response: ServerResponse,
     pathname: string,
@@ -5584,7 +5591,7 @@ function playtestingRunControlRoute(
     });
 }
 
-async function playtestingRoute(
+async function isPlaytestingRoute(
     request: IncomingMessage,
     response: ServerResponse,
     pathname: string,
@@ -5619,7 +5626,7 @@ function authorizePlaytestingRunService(
     if (
         !configuredToken ||
         !["playtester", "validator", "root", "operator"].includes(configuredRole) ||
-        !secretMatches(authorization, "Bearer " + configuredToken)
+        !isSecretMatches(authorization, "Bearer " + configuredToken)
     ) {
         return PLAYTEST_SERVICE_NOT_MATCHED;
     }
@@ -5651,7 +5658,7 @@ function actorForControlRequest(request: IncomingMessage, response: ServerRespon
     return authorizeRequest(request, response, method, pathname);
 }
 
-async function agentDetailRoute(
+async function isAgentDetailRoute(
     request: IncomingMessage,
     response: ServerResponse,
     actor: ControlApiActor,
@@ -5672,7 +5679,7 @@ async function agentDetailRoute(
             ...AGENT_DETAIL_ROUTE,
             read: (identifier) => agentDetailView(identifier, options.repositoryRoot ?? DEFAULT_REPO_ROOT)
         };
-        return readOnlyDetailRoute(request, response, actor, method, pathname, role, route);
+        return isReadOnlyDetailRoute(request, response, actor, method, pathname, role, route);
     }
 
     auditRejectedRequest(request, method, pathname, AUDIT_REASON_METHOD_NOT_ALLOWED, actor);
@@ -5711,7 +5718,7 @@ The routes that only ever mutate.
 They live together so the verb guard is written once, and so a request that
 used the wrong verb is answered the same way whichever route it called.
 */
-async function handleMutationOnlyRoute(
+async function isHandleMutationOnlyRoute(
     request: IncomingMessage,
     response: ServerResponse,
     method: string,
@@ -5788,7 +5795,7 @@ The catalog is read through the collection route and written through this
 one, so a write names the workspace it changes rather than a collection the
 caller would have to search.
 */
-async function workspaceRoute(
+async function isWorkspaceRoute(
     request: IncomingMessage,
     response: ServerResponse,
     actor: ControlApiActor,
@@ -5811,7 +5818,7 @@ async function workspaceRoute(
 /**
 Only authenticated operators can change the local external MCP service.
 */
-async function chatgptTunnelRoute(
+async function isChatgptTunnelRoute(
     request: IncomingMessage,
     response: ServerResponse,
     actor: ControlApiActor,
@@ -5825,17 +5832,6 @@ async function chatgptTunnelRoute(
         codexHome,
         repositoryRoot: options.repositoryRoot ?? DEFAULT_REPO_ROOT
     };
-    const audit = (outcome: "ok" | "denied" | "error", reason?: string): void =>
-        auditMutation({
-            actor: actor.actor,
-            actorVerified: true,
-            role: actor.role,
-            action: "update_chatgpt_tunnel",
-            resource: CHATGPT_TUNNEL_CONTROL_PATH,
-            outcome,
-            changes: null,
-            ...(reason && { reason })
-        });
     if (method === "GET") {
         try {
             sendJson(response, 200, await chatgptTunnelStatus(paths), {
@@ -5852,6 +5848,17 @@ async function chatgptTunnelRoute(
         sendControlError(response, 405, "autodev_control_api_method_not_allowed", "Tunnel controls require POST.");
         return true;
     }
+    const audit = (outcome: "ok" | "denied" | "error", reason?: string): void =>
+        auditMutation({
+            actor: actor.actor,
+            actorVerified: true,
+            role: actor.role,
+            action: "update_chatgpt_tunnel",
+            resource: CHATGPT_TUNNEL_CONTROL_PATH,
+            outcome,
+            changes: null,
+            ...(reason && { reason })
+        });
     if (actor.role !== "operator") {
         audit("denied", "operator_required");
         sendControlError(response, 403, "autodev_control_api_forbidden", "Tunnel controls require an operator.");
@@ -5910,7 +5917,7 @@ function externalWorkspaceAdmissionsView(codexHome: string): ExternalWorkspaceAd
     };
 }
 
-async function externalWorkspaceAdmissionsRoute(
+async function isExternalWorkspaceAdmissionsRoute(
     request: IncomingMessage,
     response: ServerResponse,
     actor: ControlApiActor,
@@ -5919,17 +5926,6 @@ async function externalWorkspaceAdmissionsRoute(
 ): Promise<boolean> {
     const home = process.env.HOME?.trim() || homedir();
     const codexHome = options.codexHome ?? process.env.CODEX_HOME ?? path.join(home, ".codex");
-    const audit = (outcome: "ok" | "denied" | "error", reason?: string): void =>
-        auditMutation({
-            actor: actor.actor,
-            actorVerified: true,
-            role: actor.role,
-            action: "update_external_workspace_admissions",
-            resource: EXTERNAL_WORKSPACE_ADMISSION_CONTROL_PATH,
-            outcome,
-            changes: null,
-            ...(reason && { reason })
-        });
     if (method === "GET") {
         try {
             sendJson(response, 200, externalWorkspaceAdmissionsView(codexHome), {
@@ -5951,6 +5947,17 @@ async function externalWorkspaceAdmissionsRoute(
         sendControlError(response, 405, "autodev_control_api_method_not_allowed", "External workspace admission controls require POST.");
         return true;
     }
+    const audit = (outcome: "ok" | "denied" | "error", reason?: string): void =>
+        auditMutation({
+            actor: actor.actor,
+            actorVerified: true,
+            role: actor.role,
+            action: "update_external_workspace_admissions",
+            resource: EXTERNAL_WORKSPACE_ADMISSION_CONTROL_PATH,
+            outcome,
+            changes: null,
+            ...(reason && { reason })
+        });
     if (actor.role !== "operator") {
         audit("denied", "operator_required");
         sendControlError(response, 403, "autodev_control_api_forbidden", "External workspace admission controls require an operator.");
@@ -6100,7 +6107,7 @@ function chatgptGoalsView(codexHome: string): ChatgptGoalsStatus {
     };
 }
 
-async function chatgptGoalsRoute(
+async function isChatgptGoalsRoute(
     request: IncomingMessage,
     response: ServerResponse,
     actor: ControlApiActor,
@@ -6109,17 +6116,6 @@ async function chatgptGoalsRoute(
 ): Promise<boolean> {
     const home = process.env.HOME?.trim() || homedir();
     const codexHome = options.codexHome ?? process.env.CODEX_HOME ?? path.join(home, ".codex");
-    const audit = (outcome: "ok" | "denied" | "error", reason?: string): void =>
-        auditMutation({
-            actor: actor.actor,
-            actorVerified: true,
-            role: actor.role,
-            action: "update_chatgpt_goals",
-            resource: CHATGPT_GOALS_CONTROL_PATH,
-            outcome,
-            changes: null,
-            ...(reason && { reason })
-        });
     if (method === "GET") {
         try {
             sendJson(response, 200, chatgptGoalsView(codexHome), {
@@ -6136,6 +6132,17 @@ async function chatgptGoalsRoute(
         sendControlError(response, 405, "autodev_control_api_method_not_allowed", "ChatGPT goal controls require POST.");
         return true;
     }
+    const audit = (outcome: "ok" | "denied" | "error", reason?: string): void =>
+        auditMutation({
+            actor: actor.actor,
+            actorVerified: true,
+            role: actor.role,
+            action: "update_chatgpt_goals",
+            resource: CHATGPT_GOALS_CONTROL_PATH,
+            outcome,
+            changes: null,
+            ...(reason && { reason })
+        });
     if (actor.role !== "operator") {
         audit("denied", "operator_required");
         sendControlError(response, 403, "autodev_control_api_forbidden", "ChatGPT goal controls require an operator.");
@@ -6174,7 +6181,7 @@ async function chatgptGoalsRoute(
     return true;
 }
 
-export async function handleControlApiRequest(
+export async function didHandleControlApiRequest(
     request: IncomingMessage,
     response: ServerResponse,
     pathname: string,
@@ -6184,44 +6191,44 @@ export async function handleControlApiRequest(
     const method = request.method ?? "GET";
     const actor = actorForControlRequest(request, response, method, pathname);
     if (!actor) return true;
-    if (pathname === CHATGPT_TUNNEL_CONTROL_PATH) return chatgptTunnelRoute(request, response, actor, method, options);
-    if (pathname === EXTERNAL_WORKSPACE_ADMISSION_CONTROL_PATH) return externalWorkspaceAdmissionsRoute(request, response, actor, method, options);
-    if (pathname === CHATGPT_GOALS_CONTROL_PATH) return chatgptGoalsRoute(request, response, actor, method, options);
+    if (pathname === CHATGPT_TUNNEL_CONTROL_PATH) return isChatgptTunnelRoute(request, response, actor, method, options);
+    if (pathname === EXTERNAL_WORKSPACE_ADMISSION_CONTROL_PATH) return isExternalWorkspaceAdmissionsRoute(request, response, actor, method, options);
+    if (pathname === CHATGPT_GOALS_CONTROL_PATH) return isChatgptGoalsRoute(request, response, actor, method, options);
     if (
-        (await workspaceVisualPlaytestTargetsRoute(request, response, pathname, actor, options)) ||
-        (await workspacePlaytestingApprovalRoute(request, response, pathname, actor, options)) ||
-        (await playtestingHumanStudyRoute(request, response, pathname, actor, options)) ||
-        (await playtestingRunControlRoute(request, response, pathname, actor, options)) ||
-        (await playtestingRoute(request, response, pathname, actor, options))
+        (await isWorkspaceVisualPlaytestTargetsRoute(request, response, pathname, actor, options)) ||
+        (await isWorkspacePlaytestingApprovalRoute(request, response, pathname, actor, options)) ||
+        (await isPlaytestingHumanStudyRoute(request, response, pathname, actor, options)) ||
+        (await isPlaytestingRunControlRoute(request, response, pathname, actor, options)) ||
+        (await isPlaytestingRoute(request, response, pathname, actor, options))
     )
         return true;
     const providerMatch = pathname.match(PROVIDER_ROLE_PATH);
     if (providerMatch) {
-        await providerRoleRoute(request, response, actor, method, pathname, providerMatch);
+        await isProviderRoleRoute(request, response, actor, method, pathname, providerMatch);
         return true;
     }
-    if (await handleMutationOnlyRoute(request, response, method, pathname, actor)) {
+    if (await isHandleMutationOnlyRoute(request, response, method, pathname, actor)) {
         return true;
     }
     const modelMatch = MODEL_PATH.exec(pathname);
-    if (modelMatch) return modelRoute(request, response, actor, method, pathname, modelMatch[1]!.toLowerCase(), modelMatch[2]!);
+    if (modelMatch) return isModelRoute(request, response, actor, method, pathname, modelMatch[1]!.toLowerCase(), modelMatch[2]!);
     const agentMatch = AGENT_DETAIL_PATH.exec(pathname);
-    if (agentMatch) return agentDetailRoute(request, response, actor, method, pathname, agentMatch[1]!.toLowerCase(), options);
+    if (agentMatch) return isAgentDetailRoute(request, response, actor, method, pathname, agentMatch[1]!.toLowerCase(), options);
     const promptVersionsMatch = promptVersionsPath(pathname);
     if (promptVersionsMatch)
-        return promptVersionsRoute(request, response, actor, method, pathname, promptVersionsMatch.name, promptVersionsMatch.versionHash, options);
-    if (await skillControlApiRoute(request, response, actor, method, pathname, options)) {
+        return isPromptVersionsRoute(request, response, actor, method, pathname, promptVersionsMatch.name, promptVersionsMatch.versionHash, options);
+    if (isSkillControlApiRoute(request, response, actor, method, pathname, options)) {
         return true;
     }
     const promptMatch = PROMPT_DETAIL_PATH.exec(pathname);
-    if (promptMatch) return promptDetailRoute(request, response, actor, method, pathname, promptMatch[1]!, options);
+    if (promptMatch) return isPromptDetailRoute(request, response, actor, method, pathname, promptMatch[1]!, options);
     const mcpServerMatch = MCP_SERVER_PATH.exec(pathname);
-    if (mcpServerMatch) return mcpServerRoute(request, response, actor, method, pathname, mcpServerMatch[1]!, options);
+    if (mcpServerMatch) return isMcpServerRoute(request, response, actor, method, pathname, mcpServerMatch[1]!, options);
     const workspaceMatch = WORKSPACE_DETAIL_PATH.exec(pathname);
-    if (workspaceMatch) return workspaceRoute(request, response, actor, method, pathname, workspaceMatch[1]!, workspaceMatch[2]!, options);
+    if (workspaceMatch) return isWorkspaceRoute(request, response, actor, method, pathname, workspaceMatch[1]!, workspaceMatch[2]!, options);
     if (
-        (await respondDiagnosticsRoute(request, response, pathname, options)) ||
-        (await readOnlyCollection(pathname, method, response, actor, options))
+        (await isRespondDiagnosticsRoute(request, response, pathname, options)) ||
+        (await isReadOnlyCollection(pathname, method, response, actor, options))
     )
         return true;
     auditRejectedRequest(request, method, pathname, "unknown_control_resource", actor);

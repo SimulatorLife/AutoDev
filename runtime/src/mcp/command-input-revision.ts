@@ -144,7 +144,7 @@ const identity = (stat) => [
   stat.birthtimeNs, stat.nlink
 ].map(String).join(":");
 const directoryIdentity = (stat) => [
-  stat.dev, stat.ino, stat.mode, stat.birthtimeNs, stat.nlink
+  stat.dev, stat.ino, stat.mode, stat.birthtimeNs
 ].map(String).join(":");
 const within = (root, file) => file === root || file.startsWith(root + path.sep);
 const inaccessible = (error) => error?.code === "EACCES" || error?.code === "EPERM";

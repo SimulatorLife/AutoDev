@@ -291,6 +291,48 @@ test("content tamper and hash mismatch detection", () => {
     }
 });
 
+test("malformed persisted metadata is rejected field by field and never authorizes a read", () => {
+    const { root, cleanup } = createTemporaryDirectory("artifact-store-metadata-schema-");
+    try {
+        const store = new PlaytestArtifactStore({
+            rootDirectory: root,
+            workspaceId: "acme/racing-game"
+        });
+        const { reference } = store.writeArtifact({
+            artifactId: "schema-probe",
+            mediaType: "text/plain",
+            bytes: new TextEncoder().encode("schema-probe-content")
+        });
+        const metadataFile = path.join(root, "acme", "racing-game", "refs", "schema-probe.json");
+        const valid = JSON.parse(readFileSync(metadataFile, "utf8")) as Record<string, unknown>;
+        const malformed: readonly [string, unknown][] = [
+            ["kind", "directory"],
+            ["sha256", "not-a-digest"],
+            ["bytes", -1],
+            ["bytes", 1.5],
+            ["lineCount", "3"],
+            ["mediaType", ""],
+            ["createdAt", null],
+            ["pendingCommitId", "../escape"]
+        ];
+        for (const [field, value] of malformed) {
+            writeFileSync(metadataFile, JSON.stringify({ ...valid, [field]: value }), { mode: 0o600 });
+            assert.throws(
+                () => store.referenceForId("schema-probe"),
+                (error: unknown) => error instanceof PlaytestArtifactFormatError && error.message.includes(field),
+                `${field}=${JSON.stringify(value)} must be rejected`
+            );
+            assert.equal(store.state(reference), "not-authorized");
+        }
+
+        writeFileSync(metadataFile, JSON.stringify({ ...valid, unexpected: "ignored" }), { mode: 0o600 });
+        assert.deepEqual(store.referenceForId("schema-probe"), reference);
+        assert.equal(store.state(reference), "present");
+    } finally {
+        cleanup();
+    }
+});
+
 test("duplicate refs sharing blob content and independent deletion", () => {
     const { root, cleanup } = createTemporaryDirectory("artifact-store-duplicate-refs-");
     try {

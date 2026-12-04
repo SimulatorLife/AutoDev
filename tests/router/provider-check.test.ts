@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { mock } from "node:test";
 
 import { isProviderSignInRequired, providerHealthReadiness } from "@simulatorlife/autodev-core";
 import { COOLDOWNS } from "@simulatorlife/autodev-runtime/router/cooldown";
@@ -16,22 +16,27 @@ listing -- and records the result as health evidence.
 const PROVIDER = "opencli-chatgpt";
 const CREDENTIAL = "CODEX_ROUTER_OPENCLI_API_KEY";
 
-function withProbe(answers: boolean, body: () => Promise<void>): Promise<void> {
-    const originalFetch = fetch;
+async function withProbe(
+    shouldRespond: boolean,
+    body: (setFetch: (implementation: typeof fetch) => void) => Promise<void>
+): Promise<void> {
     const originalCredential = process.env[CREDENTIAL];
     process.env[CREDENTIAL] = "test-bridge-key";
-    globalThis.fetch = (async () => {
-        if (!answers) throw new TypeError("fetch failed");
+    const fetchMock = mock.method(globalThis, "fetch", (async () => {
+        if (!shouldRespond) throw new TypeError("fetch failed");
         return new Response("{}", { status: 200 });
-    }) as typeof fetch;
+    }) as typeof fetch);
+    const setFetch = (implementation: typeof fetch) => fetchMock.mock.mockImplementation(implementation);
     COOLDOWNS.clear(PROVIDER);
-    return body().finally(() => {
-        globalThis.fetch = originalFetch;
+    try {
+        await body(setFetch);
+    } finally {
+        fetchMock.mock.restore();
         if (originalCredential === undefined) delete process.env[CREDENTIAL];
         else process.env[CREDENTIAL] = originalCredential;
         COOLDOWNS.clear(PROVIDER);
         providerState(PROVIDER).lastCheck = null;
-    });
+    }
 }
 
 test("a failed operator probe records health evidence without adding cooldown penalties", () =>
@@ -107,13 +112,13 @@ test("a missing credential is reported without creating an outage cooldown", asy
 });
 
 test("a transient timeout is retried before marking a provider unavailable", () =>
-    withProbe(true, async () => {
+    withProbe(true, async (setFetch) => {
         let attempts = 0;
-        globalThis.fetch = (async () => {
+        setFetch((async () => {
             attempts += 1;
             if (attempts === 1) throw new DOMException("timed out", "TimeoutError");
             return new Response("{}", { status: 200 });
-        }) as typeof fetch;
+        }) as typeof fetch);
         const result = await checkProvider(PROVIDER, null);
         assert.equal(result.check.ok, true);
         assert.equal(attempts, 2);
@@ -205,20 +210,23 @@ test("a provider the Runtime does not know at all still fails the check", async 
 });
 
 test("a bridge whose account is signed out fails its check as a sign-in", async () => {
-    const originalFetch = fetch;
     const originalCredential = process.env[CREDENTIAL];
     process.env[CREDENTIAL] = "test-bridge-key";
-    globalThis.fetch = (async () =>
-        Response.json(
-            {
-                error: {
-                    type: "authentication_error",
-                    code: "sign_in_required",
-                    message: "Not logged in to chatgpt"
-                }
-            },
-            { status: 401 }
-        )) as typeof fetch;
+    const fetchMock = mock.method(
+        globalThis,
+        "fetch",
+        (async () =>
+            Response.json(
+                {
+                    error: {
+                        type: "authentication_error",
+                        code: "sign_in_required",
+                        message: "Not logged in to chatgpt"
+                    }
+                },
+                { status: 401 }
+            )) as typeof fetch
+    );
     COOLDOWNS.clear(PROVIDER);
     try {
         const result = await checkProvider(PROVIDER, null);
@@ -227,7 +235,7 @@ test("a bridge whose account is signed out fails its check as a sign-in", async 
         assert.equal(result.check.detail, "Not logged in to chatgpt");
         assert.equal(isProviderSignInRequired(result.health), true);
     } finally {
-        globalThis.fetch = originalFetch;
+        fetchMock.mock.restore();
         if (originalCredential === undefined) delete process.env[CREDENTIAL];
         else process.env[CREDENTIAL] = originalCredential;
         COOLDOWNS.clear(PROVIDER);
@@ -259,12 +267,15 @@ test("a listing that finds the account signed out is health evidence until it li
 });
 
 test("ACP provider checks validate local ACP executors without probing retired loopback bridges", async () => {
-    const originalFetch = fetch;
     let wasFetchCalled = false;
-    globalThis.fetch = (async () => {
-        wasFetchCalled = true;
-        throw new Error("ACP provider check must not probe an HTTP healthUrl");
-    }) as typeof fetch;
+    const fetchMock = mock.method(
+        globalThis,
+        "fetch",
+        (async () => {
+            wasFetchCalled = true;
+            throw new Error("ACP provider check must not probe an HTTP healthUrl");
+        }) as typeof fetch
+    );
     const savedClaude = { ...providerState("claude") };
     const savedMinimax = { ...providerState("minimax") };
     try {
@@ -322,7 +333,7 @@ test("ACP provider checks validate local ACP executors without probing retired l
         assert.equal(readyMinimax.check.ok, true);
         assert.equal(providerHealthReadiness(readyMinimax.health), "ready");
     } finally {
-        globalThis.fetch = originalFetch;
+        fetchMock.mock.restore();
         Object.assign(providerState("claude"), savedClaude);
         Object.assign(providerState("minimax"), savedMinimax);
     }

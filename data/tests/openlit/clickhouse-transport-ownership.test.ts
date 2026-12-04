@@ -9,7 +9,8 @@ const dataRoot = path.join(repositoryRoot, "data/src");
 const clientModule = "data/src/clickhouse/clickhouse-client.ts";
 
 function collectTypeScript(directory: string, found: string[] = []): string[] {
-    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    const entries = readdirSync(directory, { withFileTypes: true });
+    for (const entry of entries) {
         const absolute = path.join(directory, entry.name);
         if (entry.isDirectory()) collectTypeScript(absolute, found);
         else if (entry.name.endsWith(".ts")) found.push(absolute);

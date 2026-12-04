@@ -171,7 +171,7 @@ function readRecorded(records: readonly (TraceRecord | null)[], keys: readonly s
     for (const record of records) {
         if (record === null) continue;
         for (const key of keys) {
-            if (!(key in record)) continue;
+            if (!Object.hasOwn(record, key)) continue;
             const text = recordedScalar(record[key]);
             if (text !== null) return text;
         }
@@ -489,6 +489,97 @@ function recordedJsonDisclosure(step: number | null, entry: PlaytestJsonValue): 
     );
 }
 
+function episodeStepHeader(
+    facts: TraceStepFacts,
+    isSelected: boolean,
+    scope: PlaytestingScope,
+    episodeId: string
+): React.JSX.Element {
+    const step = facts.step;
+    const title = React.createElement(
+        "h3",
+        { className: "text-sm font-semibold" },
+        step === null ? "Unindexed trace entry" : `Step ${step}`
+    );
+    const summary = React.createElement("p", { className: "mt-1 text-sm text-fg" }, stepSummaryLine(facts));
+    const titleAndSummary = React.createElement("div", null, title, summary);
+    const navigation =
+        step === null
+            ? React.createElement(StatusBadge, {
+                  status: NOT_OBSERVED_STATUS,
+                  label: "Step not observed"
+              })
+            : React.createElement(
+                  NavigationLink,
+                  {
+                      href: playtestingEpisodeHref(scope, episodeId, step),
+                      className: EVIDENCE_LINK_CLASS
+                  },
+                  isSelected ? "Selected step" : "Open this step"
+              );
+
+    return React.createElement(
+        "div",
+        { className: "mb-2 flex flex-wrap items-center justify-between gap-2" },
+        titleAndSummary,
+        navigation
+    );
+}
+
+function episodeStepDetails(entry: PlaytestJsonValue, facts: TraceStepFacts, isSelected: boolean): React.JSX.Element {
+    const step = facts.step;
+    const summary = React.createElement("summary", { className: "cursor-pointer text-xs font-medium text-fg-muted" }, "Step details");
+    const factsGrid = React.createElement(
+        DetailGrid,
+        { columns: 4, className: "mt-2" },
+        traceFact("Event", "event", facts.eventType),
+        traceFact("Event id", "event-id", facts.eventId),
+        traceFact("Selected action", "action", facts.actionId),
+        traceFact("Phase", "phase", facts.phase),
+        facts.tick === null ? null : traceFact("Tick", "tick", facts.tick),
+        facts.severity === null ? null : traceFact("Severity", "severity", facts.severity),
+        facts.lineKind === null ? null : traceFact("Line type", "line-type", facts.lineKind)
+    );
+    const disclosure = recordedJsonDisclosure(step, entry);
+
+    return React.createElement(
+        "details",
+        {
+            className: "mt-2 rounded-md border border-border px-3 py-2",
+            open: isSelected,
+            "data-playtest-step-details": step === null ? "unindexed" : String(step)
+        },
+        summary,
+        factsGrid,
+        disclosure
+    );
+}
+
+function episodeStepRow(
+    entry: PlaytestJsonValue,
+    index: number,
+    episodeId: string,
+    scope: PlaytestingScope
+): React.JSX.Element {
+    const facts = traceStepFacts(entry);
+    const step = facts.step;
+    const isSelected = step !== null && scope.step === step;
+    const header = episodeStepHeader(facts, isSelected, scope, episodeId);
+    const details = episodeStepDetails(entry, facts, isSelected);
+
+    return React.createElement(
+        "li",
+        {
+            key: `${step ?? "unindexed"}:${index}`,
+            className: `border-b py-3 last:border-b-0 ${isSelected ? "rounded-md border border-accent bg-surface-raised px-3" : "border-border"}`,
+            ...(isSelected && { "aria-current": "step" }),
+            "data-playtest-step": step === null ? "unindexed" : String(step)
+        },
+        header,
+        details
+    );
+}
+
 function episodeSteps(
     detail: ControlApiPlaytestingEpisodeDetailResponse,
     scope: PlaytestingScope,
@@ -516,82 +607,18 @@ function episodeSteps(
             message: `No indexed trace entries were recorded for steps ${window.startStep}–${window.endStep}. ${window.omittedLineCount} stored lines were outside the selected range or had no step index.`
         });
     }
-    return React.createElement(
-        React.Fragment,
-        null,
-        stepNavigation(scope, episode.episodeId, window),
-        React.createElement(
-            "ol",
-            {
-                className: "flex flex-col gap-3",
-                "aria-label": `Episode steps ${window.startStep} through ${window.endStep}`
-            },
-            ...window.entries.map((entry, index) => {
-                const facts = traceStepFacts(entry);
-                const step = facts.step;
-                const isSelected = step !== null && scope.step === step;
-                return React.createElement(
-                    "li",
-                    {
-                        key: `${step ?? "unindexed"}:${index}`,
-                        className: `border-b py-3 last:border-b-0 ${isSelected ? "rounded-md border border-accent bg-surface-raised px-3" : "border-border"}`,
-                        ...(isSelected && { "aria-current": "step" }),
-                        "data-playtest-step": step === null ? "unindexed" : String(step)
-                    },
-                    React.createElement(
-                        "div",
-                        {
-                            className: "mb-2 flex flex-wrap items-center justify-between gap-2"
-                        },
-                        React.createElement(
-                            "div",
-                            null,
-                            React.createElement(
-                                "h3",
-                                { className: "text-sm font-semibold" },
-                                step === null ? "Unindexed trace entry" : `Step ${step}`
-                            ),
-                            React.createElement("p", { className: "mt-1 text-sm text-fg" }, stepSummaryLine(facts))
-                        ),
-                        step === null
-                            ? React.createElement(StatusBadge, {
-                                  status: NOT_OBSERVED_STATUS,
-                                  label: "Step not observed"
-                              })
-                            : React.createElement(
-                                  NavigationLink,
-                                  {
-                                      href: playtestingEpisodeHref(scope, episode.episodeId, step),
-                                      className: EVIDENCE_LINK_CLASS
-                                  },
-                                  isSelected ? "Selected step" : "Open this step"
-                              )
-                    ),
-                    React.createElement(
-                        "details",
-                        {
-                            className: "mt-2 rounded-md border border-border px-3 py-2",
-                            open: isSelected,
-                            "data-playtest-step-details": step === null ? "unindexed" : String(step)
-                        },
-                        React.createElement("summary", { className: "cursor-pointer text-xs font-medium text-fg-muted" }, "Step details"),
-                        React.createElement(
-                            DetailGrid,
-                            { columns: 4, className: "mt-2" },
-                            traceFact("Event", "event", facts.eventType),
-                            traceFact("Event id", "event-id", facts.eventId),
-                            traceFact("Selected action", "action", facts.actionId),
-                            traceFact("Phase", "phase", facts.phase),
-                            facts.tick === null ? null : traceFact("Tick", "tick", facts.tick),
-                            facts.severity === null ? null : traceFact("Severity", "severity", facts.severity),
-                            facts.lineKind === null ? null : traceFact("Line type", "line-type", facts.lineKind)
-                        ),
-                        recordedJsonDisclosure(step, entry)
-                    )
-                );
-            })
-        )
+
+    const rows = window.entries.map((entry, index) => episodeStepRow(entry, index, episode.episodeId, scope));
+    const navigation = stepNavigation(scope, episode.episodeId, window);
+    const stepList = React.createElement(
+        "ol",
+        {
+            className: "flex flex-col gap-3",
+            "aria-label": `Episode steps ${window.startStep} through ${window.endStep}`
+        },
+        ...rows
     );
+    return React.createElement(React.Fragment, null, navigation, stepList);
 }
 
 function reviewPanel(detail: ControlApiPlaytestingEpisodeDetailResponse, scope: PlaytestingScope): React.JSX.Element {
@@ -1116,33 +1143,29 @@ Position 5 - Lap 4, 65% of the lap - Delta +7.6 seconds" -- and six of
 those joined with separators is a paragraph nobody can scan. One name per
 line is a list a reader can skip down.
 */
+function visibleControlList(names: readonly string[], className: string): React.JSX.Element {
+    const items = names.map((name, index) => React.createElement("li", { key: `${String(index)}:${name}` }, name));
+    return React.createElement("ul", { className }, ...items);
+}
+
 function visibleControlsSummary(names: readonly string[]): React.JSX.Element {
     if (names.length === 0) {
         return React.createElement("p", { className: "mt-1 text-xs text-fg" }, NOT_RECORDED_LABEL);
     }
     const shown = names.slice(0, VISIBLE_CONTROL_PREVIEW_COUNT);
     const hidden = names.length - shown.length;
-    return React.createElement(
-        "div",
-        { className: "mt-1 space-y-1 text-xs text-fg" },
-        React.createElement(
-            "ul",
-            { className: "space-y-0.5" },
-            shown.map((name, index) => React.createElement("li", { key: `${String(index)}:${name}` }, name))
-        ),
+    const shownList = visibleControlList(shown, "space-y-0.5");
+    const moreControls =
         hidden > 0
             ? React.createElement(
                   "details",
                   { className: MUTED_META_CLASS },
                   React.createElement("summary", null, `${String(hidden)} more ${hidden === 1 ? "control" : "controls"} observed`),
-                  React.createElement(
-                      "ul",
-                      { className: "mt-1 space-y-0.5" },
-                      names.slice(shown.length).map((name, index) => React.createElement("li", { key: `${String(index)}:${name}` }, name))
-                  )
+                  visibleControlList(names.slice(shown.length), "mt-1 space-y-0.5")
               )
-            : null
-    );
+            : null;
+
+    return React.createElement("div", { className: "mt-1 space-y-1 text-xs text-fg" }, shownList, moreControls);
 }
 
 /**
@@ -1166,76 +1189,67 @@ Each panel reports what the step recorded. A step that recorded nothing
 says "Not recorded" in every panel rather than a sentence about a racing
 car the run never saw.
 */
+function spectatorCockpitPanel({
+    icon,
+    title,
+    content,
+    labelClassName = ACCENT_PANEL_LABEL_CLASS
+}: {
+    readonly icon: Parameters<typeof Icon>[0]["name"];
+    readonly title: string;
+    readonly content: React.ReactNode;
+    readonly labelClassName?: string;
+}): React.JSX.Element {
+    const label = React.createElement(
+        "p",
+        { className: labelClassName },
+        React.createElement(Icon, { name: icon, size: 14 }),
+        title
+    );
+    return React.createElement("div", { className: RAISED_PANEL_CLASS }, label, content);
+}
+
 function spectatorCockpitPanels(facts: TraceStepFacts | null, executedAction: string | null, phaseText: string | null): React.JSX.Element {
+    const intention = React.createElement(
+        "p",
+        { className: "mt-1 text-xs text-fg leading-relaxed" },
+        facts?.intention ?? NOT_RECORDED_LABEL
+    );
+    const predictedEffect = React.createElement(
+        "p",
+        { className: "mt-1 text-xs text-fg leading-relaxed" },
+        facts?.predictedVisibleEffect ?? NOT_RECORDED_LABEL
+    );
+    const actionReason = React.createElement(
+        "p",
+        { className: "mt-1 font-mono text-xs font-medium text-fg" },
+        spectatorActionReasonText(executedAction, facts?.reasonCode)
+    );
+    const controls = React.createElement(
+        React.Fragment,
+        null,
+        React.createElement("p", { className: "mt-1 text-xs text-fg" }, "Phase: " + (phaseText ?? NOT_RECORDED_LABEL)),
+        visibleControlsSummary(facts?.visibleControls ?? []),
+        spectatorOfferSummary(facts)
+    );
+
     return React.createElement(
         "div",
         { className: "grid gap-3 sm:grid-cols-2" },
-        React.createElement(
-            "div",
-            {
-                className: RAISED_PANEL_CLASS
-            },
-            React.createElement(
-                "p",
-                {
-                    className: ACCENT_PANEL_LABEL_CLASS
-                },
-                React.createElement(Icon, { name: "target", size: 14 }),
-                "Planned Intention"
-            ),
-            React.createElement("p", { className: "mt-1 text-xs text-fg leading-relaxed" }, facts?.intention ?? NOT_RECORDED_LABEL)
-        ),
-        React.createElement(
-            "div",
-            {
-                className: RAISED_PANEL_CLASS
-            },
-            React.createElement(
-                "p",
-                {
-                    className: ACCENT_PANEL_LABEL_CLASS
-                },
-                React.createElement(Icon, { name: "eye", size: 14 }),
-                "Predicted Visible Effect"
-            ),
-            React.createElement("p", { className: "mt-1 text-xs text-fg leading-relaxed" }, facts?.predictedVisibleEffect ?? NOT_RECORDED_LABEL)
-        ),
-        React.createElement(
-            "div",
-            {
-                className: RAISED_PANEL_CLASS
-            },
-            React.createElement(
-                "p",
-                {
-                    className: "flex items-center gap-1.5 text-xs font-semibold text-fg-muted uppercase tracking-wider"
-                },
-                React.createElement(Icon, { name: "bolt", size: 14 }),
-                "Executed Action & Tactical Reason"
-            ),
-            React.createElement(
-                "p",
-                { className: "mt-1 font-mono text-xs font-medium text-fg" },
-                spectatorActionReasonText(executedAction, facts?.reasonCode)
-            )
-        ),
-        React.createElement(
-            "div",
-            {
-                className: RAISED_PANEL_CLASS
-            },
-            React.createElement(
-                "p",
-                {
-                    className: "flex items-center gap-1.5 text-xs font-semibold text-fg-muted uppercase tracking-wider"
-                },
-                React.createElement(Icon, { name: "gamepad", size: 14 }),
-                "Visible Controls & Phase"
-            ),
-            React.createElement("p", { className: "mt-1 text-xs text-fg" }, "Phase: " + (phaseText ?? NOT_RECORDED_LABEL)),
-            visibleControlsSummary(facts?.visibleControls ?? []),
-            spectatorOfferSummary(facts)
-        )
+        spectatorCockpitPanel({ icon: "target", title: "Planned Intention", content: intention }),
+        spectatorCockpitPanel({ icon: "eye", title: "Predicted Visible Effect", content: predictedEffect }),
+        spectatorCockpitPanel({
+            icon: "bolt",
+            title: "Executed Action & Tactical Reason",
+            content: actionReason,
+            labelClassName: "flex items-center gap-1.5 text-xs font-semibold text-fg-muted uppercase tracking-wider"
+        }),
+        spectatorCockpitPanel({
+            icon: "gamepad",
+            title: "Visible Controls & Phase",
+            content: controls,
+            labelClassName: "flex items-center gap-1.5 text-xs font-semibold text-fg-muted uppercase tracking-wider"
+        })
     );
 }
 
@@ -1272,77 +1286,314 @@ A purse is a fact about a particular game. A game that records no
 bankroll gets no purse tile: a default of "100 Gold" would be a number
 the run never observed, sitting in a panel that says it is the game's.
 */
+function spectatorTelemetryCard(title: string, content: React.ReactNode): React.JSX.Element {
+    const label = React.createElement("p", { className: SECTION_LABEL_CLASS }, title);
+    return React.createElement("div", { className: SURFACE_PANEL_CLASS }, label, content);
+}
+
 function spectatorTelemetryStrip(episode: PlaytestEpisode, executedAction: string | null, phaseText: string | null): React.JSX.Element {
     const policyText = policyLabel(episode.identity.policyId);
     const bankroll = episode.outcomeMetrics?.bankroll_gold ?? null;
     const ticks = episode.logicalTicks ?? episode.stepCount;
-    return React.createElement(
-        "div",
-        { className: "grid grid-cols-2 gap-3 sm:grid-cols-4" },
-        React.createElement(
-            "div",
-            { className: SURFACE_PANEL_CLASS },
-            React.createElement("p", { className: SECTION_LABEL_CLASS }, "Executed Action"),
-            React.createElement(
-                "p",
-                {
-                    className: "mt-1 truncate font-mono text-xs font-medium text-accent",
-                    title: executedAction ?? NOT_RECORDED_LABEL
-                },
-                executedAction ?? NOT_RECORDED_LABEL
-            )
-        ),
-        React.createElement(
-            "div",
-            { className: SURFACE_PANEL_CLASS },
-            React.createElement("p", { className: SECTION_LABEL_CLASS }, "Decision Policy"),
-            React.createElement(
-                "p",
-                {
-                    className: "mt-1 truncate font-mono text-xs font-medium text-fg",
-                    title: policyText
-                },
-                policyText
-            )
-        ),
-        React.createElement(
-            "div",
-            { className: SURFACE_PANEL_CLASS },
-            React.createElement("p", { className: SECTION_LABEL_CLASS }, "Game Phase"),
-            React.createElement(
-                "p",
-                {
-                    className: "mt-1 truncate text-xs font-medium text-fg",
-                    title: phaseText ?? NOT_RECORDED_LABEL
-                },
-                phaseText ?? NOT_RECORDED_LABEL
-            )
-        ),
+    const actionContent = React.createElement(
+        "p",
+        {
+            className: "mt-1 truncate font-mono text-xs font-medium text-accent",
+            title: executedAction ?? NOT_RECORDED_LABEL
+        },
+        executedAction ?? NOT_RECORDED_LABEL
+    );
+    const policyContent = React.createElement(
+        "p",
+        {
+            className: "mt-1 truncate font-mono text-xs font-medium text-fg",
+            title: policyText
+        },
+        policyText
+    );
+    const phaseContent = React.createElement(
+        "p",
+        {
+            className: "mt-1 truncate text-xs font-medium text-fg",
+            title: phaseText ?? NOT_RECORDED_LABEL
+        },
+        phaseText ?? NOT_RECORDED_LABEL
+    );
+    const bankrollContent =
         bankroll === null
             ? null
             : React.createElement(
-                  "div",
-                  { className: SURFACE_PANEL_CLASS },
-                  React.createElement("p", { className: SECTION_LABEL_CLASS }, "Purse / Bankroll"),
-                  React.createElement(
-                      "p",
-                      {
-                          className: "mt-1 flex items-center gap-1.5 font-mono text-xs font-semibold text-fg"
-                      },
-                      React.createElement(Icon, { name: "coins", size: 14 }),
-                      String(bankroll) + " Gold"
-                  )
-              ),
-        React.createElement(
-            "div",
-            { className: SURFACE_PANEL_CLASS },
-            React.createElement("p", { className: SECTION_LABEL_CLASS }, "Execution Speed"),
-            React.createElement(
-                "p",
-                { className: "mt-1 text-xs font-medium text-fg" },
-                episode.simulationWallMs === null ? NOT_OBSERVED_LABEL : durationLabel(episode.simulationWallMs) + " (" + String(ticks) + " ticks)"
-            )
-        )
+                  "p",
+                  { className: "mt-1 flex items-center gap-1.5 font-mono text-xs font-semibold text-fg" },
+                  React.createElement(Icon, { name: "coins", size: 14 }),
+                  String(bankroll) + " Gold"
+              );
+    const executionContent = React.createElement(
+        "p",
+        { className: "mt-1 text-xs font-medium text-fg" },
+        episode.simulationWallMs === null
+            ? NOT_OBSERVED_LABEL
+            : durationLabel(episode.simulationWallMs) + " (" + String(ticks) + " ticks)"
+    );
+
+    return React.createElement(
+        "div",
+        { className: "grid grid-cols-2 gap-3 sm:grid-cols-4" },
+        spectatorTelemetryCard("Executed Action", actionContent),
+        spectatorTelemetryCard("Decision Policy", policyContent),
+        spectatorTelemetryCard("Game Phase", phaseContent),
+        bankrollContent === null ? null : spectatorTelemetryCard("Purse / Bankroll", bankrollContent),
+        spectatorTelemetryCard("Execution Speed", executionContent)
+    );
+}
+
+interface SpectatorStageHeaderProperties {
+    readonly episode: PlaytestEpisode;
+    readonly traceScope: PlaytestingScope;
+    readonly currentStep: number;
+    readonly totalSteps: number;
+    readonly isNonTerminal: boolean;
+    readonly isFollowingLive: boolean;
+    readonly workspaceId?: string | null | undefined;
+}
+
+function spectatorStageHeader({
+    episode,
+    traceScope,
+    currentStep,
+    totalSteps,
+    isNonTerminal,
+    isFollowingLive,
+    workspaceId
+}: SpectatorStageHeaderProperties): React.JSX.Element {
+    const scenarioAndStep = (episode.identity.scenarioId ?? "Visual Exploration") +
+        " · Step " +
+        String(currentStep) +
+        " of " +
+        String(Math.max(totalSteps - 1, 0)) +
+        " · " +
+        executionModeLabel(episode.executionProvenance.mode);
+    const identityIcon = React.createElement(Icon, { name: "flag", size: 24, className: "text-accent" });
+    const title = React.createElement("h3", { className: "text-base font-semibold text-fg" }, "Game Spectator Cockpit");
+    const episodeSummary = React.createElement("p", { className: MUTED_BODY_CLASS }, scenarioAndStep);
+    const identityText = React.createElement("div", null, title, episodeSummary);
+    const identity = React.createElement("div", { className: "flex items-center gap-3" }, identityIcon, identityText);
+
+    const modeIcon = React.createElement(Icon, {
+        name: episode.executionProvenance.mode === "adapter-accelerated" ? "bolt" : "globe",
+        size: 14
+    });
+    const modeLabel = episode.executionProvenance.mode === "adapter-accelerated" ? "Fast Engine Simulation" : "Autonomous Visual AI Player";
+    const modeBadge = React.createElement(
+        "span",
+        { className: "inline-flex items-center gap-1.5 rounded-full bg-accent/15 px-3 py-1 text-xs font-semibold text-accent" },
+        modeIcon,
+        modeLabel
+    );
+    const liveWatch = React.createElement(PlaytestingSessionLiveWatch, { isLive: isNonTerminal });
+    const liveControl = isFollowingLive
+        ? React.createElement(
+              "span",
+              {
+                  className: "rounded-full bg-accent/10 px-2.5 py-1 text-xs font-semibold text-accent",
+                  "data-testid": "follow-live-active"
+              },
+              "● Following live"
+          )
+        : React.createElement(
+              NavigationLink,
+              {
+                  href: playtestingEpisodeHref(traceScope, episode.episodeId, null),
+                  className: "rounded-full border border-border bg-surface px-2.5 py-1 text-xs font-semibold text-fg hover:bg-surface-raised transition",
+                  dataAttributes: { "data-testid": "jump-to-live" }
+              },
+              "Follow live →"
+          );
+    const analystButton = React.createElement(PlaytestingSpectatorAnalystButton, {
+        workspaceId: workspaceId ?? null,
+        episodeId: episode.episodeId,
+        scope: traceScope
+    });
+    const controls = React.createElement("div", { className: "flex flex-wrap items-center gap-2" }, modeBadge, liveWatch, liveControl, analystButton);
+    return React.createElement(
+        "div",
+        { className: "flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4" },
+        identity,
+        controls
+    );
+}
+
+function spectatorFrameHud(currentStep: number, phaseText: string | null, executedAction: string | null): React.JSX.Element {
+    const stepDot = React.createElement("span", { className: "text-accent" }, "●");
+    const stepText = "STEP " + String(currentStep) + " · " + (phaseText ?? NOT_RECORDED_LABEL);
+    const stepBadge = React.createElement(
+        "div",
+        { className: "flex items-center gap-2 rounded-md bg-black/75 px-2.5 py-1 text-xs font-mono font-medium text-fg backdrop-blur-sm" },
+        stepDot,
+        stepText
+    );
+    const actionBadge = React.createElement(
+        "div",
+        { className: "rounded-md bg-black/75 px-2.5 py-1 text-xs font-mono font-medium text-accent backdrop-blur-sm" },
+        executedAction === null ? "NO ACTION RECORDED" : "ACTION: " + executedAction
+    );
+    return React.createElement("div", { className: "absolute top-3 inset-x-3 flex items-center justify-between pointer-events-none" }, stepBadge, actionBadge);
+}
+
+function spectatorIntentionBanner(intention: string | null): React.JSX.Element | null {
+    if (!intention) return null;
+    const label = React.createElement("p", { className: "text-xs font-semibold uppercase tracking-wider text-accent" }, "AI Player Intention");
+    const text = React.createElement("p", { className: "mt-0.5 text-sm font-medium text-fg drop-shadow" }, intention);
+    return React.createElement(
+        "div",
+        { className: "absolute bottom-0 inset-x-0 bg-gradient-to-t from-black/90 via-black/60 to-transparent p-4 text-fg" },
+        label,
+        text
+    );
+}
+
+function spectatorFrame(
+    episode: PlaytestEpisode,
+    workspaceId: string | null | undefined,
+    currentStep: number,
+    frameId: string | null,
+    phaseText: string | null,
+    executedAction: string | null,
+    intention: string | null
+): React.JSX.Element | null {
+    if (frameId === null) return null;
+    const imageSource = `/api/playtesting/episodes/${encodeURIComponent(episode.episodeId)}/media/${encodeURIComponent(frameId)}?workspaceId=${encodeURIComponent(workspaceId ?? episode.identity.workspaceId)}`;
+    const image = React.createElement("img", {
+        src: imageSource,
+        alt: `Captured live visual frame at step ${String(currentStep)}`,
+        loading: "eager",
+        decoding: "async",
+        className: "h-full w-full object-contain"
+    });
+    const hud = spectatorFrameHud(currentStep, phaseText, executedAction);
+    const intentionBanner = spectatorIntentionBanner(intention);
+    return React.createElement(
+        "div",
+        {
+            className: "relative aspect-video max-h-[500px] w-full overflow-hidden rounded-xl border border-border bg-black flex items-center justify-center shadow-inner",
+            "data-testid": "spectator-game-screen"
+        },
+        image,
+        hud,
+        intentionBanner
+    );
+}
+
+type SpectatorStepIconName = React.ComponentProps<typeof Icon>["name"];
+
+function spectatorStepButton(
+    target: number | null,
+    isDisabled: boolean,
+    label: string,
+    controls: { readonly icon: SpectatorStepIconName; readonly isIconBeforeLabel: boolean },
+    scope: PlaytestingScope,
+    episodeId: string
+): React.JSX.Element {
+    const iconElement = React.createElement(Icon, { name: controls.icon, size: 12 });
+    const inner = controls.isIconBeforeLabel
+        ? React.createElement("span", { className: STEP_BUTTON_INNER_CLASS }, iconElement, label)
+        : React.createElement("span", { className: STEP_BUTTON_INNER_CLASS }, label, iconElement);
+    if (isDisabled || target === null) {
+        return React.createElement("span", { className: DISABLED_STEP_BUTTON_CLASS, "aria-disabled": "true" }, inner);
+    }
+    return React.createElement(NavigationLink, {
+        href: playtestingEpisodeHref(scope, episodeId, target),
+        className: STEP_BUTTON_CLASS,
+        children: inner
+    });
+}
+
+function spectatorScrubberNavigation(
+    scope: PlaytestingScope,
+    episodeId: string,
+    currentStep: number,
+    firstStep: number,
+    lastStep: number,
+    previousStep: number | null,
+    nextStep: number | null
+): React.JSX.Element {
+    const first = spectatorStepButton(firstStep, currentStep === firstStep, "Step 0", { icon: "chevronsLeft", isIconBeforeLabel: true }, scope, episodeId);
+    const previous = spectatorStepButton(previousStep, previousStep === null, "Prev Step", { icon: "chevronLeft", isIconBeforeLabel: true }, scope, episodeId);
+    const beginningControls = React.createElement("div", { className: "flex items-center gap-1.5" }, first, previous);
+    const current = React.createElement(
+        "span",
+        { className: "rounded-md bg-surface-raised px-3 py-1 font-mono text-xs font-semibold text-fg" },
+        "Step " + String(currentStep)
+    );
+    const next = spectatorStepButton(nextStep, nextStep === null, "Next Step", { icon: "chevronRight", isIconBeforeLabel: false }, scope, episodeId);
+    const last = spectatorStepButton(lastStep, currentStep === lastStep, "Last Step", { icon: "chevronsRight", isIconBeforeLabel: false }, scope, episodeId);
+    const endControls = React.createElement("div", { className: "flex items-center gap-1.5" }, next, last);
+    return React.createElement("div", { className: "flex flex-wrap items-center justify-between gap-2 pt-1" }, beginningControls, current, endControls);
+}
+
+function spectatorScrubber(
+    scope: PlaytestingScope,
+    episodeId: string,
+    currentStep: number,
+    firstStep: number,
+    lastStep: number,
+    previousStep: number | null,
+    nextStep: number | null,
+    progressPct: number
+): React.JSX.Element {
+    const title = React.createElement("span", { className: `${SECTION_LABEL_CLASS} font-semibold` }, "Interactive Step Scrubber");
+    const stepProgress = React.createElement(
+        "span",
+        { className: "font-mono text-xs font-medium text-accent" },
+        "Step " + String(currentStep) + " of " + String(lastStep) + " (" + String(progressPct) + "%)"
+    );
+    const summary = React.createElement("div", { className: "flex flex-wrap items-center justify-between gap-2" }, title, stepProgress);
+    const progressFill = React.createElement("div", {
+        className: "h-full bg-accent transition-all duration-150",
+        style: { width: `${progressPct}%` }
+    });
+    const progressBar = React.createElement("div", { className: "h-1.5 w-full overflow-hidden rounded-full bg-border" }, progressFill);
+    const navigation = spectatorScrubberNavigation(scope, episodeId, currentStep, firstStep, lastStep, previousStep, nextStep);
+    return React.createElement(
+        "div",
+        { className: "rounded-lg border border-border bg-surface p-3.5 space-y-2.5", "data-testid": "spectator-step-scrubber" },
+        summary,
+        progressBar,
+        navigation
+    );
+}
+
+function spectatorVisibleWarnings(facts: TraceStepFacts | null): React.JSX.Element | null {
+    const warnings = facts?.visibleWarnings ?? [];
+    if (warnings.length === 0) return null;
+    const icon = React.createElement(Icon, { name: "alertTriangle", size: 14, className: "text-warning shrink-0" });
+    return React.createElement(
+        "div",
+        { className: "flex items-center gap-1.5 rounded-md border border-warning/40 bg-warning/10 p-2.5 text-xs text-warning" },
+        icon,
+        "Observed warnings: " + warnings.join(", ")
+    );
+}
+
+function spectatorIntentionCallout(
+    episode: PlaytestEpisode,
+    currentFacts: TraceStepFacts | null,
+    executedAction: string | null,
+    phaseText: string | null
+): React.JSX.Element {
+    const titleIcon = React.createElement(Icon, { name: "brain", size: 18 });
+    const title = React.createElement("h4", { className: "text-sm font-semibold text-fg" }, "AI Player Tactical Intention & Prediction");
+    const titleGroup = React.createElement("div", { className: "flex items-center gap-2" }, titleIcon, title);
+    const policy = React.createElement("span", { className: MONO_META_CLASS }, "Policy: " + policyLabel(episode.identity.policyId));
+    const header = React.createElement("div", { className: "flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2.5" }, titleGroup, policy);
+    const panels = spectatorCockpitPanels(currentFacts, executedAction, phaseText);
+    const warnings = spectatorVisibleWarnings(currentFacts);
+    return React.createElement(
+        "div",
+        { className: "grid gap-3 rounded-xl border border-accent bg-surface p-4 shadow-sm", "data-testid": "ai-intention-callout" },
+        header,
+        panels,
+        warnings
     );
 }
 
@@ -1365,21 +1616,32 @@ function visualGameSpectatorStage(
     const currentFacts = currentEntry ? traceStepFacts(currentEntry) : null;
     const executedAction = currentFacts?.actionId ?? null;
     const phaseText = currentFacts?.visiblePhase ?? currentFacts?.phase ?? null;
-
-    // Frame identification: check trace facts, matching episode frame, or indexed frame
+    const indexedFrame = episode.frames[currentStep];
     const frameId =
         currentFacts?.frameId ??
-        episode.frames.find((f) => f.step === currentStep || f.frameIndex === currentStep)?.id ??
-        (episode.frames[currentStep] ? episode.frames[currentStep].id : null);
-
-    // Scrubber step targets
+        episode.frames.find((frame) => frame.step === currentStep || frame.frameIndex === currentStep)?.id ??
+        indexedFrame?.id ??
+        null;
     const availableSteps = spectatorAvailableSteps(window, totalSteps);
     const firstStep = availableSteps[0] ?? 0;
     const lastStep = availableSteps.at(-1) ?? 0;
-    const previousStep = availableSteps.findLast((s) => s < currentStep) ?? null;
-    const nextStep = availableSteps.find((s) => s > currentStep) ?? null;
+    const previousStep = availableSteps.findLast((step) => step < currentStep) ?? null;
+    const nextStep = availableSteps.find((step) => step > currentStep) ?? null;
     const progressPct = lastStep > 0 ? Math.round((currentStep / lastStep) * 100) : 100;
 
+    const header = spectatorStageHeader({
+        episode,
+        traceScope,
+        currentStep,
+        totalSteps,
+        isNonTerminal,
+        isFollowingLive,
+        workspaceId
+    });
+    const frame = spectatorFrame(episode, workspaceId, currentStep, frameId, phaseText, executedAction, currentFacts?.intention ?? null);
+    const scrubber = spectatorScrubber(traceScope, episode.episodeId, currentStep, firstStep, lastStep, previousStep, nextStep, progressPct);
+    const callout = spectatorIntentionCallout(episode, currentFacts, executedAction, phaseText);
+    const telemetry = spectatorTelemetryStrip(episode, executedAction, phaseText);
     return React.createElement(
         "section",
         {
@@ -1387,355 +1649,118 @@ function visualGameSpectatorStage(
             "aria-label": "Game Spectator & Telemetry Stage",
             "data-testid": "visual-spectator-stage"
         },
-        // Top Bar: Stage Title, Mode, & 1-Click Analyst Review Dispatch
-        React.createElement(
-            "div",
-            {
-                className: "flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4"
-            },
-            React.createElement(
-                "div",
-                { className: "flex items-center gap-3" },
-                React.createElement(Icon, {
-                    name: "flag",
-                    size: 24,
-                    className: "text-accent"
-                }),
-                React.createElement(
-                    "div",
-                    null,
-                    React.createElement("h3", { className: "text-base font-semibold text-fg" }, "Game Spectator Cockpit"),
-                    React.createElement(
-                        "p",
-                        { className: MUTED_BODY_CLASS },
-                        (episode.identity.scenarioId ?? "Visual Exploration") +
-                            " · Step " +
-                            String(currentStep) +
-                            " of " +
-                            String(Math.max(totalSteps - 1, 0)) +
-                            " · " +
-                            executionModeLabel(episode.executionProvenance.mode)
-                    )
-                )
-            ),
-            React.createElement(
-                "div",
-                { className: "flex flex-wrap items-center gap-2" },
-                React.createElement(
-                    "span",
-                    {
-                        className: "inline-flex items-center gap-1.5 rounded-full bg-accent/15 px-3 py-1 text-xs font-semibold text-accent"
-                    },
-                    React.createElement(Icon, {
-                        name: episode.executionProvenance.mode === "adapter-accelerated" ? "bolt" : "globe",
-                        size: 14
-                    }),
-                    episode.executionProvenance.mode === "adapter-accelerated" ? "Fast Engine Simulation" : "Autonomous Visual AI Player"
-                ),
-                React.createElement(PlaytestingSessionLiveWatch, {
-                    isLive: isNonTerminal
-                }),
-                isFollowingLive
-                    ? React.createElement(
-                          "span",
-                          {
-                              className: "rounded-full bg-accent/10 px-2.5 py-1 text-xs font-semibold text-accent",
-                              "data-testid": "follow-live-active"
-                          },
-                          "● Following live"
-                      )
-                    : React.createElement(
-                          NavigationLink,
-                          {
-                              href: playtestingEpisodeHref(traceScope, episode.episodeId, null),
-                              className:
-                                  "rounded-full border border-border bg-surface px-2.5 py-1 text-xs font-semibold text-fg hover:bg-surface-raised transition",
-                              dataAttributes: {
-                                  "data-testid": "jump-to-live"
-                              }
-                          },
-                          "Follow live →"
-                      ),
-                React.createElement(PlaytestingSpectatorAnalystButton, {
-                    workspaceId: workspaceId ?? null,
-                    episodeId: episode.episodeId,
-                    scope: traceScope
-                })
-            )
-        ),
-        // Center Stage: Game Screen (Rendered frame image or Headless telemetry canvas)
-        frameId
-            ? React.createElement(
-                  "div",
-                  {
-                      className:
-                          "relative aspect-video max-h-[500px] w-full overflow-hidden rounded-xl border border-border bg-black flex items-center justify-center shadow-inner",
-                      "data-testid": "spectator-game-screen"
-                  },
-                  React.createElement("img", {
-                      src: `/api/playtesting/episodes/${encodeURIComponent(episode.episodeId)}/media/${encodeURIComponent(frameId)}?workspaceId=${encodeURIComponent(workspaceId ?? episode.identity.workspaceId)}`,
-                      alt: `Captured live visual frame at step ${String(currentStep)}`,
-                      loading: "eager",
-                      decoding: "async",
-                      className: "h-full w-full object-contain"
-                  }),
-                  // Screen Header HUD Overlay
-                  React.createElement(
-                      "div",
-                      {
-                          className: "absolute top-3 inset-x-3 flex items-center justify-between pointer-events-none"
-                      },
-                      React.createElement(
-                          "div",
-                          {
-                              className:
-                                  // The chip is a dark scrim over a captured frame, so its
-                                  // text is the console's own foreground: `text-fg-inverse`
-                                  // is near-black, which is what belongs on an *accent* fill
-                                  // and is invisible on a black one.
-                                  "flex items-center gap-2 rounded-md bg-black/75 px-2.5 py-1 text-xs font-mono font-medium text-fg backdrop-blur-sm"
-                          },
-                          React.createElement("span", { className: "text-accent" }, "●"),
-                          "STEP " + String(currentStep) + " · " + (phaseText ?? NOT_RECORDED_LABEL)
-                      ),
-                      React.createElement(
-                          "div",
-                          {
-                              className: "rounded-md bg-black/75 px-2.5 py-1 text-xs font-mono font-medium text-accent backdrop-blur-sm"
-                          },
-                          executedAction === null ? "NO ACTION RECORDED" : "ACTION: " + executedAction
-                      )
-                  ),
-                  // Screen Bottom Live Intention Banner
-                  currentFacts?.intention
-                      ? React.createElement(
-                            "div",
-                            {
-                                className:
-                                    // The banner is a black gradient over a captured frame,
-                                    // so its text is the console's own foreground. The
-                                    // inverse colour -- near-black -- is what belongs on an
-                                    // accent fill, and on a black scrim it cannot be read.
-                                    "absolute bottom-0 inset-x-0 bg-gradient-to-t from-black/90 via-black/60 to-transparent p-4 text-fg"
-                            },
-                            React.createElement(
-                                "p",
-                                {
-                                    className: "text-xs font-semibold uppercase tracking-wider text-accent"
-                                },
-                                "AI Player Intention"
-                            ),
-                            React.createElement(
-                                "p",
-                                {
-                                    className: "mt-0.5 text-sm font-medium text-fg drop-shadow"
-                                },
-                                currentFacts.intention
-                            )
-                        )
-                      : null
-              )
-            : null,
-        // Interactive Step Scrubber
-        React.createElement(
-            "div",
-            {
-                className: "rounded-lg border border-border bg-surface p-3.5 space-y-2.5",
-                "data-testid": "spectator-step-scrubber"
-            },
-            React.createElement(
-                "div",
-                { className: "flex flex-wrap items-center justify-between gap-2" },
-                React.createElement(
-                    "span",
-                    {
-                        className: `${SECTION_LABEL_CLASS} font-semibold`
-                    },
-                    "Interactive Step Scrubber"
-                ),
-                React.createElement(
-                    "span",
-                    { className: "font-mono text-xs font-medium text-accent" },
-                    "Step " + String(currentStep) + " of " + String(lastStep) + " (" + String(progressPct) + "%)"
-                )
-            ),
-            // Progress line
-            React.createElement(
-                "div",
-                { className: "h-1.5 w-full overflow-hidden rounded-full bg-border" },
-                React.createElement("div", {
-                    className: "h-full bg-accent transition-all duration-150",
-                    style: { width: `${progressPct}%` }
-                })
-            ),
-            // Scrubber Buttons
-            React.createElement(
-                "div",
-                { className: "flex flex-wrap items-center justify-between gap-2 pt-1" },
-                React.createElement(
-                    "div",
-                    { className: "flex items-center gap-1.5" },
-                    currentStep === firstStep
-                        ? React.createElement(
-                              "span",
-                              {
-                                  className: DISABLED_STEP_BUTTON_CLASS,
-                                  "aria-disabled": "true"
-                              },
-                              React.createElement(
-                                  "span",
-                                  { className: STEP_BUTTON_INNER_CLASS },
-                                  React.createElement(Icon, { name: "chevronsLeft", size: 12 }),
-                                  "Step 0"
-                              )
-                          )
-                        : React.createElement(
-                              NavigationLink,
-                              {
-                                  href: playtestingEpisodeHref(traceScope, episode.episodeId, firstStep),
-                                  className: STEP_BUTTON_CLASS
-                              },
-                              React.createElement(
-                                  "span",
-                                  { className: STEP_BUTTON_INNER_CLASS },
-                                  React.createElement(Icon, { name: "chevronsLeft", size: 12 }),
-                                  "Step 0"
-                              )
-                          ),
-                    previousStep === null
-                        ? React.createElement(
-                              "span",
-                              {
-                                  className: DISABLED_STEP_BUTTON_CLASS,
-                                  "aria-disabled": "true"
-                              },
-                              React.createElement(
-                                  "span",
-                                  { className: STEP_BUTTON_INNER_CLASS },
-                                  React.createElement(Icon, { name: "chevronLeft", size: 12 }),
-                                  "Prev Step"
-                              )
-                          )
-                        : React.createElement(
-                              NavigationLink,
-                              {
-                                  href: playtestingEpisodeHref(traceScope, episode.episodeId, previousStep),
-                                  className: STEP_BUTTON_CLASS
-                              },
-                              React.createElement(
-                                  "span",
-                                  { className: STEP_BUTTON_INNER_CLASS },
-                                  React.createElement(Icon, { name: "chevronLeft", size: 12 }),
-                                  "Prev Step"
-                              )
-                          )
-                ),
-                React.createElement(
-                    "span",
-                    {
-                        className: "rounded-md bg-surface-raised px-3 py-1 font-mono text-xs font-semibold text-fg"
-                    },
-                    "Step " + String(currentStep)
-                ),
-                React.createElement(
-                    "div",
-                    { className: "flex items-center gap-1.5" },
-                    nextStep === null
-                        ? React.createElement(
-                              "span",
-                              {
-                                  className: DISABLED_STEP_BUTTON_CLASS,
-                                  "aria-disabled": "true"
-                              },
-                              React.createElement(
-                                  "span",
-                                  { className: STEP_BUTTON_INNER_CLASS },
-                                  "Next Step",
-                                  React.createElement(Icon, { name: "chevronRight", size: 12 })
-                              )
-                          )
-                        : React.createElement(
-                              NavigationLink,
-                              {
-                                  href: playtestingEpisodeHref(traceScope, episode.episodeId, nextStep),
-                                  className: STEP_BUTTON_CLASS
-                              },
-                              React.createElement(
-                                  "span",
-                                  { className: STEP_BUTTON_INNER_CLASS },
-                                  "Next Step",
-                                  React.createElement(Icon, { name: "chevronRight", size: 12 })
-                              )
-                          ),
-                    currentStep === lastStep
-                        ? React.createElement(
-                              "span",
-                              {
-                                  className: DISABLED_STEP_BUTTON_CLASS,
-                                  "aria-disabled": "true"
-                              },
-                              React.createElement(
-                                  "span",
-                                  { className: STEP_BUTTON_INNER_CLASS },
-                                  "Last Step",
-                                  React.createElement(Icon, { name: "chevronsRight", size: 12 })
-                              )
-                          )
-                        : React.createElement(
-                              NavigationLink,
-                              {
-                                  href: playtestingEpisodeHref(traceScope, episode.episodeId, lastStep),
-                                  className: STEP_BUTTON_CLASS
-                              },
-                              React.createElement(
-                                  "span",
-                                  { className: STEP_BUTTON_INNER_CLASS },
-                                  "Last Step",
-                                  React.createElement(Icon, { name: "chevronsRight", size: 12 })
-                              )
-                          )
-                )
-            )
-        ),
-        // Plain-English AI Player Intention & Prediction Callout Box
-        React.createElement(
-            "div",
-            {
-                className: "grid gap-3 rounded-xl border border-accent bg-surface p-4 shadow-sm",
-                "data-testid": "ai-intention-callout"
-            },
-            React.createElement(
-                "div",
-                {
-                    className: "flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2.5"
-                },
-                React.createElement(
-                    "div",
-                    { className: "flex items-center gap-2" },
-                    React.createElement(Icon, { name: "brain", size: 18 }),
-                    React.createElement("h4", { className: "text-sm font-semibold text-fg" }, "AI Player Tactical Intention & Prediction")
-                ),
-                React.createElement("span", { className: MONO_META_CLASS }, "Policy: " + policyLabel(episode.identity.policyId))
-            ),
-            spectatorCockpitPanels(currentFacts, executedAction, phaseText),
-            currentFacts?.visibleWarnings && currentFacts.visibleWarnings.length > 0
-                ? React.createElement(
-                      "div",
-                      {
-                          className: "flex items-center gap-1.5 rounded-md border border-warning/40 bg-warning/10 p-2.5 text-xs text-warning"
-                      },
-                      React.createElement(Icon, {
-                          name: "alertTriangle",
-                          size: 14,
-                          className: "text-warning shrink-0"
-                      }),
-                      "Observed warnings: " + currentFacts.visibleWarnings.join(", ")
-                  )
-                : null
-        ),
-        // Summary Telemetry Strip
-        spectatorTelemetryStrip(episode, executedAction, phaseText)
+        header,
+        frame,
+        scrubber,
+        callout,
+        telemetry
     );
+}
+
+type ReviewEvidenceReference = Readonly<{
+    kind: string;
+    id: string;
+    step?: number | null;
+}>;
+
+function reviewEvidenceLinks(
+    references: readonly ReviewEvidenceReference[],
+    scope: PlaytestingScope,
+    episodeId: string,
+    evidenceKind: "analyst" | "discovery" | null
+): React.JSX.Element | null {
+    if (references.length === 0) return null;
+    const links = references.map((reference, index) => {
+        const step = typeof reference.step === "number" ? reference.step : null;
+        const href = playtestingEpisodeHref(scope, episodeId, step);
+        const label = reference.kind + (step === null ? " · " + reference.id : " · step " + String(step));
+        const dataAttributes =
+            evidenceKind === null
+                ? undefined
+                : evidenceKind === "analyst"
+                  ? {
+                        "data-analyst-evidence": reference.kind,
+                        "data-analyst-evidence-id": reference.id
+                    }
+                  : {
+                        "data-discovery-evidence": reference.kind,
+                        "data-discovery-evidence-id": reference.id
+                    };
+        return React.createElement(
+            NavigationLink,
+            {
+                key: reference.kind + ":" + reference.id + ":" + String(index),
+                href,
+                className: EVIDENCE_LINK_CLASS,
+                ...(dataAttributes && { dataAttributes })
+            },
+            label
+        );
+    });
+    return React.createElement("div", { className: "flex flex-wrap gap-x-3 gap-y-1" }, ...links);
+}
+
+function persistedHypothesisCard(
+    kind: string,
+    claim: PlaytestReviewClaim,
+    index: number,
+    scope: PlaytestingScope,
+    episodeId: string
+): React.JSX.Element {
+    const kindLabel = React.createElement("p", { className: META_LABEL_CLASS }, kind);
+    const claimText = React.createElement("p", { className: "text-sm text-fg" }, claim.text);
+    const evidence = reviewEvidenceLinks(claim.evidenceRefs, scope, episodeId, "analyst");
+    return React.createElement(
+        "article",
+        {
+            key: kind + ":" + String(index),
+            className: "rounded-lg border border-border bg-surface p-3 space-y-2"
+        },
+        kindLabel,
+        claimText,
+        evidence
+    );
+}
+
+function discoveryClaimCard(
+    section: string,
+    claim: PlaytestDiscoverySessionReview["observations"][number],
+    index: number,
+    scope: PlaytestingScope,
+    episodeId: string
+): React.JSX.Element {
+    const label = React.createElement("p", { className: META_LABEL_CLASS }, section + " · " + claim.status);
+    const claimText = React.createElement("p", { className: "text-sm text-fg" }, claim.text);
+    const evidence = reviewEvidenceLinks(claim.evidenceRefs, scope, episodeId, "discovery");
+    return React.createElement(
+        "article",
+        {
+            key: section + ":" + String(index),
+            className: "rounded-lg border border-border bg-surface p-3 space-y-2"
+        },
+        label,
+        claimText,
+        evidence
+    );
+}
+
+function persistedExperimentRow(experiment: PlaytestSessionReview["experiments"][number], index: number): React.JSX.Element {
+    return React.createElement(
+        "li",
+        { key: "experiment:" + String(index), className: "text-xs text-fg-secondary" },
+        experiment.hypothesis + " · Falsifier: " + experiment.falsifier
+    );
+}
+
+function discoveryExperimentRow(
+    experiment: PlaytestDiscoverySessionReview["experiments"][number],
+    index: number,
+    scope: PlaytestingScope,
+    episodeId: string
+): React.JSX.Element {
+    const summary = React.createElement("p", null, experiment.hypothesis + " · Falsifier: " + experiment.falsifier);
+    const evidence = reviewEvidenceLinks(experiment.evidenceRefs, scope, episodeId, null);
+    return React.createElement("li", { key: "experiment:" + String(index), className: "space-y-1" }, summary, evidence);
 }
 
 function aiGameplayCriticScorecard(
@@ -1748,255 +1773,94 @@ function aiGameplayCriticScorecard(
     }
     const claims = review
         ? [
-              ...review.observations.map((claim) => ({
-                  kind: "Observation",
-                  claim
-              })),
-              ...review.interpretations.map((claim) => ({
-                  kind: "Interpretation",
-                  claim
-              }))
+              ...review.observations.map((claim) => ({ kind: "Observation", claim })),
+              ...review.interpretations.map((claim) => ({ kind: "Interpretation", claim }))
           ]
         : [];
+    const titleIcon = React.createElement(Icon, { name: "brain", size: 20 });
+    const title = React.createElement("h3", { className: "text-sm font-semibold text-fg" }, "Persisted Analyst Hypotheses");
+    const titleGroup = React.createElement("div", { className: "flex items-center gap-2.5" }, titleIcon, title);
+    const status = React.createElement(
+        "span",
+        { className: "rounded bg-surface px-2.5 py-0.5 text-xs font-medium text-fg-muted" },
+        review ? "Status: " + review.status : "No persisted review"
+    );
+    const header = React.createElement("div", { className: "flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3" }, titleGroup, status);
+    const cards = claims.map(({ kind, claim }, index) => persistedHypothesisCard(kind, claim, index, scope, episode.episodeId));
+    const claimList =
+        cards.length > 0
+            ? React.createElement("div", { className: "grid gap-3", "data-testid": "analyst-hypotheses-list" }, ...cards)
+            : React.createElement(
+                  "div",
+                  { className: "rounded-lg border border-border bg-surface/50 p-4 text-xs text-fg-muted" },
+                  "No persisted analyst hypotheses recorded for this session."
+              );
+    const experiments = review?.experiments ?? [];
+    const experimentRows = experiments.map(persistedExperimentRow);
+    const followUpSummary = React.createElement("summary", { className: "cursor-pointer text-xs font-semibold text-fg" }, "Follow-up experiments");
+    const followUpList = React.createElement("ul", { className: "mt-2 space-y-2" }, ...experimentRows);
+    const followUps =
+        experiments.length === 0
+            ? null
+            : React.createElement("details", { className: "rounded-lg border border-border p-3" }, followUpSummary, followUpList);
     return React.createElement(
         "section",
         {
             className: "rounded-xl border border-border bg-surface-raised p-5 shadow-sm space-y-4",
             "aria-label": "Persisted Analyst Hypotheses"
         },
-        React.createElement(
-            "div",
-            {
-                className: "flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3"
-            },
-            React.createElement(
-                "div",
-                { className: "flex items-center gap-2.5" },
-                React.createElement(Icon, { name: "brain", size: 20 }),
-                React.createElement("h3", { className: "text-sm font-semibold text-fg" }, "Persisted Analyst Hypotheses")
-            ),
-            React.createElement(
-                "span",
-                {
-                    className: "rounded bg-surface px-2.5 py-0.5 text-xs font-medium text-fg-muted"
-                },
-                review ? "Status: " + review.status : "No persisted review"
-            )
-        ),
-        claims.length > 0
-            ? React.createElement(
-                  "div",
-                  {
-                      className: "grid gap-3",
-                      "data-testid": "analyst-hypotheses-list"
-                  },
-                  ...claims.map(({ kind, claim }, index) =>
-                      React.createElement(
-                          "article",
-                          {
-                              key: kind + ":" + String(index),
-                              className: "rounded-lg border border-border bg-surface p-3 space-y-2"
-                          },
-                          React.createElement(
-                              "p",
-                              {
-                                  className: META_LABEL_CLASS
-                              },
-                              kind
-                          ),
-                          React.createElement("p", { className: "text-sm text-fg" }, claim.text),
-                          claim.evidenceRefs.length > 0
-                              ? React.createElement(
-                                    "div",
-                                    { className: "flex flex-wrap gap-x-3 gap-y-1" },
-                                    ...claim.evidenceRefs.map((reference, referenceIndex) =>
-                                        React.createElement(
-                                            NavigationLink,
-                                            {
-                                                key: reference.kind + ":" + reference.id + ":" + String(referenceIndex),
-                                                href: playtestingEpisodeHref(
-                                                    scope,
-                                                    episode.episodeId,
-                                                    typeof reference.step === "number" ? reference.step : null
-                                                ),
-                                                className: EVIDENCE_LINK_CLASS,
-                                                dataAttributes: {
-                                                    "data-analyst-evidence": reference.kind,
-                                                    "data-analyst-evidence-id": reference.id
-                                                }
-                                            },
-                                            reference.kind +
-                                                (typeof reference.step === "number" ? " · step " + String(reference.step) : " · " + reference.id)
-                                        )
-                                    )
-                                )
-                              : null
-                      )
-                  )
-              )
-            : React.createElement(
-                  "div",
-                  {
-                      className: "rounded-lg border border-border bg-surface/50 p-4 text-xs text-fg-muted"
-                  },
-                  "No persisted analyst hypotheses recorded for this session."
-              ),
-        review && review.experiments.length > 0
-            ? React.createElement(
-                  "details",
-                  { className: "rounded-lg border border-border p-3" },
-                  React.createElement("summary", { className: "cursor-pointer text-xs font-semibold text-fg" }, "Follow-up experiments"),
-                  React.createElement(
-                      "ul",
-                      { className: "mt-2 space-y-2" },
-                      ...review.experiments.map((experiment, index) =>
-                          React.createElement(
-                              "li",
-                              {
-                                  key: "experiment:" + String(index),
-                                  className: "text-xs text-fg-secondary"
-                              },
-                              experiment.hypothesis + " · Falsifier: " + experiment.falsifier
-                          )
-                      )
-                  )
-              )
-            : null
+        header,
+        claimList,
+        followUps
     );
 }
 
 function discoveryAnalystReview(review: PlaytestDiscoverySessionReview | null, scope: PlaytestingScope): React.JSX.Element | null {
     if (review === null) return null;
     const claims = [
-        ...review.observations.map((claim) => ({
-            section: "Observation",
-            claim
-        })),
-        ...review.interpretations.map((claim) => ({
-            section: "Interpretation",
-            claim
-        })),
-        ...review.alternativeExplanations.map((claim) => ({
-            section: "Alternative explanation",
-            claim
-        }))
+        ...review.observations.map((claim) => ({ section: "Observation", claim })),
+        ...review.interpretations.map((claim) => ({ section: "Interpretation", claim })),
+        ...review.alternativeExplanations.map((claim) => ({ section: "Alternative explanation", claim }))
     ];
+    const title = React.createElement("h3", { className: "text-sm font-semibold text-fg" }, "Visual Discovery Review");
+    const subtitle = React.createElement("p", { className: MUTED_META_CLASS }, "Unscored analyst hypotheses from the selected visual evidence.");
+    const titleBlock = React.createElement("div", null, title, subtitle);
+    const status = React.createElement(
+        "span",
+        {
+            className: "rounded bg-surface px-2.5 py-0.5 text-xs font-medium text-fg-muted",
+            "data-discovery-review-status": review.status
+        },
+        "Unscored · " + review.status
+    );
+    const header = React.createElement("div", { className: "flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3" }, titleBlock, status);
+    const summary = React.createElement("p", { className: MUTED_BODY_CLASS }, review.chronologicalSummary);
+    const cards = claims.map(({ section, claim }, index) => discoveryClaimCard(section, claim, index, scope, review.episodeId));
+    const claimList =
+        cards.length > 0
+            ? React.createElement("div", { className: "grid gap-3", "data-testid": "discovery-review-claims" }, ...cards)
+            : React.createElement("p", { className: MUTED_META_CLASS }, "No observation or interpretation claims were persisted.");
+    const experimentRows = review.experiments.map((experiment, index) => discoveryExperimentRow(experiment, index, scope, review.episodeId));
+    const followUpSummary = React.createElement("summary", { className: "cursor-pointer text-xs font-semibold text-fg" }, "Suggested follow-ups");
+    const followUpList = React.createElement(
+        "ul",
+        { className: "mt-2 list-disc space-y-1 pl-5 text-xs text-fg-secondary" },
+        ...experimentRows
+    );
+    const followUps =
+        experimentRows.length === 0
+            ? null
+            : React.createElement("details", { className: "rounded-lg border border-border p-3" }, followUpSummary, followUpList);
     return React.createElement(
         "section",
         {
             className: "rounded-xl border border-border bg-surface-raised p-5 shadow-sm space-y-4",
             "data-testid": "discovery-analyst-review"
         },
-        React.createElement(
-            "div",
-            {
-                className: "flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3"
-            },
-            React.createElement(
-                "div",
-                null,
-                React.createElement("h3", { className: "text-sm font-semibold text-fg" }, "Visual Discovery Review"),
-                React.createElement("p", { className: MUTED_META_CLASS }, "Unscored analyst hypotheses from the selected visual evidence.")
-            ),
-            React.createElement(
-                "span",
-                {
-                    className: "rounded bg-surface px-2.5 py-0.5 text-xs font-medium text-fg-muted",
-                    "data-discovery-review-status": review.status
-                },
-                "Unscored · " + review.status
-            )
-        ),
-        React.createElement("p", { className: MUTED_BODY_CLASS }, review.chronologicalSummary),
-        claims.length > 0
-            ? React.createElement(
-                  "div",
-                  { className: "grid gap-3", "data-testid": "discovery-review-claims" },
-                  ...claims.map(({ section, claim }, index) =>
-                      React.createElement(
-                          "article",
-                          {
-                              key: section + ":" + String(index),
-                              className: "rounded-lg border border-border bg-surface p-3 space-y-2"
-                          },
-                          React.createElement(
-                              "p",
-                              {
-                                  className: META_LABEL_CLASS
-                              },
-                              section + " · " + claim.status
-                          ),
-                          React.createElement("p", { className: "text-sm text-fg" }, claim.text),
-                          claim.evidenceRefs.length > 0
-                              ? React.createElement(
-                                    "div",
-                                    { className: "flex flex-wrap gap-x-3 gap-y-1" },
-                                    ...claim.evidenceRefs.map((reference, referenceIndex) =>
-                                        React.createElement(
-                                            NavigationLink,
-                                            {
-                                                key: reference.kind + ":" + reference.id + ":" + String(referenceIndex),
-                                                href: playtestingEpisodeHref(
-                                                    scope,
-                                                    review.episodeId,
-                                                    typeof reference.step === "number" ? reference.step : null
-                                                ),
-                                                className: EVIDENCE_LINK_CLASS,
-                                                dataAttributes: {
-                                                    "data-discovery-evidence": reference.kind,
-                                                    "data-discovery-evidence-id": reference.id
-                                                }
-                                            },
-                                            reference.kind +
-                                                (typeof reference.step === "number" ? " · step " + String(reference.step) : " · " + reference.id)
-                                        )
-                                    )
-                                )
-                              : null
-                      )
-                  )
-              )
-            : React.createElement("p", { className: MUTED_META_CLASS }, "No observation or interpretation claims were persisted."),
-        review.experiments.length > 0
-            ? React.createElement(
-                  "details",
-                  { className: "rounded-lg border border-border p-3" },
-                  React.createElement("summary", { className: "cursor-pointer text-xs font-semibold text-fg" }, "Suggested follow-ups"),
-                  React.createElement(
-                      "ul",
-                      {
-                          className: "mt-2 list-disc space-y-1 pl-5 text-xs text-fg-secondary"
-                      },
-                      ...review.experiments.map((experiment, index) =>
-                          React.createElement(
-                              "li",
-                              { key: "experiment:" + String(index), className: "space-y-1" },
-                              React.createElement("p", null, experiment.hypothesis + " · Falsifier: " + experiment.falsifier),
-                              React.createElement(
-                                  "div",
-                                  { className: "flex flex-wrap gap-x-3 gap-y-1" },
-                                  ...experiment.evidenceRefs.map((reference, referenceIndex) =>
-                                      React.createElement(
-                                          NavigationLink,
-                                          {
-                                              key: reference.kind + ":" + reference.id + ":" + String(referenceIndex),
-                                              href: playtestingEpisodeHref(
-                                                  scope,
-                                                  review.episodeId,
-                                                  typeof reference.step === "number" ? reference.step : null
-                                              ),
-                                              className: EVIDENCE_LINK_CLASS
-                                          },
-                                          reference.kind +
-                                              (typeof reference.step === "number" ? " · step " + String(reference.step) : " · " + reference.id)
-                                      )
-                                  )
-                              )
-                          )
-                      )
-                  )
-              )
-            : null
+        header,
+        summary,
+        claimList,
+        followUps
     );
 }
 
@@ -2048,26 +1912,25 @@ function completePlayerReportContent(
     report: Extract<PlaytestEpisode["playerDebrief"], { readonly status: "complete" }>
 ): React.JSX.Element {
     const focus = report.focusInterpretation;
-    return React.createElement(
-        React.Fragment,
-        null,
+    const inScope = joinPlayerReportItems(focus.inScope, "No in-scope items were authored.");
+    const forbiddenScope = joinPlayerReportItems(focus.forbiddenScope, "No forbidden scope was authored.");
+    const stopCriteria = joinPlayerReportItems(focus.stopCriteria, "No stop criteria were authored.");
+    const reportSource = `${report.source.modelId} · ${policyLabel(report.source.policyId)} policy v${report.source.policyVersion} · model version ${report.source.modelVersion ?? "not reported"}`;
+    const assessment = `${policyLabel(report.source.policyId)} self-report; not a verified game outcome.`;
+    const evidence = focus.evidence.map((reference) => playerDebriefEvidenceLink(episode, workspaceId, scope, reference));
+    const facts = [
         visualDebriefFact("Player-authored summary", report.summary),
         visualDebriefFact("Focus supplied to player", focus.requestedFocus ?? "No operator focus was requested."),
         visualDebriefFact("Interpreted objective", focus.objective ?? "No objective interpretation was authored."),
-        visualDebriefFact("In scope", joinPlayerReportItems(focus.inScope, "No in-scope items were authored.")),
-        visualDebriefFact("Forbidden scope", joinPlayerReportItems(focus.forbiddenScope, "No forbidden scope was authored.")),
-        visualDebriefFact("Stop criteria", joinPlayerReportItems(focus.stopCriteria, "No stop criteria were authored.")),
+        visualDebriefFact("In scope", inScope),
+        visualDebriefFact("Forbidden scope", forbiddenScope),
+        visualDebriefFact("Stop criteria", stopCriteria),
         visualDebriefFact("Player self-reported outcome", focus.outcome),
-        visualDebriefFact(
-            "Report source",
-            `${report.source.modelId} · ${policyLabel(report.source.policyId)} policy v${report.source.policyVersion} · model version ${report.source.modelVersion ?? "not reported"}`
-        ),
-        visualDebriefFact("Assessment status", `${policyLabel(report.source.policyId)} self-report; not a verified game outcome.`),
-        visualDebriefFact(
-            "Player-reported evidence",
-            focus.evidence.map((reference) => playerDebriefEvidenceLink(episode, workspaceId, scope, reference))
-        )
-    );
+        visualDebriefFact("Report source", reportSource),
+        visualDebriefFact("Assessment status", assessment),
+        visualDebriefFact("Player-reported evidence", evidence)
+    ];
+    return React.createElement(React.Fragment, null, ...facts);
 }
 
 function partialPlayerReportContent(
@@ -2076,19 +1939,17 @@ function partialPlayerReportContent(
     scope: PlaytestingScope,
     report: Extract<PlaytestEpisode["playerDebrief"], { readonly status: "partial" }>
 ): React.JSX.Element {
-    return React.createElement(
-        React.Fragment,
-        null,
+    const reportSource = `${report.source.modelId} · ${report.source.policyId} policy v${report.source.policyVersion} · model version ${report.source.modelVersion ?? "not reported"}`;
+    const evidence = playerDebriefEvidenceLink(episode, workspaceId, scope, report.checkpoint.evidence);
+    const facts = [
         visualDebriefFact("Partial player report", report.reason),
         visualDebriefFact("Player-authored intention", report.checkpoint.intention),
         visualDebriefFact("Player-authored predicted visible effect", report.checkpoint.predictedVisibleEffect),
-        visualDebriefFact(
-            "Report source",
-            `${report.source.modelId} · ${report.source.policyId} policy v${report.source.policyVersion} · model version ${report.source.modelVersion ?? "not reported"}`
-        ),
+        visualDebriefFact("Report source", reportSource),
         visualDebriefFact("Assessment status", "Player checkpoint; predicted effect is not a verified game outcome."),
-        visualDebriefFact("Checkpoint evidence", playerDebriefEvidenceLink(episode, workspaceId, scope, report.checkpoint.evidence))
-    );
+        visualDebriefFact("Checkpoint evidence", evidence)
+    ];
+    return React.createElement(React.Fragment, null, ...facts);
 }
 
 function playerDebriefStatusMessage(report: PlaytestEpisode["playerDebrief"]): React.JSX.Element {
@@ -2139,24 +2000,18 @@ function visualSessionContextFacts(
         visualSource.kind === "URL-only" && visualSource.artifactFingerprint === null && episode.identity.buildSha === null
             ? `${NOT_OBSERVED_LABEL}. No verified browser-build fingerprint is bound to this URL-only target.`
             : (visualSource.artifactFingerprint ?? episode.identity.buildSha ?? `${NOT_OBSERVED_LABEL}.`);
+    const assignmentFocus =
+        visualAssignment === null ? "Visual assignment context is unavailable." : (visualAssignment.areasOfFocus ?? "No operator focus was requested.");
+    const frozenTarget =
+        visualAssignment === null
+            ? "Visual assignment context is unavailable."
+            : `${visualAssignment.targetId} · approval ${visualAssignment.targetApprovalId} · revision ${String(visualAssignment.targetRevision)} · ${visualAssignment.targetOrigin}`;
+    const recordedSession = `${String(episode.stepCount)} steps · ${episode.status} · termination ${episode.termination.reason}${episode.termination.step === null ? "" : ` at step ${String(episode.termination.step)}`}`;
     return [
-        visualDebriefFact(
-            "Recorded assignment focus",
-            visualAssignment === null
-                ? "Visual assignment context is unavailable."
-                : (visualAssignment.areasOfFocus ?? "No operator focus was requested.")
-        ),
-        visualDebriefFact(
-            "Frozen target",
-            visualAssignment === null
-                ? "Visual assignment context is unavailable."
-                : `${visualAssignment.targetId} · approval ${visualAssignment.targetApprovalId} · revision ${String(visualAssignment.targetRevision)} · ${visualAssignment.targetOrigin}`
-        ),
+        visualDebriefFact("Recorded assignment focus", assignmentFocus),
+        visualDebriefFact("Frozen target", frozenTarget),
         visualDebriefFact("Browser build identity", browserBuildIdentity),
-        visualDebriefFact(
-            "Recorded session",
-            `${String(episode.stepCount)} steps · ${episode.status} · termination ${episode.termination.reason}${episode.termination.step === null ? "" : ` at step ${String(episode.termination.step)}`}`
-        ),
+        visualDebriefFact("Recorded session", recordedSession),
         visualDebriefFact("Game outcome", "Not independently verified. This visual-only session has no game-owned terminal outcome.")
     ];
 }
@@ -2173,6 +2028,22 @@ function playerDebriefPanel(
     const contextFacts = isVisual ? visualSessionContextFacts(episode, visualAssignment) : [];
     const authorFact =
         report.status === "complete" || report.status === "partial" ? visualDebriefFact("Report author", report.source.authorRole) : null;
+    const title = heading("player-debrief-heading", "Player debrief");
+    const description = React.createElement(
+        "p",
+        { className: MUTED_BODY_CLASS },
+        "Player-authored self-report is separate from verified game outcomes and analyst hypotheses. Target/build identity below is recorded context, not report content."
+    );
+    const context = React.createElement("dl", { className: "mt-3 grid gap-3 sm:grid-cols-2" }, ...contextFacts);
+    const statusFact = visualDebriefFact("Report status", playerDebriefStatusLabel(report.status));
+    const reportContent = playerDebriefContent(episode, workspaceId, scope);
+    const statusDetails = React.createElement(
+        "div",
+        { className: "mt-3 space-y-2", "data-player-debrief-status": report.status },
+        statusFact,
+        authorFact,
+        reportContent
+    );
     return React.createElement(
         "section",
         {
@@ -2180,290 +2051,325 @@ function playerDebriefPanel(
             "aria-labelledby": "player-debrief-heading",
             "data-testid": isVisual ? "visual-player-debrief" : "player-debrief"
         },
-        heading("player-debrief-heading", "Player debrief"),
-        React.createElement(
-            "p",
-            { className: MUTED_BODY_CLASS },
-            "Player-authored self-report is separate from verified game outcomes and analyst hypotheses. Target/build identity below is recorded context, not report content."
-        ),
-        React.createElement("dl", { className: "mt-3 grid gap-3 sm:grid-cols-2" }, ...contextFacts),
-        React.createElement(
-            "div",
-            {
-                className: "mt-3 space-y-2",
-                "data-player-debrief-status": report.status
-            },
-            visualDebriefFact("Report status", playerDebriefStatusLabel(report.status)),
-            authorFact,
-            playerDebriefContent(episode, workspaceId, scope)
-        )
+        title,
+        description,
+        context,
+        statusDetails
     );
+}
+
+function playtestingSessionNavigation(episode: PlaytestEpisode, scope: PlaytestingScope): React.JSX.Element {
+    const backHref = playtestingInspectorBackHref(scope);
+    const backLabel = scope.returnFindingId ? "← Back to findings" : "← Back to sessions";
+    const backLink = React.createElement(
+        NavigationLink,
+        {
+            href: backHref,
+            className: `text-sm ${ACTION_LINK_CLASS}`,
+            dataAttributes: { "data-playtesting-back": "true" }
+        },
+        backLabel
+    );
+    const analyzeHref = playtestingAnalyzeEpisodeHref(scope, episode.episodeId);
+    const analyzeLink = React.createElement(
+        NavigationLink,
+        {
+            href: analyzeHref,
+            className: `text-sm font-medium ${ACTION_LINK_CLASS}`,
+            dataAttributes: { "data-playtesting-analyze-session": episode.episodeId }
+        },
+        "Analyze this session"
+    );
+    return React.createElement(
+        "div",
+        { className: "flex flex-wrap items-center justify-between gap-3" },
+        backLink,
+        analyzeLink
+    );
+}
+
+function playtestingSessionHeader(
+    episode: PlaytestEpisode,
+    scope: PlaytestingScope,
+    window: ControlApiPlaytestingWindowResponse | null
+): React.JSX.Element {
+    const title = React.createElement(
+        "h2",
+        { className: `${MONO_ID_CLASS} break-all`, "data-episode-title": episode.episodeId },
+        episode.episodeId
+    );
+    const executionSummary =
+        `${executionModeLabel(episode.executionProvenance.mode)} · ${executionSourceSummary(episode.executionProvenance)}` +
+        (episode.executionProvenance.mode === "adapter-accelerated" ? ` · engine ${episode.identity.gameBuild ?? "Build unknown"}` : "");
+    const summary = React.createElement("p", { className: MUTED_BODY_CLASS }, executionSummary);
+    const outcomeBadge = gameOutcomeBadge(episode.outcome);
+    const executionBadge = executionStatusBadge(episode.status, episode.termination.reason);
+    const replayBadge = replayStatusBadge(episode.replayStatus);
+    const completeness = completenessBadge(episode.completeness);
+    const statusGrid = React.createElement(
+        DetailGrid,
+        {
+            columns: 4,
+            className: "mt-3 border-y border-border py-3",
+            label: "Independent session status dimensions"
+        },
+        statusTile("Game outcome", "game-outcome", outcomeBadge),
+        statusTile("Execution status", "execution-status", executionBadge),
+        statusTile("Replay integrity", "replay-integrity", replayBadge),
+        statusTile("Evidence completeness", "evidence-completeness", completeness)
+    );
+    const dimensionsNote = React.createElement(
+        "p",
+        { className: MUTED_BODY_CLASS },
+        "These four dimensions are recorded independently. A game outcome is not an execution status, and neither one implies evidence completeness."
+    );
+    const statuses = recordedStatusValues(episode);
+    const truncation = truncationExplanation(episode, scope);
+    const refusal = refusalExplanation(episode, scope);
+    const runtimeFailure = runtimeFailureExplanation(episode, scope, window);
+    const missingReasons =
+        episode.missingReasons.length === 0
+            ? null
+            : React.createElement(
+                  "p",
+                  { className: MUTED_META_CLASS },
+                  `Recorded missing reasons: ${episode.missingReasons.map(missingReasonLabel).join(", ")}`
+              );
+    return React.createElement(
+        "header",
+        { className: "flex flex-col gap-2" },
+        title,
+        summary,
+        statusGrid,
+        dimensionsNote,
+        statuses,
+        truncation,
+        refusal,
+        runtimeFailure,
+        missingReasons
+    );
+}
+
+function playtestingSessionMeasurements(episode: PlaytestEpisode): React.JSX.Element {
+    const simulationDuration = durationLabel(episode.simulationWallMs);
+    const inferenceDuration = durationLabel(episode.policyInferenceMs);
+    const nativeDuration = durationLabel(episode.nativeDurationMs);
+    return React.createElement(
+        DetailGrid,
+        {
+            columns: 4,
+            className: "rounded-lg border border-border py-3",
+            label: "Recorded execution measurements"
+        },
+        compactStat("Steps", episode.stepCount),
+        compactStat("Simulation", simulationDuration),
+        compactStat("Policy inference", inferenceDuration),
+        compactStat("Native duration", nativeDuration)
+    );
+}
+
+function episodeMetricsPanel(episode: PlaytestEpisode): React.JSX.Element {
+    const title = heading("episode-metrics-heading", "Deterministic metrics");
+    const table = metricTable(episode);
+    return React.createElement("section", null, title, table);
+}
+
+function recordedTraceWindowPanel(
+    detail: ControlApiPlaytestingEpisodeDetailResponse,
+    scope: PlaytestingScope,
+    window: ControlApiPlaytestingWindowResponse | null,
+    windowUnavailable?: string | undefined
+): React.JSX.Element {
+    const title = heading("episode-trace-heading", "Recorded trace window");
+    const artifact = detail.record.trace
+        ? React.createElement(
+              "p",
+              { className: MUTED_META_CLASS },
+              `Artifact ${detail.record.trace.id} · requested step ${scope.step ?? 0}`
+          )
+        : null;
+    const digest = window ? React.createElement("span", { className: "break-all" }, window.sha256) : null;
+    const integrity = window
+        ? React.createElement(
+              "p",
+              { className: MUTED_META_CLASS },
+              "Integrity verified · SHA-256 ",
+              digest,
+              ` · ${window.sourceLineCount} source lines · ${window.omittedLineCount} not in this window`
+          )
+        : null;
+    const steps = episodeSteps(detail, scope, window, windowUnavailable);
+    return React.createElement("section", { className: LIST_PANEL_CLASS }, title, artifact, integrity, steps);
+}
+
+type PlaytestHighlightClip = NonNullable<PlaytestEpisode["highlightClips"]>[number];
+
+function highlightClipCard(
+    episode: PlaytestEpisode,
+    workspaceId: string,
+    scope: PlaytestingScope,
+    clip: PlaytestHighlightClip
+): React.JSX.Element {
+    const source = `/api/playtesting/episodes/${encodeURIComponent(episode.episodeId)}/media/${encodeURIComponent(clip.id)}?workspaceId=${encodeURIComponent(workspaceId)}`;
+    const stepHref = playtestingEpisodeHref(scope, episode.episodeId, clip.startStep);
+    const image = React.createElement("img", {
+        src: source,
+        alt: `${clip.title} (steps ${clip.startStep}–${clip.endStep})`,
+        loading: "lazy",
+        decoding: "async",
+        className: "max-h-[24rem] w-full rounded object-contain",
+        "data-playtest-highlight-img": clip.id
+    });
+    const title = React.createElement("span", { className: "text-sm font-medium text-fg" }, clip.title);
+    const status = React.createElement(StatusBadge, {
+        status: clip.reason === "anomaly-or-termination" ? "unavailable" : "not-observed",
+        label: clip.reason.replaceAll("-", " ")
+    });
+    const titleLine = React.createElement("div", { className: "flex flex-wrap items-center justify-between gap-2" }, title, status);
+    const durationSeconds = (clip.durationMs / 1000).toFixed(1);
+    const summary = React.createElement(
+        "span",
+        null,
+        `Steps ${clip.startStep}–${clip.endStep} · ${clip.frameCount} frames · ${durationSeconds}s`
+    );
+    const inspectLink = React.createElement(
+        NavigationLink,
+        { href: stepHref, className: ACTION_LINK_CLASS },
+        `Inspect step ${clip.startStep}`
+    );
+    const metadata = React.createElement(
+        "div",
+        { className: `flex flex-wrap items-center justify-between gap-2 ${MUTED_META_CLASS}` },
+        summary,
+        inspectLink
+    );
+    const caption = React.createElement("figcaption", { className: "flex flex-col gap-1" }, titleLine, metadata);
+    const figure = React.createElement("figure", { className: "flex flex-col gap-2" }, image, caption);
+    return React.createElement(
+        "li",
+        {
+            key: clip.id,
+            className: "rounded border border-border bg-surface-raised p-3",
+            "data-playtest-highlight-clip": clip.id
+        },
+        figure
+    );
+}
+
+function highlightClipsPanel(
+    episode: PlaytestEpisode,
+    workspaceId: string,
+    scope: PlaytestingScope
+): React.JSX.Element | null {
+    const clips = episode.highlightClips;
+    if (!clips || clips.length === 0) return null;
+    const title = heading("episode-highlights-heading", "Highlight GIFs");
+    const summary = React.createElement(
+        "p",
+        { className: MUTED_META_CLASS },
+        `${clips.length} animated highlight clip${clips.length === 1 ? "" : "s"} recorded from episode frames.`
+    );
+    const cards = clips.map((clip) => highlightClipCard(episode, workspaceId, scope, clip));
+    const list = React.createElement(
+        "ul",
+        { className: "mt-3 grid gap-4 sm:grid-cols-2", "aria-label": "Recorded highlight GIFs" },
+        ...cards
+    );
+    return React.createElement(
+        "section",
+        {
+            className: LIST_PANEL_CLASS,
+            "aria-labelledby": "episode-highlights-heading",
+            "data-playtest-highlights": "true"
+        },
+        title,
+        summary,
+        list
+    );
+}
+
+function recordedFrameCard(episode: PlaytestEpisode, workspaceId: string, frame: PlaytestEpisode["frames"][number], index: number): React.JSX.Element {
+    const frameIndex = frame.frameIndex ?? index;
+    const source = `/api/playtesting/episodes/${encodeURIComponent(episode.episodeId)}/media/${encodeURIComponent(frame.id)}?workspaceId=${encodeURIComponent(workspaceId)}`;
+    const image = React.createElement("img", {
+        src: source,
+        alt: `Recorded game frame ${frameIndex + 1}${frame.step === undefined ? "" : ` at step ${frame.step}`}`,
+        loading: "lazy",
+        decoding: "async",
+        className: "max-h-[32rem] w-full rounded object-contain",
+        "data-playtest-frame": frame.id
+    });
+    const captionText = `Recorded frame ${frameIndex + 1}${frame.step === undefined ? "" : ` · step ${frame.step}`}. Image retrieval is workspace-authorized.`;
+    const caption = React.createElement("figcaption", { className: MUTED_META_CLASS }, captionText);
+    const figure = React.createElement("figure", { className: "flex flex-col gap-2" }, image, caption);
+    return React.createElement(
+        "li",
+        { key: `${frame.id}:${frameIndex}`, className: "rounded border border-border bg-surface-raised p-3" },
+        figure
+    );
+}
+
+function recordedFramesPanel(episode: PlaytestEpisode, workspaceId: string): React.JSX.Element {
+    const title = heading("episode-media-heading", "Recorded frames");
+    const empty = React.createElement(EmptyState, {
+        variant: "inline",
+        message: "No frame was recorded. This headless trace is structured data, not video."
+    });
+    const cards = episode.frames.map((frame, index) => recordedFrameCard(episode, workspaceId, frame, index));
+    const list = React.createElement("ul", { className: "grid gap-4 sm:grid-cols-2", "aria-label": "Recorded game frames" }, ...cards);
+    const content = episode.frames.length === 0 ? empty : list;
+    return React.createElement(
+        "section",
+        { className: LIST_PANEL_CLASS, "aria-labelledby": "episode-media-heading" },
+        title,
+        content
+    );
+}
+
+function analystReviewPanel(detail: ControlApiPlaytestingEpisodeDetailResponse, scope: PlaytestingScope): React.JSX.Element {
+    const title = heading("episode-review-heading", "Analyst review");
+    const review = reviewPanel(detail, scope);
+    return React.createElement("section", { className: LIST_PANEL_CLASS }, title, review);
 }
 
 export function PlaytestingSessionView({ detail, scope, window, windowUnavailable }: PlaytestingSessionViewProperties): React.JSX.Element {
     const episode = detail.record;
     const defaultStep = defaultEpisodeInspectionStep(episode);
     const traceScope = defaultStep !== null && scope.step === null ? { ...scope, step: defaultStep } : scope;
+    const pageProperties = {
+        feature: "playtesting-session" as const,
+        as: "article" as const,
+        attributes: {
+            "data-episode-id": episode.episodeId,
+            "data-workspace": detail.workspaceId
+        }
+    };
+    const navigation = playtestingSessionNavigation(episode, scope);
+    const header = playtestingSessionHeader(episode, scope, window);
+    const measurements = playtestingSessionMeasurements(episode);
+    const debrief = playerDebriefPanel(episode, detail.visualAssignment, detail.workspaceId, traceScope);
+    const spectator = visualGameSpectatorStage(episode, traceScope, window, detail.workspaceId);
+    const scorecard = aiGameplayCriticScorecard(episode, detail.latestReview, scope);
+    const discoveryReview = discoveryAnalystReview(detail.latestDiscoveryReview, scope);
+    const metrics = episodeMetricsPanel(episode);
+    const trace = recordedTraceWindowPanel(detail, traceScope, window, windowUnavailable);
+    const review = analystReviewPanel(detail, scope);
+    const highlights = highlightClipsPanel(episode, detail.workspaceId, traceScope);
+    const frames = recordedFramesPanel(episode, detail.workspaceId);
     return React.createElement(
         PageBody,
-        {
-            feature: "playtesting-session",
-            as: "article",
-            attributes: {
-                "data-episode-id": episode.episodeId,
-                "data-workspace": detail.workspaceId
-            }
-        },
-        React.createElement(
-            "div",
-            { className: "flex flex-wrap items-center justify-between gap-3" },
-            React.createElement(
-                NavigationLink,
-                {
-                    href: playtestingInspectorBackHref(scope),
-                    className: `text-sm ${ACTION_LINK_CLASS}`,
-                    dataAttributes: { "data-playtesting-back": "true" }
-                },
-                scope.returnFindingId ? "← Back to findings" : "← Back to sessions"
-            ),
-            React.createElement(
-                NavigationLink,
-                {
-                    href: playtestingAnalyzeEpisodeHref(scope, episode.episodeId),
-                    className: `text-sm font-medium ${ACTION_LINK_CLASS}`,
-                    dataAttributes: {
-                        "data-playtesting-analyze-session": episode.episodeId
-                    }
-                },
-                "Analyze this session"
-            )
-        ),
-        React.createElement(
-            "header",
-            { className: "flex flex-col gap-2" },
-            React.createElement(
-                "h2",
-                {
-                    className: `${MONO_ID_CLASS} break-all`,
-                    "data-episode-title": episode.episodeId
-                },
-                episode.episodeId
-            ),
-            React.createElement(
-                "p",
-                { className: MUTED_BODY_CLASS },
-                `${executionModeLabel(episode.executionProvenance.mode)} · ${executionSourceSummary(episode.executionProvenance)}${episode.executionProvenance.mode === "adapter-accelerated" ? ` · engine ${episode.identity.gameBuild ?? "Build unknown"}` : ""}`
-            ),
-            React.createElement(
-                DetailGrid,
-                {
-                    columns: 4,
-                    className: "mt-3 border-y border-border py-3",
-                    label: "Independent session status dimensions"
-                },
-                statusTile("Game outcome", "game-outcome", gameOutcomeBadge(episode.outcome)),
-                statusTile(
-                    "Execution status",
-                    "execution-status",
-                    // The termination reason names the limit that cut a truncated
-                    // episode short. Without it the badge can only say that *a* limit
-                    // did, which is the vagueness this badge exists to remove.
-                    executionStatusBadge(episode.status, episode.termination.reason)
-                ),
-                statusTile("Replay integrity", "replay-integrity", replayStatusBadge(episode.replayStatus)),
-                statusTile("Evidence completeness", "evidence-completeness", completenessBadge(episode.completeness))
-            ),
-            React.createElement(
-                "p",
-                { className: MUTED_BODY_CLASS },
-                "These four dimensions are recorded independently. A game outcome is not an execution status, and neither one implies evidence completeness."
-            ),
-            recordedStatusValues(episode),
-            truncationExplanation(episode, scope),
-            refusalExplanation(episode, scope),
-            runtimeFailureExplanation(episode, scope, window),
-            episode.missingReasons.length === 0
-                ? null
-                : React.createElement(
-                      "p",
-                      { className: MUTED_META_CLASS },
-                      `Recorded missing reasons: ${episode.missingReasons.map(missingReasonLabel).join(", ")}`
-                  )
-        ),
-        React.createElement(
-            DetailGrid,
-            {
-                columns: 4,
-                className: "rounded-lg border border-border py-3",
-                label: "Recorded execution measurements"
-            },
-            compactStat("Steps", episode.stepCount),
-            compactStat("Simulation", durationLabel(episode.simulationWallMs)),
-            compactStat("Policy inference", durationLabel(episode.policyInferenceMs)),
-            compactStat("Native duration", durationLabel(episode.nativeDurationMs))
-        ),
-        playerDebriefPanel(episode, detail.visualAssignment, detail.workspaceId, traceScope),
-        visualGameSpectatorStage(episode, traceScope, window, detail.workspaceId),
-        aiGameplayCriticScorecard(episode, detail.latestReview, scope),
-        discoveryAnalystReview(detail.latestDiscoveryReview, scope),
-        React.createElement("section", null, heading("episode-metrics-heading", "Deterministic metrics"), metricTable(episode)),
-        React.createElement(
-            "section",
-            { className: LIST_PANEL_CLASS },
-            heading("episode-trace-heading", "Recorded trace window"),
-            episode.trace
-                ? React.createElement("p", { className: MUTED_META_CLASS }, `Artifact ${episode.trace.id} · requested step ${traceScope.step ?? 0}`)
-                : null,
-            window
-                ? React.createElement(
-                      "p",
-                      { className: MUTED_META_CLASS },
-                      "Integrity verified · SHA-256 ",
-                      // The digest is 64 hex characters with nothing to break between
-                      // them, so it is the one run on the page that cannot fit a phone's
-                      // line. It breaks here rather than being cut off: the digest is
-                      // the evidence the operator is reading the line for, and a
-                      // shortened one would be a different claim.
-                      React.createElement("span", { className: "break-all" }, window.sha256),
-                      ` · ${window.sourceLineCount} source lines · ${window.omittedLineCount} not in this window`
-                  )
-                : null,
-            episodeSteps(detail, traceScope, window, windowUnavailable)
-        ),
-        React.createElement(
-            "section",
-            { className: LIST_PANEL_CLASS },
-            heading("episode-review-heading", "Analyst review"),
-            reviewPanel(detail, scope)
-        ),
-        episode.highlightClips && episode.highlightClips.length > 0
-            ? React.createElement(
-                  "section",
-                  {
-                      className: LIST_PANEL_CLASS,
-                      "aria-labelledby": "episode-highlights-heading",
-                      "data-playtest-highlights": "true"
-                  },
-                  heading("episode-highlights-heading", "Highlight GIFs"),
-                  React.createElement(
-                      "p",
-                      { className: MUTED_META_CLASS },
-                      `${episode.highlightClips.length} animated highlight clip${episode.highlightClips.length === 1 ? "" : "s"} recorded from episode frames.`
-                  ),
-                  React.createElement(
-                      "ul",
-                      {
-                          className: "mt-3 grid gap-4 sm:grid-cols-2",
-                          "aria-label": "Recorded highlight GIFs"
-                      },
-                      ...episode.highlightClips.map((clip) => {
-                          const source = `/api/playtesting/episodes/${encodeURIComponent(episode.episodeId)}/media/${encodeURIComponent(clip.id)}?workspaceId=${encodeURIComponent(detail.workspaceId)}`;
-                          const stepHref = playtestingEpisodeHref(traceScope, episode.episodeId, clip.startStep);
-                          return React.createElement(
-                              "li",
-                              {
-                                  key: clip.id,
-                                  className: "rounded border border-border bg-surface-raised p-3",
-                                  "data-playtest-highlight-clip": clip.id
-                              },
-                              React.createElement(
-                                  "figure",
-                                  { className: "flex flex-col gap-2" },
-                                  React.createElement("img", {
-                                      src: source,
-                                      alt: `${clip.title} (steps ${clip.startStep}–${clip.endStep})`,
-                                      loading: "lazy",
-                                      decoding: "async",
-                                      className: "max-h-[24rem] w-full rounded object-contain",
-                                      "data-playtest-highlight-img": clip.id
-                                  }),
-                                  React.createElement(
-                                      "figcaption",
-                                      { className: "flex flex-col gap-1" },
-                                      React.createElement(
-                                          "div",
-                                          {
-                                              className: "flex flex-wrap items-center justify-between gap-2"
-                                          },
-                                          React.createElement("span", { className: "text-sm font-medium text-fg" }, clip.title),
-                                          React.createElement(StatusBadge, {
-                                              status: clip.reason === "anomaly-or-termination" ? "unavailable" : "not-observed",
-                                              label: clip.reason.replaceAll("-", " ")
-                                          })
-                                      ),
-                                      React.createElement(
-                                          "div",
-                                          {
-                                              className: `flex flex-wrap items-center justify-between gap-2 ${MUTED_META_CLASS}`
-                                          },
-                                          React.createElement(
-                                              "span",
-                                              null,
-                                              `Steps ${clip.startStep}–${clip.endStep} · ${clip.frameCount} frames · ${(clip.durationMs / 1000).toFixed(1)}s`
-                                          ),
-                                          React.createElement(
-                                              NavigationLink,
-                                              {
-                                                  href: stepHref,
-                                                  className: ACTION_LINK_CLASS
-                                              },
-                                              `Inspect step ${clip.startStep}`
-                                          )
-                                      )
-                                  )
-                              )
-                          );
-                      })
-                  )
-              )
-            : null,
-        React.createElement(
-            "section",
-            {
-                className: LIST_PANEL_CLASS,
-                "aria-labelledby": "episode-media-heading"
-            },
-            heading("episode-media-heading", "Recorded frames"),
-            episode.frames.length === 0
-                ? React.createElement(EmptyState, {
-                      variant: "inline",
-                      message: "No frame was recorded. This headless trace is structured data, not video."
-                  })
-                : React.createElement(
-                      "ul",
-                      {
-                          className: "grid gap-4 sm:grid-cols-2",
-                          "aria-label": "Recorded game frames"
-                      },
-                      ...episode.frames.map((frame, index) => {
-                          const frameIndex = frame.frameIndex ?? index;
-                          const source = `/api/playtesting/episodes/${encodeURIComponent(episode.episodeId)}/media/${encodeURIComponent(frame.id)}?workspaceId=${encodeURIComponent(detail.workspaceId)}`;
-                          return React.createElement(
-                              "li",
-                              {
-                                  key: `${frame.id}:${frameIndex}`,
-                                  className: "rounded border border-border bg-surface-raised p-3"
-                              },
-                              React.createElement(
-                                  "figure",
-                                  { className: "flex flex-col gap-2" },
-                                  React.createElement("img", {
-                                      src: source,
-                                      alt: `Recorded game frame ${frameIndex + 1}${frame.step === undefined ? "" : ` at step ${frame.step}`}`,
-                                      loading: "lazy",
-                                      decoding: "async",
-                                      className: "max-h-[32rem] w-full rounded object-contain",
-                                      "data-playtest-frame": frame.id
-                                  }),
-                                  React.createElement(
-                                      "figcaption",
-                                      { className: MUTED_META_CLASS },
-                                      `Recorded frame ${frameIndex + 1}${frame.step === undefined ? "" : ` · step ${frame.step}`}. Image retrieval is workspace-authorized.`
-                                  )
-                              )
-                          );
-                      })
-                  )
-        )
+        pageProperties,
+        navigation,
+        header,
+        measurements,
+        debrief,
+        spectator,
+        scorecard,
+        discoveryReview,
+        metrics,
+        trace,
+        review,
+        highlights,
+        frames
     );
 }

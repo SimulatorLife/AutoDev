@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { isPathWithin, pathsOverlap, physicalPath, resolvePathWithExistingAncestor } from "../../src/files/path-containment.ts";
+import { arePathsOverlapping, isPathWithin, physicalPath, resolvePathWithExistingAncestor } from "../../src/files/path-containment.ts";
 
 /**
 The one owner of "this path stays beneath that root". Workspaces approvals,
@@ -71,7 +71,7 @@ test("overlap is symmetric and includes equal paths, not prefix siblings", () =>
         ["/a/b", "/a/bc", false],
         ["/a/b", "/a/b/../c", false]
     ] as const) {
-        assert.equal(pathsOverlap(left, right), expected);
-        assert.equal(pathsOverlap(right, left), expected);
+        assert.equal(arePathsOverlapping(left, right), expected);
+        assert.equal(arePathsOverlapping(right, left), expected);
     }
 });

@@ -3,7 +3,7 @@ import type { IncomingMessage } from "node:http";
 import { Readable } from "node:stream";
 import test from "node:test";
 
-import { handleControlApiRequest, setControlApiProviderCliVersionSource } from "../src/control-api/request-handler.ts";
+import { didHandleControlApiRequest, setControlApiProviderCliVersionSource } from "../src/control-api/request-handler.ts";
 import { ProviderCliVersionService } from "../src/providers/cli-versions.ts";
 import { responseRecorder } from "./support/control-api-harness.ts";
 
@@ -39,7 +39,7 @@ async function readVersions(): Promise<{
     readonly body: Record<string, unknown> | null;
 }> {
     const response = responseRecorder();
-    await handleControlApiRequest(request("GET", "/control/provider-versions"), response, "/control/provider-versions");
+    await didHandleControlApiRequest(request("GET", "/control/provider-versions"), response, "/control/provider-versions");
     let parsed: Record<string, unknown> | null = null;
     if (response.body) {
         try {

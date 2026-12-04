@@ -1,4 +1,4 @@
-import type { WorkspaceConfigurationHealth as WorkspaceConfigHealth, WorkspaceEntry } from "./types.ts";
+import type { WorkspaceConfigHealth, WorkspaceEntry } from "./types.ts";
 
 /**
 Judge one workspace's canonical configuration entry.
@@ -14,7 +14,7 @@ product says so.
 not read the execution contract, because the contract is a data-owned
 source and this rule is a pure judgement about one entry.
 */
-export function workspaceConfigurationHealth(workspace: WorkspaceEntry, knownRoles: readonly string[]): WorkspaceConfigHealth {
+export function workspaceConfigHealth(workspace: WorkspaceEntry, knownRoles: readonly string[]): WorkspaceConfigHealth {
     if (workspace.agentRoles === null) return { status: "configured" };
     const known = new Set(knownRoles);
     const unknownRoles = workspace.agentRoles.filter((role) => !known.has(role));

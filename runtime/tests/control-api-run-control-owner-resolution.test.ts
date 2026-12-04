@@ -5,7 +5,7 @@ import test from "node:test";
 
 import { PROVIDER_ROLES } from "@simulatorlife/autodev-core";
 
-import { type ControlApiRequestOptions, handleControlApiRequest } from "../src/control-api/request-handler.ts";
+import { type ControlApiRequestOptions, didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { type RouterPersistence, setDefaultPersistenceManager } from "../src/router/persistence/index.ts";
 import { responseRecorder } from "./support/control-api-harness.ts";
 
@@ -61,7 +61,7 @@ async function dispatch(method: string, pathname: string, options: ControlApiReq
     try {
         // The stub owner is not a real run owner, so a run-control dispatch may
         // fail after resolving it; only the resolution itself is under test.
-        await handleControlApiRequest(request(method, pathname, body), responseRecorder(), pathname, options).catch(() => undefined);
+        await didHandleControlApiRequest(request(method, pathname, body), responseRecorder(), pathname, options).catch(() => undefined);
     } finally {
         setDefaultPersistenceManager(originalPersistence);
         for (const [name, value] of [

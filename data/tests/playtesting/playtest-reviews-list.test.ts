@@ -150,9 +150,9 @@ function makeReviewClickHouseFetch(seed: readonly StoredReviewRow[] = []) {
         calls.push(url);
         const query = url.searchParams.get("query") ?? "";
         if (query.startsWith("INSERT INTO ")) {
-            for (const line of String(init?.body ?? "")
-                .split("\n")
-                .filter((value) => value.length > 0)) {
+            const lines = String(init?.body ?? "").split("\n");
+            for (const line of lines) {
+                if (line.length === 0) continue;
                 table.push(JSON.parse(line) as StoredReviewRow);
             }
             return new Response("", { status: 200 });
@@ -185,7 +185,7 @@ function makeReviewClickHouseFetch(seed: readonly StoredReviewRow[] = []) {
 
         const cursorOrderedAt = url.searchParams.get("param_cursorOrderedAt");
         const cursorTiebreakId = url.searchParams.get("param_cursorTiebreakId");
-        let ordered = [...latest.values()].sort(compareRows);
+        let ordered = latest.values().toArray().sort(compareRows);
         if (cursorOrderedAt !== null && cursorTiebreakId !== null) {
             ordered = ordered.filter(
                 (row) => row.created_at < cursorOrderedAt || (row.created_at === cursorOrderedAt && row.review_id < cursorTiebreakId)
@@ -213,11 +213,14 @@ function claim(text: string): Record<string, unknown> {
 /**
 A page request that resumes at the cursor only when there is one.
 */
-function pageOptions(limit: number, cursor: string | null): PlaytestListOptions {
-    return cursor === null ? { limit } : { limit, cursor };
+function pageOptions(cursor: string | null): PlaytestListOptions {
+    return cursor === null ? { limit: 2 } : { limit: 2, cursor };
 }
 
 test("the review list is workspace scoped and never returns another workspace's reviews", async () => {
+    const workspaceInterpretation = claim("Workspace A interpretation");
+    const secondReviewInterpretation = claim("Workspace A second review");
+    const foreignInterpretation = claim("Foreign workspace interpretation");
     const fake = makeReviewClickHouseFetch([
         storedRow({
             episodeId: EPISODE_A,
@@ -226,7 +229,7 @@ test("the review list is workspace scoped and never returns another workspace's 
             payload: confirmatoryPayload({
                 reviewId: "review-a",
                 episodeId: EPISODE_A,
-                interpretations: [claim("Workspace A interpretation")]
+                interpretations: [workspaceInterpretation]
             })
         }),
         storedRow({
@@ -236,7 +239,7 @@ test("the review list is workspace scoped and never returns another workspace's 
             payload: confirmatoryPayload({
                 reviewId: "review-b",
                 episodeId: EPISODE_B,
-                interpretations: [claim("Workspace A second review")]
+                interpretations: [secondReviewInterpretation]
             })
         }),
         storedRow({
@@ -248,7 +251,7 @@ test("the review list is workspace scoped and never returns another workspace's 
                 reviewId: "review-foreign",
                 episodeId: EPISODE_A,
                 workspaceId: WORKSPACE_B,
-                interpretations: [claim("Foreign workspace interpretation")]
+                interpretations: [foreignInterpretation]
             })
         })
     ]);
@@ -268,6 +271,8 @@ test("the review list is workspace scoped and never returns another workspace's 
 });
 
 test("the review list keeps only the latest version of each review", async () => {
+    const firstInterpretation = claim("First interpretation");
+    const secondInterpretation = claim("Second interpretation");
     const fake = makeReviewClickHouseFetch([
         storedRow({
             episodeId: EPISODE_A,
@@ -278,7 +283,7 @@ test("the review list keeps only the latest version of each review", async () =>
                 reviewId: "review-versioned",
                 episodeId: EPISODE_A,
                 version: 1,
-                interpretations: [claim("First interpretation")]
+                interpretations: [firstInterpretation]
             })
         }),
         storedRow({
@@ -290,7 +295,7 @@ test("the review list keeps only the latest version of each review", async () =>
                 reviewId: "review-versioned",
                 episodeId: EPISODE_A,
                 version: 2,
-                interpretations: [claim("Second interpretation")]
+                interpretations: [secondInterpretation]
             })
         })
     ]);
@@ -304,6 +309,7 @@ test("the review list keeps only the latest version of each review", async () =>
 });
 
 test("the review list tells discovery and confirmatory reviews apart", async () => {
+    const confirmatoryInterpretation = claim("Confirmatory interpretation");
     const fake = makeReviewClickHouseFetch([
         storedRow({
             episodeId: EPISODE_A,
@@ -329,7 +335,7 @@ test("the review list tells discovery and confirmatory reviews apart", async () 
             payload: confirmatoryPayload({
                 reviewId: "review-1",
                 episodeId: EPISODE_A,
-                interpretations: [claim("Confirmatory interpretation")]
+                interpretations: [confirmatoryInterpretation]
             })
         })
     ]);
@@ -362,6 +368,11 @@ test("the review list tells discovery and confirmatory reviews apart", async () 
 });
 
 test("a review summary counts the observations, interpretations and findings of a review", async () => {
+    const firstObservation = claim("Observation one");
+    const secondObservation = claim("Observation two");
+    const firstInterpretation = claim("Interpretation one");
+    const secondInterpretation = claim("Interpretation two");
+    const thirdInterpretation = claim("Interpretation three");
     const evidenceReferences = [
         { kind: "episode", id: EPISODE_A },
         { kind: "frame", id: "frame-1" },
@@ -386,8 +397,8 @@ test("a review summary counts the observations, interpretations and findings of 
                 episodeId: EPISODE_A,
                 chronologicalSummary: "The analyst concluded the race was lost.",
                 status: "corroborated",
-                observations: [claim("Observation one"), claim("Observation two")],
-                interpretations: [claim("Interpretation one"), claim("Interpretation two"), claim("Interpretation three")],
+                observations: [firstObservation, secondObservation],
+                interpretations: [firstInterpretation, secondInterpretation, thirdInterpretation],
                 findings: [{ findingId: "finding-1" }],
                 evidenceRefs: evidenceReferences
             })
@@ -415,6 +426,7 @@ test("a review summary counts the observations, interpretations and findings of 
 });
 
 test("a review headline falls back from interpretations to observations to the summary", async () => {
+    const observationHeadline = claim("Observation headline");
     const fake = makeReviewClickHouseFetch([
         storedRow({
             episodeId: EPISODE_A,
@@ -424,7 +436,7 @@ test("a review headline falls back from interpretations to observations to the s
                 reviewId: "review-observation-headline",
                 episodeId: EPISODE_A,
                 chronologicalSummary: "The chronological summary of the review.",
-                observations: [claim("Observation headline")]
+                observations: [observationHeadline]
             })
         }),
         storedRow({
@@ -508,14 +520,14 @@ test("review paging resumes at the cursor and stops on the last page", async () 
     );
     assert.notEqual(first.nextCursor, null);
 
-    const second = await repository.listReviews({ workspaceId: WORKSPACE_A }, pageOptions(2, first.nextCursor));
+    const second = await repository.listReviews({ workspaceId: WORKSPACE_A }, pageOptions(first.nextCursor));
     assert.deepEqual(
         second.rows.map((row) => row.reviewId),
         ["review-3", "review-2"]
     );
     assert.notEqual(second.nextCursor, null);
 
-    const third = await repository.listReviews({ workspaceId: WORKSPACE_A }, pageOptions(2, second.nextCursor));
+    const third = await repository.listReviews({ workspaceId: WORKSPACE_A }, pageOptions(second.nextCursor));
     assert.deepEqual(
         third.rows.map((row) => row.reviewId),
         ["review-1"]
@@ -811,6 +823,7 @@ test("the review carries the analyst's claims with the status each one holds", a
 });
 
 test("a finding's evidence status is read from the payload, not assumed", async () => {
+    const interpretation = claim("An interpretation");
     const fake = makeReviewClickHouseFetch([
         storedRow({
             episodeId: EPISODE_A,
@@ -819,7 +832,7 @@ test("a finding's evidence status is read from the payload, not assumed", async 
             payload: confirmatoryPayload({
                 reviewId: "review-with-findings",
                 episodeId: EPISODE_A,
-                interpretations: [claim("An interpretation")],
+                interpretations: [interpretation],
                 findings: [
                     {
                         findingId: "finding-verified",
@@ -856,6 +869,7 @@ test("a finding's evidence status is read from the payload, not assumed", async 
 test("bounded review text is cut on a word boundary, not mid-word", async () => {
     const long = `${"a".repeat(230)} the sentence continues past the bound`;
     const veryLong = `${"b".repeat(600)} the summary continues past its bound`;
+    const interpretation = claim(long);
     const fake = makeReviewClickHouseFetch([
         storedRow({
             episodeId: EPISODE_A,
@@ -864,7 +878,7 @@ test("bounded review text is cut on a word boundary, not mid-word", async () => 
             payload: confirmatoryPayload({
                 reviewId: "review-long-text",
                 episodeId: EPISODE_A,
-                interpretations: [claim(long)],
+                interpretations: [interpretation],
                 chronologicalSummary: veryLong
             })
         })

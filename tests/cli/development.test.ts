@@ -486,12 +486,13 @@ test("dev Control API probe passes against the in-tree authenticated listener", 
         const telemetryClosed = once(telemetry, "close");
         telemetry.close();
         await telemetryClosed;
-        for (const [name, value] of Object.entries({
+        const previousEnvironmentValues = {
             AUTODEV_CONTROL_API_TOKEN: previous.token,
             AUTODEV_CONTROL_VIEWERS: previous.viewers,
             AUTODEV_CONTROL_OPERATORS: previous.operators,
             CLICKHOUSE_URL: previous.clickhouseUrl
-        })) {
+        };
+        for (const [name, value] of Object.entries(previousEnvironmentValues)) {
             if (value === undefined) delete process.env[name];
             else process.env[name] = value;
         }
@@ -655,7 +656,7 @@ test("macOS opens Docker when daemon is absent and then starts OpenLIT", async (
     const desktopEnvironment = commands[1]?.options.env ?? {};
     assert.deepEqual(
         Object.keys(desktopEnvironment).sort(compareStrings),
-        ["HOME", "LOGNAME", "PATH", "USER"].filter((name) => name === "PATH" || Boolean(process.env[name]))
+        ["HOME", "LOGNAME", "PATH", "USER"].filter((name) => name === "PATH" || (Object.hasOwn(process.env, name) && process.env[name] !== ""))
     );
     assert.equal(desktopEnvironment.PATH, "/usr/bin:/bin:/usr/sbin:/sbin");
     assert.equal(desktopEnvironment.HOME, process.env.HOME);

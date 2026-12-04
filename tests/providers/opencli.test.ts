@@ -27,8 +27,8 @@ test("opencli health server reports liveliness, browser errors, and discovered m
             return [];
         }
     });
-    const server = createServer((request, res) => {
-        void health.handle(request, res);
+    const server = createServer((request, response) => {
+        void health.handle(request, response);
     });
     server.listen(0, "127.0.0.1");
     await once(server, "listening");

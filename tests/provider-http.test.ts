@@ -1,12 +1,9 @@
 import assert from "node:assert/strict";
 import type { ServerResponse } from "node:http";
-import path from "node:path";
 import test from "node:test";
 
 import { sendJson, sendWorkspaceResolutionFailure } from "@simulatorlife/autodev-runtime/shared/provider-http";
 import { WorkspaceResolutionError } from "@simulatorlife/autodev-runtime/shared/resolve-workspace";
-
-const repositoryRoot = path.join(import.meta.dirname, "..");
 
 interface CapturedResponse {
     readonly status: number;

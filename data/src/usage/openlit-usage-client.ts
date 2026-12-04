@@ -5,7 +5,7 @@ import {
     isOpenTelemetrySpanId,
     isOpenTelemetryTraceId,
     isRecord,
-    safeAutoDevSessionId,
+    safeAutoDevelopmentSessionId,
     USAGE_VARIABLE_IDS,
     type UsageAgentLaunchMetrics,
     type UsageAgentLaunchPreSelectionFilter,
@@ -276,7 +276,7 @@ export class OpenLITUsageClient {
         pagination?: UsageSessionSpanPagination,
         options?: OpenLITUsageRequestOptions
     ): Promise<OpenLITSessionResult> {
-        const validatedSessionId = safeAutoDevSessionId(sessionId);
+        const validatedSessionId = safeAutoDevelopmentSessionId(sessionId);
         if (!validatedSessionId) return { kind: "invalid-session-id" };
         const page = normalizeSessionSpanPagination(pagination);
 
@@ -417,9 +417,9 @@ function safeSessionLabel(value: unknown): string | null | undefined {
         : undefined;
 }
 
-function sessionNumber(value: unknown, integer: boolean): number | null | undefined {
+function sessionNumber(value: unknown, requiresInteger: boolean): number | null | undefined {
     if (value === null) return null;
-    return typeof value === "number" && Number.isFinite(value) && value >= 0 && (!integer || Number.isSafeInteger(value)) ? value : undefined;
+    return typeof value === "number" && Number.isFinite(value) && value >= 0 && (!requiresInteger || Number.isSafeInteger(value)) ? value : undefined;
 }
 
 /**

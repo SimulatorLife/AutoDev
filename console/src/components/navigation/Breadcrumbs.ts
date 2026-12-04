@@ -34,7 +34,9 @@ export interface BreadcrumbsProperties {
   Accessible label override for the surrounding `<nav>`. Defaults to "Breadcrumb".
   */
     readonly ariaLabel?: string | undefined;
-    /** Render the first item as the page heading in the shared header. */
+    /**
+    Render the first item as the page heading in the shared header.
+    */
     readonly pageHeading?: boolean | undefined;
 }
 

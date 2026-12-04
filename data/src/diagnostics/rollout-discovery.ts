@@ -20,7 +20,7 @@ import {
     compareStrings,
     isRecord,
     type RecentSessionSummary,
-    safeAutoDevSessionId,
+    safeAutoDevelopmentSessionId,
     SESSION_RECENT_LIST_SCHEMA,
     type SessionRecentListResponse
 } from "@simulatorlife/autodev-core";
@@ -90,7 +90,8 @@ Every rollout file under one root, sorted by path.
 export function rolloutFiles(root: string): string[] {
     const files: string[] = [];
     const visit = (directory: string): void => {
-        for (const entry of readdirSync(directory, { withFileTypes: true })) {
+        const entries = readdirSync(directory, { withFileTypes: true });
+        for (const entry of entries) {
             const filePath = path.join(directory, entry.name);
             if (entry.isDirectory()) visit(filePath);
             else if (entry.name.startsWith("rollout-") && entry.name.endsWith(".jsonl")) files.push(filePath);
@@ -148,13 +149,13 @@ session is returned. Newest files are checked first because a debugged
 session is almost always recent.
 */
 export function findSessionRollouts(sessionsRoot: string | readonly string[], id: string, extraIds: readonly string[] = []): string[] {
-    const sessionId = safeAutoDevSessionId(id);
+    const sessionId = safeAutoDevelopmentSessionId(id);
     if (!sessionId) return [];
     const roots = Array.isArray(sessionsRoot) ? [...sessionsRoot] : [sessionsRoot as string];
     const files = roots.flatMap((root) => rolloutFiles(root)).reverse();
     const seedIds = new Set<string>([sessionId]);
     for (const extra of extraIds) {
-        const valid = safeAutoDevSessionId(extra);
+        const valid = safeAutoDevelopmentSessionId(extra);
         if (valid) seedIds.add(valid);
     }
     const direct = files.filter((file) => {
@@ -220,7 +221,7 @@ export function listRecentSessions(sessionsRoot: string | readonly string[], lim
         const meta = readHeadMeta(file);
         if (meta) addRecentSession(sessions, file, meta);
     }
-    return [...sessions.values()].sort((a, b) => COLLATOR.compare(b.lastWrite, a.lastWrite)).slice(0, limit);
+    return sessions.values().toArray().sort((a, b) => COLLATOR.compare(b.lastWrite, a.lastWrite)).slice(0, limit);
 }
 
 /**

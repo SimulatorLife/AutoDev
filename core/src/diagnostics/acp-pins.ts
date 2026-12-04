@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { safeAutoDevSessionId as validateSessionId } from "../usage/session-id.ts";
+import { safeAutoDevelopmentSessionId as validateSessionId } from "../usage/session-id.ts";
 
 export const ACP_PIN_LEDGER_SCHEMA = "autodev-acp-pins-v1" as const;
 export const MAX_ACP_PIN_LEDGER_ENTRIES = 500;

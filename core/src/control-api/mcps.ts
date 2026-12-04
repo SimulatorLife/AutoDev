@@ -534,6 +534,23 @@ const chatgptGoalRemainingBudgetViewSchema = z
     })
     .readonly();
 
+const delegatedWorkTaskViewSchema = z
+    .object({
+        taskId: z.string().min(1),
+        agent: z.string().min(1),
+        role: z.string().min(1),
+        status: z.string().min(1),
+        updatedAt: z.iso.datetime()
+    })
+    .readonly();
+
+const delegatedWorkViewSchema = z
+    .object({
+        totalTasks: z.number().int().nonnegative(),
+        tasks: z.array(delegatedWorkTaskViewSchema).readonly()
+    })
+    .readonly();
+
 export const chatgptGoalOperatorViewSchema = z
     .object({
         recordKey: chatgptGoalRecordKeySchema,
@@ -560,25 +577,7 @@ export const chatgptGoalOperatorViewSchema = z
         checkpoints: z.array(chatgptGoalCheckpointViewSchema).readonly(),
         commandsRecovery: z.enum(["idle", "busy", "unavailable"]).nullable(),
         clearBlockedReason: z.string().min(1).nullable(),
-        delegatedWork: z
-            .object({
-                totalTasks: z.number().int().nonnegative(),
-                tasks: z
-                    .array(
-                        z
-                            .object({
-                                taskId: z.string().min(1),
-                                agent: z.string().min(1),
-                                role: z.string().min(1),
-                                status: z.string().min(1),
-                                updatedAt: z.iso.datetime()
-                            })
-                            .readonly()
-                    )
-                    .readonly()
-            })
-            .readonly()
-            .nullable(),
+        delegatedWork: delegatedWorkViewSchema.nullable(),
         budget: chatgptGoalBudgetViewSchema,
         observedUsage: chatgptGoalObservedUsageViewSchema,
         remainingBudget: chatgptGoalRemainingBudgetViewSchema,

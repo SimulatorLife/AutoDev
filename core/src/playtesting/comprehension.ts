@@ -359,7 +359,6 @@ export function evaluateDiagnosticLadder(input: EvaluateDiagnosticLadderInput): 
 
     assertForecastRows(input.stage3Forecasts, input.mechanicKey);
     const accuracy = modelForecastAccuracy(input.stage3Forecasts);
-    const reasons: string[] = [];
     if (
         !Number.isFinite(input.thresholds.modelAmbiguityAccuracy) ||
         input.thresholds.modelAmbiguityAccuracy < 0 ||
@@ -370,6 +369,7 @@ export function evaluateDiagnosticLadder(input: EvaluateDiagnosticLadderInput): 
     ) {
         throw new TypeError("Game-owned comprehension thresholds must be in [0,1].");
     }
+    const reasons: string[] = [];
     const human = classifyHumanEvidence(input.stage4HumanEvidence, accuracy, input.thresholds, reasons);
     const intervention = interventionRiskDifference(input.stage5Intervention, human.reachedStage === CONSENTED_HUMAN_EVIDENCE, reasons);
     const highestStageReached = intervention.difference === null ? human.reachedStage : "controlled-intervention";

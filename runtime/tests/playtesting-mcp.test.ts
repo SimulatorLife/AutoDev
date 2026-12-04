@@ -76,11 +76,11 @@ import {
 import { inMemoryPlaytestLaunchIntentRepository } from "./support/playtesting-launch-intents.ts";
 import { fixturePlaytestMetricRegistry } from "./support/playtesting-metric-registry.ts";
 
-let launchRequestCounter = 0;
+const launchRequestCounter = { value: 0 };
 
 function nextLaunchRequestId(): string {
-    launchRequestCounter += 1;
-    return `test-request-${String(launchRequestCounter)}`;
+    launchRequestCounter.value += 1;
+    return `test-request-${String(launchRequestCounter.value)}`;
 }
 
 function batchLaunch(input: {
@@ -126,6 +126,11 @@ function branchLaunch(input: {
 
 const WORKSPACE_ID = "owner/game";
 
+function createTemporaryRoot(prefix: string): string {
+    const temporaryDirectory = mkdtempSync(path.join(tmpdir(), prefix));
+    return realpathSync(temporaryDirectory);
+}
+
 type AdapterEpisodeForTest = PlaytestEpisode & {
     readonly executionProvenance: PlaytestEpisode["executionProvenance"] & {
         readonly mode: "adapter-accelerated";
@@ -166,18 +171,24 @@ function adapterExecutionProvenance(repository: string, buildSha: string) {
     };
 }
 
-function analystMetricAggregation(episodeIds: readonly string[], analysisId = "analysis-1") {
+function compareEpisodeIds(left: string, right: string): number {
+    if (left < right) return -1;
+    if (left > right) return 1;
+    return 0;
+}
+
+function analystMetricAggregation(episodeIds: readonly string[]) {
     const sourcePackets = episodeIds
         .map((episodeId, index) => ({
             episodeId,
             batchId: `batch-${String(index + 1)}`,
             packetId: `packet-${String(index + 1)}`
         }))
-        .sort((left, right) => (left.episodeId < right.episodeId ? -1 : left.episodeId > right.episodeId ? 1 : 0));
+        .sort((left, right) => compareEpisodeIds(left.episodeId, right.episodeId));
     return {
         schema: PLAYTESTS_CROSS_SESSION_METRIC_AGGREGATION_SCHEMA,
         workspaceId: WORKSPACE_ID,
-        analysisId,
+        analysisId: "analysis-1",
         status: episodeIds.length >= 2 ? ("no-applicable-metrics" as const) : ("insufficient-packets" as const),
         method: "ratio-of-sums-within-identical-stratum-v1" as const,
         sourcePackets,
@@ -644,11 +655,14 @@ test("playtest stdio requires explicit trusted session context", async () => {
         const prefix = `episode-${String(index)}-`;
         return `${prefix}${"x".repeat(256 - prefix.length)}`;
     });
+    const serializedMaximumSelection = JSON.stringify(maximumSelection);
+    const metricAggregation = analystMetricAggregation(maximumSelection);
+    const serializedMetricAggregation = JSON.stringify(metricAggregation);
     assert.deepEqual(
         playtestStdioConfig({
             ...analystEnvironment,
-            AUTODEV_PLAYTEST_SELECTED_EPISODE_IDS: JSON.stringify(maximumSelection),
-            AUTODEV_PLAYTEST_ANALYSIS_METRIC_AGGREGATION: JSON.stringify(analystMetricAggregation(maximumSelection))
+            AUTODEV_PLAYTEST_SELECTED_EPISODE_IDS: serializedMaximumSelection,
+            AUTODEV_PLAYTEST_ANALYSIS_METRIC_AGGREGATION: serializedMetricAggregation
         }).selectedEpisodeIds,
         maximumSelection
     );
@@ -793,7 +807,7 @@ test("Playtest MCP loads its canonical workspace catalog from AutoDev, not the g
 });
 
 test("playtest MCP server: capabilities reports active or absent workspace approval without leaking host checkout paths", async () => {
-    const temporaryRoot = realpathSync(mkdtempSync(path.join(tmpdir(), "playtest-mcp-test-")));
+    const temporaryRoot = createTemporaryRoot("playtest-mcp-test-");
     const artifactsDirectory = path.join(temporaryRoot, "artifacts");
     const approvalsDirectory = path.join(temporaryRoot, "approvals");
     mkdirSync(artifactsDirectory, { recursive: true });
@@ -889,7 +903,7 @@ test("playtest MCP server: capabilities reports active or absent workspace appro
 });
 
 test("playtest MCP server: cross-workspace access is denied for non-root caller", async () => {
-    const temporaryRoot = realpathSync(mkdtempSync(path.join(tmpdir(), "playtest-mcp-test-")));
+    const temporaryRoot = createTemporaryRoot("playtest-mcp-test-");
     mkdirSync(path.join(temporaryRoot, "artifacts"), { recursive: true });
     const artifacts = new PlaytestArtifactStore({
         workspaceId: WORKSPACE_ID,
@@ -919,7 +933,7 @@ test("playtest MCP server: cross-workspace access is denied for non-root caller"
 });
 
 test("playtest MCP server: playtest.run rejects an unenabled canonical workspace even with an active approval", async () => {
-    const temporaryRoot = realpathSync(mkdtempSync(path.join(tmpdir(), "playtest-mcp-test-")));
+    const temporaryRoot = createTemporaryRoot("playtest-mcp-test-");
     mkdirSync(path.join(temporaryRoot, "artifacts"), { recursive: true });
     const artifacts = new PlaytestArtifactStore({
         workspaceId: WORKSPACE_ID,
@@ -952,7 +966,7 @@ test("playtest MCP server: playtest.run rejects an unenabled canonical workspace
 });
 
 test("playtest MCP server: playtest.run enforces role permissions, approval boundaries, explicit seed and real adapter observation contract", async () => {
-    const temporaryRoot = realpathSync(mkdtempSync(path.join(tmpdir(), "playtest-mcp-test-")));
+    const temporaryRoot = createTemporaryRoot("playtest-mcp-test-");
     mkdirSync(path.join(temporaryRoot, "artifacts"), { recursive: true });
     const artifacts = new PlaytestArtifactStore({
         workspaceId: WORKSPACE_ID,
@@ -983,7 +997,7 @@ test("playtest MCP server: playtest.run enforces role permissions, approval boun
         const launchIntentRepository = inMemoryPlaytestLaunchIntentRepository();
 
         const mockRepository: PlaytestingRepositoryOps = {
-            getBatch: async (_workspaceId, batchId) => [...insertedBatches].reverse().find((batch) => batch.batchId === batchId) ?? null,
+            getBatch: async (_workspaceId, batchId) => insertedBatches.findLast((batch) => batch.batchId === batchId) ?? null,
             listBatches: async () => {
                 const latest = new Map<string, any>();
                 for (const batch of insertedBatches) {
@@ -992,7 +1006,7 @@ test("playtest MCP server: playtest.run enforces role permissions, approval boun
                         latest.set(batch.batchId, batch);
                     }
                 }
-                const rows = [...latest.values()];
+                const rows = latest.values().toArray();
                 return { rows, total: rows.length, nextCursor: null };
             },
             listEpisodes: async () => ({
@@ -1441,7 +1455,7 @@ test("playtest MCP server: playtest.run enforces role permissions, approval boun
             (error: unknown) => error instanceof Error && error.name === "PlaytestMcpAuthorizationError"
         );
         await assert.rejects(
-            Promise.resolve().then(() => server.playtestRunControl!.listActiveRuns(unrecognizedViewer, WORKSPACE_ID)),
+            async () => server.playtestRunControl!.listActiveRuns(unrecognizedViewer, WORKSPACE_ID),
             (error: unknown) => error instanceof Error && error.name === "PlaytestMcpAuthorizationError"
         );
         assert.equal(insertedBatches.length, 2);
@@ -1699,7 +1713,7 @@ test("playtest MCP server: playtest.run enforces role permissions, approval boun
 });
 
 test("playtest MCP server: playtest.run surfaces a persistence failure instead of claiming success", async () => {
-    const temporaryRoot = realpathSync(mkdtempSync(path.join(tmpdir(), "playtest-mcp-test-")));
+    const temporaryRoot = createTemporaryRoot("playtest-mcp-test-");
     mkdirSync(path.join(temporaryRoot, "artifacts"), { recursive: true });
     const artifacts = new PlaytestArtifactStore({
         workspaceId: WORKSPACE_ID,
@@ -1715,7 +1729,7 @@ test("playtest MCP server: playtest.run surfaces a persistence failure instead o
         let isFailTerminalBatchInsert = false;
         let isCommitTerminalThenThrow = false;
         const mockRepository: PlaytestingRepositoryOps = {
-            getBatch: async (_workspaceId, batchId) => [...insertedBatches].reverse().find((batch) => batch.batchId === batchId) ?? null,
+            getBatch: async (_workspaceId, batchId) => insertedBatches.findLast((batch) => batch.batchId === batchId) ?? null,
             listBatches: async () => {
                 const latest = new Map<string, PlaytestBatch>();
                 for (const batch of insertedBatches) {
@@ -1724,7 +1738,7 @@ test("playtest MCP server: playtest.run surfaces a persistence failure instead o
                         latest.set(batch.batchId, batch);
                     }
                 }
-                const rows = [...latest.values()];
+                const rows = latest.values().toArray();
                 return { rows, total: rows.length, nextCursor: null };
             },
             listEpisodes: async () => {
@@ -1955,7 +1969,7 @@ test("playtest MCP server: playtest.run surfaces a persistence failure instead o
 
 test("playtest MCP: Docker preflight and adapter reset failures are never completed or given invented batch hashes", async () => {
     for (const failureStage of ["docker", "reset"] as const) {
-        const temporaryRoot = realpathSync(mkdtempSync(path.join(tmpdir(), "playtest-mcp-preflight-test-")));
+        const temporaryRoot = createTemporaryRoot("playtest-mcp-preflight-test-");
         mkdirSync(path.join(temporaryRoot, "artifacts"), { recursive: true });
         const artifacts = new PlaytestArtifactStore({
             workspaceId: WORKSPACE_ID,
@@ -2080,7 +2094,7 @@ test("playtest MCP: Docker preflight and adapter reset failures are never comple
 });
 
 test("workspace agent-role allowlists govern status, wait, and cancellation on the shared run owner", async () => {
-    const temporaryRoot = realpathSync(mkdtempSync(path.join(tmpdir(), "playtest-mcp-run-role-scope-")));
+    const temporaryRoot = createTemporaryRoot("playtest-mcp-run-role-scope-");
     mkdirSync(path.join(temporaryRoot, "artifacts"), { recursive: true });
     const artifacts = new PlaytestArtifactStore({
         workspaceId: WORKSPACE_ID,
@@ -2114,13 +2128,13 @@ test("workspace agent-role allowlists govern status, wait, and cancellation on t
             role: "playtest-analyst",
             actor: "analyst-1"
         };
-        const denied = (error: unknown) => error instanceof Error && error.name === "PlaytestMcpAuthorizationError";
+        const isDenied = (error: unknown) => error instanceof Error && error.name === "PlaytestMcpAuthorizationError";
 
         await assert.rejects(
-            Promise.resolve().then(() => server.playtestRunControl.listActiveRuns(analyst, WORKSPACE_ID)),
-            denied
+            async () => server.playtestRunControl.listActiveRuns(analyst, WORKSPACE_ID),
+            isDenied
         );
-        await assert.rejects(server.playtestRunControl.waitForRun(analyst, WORKSPACE_ID, "batch-unknown", 0), denied);
+        await assert.rejects(server.playtestRunControl.waitForRun(analyst, WORKSPACE_ID, "batch-unknown", 0), isDenied);
 
         const controlViewer: PlaytestMcpSession = {
             workspaceId: WORKSPACE_ID,
@@ -2131,7 +2145,7 @@ test("workspace agent-role allowlists govern status, wait, and cancellation on t
 
         allowedRoles = ["playtest-analyst"];
         await assert.rejects(
-            Promise.resolve().then(() =>
+            async () =>
                 server.playtestRunControl.cancelRun(
                     {
                         workspaceId: WORKSPACE_ID,
@@ -2140,9 +2154,8 @@ test("workspace agent-role allowlists govern status, wait, and cancellation on t
                     },
                     WORKSPACE_ID,
                     "batch-unknown"
-                )
-            ),
-            denied
+                ),
+            isDenied
         );
     } finally {
         rmSync(temporaryRoot, { recursive: true, force: true });
@@ -2150,7 +2163,7 @@ test("workspace agent-role allowlists govern status, wait, and cancellation on t
 });
 
 test("playtest MCP serializes concurrent assignment reservations before checking worker and episode budgets", async () => {
-    const temporaryRoot = realpathSync(mkdtempSync(path.join(tmpdir(), "playtest-mcp-assignment-lock-test-")));
+    const temporaryRoot = createTemporaryRoot("playtest-mcp-assignment-lock-test-");
     mkdirSync(path.join(temporaryRoot, "artifacts"), { recursive: true });
     const artifacts = new PlaytestArtifactStore({
         workspaceId: WORKSPACE_ID,
@@ -2171,10 +2184,7 @@ test("playtest MCP serializes concurrent assignment reservations before checking
 
     try {
         const batchRows: PlaytestBatch[] = [];
-        let runStarted!: () => void;
-        const started = new Promise<void>((resolve) => {
-            runStarted = resolve;
-        });
+        const { promise: started, resolve: runStarted } = Promise.withResolvers<void>();
         const repository: PlaytestingRepositoryOps = {
             getBatch: async () => null,
             listBatches: async () => {
@@ -2187,7 +2197,7 @@ test("playtest MCP serializes concurrent assignment reservations before checking
                         latest.set(batch.batchId, batch);
                     }
                 }
-                const rows = [...latest.values()];
+                const rows = latest.values().toArray();
                 return { rows, total: rows.length, nextCursor: null };
             },
             listEpisodes: async () => ({ rows: [], total: 0, nextCursor: null }),
@@ -2292,7 +2302,7 @@ test("playtest MCP serializes concurrent assignment reservations before checking
 });
 
 test("playtest batch remains cancellable while a completed assignment persists and peers are still running", async () => {
-    const temporaryRoot = realpathSync(mkdtempSync(path.join(tmpdir(), "playtest-mcp-incremental-batch-test-")));
+    const temporaryRoot = createTemporaryRoot("playtest-mcp-incremental-batch-test-");
     mkdirSync(path.join(temporaryRoot, "artifacts"), { recursive: true });
     const artifacts = new PlaytestArtifactStore({
         workspaceId: WORKSPACE_ID,
@@ -2304,14 +2314,8 @@ test("playtest batch remains cancellable while a completed assignment persists a
     try {
         const insertedEpisodes: PlaytestEpisode[] = [];
         const insertedBatches: PlaytestBatch[] = [];
-        let notifyFirstPersisted!: () => void;
-        let notifySecondStarted!: () => void;
-        const firstPersisted = new Promise<void>((resolve) => {
-            notifyFirstPersisted = resolve;
-        });
-        const secondStarted = new Promise<void>((resolve) => {
-            notifySecondStarted = resolve;
-        });
+        const { promise: firstPersisted, resolve: notifyFirstPersisted } = Promise.withResolvers<void>();
+        const { promise: secondStarted, resolve: notifySecondStarted } = Promise.withResolvers<void>();
         const repository: PlaytestingRepositoryOps = {
             getBatch: async () => null,
             listBatches: async () => ({
@@ -2464,7 +2468,7 @@ test("playtest batch remains cancellable while a completed assignment persists a
 });
 
 test("review sampling selects complete sessions only and preserves truncated assignment denominators", async () => {
-    const temporaryRoot = realpathSync(mkdtempSync(path.join(tmpdir(), "playtest-mcp-reviewable-session-test-")));
+    const temporaryRoot = createTemporaryRoot("playtest-mcp-reviewable-session-test-");
     mkdirSync(path.join(temporaryRoot, "artifacts"), { recursive: true });
     const artifacts = new PlaytestArtifactStore({
         workspaceId: WORKSPACE_ID,
@@ -2623,7 +2627,7 @@ test("review sampling selects complete sessions only and preserves truncated ass
 
 test("playtest MCP: per-run cancellation and approval/workspace revocation abort the active sandbox", async () => {
     for (const trigger of ["cancel", "revoke", "disable"] as const) {
-        const temporaryRoot = realpathSync(mkdtempSync(path.join(tmpdir(), "playtest-mcp-cancel-test-")));
+        const temporaryRoot = createTemporaryRoot("playtest-mcp-cancel-test-");
         mkdirSync(path.join(temporaryRoot, "artifacts"), { recursive: true });
         const artifacts = new PlaytestArtifactStore({
             workspaceId: WORKSPACE_ID,
@@ -2823,7 +2827,7 @@ test("playtest MCP: per-run cancellation and approval/workspace revocation abort
 });
 
 test("run status restores interrupted batch progress from Data and durably closes unknown assignments", async () => {
-    const temporaryRoot = realpathSync(mkdtempSync(path.join(tmpdir(), "playtest-mcp-recovery-test-")));
+    const temporaryRoot = createTemporaryRoot("playtest-mcp-recovery-test-");
     mkdirSync(path.join(temporaryRoot, "artifacts"), { recursive: true });
     const artifacts = new PlaytestArtifactStore({
         workspaceId: WORKSPACE_ID,
@@ -3120,7 +3124,7 @@ test("run status restores interrupted batch progress from Data and durably close
 });
 
 test("playtest MCP: batch-only contract rejects unapproved cells and over-budget inventories before any sandbox launches", async () => {
-    const temporaryRoot = realpathSync(mkdtempSync(path.join(tmpdir(), "playtest-mcp-batch-adversarial-")));
+    const temporaryRoot = createTemporaryRoot("playtest-mcp-batch-adversarial-");
     mkdirSync(path.join(temporaryRoot, "artifacts"), { recursive: true });
     const artifacts = new PlaytestArtifactStore({
         workspaceId: WORKSPACE_ID,
@@ -3262,7 +3266,7 @@ test("playtest MCP: batch-only contract rejects unapproved cells and over-budget
 });
 
 test("playtest.branch reuses approved batch ownership, budgets replay steps, mounts verified trace and persists lineage", async () => {
-    const temporaryRoot = realpathSync(mkdtempSync(path.join(tmpdir(), "playtest-mcp-branch-test-")));
+    const temporaryRoot = createTemporaryRoot("playtest-mcp-branch-test-");
     mkdirSync(path.join(temporaryRoot, "artifacts"), { recursive: true });
     const artifacts = new PlaytestArtifactStore({
         workspaceId: WORKSPACE_ID,
@@ -3350,12 +3354,15 @@ test("playtest.branch reuses approved batch ownership, budgets replay steps, mou
                         latest.set(batch.batchId, batch);
                     }
                 }
-                const rows = [...latest.values()].filter(
-                    (batch) =>
-                        batch.workspaceId === filter.workspaceId &&
-                        (filter.status === undefined || batch.status === filter.status) &&
-                        (filter.buildSha === undefined || batch.buildSha === filter.buildSha)
-                );
+                const rows = latest
+                    .values()
+                    .filter(
+                        (batch) =>
+                            batch.workspaceId === filter.workspaceId &&
+                            (filter.status === undefined || batch.status === filter.status) &&
+                            (filter.buildSha === undefined || batch.buildSha === filter.buildSha)
+                    )
+                    .toArray();
                 return { rows, total: rows.length, nextCursor: null };
             },
             listEpisodes: async (filter) => {
@@ -3695,7 +3702,7 @@ test("analyst status can restore persisted cross-session syntheses without task 
 });
 
 test("playtest MCP server: submitReview validates evidence against the real stored index and enforces analyst role", async () => {
-    const temporaryRoot = realpathSync(mkdtempSync(path.join(tmpdir(), "playtest-mcp-test-")));
+    const temporaryRoot = createTemporaryRoot("playtest-mcp-test-");
     const artifactsDirectory = path.join(temporaryRoot, "artifacts");
     mkdirSync(artifactsDirectory, { recursive: true });
     const artifacts = new PlaytestArtifactStore({
@@ -4192,9 +4199,9 @@ test("playtest MCP server: submitReview validates evidence against the real stor
                 if (finding.title === failFindingTitle) {
                     failFindingTitle = null;
                     if (!isPeerFindingPersisted) {
-                        await new Promise<void>((resolve) => {
-                            releaseFindingFailure = resolve;
-                        });
+                        const { promise, resolve } = Promise.withResolvers<void>();
+                        releaseFindingFailure = resolve;
+                        await promise;
                     }
                     throw new Error("Simulated finding persistence failure.");
                 }
@@ -5319,7 +5326,7 @@ test("playtest MCP server: submitReview validates evidence against the real stor
 });
 
 test("playtest MCP server: listEpisodes, readEpisode, readWindow with bounded step filtering, metrics without zero-imputed missing data, compare from stored records, findings", async () => {
-    const temporaryRoot = realpathSync(mkdtempSync(path.join(tmpdir(), "playtest-mcp-test-")));
+    const temporaryRoot = createTemporaryRoot("playtest-mcp-test-");
     const artifactsDirectory = path.join(temporaryRoot, "artifacts");
     mkdirSync(artifactsDirectory, { recursive: true });
     const artifacts = new PlaytestArtifactStore({
@@ -5790,8 +5797,8 @@ test("assertVisualLaunchLimitsWithinApprovedTarget refuses any single field abov
 });
 
 test("playtest MCP: autonomous-visual launch refuses any requested limit above the approved target, never clamping", async () => {
-    const visualRoot = realpathSync(mkdtempSync(path.join(tmpdir(), "playtest-visual-target-")));
-    const artifactRoot = realpathSync(mkdtempSync(path.join(tmpdir(), "playtest-visual-artifacts-")));
+    const visualRoot = createTemporaryRoot("playtest-visual-target-");
+    const artifactRoot = createTemporaryRoot("playtest-visual-artifacts-");
     try {
         const visualTargetRepository = new WorkspaceVisualPlaytestTargetRepository(visualRoot);
         const approval: WorkspaceVisualPlaytestTargetApproval = {

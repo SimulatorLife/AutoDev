@@ -741,7 +741,7 @@ test("Smart-direct is available only with the Codex CLI and the operator's Codex
 });
 
 test("an unspecified Router effort leaves the decision turn's own default alone", async () => {
-    const routingPolicy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, {});
+    const routingPolicy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} });
     // The Router names the model and leaves the effort unspecified. The
     // decision turn must then run with the model's own default: an effort
     // chosen here would be a second policy, and one the Console cannot
@@ -791,9 +791,9 @@ test("Smart-direct consumes canonical allocation, quota/cooldown, and capacity d
     const routingPolicy = new RoutingPolicy(
         ROUTING_POLICY.config,
         ROUTING_POLICY.configFile,
-        {},
         {
-            quotaExclusion: (candidate, now) => quotaPoll.exclusion(candidate, now)
+            environment: {},
+            runtime: { quotaExclusion: (candidate, now) => quotaPoll.exclusion(candidate, now) }
         }
     );
     routingPolicy.setProviderAssignment("codex", "subagent", {

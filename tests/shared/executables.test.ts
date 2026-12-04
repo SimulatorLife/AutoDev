@@ -6,6 +6,7 @@ import test from "node:test";
 import { pathToFileURL } from "node:url";
 
 import { findPnpmGlobalBinary, resolveCommandOnPath } from "@simulatorlife/autodev-runtime/shared/executables";
+import type * as ExecutablesModule from "@simulatorlife/autodev-runtime/shared/executables";
 
 /**
 A home directory with nothing in it, so every lookup in a test starts from
@@ -33,17 +34,17 @@ instance stays loaded -- the way the long-lived bridge does across an install.
 */
 function runtimeFixture(): {
     root: string;
-    load: () => Promise<typeof import("@simulatorlife/autodev-runtime/shared/executables")>;
+    load: () => Promise<typeof ExecutablesModule>;
     installPackage: (name: string) => string;
     linkPackage: (name: string) => void;
     cleanup: () => void;
 } {
     const root = mkdtempSync(join(tmpdir(), "autodev-opencli-runtime-"));
-    const moduleDir = join(root, "runtime", "src", "shared");
-    mkdirSync(moduleDir, { recursive: true });
-    const modulePath = join(moduleDir, "executables.ts");
+    const moduleDirectory = join(root, "runtime", "src", "shared");
+    mkdirSync(moduleDirectory, { recursive: true });
+    const modulePath = join(moduleDirectory, "executables.ts");
     for (const file of ["bundled-plugins.ts", "executable-path.ts", "executables.ts"]) {
-        copyFileSync(new URL(`../../runtime/src/shared/${file}`, import.meta.url), join(moduleDir, file));
+        copyFileSync(new URL(`../../runtime/src/shared/${file}`, import.meta.url), join(moduleDirectory, file));
     }
     const scope = join(root, "runtime", "node_modules", "@jackwener");
     return {

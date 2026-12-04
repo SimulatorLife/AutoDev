@@ -6,7 +6,7 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import test from "node:test";
 
-import { handleControlApiRequest, resetOperationHistoryForTests } from "../src/control-api/request-handler.ts";
+import { didHandleControlApiRequest, resetOperationHistoryForTests } from "../src/control-api/request-handler.ts";
 import { reloadExecutionContract } from "../src/shared/execution-contract.ts";
 import { responseRecorder } from "./support/control-api-harness.ts";
 
@@ -112,7 +112,7 @@ function harness(options: { readonly installed?: boolean } = {}): Harness {
         },
         call: async (method, pathname, body, role = "operator") => {
             const response = responseRecorder();
-            await handleControlApiRequest(request(method, pathname, body, role), response, pathname, { repositoryRoot, home });
+            await didHandleControlApiRequest(request(method, pathname, body, role), response, pathname, { repositoryRoot, home });
             let parsed: Record<string, unknown> | null = null;
             if (response.body) {
                 try {

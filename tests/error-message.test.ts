@@ -14,7 +14,8 @@ const repositoryRoot = path.join(import.meta.dirname, "..");
 function runtimeSources(directory = "runtime/src"): string[] {
     const root = path.join(repositoryRoot, directory);
     const found: string[] = [];
-    for (const entry of readdirSync(root, { withFileTypes: true })) {
+    const entries = readdirSync(root, { withFileTypes: true });
+    for (const entry of entries) {
         const child = path.join(root, entry.name);
         if (entry.isDirectory()) {
             found.push(...runtimeSources(path.relative(repositoryRoot, child)));

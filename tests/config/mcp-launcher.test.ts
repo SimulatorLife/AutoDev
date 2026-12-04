@@ -23,23 +23,22 @@ A `ccc` stand-in whose `init` writes the project marker the real one writes.
 */
 const MOCK_CCC_INIT = 'if [ "$1" = "init" ]; then mkdir -p .cocoindex_code && touch .cocoindex_code/settings.yml; fi\n';
 
-function createIsolatedTempDir(prefix: string): string {
+function hasInitializedProjectAncestor(directory: string): boolean {
+    let current = resolve(directory);
+    for (;;) {
+        if (existsSync(join(current, ".cocoindex_code"))) return true;
+        const parent = dirname(current);
+        if (parent === current) return false;
+        current = parent;
+    }
+}
+
+function createIsolatedTemporaryDirectory(prefix: string): string {
     const candidates = Array.from(new Set(["/var/tmp", tmpdir()]));
     for (const candidate of candidates) {
         if (!existsSync(candidate)) continue;
         const base = realpathSync(candidate);
-        let current = resolve(base);
-        let isContainsProject = false;
-        for (;;) {
-            if (existsSync(join(current, ".cocoindex_code"))) {
-                isContainsProject = true;
-                break;
-            }
-            const parent = dirname(current);
-            if (parent === current) break;
-            current = parent;
-        }
-        if (!isContainsProject) {
+        if (!hasInitializedProjectAncestor(base)) {
             try {
                 return mkdtempSync(join(base, prefix));
             } catch {
@@ -122,8 +121,8 @@ test("the MCP launcher hook finds the gateway client in both Runtime layouts", (
     // The hook is the OS boundary the installed Codex configuration calls, and it
     // is copied into CODEX_HOME/hooks, where its root is the materialized tree.
     // Resolving only the checkout layout made MCP servers fail to start.
-    const checkout = createIsolatedTempDir("autodev-mcp-hook-checkout-");
-    const materialized = createIsolatedTempDir("autodev-mcp-hook-materialized-");
+    const checkout = createIsolatedTemporaryDirectory("autodev-mcp-hook-checkout-");
+    const materialized = createIsolatedTemporaryDirectory("autodev-mcp-hook-materialized-");
     try {
         const checkoutLauncher = join(checkout, "runtime", "src", "mcp", "gateway-client.ts");
         const materializedLauncher = join(materialized, "src", "mcp", "gateway-client.ts");
@@ -161,7 +160,7 @@ test("the MCP launcher hook finds the gateway client in both Runtime layouts", (
 });
 
 test("the MCP launcher hook finds pnpm Node with a minimal PATH", () => {
-    const root = createIsolatedTempDir("autodev-mcp-hook-pnpm-node-");
+    const root = createIsolatedTemporaryDirectory("autodev-mcp-hook-pnpm-node-");
     try {
         const launcher = join(root, "runtime", "src", "mcp", "gateway-client.ts");
         const pnpmBin = join(root, "pnpm", "bin");
@@ -189,7 +188,7 @@ test("the MCP launcher hook finds pnpm Node with a minimal PATH", () => {
 });
 
 test("the MCP launcher hook reports a root that holds no gateway client", () => {
-    const empty = createIsolatedTempDir("autodev-mcp-hook-empty-");
+    const empty = createIsolatedTemporaryDirectory("autodev-mcp-hook-empty-");
     try {
         const fakeNode = join(empty, "fake-node");
         writeFileSync(fakeNode, "#!/usr/bin/env bash\nexit 0\n");
@@ -211,7 +210,7 @@ test("the MCP launcher hook reports a root that holds no gateway client", () => 
 test("the MCP launcher hook runs a Playtesting run's server itself, never through the gateway", () => {
     // The playtest server's trusted run context arrives in this process's
     // environment, under the run's isolated CODEX_HOME; the gateway has neither.
-    const root = createIsolatedTempDir("autodev-mcp-hook-playtest-");
+    const root = createIsolatedTemporaryDirectory("autodev-mcp-hook-playtest-");
     try {
         const launcher = join(root, "src", "mcp", "launcher.ts");
         mkdirSync(dirname(launcher), { recursive: true });
@@ -249,7 +248,7 @@ test("the launcher resolves installed tools from the home the server runs with",
     // that holds neither and reported both as missing -- "AutoDev MCP binary is
     // missing or not executable: /var/folders/.../user/.local/bin/ccc" -- while
     // both were installed in the user's own home.
-    const root = createIsolatedTempDir("autodev-mcp-tool-home-");
+    const root = createIsolatedTemporaryDirectory("autodev-mcp-tool-home-");
     try {
         const toolHome = join(root, "user");
         const bin = join(toolHome, ".local", "bin");
@@ -281,7 +280,7 @@ test("a home with no install does not shadow the copy on PATH", () => {
     // The CocoIndex resolution answered with `$HOME/.local/bin/ccc` without
     // checking it, so under a home that holds no install it reported an
     // installed tool as missing while a working copy sat on PATH.
-    const root = createIsolatedTempDir("autodev-mcp-ccc-path-");
+    const root = createIsolatedTemporaryDirectory("autodev-mcp-ccc-path-");
     try {
         const bin = join(root, "bin");
         mkdirSync(bin, { recursive: true });
@@ -304,25 +303,25 @@ test("MCP launcher rejects unknown tools", () => {
 });
 
 test("runMcp auto-initializes cocoindex-code if .cocoindex_code is absent", () => {
-    const tempDir = createIsolatedTempDir("autodev-mcp-launcher-");
+    const temporaryDirectory = createIsolatedTemporaryDirectory("autodev-mcp-launcher-");
     const previousCwd = process.cwd();
     try {
-        const mockBin = join(tempDir, "mock-ccc");
+        const mockBin = join(temporaryDirectory, "mock-ccc");
         writeFileSync(mockBin, `#!/usr/bin/env bash\n${MOCK_CCC_INIT}exit 0\n`);
         chmodSync(mockBin, 0o755);
 
-        process.chdir(tempDir);
-        assert.equal(existsSync(join(tempDir, ".cocoindex_code")), false);
+        process.chdir(temporaryDirectory);
+        assert.equal(existsSync(join(temporaryDirectory, ".cocoindex_code")), false);
 
-        const status = runMcp("cocoindex-code", tempDir, {
+        const status = runMcp("cocoindex-code", temporaryDirectory, {
             ...process.env,
             AUTODEV_COCOINDEX_BIN: mockBin
         });
         assert.equal(status, 0);
-        assert.equal(findCocoindexProjectRoot(tempDir), tempDir);
+        assert.equal(findCocoindexProjectRoot(temporaryDirectory), temporaryDirectory);
     } finally {
         process.chdir(previousCwd);
-        rmSync(tempDir, { recursive: true, force: true });
+        rmSync(temporaryDirectory, { recursive: true, force: true });
     }
 });
 
@@ -332,24 +331,24 @@ test("resolveMcpWorkspace keeps the caller's directory unless it declares a work
 });
 
 test("resolveMcpWorkspace reports why a declared workspace is unusable", () => {
-    const tempDir = createIsolatedTempDir("autodev-mcp-workspace-");
+    const temporaryDirectory = createIsolatedTemporaryDirectory("autodev-mcp-workspace-");
     try {
-        assert.equal(resolveMcpWorkspace({ AUTODEV_MCP_WORKSPACE: tempDir }, "/callers/dir"), tempDir);
+        assert.equal(resolveMcpWorkspace({ AUTODEV_MCP_WORKSPACE: temporaryDirectory }, "/callers/dir"), temporaryDirectory);
         assert.throws(
             () => resolveMcpWorkspace({ AUTODEV_MCP_WORKSPACE: "relative/dir" }, "/callers/dir"),
             /AUTODEV_MCP_WORKSPACE must be an absolute path/
         );
         assert.throws(
-            () => resolveMcpWorkspace({ AUTODEV_MCP_WORKSPACE: join(tempDir, "absent") }, "/callers/dir"),
+            () => resolveMcpWorkspace({ AUTODEV_MCP_WORKSPACE: join(temporaryDirectory, "absent") }, "/callers/dir"),
             /AUTODEV_MCP_WORKSPACE does not exist/
         );
     } finally {
-        rmSync(tempDir, { recursive: true, force: true });
+        rmSync(temporaryDirectory, { recursive: true, force: true });
     }
 });
 
 test("findCocoindexProjectRoot agrees with the ancestor walk ccc performs", () => {
-    const repository = createIsolatedTempDir("autodev-cocoindex-root-");
+    const repository = createIsolatedTemporaryDirectory("autodev-cocoindex-root-");
     try {
         const nested = join(repository, "runtime", "src", "mcp");
         mkdirSync(nested, { recursive: true });
@@ -369,7 +368,7 @@ test("findCocoindexProjectRoot agrees with the ancestor walk ccc performs", () =
 });
 
 test("resolveCocoindexInitRoot initializes where ccc init would, and never the home directory", () => {
-    const home = realpathSync(createIsolatedTempDir("autodev-cocoindex-home-"));
+    const home = realpathSync(createIsolatedTemporaryDirectory("autodev-cocoindex-home-"));
     try {
         mkdirSync(join(home, ".cocoindex_code"));
         writeFileSync(join(home, ".cocoindex_code", "global_settings.yml"), "");
@@ -391,7 +390,7 @@ test("resolveCocoindexInitRoot initializes where ccc init would, and never the h
 
         // ccc compares physical paths, so a symlinked spelling of the home or the
         // workspace still names the same directories.
-        const alias = join(createIsolatedTempDir("autodev-cocoindex-alias-"), "home");
+        const alias = join(createIsolatedTemporaryDirectory("autodev-cocoindex-alias-"), "home");
         try {
             symlinkSync(home, alias);
             assert.equal(resolveCocoindexInitRoot(join(alias, "notes"), home), plain);
@@ -410,7 +409,7 @@ test("runMcp initializes a repository under a home that holds ccc's user setting
     // ~/.cocoindex_code is ccc's user-level directory. Taking it for a project
     // skipped initialization for every workspace under the home directory, and
     // `ccc mcp` then exited with "Not in an initialized project directory".
-    const home = realpathSync(createIsolatedTempDir("autodev-mcp-home-"));
+    const home = realpathSync(createIsolatedTemporaryDirectory("autodev-mcp-home-"));
     const previousCwd = process.cwd();
     try {
         mkdirSync(join(home, ".cocoindex_code"));
@@ -456,8 +455,8 @@ test("runMcp serves cocoindex-code from the declared workspace, not the caller's
     // The desktop runtime starts MCP servers from its own process directory, so
     // inheriting cwd left `ccc mcp` with no project and it exited with
     // "Not in an initialized project directory".
-    const root = createIsolatedTempDir("autodev-mcp-declared-");
-    const elsewhere = createIsolatedTempDir("autodev-mcp-caller-");
+    const root = createIsolatedTemporaryDirectory("autodev-mcp-declared-");
+    const elsewhere = createIsolatedTemporaryDirectory("autodev-mcp-caller-");
     const previousCwd = process.cwd();
     try {
         const workspace = join(root, "workspace");
@@ -487,7 +486,7 @@ test("runMcp serves cocoindex-code from the declared workspace, not the caller's
 });
 
 test("runMcp refuses a workspace it cannot initialize instead of serving the wrong project", () => {
-    const root = createIsolatedTempDir("autodev-mcp-uninitializable-");
+    const root = createIsolatedTemporaryDirectory("autodev-mcp-uninitializable-");
     const previousCwd = process.cwd();
     try {
         const workspace = join(root, "workspace");

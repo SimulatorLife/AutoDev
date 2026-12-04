@@ -8,7 +8,7 @@ import test from "node:test";
 
 import { executionContractRevision } from "@simulatorlife/autodev-data";
 
-import { handleControlApiRequest } from "../src/control-api/request-handler.ts";
+import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { getDefaultUsageTracker } from "../src/router/usage.ts";
 import { contractRoleSkills, type ExecutionContract, reloadExecutionContract, workspaceIdFromKey } from "../src/shared/execution-contract.ts";
 import { responseRecorder } from "./support/control-api-harness.ts";
@@ -182,7 +182,7 @@ function harness(options: HarnessOptions = {}): Harness {
         },
         call: async (method, pathname, body) => {
             const response = responseRecorder();
-            await handleControlApiRequest(request(method, pathname, OPERATOR_ACTOR, body), response, pathname, { repositoryRoot });
+            await didHandleControlApiRequest(request(method, pathname, OPERATOR_ACTOR, body), response, pathname, { repositoryRoot });
             let parsed: Record<string, unknown> | null = null;
             if (response.body) {
                 try {

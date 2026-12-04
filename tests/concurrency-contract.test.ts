@@ -14,9 +14,8 @@ import {
 
 type JsonRecord = Record<string, any>;
 
-const contract = await import("./fixtures/contracts/concurrency-contract.json", { with: { type: "json" } }).then(
-    (m) => (m.default ?? m) as JsonRecord
-);
+const contractModule = await import("./fixtures/contracts/concurrency-contract.json", { with: { type: "json" } });
+const contract = (contractModule.default ?? contractModule) as JsonRecord;
 
 assert.equal(contract.schema, "autodev-concurrency-contract-v1", "concurrency contract must match its schema tag");
 assert.equal(contract.canonicalKey, "max_concurrent_threads_per_session", "canonical key is frozen");
@@ -61,6 +60,52 @@ function runParseScenario(name: string, scenario: JsonRecord): Promise<void> {
     })();
 }
 
+function runAdmissionOperation(name: string, op: JsonRecord): void {
+    switch (op.op) {
+        case "acquire": {
+            const denial = getDefaultConcurrencyManager().tryAcquireSubagentSlot(op.sessionKey);
+            if (Object.hasOwn(op, "expected")) assert.equal(denial, op.expected, `${name}: acquire ${op.sessionKey} returns expected denial`);
+            break;
+        }
+        case "release": {
+            getDefaultConcurrencyManager().releaseSubagentSlot(op.sessionKey);
+            break;
+        }
+        case "recordDenial": {
+            getDefaultConcurrencyManager().recordConcurrencyDenial({
+                requestId: op.requestId,
+                role: op.role,
+                requestedModel: op.requestedModel,
+                sessionScope: op.sessionScope,
+                reason: op.reason,
+                timestamp: new Date().toISOString()
+            } as ConcurrencyDenialRecord);
+            break;
+        }
+        case "status_field": {
+            const value = getPath(getDefaultConcurrencyManager().concurrencyStatus(), op.field);
+            assert.equal(value, op.expected, `${name}: ${op.field}`);
+            break;
+        }
+        case "status_shape": {
+            const keys = Object.keys(getDefaultConcurrencyManager().concurrencyStatus()).sort(compareStrings);
+            assert.deepEqual(keys, [...op.expected].sort(compareStrings), `${name}: status shape`);
+            break;
+        }
+        case "status_no_key": {
+            assert.equal(
+                Object.hasOwn(getDefaultConcurrencyManager().concurrencyStatus(), op.key),
+                false,
+                `${name}: ${op.key} must not appear on /status`
+            );
+            break;
+        }
+        default: {
+            throw new Error(`${name}: unknown op ${op.op}`);
+        }
+    }
+}
+
 function runAdmissionScenario(name: string, scenario: JsonRecord): void {
     getDefaultConcurrencyManager().resetConcurrencyTelemetry();
     try {
@@ -68,50 +113,9 @@ function runAdmissionScenario(name: string, scenario: JsonRecord): void {
         if (!Number.isSafeInteger(configuredLimit) || configuredLimit <= 0) {
             throw new Error(`${name}: configuredLimit must be a positive integer`);
         }
-        for (const op of scenario.operations ?? []) {
-            switch (op.op) {
-                case "acquire": {
-                    const denial = getDefaultConcurrencyManager().tryAcquireSubagentSlot(op.sessionKey);
-                    if (Object.hasOwn(op, "expected")) assert.equal(denial, op.expected, `${name}: acquire ${op.sessionKey} returns expected denial`);
-                    break;
-                }
-                case "release": {
-                    getDefaultConcurrencyManager().releaseSubagentSlot(op.sessionKey);
-                    break;
-                }
-                case "recordDenial": {
-                    getDefaultConcurrencyManager().recordConcurrencyDenial({
-                        requestId: op.requestId,
-                        role: op.role,
-                        requestedModel: op.requestedModel,
-                        sessionScope: op.sessionScope,
-                        reason: op.reason,
-                        timestamp: new Date().toISOString()
-                    } as ConcurrencyDenialRecord);
-                    break;
-                }
-                case "status_field": {
-                    const value = getPath(getDefaultConcurrencyManager().concurrencyStatus(), op.field);
-                    assert.equal(value, op.expected, `${name}: ${op.field}`);
-                    break;
-                }
-                case "status_shape": {
-                    const keys = Object.keys(getDefaultConcurrencyManager().concurrencyStatus()).sort(compareStrings);
-                    assert.deepEqual(keys, [...op.expected].sort(compareStrings), `${name}: status shape`);
-                    break;
-                }
-                case "status_no_key": {
-                    assert.equal(
-                        Object.hasOwn(getDefaultConcurrencyManager().concurrencyStatus(), op.key),
-                        false,
-                        `${name}: ${op.key} must not appear on /status`
-                    );
-                    break;
-                }
-                default: {
-                    throw new Error(`${name}: unknown op ${op.op}`);
-                }
-            }
+        const operations = scenario.operations ?? [];
+        for (const op of operations) {
+            runAdmissionOperation(name, op);
         }
     } finally {
         getDefaultConcurrencyManager().resetConcurrencyTelemetry();

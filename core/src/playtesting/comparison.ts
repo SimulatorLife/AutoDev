@@ -101,12 +101,10 @@ export function classifyPlaytestMetricComparison(input: PlaytestMetricClassifica
 
 function computeClassification(input: PlaytestMetricClassificationInput): PlaytestDeltaClassification {
     if (input.compatibility === PLAYTESTS_NOT_COMPARABLE_MODE) return PLAYTESTS_NOT_COMPARABLE_MODE;
-    if (input.missingnessOrPrecisionFailed === true) return "inconclusive";
-    if (input.meaningfulMargin === null) {
-        // Descriptive-only metric: no confirmatory claim is permitted.
+    // Missing precision, a descriptive-only metric, or an invalid interval prevents a confirmatory claim.
+    if (input.missingnessOrPrecisionFailed === true || input.meaningfulMargin === null || !isValidPlaytestInterval(input.interval)) {
         return "inconclusive";
     }
-    if (!isValidPlaytestInterval(input.interval)) return "inconclusive";
     const { lower, upper } = input.interval;
     const margin = input.meaningfulMargin;
     if (lower > margin) return "improved";

@@ -16,7 +16,8 @@ function source(relativePath: string): string {
 // added but not yet committed is still policed.
 function typescriptFiles(directory: string): string[] {
     const found: string[] = [];
-    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    const entries = readdirSync(directory, { withFileTypes: true });
+    for (const entry of entries) {
         const child = path.join(directory, entry.name);
         if (entry.isDirectory()) found.push(...typescriptFiles(child));
         else if (entry.name.endsWith(".ts")) {

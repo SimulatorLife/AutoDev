@@ -442,7 +442,7 @@ export class PlaytestRepository {
         }
         return {
             latestStatus: batches[0]?.status ?? null,
-            packetArtifacts: [...packetArtifacts.values()]
+            packetArtifacts: packetArtifacts.values().toArray()
         };
     }
 
@@ -904,7 +904,7 @@ export class PlaytestRepository {
             `FROM ${PLAYTEST_CROSS_SESSION_SYNTHESES_TABLE} WHERE ${joinWhereClauses(where)} ` +
             `ORDER BY created_at DESC, synthesis_id DESC LIMIT {limit:UInt32} FORMAT JSONEachRow`;
         const countQuery =
-            `SELECT count() AS total FROM ${PLAYTEST_CROSS_SESSION_SYNTHESES_TABLE} ` + `WHERE ${WORKSPACE_ID_PREDICATE} FORMAT JSONEachRow`;
+            `SELECT count() AS total FROM ${PLAYTEST_CROSS_SESSION_SYNTHESES_TABLE} WHERE ${WORKSPACE_ID_PREDICATE} FORMAT JSONEachRow`;
         const [rowsText, countText] = await Promise.all([
             this.execute(selectQuery, { ...where.params, limit }),
             this.execute(countQuery, { workspaceId })
@@ -1254,9 +1254,8 @@ export class PlaytestRepository {
     }
 
     private resolveHumanValidationSummary(rawRow: Record<string, unknown> | undefined): PlaytestHumanValidationSummary | null {
-        if (rawRow === undefined) return null;
-        // Check tombstone flag on index column or decoded payload
-        if (Number(rawRow.is_tombstone) === 1) return null;
+        // Missing rows and tombstones in either source are not retained summaries.
+        if (rawRow === undefined || Number(rawRow.is_tombstone) === 1) return null;
         const payload = decodeHumanSummary(rawRow);
         if (payload.isTombstone) return null;
 

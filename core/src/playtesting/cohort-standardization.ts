@@ -291,13 +291,13 @@ function assertPlaytestCohortStandardizationInput(value: unknown, label: string)
     if (!isNonEmptyString(value.benchmark.contentHash)) {
         throw new TypeError(`${label}.benchmark.contentHash must be a non-empty string.`);
     }
-    const benchmarkKeys = new Set(Object.keys(cohortWeights));
     if (!Array.isArray(value.builds)) {
         throw new TypeError(`${label}.builds must be an array.`);
     }
     if (value.builds.length < 2) {
         throw new TypeError(`${label}.builds must contain at least two builds for a changing cohort-mix gate.`);
     }
+    const benchmarkKeys = new Set(Object.keys(cohortWeights));
     const seenBuilds = new Set<string>();
     for (let index = 0; index < value.builds.length; index += 1) {
         const build = value.builds[index];

@@ -86,11 +86,11 @@ async function setOrchestratorRole(priority: string): Promise<string> {
     return response.headers.get("location") ?? "";
 }
 
-async function setProviderDisabled(disabled: boolean): Promise<string> {
+async function setProviderDisabled(isDisabled: boolean): Promise<string> {
     const response = await postProviderEnabled(
         consoleForm("/api/providers/claude", {
             provider: "claude",
-            disabled: String(disabled),
+            disabled: String(isDisabled),
             returnTo: "/providers"
         }) as never,
         { params: Promise.resolve({ provider: "claude" }) }

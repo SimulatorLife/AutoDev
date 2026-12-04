@@ -3,7 +3,7 @@ import type { IncomingMessage } from "node:http";
 import { Readable } from "node:stream";
 import test from "node:test";
 
-import { handleControlApiRequest, resetOperationHistoryForTests } from "../src/control-api/request-handler.ts";
+import { didHandleControlApiRequest, resetOperationHistoryForTests } from "../src/control-api/request-handler.ts";
 import { type RouterPersistence, setDefaultPersistenceManager } from "../src/router/persistence/index.ts";
 import { ROUTING_POLICY } from "../src/router/routing-state.ts";
 import { responseRecorder } from "./support/control-api-harness.ts";
@@ -88,7 +88,7 @@ function harness(): {
         },
         call: async (method, pathname, body, actor) => {
             const response = responseRecorder();
-            await handleControlApiRequest(request(method, pathname, body, actor), response, pathname);
+            await didHandleControlApiRequest(request(method, pathname, body, actor), response, pathname);
             let parsed: Record<string, unknown> | null = null;
             if (response.body) {
                 try {

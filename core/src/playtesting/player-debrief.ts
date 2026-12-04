@@ -211,7 +211,9 @@ export function assertPlaytestPlayerFocusInterpretation(value: unknown): asserts
     assertTextList(inScope, "in-scope items");
     assertTextList(forbiddenScope, "forbidden-scope items");
     assertTextList(stopCriteria, "stop criteria");
-    value.evidence.forEach(assertEvidenceReference);
+    for (const evidence of value.evidence) {
+        assertEvidenceReference(evidence);
+    }
     if (
         value.requestedFocus === null &&
         (value.objective !== null || inScope.length > 0 || forbiddenScope.length > 0 || stopCriteria.length > 0 || value.outcome !== "unattempted")

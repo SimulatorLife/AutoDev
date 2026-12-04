@@ -9,7 +9,7 @@ import {
     isNativeSessionEvent,
     isRecord,
     type NativeSessionEvidence,
-    safeAutoDevSessionId
+    safeAutoDevelopmentSessionId
 } from "@simulatorlife/autodev-core";
 
 import { routerLogFiles } from "./router-events.ts";
@@ -53,7 +53,7 @@ function nativeEvent(line: string) {
             return null;
         const client = raw.clientSurface;
         if (!isNativeSessionClient(client)) return null;
-        const id = safeAutoDevSessionId(raw.thread);
+        const id = safeAutoDevelopmentSessionId(raw.thread);
         if (!id?.startsWith(`native:${client}:`)) return null;
         const event = raw.outcome;
         if (!isNativeSessionEvent(event) || typeof raw.timestamp !== "string" || !Number.isFinite(Date.parse(raw.timestamp))) return null;
@@ -91,5 +91,5 @@ export function readNativeSessionEvidence(routerLog: string): ObservedNativeSess
             });
         }
     }
-    return [...sessions.values()];
+    return sessions.values().toArray();
 }

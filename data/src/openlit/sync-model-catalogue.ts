@@ -1019,25 +1019,26 @@ const invokedDirectly =
         }
     })();
 
+async function runModelCatalogueCli(): Promise<void> {
+    try {
+        const result = await syncModelCatalogue();
+        process.stdout.write(
+            [
+                `Synchronized ${result.totalProviders} providers and ${result.totalModels} models to AutoDev Console:`,
+                `  Providers Inserted:  ${result.providersInserted.length}`,
+                `  Providers Unchanged: ${result.providersUnchanged.length}`,
+                `  Models Inserted:     ${result.modelsInserted.length}`,
+                `  Models Updated:      ${result.modelsUpdated.length}`,
+                `  Models Unchanged:    ${result.modelsUnchanged.length}`
+            ].join("\n") + "\n"
+        );
+        process.exitCode = 0;
+    } catch (error: unknown) {
+        process.stderr.write(`Failed to sync AutoDev models to AutoDev Console: ${error instanceof Error ? error.message : String(error)}\n`);
+        process.exitCode = 1;
+    }
+}
+
 if (invokedDirectly) {
-    syncModelCatalogue()
-        .then((result) => {
-            process.stdout.write(
-                [
-                    `Synchronized ${result.totalProviders} providers and ${result.totalModels} models to AutoDev Console:`,
-                    `  Providers Inserted:  ${result.providersInserted.length}`,
-                    `  Providers Unchanged: ${result.providersUnchanged.length}`,
-                    `  Models Inserted:     ${result.modelsInserted.length}`,
-                    `  Models Updated:      ${result.modelsUpdated.length}`,
-                    `  Models Unchanged:    ${result.modelsUnchanged.length}`
-                ].join("\n") + "\n"
-            );
-            process.exitCode = 0;
-            return result;
-        })
-        .catch((error) => {
-            process.stderr.write(`Failed to sync AutoDev models to AutoDev Console: ${error instanceof Error ? error.message : String(error)}\n`);
-            process.exitCode = 1;
-            return null;
-        });
+    await runModelCatalogueCli();
 }

@@ -4,7 +4,7 @@ authorized subscriber; a running execution owns its recovery guard until
 verified settlement. Never use caller-supplied equivalence keys.
 */
 import type { CommandSchedulerEvidence } from "@simulatorlife/autodev-core";
-import { pathsOverlap } from "@simulatorlife/autodev-data/files";
+import { arePathsOverlapping } from "@simulatorlife/autodev-data/files";
 
 import { workspaceDigestFromRevision } from "./command-input-revision.ts";
 import {
@@ -123,7 +123,7 @@ Confined inspection cannot mutate workspace, scratch or cache. It observes
 the live tree, not a transactional snapshot, and need not wait for writers.
 */
 function conflicts(left: ScheduledCommand, right: ScheduledCommand): boolean {
-    return !left.readOnly && !right.readOnly && pathsOverlap(left.workspace, right.workspace);
+    return !left.readOnly && !right.readOnly && arePathsOverlapping(left.workspace, right.workspace);
 }
 
 function observe(request: ScheduledCommand, event: CommandSchedulingEvent, started: number): void {
@@ -203,11 +203,11 @@ export class CommandScheduler {
     } {
         return {
             busy:
-                this.queued.some((pending) => pathsOverlap(workspace, pending.request.workspace)) ||
-                this.running.values().some((execution) => pathsOverlap(workspace, execution.first.request.workspace)),
+                this.queued.some((pending) => arePathsOverlapping(workspace, pending.request.workspace)) ||
+                this.running.values().some((execution) => arePathsOverlapping(workspace, execution.first.request.workspace)),
             quarantinedWorkspaces: this.uncertain
                 .values()
-                .filter((candidate) => pathsOverlap(workspace, candidate))
+                .filter((candidate) => arePathsOverlapping(workspace, candidate))
                 .toArray()
         };
     }
@@ -424,8 +424,8 @@ export class CommandScheduler {
                     continue;
                 }
                 if (pending.settled || pending.cancellation) continue;
-                if (!request.readOnly && [...this.uncertain].some((workspace) => pathsOverlap(workspace, request.workspace))) {
-                    const conflicting = [...this.uncertain].filter((workspace) => pathsOverlap(workspace, request.workspace));
+                if (!request.readOnly && [...this.uncertain].some((workspace) => arePathsOverlapping(workspace, request.workspace))) {
+                    const conflicting = [...this.uncertain].filter((workspace) => arePathsOverlapping(workspace, request.workspace));
                     if (conflicting.length === 1 && conflicting[0] === request.workspace && request.reconcileSettled?.() === true) {
                         this.uncertain.delete(request.workspace);
                     } else {

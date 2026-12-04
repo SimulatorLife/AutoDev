@@ -87,7 +87,7 @@ const VALID_SCOPES_BY_SIGNAL: Record<Signal, ReadonlySet<AttributeScope>> = {
 };
 const VALID_SIGNALS = new Set<string>(["traces", "logs", "metrics"]);
 
-function bindingIsValid(signal: Signal, scope: AttributeScope): boolean {
+function isValidBinding(signal: Signal, scope: AttributeScope): boolean {
     return VALID_SCOPES_BY_SIGNAL[signal].has(scope);
 }
 function scopesForSignal(signal: Signal): AttributeScope[] {
@@ -97,9 +97,9 @@ const ATTRIBUTE_KEY_PATTERN = /^[A-Za-z][A-Za-z0-9_.*-]{0,127}$/;
 const DASHBOARD_VARIABLE_URL_PREFIX = "dashboard_var_";
 
 function resolveVariableScope(spec: DashboardVariableSpec, scopeOverride: AttributeScope | undefined): AttributeScope | null {
-    if (!bindingIsValid(spec.signal, spec.scope)) return null;
+    if (!isValidBinding(spec.signal, spec.scope)) return null;
     if (scopeOverride === undefined) return spec.scope;
-    if (!bindingIsValid(spec.signal, scopeOverride)) return null;
+    if (!isValidBinding(spec.signal, scopeOverride)) return null;
     return scopeOverride;
 }
 
@@ -110,7 +110,7 @@ function variableToFilter(
 ): NormalizedFilter | null {
     if (
         !VALID_SIGNALS.has(spec.signal) ||
-        !bindingIsValid(spec.signal, spec.scope) ||
+        !isValidBinding(spec.signal, spec.scope) ||
         !ATTRIBUTE_KEY_PATTERN.test(spec.key) ||
         !Array.isArray(selection) ||
         selection.length === 0
@@ -139,7 +139,7 @@ function variableToFilter(
     };
 }
 
-function matchesDashboardVariable(spec: DashboardVariableSpec, signal: string, widgetOptIn: DashboardVariableOptIn | undefined): boolean {
+function doesMatchDashboardVariable(spec: DashboardVariableSpec, signal: string, widgetOptIn: DashboardVariableOptIn | undefined): boolean {
     return spec.signal === signal && VALID_SIGNALS.has(spec.signal) && (widgetOptIn === undefined || widgetOptIn.includes(spec.id));
 }
 
@@ -152,7 +152,7 @@ function applyDashboardVariables(
         scopeOverrides?: Record<string, AttributeScope>;
     } = {}
 ): NormalizedQueryLike {
-    const applicableSpecs = specs.filter((spec) => matchesDashboardVariable(spec, query.signal, options.widgetOptIn));
+    const applicableSpecs = specs.filter((spec) => doesMatchDashboardVariable(spec, query.signal, options.widgetOptIn));
     const additions = applicableSpecs.reduce<NormalizedFilter[]>((filters, spec) => {
         const scopeOverride = options.scopeOverrides?.[spec.id];
         const filter = variableToFilter(spec, state.values[spec.id], scopeOverride === undefined ? {} : { scopeOverride });
@@ -331,22 +331,22 @@ test("applyDashboardVariables prepends filters and respects widget opt-in", () =
     };
 
     // Follow all variables for the signal by default
-    const resAll = applyDashboardVariables(baseQuery, specs, {
+    const resultAll = applyDashboardVariables(baseQuery, specs, {
         values: {
             provider: ["openai", "anthropic"],
             workspace: ["prod"],
             metric_type: ["counter"] // different signal: should be ignored
         }
     });
-    assert.equal(resAll.filters?.length, 3);
-    assert.equal(resAll.filters?.[0]?.key, "gen_ai.system");
-    assert.equal(resAll.filters?.[0]?.op, "in");
-    assert.equal(resAll.filters?.[1]?.key, "workspace.id");
-    assert.equal(resAll.filters?.[1]?.op, "eq");
-    assert.equal(resAll.filters?.[2]?.key, "existing.filter");
+    assert.equal(resultAll.filters?.length, 3);
+    assert.equal(resultAll.filters?.[0]?.key, "gen_ai.system");
+    assert.equal(resultAll.filters?.[0]?.op, "in");
+    assert.equal(resultAll.filters?.[1]?.key, "workspace.id");
+    assert.equal(resultAll.filters?.[1]?.op, "eq");
+    assert.equal(resultAll.filters?.[2]?.key, "existing.filter");
 
     // Explicit widget opt-in: only opted-in variables applied
-    const resOptIn = applyDashboardVariables(
+    const resultOptIn = applyDashboardVariables(
         baseQuery,
         specs,
         {
@@ -357,9 +357,9 @@ test("applyDashboardVariables prepends filters and respects widget opt-in", () =
         },
         { widgetOptIn: ["provider"] }
     );
-    assert.equal(resOptIn.filters?.length, 2);
-    assert.equal(resOptIn.filters?.[0]?.key, "gen_ai.system");
-    assert.equal(resOptIn.filters?.[1]?.key, "existing.filter");
+    assert.equal(resultOptIn.filters?.length, 2);
+    assert.equal(resultOptIn.filters?.[0]?.key, "gen_ai.system");
+    assert.equal(resultOptIn.filters?.[1]?.key, "existing.filter");
 });
 
 // ---------------------------------------------------------------------------

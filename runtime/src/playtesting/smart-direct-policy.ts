@@ -283,9 +283,13 @@ function selectSmartDirectCandidate(policy: RoutingPolicy, model?: string): Cand
     // structured-output executor today. Which provider can serve it is a
     // capability the execution contract declares, not a provider name chosen
     // here: a second place that names the provider is a second policy.
-    return policy.selectSessionCandidate("smart", null, NO_EXCLUDED_CANDIDATES, {
-        capability: "specialized_executor",
-        ...(model !== undefined && { model })
+    return policy.selectSessionCandidate("smart", {
+        pinned: null,
+        excluded: NO_EXCLUDED_CANDIDATES,
+        constraints: {
+            capability: "specialized_executor",
+            ...(model !== undefined && { model })
+        }
     });
 }
 

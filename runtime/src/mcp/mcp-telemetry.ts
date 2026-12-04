@@ -84,7 +84,7 @@ import type { ReadableSpan, SpanExporter, TracerProvider } from "@opentelemetry/
 // are sourced from the pinned Development model, not the package's deprecated
 // redirect entries, and are guarded by the semantic-convention pin test.
 import { ATTR_ERROR_TYPE, ATTR_NETWORK_TRANSPORT, ATTR_SERVICE_NAME, ATTR_SERVICE_VERSION } from "@opentelemetry/semantic-conventions";
-import { safeAutoDevSessionId } from "@simulatorlife/autodev-core";
+import { safeAutoDevelopmentSessionId } from "@simulatorlife/autodev-core";
 import {
     readOtlpHeaders,
     readOtlpMetricEndpoint,
@@ -549,7 +549,7 @@ function correlationAttributes(correlation: McpToolCallCorrelation | undefined):
     if (role) attributes[ATTR_AUTODEV_AGENT_ROLE] = role;
     const workspace = safeAutoDevWorkspaceKey(correlation?.workspace);
     if (workspace) attributes[ATTR_AUTODEV_WORKSPACE] = workspace;
-    const sessionId = safeAutoDevSessionId(correlation?.sessionId);
+    const sessionId = safeAutoDevelopmentSessionId(correlation?.sessionId);
     if (sessionId) attributes[ATTR_AUTODEV_SESSION_ID] = sessionId;
     if (typeof correlation?.goalId === "string" && GOAL_ID_PATTERN.test(correlation.goalId)) {
         attributes[ATTR_AUTODEV_GOAL_ID] = correlation.goalId;

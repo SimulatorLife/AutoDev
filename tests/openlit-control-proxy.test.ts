@@ -95,13 +95,12 @@ async function forwardToControlApi(
             err: "AutoDev Control API proxy is disabled via AUTODEV_CONTROL_API_DISABLED"
         };
     }
-    const baseUrl = options.baseUrl ?? "http://127.0.0.1:4100";
-    const token = options.token ?? "test-service-token";
-
     if (!options.actor) {
         return { ok: false, status: 401, err: "unauthenticated" };
     }
 
+    const baseUrl = options.baseUrl ?? "http://127.0.0.1:4100";
+    const token = options.token ?? "test-service-token";
     const url = `${baseUrl.replace(/\/+$/u, "")}/control/${options.path}`;
     const headers: Record<string, string> = {
         Authorization: `Bearer ${token}`,
@@ -148,17 +147,17 @@ async function forwardToControlApi(
     };
 }
 
-function controlResponseToFetch(res: { ok: true; status: number; body: unknown } | { ok: false; status: number; err: string }): Response {
-    if (res.ok) {
-        return Response.json(res.body ?? null, {
-            status: res.status,
+function controlResponseToFetch(result: { ok: true; status: number; body: unknown } | { ok: false; status: number; err: string }): Response {
+    if (result.ok) {
+        return Response.json(result.body ?? null, {
+            status: result.status,
             headers: { "content-type": "application/json" }
         });
     }
     return Response.json(
-        { err: res.err },
+        { err: result.err },
         {
-            status: res.status,
+            status: result.status,
             headers: { "content-type": "application/json" }
         }
     );
@@ -169,18 +168,18 @@ function controlResponseToFetch(res: { ok: true; status: number; body: unknown }
 // ---------------------------------------------------------------------------
 
 test("proxy rejects unauthenticated requests with 401", async () => {
-    const res = await forwardToControlApi({
+    const result = await forwardToControlApi({
         method: "GET",
         path: "providers",
         actor: null
     });
-    assert.equal(res.ok, false);
-    if (res.ok) {
+    assert.equal(result.ok, false);
+    if (result.ok) {
         return;
     }
 
-    assert.equal(res.status, 401);
-    assert.equal(res.err, "unauthenticated");
+    assert.equal(result.status, 401);
+    assert.equal(result.err, "unauthenticated");
 });
 
 test("proxy enforces exact Origin for mutations (CSRF protection)", () => {
@@ -239,7 +238,7 @@ test("proxy forwards only Authorization and X-AutoDev-Actor, never role or email
         );
     };
 
-    const res = await forwardToControlApi({
+    const result = await forwardToControlApi({
         method: "GET",
         path: "providers",
         actor: "user-123",
@@ -247,7 +246,7 @@ test("proxy forwards only Authorization and X-AutoDev-Actor, never role or email
         fetchImpl: mockFetch
     });
 
-    assert.equal(res.ok, true);
+    assert.equal(result.ok, true);
     assert.equal(capturedUrl, "http://127.0.0.1:4100/control/providers");
     assert.equal(capturedHeaders.Authorization, "Bearer secret-token-do-not-leak");
     assert.equal(capturedHeaders["X-AutoDev-Actor"], "user-123");
@@ -255,7 +254,7 @@ test("proxy forwards only Authorization and X-AutoDev-Actor, never role or email
     assert.equal(capturedHeaders["X-AutoDev-Actor-Email"], undefined);
 
     // Ensure the service token never leaks in the client response
-    const clientResponse = controlResponseToFetch(res);
+    const clientResponse = controlResponseToFetch(result);
     const text = await clientResponse.text();
     assert.ok(!text.includes("secret-token-do-not-leak"));
 });
@@ -323,7 +322,7 @@ test("proxy forwards operator actor without role claims", async () => {
 
 test("proxy maps upstream 401, 403, and 502 errors to normalized envelopes", async () => {
     // Upstream 401
-    const res401 = await forwardToControlApi({
+    const result401 = await forwardToControlApi({
         method: "GET",
         path: "providers",
         actor: "viewer-1",
@@ -336,14 +335,14 @@ test("proxy maps upstream 401, 403, and 502 errors to normalized envelopes", asy
                 }
             )
     });
-    assert.equal(res401.ok, false);
-    if (!res401.ok) {
-        assert.equal(res401.status, 401);
-        assert.match(res401.err, /unauthorized/);
+    assert.equal(result401.ok, false);
+    if (!result401.ok) {
+        assert.equal(result401.status, 401);
+        assert.match(result401.err, /unauthorized/);
     }
 
     // Upstream 403
-    const res403 = await forwardToControlApi({
+    const result403 = await forwardToControlApi({
         method: "PATCH",
         path: "providers/openai/roles/orchestrator",
         body: { enabled: true },
@@ -357,14 +356,14 @@ test("proxy maps upstream 401, 403, and 502 errors to normalized envelopes", asy
                 }
             )
     });
-    assert.equal(res403.ok, false);
-    if (!res403.ok) {
-        assert.equal(res403.status, 403);
-        assert.match(res403.err, /AUTODEV_CONTROL_OPERATORS/);
+    assert.equal(result403.ok, false);
+    if (!result403.ok) {
+        assert.equal(result403.status, 403);
+        assert.match(result403.err, /AUTODEV_CONTROL_OPERATORS/);
     }
 
     // Upstream 502 / network connection error
-    const res502 = await forwardToControlApi({
+    const result502 = await forwardToControlApi({
         method: "GET",
         path: "providers",
         actor: "viewer-1",
@@ -372,29 +371,29 @@ test("proxy maps upstream 401, 403, and 502 errors to normalized envelopes", asy
             throw new Error("ECONNREFUSED 127.0.0.1:4100");
         }
     });
-    assert.equal(res502.ok, false);
-    if (res502.ok) {
+    assert.equal(result502.ok, false);
+    if (result502.ok) {
         return;
     }
 
-    assert.equal(res502.status, 502);
-    assert.match(res502.err, /AutoDev Control API unreachable/);
+    assert.equal(result502.status, 502);
+    assert.match(result502.err, /AutoDev Control API unreachable/);
 });
 
 test("proxy kill switch AUTODEV_CONTROL_API_DISABLED returns 503", async () => {
-    const res = await forwardToControlApi({
+    const result = await forwardToControlApi({
         method: "GET",
         path: "providers",
         actor: "viewer-1",
         disabled: "1"
     });
-    assert.equal(res.ok, false);
-    if (res.ok) {
+    assert.equal(result.ok, false);
+    if (result.ok) {
         return;
     }
 
-    assert.equal(res.status, 503);
-    assert.match(res.err, /AUTODEV_CONTROL_API_DISABLED/);
+    assert.equal(result.status, 503);
+    assert.match(result.err, /AUTODEV_CONTROL_API_DISABLED/);
 });
 
 test("patch 02 satisfies all mutation proxy security requirements", () => {

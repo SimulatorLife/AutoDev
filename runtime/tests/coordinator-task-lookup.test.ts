@@ -7,7 +7,7 @@ import test from "node:test";
 import { delegatedTaskLookupSchema } from "@simulatorlife/autodev-core";
 
 import { handleControlApiDiagnosticsRequest } from "../src/control-api/diagnostics.ts";
-import { handleControlApiRequest, setControlApiDiagnosticsHandler } from "../src/control-api/request-handler.ts";
+import { didHandleControlApiRequest, setControlApiDiagnosticsHandler } from "../src/control-api/request-handler.ts";
 import { lookupCoordinatorTask, openXacpxCoordinatorJournal, xacpxCoordinatorJournalDirectory } from "../src/xacpx/coordinator-journal.ts";
 import { makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
 
@@ -86,7 +86,7 @@ async function route(codexHome: string, query: string, method = "GET"): Promise<
         const incoming = makeRequest(method, `${LOOKUP}?${query}`);
         Object.assign(incoming.headers, { host: "127.0.0.1", authorization: `Bearer ${TOKEN}`, "x-autodev-actor": "lookup-test" });
         const response = responseRecorder();
-        await handleControlApiRequest(incoming, response, LOOKUP, { codexHome });
+        await didHandleControlApiRequest(incoming, response, LOOKUP, { codexHome });
         return response;
     } finally {
         for (const [index, name] of ["AUTODEV_CONTROL_API_TOKEN", "AUTODEV_CONTROL_OPERATORS"].entries()) {

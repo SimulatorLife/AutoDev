@@ -19,13 +19,7 @@ policy is applied from it, so a process that could rewrite the policy could
 rewrite the authority that constrains it.
 */
 
-const POLICY_KEYS = {
-    approvalPolicy: ["codexcli", "approval_policy"],
-    approvalsReviewer: ["codexcli", "approvals_reviewer"],
-    webSearch: ["codexcli", "tools", "web_search"]
-} as const satisfies Record<string, readonly string[]>;
-
-export type PermissionPolicyKey = keyof typeof POLICY_KEYS;
+export type PermissionPolicyKey = "approvalPolicy" | "approvalsReviewer" | "webSearch";
 
 const POLICY_MAX_BYTES = 1_000_000;
 
@@ -156,9 +150,9 @@ source's immediate directory and the file itself must not be symlinks.
 A configured applied-state directory may be an operator-selected alias;
 the composed file itself must still be regular and not a symlink.
 */
-function readRegularPolicyFile(file: string, canonical = true): PolicyFileRead {
+function readRegularPolicyFile(file: string, isCanonical = true): PolicyFileRead {
     try {
-        if (canonical && !lstatSync(path.dirname(file)).isDirectory()) {
+        if (isCanonical && !lstatSync(path.dirname(file)).isDirectory()) {
             return unavailablePolicy("The canonical permission policy directory is not a regular directory.");
         }
         const descriptor = openSync(file, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);

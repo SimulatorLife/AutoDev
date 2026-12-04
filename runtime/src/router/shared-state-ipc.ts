@@ -208,9 +208,12 @@ export class SharedRouterStateServer {
         }
         const cooldowns = new ProviderCooldowns();
         cooldowns.restoreSyncState(this.cooldowns);
-        const policy = new RoutingPolicy(config.config, config.file, process.env, {
-            quotaExclusion: (candidate, now) => this.quotaPoll.exclusion(candidate, now),
-            cooldown: (provider, now, model) => cooldowns.get(provider, now, model)
+        const policy = new RoutingPolicy(config.config, config.file, {
+            environment: process.env,
+            runtime: {
+                quotaExclusion: (candidate, now) => this.quotaPoll.exclusion(candidate, now),
+                cooldown: (provider, now, model) => cooldowns.get(provider, now, model)
+            }
         });
         // The persisted discovery cache contains provider-confirmed model IDs.
         const discovery = this.persistedSections.providerModelDiscovery;
@@ -506,8 +509,10 @@ export class SharedRouterStateServer {
                 // worker snapshot or client-selected model can race the reservation.
                 const policy = this.admissionPolicy();
                 if (policy.tierForRole(role) === null) throw new Error("Unknown specialized allocation role.");
-                const candidate = policy.selectSessionCandidate(role as string, null, NO_EXCLUDED_CANDIDATES, {
-                    capability: "specialized_executor"
+                const candidate = policy.selectSessionCandidate(role as string, {
+                    pinned: null,
+                    excluded: NO_EXCLUDED_CANDIDATES,
+                    constraints: { capability: "specialized_executor" }
                 });
                 const admissionBlocker = policy.admissionBlocker(candidate);
                 if (admissionBlocker) throw new Error(`Specialized allocation denied: ${admissionBlocker}.`);

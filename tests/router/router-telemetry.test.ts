@@ -5,7 +5,7 @@ import test from "node:test";
 
 import { AggregationTemporality, InMemoryMetricExporter, InstrumentType } from "@opentelemetry/sdk-metrics";
 import { InMemorySpanExporter } from "@opentelemetry/sdk-trace";
-import { type Candidate, RoutingPolicy } from "@simulatorlife/autodev-runtime/router/routing";
+import { RoutingPolicy } from "@simulatorlife/autodev-runtime/router/routing";
 import { ROUTING_POLICY } from "@simulatorlife/autodev-runtime/router/routing-state";
 import {
     ATTR_AUTODEV_GIT_ATTRIBUTION,
@@ -33,54 +33,6 @@ import {
     startLogicalRequestSpan,
     withLogicalSpan
 } from "@simulatorlife/autodev-runtime/router/telemetry";
-
-function jsonResponse(value: unknown, status = 200): Response {
-    return Response.json(value, {
-        status,
-        headers: { "content-type": "application/json" }
-    });
-}
-
-function responseRecorder(): any {
-    const chunks: Buffer[] = [];
-    return {
-        statusCode: 0,
-        headers: {} as Record<string, string | number>,
-        body: "",
-        headersSent: false,
-        writableEnded: false,
-        destroyed: false,
-        closed: false,
-        writeHead(status: number, headers: Record<string, string | number>) {
-            this.statusCode = status;
-            this.headers = headers;
-            this.headersSent = true;
-        },
-        write(chunk: string | Buffer) {
-            chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-            return true;
-        },
-        end(chunk?: string | Buffer) {
-            if (chunk) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-            this.body = Buffer.concat(chunks).toString("utf8");
-            this.writableEnded = true;
-        },
-        on() {
-            return this;
-        },
-        removeListener() {
-            return this;
-        }
-    };
-}
-
-const route = (provider: string, environmentKey: string): Candidate => ({
-    provider,
-    pattern: /.*/,
-    baseUrl: `http://${provider}.test/v1`,
-    model: provider === "claude" ? "sonnet" : "MiniMax-M3",
-    envKey: environmentKey
-});
 
 interface SpanRecord {
     name: string;
@@ -302,24 +254,6 @@ function installExporter(): InMemorySpanExporter {
     resetTelemetryExporter();
     telemetryMetricExporter.reset();
     return telemetryTestExporter;
-}
-
-function findLogicalSpanId(): string | null {
-    for (const span of getFinishedSpans()) {
-        if (span.name === "autodev.routed_request") {
-            return span.spanContext().spanId;
-        }
-    }
-    return null;
-}
-
-function findLogicalTraceId(): string | null {
-    for (const span of getFinishedSpans()) {
-        if (span.name === "autodev.routed_request") {
-            return span.spanContext().traceId;
-        }
-    }
-    return null;
 }
 
 test("Router metric export stays cumulative for Usage window deltas despite a global delta preference", { concurrency: false }, async () => {

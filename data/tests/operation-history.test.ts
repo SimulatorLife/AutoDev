@@ -10,7 +10,7 @@ import {
     reconcileDiffWithIdentifier
 } from "@simulatorlife/autodev-data";
 
-function envelope(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+function envelope(): Record<string, unknown> {
     return {
         schema: "autodev-control-api-audit-v1",
         timestamp: "2026-01-01T00:00:00.000Z",
@@ -24,8 +24,7 @@ function envelope(overrides: Record<string, unknown> = {}): Record<string, unkno
         changes: { enabled: false, previous: true },
         desiredGeneration: "orchestrator:enabled=false",
         observedGeneration: "orchestrator:enabled=false",
-        restartRequired: false,
-        ...overrides
+        restartRequired: false
     };
 }
 

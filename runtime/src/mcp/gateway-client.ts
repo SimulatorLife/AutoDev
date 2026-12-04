@@ -24,7 +24,7 @@ import {
     type JSONRPCRequest,
     type RequestId
 } from "@modelcontextprotocol/sdk/types.js";
-import { isRecord, safeAutoDevSessionId } from "@simulatorlife/autodev-core";
+import { isRecord, safeAutoDevelopmentSessionId } from "@simulatorlife/autodev-core";
 
 import { isEntryPoint } from "../shared/entry-point.ts";
 import { writeErrorLine } from "../shared/output.ts";
@@ -71,7 +71,7 @@ export function resolveGatewayClient(context: GatewayClientContext): {
     if (handedOver) return { url, key: admission.key, grant: () => handedOver };
 
     const threadSession =
-        safeAutoDevSessionId(context.env.AUTODEV_SESSION_ID?.trim()) ?? safeAutoDevSessionId(context.env.CODEX_THREAD_ID?.trim()) ?? undefined;
+        safeAutoDevelopmentSessionId(context.env.AUTODEV_SESSION_ID?.trim()) ?? safeAutoDevelopmentSessionId(context.env.CODEX_THREAD_ID?.trim()) ?? undefined;
     const issued = issueLaunchGrant({
         env: context.env,
         launchDirectory: context.env.AUTODEV_MCP_WORKSPACE?.trim() || context.cwd,

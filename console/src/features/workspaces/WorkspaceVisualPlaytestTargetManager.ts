@@ -114,12 +114,148 @@ function textField(
     );
 }
 
+function TargetCardHeading({
+    target,
+    isActive
+}: {
+    readonly target: WorkspaceVisualPlaytestTargetApproval;
+    readonly isActive: boolean;
+}): React.JSX.Element {
+    return React.createElement(
+        "div",
+        { className: "flex flex-wrap items-start justify-between gap-3" },
+        React.createElement(
+            "div",
+            { className: "min-w-0 flex-1" },
+            React.createElement("p", { className: "font-medium" }, target.name),
+            React.createElement("p", { className: `mt-1 break-all ${MONO_META_CLASS}` }, target.targetId),
+            React.createElement("p", { className: `mt-2 break-all ${MUTED_BODY_CLASS}` }, target.entryUrl)
+        ),
+        React.createElement(StatusBadge, {
+            status: isActive ? "ready" : "unavailable",
+            label: isActive ? "Approved" : "Revoked"
+        })
+    );
+}
+
+function TargetRevocationFields({
+    target,
+    pendingTargetId
+}: {
+    readonly target: WorkspaceVisualPlaytestTargetApproval;
+    readonly pendingTargetId: string | null;
+}): React.JSX.Element {
+    return React.createElement(
+        React.Fragment,
+        null,
+        React.createElement(
+            "label",
+            { className: `flex min-w-64 flex-1 flex-col gap-1 ${MUTED_META_CLASS}` },
+            "Reason",
+            React.createElement("input", {
+                className: TEXT_CONTROL_CLASS,
+                name: "reason",
+                maxLength: 1024,
+                required: true,
+                autoComplete: "off"
+            })
+        ),
+        React.createElement(
+            Button,
+            {
+                type: "submit",
+                variant: "destructive",
+                disabled: pendingTargetId !== null && pendingTargetId !== target.targetId,
+                busy: pendingTargetId === target.targetId
+            },
+            pendingTargetId === target.targetId ? "Revoking…" : "Confirm revocation"
+        )
+    );
+}
+
+function TargetRevocationForm({
+    target,
+    pendingTargetId,
+    onRevoke
+}: {
+    readonly target: WorkspaceVisualPlaytestTargetApproval;
+    readonly pendingTargetId: string | null;
+    readonly onRevoke: (target: WorkspaceVisualPlaytestTargetApproval, reason: string) => void;
+}): React.JSX.Element {
+    return React.createElement(
+        "form",
+        {
+            className: "mt-3 flex flex-wrap items-end gap-3",
+            onSubmit: (event: React.FormEvent<HTMLFormElement>) => {
+                event.preventDefault();
+                const form = new FormData(event.currentTarget);
+                const reason = String(form.get("reason") ?? "").trim();
+                if (reason.length > 0) onRevoke(target, reason);
+            }
+        },
+        React.createElement(TargetRevocationFields, { target, pendingTargetId })
+    );
+}
+
+function TargetRevocationControl({
+    target,
+    pendingTargetId,
+    onRevoke
+}: {
+    readonly target: WorkspaceVisualPlaytestTargetApproval;
+    readonly pendingTargetId: string | null;
+    readonly onRevoke: (target: WorkspaceVisualPlaytestTargetApproval, reason: string) => void;
+}): React.JSX.Element {
+    return React.createElement(
+        "div",
+        { className: "sm:col-span-2" },
+        React.createElement(
+            "details",
+            {
+                className: "rounded-md border border-error/50 p-3",
+                "data-visual-target-revoke": target.targetId
+            },
+            React.createElement("summary", { className: "cursor-pointer text-sm font-medium text-error" }, "Revoke target"),
+            React.createElement(TargetRevocationForm, { target, pendingTargetId, onRevoke })
+        )
+    );
+}
+
+function TargetApprovalStatus({
+    target,
+    isActive,
+    pendingTargetId,
+    onRevoke
+}: {
+    readonly target: WorkspaceVisualPlaytestTargetApproval;
+    readonly isActive: boolean;
+    readonly pendingTargetId: string | null;
+    readonly onRevoke: (target: WorkspaceVisualPlaytestTargetApproval, reason: string) => void;
+}): React.JSX.Element {
+    if (isActive) return React.createElement(TargetRevocationControl, { target, pendingTargetId, onRevoke });
+    return React.createElement(
+        "div",
+        { className: "sm:col-span-2" },
+        React.createElement(
+            "p",
+            { className: MUTED_META_CLASS },
+            `Revoked ${target.revokedAt} by ${target.revokedBy}: ${target.revocationReason}`
+        )
+    );
+}
+
 function targetCard(
     target: WorkspaceVisualPlaytestTargetApproval,
     onRevoke: (target: WorkspaceVisualPlaytestTargetApproval, reason: string) => void,
     pendingTargetId: string | null
 ): React.JSX.Element {
     const isActive = target.revokedAt === null;
+    const allowedOrigins = target.allowedOrigins.join(", ");
+    const inputsAndTiming = `${target.inputCapabilities.join(", ")} · ${target.controlTimingClass}`;
+    const budget =
+        `${target.limits.episodeCount} episode · ${target.limits.maxStepsPerEpisode} steps · ` +
+        `${Math.round(target.limits.wallTimeMs / 1000)}s · ${target.limits.screenshotCountPerEpisode} frames`;
+    const noProgress = noProgressLimitLabel(target);
     return React.createElement(
         "li",
         {
@@ -128,44 +264,19 @@ function targetCard(
             "data-visual-target": target.targetId,
             "data-approval-state": isActive ? "active" : "revoked"
         },
-        React.createElement(
-            "div",
-            { className: "flex flex-wrap items-start justify-between gap-3" },
-            React.createElement(
-                "div",
-                { className: "min-w-0 flex-1" },
-                React.createElement("p", { className: "font-medium" }, target.name),
-                React.createElement("p", { className: `mt-1 break-all ${MONO_META_CLASS}` }, target.targetId),
-                React.createElement("p", { className: `mt-2 break-all ${MUTED_BODY_CLASS}` }, target.entryUrl)
-            ),
-            React.createElement(StatusBadge, {
-                status: isActive ? "ready" : "unavailable",
-                label: isActive ? "Approved" : "Revoked"
-            })
-        ),
+        React.createElement(TargetCardHeading, { target, isActive }),
         React.createElement(
             DetailGrid,
             { columns: 2, className: "mt-3" },
             React.createElement(
                 DetailValue,
-                {
-                    label: "Allowed origins",
-                    valueClassName: `${MUTED_BODY_CLASS} break-all`
-                },
-                target.allowedOrigins.join(", ")
+                { label: "Allowed origins", valueClassName: `${MUTED_BODY_CLASS} break-all` },
+                allowedOrigins
             ),
-            React.createElement(
-                DetailValue,
-                { label: "Inputs / timing", valueClassName: MUTED_BODY_CLASS },
-                `${target.inputCapabilities.join(", ")} · ${target.controlTimingClass}`
-            ),
+            React.createElement(DetailValue, { label: "Inputs / timing", valueClassName: MUTED_BODY_CLASS }, inputsAndTiming),
             React.createElement(DetailValue, { label: "Entry requirement", valueClassName: MUTED_BODY_CLASS }, target.entryRequirements),
-            React.createElement(
-                DetailValue,
-                { label: "Budget", valueClassName: MUTED_BODY_CLASS },
-                `${target.limits.episodeCount} episode · ${target.limits.maxStepsPerEpisode} steps · ${Math.round(target.limits.wallTimeMs / 1000)}s · ${target.limits.screenshotCountPerEpisode} frames`
-            ),
-            React.createElement(DetailValue, { label: "No-progress limit", valueClassName: MUTED_BODY_CLASS }, noProgressLimitLabel(target)),
+            React.createElement(DetailValue, { label: "Budget", valueClassName: MUTED_BODY_CLASS }, budget),
+            React.createElement(DetailValue, { label: "No-progress limit", valueClassName: MUTED_BODY_CLASS }, noProgress),
             React.createElement(
                 DetailValue,
                 {
@@ -175,74 +286,279 @@ function targetCard(
                 },
                 `${target.approvedAt} by ${target.approvedBy}`
             ),
-            isActive
-                ? React.createElement(
-                      "div",
-                      { className: "sm:col-span-2" },
-                      React.createElement(
-                          "details",
-                          {
-                              className: "rounded-md border border-error/50 p-3",
-                              "data-visual-target-revoke": target.targetId
-                          },
-                          React.createElement(
-                              "summary",
-                              {
-                                  className: "cursor-pointer text-sm font-medium text-error"
-                              },
-                              "Revoke target"
-                          ),
-                          React.createElement(
-                              "form",
-                              {
-                                  className: "mt-3 flex flex-wrap items-end gap-3",
-                                  onSubmit: (event: React.FormEvent<HTMLFormElement>) => {
-                                      event.preventDefault();
-                                      const form = new FormData(event.currentTarget);
-                                      const reason = String(form.get("reason") ?? "").trim();
-                                      if (reason.length > 0) onRevoke(target, reason);
-                                  }
-                              },
-                              React.createElement(
-                                  "label",
-                                  {
-                                      className: `flex min-w-64 flex-1 flex-col gap-1 ${MUTED_META_CLASS}`
-                                  },
-                                  "Reason",
-                                  React.createElement("input", {
-                                      className: TEXT_CONTROL_CLASS,
-                                      name: "reason",
-                                      maxLength: 1024,
-                                      required: true,
-                                      autoComplete: "off"
-                                  })
-                              ),
-                              React.createElement(
-                                  Button,
-                                  {
-                                      type: "submit",
-                                      variant: "destructive",
-                                      // The revocation in flight is a working control, and the
-                                      // ones waiting for it are unavailable ones: the operator
-                                      // keeps their focus on the control they pressed.
-                                      disabled: pendingTargetId !== null && pendingTargetId !== target.targetId,
-                                      busy: pendingTargetId === target.targetId
-                                  },
-                                  pendingTargetId === target.targetId ? "Revoking…" : "Confirm revocation"
-                              )
-                          )
-                      )
-                  )
-                : React.createElement(
-                      "div",
-                      { className: "sm:col-span-2" },
-                      React.createElement(
-                          "p",
-                          { className: MUTED_META_CLASS },
-                          `Revoked ${target.revokedAt} by ${target.revokedBy}: ${target.revocationReason}`
-                      )
-                  )
+            React.createElement(TargetApprovalStatus, { target, isActive, pendingTargetId, onRevoke })
         )
+    );
+}
+
+interface VisualTargetApprovalFormProperties {
+    readonly workspaceId: string;
+    readonly workspaceEnabled: boolean;
+    readonly targets: readonly WorkspaceVisualPlaytestTargetApproval[] | null;
+    readonly name: string;
+    readonly targetId: string;
+    readonly currentTarget: WorkspaceVisualPlaytestTargetApproval | null;
+    readonly expectedRevision: string;
+    readonly canApproveTarget: boolean;
+    readonly pending: boolean;
+    readonly failure: string | null;
+    readonly announcement: string;
+    readonly onNameChange: (name: string) => void;
+    readonly onSubmit: (event: React.FormEvent<HTMLFormElement>) => void;
+}
+
+function TargetApprovalIdentityFields({
+    name,
+    targetId,
+    onNameChange
+}: {
+    readonly name: string;
+    readonly targetId: string;
+    readonly onNameChange: (name: string) => void;
+}): React.JSX.Element {
+    return React.createElement(
+        "div",
+        { className: "grid gap-3 md:grid-cols-2" },
+        React.createElement(
+            "label",
+            { className: `flex flex-col gap-1 ${MUTED_META_CLASS}` },
+            "Target name",
+            React.createElement("input", {
+                className: TEXT_CONTROL_CLASS,
+                required: true,
+                maxLength: 160,
+                name: "name",
+                value: name,
+                onChange: (event: React.ChangeEvent<HTMLInputElement>) => onNameChange(event.currentTarget.value),
+                autoComplete: "off"
+            }),
+            React.createElement("span", { className: MUTED_META_CLASS }, `Target id: ${targetId}`)
+        ),
+        textField("Already-running game URL", "entryUrl", {
+            required: true,
+            placeholder: "https://game.example/"
+        })
+    );
+}
+
+function TargetTimingControl(): React.JSX.Element {
+    const options = (["turn-based", "pausable", "continuous"] as const).map((value) =>
+        React.createElement("option", { key: value, value }, value)
+    );
+    return React.createElement(
+        "label",
+        { className: `flex flex-col gap-1 ${MUTED_META_CLASS}` },
+        "Control timing",
+        React.createElement(
+            "span",
+            { className: SELECT_CONTROL_BLOCK_WRAPPER_CLASS },
+            React.createElement(
+                "select",
+                { className: `${SELECT_CONTROL_CLASS} w-full`, name: "controlTimingClass", defaultValue: "turn-based" },
+                ...options
+            ),
+            React.createElement(SelectChevron)
+        )
+    );
+}
+
+function TargetEntryRequirementControl(): React.JSX.Element {
+    const options = (["none", "consent-or-age-screen", "local-account", "credentialed"] as const).map((value) =>
+        React.createElement("option", { key: value, value }, value)
+    );
+    return React.createElement(
+        "label",
+        { className: `flex flex-col gap-1 ${MUTED_META_CLASS}` },
+        "Entry requirement",
+        React.createElement(
+            "span",
+            { className: SELECT_CONTROL_BLOCK_WRAPPER_CLASS },
+            React.createElement(
+                "select",
+                { className: `${SELECT_CONTROL_CLASS} w-full`, name: "entryRequirements", defaultValue: "none" },
+                ...options
+            ),
+            React.createElement(SelectChevron)
+        )
+    );
+}
+
+function TargetInputFields(): React.JSX.Element {
+    const capabilities = (["keyboard", "pointer", "gamepad"] as const).map((value) => {
+        const label = value === "pointer" ? "Mouse / pointer" : value === "keyboard" ? "Keyboard" : "Gamepad";
+        return React.createElement(CheckboxField, {
+            key: value,
+            name: "inputCapabilities",
+            value,
+            defaultChecked: value !== "gamepad",
+            label
+        });
+    });
+    return React.createElement(
+        "div",
+        { className: "grid gap-3 md:grid-cols-3" },
+        React.createElement(
+            "fieldset",
+            { className: "flex flex-col gap-2" },
+            React.createElement("legend", { className: MUTED_META_CLASS }, "Allowed inputs"),
+            ...capabilities
+        ),
+        React.createElement(TargetTimingControl),
+        React.createElement(TargetEntryRequirementControl)
+    );
+}
+
+function TargetBudgetFields(): React.JSX.Element {
+    const budgetOptions = [
+        ["Episode count", "episodeCount", DEFAULT_LIMITS.episodeCount, 1, 1000],
+        ["Decision steps", "maxStepsPerEpisode", DEFAULT_LIMITS.maxStepsPerEpisode, 1, 10_000],
+        ["Wall time (ms)", "wallTimeMs", DEFAULT_LIMITS.wallTimeMs, 1000, 3_600_000],
+        ["Smart requests", "smartRequestsPerEpisode", DEFAULT_LIMITS.smartRequestsPerEpisode, 0, 1000],
+        ["Smart tokens", "smartTokensPerEpisode", DEFAULT_LIMITS.smartTokensPerEpisode, 0, 1_000_000],
+        ["Screenshot count", "screenshotCountPerEpisode", DEFAULT_LIMITS.screenshotCountPerEpisode, 1, 2000],
+        ["Artifact bytes", "artifactBytesPerEpisode", DEFAULT_LIMITS.artifactBytesPerEpisode, 1024, 1_073_741_824]
+    ] as const;
+    const fields = budgetOptions.map(([label, field, value, min, max]) =>
+        textField(label, field, {
+            defaultValue: String(value),
+            required: true,
+            type: "number",
+            min,
+            max
+        })
+    );
+    return React.createElement(
+        "details",
+        { className: "rounded-lg border border-border p-3" },
+        React.createElement("summary", { className: `cursor-pointer ${MUTED_BODY_CLASS} font-medium` }, "Per-episode budgets"),
+        React.createElement("div", { className: "mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3" }, ...fields)
+    );
+}
+
+function TargetNoProgressFields(): React.JSX.Element {
+    const decisionLimit = textField("Decisions without progress", "maxUnchangedDecisions", {
+        type: "number",
+        min: 1,
+        max: 10_000
+    });
+    const timeLimit = textField("Milliseconds without progress", "maxUnchangedMs", {
+        type: "number",
+        min: 1,
+        max: 3_600_000
+    });
+    return React.createElement(
+        "details",
+        { className: "rounded-lg border border-border p-3" },
+        React.createElement("summary", { className: `cursor-pointer ${MUTED_BODY_CLASS} font-medium` }, "No-progress thresholds"),
+        React.createElement(
+            "p",
+            { className: `${MUTED_META_CLASS} mt-2` },
+            "How long the game may show the player nothing new before the episode ends and reports that the game did not advance. Leave both blank and the run is never cut short for not advancing: it ends on its own budgets, and the runtime still reports what it measured."
+        ),
+        React.createElement("div", { className: "mt-3 grid gap-3 sm:grid-cols-2" }, decisionLimit, timeLimit)
+    );
+}
+
+function TargetApprovalFeedback({
+    failure,
+    announcement,
+    currentTarget,
+    workspaceEnabled
+}: {
+    readonly failure: string | null;
+    readonly announcement: string;
+    readonly currentTarget: WorkspaceVisualPlaytestTargetApproval | null;
+    readonly workspaceEnabled: boolean;
+}): React.JSX.Element {
+    return React.createElement(
+        React.Fragment,
+        null,
+        failure ? React.createElement("p", { className: "text-sm text-error", role: "alert" }, failure) : null,
+        announcement ? React.createElement("p", { className: "text-sm text-success", role: "status" }, announcement) : null,
+        currentTarget?.revokedAt === null
+            ? React.createElement(
+                  "p",
+                  { className: MUTED_META_CLASS, role: "status" },
+                  "This target id is already active. Revoke it before approving a replacement, or choose another name."
+              )
+            : null,
+        workspaceEnabled
+            ? null
+            : React.createElement(
+                  "p",
+                  { className: MUTED_META_CLASS, role: "status" },
+                  "This workspace is disabled. Target approvals are read-only until it is re-enabled."
+              )
+    );
+}
+
+function VisualTargetApprovalForm({
+    workspaceId,
+    workspaceEnabled,
+    targets,
+    name,
+    targetId,
+    currentTarget,
+    expectedRevision,
+    canApproveTarget,
+    pending,
+    failure,
+    announcement,
+    onNameChange,
+    onSubmit
+}: VisualTargetApprovalFormProperties): React.JSX.Element {
+    const hiddenFields = [
+        React.createElement("input", { key: "workspaceId", type: "hidden", name: "workspaceId", value: workspaceId }),
+        React.createElement("input", { key: "returnTo", type: "hidden", name: "returnTo", value: workspacePath(workspaceId) }),
+        React.createElement("input", { key: "expectedRevision", type: "hidden", name: "expectedRevision", value: expectedRevision }),
+        React.createElement("input", { key: "targetId", type: "hidden", name: "targetId", value: targetId })
+    ];
+    const submitDisabled = pending || targets === null || !workspaceEnabled || !canApproveTarget || targetId === "visual-target";
+    const submitLabel = pending ? "Approving visual target…" : "Approve visual target";
+    return React.createElement(
+        "form",
+        {
+            className: "grid gap-4 border-t border-border p-4",
+            onSubmit,
+            "aria-label": "Approve visual browser target",
+            "data-visual-target-approval-form": workspaceId
+        },
+        ...hiddenFields,
+        React.createElement(TargetApprovalIdentityFields, { name, targetId, onNameChange }),
+        textField("Additional exact browser origins (comma-separated)", "additionalOrigins", {
+            placeholder: "https://assets.example"
+        }),
+        React.createElement(
+            "p",
+            { className: MUTED_META_CLASS },
+            "The entry origin is added automatically. Remote origins must use HTTPS; HTTP is accepted only for loopback. Query strings, fragments, credentials, wildcards, and cross-origin navigation are refused."
+        ),
+        React.createElement(TargetInputFields),
+        React.createElement(TargetBudgetFields),
+        React.createElement(TargetNoProgressFields),
+        React.createElement(TargetApprovalFeedback, { failure, announcement, currentTarget, workspaceEnabled }),
+        React.createElement(
+            Button,
+            {
+                className: "min-h-11 justify-self-start",
+                disabled: submitDisabled,
+                type: "submit",
+                variant: "primary"
+            },
+            submitLabel
+        )
+    );
+}
+
+function VisualTargetApprovalDetails(properties: VisualTargetApprovalFormProperties): React.JSX.Element {
+    return React.createElement(
+        "details",
+        {
+            className: "mt-4 rounded-lg border border-border bg-surface",
+            open: properties.targets?.length === 0
+        },
+        React.createElement("summary", { className: `cursor-pointer px-4 py-3 ${MUTED_BODY_CLASS} font-medium` }, "Add a visual target"),
+        React.createElement(VisualTargetApprovalForm, properties)
     );
 }
 
@@ -286,7 +602,12 @@ export function WorkspaceVisualPlaytestTargetManager({
                 },
                 body: options.body
             });
-            const payload: unknown = await response.json().catch(() => null);
+            let payload: unknown;
+            try {
+                payload = await response.json();
+            } catch {
+                payload = null;
+            }
             if (!response.ok) {
                 const current = targetsFromMutationResponse(payload, workspaceId);
                 if (current) setTargets(current.targets);
@@ -421,234 +742,7 @@ export function WorkspaceVisualPlaytestTargetManager({
                       },
                       ...targets.map((target) => targetCard(target, (item, reason) => void revokeTarget(item, reason), pendingTargetId))
                   ),
-        React.createElement(
-            "details",
-            {
-                className: "mt-4 rounded-lg border border-border bg-surface",
-                open: targets?.length === 0
-            },
-            React.createElement(
-                "summary",
-                {
-                    className: `cursor-pointer px-4 py-3 ${MUTED_BODY_CLASS} font-medium`
-                },
-                "Add a visual target"
-            ),
-            React.createElement(
-                "form",
-                {
-                    className: "grid gap-4 border-t border-border p-4",
-                    onSubmit: (event: React.FormEvent<HTMLFormElement>) => void submitTarget(event),
-                    "aria-label": "Approve visual browser target",
-                    "data-visual-target-approval-form": workspaceId
-                },
-                React.createElement("input", {
-                    type: "hidden",
-                    name: "workspaceId",
-                    value: workspaceId
-                }),
-                React.createElement("input", {
-                    type: "hidden",
-                    name: "returnTo",
-                    value: workspacePath(workspaceId)
-                }),
-                React.createElement("input", {
-                    type: "hidden",
-                    name: "expectedRevision",
-                    value: expectedRevision
-                }),
-                React.createElement("input", {
-                    type: "hidden",
-                    name: "targetId",
-                    value: targetId
-                }),
-                React.createElement(
-                    "div",
-                    { className: "grid gap-3 md:grid-cols-2" },
-                    React.createElement(
-                        "label",
-                        { className: `flex flex-col gap-1 ${MUTED_META_CLASS}` },
-                        "Target name",
-                        React.createElement("input", {
-                            className: TEXT_CONTROL_CLASS,
-                            required: true,
-                            maxLength: 160,
-                            name: "name",
-                            value: name,
-                            onChange: (event) => setName(event.currentTarget.value),
-                            autoComplete: "off"
-                        }),
-                        React.createElement("span", { className: MUTED_META_CLASS }, `Target id: ${targetId}`)
-                    ),
-                    textField("Already-running game URL", "entryUrl", {
-                        required: true,
-                        placeholder: "https://game.example/"
-                    })
-                ),
-                textField("Additional exact browser origins (comma-separated)", "additionalOrigins", {
-                    placeholder: "https://assets.example"
-                }),
-                React.createElement(
-                    "p",
-                    { className: MUTED_META_CLASS },
-                    "The entry origin is added automatically. Remote origins must use HTTPS; HTTP is accepted only for loopback. Query strings, fragments, credentials, wildcards, and cross-origin navigation are refused."
-                ),
-                React.createElement(
-                    "div",
-                    { className: "grid gap-3 md:grid-cols-3" },
-                    React.createElement(
-                        "fieldset",
-                        { className: "flex flex-col gap-2" },
-                        React.createElement("legend", { className: MUTED_META_CLASS }, "Allowed inputs"),
-                        ...(
-                            [
-                                ["keyboard", "Keyboard"],
-                                ["pointer", "Mouse / pointer"],
-                                ["gamepad", "Gamepad"]
-                            ] as const
-                        ).map(([value, label]) =>
-                            React.createElement(CheckboxField, {
-                                key: value,
-                                name: "inputCapabilities",
-                                value,
-                                defaultChecked: value !== "gamepad",
-                                label
-                            })
-                        )
-                    ),
-                    React.createElement(
-                        "label",
-                        { className: `flex flex-col gap-1 ${MUTED_META_CLASS}` },
-                        "Control timing",
-                        React.createElement(
-                            "span",
-                            { className: SELECT_CONTROL_BLOCK_WRAPPER_CLASS },
-                            React.createElement(
-                                "select",
-                                {
-                                    className: `${SELECT_CONTROL_CLASS} w-full`,
-                                    name: "controlTimingClass",
-                                    defaultValue: "turn-based"
-                                },
-                                ...(["turn-based", "pausable", "continuous"] as const).map((value) =>
-                                    React.createElement("option", { key: value, value }, value)
-                                )
-                            ),
-                            React.createElement(SelectChevron)
-                        )
-                    ),
-                    React.createElement(
-                        "label",
-                        { className: `flex flex-col gap-1 ${MUTED_META_CLASS}` },
-                        "Entry requirement",
-                        React.createElement(
-                            "span",
-                            { className: SELECT_CONTROL_BLOCK_WRAPPER_CLASS },
-                            React.createElement(
-                                "select",
-                                {
-                                    className: `${SELECT_CONTROL_CLASS} w-full`,
-                                    name: "entryRequirements",
-                                    defaultValue: "none"
-                                },
-                                ...(["none", "consent-or-age-screen", "local-account", "credentialed"] as const).map((value) =>
-                                    React.createElement("option", { key: value, value }, value)
-                                )
-                            ),
-                            React.createElement(SelectChevron)
-                        )
-                    )
-                ),
-                React.createElement(
-                    "details",
-                    { className: "rounded-lg border border-border p-3" },
-                    React.createElement(
-                        "summary",
-                        {
-                            className: `cursor-pointer ${MUTED_BODY_CLASS} font-medium`
-                        },
-                        "Per-episode budgets"
-                    ),
-                    React.createElement(
-                        "div",
-                        { className: "mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3" },
-                        ...[
-                            ["Episode count", "episodeCount", DEFAULT_LIMITS.episodeCount, 1, 1000],
-                            ["Decision steps", "maxStepsPerEpisode", DEFAULT_LIMITS.maxStepsPerEpisode, 1, 10_000],
-                            ["Wall time (ms)", "wallTimeMs", DEFAULT_LIMITS.wallTimeMs, 1000, 3_600_000],
-                            ["Smart requests", "smartRequestsPerEpisode", DEFAULT_LIMITS.smartRequestsPerEpisode, 0, 1000],
-                            ["Smart tokens", "smartTokensPerEpisode", DEFAULT_LIMITS.smartTokensPerEpisode, 0, 1_000_000],
-                            ["Screenshot count", "screenshotCountPerEpisode", DEFAULT_LIMITS.screenshotCountPerEpisode, 1, 2000],
-                            ["Artifact bytes", "artifactBytesPerEpisode", DEFAULT_LIMITS.artifactBytesPerEpisode, 1024, 1_073_741_824]
-                        ].map(([label, field, value, min, max]) =>
-                            textField(String(label), String(field), {
-                                defaultValue: String(value),
-                                required: true,
-                                type: "number",
-                                min: Number(min),
-                                max: Number(max)
-                            })
-                        )
-                    )
-                ),
-                React.createElement(
-                    "details",
-                    { className: "rounded-lg border border-border p-3" },
-                    React.createElement(
-                        "summary",
-                        {
-                            className: `cursor-pointer ${MUTED_BODY_CLASS} font-medium`
-                        },
-                        "No-progress thresholds"
-                    ),
-                    React.createElement(
-                        "p",
-                        { className: `${MUTED_META_CLASS} mt-2` },
-                        "How long the game may show the player nothing new before the episode ends and reports that the game did not advance. Leave both blank and the run is never cut short for not advancing: it ends on its own budgets, and the runtime still reports what it measured."
-                    ),
-                    React.createElement(
-                        "div",
-                        { className: "mt-3 grid gap-3 sm:grid-cols-2" },
-                        textField("Decisions without progress", "maxUnchangedDecisions", {
-                            type: "number",
-                            min: 1,
-                            max: 10_000
-                        }),
-                        textField("Milliseconds without progress", "maxUnchangedMs", {
-                            type: "number",
-                            min: 1,
-                            max: 3_600_000
-                        })
-                    )
-                ),
-                failure ? React.createElement("p", { className: "text-sm text-error", role: "alert" }, failure) : null,
-                announcement ? React.createElement("p", { className: "text-sm text-success", role: "status" }, announcement) : null,
-                currentTarget?.revokedAt === null
-                    ? React.createElement(
-                          "p",
-                          { className: MUTED_META_CLASS, role: "status" },
-                          "This target id is already active. Revoke it before approving a replacement, or choose another name."
-                      )
-                    : null,
-                workspaceEnabled
-                    ? null
-                    : React.createElement(
-                          "p",
-                          { className: MUTED_META_CLASS, role: "status" },
-                          "This workspace is disabled. Target approvals are read-only until it is re-enabled."
-                      ),
-                React.createElement(
-                    Button,
-                    {
-                        className: "min-h-11 justify-self-start",
-                        disabled: pending || targets === null || !workspaceEnabled || !canApproveTarget || targetId === "visual-target",
-                        type: "submit",
-                        variant: "primary"
-                    },
-                    pending ? "Approving visual target…" : "Approve visual target"
-                )
-            )
-        ),
+        React.createElement(VisualTargetApprovalDetails, { workspaceId, workspaceEnabled, targets, name, targetId, currentTarget, expectedRevision, canApproveTarget, pending, failure, announcement, onNameChange: setName, onSubmit: submitTarget }),
         React.createElement(
             "p",
             { className: `${MUTED_META_CLASS} mt-3` },

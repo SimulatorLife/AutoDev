@@ -58,8 +58,8 @@ function readExclude(repository: string): string {
 // HOME and excludesFile so behavior does not depend on (or mutate) developer
 // machine state.
 function withEffectiveGlobalExcludes(repository: string): NodeJS.ProcessEnv {
-    const globalDir = mkdtempSync(join(tmpdir(), "autodev-bootstrap-global-"));
-    const globalExcludes = join(globalDir, "gitignore_global");
+    const globalDirectory = mkdtempSync(join(tmpdir(), "autodev-bootstrap-global-"));
+    const globalExcludes = join(globalDirectory, "gitignore_global");
     writeFileSync(globalExcludes, "*~\n.DS_Store\n");
     spawnSync("git", ["config", "--local", "core.excludesFile", globalExcludes], {
         cwd: repository

@@ -22,41 +22,42 @@ import {
 
 const FINGERPRINT = "a".repeat(64);
 
-let witnessCounter = 0;
-
-function finding(overrides: Partial<PlaytestFinding> = {}): PlaytestFinding {
-    const findingId = overrides.findingId ?? `finding-${++witnessCounter}`;
-    return {
-        identity: buildPlaytestFindingIdentity({
-            workspaceId: "owner/game",
-            mechanicKey: "action-execution",
-            failureSignature: { events: ["action.rejected"], witness: findingId },
-            scope: { scenarioFamily: "standard" }
-        }),
-        fingerprint: FINGERPRINT,
-        findingId,
-        version: 1,
-        title: "Legal action rejected mid-phase",
-        description: "A freshly advertised action was refused by the engine.",
-        severity: "major",
-        status: "open",
-        // Evidence is confirmed; no fix has been validated yet, so the finding is
-        // still open. Evidence and fix lineage are independent axes.
-        verificationStage: "not-yet-validated",
-        evidenceStatus: "verified",
-        affectedEpisodes: 4,
-        totalEligibleEpisodes: 20,
-        affectedOpportunities: 9,
-        totalEligibleOpportunities: 40,
-        affectedCohorts: ["novice"],
-        evidenceRefs: [{ kind: "episode", id: "episode-17", step: 23 }],
-        experimentIds: [],
-        issueRefs: [],
-        lastVerifiedBuild: "b".repeat(40),
-        nextReviewAt: null,
-        ...overrides
+const finding = (() => {
+    let witnessCounter = 0;
+    return (overrides: Partial<PlaytestFinding> = {}): PlaytestFinding => {
+        const findingId = overrides.findingId ?? `finding-${++witnessCounter}`;
+        return {
+            identity: buildPlaytestFindingIdentity({
+                workspaceId: "owner/game",
+                mechanicKey: "action-execution",
+                failureSignature: { events: ["action.rejected"], witness: findingId },
+                scope: { scenarioFamily: "standard" }
+            }),
+            fingerprint: FINGERPRINT,
+            findingId,
+            version: 1,
+            title: "Legal action rejected mid-phase",
+            description: "A freshly advertised action was refused by the engine.",
+            severity: "major",
+            status: "open",
+            // Evidence is confirmed; no fix has been validated yet, so the finding is
+            // still open. Evidence and fix lineage are independent axes.
+            verificationStage: "not-yet-validated",
+            evidenceStatus: "verified",
+            affectedEpisodes: 4,
+            totalEligibleEpisodes: 20,
+            affectedOpportunities: 9,
+            totalEligibleOpportunities: 40,
+            affectedCohorts: ["novice"],
+            evidenceRefs: [{ kind: "episode", id: "episode-17", step: 23 }],
+            experimentIds: [],
+            issueRefs: [],
+            lastVerifiedBuild: "b".repeat(40),
+            nextReviewAt: null,
+            ...overrides
+        };
     };
-}
+})();
 
 test("both gates must grant review before anything is drafted", () => {
     const verified = finding();

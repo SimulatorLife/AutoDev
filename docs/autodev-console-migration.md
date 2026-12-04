@@ -2014,7 +2014,7 @@ They are now one engine with four faces:
 | `session-trace.ts` (skill wrapper)     | A thin standalone script over the same two paths; it parses nothing itself                           |
 | Console `/usage?sessionId=<id>`        | Server-rendered tabs over the Control API's diagnostics and OpenLIT's paginated spans                |
 
-The engine lives in `@simulatorlife/autodev-data/diagnostics`; its contract, validators and text formatters live in `@simulatorlife/autodev-core`. The Console's **Session ID** is now a top-bar view scope (`GET /usage?range=24H&sessionId=<id>`) instead of a POST body, so the whole page -- `Overview`, `Threads & Turns`, `Failures & Hooks`, `Router Requests`, `OTel Spans` -- is scoped to that session, and the unscoped page keeps `Aggregate usage` alongside `Recent sessions` and `Hook denials`. The session ID remains excluded from OTel metric dimensions and `USAGE_VARIABLE_IDS`, and is always validated with `safeAutoDevSessionId`.
+The engine lives in `@simulatorlife/autodev-data/diagnostics`; its contract, validators and text formatters live in `@simulatorlife/autodev-core`. The Console's **Session ID** is now a top-bar view scope (`GET /usage?range=24H&sessionId=<id>`) instead of a POST body, so the whole page -- `Overview`, `Threads & Turns`, `Failures & Hooks`, `Router Requests`, `OTel Spans` -- is scoped to that session, and the unscoped page keeps `Aggregate usage` alongside `Recent sessions` and `Hook denials`. The session ID remains excluded from OTel metric dimensions and `USAGE_VARIABLE_IDS`, and is always validated with `safeAutoDevelopmentSessionId`.
 
 What is source-complete and what is not:
 

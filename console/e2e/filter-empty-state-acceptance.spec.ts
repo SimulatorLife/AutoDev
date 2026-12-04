@@ -41,7 +41,7 @@ for (const list of SEARCHABLE_LISTS) {
 
         const body = ((await page.locator("main").textContent()) ?? "").replaceAll(/\s+/g, " ").trim();
 
-        expect(body, `${list.path} narrowed by a search that cannot match says the criteria ` + "matched nothing").toContain(
+        expect(body, `${list.path} narrowed by a search that cannot match says the criteria matched nothing`).toContain(
             "matching the current criteria"
         );
         expect(body, `${list.path} does not blame a filter that was never applied`).not.toContain("are configured.");

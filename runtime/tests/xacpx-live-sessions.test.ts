@@ -14,7 +14,7 @@ A policy whose only eligible provider is the opencli ChatGPT site, so a turn
 runs through the site transport without a provider process.
 */
 function opencliOnlyPolicy(): RoutingPolicy {
-    const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, {});
+    const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} });
     for (const provider of policy.providerIds()) {
         policy.setProviderAssignment(provider, "subagent", {
             priority: "disabled",

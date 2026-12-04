@@ -196,10 +196,10 @@ function isPreferenceAnswer(value: string): value is PlaytestPreferenceAnswer {
 function readRow(row: HumanStudyRawRow, manifest: HumanStudyPreferenceExportManifest): RowFields {
     const read = (column: string): string => row[column] ?? "";
     const revision = read(manifest.revisionColumn);
-    const order = read(manifest.orderColumn);
     if (!POSITIVE_INTEGER_PATTERN.test(revision)) {
         throw new TypeError("Preference revision must be a positive integer.");
     }
+    const order = read(manifest.orderColumn);
     if (order !== "A-first" && order !== "B-first") {
         throw new TypeError("Preference order must be A-first or B-first.");
     }
@@ -596,7 +596,6 @@ export function importHumanStudyPreferenceResponses(
     if (!validators.isTrustedPreferenceQuestion(study, study.preferencePlan)) {
         return rejectedAll(rows, manifest, "untrusted-question", "Preference question hash/version is not approved.");
     }
-    const columns = manifestColumns(manifest);
     if (rows.length > MAX_ROWS) {
         throw new TypeError("Preference export exceeds the row limit.");
     }
@@ -607,6 +606,7 @@ export function importHumanStudyPreferenceResponses(
     if (existingById.size !== existing.length) {
         throw new TypeError("Existing preference response IDs must be unique.");
     }
+    const columns = manifestColumns(manifest);
     const existingSupersededIds = new Set(existing.flatMap((entry) => (entry.supersedes ? [entry.supersedes] : [])));
     const rejected: HumanStudyPreferenceImportRejection[] = [];
     const unchanged: HumanStudyPreferenceResponse[] = [];

@@ -143,7 +143,7 @@ test("RuleSync's codexcli projection contains exactly the canonical Codex comman
             assert.doesNotMatch(
                 text,
                 /^targets:/mu,
-                `${name} projected frontmatter must not leak RuleSync's internal ` + "`targets` key into Codex output"
+                `${name} projected frontmatter must not leak RuleSync's internal \`targets\` key into Codex output`
             );
         }
     } finally {

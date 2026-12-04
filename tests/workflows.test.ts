@@ -76,7 +76,8 @@ async function runGithubScriptBody(body: string, stubs: GithubScriptStubs): Prom
     ) => (...values: unknown[]) => Promise<unknown>;
     const function_ = new AsyncFunction("github", "context", "core", "exec", "glob", "io", "require", body);
     const previousEnvironment: Record<string, string | undefined> = {};
-    for (const [key, value] of Object.entries(stubs.env ?? {})) {
+    const environmentOverrides = stubs.env ?? {};
+    for (const [key, value] of Object.entries(environmentOverrides)) {
         previousEnvironment[key] = process.env[key];
         process.env[key] = value;
     }
@@ -98,6 +99,24 @@ async function runGithubScriptBody(body: string, stubs: GithubScriptStubs): Prom
     }
 }
 
+// Extracts indented block bodies after a YAML block scalar.
+function collectIndentedBlock(lines: readonly string[], startIndex: number, baseIndent: number): { body: string[]; nextIndex: number } {
+    const body: string[] = [];
+    let index = startIndex;
+    for (; index < lines.length; index += 1) {
+        const line = lines[index] ?? "";
+        if (line.trim() === "") {
+            body.push("");
+            continue;
+        }
+        if ((line.match(/^ */)?.[0].length ?? 0) <= baseIndent) {
+            return { body, nextIndex: index };
+        }
+        body.push(line);
+    }
+    return { body, nextIndex: index };
+}
+
 // Extracts `script: |` bodies the same way extractRunBlocks extracts
 // `run: |` bodies: keyed by the indentation of the `script:` key itself.
 const extractScriptBlocks = (source: string): RunBlock[] => {
@@ -108,19 +127,9 @@ const extractScriptBlocks = (source: string): RunBlock[] => {
         const scriptMatch = line.match(/^(\s*)script: \|-?\s*$/);
         if (!scriptMatch) continue;
         const scriptIndent = (scriptMatch[1] ?? "").length;
-        const body: string[] = [];
-        let index_ = index + 1;
-        for (; index_ < lines.length; index_++) {
-            const nextLine = lines[index_] ?? "";
-            if (nextLine.trim() === "") {
-                body.push("");
-                continue;
-            }
-            if ((nextLine.match(/^ */)?.[0].length ?? 0) <= scriptIndent) break;
-            body.push(nextLine);
-        }
-        blocks.push({ startLine: index + 1, body: body.join("\n") });
-        index = index_ - 1;
+        const block = collectIndentedBlock(lines, index + 1, scriptIndent);
+        blocks.push({ startLine: index + 1, body: block.body.join("\n") });
+        index = block.nextIndex - 1;
     }
     return blocks;
 };
@@ -133,19 +142,9 @@ const extractRunBlocks = (source: string): RunBlock[] => {
         const runMatch = line.match(/^(\s*)run: \|-?\s*$/);
         if (!runMatch) continue;
         const runIndent = (runMatch[1] ?? "").length;
-        const body = [];
-        let index_ = index + 1;
-        for (; index_ < lines.length; index_++) {
-            const nextLine = lines[index_] ?? "";
-            if (nextLine.trim() === "") {
-                body.push("");
-                continue;
-            }
-            if ((nextLine.match(/^ */)?.[0].length ?? 0) <= runIndent) break;
-            body.push(nextLine);
-        }
-        blocks.push({ startLine: index + 1, body: body.join("\n") });
-        index = index_ - 1;
+        const block = collectIndentedBlock(lines, index + 1, runIndent);
+        blocks.push({ startLine: index + 1, body: block.body.join("\n") });
+        index = block.nextIndex - 1;
     }
     return blocks;
 };
@@ -157,10 +156,6 @@ type PromptConfig = {
         promptRepository?: string;
         sourceWorkflow?: string;
     }>;
-};
-type ProviderManifest = {
-    schemaVersion: number;
-    tools: Record<string, { package: string }>;
 };
 const config = JSON.parse(await readFile(path.join(workflows, "weights.json"), "utf8")) as PromptConfig;
 
@@ -467,6 +462,10 @@ test("ACP provider profiles declare truthful isolation surfaces so RuleSync and 
 });
 
 test("provider CLI versions are pinned in one AutoDev manifest", async () => {
+    type ProviderManifest = {
+        schemaVersion: number;
+        tools: Record<string, { package: string }>;
+    };
     const manifest = JSON.parse(await readFile(path.join(root, ".github", "ci", "provider-tools.json"), "utf8")) as ProviderManifest;
     assert.equal(manifest.schemaVersion, 1);
     for (const packageSpec of Object.values(manifest.tools)) {
@@ -571,7 +570,8 @@ test("the catalog has exactly one owner, and it is TypeScript", async () => {
     assert.equal(existsSync(legacyOwner), false, "the legacy catalog script must be gone, not shadowed by a second owner");
     const owner = path.join(root, "data", "src", "config", "workspace-catalog.ts");
     assert.equal(existsSync(owner), true);
-    for (const name of await readdir(path.join(root, ".github", "workflows"))) {
+    const workflowFiles = await readdir(path.join(root, ".github", "workflows"));
+    for (const name of workflowFiles) {
         if (!name.endsWith(".yml")) continue;
         const source = await readWorkflow(name);
         assert.doesNotMatch(source, /workspace-catalog\.cjs/, `${name} must not call the retired catalog script`);
@@ -791,7 +791,8 @@ test("Node actions use the pnpm-compatible .node-version pin", async () => {
     const version = await readFile(path.join(root, ".node-version"), "utf8");
     const pin = version.trim();
     assert.match(pin, /^\d+\.\d+\.\d+$/u);
-    const major = pin.split(".", 1)[0];
+    const majorEnd = pin.indexOf(".");
+    const major = majorEnd === -1 ? pin : pin.slice(0, majorEnd);
     const manifest = JSON.parse(await readFile(path.join(root, "package.json"), "utf8")) as {
         engines: { node: string };
         devDependencies: Record<string, string>;
@@ -799,7 +800,7 @@ test("Node actions use the pnpm-compatible .node-version pin", async () => {
     assert.equal(manifest.engines.node, `>=${pin} <${Number(major) + 1}`);
     assert.equal(manifest.devDependencies["@types/node"], "catalog:");
     const workspace = await readFile(path.join(root, "pnpm-workspace.yaml"), "utf8");
-    assert.match(workspace, new RegExp(`"@types/node": \\^${major}\\.`, "u"));
+    assert.match(workspace, new RegExp(String.raw`"@types/node": \^${major}\.`,"u"));
     for (const directory of ["runtime", "data", "console"]) {
         const package_ = JSON.parse(await readFile(path.join(root, directory, "package.json"), "utf8")) as {
             devDependencies: Record<string, string>;

@@ -8,7 +8,7 @@ import test from "node:test";
 
 import { executionContractRevision } from "@simulatorlife/autodev-data";
 
-import { handleControlApiRequest } from "../src/control-api/request-handler.ts";
+import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { reloadExecutionContract } from "../src/shared/execution-contract.ts";
 import { responseRecorder } from "./support/control-api-harness.ts";
 
@@ -121,7 +121,7 @@ function harness(): Harness {
         },
         call: async (method, pathname, body, role = "operator") => {
             const response = responseRecorder();
-            await handleControlApiRequest(
+            await didHandleControlApiRequest(
                 request(method, pathname, role === "operator" ? OPERATOR_ACTOR : `${OPERATOR_ACTOR}-viewer`, body),
                 response,
                 pathname,

@@ -25,7 +25,7 @@ import {
     renderHookDenialsReport,
     renderRecentSessions,
     renderSessionDiagnosticsReport,
-    safeAutoDevSessionId,
+    safeAutoDevelopmentSessionId,
     SESSION_EVENTS_PAGE_DEFAULT,
     SESSION_EVENTS_PAGE_LIMIT,
     SESSION_FLEET_SCAN_LIMIT,
@@ -387,13 +387,13 @@ async function handleSessionRoute(
 ): Promise<void> {
     rejectUnknownParameters(parameters, SESSION_PARAMS);
     const format = formatParameter(parameters);
-    const sessionId = safeAutoDevSessionId(decodeURIComponent(rawId));
+    const sessionId = safeAutoDevelopmentSessionId(decodeURIComponent(rawId));
     if (!sessionId) {
         sendError(response, 400, "autodev_control_api_invalid_session_id", "The session id is not a valid AutoDev session identity.");
         return;
     }
     const rawThreadId = parameters.get("threadId");
-    const validatedThreadId = rawThreadId === null ? null : safeAutoDevSessionId(rawThreadId);
+    const validatedThreadId = rawThreadId === null ? null : safeAutoDevelopmentSessionId(rawThreadId);
     const threadId = validatedThreadId ?? undefined;
     if (rawThreadId !== null && !validatedThreadId) {
         sendError(response, 400, "autodev_control_api_invalid_thread_id", "The thread id is not a valid AutoDev session identity.");

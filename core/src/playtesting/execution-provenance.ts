@@ -319,7 +319,7 @@ export function assertPlaytestVisualEpisode(episode: PlaytestEpisode): asserts e
     assertPlaytestEpisodeModeFacts(episode);
     if (episode.executionProvenance.mode !== VISUAL_MODE) {
         throw new TypeError(
-            "This operation requires an autonomous-visual episode; confirmatory " + "adapter episodes require a scored evidence packet instead."
+            "This operation requires an autonomous-visual episode; confirmatory adapter episodes require a scored evidence packet instead."
         );
     }
 }

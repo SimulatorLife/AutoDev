@@ -6,7 +6,7 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import test from "node:test";
 
-import { handleControlApiRequest } from "../src/control-api/request-handler.ts";
+import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
 
 const SERVICE_TOKEN = "m".repeat(64);
@@ -113,7 +113,7 @@ function withControlApiCredential<T>(run: () => Promise<T>): Promise<T> {
 async function readApplied(options: { readonly repositoryRoot: string; readonly codexHome: string }): Promise<Record<string, unknown>> {
     const response = responseRecorder();
     await withControlApiCredential(async () => {
-        await handleControlApiRequest(request("GET", "/control/mcp-applied"), response, "/control/mcp-applied", options);
+        await didHandleControlApiRequest(request("GET", "/control/mcp-applied"), response, "/control/mcp-applied", options);
     });
     assert.equal(response.statusCode, 200);
     const body = responseBody(response);
@@ -210,7 +210,7 @@ test("the applied MCP read names a server the declaration does not have", async 
 test("the applied MCP read is refused without the operator credential", async () => {
     const options = fixture(APPLIED);
     const response = responseRecorder();
-    await handleControlApiRequest(makeRequest("GET", "/control/mcp-applied"), response, "/control/mcp-applied", options);
+    await didHandleControlApiRequest(makeRequest("GET", "/control/mcp-applied"), response, "/control/mcp-applied", options);
     assert.notEqual(response.statusCode, 200);
 });
 

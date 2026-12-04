@@ -32,7 +32,7 @@ import { join, relative, sep } from "node:path";
 
 import { compareStrings } from "@simulatorlife/autodev-core";
 
-function isDir(p: string): boolean {
+function isDirectory(p: string): boolean {
     try {
         return statSync(p).isDirectory();
     } catch {
@@ -44,12 +44,13 @@ function isDir(p: string): boolean {
 True when `client` looks like an OpenLIT client checkout.
 */
 export function hasClientTree(client: string): boolean {
-    return !!client && isDir(join(client, "src/app")) && isDir(join(client, "src"));
+    return !!client && isDirectory(join(client, "src/app")) && isDirectory(join(client, "src"));
 }
 
-function walk(dir: string, out: string[] = []): string[] {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-        const path = join(dir, entry.name);
+function walk(directory: string, out: string[] = []): string[] {
+    const entries = readdirSync(directory, { withFileTypes: true });
+    for (const entry of entries) {
+        const path = join(directory, entry.name);
         if (entry.isDirectory()) walk(path, out);
         else out.push(path);
     }
@@ -84,9 +85,9 @@ function readRouteSets(client: string): {
     const pages = new Set<string>();
     const api = new Set<string>();
     for (const file of walk(app)) {
-        const rel = relative(app, file);
-        if (/(^|\/)page\.tsx?$/u.test(rel)) pages.add(normalise(toRoute(app, file)));
-        else if (/(^|\/)route\.tsx?$/u.test(rel)) api.add(normalise(toRoute(app, file)));
+        const relativePath = relative(app, file);
+        if (/(^|\/)page\.tsx?$/u.test(relativePath)) pages.add(normalise(toRoute(app, file)));
+        else if (/(^|\/)route\.tsx?$/u.test(relativePath)) api.add(normalise(toRoute(app, file)));
     }
     return { pages, api };
 }
@@ -102,7 +103,7 @@ function stripMatcher(token: string): string {
 An interpolated suffix names a fixed prefix plus a value only known at
 runtime, so the target is truncated at the first `${` and wildcard-matched.
 */
-function matches(target: string, routes: Set<string>): boolean {
+function doesMatchRoute(target: string, routes: Set<string>): boolean {
     const withoutQuery = beforeDelimiter(target, "?");
     const withoutFragment = beforeDelimiter(withoutQuery, "#");
     const withoutInterpolation = beforeDelimiter(withoutFragment, "${");
@@ -138,7 +139,7 @@ function matches(target: string, routes: Set<string>): boolean {
 /**
 A middleware matcher is a prefix assertion, so a shorter route resolves it.
 */
-function matchesAsMatcherPrefix(target: string, routes: Set<string>): boolean {
+function doesMatchMatcherPrefix(target: string, routes: Set<string>): boolean {
     const base = normalise(stripMatcher(target));
     if (routes.has(base)) return true;
     const baseSegs = base.split("/").filter(Boolean);
@@ -156,7 +157,7 @@ the wildcard rule. `pathname.startsWith("/api")` is an idiom here, hence the
 `baseSegs` prefix case — scoped to API targets, because a *page* literal
 that is only a prefix of another page (e.g. `/agents`) is a dead link.
 */
-function matchesApi(target: string, routes: Set<string>): boolean {
+function doesMatchApiRoute(target: string, routes: Set<string>): boolean {
     const withoutQuery = beforeDelimiter(target, "?");
     const withoutInterpolation = beforeDelimiter(withoutQuery, "${");
     const base = normalise(withoutInterpolation.replace(/\/$/u, ""));
@@ -196,28 +197,28 @@ function isNonRouteLiteral(target: string): boolean {
     return /^\/(_next|images|static|favicon)/u.test(target) || NOT_A_PATH.some((pattern) => pattern.test(target));
 }
 
-function literalHasRoute(target: string, pages: Set<string>, api: Set<string>): boolean {
+function hasLiteralRoute(target: string, pages: Set<string>, api: Set<string>): boolean {
     const isMatcher = /:\w+\*$/u.test(target);
     const candidate = isMatcher ? stripMatcher(target) : target;
     if (candidate === "/api" || candidate.startsWith("/api/")) {
-        return matchesApi(candidate, api);
+        return doesMatchApiRoute(candidate, api);
     }
-    return isMatcher ? matchesAsMatcherPrefix(candidate, pages) : matches(target, pages);
+    return isMatcher ? doesMatchMatcherPrefix(candidate, pages) : doesMatchRoute(target, pages);
 }
 
 function deadPathLiteralsInFile(file: string, source: string, pages: Set<string>, api: Set<string>): string[] {
-    const rel = relative(source, file);
-    if (rel in FILE_NOT_ABOUT_ROUTES) return [];
+    const relativePath = relative(source, file);
+    if (Object.hasOwn(FILE_NOT_ABOUT_ROUTES, relativePath)) return [];
 
     const body = stripComments(readFileSync(file, "utf8"));
     const dead: string[] = [];
     PATH_LITERAL.lastIndex = 0;
     for (const match of body.matchAll(PATH_LITERAL)) {
         const target = match[1]!;
-        if (isNonRouteLiteral(target) || literalHasRoute(target, pages, api)) {
+        if (isNonRouteLiteral(target) || hasLiteralRoute(target, pages, api)) {
             continue;
         }
-        dead.push(`${rel} -> ${target}`);
+        dead.push(`${relativePath} -> ${target}`);
     }
     return dead;
 }
@@ -243,7 +244,7 @@ ever examining the code it governs.
 */
 export function clientSourceModules(client: string): string[] {
     const source = join(client, "src");
-    if (!isDir(source)) throw new Error(`no client source tree at ${source}`);
+    if (!isDirectory(source)) throw new Error(`no client source tree at ${source}`);
     return walk(source)
         .filter((file) => /\.tsx?$/u.test(file))
         .filter((file) => !file.includes(`${sep}__tests__${sep}`))
@@ -269,6 +270,6 @@ export function pagesOutsideMiddleware(client: string): string[] {
     if (patterns.length === 0) throw new Error("no page patterns parsed from config.matcher");
     return [...pages]
         .filter((page) => page !== "/")
-        .filter((page) => patterns.every((p) => !matchesAsMatcherPrefix(p, new Set([page]))))
+        .filter((page) => patterns.every((p) => !doesMatchMatcherPrefix(p, new Set([page]))))
         .sort(compareStrings);
 }

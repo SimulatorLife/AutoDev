@@ -145,7 +145,8 @@ function accumulateFleetThread(
     for (const [provider, stats] of Object.entries(router.byProvider)) {
         accumulator.row.providers[provider] = (accumulator.row.providers[provider] ?? 0) + stats.requests;
     }
-    for (const skipped of router.skipped ?? []) {
+    const skippedEntries = router.skipped ?? [];
+    for (const skipped of skippedEntries) {
         const key = `${skipped.provider ?? "?"}:${skipped.reason}`;
         accumulator.row.routerSkipped[key] = (accumulator.row.routerSkipped[key] ?? 0) + 1;
         skippedReasons.set(key, (skippedReasons.get(key) ?? 0) + 1);
@@ -241,7 +242,7 @@ export async function scanRecentSessions(options: FleetScanOptions): Promise<Ses
         }
         accumulator.row.cacheHitPct =
             accumulator.row.inputTokens > 0 ? round1((accumulator.row.cachedInputTokens / accumulator.row.inputTokens) * 100) : null;
-        const topFailure = [...accumulator.failureCounts.entries()].sort((a, b) => b[1] - a[1])[0];
+        const topFailure = accumulator.failureCounts.entries().toArray().sort((a, b) => b[1] - a[1])[0];
         accumulator.row.topFailureCategory = topFailure?.[0] ?? null;
         sessionRows.push(accumulator.row);
     }

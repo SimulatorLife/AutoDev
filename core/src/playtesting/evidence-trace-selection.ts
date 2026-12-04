@@ -84,8 +84,7 @@ export function assertTraceStep(value: unknown, expectedStep: number): asserts v
         !Array.isArray(value.legalActionIds) ||
         value.legalActionIds.length > 256 ||
         value.legalActionIds.some((action) => !isText(action)) ||
-        (value.selectedActionId !== null && !isText(value.selectedActionId)) ||
-        (value.selectedActionId !== null && !value.legalActionIds.includes(value.selectedActionId)) ||
+        (value.selectedActionId !== null && (!isText(value.selectedActionId) || !value.legalActionIds.includes(value.selectedActionId))) ||
         (value.preActionPrediction !== null && !isJson(value.preActionPrediction)) ||
         (value.authoritativeOutcome !== null && !isJson(value.authoritativeOutcome)) ||
         !Array.isArray(value.events) ||
@@ -325,7 +324,7 @@ export function suppliedArtifactsFor(input: {
             }
         }
     }
-    return [...artifacts.values()].sort((left, right) => {
+    return artifacts.values().toArray().sort((left, right) => {
         if (left.kind !== right.kind) return left.kind < right.kind ? -1 : 1;
         if (left.artifactId === right.artifactId) return 0;
         return left.artifactId < right.artifactId ? -1 : 1;
@@ -399,7 +398,7 @@ export function buildBoundedEvidenceWindows<TPacket extends object>(input: {
         if (bytes <= input.packetByteBudget && bytes <= input.tokenBudget) {
             return packet;
         }
-        const removable = [...ranges].reverse().find((range) => !range.mandatory && range.reasons.has("ordinary-sample"));
+        const removable = ranges.findLast((range) => !range.mandatory && range.reasons.has("ordinary-sample"));
         if (!removable) {
             throw new RangeError(
                 "Mandatory event and terminal evidence exceeds the analyst packet byte/token budget: " +
@@ -570,6 +569,34 @@ function assertFrameLocatorWithinPacket(locator: PlaytestEvidenceLocator, frames
     }
 }
 
+function assertLocatorWithinPacket(
+    locator: PlaytestEvidenceLocator,
+    packet: PlaytestEvidencePacketLocatorView,
+    index: ReturnType<typeof evidencePacketLocatorIndex>
+): void {
+    switch (locator.kind) {
+        case "episode": {
+            assertEpisodeLocatorWithinPacket(locator, packet, index.selectedSteps);
+            break;
+        }
+        case "replay-segment": {
+            assertReplayLocatorWithinPacket(locator, packet, index.selectedSteps);
+            break;
+        }
+        case "event": {
+            assertEventLocatorWithinPacket(locator, index.events);
+            break;
+        }
+        case "frame": {
+            assertFrameLocatorWithinPacket(locator, index.frames);
+            break;
+        }
+        default: {
+            throw new TypeError("Review packet citations may reference only the delivered episode, replay, event and frame evidence.");
+        }
+    }
+}
+
 /**
 Keep analyst citations within the exact packet delivered for this review.
 */
@@ -579,27 +606,7 @@ export function assertPlaytestEvidenceLocatorsWithinPacket(
 ): void {
     const index = evidencePacketLocatorIndex(packet);
     for (const locator of values) {
-        switch (locator.kind) {
-            case "episode": {
-                assertEpisodeLocatorWithinPacket(locator, packet, index.selectedSteps);
-                break;
-            }
-            case "replay-segment": {
-                assertReplayLocatorWithinPacket(locator, packet, index.selectedSteps);
-                break;
-            }
-            case "event": {
-                assertEventLocatorWithinPacket(locator, index.events);
-                break;
-            }
-            case "frame": {
-                assertFrameLocatorWithinPacket(locator, index.frames);
-                break;
-            }
-            default: {
-                throw new TypeError("Review packet citations may reference only the delivered episode, replay, event and frame evidence.");
-            }
-        }
+        assertLocatorWithinPacket(locator, packet, index);
     }
 }
 

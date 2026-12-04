@@ -163,7 +163,7 @@ function createScriptedAcpTransport(
 }
 
 function makeSubagentPolicy(providers: readonly string[]): RoutingPolicy {
-    const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, {});
+    const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} });
     for (const id of policy.providerIds()) {
         const index = providers.indexOf(id);
         policy.setProviderAssignment(id, "subagent", {

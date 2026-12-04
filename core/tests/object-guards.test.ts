@@ -56,7 +56,7 @@ test("isCount rejects negative, fractional, unsafe, exceeding-max, and non-numbe
     assert.equal(isCount(1.5), false);
     assert.equal(isCount(NaN), false);
     assert.equal(isCount(Infinity), false);
-    assert.equal(isCount(Number.NEGATIVE_INFINITY), false);
+    assert.equal(isCount(-Infinity), false);
     assert.equal(isCount(Number.MAX_SAFE_INTEGER + 1), false);
     assert.equal(isCount(11, 10), false);
     assert.equal(isCount("0"), false);

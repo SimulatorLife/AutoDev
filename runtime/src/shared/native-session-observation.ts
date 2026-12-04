@@ -5,7 +5,7 @@ authorize a model request, tool, workspace or role.
 import { createHash } from "node:crypto";
 import path from "node:path";
 
-import { isChatgptConversationDigest, NATIVE_SESSION_CLIENTS, NATIVE_SESSION_EVENTS, safeAutoDevSessionId } from "@simulatorlife/autodev-core";
+import { isChatgptConversationDigest, NATIVE_SESSION_CLIENTS, NATIVE_SESSION_EVENTS, safeAutoDevelopmentSessionId } from "@simulatorlife/autodev-core";
 import { z } from "zod";
 
 export const NATIVE_SESSION_EVENTS_PATH = "/v1/agent-events/native-session";
@@ -46,7 +46,7 @@ export function observedWorkspace(cwd: string | null): string | null {
 export const nativeSessionObservationSchema = z
     .object({
         client: z.enum(NATIVE_SESSION_CLIENTS),
-        sessionId: z.string().refine((id) => safeAutoDevSessionId(id) === id),
+        sessionId: z.string().refine((id) => safeAutoDevelopmentSessionId(id) === id),
         event: z.enum(NATIVE_SESSION_EVENTS),
         model: z.string().regex(OBSERVED_LABEL).nullable(),
         workspace: z.string().regex(OBSERVED_WORKSPACE).nullable()
@@ -65,5 +65,5 @@ export type NativeSessionObservation = z.infer<typeof nativeSessionObservationSc
 Distinguish independent host-native identities from Runtime session IDs.
 */
 export function nativeSessionIdentity(event: { readonly client: string; readonly sessionId: string }): string | null {
-    return safeAutoDevSessionId(`native:${event.client}:${event.sessionId}`);
+    return safeAutoDevelopmentSessionId(`native:${event.client}:${event.sessionId}`);
 }

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { workspaceConfigurationHealth as workspaceConfigHealth, type WorkspaceEntry } from "../src/index.ts";
+import { workspaceConfigHealth, type WorkspaceEntry } from "../src/index.ts";
 
 const KNOWN_ROLES = ["orchestrator", "worker", "explorer"] as const;
 

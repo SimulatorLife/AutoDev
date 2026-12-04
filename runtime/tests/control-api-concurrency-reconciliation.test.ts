@@ -4,7 +4,7 @@ import { Readable } from "node:stream";
 import test from "node:test";
 
 import { createAgentActivityTracker } from "../src/agents/agent-activity.ts";
-import { handleControlApiRequest, resetOperationHistoryForTests } from "../src/control-api/request-handler.ts";
+import { didHandleControlApiRequest, resetOperationHistoryForTests } from "../src/control-api/request-handler.ts";
 import { ConcurrencyManager, setDefaultConcurrencyManager } from "../src/router/concurrency/index.ts";
 import { type RouterPersistence, setDefaultPersistenceManager } from "../src/router/persistence/index.ts";
 import { responseRecorder } from "./support/control-api-harness.ts";
@@ -110,7 +110,7 @@ function harness(): {
         },
         call: async (method, pathname, body) => {
             const response = responseRecorder();
-            await handleControlApiRequest(request(method, pathname, body), response, pathname);
+            await didHandleControlApiRequest(request(method, pathname, body), response, pathname);
             let parsed: Record<string, unknown> | null = null;
             if (response.body) {
                 try {

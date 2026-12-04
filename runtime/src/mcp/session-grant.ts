@@ -16,7 +16,7 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { realpathSync, statSync } from "node:fs";
 import path from "node:path";
 
-import { isPathWithin, pathsOverlap, resolvePathWithExistingAncestor } from "@simulatorlife/autodev-data/files";
+import { isPathWithin, arePathsOverlapping, resolvePathWithExistingAncestor } from "@simulatorlife/autodev-data/files";
 import { z } from "zod";
 
 /**
@@ -112,7 +112,7 @@ export function admitWorkspace(
             refused: "The home directory and its ancestors are never a workspace; start the client inside a project directory."
         };
     for (const root of config) {
-        if (pathsOverlap(workspace, root))
+        if (arePathsOverlapping(workspace, root))
             return {
                 refused: "AutoDev configuration directories are never a workspace."
             };

@@ -101,9 +101,6 @@ function aggregateHumanStudyItem(itemId: string, responses: readonly HumanStudyR
         };
     }
     const categoryCounts: Record<string, number> = {};
-    let sum = 0;
-    let respondentCount = 0;
-    let missingCount = 0;
     const missingReasons: PlaytestMissingReason[] = [];
     const seen = new Set<string>();
     const scale = responses[0];
@@ -117,6 +114,9 @@ function aggregateHumanStudyItem(itemId: string, responses: readonly HumanStudyR
     ) {
         throw new TypeError(`Inconsistent native scale for item "${itemId}".`);
     }
+    let sum = 0;
+    let respondentCount = 0;
+    let missingCount = 0;
     for (const response of responses) {
         if (seen.has(response.pseudonymousParticipantId)) {
             throw new TypeError(`Duplicate "${itemId}" response for one participant within one arm; resolve lineage before aggregating.`);

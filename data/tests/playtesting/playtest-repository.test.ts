@@ -961,11 +961,10 @@ function humanSummary(
     retainedParticipants = 5,
     revision = 1,
     isTombstone = false,
-    workspaceId = "workspace-a/game",
     benchmarkId = "benchmark-1"
 ): PlaytestHumanAggregateRecord {
     return {
-        workspaceId,
+        workspaceId: "workspace-a/game",
         studyId,
         revision,
         benchmarkId,
@@ -1553,7 +1552,7 @@ function filterSyntheticRows(url: URL, rows: Record<string, unknown>[]): Record<
             filtered = filtered.filter((row) => row[column] === value);
         }
     }
-    const episodeIdParameters = [...url.searchParams.entries()].filter(([key]) => /^param_episodeId\d+$/u.test(key)).map(([, value]) => value);
+    const episodeIdParameters = url.searchParams.entries().filter(([key]) => /^param_episodeId\d+$/u.test(key)).map(([, value]) => value).toArray();
     if (episodeIdParameters.length > 0) {
         const selected = new Set(episodeIdParameters);
         filtered = filtered.filter((row) => selected.has(String(row.episode_id)));
@@ -1591,7 +1590,7 @@ function latestSyntheticRows(table: string, rows: Record<string, unknown>[]): Re
             latest.set(key, row);
         }
     }
-    return [...latest.values()];
+    return latest.values().toArray();
 }
 
 function cursorSyntheticRows(url: URL, table: string, rows: Record<string, unknown>[]): Record<string, unknown>[] {
@@ -1617,9 +1616,9 @@ function makeClickHouseFetch() {
         const table = tableMatch?.[1] ?? "";
         if (query.startsWith("INSERT INTO ")) {
             const current = tables.get(table) ?? [];
-            for (const line of String(init?.body ?? "")
-                .split("\n")
-                .filter(Boolean)) {
+            const lines = String(init?.body ?? "").split("\n");
+            for (const line of lines) {
+                if (!line) continue;
                 current.push(JSON.parse(line) as Record<string, unknown>);
             }
             tables.set(table, current);
@@ -3173,7 +3172,7 @@ test("human summary suppression enforces privacy for <5 retained participants vs
     }
 
     // 2. Suppressed summary with < 5 retained participants (small-cell response)
-    const suppressedSummary = humanSummary("study-4", 4, 1, false, "workspace-a/game", "benchmark-suppressed");
+    const suppressedSummary = humanSummary("study-4", 4, 1, false, "benchmark-suppressed");
     await repository.insertHumanSummary(suppressedSummary);
 
     const summaryResult4 = await repository.getHumanValidationSummary("workspace-a/game", "study-4");

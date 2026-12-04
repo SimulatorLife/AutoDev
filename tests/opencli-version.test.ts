@@ -41,8 +41,8 @@ function lockfileWithPatchHash(hash: string): string {
     return ["lockfileVersion: '9.0'", "patchedDependencies:", `  '${opencliPatchKey(OPENCLI_VERSION)}': ${hash}`, "importers:", ""].join("\n");
 }
 
-function writeInstalledVersion(dir: string, version: string): void {
-    const packageRoot = path.join(dir, "runtime", "node_modules", ...OPENCLI_PACKAGE.split("/"));
+function writeInstalledVersion(directory: string, version: string): void {
+    const packageRoot = path.join(directory, "runtime", "node_modules", ...OPENCLI_PACKAGE.split("/"));
     mkdirSync(packageRoot, { recursive: true });
     writeFileSync(path.join(packageRoot, "package.json"), JSON.stringify({ name: OPENCLI_PACKAGE, version }));
 }
@@ -52,25 +52,25 @@ A repository whose every statement about opencli says the pinned version:
 manifest, workspace patch key, patch file, lockfile and installed package.
 */
 function consistentRepository(t: TestContext): string {
-    const dir = mkdtempSync(path.join(tmpdir(), "autodev-opencli-version-"));
-    t.after(() => rmSync(dir, { recursive: true, force: true }));
-    mkdirSync(path.join(dir, "runtime"));
-    writeFileSync(path.join(dir, "runtime", "package.json"), JSON.stringify({ dependencies: { [OPENCLI_PACKAGE]: OPENCLI_VERSION } }));
+    const directory = mkdtempSync(path.join(tmpdir(), "autodev-opencli-version-"));
+    t.after(() => rmSync(directory, { recursive: true, force: true }));
+    mkdirSync(path.join(directory, "runtime"));
+    writeFileSync(path.join(directory, "runtime", "package.json"), JSON.stringify({ dependencies: { [OPENCLI_PACKAGE]: OPENCLI_VERSION } }));
     writeFileSync(
-        path.join(dir, "pnpm-workspace.yaml"),
+        path.join(directory, "pnpm-workspace.yaml"),
         [
             "packages:",
             "  - runtime",
             "patchedDependencies:",
-            `  '${opencliPatchKey(OPENCLI_VERSION)}': ${opencliPatchFileName(OPENCLI_VERSION)}`,
+              `  '${opencliPatchKey(OPENCLI_VERSION)}': ${opencliPatchFileName(OPENCLI_VERSION)}`,
             ""
         ].join("\n")
     );
-    mkdirSync(path.join(dir, "patches"));
-    writeFileSync(path.join(dir, opencliPatchFileName(OPENCLI_VERSION)), FIXTURE_PATCH);
-    writeFileSync(path.join(dir, "pnpm-lock.yaml"), lockfileWithPatchHash(createHash("sha256").update(FIXTURE_PATCH).digest("hex")));
-    writeInstalledVersion(dir, OPENCLI_VERSION);
-    return dir;
+    mkdirSync(path.join(directory, "patches"));
+    writeFileSync(path.join(directory, opencliPatchFileName(OPENCLI_VERSION)), FIXTURE_PATCH);
+    writeFileSync(path.join(directory, "pnpm-lock.yaml"), lockfileWithPatchHash(createHash("sha256").update(FIXTURE_PATCH).digest("hex")));
+    writeInstalledVersion(directory, OPENCLI_VERSION);
+    return directory;
 }
 
 describe("the pinned opencli version", () => {
@@ -99,27 +99,27 @@ describe("the repository drift check", () => {
     });
 
     test("a repository without the patch file is drift", (t) => {
-        const dir = consistentRepository(t);
-        rmSync(path.join(dir, opencliPatchFileName(OPENCLI_VERSION)));
+        const directory = consistentRepository(t);
+        rmSync(path.join(directory, opencliPatchFileName(OPENCLI_VERSION)));
         assert.deepEqual(
-            opencliRepositoryDrift(dir).map((entry) => [entry.file, entry.expected, entry.found]),
+            opencliRepositoryDrift(directory).map((entry) => [entry.file, entry.expected, entry.found]),
             [[opencliPatchFileName(OPENCLI_VERSION), "present", "missing"]]
         );
     });
 
     test("an installed package of another version is drift", (t) => {
-        const dir = consistentRepository(t);
-        writeInstalledVersion(dir, "0.0.1");
+        const directory = consistentRepository(t);
+        writeInstalledVersion(directory, "0.0.1");
         assert.deepEqual(
-            opencliRepositoryDrift(dir).map((entry) => [entry.file, entry.expected, entry.found]),
+            opencliRepositoryDrift(directory).map((entry) => [entry.file, entry.expected, entry.found]),
             [[`runtime/node_modules/${OPENCLI_PACKAGE}`, OPENCLI_VERSION, "0.0.1"]]
         );
     });
 
     test("a lockfile that installed another patch than the repository holds is drift", (t) => {
-        const dir = consistentRepository(t);
-        writeFileSync(path.join(dir, "pnpm-lock.yaml"), lockfileWithPatchHash("0".repeat(64)));
-        const drift = opencliRepositoryDrift(dir);
+        const directory = consistentRepository(t);
+        writeFileSync(path.join(directory, "pnpm-lock.yaml"), lockfileWithPatchHash("0".repeat(64)));
+        const drift = opencliRepositoryDrift(directory);
         assert.equal(drift.length, 1);
         assert.equal(drift[0]?.file, "pnpm-lock.yaml");
         assert.match(drift[0]?.reason ?? "", /different patch/u);
@@ -208,7 +208,7 @@ describe("the drift check", () => {
         const patched = parsePatchedDependencies(workspace);
         assert.equal(patched.get(opencliPatchKey(OPENCLI_VERSION)), opencliPatchFileName(OPENCLI_VERSION));
         assert.deepEqual(
-            [...patched.keys()].filter((key) => key.startsWith(OPENCLI_PACKAGE)),
+            patched.keys().filter((key) => key.startsWith(OPENCLI_PACKAGE)).toArray(),
             [opencliPatchKey(OPENCLI_VERSION)]
         );
     });
@@ -219,7 +219,7 @@ describe("the drift check", () => {
             "  - runtime",
             "# Patches AutoDev applies to dependencies.",
             "patchedDependencies:",
-            `  '${OPENCLI_PACKAGE}@0.0.1': patches/${OPENCLI_PACKAGE.replace("/", "__")}@0.0.1.patch`,
+              `  '${OPENCLI_PACKAGE}@0.0.1': patches/${OPENCLI_PACKAGE.split("/").join("__")}@0.0.1.patch`,
             "  quota-axi@1.0.0: patches/quota-axi@1.0.0.patch",
             "skills:",
             "  dirs: []",

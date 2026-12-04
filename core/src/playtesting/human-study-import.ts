@@ -245,9 +245,9 @@ function parseCsvExportRows(raw: string): readonly HumanStudyRawRow[] {
             throw new TypeError("Human-study CSV row has a different column count than its header.");
         }
         const row = Object.create(null) as Record<string, string>;
-        header.forEach((key, index) => {
+        for (const [index, key] of header.entries()) {
             row[key] = line[index] ?? "";
-        });
+        }
         return row;
     });
 }
@@ -301,8 +301,8 @@ function consumeQuotedCsvCharacter(state: CsvParseState, raw: string, index: num
 }
 
 function consumeCsvCharacter(state: CsvParseState, raw: string, index: number): number {
-    const char = raw[index]!;
     if (state.inQuotes) return consumeQuotedCsvCharacter(state, raw, index);
+    const char = raw[index]!;
     if (char === '"') {
         if (state.field.length > 0 || state.afterQuote) {
             throw new TypeError("Human-study CSV contains an invalid quote.");
@@ -389,8 +389,8 @@ class StrictHumanJsonRowsParser {
         this.expect("{");
         this.skipWhitespace();
         const row = Object.create(null) as Record<string, string>;
-        const keys = new Set<string>();
         if (this.consume("}")) return row;
+        const keys = new Set<string>();
         while (true) {
             const key = this.parseString();
             if (key.length === 0 || keys.has(key)) {
@@ -710,8 +710,8 @@ function validatePxiItemConstructMapping(study: HumanPlaytestStudy, manifest: Hu
     }
     if (
         constructByItem.size !== itemIds.size ||
-        [...itemIds].some((itemId) => !constructByItem.has(itemId)) ||
-        PLAYTESTS_PXI_CONSTRUCTS.some((constructId) => [...constructByItem.values()].filter((value) => value === constructId).length !== 3)
+        itemIds.values().some((itemId) => !constructByItem.has(itemId)) ||
+        PLAYTESTS_PXI_CONSTRUCTS.some((constructId) => constructByItem.values().filter((value) => value === constructId).toArray().length !== 3)
     ) {
         throw new TypeError("Full PXI must map exactly three published items to each of its ten constructs.");
     }
@@ -825,7 +825,7 @@ function hasOrderedTimestamps(fields: RowFields): boolean {
 function doesOrderMatchDesign(study: HumanPlaytestStudy, order: string): boolean {
     if (study.orderDesign === SINGLE_BUILD_ORDER) return order === SINGLE_BUILD_ORDER;
     if (order === SINGLE_BUILD_ORDER) return false;
-    return study.orderDesign === "A/B" ? order === "A-first" : true;
+    return study.orderDesign !== "A/B" || order === "A-first";
 }
 
 /**

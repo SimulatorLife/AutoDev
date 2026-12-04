@@ -6,7 +6,7 @@ import test from "node:test";
 import { CONTROL_API_CONTRACT } from "@simulatorlife/autodev-core";
 
 import { createAgentActivityTracker } from "../src/agents/agent-activity.ts";
-import { handleControlApiRequest, setControlApiLiveSessionsSource } from "../src/control-api/request-handler.ts";
+import { didHandleControlApiRequest, setControlApiLiveSessionsSource } from "../src/control-api/request-handler.ts";
 import { UsageTracker } from "../src/router/usage.ts";
 import { responseBody, responseRecorder } from "./support/control-api-harness.ts";
 
@@ -26,7 +26,7 @@ function authenticatedRequest(): IncomingMessage {
 
 async function readRuntime(): Promise<Record<string, unknown> | null> {
     const response = responseRecorder();
-    await handleControlApiRequest(authenticatedRequest(), response, "/control/runtime");
+    await didHandleControlApiRequest(authenticatedRequest(), response, "/control/runtime");
     assert.equal(response.statusCode, 200);
     return responseBody(response);
 }

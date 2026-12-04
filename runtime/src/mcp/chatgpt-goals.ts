@@ -11,7 +11,7 @@ import {
     type ChatgptGoalProbeEvidence,
     isChatgptConversationDigest
 } from "@simulatorlife/autodev-core";
-import { pathsOverlap } from "@simulatorlife/autodev-data/files";
+import { arePathsOverlapping } from "@simulatorlife/autodev-data/files";
 import { z } from "zod";
 
 import { assertPrivateDirectory, ensurePrivateDirectory, privateRead, privateWrite } from "../shared/private-service-files.ts";
@@ -1791,7 +1791,7 @@ export function createChatgptGoalStore(
     }
 
     function hasPendingWorkspaceCommand(workspace: string): boolean {
-        return readCommandMutations().some((entry) => pathsOverlap(entry.workspace, workspace));
+        return readCommandMutations().some((entry) => arePathsOverlapping(entry.workspace, workspace));
     }
 
     function writeCommandMutations(commands: readonly PendingCommandMutation[]): void {
@@ -2089,7 +2089,7 @@ export function createChatgptGoalStore(
     // command intent so a restart can replay an interrupted settlement.
     function invalidateWorkspaces(workspaces: readonly string[]): void {
         const bindings = (storeOptions.listBindings?.() ?? [])
-            .filter((binding) => workspaces.some((workspace) => pathsOverlap(binding.workspace, workspace)))
+            .filter((binding) => workspaces.some((workspace) => arePathsOverlapping(binding.workspace, workspace)))
             .map(goalBindingDigests);
         if (bindings.length === 0) return;
         const affectedScopes = new Set(bindings.map((binding) => binding.scope));
@@ -2610,7 +2610,7 @@ export function createChatgptGoalStore(
         },
 
         pendingWorkspaceCommands(workspace) {
-            return readCommandMutations().filter((entry) => pathsOverlap(entry.workspace, workspace));
+            return readCommandMutations().filter((entry) => arePathsOverlapping(entry.workspace, workspace));
         },
 
         recoverWorkspaceCommands(commands) {

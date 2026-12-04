@@ -210,7 +210,7 @@ function episode(): PlaytestEpisode {
     };
 }
 
-function traceSteps(shouldIncludeEvents = true): readonly PlaytestEvidenceTraceStep[] {
+function traceSteps(): readonly PlaytestEvidenceTraceStep[] {
     return Array.from({ length: 12 }, (_, step) => ({
         step,
         phaseId: "race",
@@ -223,7 +223,7 @@ function traceSteps(shouldIncludeEvents = true): readonly PlaytestEvidenceTraceS
         preActionPrediction: null,
         authoritativeOutcome: null,
         events:
-            shouldIncludeEvents && step === 5
+            step === 5
                 ? [
                       {
                           eventId: "event-5",

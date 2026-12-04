@@ -6,7 +6,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { handleControlApiDiagnosticsRequest, setControlApiDiagnosticsRouterStatusSource } from "../src/control-api/diagnostics.ts";
-import { handleControlApiRequest, setControlApiDiagnosticsHandler } from "../src/control-api/request-handler.ts";
+import { didHandleControlApiRequest, setControlApiDiagnosticsHandler } from "../src/control-api/request-handler.ts";
 import { createBrowserEnrollmentStore } from "../src/mcp/chatgpt-browser-enrollments.ts";
 import { mcpGatewayDirectory } from "../src/mcp/gateway-admission.ts";
 import { chatgptConversationDigest } from "../src/shared/native-session-observation.ts";
@@ -84,7 +84,7 @@ async function call(url: string, codexHome: string, method = "GET"): Promise<Ret
     const response = responseRecorder();
     const queryIndex = url.indexOf("?");
     const pathname = queryIndex === -1 ? url : url.slice(0, queryIndex);
-    await handleControlApiRequest(request(url, method), response, pathname, {
+    await didHandleControlApiRequest(request(url, method), response, pathname, {
         codexHome
     });
     return response;
@@ -116,7 +116,7 @@ test("the diagnostics routes require the Control API credential", async () => {
                 "x-autodev-actor": "diagnostics-test"
             }
         });
-        await withToken(() => handleControlApiRequest(unauthenticated, response, "/control/diagnostics/sessions/recent", { codexHome }));
+        await withToken(() => didHandleControlApiRequest(unauthenticated, response, "/control/diagnostics/sessions/recent", { codexHome }));
         assert.equal(response.statusCode, 401);
     } finally {
         cleanup();
@@ -314,7 +314,7 @@ test("ChatGPT lookup refuses malformed input, unauthorized requests and unavaila
         const denied = responseRecorder();
         const unauthorized = request(`${CHATGPT_LOOKUP}?conversationId=${BROWSER_A}`);
         unauthorized.headers.authorization = "Bearer invalid";
-        await withToken(() => handleControlApiRequest(unauthorized, denied, CHATGPT_LOOKUP, { codexHome }));
+        await withToken(() => didHandleControlApiRequest(unauthorized, denied, CHATGPT_LOOKUP, { codexHome }));
         assert.equal(denied.statusCode, 401);
         const root = path.join(mcpGatewayDirectory(codexHome), "goals");
         const store = createBrowserEnrollmentStore(root);
@@ -363,7 +363,7 @@ test("delegated task lookup requires the Control API credential", async () => {
         const denied = responseRecorder();
         const unauthorized = request("/control/diagnostics/tasks/lookup?taskId=task-fc1d24ba-803");
         unauthorized.headers.authorization = "Bearer invalid";
-        await withToken(() => handleControlApiRequest(unauthorized, denied, "/control/diagnostics/tasks/lookup", { codexHome }));
+        await withToken(() => didHandleControlApiRequest(unauthorized, denied, "/control/diagnostics/tasks/lookup", { codexHome }));
         assert.equal(denied.statusCode, 401);
     } finally {
         cleanup();

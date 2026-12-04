@@ -73,8 +73,8 @@ type PortableFixture = {
     skillsConfigNamesRequired: string[];
 };
 
-function loadPortable(absoluteTomlPath: string): Record<string, unknown> {
-    return structuredClone(parse(readFileSync(absoluteTomlPath, "utf8"))) as unknown as Record<string, unknown>;
+function loadPortable(): Record<string, unknown> {
+    return structuredClone(parse(readFileSync(PORTABLE_PATH, "utf8"))) as unknown as Record<string, unknown>;
 }
 
 async function readFixture(): Promise<PortableFixture> {
@@ -91,7 +91,7 @@ test("schema tag pin and source path", async () => {
 
 test("portable scalars are byte-for-byte pinned", async () => {
     const fixture = await readFixture();
-    const portable = loadPortable(PORTABLE_PATH);
+    const portable = loadPortable();
 
     assert.deepEqual([...fixture.portableScalars].sort(compareStrings), Object.keys(fixture.scalars).sort(compareStrings));
 
@@ -122,7 +122,7 @@ test("portable Codex subprocess policy filters credential-bearing environment na
 
 test("six required sections are present and shaped", async () => {
     const fixture = await readFixture();
-    const portable = loadPortable(PORTABLE_PATH);
+    const portable = loadPortable();
 
     assert.deepEqual(fixture.requiredSections, EXPECTED_SECTIONS);
     assert.deepEqual([...fixture.requiredSections].sort(compareStrings), [...EXPECTED_SECTIONS].sort(compareStrings));
@@ -137,15 +137,14 @@ test("six required sections are present and shaped", async () => {
     // here as drift.
     const sourceTopLevelSections = new Set(EXPECTED_SECTIONS);
     for (const [key, value] of Object.entries(portable)) {
-        if (!value || typeof value !== "object" || Array.isArray(value)) continue;
         // hooks is a container of named entries tested separately.
-        if (key === "hooks") continue;
+        if (!value || typeof value !== "object" || Array.isArray(value) || key === "hooks") continue;
         assert.ok(sourceTopLevelSections.has(key), `portable source declared a new top-level section ${key} not pinned by the contract fixture`);
     }
 });
 
 test("Codex runs on its own provider and models, with no native child agents", () => {
-    const portable = loadPortable(PORTABLE_PATH);
+    const portable = loadPortable();
     // The Router's `/v1/responses` path is retired: a model alias, provider
     // or base URL here would send every Codex turn to an endpoint that no
     // longer exists. Delegation runs only through the xacpx MCP, so Codex's
@@ -158,7 +157,7 @@ test("Codex runs on its own provider and models, with no native child agents", (
 });
 
 test("the bundled OpenAI marketplace is disabled apart from the Codex App tools plugin", () => {
-    const portable = loadPortable(PORTABLE_PATH);
+    const portable = loadPortable();
     const plugins = portable.plugins as Record<string, { enabled?: unknown }> | undefined;
     assert.ok(plugins, "portable source must declare a plugins table");
     const bundled = Object.entries(plugins).filter(([name]) => name.endsWith("@openai-bundled"));
@@ -173,14 +172,16 @@ test("the bundled OpenAI marketplace is disabled apart from the Codex App tools 
 });
 
 test("hook declarations stay in Rulesync, not the portable Codex source", async () => {
-    const portable = loadPortable(PORTABLE_PATH);
+    const portable = loadPortable();
     assert.equal(Object.hasOwn(portable, "hooks"), false);
-    assert.equal(readFileSync(fileURLToPath(new URL("../.rulesync/hooks.jsonc", import.meta.url)), "utf8").includes('"hooks"'), true);
+    const hooksPath = fileURLToPath(new URL("../.rulesync/hooks.jsonc", import.meta.url));
+    const hooksSource = readFileSync(hooksPath, "utf8");
+    assert.equal(hooksSource.includes('"hooks"'), true);
 });
 
 test("MCP servers stay out of the portable source and skills.config.name is pinned", async () => {
     const fixture = await readFixture();
-    const portable = loadPortable(PORTABLE_PATH);
+    const portable = loadPortable();
 
     assert.deepEqual(fixture.skillsConfigNamesRequired, [...EXPECTED_SKILLS].sort(compareStrings));
 

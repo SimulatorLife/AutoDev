@@ -227,6 +227,14 @@ export const XACPX_STUCK_AFTER_MS = 5 * 60_000;
 const PROGRESS_REPORT_INTERVAL_MS = 5000;
 const ACP_CANCEL_GRACE_MS = 5000;
 const ACP_STARTUP_TIMEOUT_MS = 60_000;
+const WHITESPACE_CHARACTER = /\s/u;
+const ACP_AUTHENTICATION_REQUIRED = /^Authentication required\.?$/iu;
+const LINE_BREAKS = /\r?\n/u;
+const MARKDOWN_FENCE_LINE = /^\s*```/u;
+const CLAUDE_MODEL_FAMILIES = ["opus", "sonnet", "haiku"] as const;
+const SAFE_CONVERSATION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u;
+const MCP_SERVER_NAME = /^[a-zA-Z0-9_-]+$/u;
+const MCP_TOOL_NAME = /^[a-zA-Z0-9_.-]+$/u;
 
 type TurnProgressObserver = (progress: XacpxTurnProgress) => void;
 
@@ -241,40 +249,58 @@ interface ActiveTurn {
 
 /** Keep the SDK's single update consumer; retain text exactly as readText did,
 while projecting only bounded, content-free execution milestones. */
-async function readAcpTurnText(session: ActiveSession, observe: (summary: string) => void): Promise<string> {
-    let output = "";
-    for (;;) {
-        const message = await session.nextUpdate();
-        if (message.kind === "stop") return output;
-        const update = message.update;
-        switch (update.sessionUpdate) {
-            case "agent_message_chunk": {
-                if (update.content.type === "text") output += update.content.text;
-                observe("Provider producing response");
-                break;
-            }
-            case "agent_thought_chunk": {
-                observe("Provider reasoning");
-                break;
-            }
-            case "tool_call": {
-                observe("Provider reported a tool call");
-                break;
-            }
-            case "tool_call_update": {
-                observe("Provider reported a tool update");
-                break;
-            }
-            case "plan": {
-                observe("Provider updated its plan");
-                break;
-            }
-            default: {
-                // Configuration and presentation notifications are not evidence of work.
-                break;
-            }
+type AcpTurnUpdateMessage = Awaited<ReturnType<ActiveSession["nextUpdate"]>>;
+
+function acpTurnUpdates(session: ActiveSession): AsyncIterable<AcpTurnUpdateMessage> {
+    return {
+        [Symbol.asyncIterator]() {
+            return {
+                async next(): Promise<IteratorResult<AcpTurnUpdateMessage, undefined>> {
+                    const message = await session.nextUpdate();
+                    if (message.kind === "stop") return { done: true, value: undefined };
+                    return { done: false, value: message };
+                }
+            };
+        }
+    };
+}
+function observeAcpTurnUpdate(message: AcpTurnUpdateMessage, observe: (summary: string) => void): string {
+    if (message.kind === "stop") return "";
+    const update = message.update;
+    switch (update.sessionUpdate) {
+        case "agent_message_chunk": {
+            observe("Provider producing response");
+            return update.content.type === "text" ? update.content.text : "";
+        }
+        case "agent_thought_chunk": {
+            observe("Provider reasoning");
+            return "";
+        }
+        case "tool_call": {
+            observe("Provider reported a tool call");
+            return "";
+        }
+        case "tool_call_update": {
+            observe("Provider reported a tool update");
+            return "";
+        }
+        case "plan": {
+            observe("Provider updated its plan");
+            return "";
+        }
+        default: {
+            // Configuration and presentation notifications are not evidence of work.
+            return "";
         }
     }
+}
+
+async function readAcpTurnText(session: ActiveSession, observe: (summary: string) => void): Promise<string> {
+    let output = "";
+    for await (const message of acpTurnUpdates(session)) {
+        output += observeAcpTurnUpdate(message, observe);
+    }
+    return output;
 }
 
 function reportedTokenCount(value: unknown): number | null {
@@ -340,8 +366,51 @@ message followed by end_turn. This is an observed provider failure, not
 a completed task. Match only the full, provider-specific banner; arbitrary
 agent prose, quoted errors and partial results are not CLI diagnostics.
 */
-const ANTIGRAVITY_QUOTA_BANNER =
-    /^⚠\u{FE0F}? Individual quota reached\. Please upgrade your subscription to increase your limits\.(?: Resets in (?:\d{1,6}[hms])+\.)?$/u;
+function claudeModelAlias(model: string): (typeof CLAUDE_MODEL_FAMILIES)[number] | null {
+    for (const alias of CLAUDE_MODEL_FAMILIES) {
+        const family = `claude-${alias}`;
+        if (model === family) return alias;
+        const suffix = model.slice(family.length);
+        const hasSupportedSeparatorPrefix = suffix.startsWith("-") || suffix.startsWith("@");
+        const hasLineTerminator =
+            suffix.includes("\r") || suffix.includes("\n") || suffix.includes("\u{2028}") || suffix.includes("\u{2029}");
+        if (hasSupportedSeparatorPrefix && !hasLineTerminator) return alias;
+    }
+    return null;
+}
+
+function isAntigravityQuotaBanner(text: string): boolean {
+    const warningMarkerLength = text.startsWith("⚠\u{FE0F}") ? 2 : text.startsWith("⚠") ? 1 : 0;
+    if (warningMarkerLength === 0) return false;
+
+    const quotaMessage = " Individual quota reached. Please upgrade your subscription to increase your limits.";
+    const suffixStart = warningMarkerLength + quotaMessage.length;
+    if (!text.startsWith(quotaMessage, warningMarkerLength)) return false;
+
+    const suffix = text.slice(suffixStart);
+    if (suffix.length === 0) return true;
+
+    const resetPrefix = " Resets in ";
+    if (!suffix.startsWith(resetPrefix) || !suffix.endsWith(".")) return false;
+
+    const durations = suffix.slice(resetPrefix.length, -1);
+    if (durations.length === 0) return false;
+
+    let index = 0;
+    while (index < durations.length) {
+        const numberStart = index;
+        while (index < durations.length && durations[index]! >= "0" && durations[index]! <= "9") {
+            index += 1;
+        }
+        const digitCount = index - numberStart;
+        if (digitCount < 1 || digitCount > 6) return false;
+
+        const unit = durations[index];
+        if (!"hms".includes(unit ?? "")) return false;
+        index += 1;
+    }
+    return true;
+}
 
 type AcpStartupStage = "transport" | "initialize" | "auth_status" | "session_new" | "configuration";
 type AcpStartupFailureKind = "deadline" | "cancelled" | "rejected";
@@ -399,12 +468,32 @@ class AcpStartupRejected extends AcpTurnFailure {}
 /** Recognize the observed Codex adapter's complete diagnostic, not JSON
 embedded in an agent's explanation, code block, or partial answer.
 */
+function stripCodexWarningPrefix(text: string): string {
+    const warningPrefix = "Warning: Model metadata for `";
+    if (!text.startsWith(warningPrefix)) return text;
+
+    const modelStart = warningPrefix.length;
+    const modelEnd = text.indexOf("`", modelStart);
+    if (modelEnd === -1) return text;
+
+    const modelName = text.slice(modelStart, modelEnd);
+    if (modelName.length === 0 || modelName.includes("\r") || modelName.includes("\n")) return text;
+
+    const warningSuffix =
+        "` not found. Defaulting to fallback metadata; this can degrade performance and cause issues.";
+    const warningEnd = modelEnd + warningSuffix.length;
+    if (!text.startsWith(warningSuffix, modelEnd)) return text;
+
+    let remainderStart = warningEnd;
+    while (remainderStart < text.length && WHITESPACE_CHARACTER.test(text[remainderStart]!)) {
+        remainderStart += 1;
+    }
+    return text.slice(remainderStart);
+}
+
 function codexErrorEnvelope(text: string): { status: number; code: string; body: string } | null {
     if (text.length > 16_384) return null;
-    const body = text.replace(
-        /^Warning: Model metadata for `[^`\r\n]+` not found\. Defaulting to fallback metadata; this can degrade performance and cause issues\.\s*/u,
-        ""
-    );
+    const body = stripCodexWarningPrefix(text);
     try {
         const value: unknown = JSON.parse(body);
         if (
@@ -425,8 +514,8 @@ function codexErrorEnvelope(text: string): { status: number; code: string; body:
     }
 }
 
-function acpAuthenticationFailure(text: string): boolean {
-    return /^Authentication required\.?$/iu.test(text.trim());
+function isAcpAuthenticationFailure(text: string): boolean {
+    return ACP_AUTHENTICATION_REQUIRED.test(text.trim());
 }
 
 /**
@@ -457,7 +546,7 @@ function classifyAcpError(provider: string, error: unknown): AcpTurnFailure | nu
 
 function classifyAcpDiagnostic(provider: string, outputText: string): AcpTurnFailure | null {
     const text = outputText.trim();
-    if (acpAuthenticationFailure(text)) return new AcpTurnFailure(text, null, "", SIGN_IN_REQUIRED_FAILURE_CLASS);
+    if (isAcpAuthenticationFailure(text)) return new AcpTurnFailure(text, null, "", SIGN_IN_REQUIRED_FAILURE_CLASS);
     if (resolveAcpProviderId(provider) === "codex") {
         const envelope = codexErrorEnvelope(text);
         if (envelope) {
@@ -467,24 +556,24 @@ function classifyAcpDiagnostic(provider: string, outputText: string): AcpTurnFai
         }
     }
     if (resolveAcpProviderId(provider) === "antigravity") {
-        if (text.length <= 256 && ANTIGRAVITY_QUOTA_BANNER.test(text)) {
+        if (text.length <= 256 && isAntigravityQuotaBanner(text)) {
             const limit = classifyCliLimit(text);
             if (limit) return new AcpTurnFailure(text, limit, "", "quota_exhausted");
         }
         // Antigravity can emit progress text earlier in a turn and then append its
         // standalone quota banner as the final line before stopping with end_turn.
         // Ignore banners inside open fenced code blocks or quoted prose.
-        const lines = text.split(/\r?\n/u);
+        const lines = text.split(LINE_BREAKS);
         let lastNonEmptyIndex = lines.length - 1;
         while (lastNonEmptyIndex >= 0 && !lines[lastNonEmptyIndex]!.trim()) {
             lastNonEmptyIndex -= 1;
         }
         if (lastNonEmptyIndex > 0) {
             const candidate = lines[lastNonEmptyIndex]!.trim();
-            if (candidate.length <= 256 && ANTIGRAVITY_QUOTA_BANNER.test(candidate)) {
+            if (candidate.length <= 256 && isAntigravityQuotaBanner(candidate)) {
                 let isInFence = false;
                 for (let index = 0; index < lastNonEmptyIndex; index += 1) {
-                    if (/^\s*```/u.test(lines[index]!)) isInFence = !isInFence;
+                    if (MARKDOWN_FENCE_LINE.test(lines[index]!)) isInFence = !isInFence;
                 }
                 if (!isInFence) {
                     const limit = classifyCliLimit(candidate);
@@ -566,8 +655,17 @@ function rejectPermissionResponse(request: RequestPermissionRequest): RequestPer
 
 // ACP sessions see each AutoDev MCP server under its own canonical name.
 function parseQualifiedMcpTool(rawName: string): { server: string; tool: string } | null {
-    const qualified = /^mcp__([a-zA-Z0-9_-]+?)__([a-zA-Z0-9_.-]+)$/u.exec(rawName.trim());
-    return qualified?.[1] && qualified[2] ? { server: qualified[1], tool: qualified[2] } : null;
+    const qualifiedName = rawName.trim();
+    const prefix = "mcp__";
+    if (!qualifiedName.startsWith(prefix)) return null;
+
+    const separatorIndex = qualifiedName.indexOf("__", prefix.length);
+    if (separatorIndex === -1) return null;
+
+    const server = qualifiedName.slice(prefix.length, separatorIndex);
+    const tool = qualifiedName.slice(separatorIndex + 2);
+    if (!MCP_SERVER_NAME.test(server) || !MCP_TOOL_NAME.test(tool)) return null;
+    return { server, tool };
 }
 
 /**
@@ -648,11 +746,11 @@ export function resolveAcpPermissionResponse(role: string, request: RequestPermi
         return rejectPermissionResponse(request);
     }
     if (mcpTool) {
-        const matches = contract.mcp.filter((server) => server === mcpTool.server);
-        if (matches.length !== 1) {
+        const matchingServers = contract.mcp.filter((server) => server === mcpTool.server);
+        if (matchingServers.length !== 1) {
             return rejectPermissionResponse(request);
         }
-        const server = matches[0]!;
+        const server = matchingServers[0]!;
         policyToolName = mcpToolName(server, mcpTool.tool);
         const roleTools = contract.mcpTools;
         const serverAllowlist = roleTools && Object.hasOwn(roleTools, server) ? roleTools[server] : undefined;
@@ -899,6 +997,25 @@ Confirm the ACP adapter's negotiated session model and reasoning effort before
 any task is sent. The launch override prevents inheritance of a stale global
 model; the ACP selector catches an adapter that substitutes another model.
 */
+function findAcpModelOption(list: readonly SessionConfigOption[] | null | undefined): SessionConfigOption | undefined {
+    return list?.find((candidate) => candidate.id === "model" || candidate.category === "model");
+}
+
+function findAcpEffortOption(list: readonly SessionConfigOption[] | null | undefined): SessionConfigOption | undefined {
+    return list?.find((candidate) => candidate.id === "reasoning_effort" || candidate.id === "effort" || candidate.category === "thought_level");
+}
+
+function hasAcpOptionValue(candidate: SessionConfigOption | undefined, value: string): boolean {
+    return (
+        candidate?.type === "select" &&
+        candidate.options.some((entry) => ("value" in entry ? entry.value === value : entry.options.some((nested) => nested.value === value)))
+    );
+}
+
+function isAcpOptionValueSelected(candidate: SessionConfigOption | undefined, value: string): boolean {
+    return candidate?.type === "select" && candidate.currentValue === value;
+}
+
 async function confirmAcpSessionAllocation(
     connection: ClientConnection,
     activeSession: ActiveSession,
@@ -909,20 +1026,14 @@ async function confirmAcpSessionAllocation(
     // Older transports may omit config options; the documented launch
     // override remains the model input in that case.
     if (!options) return;
-    const findModelOption = (list: readonly SessionConfigOption[] | null | undefined) =>
-        list?.find((candidate) => candidate.id === "model" || candidate.category === "model");
-    const findEffortOption = (list: readonly SessionConfigOption[] | null | undefined) =>
-        list?.find((candidate) => candidate.id === "reasoning_effort" || candidate.id === "effort" || candidate.category === "thought_level");
-    const optionHasValue = (candidate: SessionConfigOption | undefined, value: string): boolean =>
-        candidate?.type === "select" &&
-        candidate.options.some((entry) => ("value" in entry ? entry.value === value : entry.options.some((nested) => nested.value === value)));
+
     const isRequireModelOption = launch.provider === "codex";
-    const initialModelOption = findModelOption(options);
-    const initialEffortOption = findEffortOption(options);
+    const initialModelOption = findAcpModelOption(options);
+    const initialEffortOption = findAcpEffortOption(options);
 
     let desiredModel = launch.model;
     let desiredEffort = launch.reasoningEffort;
-    if (initialModelOption?.type === "select" && !optionHasValue(initialModelOption, desiredModel)) {
+    if (initialModelOption?.type === "select" && !hasAcpOptionValue(initialModelOption, desiredModel)) {
         // Some ACP adapters (e.g. Antigravity) separate compound Router model ids
         // like `gemini-4-hydrogen-medium` into a base `model` option plus a
         // `thought_level` option.
@@ -931,8 +1042,8 @@ async function confirmAcpSessionAllocation(
             const baseModel = desiredModel.slice(0, lastDash);
             const effortSuffix = desiredModel.slice(lastDash + 1);
             if (
-                optionHasValue(initialModelOption, baseModel) &&
-                optionHasValue(initialEffortOption, effortSuffix) &&
+                hasAcpOptionValue(initialModelOption, baseModel) &&
+                hasAcpOptionValue(initialEffortOption, effortSuffix) &&
                 (!desiredEffort || desiredEffort === effortSuffix)
             ) {
                 desiredModel = baseModel;
@@ -941,10 +1052,9 @@ async function confirmAcpSessionAllocation(
         }
         // Claude ACP exposes family aliases (`opus`, `sonnet`, `haiku`) rather than
         // full versioned model ids in its `model` select option.
-        if (launch.provider === "claude" && !optionHasValue(initialModelOption, desiredModel)) {
-            const familyMatch = /^claude-(opus|sonnet|haiku)(?:[-@].*)?$/u.exec(desiredModel);
-            const alias = familyMatch?.[1];
-            if (alias && optionHasValue(initialModelOption, alias)) {
+        if (launch.provider === "claude" && !hasAcpOptionValue(initialModelOption, desiredModel)) {
+            const alias = claudeModelAlias(desiredModel);
+            if (alias && hasAcpOptionValue(initialModelOption, alias)) {
                 desiredModel = alias;
             }
         }
@@ -962,9 +1072,9 @@ async function confirmAcpSessionAllocation(
         currentOptions: SessionConfigOption[] | null | undefined
     ): Promise<SessionConfigOption[] | null | undefined> => {
         const option = findOption(currentOptions);
-        const matches = (candidate: SessionConfigOption | undefined): boolean => candidate?.type === "select" && candidate.currentValue === desired;
-        if (matches(option)) return currentOptions;
-        if (!option || !optionHasValue(option, desired)) {
+
+        if (isAcpOptionValueSelected(option, desired)) return currentOptions;
+        if (!option || !hasAcpOptionValue(option, desired)) {
             throw new AcpTurnFailure(`${launch.provider} ACP cannot select allocated ${label} '${desired}'.`, null, "", "invalid_model");
         }
         const response = await connection.agent.request(
@@ -977,21 +1087,21 @@ async function confirmAcpSessionAllocation(
             optionsForRequest
         );
         const updatedOptions = response.configOptions;
-        if (!matches(findOption(updatedOptions))) {
+        if (!isAcpOptionValueSelected(findOption(updatedOptions), desired)) {
             throw new AcpTurnFailure(`${launch.provider} ACP did not confirm allocated ${label} '${desired}'.`, null, "", "invalid_model");
         }
         return updatedOptions;
     };
 
     if (shouldCheckModel) {
-        options = await confirm("model", findModelOption, desiredModel, options);
+        options = await confirm("model", findAcpModelOption, desiredModel, options);
     }
     if (shouldCheckEffort && desiredEffort) {
-        options = await confirm("reasoning_effort", findEffortOption, desiredEffort, options);
+        options = await confirm("reasoning_effort", findAcpEffortOption, desiredEffort, options);
     }
     // Changing effort must not silently change the model.
     if (shouldCheckModel) {
-        const model = findModelOption(options);
+        const model = findAcpModelOption(options);
         if (model?.type !== "select" || model.currentValue !== desiredModel) {
             throw new AcpTurnFailure(`${launch.provider} ACP changed the allocated model during configuration.`, null, "", "invalid_model");
         }
@@ -1169,10 +1279,10 @@ async function connectLiveAcpSession(
             throw new AcpStartupRejected(`ACP startup deadline elapsed at ${stage}; executor settled.`, null, "", "timeout");
         }
         // The task has not been submitted. Only definitive provider/config
-        // rejection is retryable, and only after the transport close succeeded.
+        // rejection is isRetryable, and only after the transport close succeeded.
         const detail = acpErrorDetail(error);
         const diagnostic = classifyAcpError(launch.provider, error);
-        const retryable = Boolean(diagnostic && (diagnostic.failureClass || diagnostic.limit));
+        const isRetryable = Boolean(diagnostic && (diagnostic.failureClass || diagnostic.limit));
         recordXacpxStartupAttempt({
             provider: launch.provider,
             model: launch.model,
@@ -1180,9 +1290,9 @@ async function connectLiveAcpSession(
             stage,
             failureClass: kind === "cancelled" ? "cancelled" : (diagnostic?.failureClass ?? null),
             cleanup: "verified",
-            fallback: retryable && kind !== "cancelled" ? "eligible" : "not_eligible"
+            fallback: isRetryable && kind !== "cancelled" ? "eligible" : "not_eligible"
         });
-        if (retryable && diagnostic) {
+        if (isRetryable && diagnostic) {
             throw new AcpStartupRejected(detail, diagnostic.limit, diagnostic.partialOutput, diagnostic.failureClass);
         }
         throw error;
@@ -1356,18 +1466,18 @@ export class XacpxSessionManager {
         };
     }
 
-    private reportTurnProgress(sessionId: string, summary: string, providerUpdate = false): void {
+    private reportTurnProgress(sessionId: string, summary: string, isProviderUpdate = false): void {
         const turn = this.activeTurns.get(sessionId);
         if (!turn) return;
         const now = Date.now();
         const progress = { at: new Date(now).toISOString(), summary };
         turn.progress = progress;
-        const firstProviderUpdate = providerUpdate && !turn.observedProviderUpdate;
-        turn.observedProviderUpdate = providerUpdate;
-        if (providerUpdate) this.activityTracker.touch(sessionId, { timestamp: now });
+        const firstProviderUpdate = isProviderUpdate && !turn.observedProviderUpdate;
+        turn.observedProviderUpdate = isProviderUpdate;
+        if (isProviderUpdate) this.activityTracker.touch(sessionId, { timestamp: now });
         // Stream chunks can be numerous: keep latest evidence in memory but
         // checkpoint only bounded samples; phase transitions are always recorded.
-        if (providerUpdate && !firstProviderUpdate && now - turn.lastReportedAt < PROGRESS_REPORT_INTERVAL_MS) return;
+        if (isProviderUpdate && !firstProviderUpdate && now - turn.lastReportedAt < PROGRESS_REPORT_INTERVAL_MS) return;
         turn.lastReportedAt = now;
         turn.onProgress?.(progress);
     }
@@ -1418,7 +1528,10 @@ export class XacpxSessionManager {
   reason to reject a candidate.
   */
     selectCandidateForSession(sessionId: string, role: string, excluded: ExcludedCandidates = NO_EXCLUDED_CANDIDATES): Candidate {
-        return this.policy.selectSessionCandidate(role, this.pins.get(sessionId) ?? null, excluded);
+        return this.policy.selectSessionCandidate(role, {
+            pinned: this.pins.get(sessionId) ?? null,
+            excluded
+        });
     }
 
     /**
@@ -1667,7 +1780,7 @@ export class XacpxSessionManager {
             return await this.policy.executeWithAllocationFallback(
                 request.role,
                 (excluded) => this.executeTurnOnce(request, environment, turnSignal, excluded, true),
-                turnSignal
+                { signal: turnSignal }
             );
         } finally {
             this.activeTurns.delete(request.sessionId);
@@ -1680,7 +1793,7 @@ export class XacpxSessionManager {
         environment: NodeJS.ProcessEnv,
         signal: AbortSignal | undefined,
         excluded: ExcludedCandidates,
-        provisional: boolean
+        isProvisional: boolean
     ): Promise<SessionTurnResult> {
         if (signal?.aborted) {
             throw new Error("Session turn cancelled before dispatch.");
@@ -1705,7 +1818,7 @@ export class XacpxSessionManager {
         try {
             plan = this.planDispatch(request, environment, excluded);
         } catch (error) {
-            if (provisional) this.clearPinnedSession(request.sessionId);
+            if (isProvisional) this.clearPinnedSession(request.sessionId);
             recordLaunch("rejected");
             throw error;
         }
@@ -1717,16 +1830,16 @@ export class XacpxSessionManager {
                 plan.session.parentSessionId ?? plan.session.sessionId
             );
         } catch (error) {
-            if (provisional) this.clearPinnedSession(request.sessionId);
+            if (isProvisional) this.clearPinnedSession(request.sessionId);
             recordLaunch("rejected", plan.session);
-            throw managedTurnAllocationFailure(plan.session, error, provisional);
+            throw managedTurnAllocationFailure(plan.session, error, isProvisional);
         }
         try {
             if (signal?.aborted || this.pins.get(request.sessionId) !== plan.session || this.closingSessions.has(request.sessionId)) {
-                if (provisional) this.clearPinnedSession(request.sessionId);
+                if (isProvisional) this.clearPinnedSession(request.sessionId);
                 throw new Error("Session turn cancelled or closed before dispatch.");
             }
-            return await this.executeAdmittedTurn(request, plan, signal, provisional, recordLaunch);
+            return await this.executeAdmittedTurn(request, plan, signal, isProvisional, recordLaunch);
         } finally {
             // A lost release response must not turn completed work into a retry.
             // The ingress retains the reservation until its owner is retired.
@@ -1738,7 +1851,7 @@ export class XacpxSessionManager {
         request: PlanSessionRequest,
         plan: SessionDispatchPlan,
         signal: AbortSignal | undefined,
-        provisional: boolean,
+        isProvisional: boolean,
         recordLaunch: (stage: AgentLaunchStage, session?: PinnedSessionRecord) => void
     ): Promise<SessionTurnResult> {
         recordLaunch("admitted", plan.session);
@@ -1803,7 +1916,7 @@ export class XacpxSessionManager {
                     if (
                         result.exitCode !== 0 ||
                         typeof result.conversationId !== "string" ||
-                        !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u.test(result.conversationId) ||
+                        !SAFE_CONVERSATION_ID.test(result.conversationId) ||
                         (opencli.conversationId !== null && result.conversationId !== opencli.conversationId)
                     ) {
                         throw new Error("OpenCLI response does not match the pinned conversation.");
@@ -1822,7 +1935,7 @@ export class XacpxSessionManager {
                         isExecutorStarted = false;
                         // The refusal settles the outcome, so the session is not pinned to
                         // this provider: another candidate may serve the request.
-                        if (provisional) this.clearPinnedSession(request.sessionId);
+                        if (isProvisional) this.clearPinnedSession(request.sessionId);
                         try {
                             this.settleRecoveryTicket(
                                 ticket,
@@ -1843,7 +1956,7 @@ export class XacpxSessionManager {
                         // executor cleanup and does not quarantine the coordinator.
                         const failureLimit = classifyCliLimit(error.message);
                         const opencliFailureClass = turnFailureClass("upstream_error", failureLimit);
-                        if (provisional && opencli.conversationId === null && isSafeRejectionFailureClass(opencliFailureClass)) {
+                        if (isProvisional && opencli.conversationId === null && isSafeRejectionFailureClass(opencliFailureClass)) {
                             this.clearPinnedSession(request.sessionId);
                         } else {
                             opencli.uncertain = true;
@@ -2036,7 +2149,7 @@ export class XacpxSessionManager {
                 error instanceof AcpStartupRejected ||
                 error instanceof OpencliRoleTurnRejected ||
                 (isSafeRejectionFailureClass(effectiveFailureClass) && !(error instanceof AcpTurnFailure));
-            if (provisional && !cancelled && refusedWithoutWork && !this.pins.has(request.sessionId)) {
+            if (isProvisional && !cancelled && refusedWithoutWork && !this.pins.has(request.sessionId)) {
                 throw new AllocationAttemptRejected(plan.session, error, providerAllocationLimitReason(effectiveFailureClass) ?? "safe_rejection");
             }
             if (error instanceof RequestError && error.code === -32_603 && detail !== error.message) {

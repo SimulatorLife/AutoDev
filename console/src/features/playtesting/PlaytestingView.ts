@@ -372,6 +372,114 @@ It says what the run was, whether it finished, and which build it ran
 against — including when that build is not the one currently available to
 run, which is the fact an operator comparing results needs most.
 */
+function latestRunStatus(latest: PlaytestBatch): React.JSX.Element {
+    return React.createElement(
+        "div",
+        { className: "flex flex-wrap items-center gap-2" },
+        React.createElement(StatusBadge, {
+            status:
+                latest.status === "completed"
+                    ? "valid"
+                    : latest.status === "running" || latest.status === "queued"
+                      ? "pending"
+                      : "unavailable",
+            label: batchStateLabel(latest.status)
+        }),
+        React.createElement(
+            "span",
+            { className: "text-sm" },
+            `${String(latest.counts.completed)} of ${String(latest.counts.assigned)} ${latest.executionMode === "autonomous-visual" ? "sessions" : "assignments"} completed`
+        )
+    );
+}
+
+function latestRunInformation(
+    latest: PlaytestBatch | undefined,
+    latestSourceLabel: string | null,
+    currentBuildSha: string | null
+): React.ReactNode {
+    if (!latest) {
+        return React.createElement(
+            "p",
+            { className: MUTED_BODY_CLASS },
+            "No playtest runs are recorded yet. Start with the recommended bounded assignment above."
+        );
+    }
+
+    const sourceLabel = latestSourceLabel ?? "";
+    const isEarlierBuild =
+        currentBuildSha !== null &&
+        latest.executionMode === "adapter-accelerated" &&
+        latest.buildSha !== currentBuildSha;
+    return React.createElement(
+        React.Fragment,
+        null,
+        latestRunStatus(latest),
+        React.createElement("p", { className: MUTED_META_CLASS }, sourceLabel),
+        isEarlierBuild
+            ? React.createElement(
+                  "p",
+                  { className: MUTED_META_CLASS },
+                  "This result is from an earlier commit than the build currently available to run. Its evidence remains tied to the SHA shown here."
+              )
+            : null,
+        React.createElement(
+            "p",
+            { className: MUTED_META_CLASS },
+            "Execution records describe whether assignments ran; game outcomes are shown separately on each session."
+        )
+    );
+}
+
+function latestResultBrowseLink(scope: PlaytestingScope): React.JSX.Element {
+    return React.createElement(
+        NavigationLink,
+        {
+            href: playtestingViewHref(scope, "sessions"),
+            className: `text-sm font-medium ${ACTION_LINK_CLASS}`,
+            dataAttributes: { "data-playtesting-browse-sessions": "true" }
+        },
+        "Browse all sessions"
+    );
+}
+
+function latestBatchSessionsLink(latest: PlaytestBatch, scope: PlaytestingScope): React.JSX.Element {
+    return React.createElement(
+        NavigationLink,
+        {
+            href: playtestingFilterHref(scope, {
+                view: "sessions",
+                batchId: latest.batchId
+            }),
+            className: `mt-3 inline-flex text-sm font-medium ${ACTION_LINK_CLASS}`,
+            dataAttributes: {
+                "data-playtesting-latest-batch-sessions": latest.batchId
+            }
+        },
+        "Open sessions from this run"
+    );
+}
+
+function latestResultHeadingAndInformation(
+    latest: PlaytestBatch | undefined,
+    latestSourceLabel: string | null,
+    currentBuildSha: string | null
+): React.JSX.Element {
+    return React.createElement(
+        "div",
+        { className: "min-w-0" },
+        React.createElement(
+            "h2",
+            {
+                id: "playtesting-latest-run-heading",
+                className: SECTION_HEADING_CLASS
+            },
+            "Latest result"
+        ),
+        latestRunInformation(latest, latestSourceLabel, currentBuildSha)
+    );
+}
+
 function latestResultSection(
     latest: PlaytestBatch | undefined,
     latestSourceLabel: string | null,
@@ -388,85 +496,10 @@ function latestResultSection(
         React.createElement(
             "div",
             { className: "flex flex-wrap items-start justify-between gap-3" },
-            React.createElement(
-                "div",
-                { className: "min-w-0" },
-                React.createElement(
-                    "h2",
-                    {
-                        id: "playtesting-latest-run-heading",
-                        className: SECTION_HEADING_CLASS
-                    },
-                    "Latest result"
-                ),
-                latest
-                    ? React.createElement(
-                          React.Fragment,
-                          null,
-                          React.createElement(
-                              "div",
-                              { className: "flex flex-wrap items-center gap-2" },
-                              React.createElement(StatusBadge, {
-                                  status:
-                                      latest.status === "completed"
-                                          ? "valid"
-                                          : latest.status === "running" || latest.status === "queued"
-                                            ? "pending"
-                                            : "unavailable",
-                                  label: batchStateLabel(latest.status)
-                              }),
-                              React.createElement(
-                                  "span",
-                                  { className: "text-sm" },
-                                  `${String(latest.counts.completed)} of ${String(latest.counts.assigned)} ${latest.executionMode === "autonomous-visual" ? "sessions" : "assignments"} completed`
-                              )
-                          ),
-                          React.createElement("p", { className: MUTED_META_CLASS }, latestSourceLabel),
-                          currentBuildSha !== null && latest.executionMode === "adapter-accelerated" && latest.buildSha !== currentBuildSha
-                              ? React.createElement(
-                                    "p",
-                                    { className: MUTED_META_CLASS },
-                                    "This result is from an earlier commit than the build currently available to run. Its evidence remains tied to the SHA shown here."
-                                )
-                              : null,
-                          React.createElement(
-                              "p",
-                              { className: MUTED_META_CLASS },
-                              "Execution records describe whether assignments ran; game outcomes are shown separately on each session."
-                          )
-                      )
-                    : React.createElement(
-                          "p",
-                          { className: MUTED_BODY_CLASS },
-                          "No playtest runs are recorded yet. Start with the recommended bounded assignment above."
-                      )
-            ),
-            React.createElement(
-                NavigationLink,
-                {
-                    href: playtestingViewHref(scope, "sessions"),
-                    className: `text-sm font-medium ${ACTION_LINK_CLASS}`,
-                    dataAttributes: { "data-playtesting-browse-sessions": "true" }
-                },
-                "Browse all sessions"
-            )
+            latestResultHeadingAndInformation(latest, latestSourceLabel, currentBuildSha),
+            latestResultBrowseLink(scope)
         ),
-        latest
-            ? React.createElement(
-                  NavigationLink,
-                  {
-                      href: playtestingFilterHref(scope, {
-                          view: "sessions",
-                          batchId: latest.batchId
-                      }),
-                      className: `mt-3 inline-flex text-sm font-medium ${ACTION_LINK_CLASS}`,
-                      dataAttributes: {
-                          "data-playtesting-latest-batch-sessions": latest.batchId
-                      }
-                  },
-                  "Open sessions from this run"
-              )
-            : null
+        latest ? latestBatchSessionsLink(latest, scope) : null
     );
 }
 
@@ -476,6 +509,100 @@ The panel for the sessions recorded most recently.
 Each row leads with the outcome in words and carries the session's own id,
 so a reader can tell two similar runs apart before opening either.
 */
+function recentEpisodeStatusLine(episode: PlaytestEpisode): React.JSX.Element {
+    return React.createElement(
+        "div",
+        { className: "flex flex-wrap items-center gap-2" },
+        React.createElement("span", { className: "font-medium" }, episodeScenarioLabel(episode)),
+        executionStatusBadge(episode.status, episode.termination.reason),
+        gameOutcomeBadge(episode.outcome)
+    );
+}
+
+function recentEpisodeDetails(episode: PlaytestEpisode): React.JSX.Element {
+    return React.createElement(
+        "div",
+        { className: "min-w-0 flex-1" },
+        recentEpisodeStatusLine(episode),
+        React.createElement(
+            "p",
+            {
+                className: `mt-1 break-all ${MONO_META_CLASS}`,
+                title: episode.episodeId
+            },
+            episode.episodeId
+        ),
+        React.createElement("p", { className: MUTED_META_CLASS }, sessionMetaLine(episode))
+    );
+}
+
+function recentEpisodeLink(episode: PlaytestEpisode, scope: PlaytestingScope): React.JSX.Element {
+    return React.createElement(
+        NavigationLink,
+        {
+            href: playtestingEpisodeHref(scope, episode.episodeId, null),
+            className: `text-sm font-medium ${ACTION_LINK_CLASS}`,
+            dataAttributes: {
+                "data-playtest-episode-link": episode.episodeId
+            }
+        },
+        episode.status === "assigned" || episode.status === "started" ? "Watch" : "Open session"
+    );
+}
+
+function recentEpisodeRow(episode: PlaytestEpisode, scope: PlaytestingScope): React.JSX.Element {
+    return React.createElement(
+        "li",
+        {
+            key: episode.episodeId,
+            className: "flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface p-3"
+        },
+        recentEpisodeDetails(episode),
+        recentEpisodeLink(episode, scope)
+    );
+}
+
+function recentSessionsHeader(episodeCount: number, batchCount: number): React.JSX.Element {
+    return React.createElement(
+        "div",
+        { className: "flex flex-wrap items-center justify-between gap-3" },
+        React.createElement(
+            "h2",
+            {
+                id: "playtesting-recent-sessions-heading",
+                className: SECTION_HEADING_CLASS
+            },
+            "Recent sessions"
+        ),
+        React.createElement("p", { className: MUTED_META_CLASS }, `${String(episodeCount)} recorded across ${String(batchCount)} batches`)
+    );
+}
+
+function recentSessionsContent(
+    recentEpisodes: readonly PlaytestEpisode[],
+    episodeCount: number,
+    scope: PlaytestingScope
+): React.ReactNode {
+    if (recentEpisodes.length === 0) {
+        return React.createElement(EmptyState, {
+            variant: "inline",
+            message:
+                episodeCount === 0
+                    ? "No sessions have been persisted yet. A run can still be active or may finish without a session; check the live run status above."
+                    : "Recent sessions were not observed in this response. Browse the Sessions view to inspect the archive."
+        });
+    }
+
+    return React.createElement(
+        "ul",
+        {
+            className: "grid gap-2",
+            "aria-label": "Recent playtest sessions"
+        },
+        ...recentEpisodes.map((episode) => recentEpisodeRow(episode, scope))
+    );
+}
+
 function recentSessionsSection(
     recentEpisodes: readonly PlaytestEpisode[],
     episodeCount: number,
@@ -488,74 +615,8 @@ function recentSessionsSection(
             className: "flex flex-col gap-3",
             "aria-labelledby": "playtesting-recent-sessions-heading"
         },
-        React.createElement(
-            "div",
-            { className: "flex flex-wrap items-center justify-between gap-3" },
-            React.createElement(
-                "h2",
-                {
-                    id: "playtesting-recent-sessions-heading",
-                    className: SECTION_HEADING_CLASS
-                },
-                "Recent sessions"
-            ),
-            React.createElement("p", { className: MUTED_META_CLASS }, `${String(episodeCount)} recorded across ${String(batchCount)} batches`)
-        ),
-        recentEpisodes.length === 0
-            ? React.createElement(EmptyState, {
-                  variant: "inline",
-                  message:
-                      episodeCount === 0
-                          ? "No sessions have been persisted yet. A run can still be active or may finish without a session; check the live run status above."
-                          : "Recent sessions were not observed in this response. Browse the Sessions view to inspect the archive."
-              })
-            : React.createElement(
-                  "ul",
-                  {
-                      className: "grid gap-2",
-                      "aria-label": "Recent playtest sessions"
-                  },
-                  ...recentEpisodes.map((episode) =>
-                      React.createElement(
-                          "li",
-                          {
-                              key: episode.episodeId,
-                              className: "flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface p-3"
-                          },
-                          React.createElement(
-                              "div",
-                              { className: "min-w-0 flex-1" },
-                              React.createElement(
-                                  "div",
-                                  { className: "flex flex-wrap items-center gap-2" },
-                                  React.createElement("span", { className: "font-medium" }, episodeScenarioLabel(episode)),
-                                  executionStatusBadge(episode.status, episode.termination.reason),
-                                  gameOutcomeBadge(episode.outcome)
-                              ),
-                              React.createElement(
-                                  "p",
-                                  {
-                                      className: `mt-1 break-all ${MONO_META_CLASS}`,
-                                      title: episode.episodeId
-                                  },
-                                  episode.episodeId
-                              ),
-                              React.createElement("p", { className: MUTED_META_CLASS }, sessionMetaLine(episode))
-                          ),
-                          React.createElement(
-                              NavigationLink,
-                              {
-                                  href: playtestingEpisodeHref(scope, episode.episodeId, null),
-                                  className: `text-sm font-medium ${ACTION_LINK_CLASS}`,
-                                  dataAttributes: {
-                                      "data-playtest-episode-link": episode.episodeId
-                                  }
-                              },
-                              episode.status === "assigned" || episode.status === "started" ? "Watch" : "Open session"
-                          )
-                      )
-                  )
-              )
+        recentSessionsHeader(episodeCount, batchCount),
+        recentSessionsContent(recentEpisodes, episodeCount, scope)
     );
 }
 
@@ -569,6 +630,75 @@ and the number of conclusions was on the page while the conclusions were
 not. Each conclusion here opens the review's own detail, which is where
 the whole conclusion is readable.
 */
+function reviewOverviewMetadata(review: ControlApiPlaytestingReview): React.JSX.Element {
+    return React.createElement(
+        "p",
+        { className: MUTED_META_CLASS },
+        reviewSummaryLine(review),
+        " · ",
+        React.createElement(InstantDisplay, {
+            value: review.createdAt,
+            label: "Review recorded"
+        })
+    );
+}
+
+function reviewOverviewRow(review: ControlApiPlaytestingReview, scope: PlaytestingScope): React.JSX.Element {
+    return React.createElement(
+        "li",
+        {
+            key: review.reviewId,
+            className: "flex min-w-0 flex-col gap-1"
+        },
+        React.createElement(
+            NavigationLink,
+            {
+                href: playtestingReviewHref(scope, review.reviewId),
+                className: `line-clamp-2 font-medium ${ACTION_LINK_CLASS}`,
+                dataAttributes: {
+                    "data-overview-conclusion": review.reviewId
+                }
+            },
+            reviewHeadlineText(review)
+        ),
+        reviewOverviewMetadata(review)
+    );
+}
+
+function reviewOverviewList(reviews: readonly ControlApiPlaytestingReview[], scope: PlaytestingScope): React.ReactNode {
+    if (reviews.length === 0) {
+        return React.createElement(
+            "p",
+            { className: MUTED_BODY_CLASS },
+            "No analysis has been recorded for this workspace yet. Run “Analyze this session” on a session and the analyst's conclusions will appear here."
+        );
+    }
+
+    return React.createElement(
+        "ul",
+        {
+            className: "flex flex-col gap-3",
+            "data-overview-conclusions": String(reviews.length)
+        },
+        ...reviews.map((review) => reviewOverviewRow(review, scope))
+    );
+}
+
+function allConclusionsLink(reviewCount: number, scope: PlaytestingScope): React.ReactNode {
+    if (reviewCount <= 0) return null;
+    return React.createElement(
+        NavigationLink,
+        {
+            href: playtestingViewHref(scope, "findings"),
+            className: `mt-3 text-sm ${ACTION_LINK_CLASS}`,
+            dataAttributes: {
+                "data-overview-all-conclusions": String(reviewCount)
+            }
+        },
+        `See all ${String(reviewCount)} analyst reviews`
+    );
+}
+
 function latestConclusions(reviews: readonly ControlApiPlaytestingReview[], reviewCount: number, scope: PlaytestingScope): React.JSX.Element {
     return React.createElement(
         "section",
@@ -582,75 +712,87 @@ function latestConclusions(reviews: readonly ControlApiPlaytestingReview[], revi
             { className: `mb-3 ${MUTED_BODY_CLASS}` },
             "What the analyst concluded from the recorded frames. These are hypotheses, not defects: nothing here has been reproduced or verified."
         ),
-        reviews.length === 0
-            ? React.createElement(
-                  "p",
-                  { className: `${MUTED_BODY_CLASS}` },
-                  "No analysis has been recorded for this workspace yet. Run “Analyze this session” on a session and the analyst's conclusions will appear here."
-              )
-            : React.createElement(
-                  "ul",
-                  {
-                      className: "flex flex-col gap-3",
-                      "data-overview-conclusions": String(reviews.length)
-                  },
-                  reviews.map((review) =>
-                      React.createElement(
-                          "li",
-                          {
-                              key: review.reviewId,
-                              className: "flex min-w-0 flex-col gap-1"
-                          },
-                          // The conclusion is a sentence, so the list clamps it and the
-                          // detail carries it whole. The link is the whole of the clamped
-                          // text: the conclusion is the thing the reader came for.
-                          //
-                          // The clamp is on the link rather than around it. A clamp is an
-                          // `overflow: hidden` box, and a box that hides its overflow
-                          // clips the focus ring of the control inside it -- the ring is
-                          // painted outside the control, and the clamp cuts it off. A
-                          // link's own overflow does not clip its own ring.
-                          React.createElement(
-                              NavigationLink,
-                              {
-                                  href: playtestingReviewHref(scope, review.reviewId),
-                                  className: `line-clamp-2 font-medium ${ACTION_LINK_CLASS}`,
-                                  dataAttributes: {
-                                      "data-overview-conclusion": review.reviewId
-                                  }
-                              },
-                              reviewHeadlineText(review)
-                          ),
-                          React.createElement(
-                              "p",
-                              { className: MUTED_META_CLASS },
-                              React.createElement(
-                                  React.Fragment,
-                                  null,
-                                  reviewSummaryLine(review),
-                                  " · ",
-                                  React.createElement(InstantDisplay, {
-                                      value: review.createdAt,
-                                      label: "Review recorded"
-                                  })
-                              )
-                          )
-                      )
-                  )
-              ),
-        reviewCount > reviews.length
-            ? React.createElement(
-                  NavigationLink,
-                  {
-                      href: playtestingViewHref(scope, "findings"),
-                      className: `mt-3 text-sm ${ACTION_LINK_CLASS}`,
-                      dataAttributes: {
-                          "data-overview-all-conclusions": String(reviewCount)
-                      }
-                  },
-                  `See all ${String(reviewCount)} analyst reviews`
-              )
-            : null
+        reviewOverviewList(reviews, scope),
+        reviewCount > reviews.length ? allConclusionsLink(reviewCount, scope) : null
+    );
+}
+
+type PlaytestCoverageManifest = NonNullable<PlaytestBatch["coverageManifest"]>;
+type PlaytestCoverageCell = PlaytestCoverageManifest["cells"][number];
+
+function coverageCellDescription(cell: PlaytestCoverageCell): string {
+    const independentUnits =
+        cell.observedIndependentUnits === null
+            ? "independent-unit count not observed"
+            : `${String(cell.observedIndependentUnits)}/${String(cell.requiredIndependentUnits)} independent ${cell.analysisUnit}`;
+    return `${cell.scenarioFamily} · ${cell.cohort} · ${cell.policy} · ${cell.modality} · ${String(cell.observedOpportunities)}/${String(cell.requiredOpportunities)} opportunities · ${independentUnits}`;
+}
+
+function coverageCellTitle(cell: PlaytestCoverageCell): string | undefined {
+    return cell.missingReasons.length > 0 ? cell.missingReasons.map(missingReasonLabel).join(", ") : undefined;
+}
+
+function coverageCellDetails(cell: PlaytestCoverageCell): React.JSX.Element {
+    return React.createElement(
+        "div",
+        { className: "min-w-0 flex-1" },
+        React.createElement(
+            "p",
+            { className: "font-medium" },
+            `${cell.coverageMetricId} · ${cell.phaseId ?? "whole episode"}`
+        ),
+        React.createElement("p", { className: MUTED_META_CLASS }, coverageCellDescription(cell)),
+        cell.unsupportedReason === null
+            ? null
+            : React.createElement("p", { className: MUTED_META_CLASS }, `Unsupported: ${cell.unsupportedReason}`)
+    );
+}
+
+function coverageCellCard(cell: PlaytestCoverageCell): React.JSX.Element {
+    const badge = coverageCellBadge(cell.status);
+    return React.createElement(
+        "div",
+        {
+            key: `${cell.coverageMetricId}:${cell.phaseId ?? "whole-episode"}:${cell.scenarioFamily}:${cell.cohort}:${cell.policy}:${cell.modality}`,
+            className: "flex flex-wrap items-start justify-between gap-3 rounded-md border border-border p-3",
+            "data-coverage-cell": cell.coverageMetricId
+        },
+        coverageCellDetails(cell),
+        React.createElement(StatusBadge, {
+            status: badge.status,
+            label: badge.label,
+            title: coverageCellTitle(cell)
+        })
+    );
+}
+
+function coverageSummary(coverage: PlaytestCoverageManifest): React.JSX.Element {
+    const coveredCellCount = coverage.cells.filter((cell) => cell.status === "covered").length;
+    return React.createElement(
+        "summary",
+        { className: "cursor-pointer text-sm font-semibold" },
+        "Measurement coverage",
+        React.createElement(
+            "span",
+            { className: `ml-2 ${MUTED_META_CLASS}` },
+            `${String(coverage.observedEpisodes)} of ${String(coverage.assignedEpisodes)} assignments recorded · ${String(coveredCellCount)} metric cells meet their declared thresholds`
+        )
+    );
+}
+
+function coverageDetailsPanel(coverage: PlaytestCoverageManifest): React.JSX.Element {
+    return React.createElement(
+        "details",
+        {
+            className: `${LIST_PANEL_CLASS} group`,
+            "data-coverage-manifest": coverage.contentHash
+        },
+        coverageSummary(coverage),
+        React.createElement(
+            "div",
+            { className: "mt-4 flex flex-col gap-3" },
+            ...coverage.cells.map(coverageCellCard)
+        )
     );
 }
 
@@ -664,63 +806,7 @@ function overview(data: PlaytestingOverviewData, scope: PlaytestingScope, curren
               : `Build ${latest.buildSha.slice(0, 12)} · ${latest.measurementVersion} · ${latest.batchId}`;
     const recentEpisodes = data.latestEpisodes.slice(0, 4);
     const coverage = latest?.coverageManifest ?? null;
-    const coverageDetails =
-        coverage === null
-            ? null
-            : React.createElement(
-                  "details",
-                  {
-                      className: `${LIST_PANEL_CLASS} group`,
-                      "data-coverage-manifest": coverage.contentHash
-                  },
-                  React.createElement(
-                      "summary",
-                      { className: "cursor-pointer text-sm font-semibold" },
-                      "Measurement coverage",
-                      React.createElement(
-                          "span",
-                          { className: `ml-2 ${MUTED_META_CLASS}` },
-                          `${String(coverage.observedEpisodes)} of ${String(coverage.assignedEpisodes)} assignments recorded · ${String(coverage.cells.filter((cell) => cell.status === "covered").length)} metric cells meet their declared thresholds`
-                      )
-                  ),
-                  React.createElement(
-                      "div",
-                      { className: "mt-4 flex flex-col gap-3" },
-                      ...coverage.cells.map((cell) => {
-                          const badge = coverageCellBadge(cell.status);
-                          return React.createElement(
-                              "div",
-                              {
-                                  key: `${cell.coverageMetricId}:${cell.phaseId ?? "whole-episode"}:${cell.scenarioFamily}:${cell.cohort}:${cell.policy}:${cell.modality}`,
-                                  className: "flex flex-wrap items-start justify-between gap-3 rounded-md border border-border p-3",
-                                  "data-coverage-cell": cell.coverageMetricId
-                              },
-                              React.createElement(
-                                  "div",
-                                  { className: "min-w-0 flex-1" },
-                                  React.createElement(
-                                      "p",
-                                      { className: "font-medium" },
-                                      `${cell.coverageMetricId} · ${cell.phaseId ?? "whole episode"}`
-                                  ),
-                                  React.createElement(
-                                      "p",
-                                      { className: MUTED_META_CLASS },
-                                      `${cell.scenarioFamily} · ${cell.cohort} · ${cell.policy} · ${cell.modality} · ${String(cell.observedOpportunities)}/${String(cell.requiredOpportunities)} opportunities · ${cell.observedIndependentUnits === null ? "independent-unit count not observed" : `${String(cell.observedIndependentUnits)}/${String(cell.requiredIndependentUnits)} independent ${cell.analysisUnit}`}`
-                                  ),
-                                  cell.unsupportedReason === null
-                                      ? null
-                                      : React.createElement("p", { className: MUTED_META_CLASS }, `Unsupported: ${cell.unsupportedReason}`)
-                              ),
-                              React.createElement(StatusBadge, {
-                                  status: badge.status,
-                                  label: badge.label,
-                                  title: cell.missingReasons.length > 0 ? cell.missingReasons.map(missingReasonLabel).join(", ") : undefined
-                              })
-                          );
-                      })
-                  )
-              );
+    const coverageDetails = coverage === null ? null : coverageDetailsPanel(coverage);
 
     const summaryMetrics = React.createElement(
         StatGrid,
@@ -776,6 +862,195 @@ hash of the review's identity: it says which record this is and nothing
 about what was found, so a panel whose loudest element is the id is
 answering a question the operator did not ask.
 */
+type PlaytestReviewHypothesis = ControlApiPlaytestingReview["hypotheses"][number];
+type PlaytestReviewFinding = ControlApiPlaytestingReview["findings"][number];
+type PlaytestReviewEvidence = ControlApiPlaytestingReview["evidenceRefs"][number];
+
+function reviewDetailCounts(review: ControlApiPlaytestingReview): React.JSX.Element {
+    return React.createElement(
+        DetailGrid,
+        null,
+        React.createElement(DetailValue, {
+            label: "Hypotheses",
+            children: String(review.interpretationCount)
+        }),
+        React.createElement(DetailValue, {
+            label: "Observations",
+            children: String(review.observationCount)
+        }),
+        React.createElement(DetailValue, {
+            label: "Findings",
+            children: String(review.findingCount)
+        }),
+        React.createElement(DetailValue, {
+            label: "Status",
+            children: reviewClaimStatusLabel(review.status)
+        })
+    );
+}
+
+function reviewHypothesisEntry(claim: PlaytestReviewHypothesis): React.JSX.Element {
+    return React.createElement(
+        "li",
+        {
+            key: claim.hypothesisId,
+            "data-review-claim": claim.hypothesisId
+        },
+        claim.text,
+        claim.status === "hypothesis"
+            ? null
+            : React.createElement(StatusBadge, {
+                  status: NOT_OBSERVED_STATUS,
+                  label: reviewClaimStatusLabel(claim.status)
+              })
+    );
+}
+
+function reviewHypothesesContent(review: ControlApiPlaytestingReview): React.ReactNode {
+    if (review.hypotheses.length === 0) {
+        return React.createElement("p", { className: MUTED_BODY_CLASS }, "This review records no written conclusions.");
+    }
+    return React.createElement(
+        "ol",
+        {
+            className: "flex list-decimal flex-col gap-2 pl-5 text-sm leading-relaxed text-fg-secondary",
+            "data-review-claims": String(review.hypotheses.length)
+        },
+        ...review.hypotheses.map(reviewHypothesisEntry)
+    );
+}
+
+function reviewHypothesesSection(review: ControlApiPlaytestingReview): React.JSX.Element {
+    return React.createElement(
+        "div",
+        { className: SECTION_STACK_CLASS },
+        React.createElement(
+            "h3",
+            { className: SECTION_HEADING_CLASS },
+            `The analyst's conclusions (${String(review.hypotheses.length)})`
+        ),
+        reviewHypothesesContent(review)
+    );
+}
+
+function reviewFindingEntry(finding: PlaytestReviewFinding, scope: PlaytestingScope): React.JSX.Element {
+    const evidenceStatus =
+        finding.evidenceStatus === "verified"
+            ? "valid"
+            : finding.evidenceStatus === "corroborated"
+              ? "ready"
+              : finding.evidenceStatus === "hypothesis"
+                ? "pending"
+                : NOT_OBSERVED_STATUS;
+    return React.createElement(
+        "li",
+        {
+            key: finding.findingId,
+            className: "flex flex-wrap items-center gap-2"
+        },
+        React.createElement(
+            NavigationLink,
+            {
+                href: playtestingFindingHref(scope, finding.findingId),
+                className: "font-medium text-fg hover:underline",
+                dataAttributes: {
+                    "data-review-finding-open": finding.findingId
+                }
+            },
+            finding.title.length > 0 ? finding.title : "This finding carries no title."
+        ),
+        React.createElement(StatusBadge, {
+            status: evidenceStatus,
+            label: evidenceStatusLabel(finding.evidenceStatus)
+        })
+    );
+}
+
+function reviewFindingsContent(review: ControlApiPlaytestingReview, scope: PlaytestingScope): React.ReactNode {
+    if (review.findings.length === 0) {
+        return React.createElement(
+            "p",
+            { className: MUTED_BODY_CLASS },
+            "This review raised no findings. A hypothesis that was never reproduced stays a hypothesis."
+        );
+    }
+    return React.createElement(
+        "ul",
+        { className: "flex flex-col gap-2 text-sm text-fg-secondary" },
+        ...review.findings.map((finding) => reviewFindingEntry(finding, scope))
+    );
+}
+
+function reviewFindingsSection(review: ControlApiPlaytestingReview, scope: PlaytestingScope): React.JSX.Element {
+    return React.createElement(
+        "div",
+        { className: SECTION_STACK_CLASS },
+        React.createElement(
+            "h3",
+            { className: SECTION_HEADING_CLASS },
+            `Findings this review raised (${String(review.findings.length)})`
+        ),
+        reviewFindingsContent(review, scope)
+    );
+}
+
+function reviewSummarySection(review: ControlApiPlaytestingReview): React.JSX.Element {
+    return React.createElement(
+        "div",
+        { className: SECTION_STACK_CLASS },
+        React.createElement("h3", { className: SECTION_HEADING_CLASS }, "What the analyst recorded"),
+        React.createElement(
+            "p",
+            { className: `text-sm leading-relaxed ${MUTED_BODY_CLASS}` },
+            review.summary.length > 0 ? review.summary : "This review carries no written summary."
+        )
+    );
+}
+
+function reviewEvidenceEntry(reference: PlaytestReviewEvidence, index: number): React.JSX.Element {
+    return React.createElement(
+        "li",
+        { key: `${reference.kind}-${reference.id}-${index}` },
+        `${reference.kind} · ${reference.id}${reference.step === undefined ? "" : ` · step ${String(reference.step)}`}`
+    );
+}
+
+function reviewEvidenceContent(review: ControlApiPlaytestingReview): React.ReactNode {
+    if (review.evidenceRefs.length === 0) {
+        return React.createElement("p", { className: MUTED_BODY_CLASS }, "This review cites no evidence.");
+    }
+    return React.createElement(
+        "ul",
+        { className: "flex flex-col gap-1 text-sm text-fg-secondary" },
+        ...review.evidenceRefs.map(reviewEvidenceEntry)
+    );
+}
+
+function reviewEvidenceSection(review: ControlApiPlaytestingReview): React.JSX.Element {
+    return React.createElement(
+        "div",
+        { className: SECTION_STACK_CLASS },
+        React.createElement(
+            "h3",
+            { className: SECTION_HEADING_CLASS },
+            `Evidence cited (${String(review.evidenceRefs.length)})`
+        ),
+        reviewEvidenceContent(review)
+    );
+}
+
+function reviewSessionLink(review: ControlApiPlaytestingReview, scope: PlaytestingScope): React.JSX.Element {
+    return React.createElement(
+        NavigationLink,
+        {
+            href: playtestingEpisodeHref(scope, review.episodeId),
+            className: `text-sm ${ACTION_LINK_CLASS}`,
+            dataAttributes: { "data-review-detail-session": review.reviewId }
+        },
+        "Open the session this review came from"
+    );
+}
+
 function analystReviewDetail(review: ControlApiPlaytestingReview, scope: PlaytestingScope): React.JSX.Element {
     return React.createElement(
         DetailDrawer,
@@ -801,142 +1076,15 @@ function analystReviewDetail(review: ControlApiPlaytestingReview, scope: Playtes
             anchorId: PLAYTESTING_REVIEW_DETAIL_ANCHOR_ID,
             dataAttributes: { "data-review-detail": review.reviewId }
         },
-        React.createElement(
-            DetailGrid,
-            null,
-            React.createElement(DetailValue, {
-                label: "Hypotheses",
-                children: String(review.interpretationCount)
-            }),
-            React.createElement(DetailValue, {
-                label: "Observations",
-                children: String(review.observationCount)
-            }),
-            React.createElement(DetailValue, {
-                label: "Findings",
-                children: String(review.findingCount)
-            }),
-            React.createElement(DetailValue, {
-                label: "Status",
-                children: reviewClaimStatusLabel(review.status)
-            })
-        ),
+        reviewDetailCounts(review),
         // The claims themselves, not only how many there are. A count told the
         // reader that five hypotheses exist and left them unable to read any of
         // them, which is the whole content of the review.
-        React.createElement(
-            "div",
-            { className: SECTION_STACK_CLASS },
-            React.createElement("h3", { className: SECTION_HEADING_CLASS }, `The analyst's conclusions (${String(review.hypotheses.length)})`),
-            review.hypotheses.length === 0
-                ? React.createElement("p", { className: `${MUTED_BODY_CLASS}` }, "This review records no written conclusions.")
-                : React.createElement(
-                      "ol",
-                      {
-                          className: "flex list-decimal flex-col gap-2 pl-5 text-sm leading-relaxed text-fg-secondary",
-                          "data-review-claims": String(review.hypotheses.length)
-                      },
-                      review.hypotheses.map((claim) =>
-                          React.createElement(
-                              "li",
-                              {
-                                  key: claim.hypothesisId,
-                                  "data-review-claim": claim.hypothesisId
-                              },
-                              claim.text,
-                              claim.status === "hypothesis"
-                                  ? null
-                                  : React.createElement(StatusBadge, {
-                                        status: NOT_OBSERVED_STATUS,
-                                        label: reviewClaimStatusLabel(claim.status)
-                                    })
-                          )
-                      )
-                  )
-        ),
-        React.createElement(
-            "div",
-            { className: SECTION_STACK_CLASS },
-            React.createElement("h3", { className: SECTION_HEADING_CLASS }, `Findings this review raised (${String(review.findings.length)})`),
-            review.findings.length === 0
-                ? React.createElement(
-                      "p",
-                      { className: `${MUTED_BODY_CLASS}` },
-                      "This review raised no findings. A hypothesis that was never reproduced stays a hypothesis."
-                  )
-                : React.createElement(
-                      "ul",
-                      { className: "flex flex-col gap-2 text-sm text-fg-secondary" },
-                      review.findings.map((finding) =>
-                          React.createElement(
-                              "li",
-                              {
-                                  key: finding.findingId,
-                                  className: "flex flex-wrap items-center gap-2"
-                              },
-                              React.createElement(
-                                  NavigationLink,
-                                  {
-                                      href: playtestingFindingHref(scope, finding.findingId),
-                                      className: "font-medium text-fg hover:underline",
-                                      dataAttributes: {
-                                          "data-review-finding-open": finding.findingId
-                                      }
-                                  },
-                                  finding.title.length > 0 ? finding.title : "This finding carries no title."
-                              ),
-                              React.createElement(StatusBadge, {
-                                  status:
-                                      finding.evidenceStatus === "verified"
-                                          ? "valid"
-                                          : finding.evidenceStatus === "corroborated"
-                                            ? "ready"
-                                            : finding.evidenceStatus === "hypothesis"
-                                              ? "pending"
-                                              : NOT_OBSERVED_STATUS,
-                                  label: evidenceStatusLabel(finding.evidenceStatus)
-                              })
-                          )
-                      )
-                  )
-        ),
-        React.createElement(
-            "div",
-            { className: SECTION_STACK_CLASS },
-            React.createElement("h3", { className: SECTION_HEADING_CLASS }, "What the analyst recorded"),
-            React.createElement(
-                "p",
-                { className: `text-sm leading-relaxed ${MUTED_BODY_CLASS}` },
-                review.summary.length > 0 ? review.summary : "This review carries no written summary."
-            )
-        ),
-        React.createElement(
-            "div",
-            { className: SECTION_STACK_CLASS },
-            React.createElement("h3", { className: SECTION_HEADING_CLASS }, `Evidence cited (${String(review.evidenceRefs.length)})`),
-            review.evidenceRefs.length === 0
-                ? React.createElement("p", { className: `${MUTED_BODY_CLASS}` }, "This review cites no evidence.")
-                : React.createElement(
-                      "ul",
-                      { className: "flex flex-col gap-1 text-sm text-fg-secondary" },
-                      review.evidenceRefs.map((reference, index) =>
-                          React.createElement(
-                              "li",
-                              { key: `${reference.kind}-${reference.id}-${index}` },
-                              `${reference.kind} · ${reference.id}${reference.step === undefined ? "" : ` · step ${String(reference.step)}`}`
-                          )
-                      )
-                  )
-        ),
-        React.createElement(
-            NavigationLink,
-            {
-                href: playtestingEpisodeHref(scope, review.episodeId),
-                className: `text-sm ${ACTION_LINK_CLASS}`,
-                dataAttributes: { "data-review-detail-session": review.reviewId }
-            },
-            "Open the session this review came from"
-        )
+        reviewHypothesesSection(review),
+        reviewFindingsSection(review, scope),
+        reviewSummarySection(review),
+        reviewEvidenceSection(review),
+        reviewSessionLink(review, scope)
     );
 }
 
@@ -959,8 +1107,9 @@ function analystHypotheses(reviews: readonly ControlApiPlaytestingReview[], revi
             // took the count line under it with it -- and the count line is how a
             // reader tells one hypothesis from six. The conclusion is clamped
             // here instead, where it can be clamped without taking anything else.
-            cell: ({ row: { original: review } }) =>
-                React.createElement(
+            cell: ({ row: { original: review } }) => {
+                const reviewHref = playtestingReviewHref(scope, review.reviewId);
+                return React.createElement(
                     "div",
                     {
                         id: `review-${review.reviewId}`,
@@ -970,7 +1119,7 @@ function analystHypotheses(reviews: readonly ControlApiPlaytestingReview[], revi
                     React.createElement(
                         NavigationLink,
                         {
-                            href: playtestingReviewHref(scope, review.reviewId),
+                            href: reviewHref,
                             // The conclusion is the way into the review, so the whole of
                             // it is the target: an inline link's box is the union of its
                             // line boxes, and the middle of that union can be a gap
@@ -997,14 +1146,15 @@ function analystHypotheses(reviews: readonly ControlApiPlaytestingReview[], revi
                         React.createElement(
                             NavigationLink,
                             {
-                                href: playtestingReviewHref(scope, review.reviewId),
+                                href: reviewHref,
                                 className: ACTION_LINK_CLASS,
                                 dataAttributes: { "data-review-read": review.reviewId }
                             },
                             "Open review"
                         )
                     )
-                ),
+                );
+            },
             meta: {
                 weight: 320,
                 align: "prose"
@@ -1480,7 +1630,7 @@ function comparisonsTable(
     scope: PlaytestingScope,
     nextCursor: string | null,
     humanValidation: PlaytestingHumanValidation | undefined,
-    ownerActionsAvailable: boolean
+    areOwnerActionsAvailable: boolean
 ): React.JSX.Element {
     const columns: readonly ColumnDef<DataTableFeatures, PlaytestComparison>[] = [
         {
@@ -1522,7 +1672,7 @@ function comparisonsTable(
                     : React.createElement(PlaytestComparisonDecisionForm, {
                           workspaceId: scope.workspaceId,
                           comparison: row,
-                          enabled: ownerActionsAvailable
+                          enabled: areOwnerActionsAvailable
                       }),
             meta: {
                 weight: 240,
@@ -1631,28 +1781,41 @@ function activeFilterCount(scope: PlaytestingScope, fields: ReturnType<typeof fi
     }).length;
 }
 
+function activeFilterMarker(active: number): React.ReactNode {
+    if (active === 0) return null;
+    return React.createElement("span", { className: `ml-2 ${MUTED_META_CLASS}` }, `${String(active)} active`);
+}
+
+function workspaceFilterSummary(active: number): React.JSX.Element {
+    return React.createElement(
+        "summary",
+        { className: "cursor-pointer text-sm font-medium" },
+        "Filters",
+        activeFilterMarker(active)
+    );
+}
+
+function workspaceFilterForm(scope: PlaytestingScope, fields: ReturnType<typeof filterFields>): React.JSX.Element {
+    return React.createElement(FilterBar, {
+        label: "Playtesting filters",
+        action: "/playtesting",
+        preserved: playtestingPreservedFields(scope, fields.editable),
+        summary: scope.workspaceId ? `Workspace: ${scope.workspaceId}` : "Choose a workspace to read playtest data.",
+        children: React.createElement(React.Fragment, null, ...fields.children)
+    });
+}
+
 function workspaceControls(scope: PlaytestingScope, fields: ReturnType<typeof filterFields>): React.ReactNode {
     if (scope.view === "overview") return null;
     const active = activeFilterCount(scope, fields);
     return React.createElement(
         "details",
         { className: "rounded-lg border border-border bg-surface p-4" },
-        React.createElement(
-            "summary",
-            { className: "cursor-pointer text-sm font-medium" },
-            "Filters",
-            active > 0 ? React.createElement("span", { className: `ml-2 ${MUTED_META_CLASS}` }, `${String(active)} active`) : null
-        ),
+        workspaceFilterSummary(active),
         React.createElement(
             "div",
             { className: "mt-4" },
-            React.createElement(FilterBar, {
-                label: "Playtesting filters",
-                action: "/playtesting",
-                preserved: playtestingPreservedFields(scope, fields.editable),
-                summary: scope.workspaceId ? `Workspace: ${scope.workspaceId}` : "Choose a workspace to read playtest data.",
-                children: React.createElement(React.Fragment, null, ...fields.children)
-            })
+            workspaceFilterForm(scope, fields)
         )
     );
 }
@@ -1685,6 +1848,47 @@ function viewContent(
     });
 }
 
+function playtestingControlsDescription(scope: PlaytestingScope, selectedWorkspace: WorkspaceEntry | undefined): React.JSX.Element {
+    const summary =
+        scope.workspaceId === null
+            ? "Choose a workspace to browse results or start a playtest."
+            : selectedWorkspace?.enabled === false
+              ? `Playtests recorded for ${scope.workspaceId} · the workspace is disabled, so its history is read-only`
+              : `Playtests recorded for ${scope.workspaceId}`;
+    return React.createElement(
+        "div",
+        { className: "flex min-w-0 flex-col gap-1" },
+        React.createElement("p", { className: "text-sm font-medium text-fg" }, "Explore, watch, and understand how your game plays."),
+        React.createElement("p", { className: MUTED_META_CLASS }, summary)
+    );
+}
+
+function playtestingControlsActions(workspacePicker: React.ReactNode, runDashboard: React.ReactNode): React.JSX.Element {
+    return React.createElement(
+        "div",
+        { className: "flex min-w-0 flex-wrap items-start justify-end gap-3" },
+        workspacePicker,
+        React.createElement("div", { className: "flex min-w-0 flex-col items-end gap-2" }, runDashboard)
+    );
+}
+
+function playtestingControlsHeader(
+    scope: PlaytestingScope,
+    selectedWorkspace: WorkspaceEntry | undefined,
+    workspacePicker: React.ReactNode,
+    runDashboard: React.ReactNode
+): React.JSX.Element {
+    return React.createElement(
+        "section",
+        {
+            className: "flex flex-wrap items-start justify-between gap-4 border-b border-border pb-5",
+            "aria-label": "Playtesting controls"
+        },
+        playtestingControlsDescription(scope, selectedWorkspace),
+        playtestingControlsActions(workspacePicker, runDashboard)
+    );
+}
+
 export function PlaytestingView({
     scope,
     workspaces,
@@ -1707,33 +1911,7 @@ export function PlaytestingView({
                 "data-workspace-enabled": selectedWorkspace?.enabled ? "true" : "false"
             }
         },
-        React.createElement(
-            "section",
-            {
-                className: "flex flex-wrap items-start justify-between gap-4 border-b border-border pb-5",
-                "aria-label": "Playtesting controls"
-            },
-            React.createElement(
-                "div",
-                { className: "flex min-w-0 flex-col gap-1" },
-                React.createElement("p", { className: "text-sm font-medium text-fg" }, "Explore, watch, and understand how your game plays."),
-                React.createElement(
-                    "p",
-                    { className: MUTED_META_CLASS },
-                    scope.workspaceId === null
-                        ? "Choose a workspace to browse results or start a playtest."
-                        : selectedWorkspace?.enabled === false
-                          ? `Playtests recorded for ${scope.workspaceId} · the workspace is disabled, so its history is read-only`
-                          : `Playtests recorded for ${scope.workspaceId}`
-                )
-            ),
-            React.createElement(
-                "div",
-                { className: "flex min-w-0 flex-wrap items-start justify-end gap-3" },
-                workspacePicker,
-                React.createElement("div", { className: "flex min-w-0 flex-col items-end gap-2" }, runDashboard)
-            )
-        ),
+        playtestingControlsHeader(scope, selectedWorkspace, workspacePicker, runDashboard),
         React.createElement(TabNav, {
             navLabel: "Playtesting views",
             basePath: "/playtesting",

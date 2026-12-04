@@ -367,7 +367,7 @@ const DEFAULT_ROUTES: readonly ProviderRoute[] = [
     }
 ];
 
-function nonEmptyString(value: unknown): value is string {
+function isNonEmptyString(value: unknown): value is string {
     return typeof value === "string" && value.trim().length > 0;
 }
 
@@ -380,10 +380,10 @@ function readRoleAssignment(value: unknown): ProviderRoleAssignment | null {
     if (!isRecord(value)) return null;
     const { priority } = value;
     if (!isProviderRolePriority(priority)) return null;
-    const reasoningEffort = nonEmptyString(value.reasoningEffort) ? value.reasoningEffort.trim() : null;
+    const reasoningEffort = isNonEmptyString(value.reasoningEffort) ? value.reasoningEffort.trim() : null;
     return {
         priority,
-        model: nonEmptyString(value.model) ? value.model.trim() : null,
+        model: isNonEmptyString(value.model) ? value.model.trim() : null,
         ...(reasoningEffort && { reasoningEffort })
     };
 }
@@ -406,7 +406,7 @@ function validateTierGroups(providerGroups: Record<string, unknown>, providers: 
     const groups = providerGroups[tier];
     if (!Array.isArray(groups) || groups.length === 0) throw new Error(`Routing config tier ${tier} must define provider groups.`);
     for (const group of groups) {
-        if (!Array.isArray(group) || group.length === 0 || !group.every(nonEmptyString)) {
+        if (!Array.isArray(group) || group.length === 0 || !group.every(isNonEmptyString)) {
             throw new Error(`Routing config tier ${tier} contains an invalid provider group.`);
         }
         for (const provider of group) {
@@ -420,7 +420,7 @@ function validateRoutesBlock(routes: unknown, providers: Record<string, unknown>
     if (!isRecord(routes)) throw new Error("Routing config routes must be an object.");
     for (const provider of Object.keys(providers)) {
         const route = routes[provider];
-        if (!isRecord(route) || !nonEmptyString(route.pattern) || !nonEmptyString(route.baseUrl)) {
+        if (!isRecord(route) || !isNonEmptyString(route.pattern) || !isNonEmptyString(route.baseUrl)) {
             throw new Error(`Routing config provider ${provider} must define a route with pattern and baseUrl.`);
         }
         if (route.healthUrl !== undefined && typeof route.healthUrl !== "string")
@@ -451,7 +451,7 @@ function validateProviderModelRoutes(routesInput: unknown, providers: Record<str
         const pattern = routes.get(provider);
         if (!pattern) continue;
         for (const [tier, model] of Object.entries(models)) {
-            if (!nonEmptyString(model)) throw new Error(`Routing config provider ${provider} ${tier} model must be a non-empty string.`);
+            if (!isNonEmptyString(model)) throw new Error(`Routing config provider ${provider} ${tier} model must be a non-empty string.`);
             if (!canRouteModel(provider, pattern, model.trim()))
                 throw new Error(`Routing config provider ${provider} ${tier} model "${model}" does not match its provider route.`);
         }
@@ -470,7 +470,7 @@ function canRouteModel(provider: string, pattern: RegExp, model: string): boolea
 const PROVIDER_LINK_KINDS = ["usage", "documentation"] as const;
 
 function isHttpsUrl(value: unknown): boolean {
-    if (!nonEmptyString(value)) return false;
+    if (!isNonEmptyString(value)) return false;
     try {
         return new URL(value).protocol === "https:";
     } catch {
@@ -481,10 +481,10 @@ function isHttpsUrl(value: unknown): boolean {
 function validateProviderLinks(provider: string, links: unknown): void {
     if (links === undefined) return;
     if (!isRecord(links)) throw new Error(`Routing config provider ${provider} links must be an object.`);
-    for (const key of Object.keys(links)) {
+    for (const [key, value] of Object.entries(links)) {
         if (!(PROVIDER_LINK_KINDS as readonly string[]).includes(key))
             throw new Error(`Routing config provider ${provider} has unknown link ${key}.`);
-        if (!isHttpsUrl(links[key])) throw new Error(`Routing config provider ${provider} link ${key} must be an https URL.`);
+        if (!isHttpsUrl(value)) throw new Error(`Routing config provider ${provider} link ${key} must be an https URL.`);
     }
 }
 
@@ -492,7 +492,7 @@ function validateProvidersBlock(providers: Record<string, unknown>): Record<stri
     const validated: Record<string, ProviderModelsEntry> = {};
     for (const [provider, info] of Object.entries(providers)) {
         if (!isProviderModelsEntry(info)) throw new Error(`Routing config provider ${provider} must define a models object.`);
-        if (!nonEmptyString(info.models.default)) throw new Error(`Routing config provider ${provider} must define a default model.`);
+        if (!isNonEmptyString(info.models.default)) throw new Error(`Routing config provider ${provider} must define a default model.`);
         validateProviderLinks(provider, info.links);
         validated[provider] = info;
     }
@@ -502,7 +502,7 @@ function validateProvidersBlock(providers: Record<string, unknown>): Record<stri
 function validateRolesBlock(providerGroups: Record<string, unknown>, providers: Record<string, unknown>, roles: Record<string, unknown>): void {
     for (const role of ROLE_NAMES) {
         const roleConfig = roles[role];
-        if (!isRecord(roleConfig) || !nonEmptyString(roleConfig.tier)) throw new Error(`Routing config role ${role} must define a tier.`);
+        if (!isRecord(roleConfig) || !isNonEmptyString(roleConfig.tier)) throw new Error(`Routing config role ${role} must define a tier.`);
         validateTierGroups(providerGroups, providers, roleConfig.tier);
     }
 }
@@ -512,10 +512,10 @@ function validateOrchestratorBlock(
     providers: Record<string, unknown>,
     orchestrator: Record<string, unknown>
 ): void {
-    if (!nonEmptyString(orchestrator.alias) || !ORCHESTRATOR_ALIAS_PATTERN.test(orchestrator.alias.trim())) {
+    if (!isNonEmptyString(orchestrator.alias) || !ORCHESTRATOR_ALIAS_PATTERN.test(orchestrator.alias.trim())) {
         throw new Error("Routing config orchestrator.alias must be an autodev/<name> alias.");
     }
-    if (!nonEmptyString(orchestrator.tier)) throw new Error("Routing config orchestrator must define a tier.");
+    if (!isNonEmptyString(orchestrator.tier)) throw new Error("Routing config orchestrator must define a tier.");
     validateTierGroups(providerGroups, providers, orchestrator.tier);
     if (orchestrator.reasoningEffort === undefined) return;
     if (!isRecord(orchestrator.reasoningEffort))
@@ -523,7 +523,7 @@ function validateOrchestratorBlock(
     for (const [provider, effort] of Object.entries(orchestrator.reasoningEffort)) {
         if (!Object.hasOwn(providers, provider))
             throw new Error(`Routing config orchestrator.reasoningEffort references unknown provider ${provider}.`);
-        if (!nonEmptyString(effort)) throw new Error(`Routing config orchestrator.reasoningEffort.${provider} must be a non-empty string.`);
+        if (!isNonEmptyString(effort)) throw new Error(`Routing config orchestrator.reasoningEffort.${provider} must be a non-empty string.`);
     }
 }
 
@@ -592,9 +592,6 @@ export interface ProviderOverrideResetCounts {
 }
 
 export class RoutingPolicy {
-    readonly config: RoutingConfig;
-    readonly routes: readonly ProviderRoute[];
-    readonly configFile: string;
     private runtime: RoutingRuntime;
     private isApplyingRemoteSync = false;
     private mutationListener: ((state: RoutingPolicyState) => void) | null = null;
@@ -613,6 +610,33 @@ export class RoutingPolicy {
     private readonly providerLimits = new Map<string, ProviderAgentLimits>();
     private readonly localManagedTurns = new ManagedTurnReservations();
     private managedTurnAdmission: ManagedTurnAdmission | null = null;
+    /**
+  Per-provider, per-agent-role model preference. Agent roles that share a
+  tier share its model; an entry here lets one of them (an explorer, say)
+  run a different model of the same provider than its siblings.
+  */
+    private readonly agentModels = new Map<string, Record<string, string>>();
+    readonly config: RoutingConfig;
+    readonly routes: readonly ProviderRoute[];
+    readonly configFile: string;
+
+    constructor(
+        config: RoutingConfig,
+        configFile: string,
+        options: { readonly environment?: NodeJS.ProcessEnv; readonly runtime?: RoutingRuntime } = {}
+    ) {
+        const { environment = process.env, runtime = {} } = options;
+        this.config = config;
+        this.routes = buildRoutes(config, environment);
+        this.configFile = configFile;
+        this.runtime = runtime;
+    }
+
+    private emitMutation(): void {
+        if (!this.isApplyingRemoteSync) {
+            this.mutationListener?.(this.runtimeState());
+        }
+    }
 
     setManagedTurnAdmission(admission: ManagedTurnAdmission): void {
         this.managedTurnAdmission = admission;
@@ -650,19 +674,6 @@ export class RoutingPolicy {
             else this.localManagedTurns.release(reservation.id, reservation.owner);
         };
     }
-    /**
-  Per-provider, per-agent-role model preference. Agent roles that share a
-  tier share its model; an entry here lets one of them (an explorer, say)
-  run a different model of the same provider than its siblings.
-  */
-    private readonly agentModels = new Map<string, Record<string, string>>();
-
-    constructor(config: RoutingConfig, configFile: string, environment: NodeJS.ProcessEnv = process.env, runtime: RoutingRuntime = {}) {
-        this.config = config;
-        this.routes = buildRoutes(config, environment);
-        this.configFile = configFile;
-        this.runtime = runtime;
-    }
 
     setRuntime(runtime: RoutingRuntime): void {
         this.runtime = runtime;
@@ -670,12 +681,6 @@ export class RoutingPolicy {
 
     setMutationListener(listener: ((state: RoutingPolicyState) => void) | null): void {
         this.mutationListener = listener;
-    }
-
-    private emitMutation(): void {
-        if (!this.isApplyingRemoteSync) {
-            this.mutationListener?.(this.runtimeState());
-        }
     }
 
     private providerKey(provider: string): string {
@@ -828,11 +833,11 @@ export class RoutingPolicy {
         return !this.isProviderEnabled(provider);
     }
 
-    setProviderEnabled(provider: unknown, enabled: boolean): void {
+    setProviderEnabled(provider: unknown, isEnabled: boolean): void {
         if (typeof provider !== "string" || !provider.trim()) return;
         const key = this.providerKey(provider);
         if (!Object.hasOwn(this.config.providers, key)) return;
-        if (enabled) this.disabledProviders.delete(key);
+        if (isEnabled) this.disabledProviders.delete(key);
         else this.disabledProviders.add(key);
         this.emitMutation();
     }
@@ -1000,13 +1005,13 @@ export class RoutingPolicy {
   configuration back into the audit log.
   */
     resetProviderOverrides(): ProviderOverrideResetCounts {
-        const roleAssignmentCount = [...this.roleAssignments.values()].reduce((total, assignments) => total + Object.keys(assignments).length, 0);
+        const roleAssignmentCount = this.roleAssignments.values().reduce((total, assignments) => total + Object.keys(assignments).length, 0);
         const counts: ProviderOverrideResetCounts = {
             roleAssignments: roleAssignmentCount,
             disabledProviders: this.disabledProviders.size,
             disabledModels: this.disabledModels.size,
             providerLimits: this.providerLimits.size,
-            agentModels: [...this.agentModels.values()].reduce((total, models) => total + Object.keys(models).length, 0)
+            agentModels: this.agentModels.values().reduce((total, models) => total + Object.keys(models).length, 0)
         };
         this.roleAssignments.clear();
         this.agentModels.clear();
@@ -1031,7 +1036,7 @@ export class RoutingPolicy {
                 byModel.set(key, entry);
             }
         }
-        return [...byModel.values()];
+        return byModel.values().toArray();
     }
 
     /**
@@ -1072,8 +1077,9 @@ export class RoutingPolicy {
   Provider-reported model IDs and routeability, not operator assignments.
   */
     discoveredModels(): DiscoveredProviderModel[] {
-        return [...this.discoveredProviderModels.values()]
-            .flatMap((models) => [...models.values()])
+        return this.discoveredProviderModels.values()
+            .flatMap((models) => models.values())
+            .toArray()
             .sort(
                 (left, right) => ROUTING_MODEL_COLLATOR.compare(left.provider, right.provider) || ROUTING_MODEL_COLLATOR.compare(left.id, right.id)
             );
@@ -1150,7 +1156,7 @@ export class RoutingPolicy {
             disabledModels: [...this.disabledModels].sort(compareStrings),
             disabledAgentRoles: [...this.disabledAgentRoles].sort(compareStrings),
             agentEnablementRevisions: Object.fromEntries(
-                [...this.agentEnablementRevisions.entries()].sort(([left], [right]) => compareStrings(left, right))
+                this.agentEnablementRevisions.entries().toArray().sort(([left], [right]) => compareStrings(left, right))
             ),
             providerLimits: Object.fromEntries(this.providerLimits),
             agentModels: Object.fromEntries(Array.from(this.agentModels, ([provider, models]) => [provider, { ...models }]))
@@ -1264,7 +1270,9 @@ export class RoutingPolicy {
         const items = [...group];
         for (let index = items.length - 1; index > 0; index -= 1) {
             const other = Math.floor(random() * (index + 1));
-            [items[index], items[other]] = [items[other]!, items[index]!];
+            const current = items[index]!;
+            items[index] = items[other]!;
+            items[other] = current;
         }
         items.sort((left, right) => {
             const failureDifference = (this.runtime.providerFailureStreak?.(left) ?? 0) - (this.runtime.providerFailureStreak?.(right) ?? 0);
@@ -1297,7 +1305,8 @@ export class RoutingPolicy {
   */
     effectiveProviderGroups(tier: string, role: ProviderRole): string[][] {
         const configured = new Map<string, number>();
-        for (const [index, group] of (this.config.providerGroups[tier] ?? []).entries())
+        const configuredGroups = this.config.providerGroups[tier] ?? [];
+        for (const [index, group] of configuredGroups.entries())
             for (const raw of group) {
                 const provider = this.providerKey(raw);
                 if (!configured.has(provider)) configured.set(provider, index + 1);
@@ -1442,7 +1451,8 @@ export class RoutingPolicy {
     roleForModel(model: unknown): string | null {
         if (typeof model !== "string") return null;
         const match = model.trim().match(AUTODEV_ROLE_PATTERN);
-        return match && this.config.roles[match[1]!.toLowerCase()] ? match[1]!.toLowerCase() : null;
+        const role = match?.[1]?.toLowerCase();
+        return role && Object.hasOwn(this.config.roles, role) ? role : null;
     }
 
     /**
@@ -1500,13 +1510,13 @@ export class RoutingPolicy {
     /**
   Returns false for an Agent without a configured router alias.
   */
-    setAgentEnabled(agentRole: unknown, enabled: boolean): boolean {
+    setAgentEnabled(agentRole: unknown, isEnabled: boolean): boolean {
         const alias = this.agentModelAlias(agentRole);
         if (!alias || typeof agentRole !== "string") return false;
         const role = agentRole.trim().toLowerCase();
         const wasEnabled = !this.disabledAgentRoles.has(role);
-        if (wasEnabled === enabled) return true;
-        if (enabled) this.disabledAgentRoles.delete(role);
+        if (wasEnabled === isEnabled) return true;
+        if (isEnabled) this.disabledAgentRoles.delete(role);
         else this.disabledAgentRoles.add(role);
         this.agentEnablementRevisions.set(role, (this.agentEnablementRevisions.get(role) ?? 0) + 1);
         this.emitMutation();
@@ -1545,15 +1555,13 @@ export class RoutingPolicy {
             if (!route || !this.isModelAvailableForProvider(provider, model)) return [];
             const configuredEffort =
                 assignment?.reasoningEffort ?? (role === "orchestrator" ? (this.config.orchestrator.reasoningEffort?.[provider] ?? null) : null);
-            return [
-                {
-                    ...route,
-                    model,
-                    ...(configuredEffort !== null && {
-                        reasoningEffort: configuredEffort
-                    })
-                }
-            ];
+            return {
+                ...route,
+                model,
+                ...(configuredEffort !== null && {
+                    reasoningEffort: configuredEffort
+                })
+            };
         });
     }
 
@@ -1793,6 +1801,64 @@ export class RoutingPolicy {
   load, so `selected` names the highest-priority candidate that can serve
   the role, not the one the next draw would happen to pick.
   */
+    private evaluateAllocationVerdictCandidates(
+        role: string,
+        candidates: readonly Candidate[],
+        constraints: { readonly provider?: string; readonly model?: string; readonly capability?: ProviderCapability },
+        excluded: ExcludedCandidates,
+        now: number
+    ): Map<string, AllocationCandidateVerdict> {
+        const evaluated = new Map<string, AllocationCandidateVerdict>();
+        for (const candidate of candidates) {
+            const decision = this.evaluateAllocationCandidate(candidate, role, this.isCandidateIntentMatched(candidate, constraints), excluded, now);
+            evaluated.set(candidate.provider, {
+                provider: candidate.provider,
+                model: candidate.model,
+                status: decision.blocker === null ? "available" : "excluded",
+                reason: decision.blocker === null ? null : decision.reason,
+                detail: decision.blocker
+            });
+        }
+        return evaluated;
+    }
+
+    private completeAllocationVerdicts(
+        tier: string | null,
+        scope: ProviderRole,
+        evaluated: ReadonlyMap<string, AllocationCandidateVerdict>
+    ): AllocationCandidateVerdict[] {
+        if (!tier) return [];
+        // The verdict includes providers that never reached the candidate chain,
+        // so disabled and otherwise ineligible providers have an explanation.
+        const universe = this.effectiveProviderGroups(tier, scope).flat();
+        const configured = this.excludedProviders(tier, scope);
+        const blockers = this.tierServingBlockers(tier, scope);
+        const verdicts: AllocationCandidateVerdict[] = [];
+        for (const provider of universe) {
+            const candidate = evaluated.get(provider);
+            if (candidate) {
+                verdicts.push(candidate);
+                continue;
+            }
+            const detail =
+                configured.find((entry) => entry.provider === provider)?.reason ??
+                (blockers.disabled.includes(provider)
+                    ? "the provider is switched off"
+                    : blockers.cannotDelegate.includes(provider)
+                      ? "it cannot delegate"
+                      : null);
+            if (!detail) continue;
+            verdicts.push({
+                provider,
+                model: this.excludedProviderModel(provider, tier, scope),
+                status: "excluded",
+                reason: "provider_ineligible",
+                detail
+            });
+        }
+        return verdicts;
+    }
+
     allocationVerdict(
         role: string,
         constraints: {
@@ -1807,47 +1873,8 @@ export class RoutingPolicy {
         const tier = scope === "orchestrator" ? this.config.orchestrator.tier : this.tierForRole(role);
         if (this.isAgentEnabled(role) === false) return [];
         const candidates = scope === "orchestrator" ? this.orchestratorCandidates(() => 0) : this.roleCandidates(role, () => 0);
-        const evaluated = new Map<string, AllocationCandidateVerdict>();
-        for (const candidate of candidates) {
-            const decision = this.evaluateAllocationCandidate(candidate, role, this.isCandidateIntentMatched(candidate, constraints), excluded, now);
-            evaluated.set(candidate.provider, {
-                provider: candidate.provider,
-                model: candidate.model,
-                status: decision.blocker === null ? "available" : "excluded",
-                reason: decision.blocker === null ? null : decision.reason,
-                detail: decision.blocker
-            });
-        }
-        // The verdict covers every provider the tier names, not only the ones
-        // that reached the chain: a provider that is switched off, or whose
-        // role is disabled, never becomes a candidate, and a verdict that
-        // omitted it would answer "why is claude not serving?" with silence.
-        const universe = tier ? this.effectiveProviderGroups(tier, scope).flat() : [];
-        const configured = tier ? this.excludedProviders(tier, scope) : [];
-        const blockers = tier ? this.tierServingBlockers(tier, scope) : null;
-        const verdicts: AllocationCandidateVerdict[] = [];
-        for (const provider of universe) {
-            const candidate = evaluated.get(provider);
-            if (candidate) {
-                verdicts.push(candidate);
-                continue;
-            }
-            const detail =
-                configured.find((entry) => entry.provider === provider)?.reason ??
-                (blockers?.disabled.includes(provider)
-                    ? "the provider is switched off"
-                    : blockers?.cannotDelegate.includes(provider)
-                      ? "it cannot delegate"
-                      : null);
-            if (!detail) continue;
-            verdicts.push({
-                provider,
-                model: this.excludedProviderModel(provider, tier, scope),
-                status: "excluded",
-                reason: "provider_ineligible",
-                detail
-            });
-        }
+        const evaluated = this.evaluateAllocationVerdictCandidates(role, candidates, constraints, excluded, now);
+        const verdicts = this.completeAllocationVerdicts(tier, scope, evaluated);
         const preferred = verdicts.findIndex((verdict) => verdict.status === "available");
         if (preferred !== -1) verdicts[preferred] = { ...verdicts[preferred]!, status: "selected" };
         return verdicts;
@@ -1956,14 +1983,17 @@ export class RoutingPolicy {
 
     selectSessionCandidate(
         role: string,
-        pinned: SessionSelectionPin | null = null,
-        excluded: ExcludedCandidates = NO_EXCLUDED_CANDIDATES,
-        constraints: {
-            readonly provider?: string;
-            readonly model?: string;
-            readonly capability?: ProviderCapability;
+        options: {
+            readonly pinned?: SessionSelectionPin | null;
+            readonly excluded?: ExcludedCandidates;
+            readonly constraints?: {
+                readonly provider?: string;
+                readonly model?: string;
+                readonly capability?: ProviderCapability;
+            };
         } = {}
     ): Candidate {
+        const { pinned = null, excluded = NO_EXCLUDED_CANDIDATES, constraints = {} } = options;
         const scope = role === "orchestrator" ? "orchestrator" : "subagent";
         const tier = scope === "orchestrator" ? this.config.orchestrator.tier : this.tierForRole(role);
 
@@ -2024,12 +2054,22 @@ export class RoutingPolicy {
   left. The last exclusion is reported here, because no further selection
   walks it.
   */
-    async executeWithAllocationFallback<T>(role: string, attempt: (excluded: ExcludedCandidates) => Promise<T>, signal?: AbortSignal): Promise<T> {
+    executeWithAllocationFallback<T>(
+        role: string,
+        attempt: (excluded: ExcludedCandidates) => Promise<T>,
+        options: { readonly signal?: AbortSignal } = {}
+    ): Promise<T> {
+        const { signal } = options;
         const excluded = new Map<string, Exclude<RouterAllocationReason, "selected">>();
-        let lastRejection: AllocationAttemptRejected | undefined;
-        // One attempt per configured route, including when no cooldown was set.
         const maxAttempts = this.providerIds().length;
-        for (let index = 0; index < maxAttempts; index += 1) {
+
+        const attemptNext = async (index: number, lastRejection?: AllocationAttemptRejected): Promise<T> => {
+            if (index >= maxAttempts) {
+                throw new AllocationUnavailableError(lastRejection?.message ?? `No provider allocation for role '${role}'.`, {
+                    cause: lastRejection?.cause,
+                    providerLimitReached: excluded.size > 0 && excluded.values().every(isProviderAllocationLimitReason)
+                });
+            }
             signal?.throwIfAborted();
             try {
                 return await attempt(excluded);
@@ -2041,13 +2081,11 @@ export class RoutingPolicy {
                     });
                 }
                 if (!(error instanceof AllocationAttemptRejected)) throw error;
-                lastRejection = error;
                 const key = providerModelKey(error.candidate.provider, error.candidate.model);
                 if (excluded.has(key)) throw error.cause;
                 excluded.set(key, error.reason);
-                // The exclusion is reported here, where it happens: the next
-                // selection may not walk this candidate at all, and an exclusion
-                // nobody reported is an exclusion nobody can explain.
+                // The exclusion is reported where it happens: the next
+                // selection may not walk this candidate at all.
                 recordRouterAllocationDecision({
                     provider: error.candidate.provider,
                     model: error.candidate.model,
@@ -2055,12 +2093,11 @@ export class RoutingPolicy {
                     outcome: "excluded",
                     reason: error.reason
                 });
+                return attemptNext(index + 1, error);
             }
-        }
-        throw new AllocationUnavailableError(lastRejection?.message ?? `No provider allocation for role '${role}'.`, {
-            cause: lastRejection?.cause,
-            providerLimitReached: excluded.size > 0 && excluded.values().every(isProviderAllocationLimitReason)
-        });
+        };
+
+        return attemptNext(0);
     }
 
     roleCandidates(role: string | null | undefined, random = Math.random, preferred: string | null = null): Candidate[] {

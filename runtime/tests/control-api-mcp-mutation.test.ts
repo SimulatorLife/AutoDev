@@ -7,7 +7,7 @@ import { Readable } from "node:stream";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { handleControlApiRequest } from "../src/control-api/request-handler.ts";
+import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
 
 const REPOSITORY_ROOT = fileURLToPath(new URL("../../", import.meta.url));
@@ -89,7 +89,7 @@ async function call(
 ): Promise<{ statusCode: number; body: Record<string, unknown> | null }> {
     const response = responseRecorder();
     await withControlApiCredential(async () => {
-        await handleControlApiRequest(request(method, url, body), response, url, options);
+        await didHandleControlApiRequest(request(method, url, body), response, url, options);
     });
     return {
         statusCode: response.statusCode,
@@ -183,7 +183,7 @@ test("a canonical MCP write is refused without the operator credential", async (
     const options = fixture();
     const catalog = await call("GET", "/control/mcps", options);
     const response = responseRecorder();
-    await handleControlApiRequest(makeRequest("PATCH", "/control/mcps/lsp"), response, "/control/mcps/lsp", options);
+    await didHandleControlApiRequest(makeRequest("PATCH", "/control/mcps/lsp"), response, "/control/mcps/lsp", options);
     assert.notEqual(response.statusCode, 200);
     // The declaration is unchanged, because the request was never authorized.
     assert.match(readFileSync(path.join(options.repositoryRoot, ".rulesync", "mcp.jsonc"), "utf8"), /"command": "bash"/u);

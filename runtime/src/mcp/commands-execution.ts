@@ -17,7 +17,7 @@ import { accessSync, constants, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { isPathWithin, pathsOverlap, resolvePathWithExistingAncestor } from "@simulatorlife/autodev-data/files";
+import { isPathWithin, arePathsOverlapping, resolvePathWithExistingAncestor } from "@simulatorlife/autodev-data/files";
 import { findExecutable, findPnpmGlobalBinary } from "@simulatorlife/autodev-runtime/shared/executables";
 import { runCheckedCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess";
 
@@ -358,12 +358,12 @@ export function prepareCommand(
         workspace === path.parse(workspace).root ||
         scratch === path.parse(scratch).root ||
         cache === path.parse(cache).root ||
-        pathsOverlap(workspace, scratch) ||
-        pathsOverlap(workspace, cache) ||
-        pathsOverlap(scratch, cache) ||
+        arePathsOverlapping(workspace, scratch) ||
+        arePathsOverlapping(workspace, cache) ||
+        arePathsOverlapping(scratch, cache) ||
         roots.length === 0 ||
         roots.some(
-            (root) => root === path.parse(root).root || pathsOverlap(root, workspace) || pathsOverlap(root, scratch) || pathsOverlap(root, cache)
+            (root) => root === path.parse(root).root || arePathsOverlapping(root, workspace) || arePathsOverlapping(root, scratch) || arePathsOverlapping(root, cache)
         )
     ) {
         throw new Error("Command scope overlaps a protected toolchain or scratch root.");

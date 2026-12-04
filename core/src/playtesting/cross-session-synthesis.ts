@@ -108,7 +108,7 @@ export function assertPlaytestCrossSessionSynthesis(value: unknown): asserts val
     if (
         citedEpisodes.size < 2 ||
         contributors.size !== citedEpisodes.size ||
-        [...contributors.keys()].some((episodeId) => !citedEpisodes.has(episodeId))
+        contributors.keys().some((episodeId) => !citedEpisodes.has(episodeId))
     ) {
         throw new TypeError("Cross-session synthesis must cite every contributing packet and at least two distinct sessions.");
     }

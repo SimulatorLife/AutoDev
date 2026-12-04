@@ -5,9 +5,8 @@ import { ROUTING_POLICY as routing } from "@simulatorlife/autodev-runtime/router
 
 type JsonRecord = Record<string, any>;
 
-const contract = await import("./fixtures/contracts/provider-selection-order.json", { with: { type: "json" } }).then(
-    (m) => (m.default ?? m) as JsonRecord
-);
+const contractModule = await import("./fixtures/contracts/provider-selection-order.json", { with: { type: "json" } });
+const contract = (contractModule.default ?? contractModule) as JsonRecord;
 
 assert.equal(contract.schema, "autodev-provider-selection-order-v1", "provider selection contract must match its schema tag");
 
@@ -73,9 +72,11 @@ describe("provider selection order", () => {
             const priority = routing.providerPriority("default", priorityRandom);
             const tier = routing.tierCandidates("default", tierRandom);
             const role = routing.roleCandidates("default", roleRandom);
-            for (const [index, element] of priority.entries()) {
-                assert.equal(tier[index]!.provider, element!, `tier candidate ${index} matches priority order`);
-                if (role[index]) assert.equal(role[index]!.provider, element!, `role candidate ${index} matches priority order`);
+            for (const [providerIndex, element] of priority.entries()) {
+                assert.equal(tier[providerIndex]!.provider, element!, `tier candidate ${providerIndex} matches priority order`);
+                if (Object.hasOwn(role, providerIndex)) {
+                    assert.equal(role[providerIndex]!.provider, element!, `role candidate ${providerIndex} matches priority order`);
+                }
             }
         }
     });

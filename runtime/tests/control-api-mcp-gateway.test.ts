@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 
 import type { ControlApiMcpGateway, ControlApiMcpsResponse } from "@simulatorlife/autodev-core";
 
-import { handleControlApiRequest } from "../src/control-api/request-handler.ts";
+import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { MCP_GATEWAY_LABEL } from "../src/platform/mcp-gateway-service.ts";
 import { responseBody, responseRecorder } from "./support/control-api-harness.ts";
 
@@ -36,7 +36,7 @@ async function call(method: string, codexHome: string): Promise<{ status: number
     process.env.AUTODEV_CONTROL_OPERATORS = OPERATOR_ACTOR;
     try {
         const response = responseRecorder();
-        await handleControlApiRequest(request(method, "/control/mcps"), response, "/control/mcps", { repositoryRoot: REPOSITORY_ROOT, codexHome });
+        await didHandleControlApiRequest(request(method, "/control/mcps"), response, "/control/mcps", { repositoryRoot: REPOSITORY_ROOT, codexHome });
         return { status: response.statusCode, body: responseBody(response) };
     } finally {
         if (previousToken === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;

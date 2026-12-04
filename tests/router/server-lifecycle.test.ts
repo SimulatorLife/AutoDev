@@ -93,13 +93,14 @@ test("OpenLIT mode starts a separate listener that cannot serve model routes", a
             server.close();
             await closed;
         }
-        for (const [key, value] of Object.entries({
+        const previousEnvironmentValues = {
             AUTODEV_CONTROL_API_LISTEN_HOST: prior.host,
             AUTODEV_CONTROL_API_LISTEN_PORT: prior.port,
             AUTODEV_CONTROL_API_TOKEN: prior.token,
             AUTODEV_CONTROL_VIEWERS: prior.viewers,
             AUTODEV_CONTROL_OPERATORS: prior.operators
-        })) {
+        };
+        for (const [key, value] of Object.entries(previousEnvironmentValues)) {
             if (value === undefined) delete process.env[key];
             else process.env[key] = value;
         }

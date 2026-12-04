@@ -15,7 +15,7 @@ import {
     renderHookDenialsReport,
     renderRecentSessions,
     renderSessionDiagnosticsReport,
-    safeAutoDevSessionId,
+    safeAutoDevelopmentSessionId,
     SESSION_EVENTS_PAGE_DEFAULT,
     SESSION_EVENTS_PAGE_LIMIT,
     SESSION_ITEMS_PAGE_DEFAULT,
@@ -316,7 +316,7 @@ export async function runDiagnosticsCommand(argv: readonly string[]): Promise<nu
         usage();
         return 2;
     }
-    if (options.id && !safeAutoDevSessionId(options.id)) {
+    if (options.id && !safeAutoDevelopmentSessionId(options.id)) {
         writeErrorLine("autodev diagnostics: not a valid session identity.");
         return 2;
     }

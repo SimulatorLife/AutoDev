@@ -7,7 +7,7 @@ itself. The post is authorized by the Runtime's local enrollment credential,
 the same one native session observations use; like them, it authorizes no
 request, tool, workspace or role.
 */
-import { safeAutoDevSessionId } from "@simulatorlife/autodev-core";
+import { safeAutoDevelopmentSessionId } from "@simulatorlife/autodev-core";
 import { z } from "zod";
 
 import { OBSERVED_LABEL, OBSERVED_WORKSPACE } from "./native-session-observation.ts";
@@ -23,7 +23,7 @@ export const SKILL_READ_EVENT_LIMIT = 4096;
 
 export const skillReadObservationSchema = z
     .object({
-        sessionId: z.string().refine((id) => safeAutoDevSessionId(id) === id),
+        sessionId: z.string().refine((id) => safeAutoDevelopmentSessionId(id) === id),
         /**
     Stable per turn (or per call) and skill, so a hook retry is one read.
     */

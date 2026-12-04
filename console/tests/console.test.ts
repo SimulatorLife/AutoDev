@@ -236,6 +236,7 @@ const MEMORY_PAGE_ENV_KEYS = [
     "AUTODEV_OPENLIT_USAGE_TOKEN",
     "AUTODEV_OPENLIT_USAGE_URL"
 ] as const;
+const MCP_DECLARATION_REVISION = "a".repeat(64);
 
 function saveConsolePageEnvironment(): Record<string, string | undefined> {
     return Object.fromEntries(MEMORY_PAGE_ENV_KEYS.map((key) => [key, process.env[key]]));
@@ -361,6 +362,10 @@ const AGENT_RECONCILIATION: ControlApiAgentDetailResponse["reconciliation"] = {
     history: []
 };
 
+function setGlobalFetch(fetchImplementation: typeof fetch): void {
+    Object.defineProperty(globalThis, "fetch", { value: fetchImplementation });
+}
+
 test("every canonical navigation resource has its own icon, and no icon is orphaned", () => {
     // The sidebar is the Console's primary wayfinding, and an icon is how an
     // operator recognises a resource before reading its label. A missing one is
@@ -408,9 +413,8 @@ test("the icon set holds no glyph that nothing renders", () => {
     const consoleRoot = join(import.meta.dirname, "..");
     const usage = new Set<string>(NAV_ICONS);
     for (const directory of ["src", "app"]) {
-        for (const relative of readdirSync(join(consoleRoot, directory), {
-            recursive: true
-        })) {
+        const relativeFiles = readdirSync(join(consoleRoot, directory), { recursive: true });
+        for (const relative of relativeFiles) {
             const file = join(consoleRoot, directory, relative.toString());
             if (!/\.tsx?$/u.test(file) || !statSync(file).isFile() || file.endsWith(join("icons", "Icon.ts"))) continue;
             const source = readFileSync(file, "utf8");
@@ -436,45 +440,86 @@ test("the icon set holds no glyph that nothing renders", () => {
     assert.ok(Object.keys(ICON_PATHS).length > 0, "the icon set is not empty");
 });
 
+function hasEmoji(text: string): boolean {
+    for (const char of text) {
+        const code = char.codePointAt(0);
+        if (code === undefined) continue;
+        if (
+            code === 0x26_a0 ||
+            code === 0x26_a1 ||
+            code === 0x27_28 ||
+            (code >= 0x1_f3_00 && code <= 0x1_fa_d6) ||
+            (code >= 0x1_f6_00 && code <= 0x1_f6_4f) ||
+            (code >= 0x1_f6_80 && code <= 0x1_f6_ff)
+        ) {
+            return true;
+        }
+    }
+    return false;
+}
+
+const MISSING_EVIDENCE_LITERALS = ['"Unknown"', '"N/A"', '"—"'] as const;
+const MISSING_EVIDENCE_DECLARATIONS = [join("status", "StatusBadge.ts")];
+
+function sourceLinesOutsideBlockComments(source: string): { readonly line: string; readonly number: number }[] {
+    let isInBlockComment = false;
+    const codeLines: { line: string; number: number }[] = [];
+    for (const [index, line] of source.split("\n").entries()) {
+        const trimmed = line.trim();
+        if (isInBlockComment) {
+            if (trimmed.includes("*/")) isInBlockComment = false;
+            continue;
+        }
+        if (trimmed.startsWith("/*")) {
+            if (!trimmed.includes("*/")) isInBlockComment = true;
+            continue;
+        }
+        if (trimmed.startsWith("//") || trimmed.startsWith("*")) continue;
+        codeLines.push({ line, number: index + 1 });
+    }
+    return codeLines;
+}
+
+function missingEvidenceOffenders(source: string, relative: string): string[] {
+    return sourceLinesOutsideBlockComments(source).flatMap(({ line, number }) =>
+        MISSING_EVIDENCE_LITERALS.filter((literal) => line.includes(literal)).map(() => `${relative}:${number} ${line.trim()}`)
+    );
+}
+
+function missingEvidenceOffendersInDirectory(consoleRoot: string, directory: string): string[] {
+    const relativeFiles = readdirSync(join(consoleRoot, directory), { recursive: true });
+    const offenders: string[] = [];
+    for (const relative of relativeFiles) {
+        const file = join(consoleRoot, directory, relative.toString());
+        const isDeclaration = MISSING_EVIDENCE_DECLARATIONS.some((skip) => file.endsWith(skip));
+        if (isDeclaration || !file.endsWith(".ts") || !statSync(file).isFile()) continue;
+        offenders.push(...missingEvidenceOffenders(readFileSync(file, "utf8"), relative.toString()));
+    }
+    return offenders;
+}
+
+function emojiOffendersInDirectory(consoleRoot: string, directory: string): string[] {
+    const relativeFiles = readdirSync(join(consoleRoot, directory), { recursive: true });
+    const offenders: string[] = [];
+    for (const relative of relativeFiles) {
+        const file = join(consoleRoot, directory, relative.toString());
+        if (!/\.tsx?$/u.test(file) || !statSync(file).isFile()) continue;
+        const lines = readFileSync(file, "utf8").split("\n");
+        for (const [index, line] of lines.entries()) {
+            if (hasEmoji(line)) {
+                offenders.push(`${directory}/${relative}:${index + 1}: ${line.trim()}`);
+            }
+        }
+    }
+    return offenders;
+}
+
 test("the Console UI contains no emojis", () => {
     // Backlog contract: the Console UI must never contain raw emojis.
     // Visual presentation is owned by the shared inline SVG icon set (`Icon.ts`),
     // keeping weights consistent with the typography and themes without pictograms.
     const consoleRoot = join(import.meta.dirname, "..");
-    const hasEmoji = (text: string): boolean => {
-        for (const char of text) {
-            const code = char.codePointAt(0);
-            if (code === undefined) continue;
-            if (
-                code === 0x26_a0 ||
-                code === 0x26_a1 ||
-                code === 0x27_28 ||
-                (code >= 0x1_f3_00 && code <= 0x1_fa_d6) ||
-                (code >= 0x1_f6_00 && code <= 0x1_f6_4f) ||
-                (code >= 0x1_f6_80 && code <= 0x1_f6_ff)
-            ) {
-                return true;
-            }
-        }
-        return false;
-    };
-    const offenders: string[] = [];
-
-    for (const directory of ["src", "app"]) {
-        for (const relative of readdirSync(join(consoleRoot, directory), {
-            recursive: true
-        })) {
-            const file = join(consoleRoot, directory, relative.toString());
-            if (!/\.tsx?$/u.test(file) || !statSync(file).isFile()) continue;
-            const lines = readFileSync(file, "utf8").split("\n");
-            for (const [index, line] of lines.entries()) {
-                if (hasEmoji(line)) {
-                    offenders.push(`${directory}/${relative}:${index + 1}: ${line.trim()}`);
-                }
-            }
-        }
-    }
-
+    const offenders = ["src", "app"].flatMap((directory) => emojiOffendersInDirectory(consoleRoot, directory));
     assert.deepEqual(offenders, [], `The Console UI must not contain any emojis; use Icon component instead:\n${offenders.join("\n")}`);
 });
 
@@ -503,38 +548,8 @@ test("missing evidence is reported in one word, from one constant", () => {
     // not a stand-in for missing evidence. A view is not allowed to invent the
     // word; the table that declares the vocabulary has to contain it, or the
     // honest fix is to change what the Runtime reports rather than to reword it.
-    const VOCABULARY_DECLARATIONS = [join("status", "StatusBadge.ts")];
     const consoleRoot = join(import.meta.dirname, "..");
-    const offenders: string[] = [];
-    for (const directory of ["src", "app"]) {
-        for (const relative of readdirSync(join(consoleRoot, directory), {
-            recursive: true
-        })) {
-            const file = join(consoleRoot, directory, relative.toString());
-            if (!file.endsWith(".ts") || !statSync(file).isFile() || VOCABULARY_DECLARATIONS.some((skip) => file.endsWith(skip))) continue;
-            const source = readFileSync(file, "utf8");
-            let isInBlockComment = false;
-            source.split("\n").forEach((line, index) => {
-                const trimmed = line.trim();
-                // A comment quoting the word is documentation of the rule, not a
-                // violation of it, and the component's own doc is mostly that.
-                if (isInBlockComment) {
-                    if (trimmed.includes("*/")) isInBlockComment = false;
-                    return;
-                }
-                if (trimmed.startsWith("/*")) {
-                    if (!trimmed.includes("*/")) isInBlockComment = true;
-                    return;
-                }
-                if (trimmed.startsWith("//") || trimmed.startsWith("*")) return;
-                for (const literal of ['"Unknown"', '"N/A"', '"—"']) {
-                    if (line.includes(literal)) {
-                        offenders.push(`${relative.toString()}:${index + 1} ${line.trim()}`);
-                    }
-                }
-            });
-        }
-    }
+    const offenders = ["src", "app"].flatMap((directory) => missingEvidenceOffendersInDirectory(consoleRoot, directory));
     assert.deepEqual(offenders, [], `Report missing evidence as NOT_OBSERVED_LABEL, not as a literal: ${offenders.join(" | ")}`);
 
     // And the constant is what the pages actually render, so the guard above
@@ -696,7 +711,7 @@ test("an unrecognised URL filter is named, never resolved into a default", async
     assert.match(
         toolRows("bogus"),
         /1 filter in this URL was not applied\./,
-        "/tools must name a source it does not accept instead of drawing the " + '"all" chip as if the reader had chosen it'
+        '/tools must name a source it does not accept instead of drawing the "all" chip as if the reader had chosen it'
     );
     assert.doesNotMatch(toolRows("mcp"), /was not applied/);
     assert.doesNotMatch(toolRows(""), /was not applied/);
@@ -748,7 +763,7 @@ test("the shell lets a keyboard user reach the page body without walking the nav
     assert.match(
         globals,
         /:where\([^)]*\ba\b[^)]*\):focus-visible[^{]*\{[^}]*outline:/,
-        "the shared focus-visible rule must still cover anchors, or the revealed " + "skip link has no focus ring"
+        'the shared focus-visible rule must still cover anchors, or the revealed skip link has no focus ring'
     );
 });
 
@@ -769,12 +784,13 @@ test("a heading that shares a row with a sibling sits in a row that can wrap", (
     const offenders: string[] = [];
 
     for (const root of roots) {
-        for (const relative of readdirSync(root, { recursive: true })) {
+        const rootEntries = readdirSync(root, { recursive: true });
+        for (const relative of rootEntries) {
             const file = join(root, relative.toString());
             if (!file.endsWith(".ts") || !statSync(file).isFile()) continue;
             const source = readFileSync(file, "utf8");
             for (const m of source.matchAll(/"([^"]*\bflex\b[^"]*)"/gu)) {
-                if (!headingRowWithoutWrap(source, m)) continue;
+                if (!isHeadingRowWithoutWrap(source, m)) continue;
                 offenders.push(`${relative.toString()}:${source.slice(0, m.index).split("\n").length}  "${m[1]}"`);
             }
         }
@@ -797,7 +813,7 @@ a heading, and cannot wrap.
 The heading is part of the test rather than the rule because a row of two
 equal chips has nothing to starve.
 */
-function headingRowWithoutWrap(source: string, match: RegExpMatchArray): boolean {
+function isHeadingRowWithoutWrap(source: string, match: RegExpMatchArray): boolean {
     const classList = match[1] ?? "";
     if (!/\bjustify-(?:between|end)\b/u.test(classList) || !/\bitems-center\b/u.test(classList) || /\bflex-(?:wrap|col|reverse)\b/u.test(classList))
         return false;
@@ -1065,11 +1081,12 @@ test("an unobserved stat reads as an absence, not as a large measurement", () =>
 
     // A subtitle may contain an interactive display control, such as a
     // timestamp, without flattening it into a string before rendering.
+    const recentActivitySubtitle = React.createElement("span", null, "Since ", React.createElement("time", null, "recently"));
     const composed = renderToStaticMarkup(
         React.createElement(StatCard, {
             title: "Recent activity",
             value: "1",
-            subtitle: React.createElement("span", null, "Since ", React.createElement("time", null, "recently"))
+            subtitle: recentActivitySubtitle
         })
     );
     assert.match(composed, /Since <time>recently<\/time>/);
@@ -1231,7 +1248,7 @@ The gap between `:focus-visible` and `{` is matched by `[^{]*` rather than
 `\s*` because the two clauses are comma-separated in one block. Without it this
 helper goes red on a rule that is correct.
 */
-function globalFocusRingIsDeclared(): boolean {
+function isGlobalFocusRingDeclared(): boolean {
     const css = readFileSync(join(import.meta.dirname, "..", "app", "globals.css"), "utf8");
     return (
         /:where\([^)]*\ba\b[^)]*\):focus-visible[^{]*\{[^}]*outline:\s*2px solid var\(--color-accent\)/u.test(css) &&
@@ -1253,7 +1270,7 @@ test("a date field keeps its focus ring on every stop inside the control", () =>
     // is what ships: the `:focus-within` clause on the form controls is the fix, and
     // the browser's segment behaviour cannot be reproduced in `node --test`.
     const css = readFileSync(join(import.meta.dirname, "..", "app", "globals.css"), "utf8");
-    assert.ok(globalFocusRingIsDeclared(), "the canonical ring must cover both :focus-visible and the form controls' :focus-within");
+    assert.ok(isGlobalFocusRingDeclared(), "the canonical ring must cover both :focus-visible and the form controls' :focus-within");
 
     // And the clause must stay narrow. `:focus-within` on a *container* draws the
     // ring around the container: the run drawer carries `tabindex="-1"` and holds
@@ -1306,7 +1323,7 @@ test("AppNav brand link has visible keyboard focus and no unsupported status pul
     // without providing a replacement; a visible focus-visible style must be
     // present instead.
     assert.equal(brandTag.includes("focus:outline-none"), false, "AppNav brand link must not remove focus outline without a visible replacement");
-    assert.ok(globalFocusRingIsDeclared(), "the shared :focus-visible outline rule must exist for keyboard focus");
+    assert.ok(isGlobalFocusRingDeclared(), "the shared :focus-visible outline rule must exist for keyboard focus");
     // A component may still opt into its own visible ring; if it does, that ring
     // must be visible rather than `outline-none`.
     if (brandTag.includes("focus-visible:outline")) {
@@ -1344,7 +1361,7 @@ test("Breadcrumbs renders a server-renderable landmark with native ancestor link
     assert.match(anchorMarkupForHref(navMarkup, "/mcps"), />MCPs<\/a>/);
     // Ancestor link must expose a visible keyboard focus state, either through the
     // shared rule or an explicit one it carries itself.
-    assert.ok(globalFocusRingIsDeclared(), "the shared :focus-visible outline rule must exist for keyboard focus");
+    assert.ok(isGlobalFocusRingDeclared(), "the shared :focus-visible outline rule must exist for keyboard focus");
     const ancestorTag = /^<a\b[^>]*>/u.exec(anchorMarkupForHref(navMarkup, "/mcps"))?.[0] ?? "";
     assert.doesNotMatch(ancestorTag, /focus-visible:outline-none/u);
 
@@ -1755,12 +1772,14 @@ test("Agent detail separates configuration from unobserved runtime state", () =>
     // the drift surfaces as an undefined read deep in a child component rather
     // than as a type error here.
     const longName = (type: "skill" | "mcp", name: string) => (type === "skill" ? { type, name } : { type, name, server: name });
+    const longSkillName = "s".repeat(70);
+    const longMcpName = "m".repeat(70);
     const markup = renderToStaticMarkup(
         React.createElement(AgentDetailView, {
             reconciliation: AGENT_RECONCILIATION,
             agent: {
                 ...CONFIGURED_AGENT,
-                tools: [longName("skill", "s".repeat(70)), longName("mcp", "m".repeat(70))]
+                tools: [longName("skill", longSkillName), longName("mcp", longMcpName)]
             }
         })
     );
@@ -3375,14 +3394,15 @@ test("every provider verdict carries a re-check control that spins while it runs
         credential: { envKey: "LITELLM_API_KEY", configured: false }
     } as typeof unavailable;
 
-    for (const [verdict, provider] of Object.entries({
+    const providersByVerdict = Object.entries({
         Ready: ready,
         "Not observed": notObserved,
         "Cooling down": coolingDown,
         Disabled: disabled,
         "Missing CODEX_ROUTE": missingRoute,
         "Missing LITELLM_API_KEY": missingCredential
-    })) {
+    });
+    for (const [verdict, provider] of providersByVerdict) {
         const verdictMarkup = renderToStaticMarkup(
             React.createElement(ProviderStatusBadge, {
                 provider,
@@ -3762,9 +3782,7 @@ test("fetchControlApi transparently retries transient connection errors like ECO
     const fetchImpl: typeof fetch = async () => {
         callCount += 1;
         if (callCount === 1) {
-            const error = new TypeError("fetch failed");
-            Object.assign(error, { cause: { code: "ECONNREFUSED" } });
-            throw error;
+            throw new TypeError("fetch failed", { cause: { code: "ECONNREFUSED" } });
         }
         return Response.json({
             schema: "autodev-control-skills-v2",
@@ -3792,9 +3810,7 @@ test("fetchControlApiBinary transparently retries transient connection errors li
     const fetchImpl: typeof fetch = async () => {
         callCount += 1;
         if (callCount === 1) {
-            const error = new TypeError("fetch failed");
-            Object.assign(error, { cause: { code: "ECONNREFUSED" } });
-            throw error;
+            throw new TypeError("fetch failed", { cause: { code: "ECONNREFUSED" } });
         }
         return new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), {
             status: 200,
@@ -6216,7 +6232,7 @@ test("the sidebar counts the resource, not the filter that emptied it", async ()
     const originalFetch = fetch;
     process.env.AUTODEV_CONTROL_API_TOKEN = "evaluation-badge-test-token";
     process.env.AUTODEV_CONTROL_API_BASE_URL = "http://127.0.0.1:4101";
-    globalThis.fetch = async (input) => {
+    setGlobalFetch(async (input) => {
         const url = String(input);
         if (url.endsWith("/control/evaluations")) {
             return Response.json({
@@ -6248,7 +6264,7 @@ test("the sidebar counts the resource, not the filter that emptied it", async ()
             });
         }
         throw new Error(`Unexpected Evaluations page request: ${url}`);
-    };
+    });
 
     try {
         // Unfiltered: the badge is the store, which the card beside it also shows.
@@ -6267,7 +6283,7 @@ test("the sidebar counts the resource, not the filter that emptied it", async ()
         assert.match(emptied, /No evaluation results match these filters/, "and the page still says plainly that the filters matched nothing");
         assert.doesNotMatch(emptied, /title="Evaluations \(0\)"/);
     } finally {
-        globalThis.fetch = originalFetch;
+        setGlobalFetch(originalFetch);
     }
 });
 
@@ -6290,7 +6306,7 @@ test("a Control API that is reachable but slow is not reported as unreachable", 
 
     // A fetch that never settles, so the Console's own deadline is what ends it.
     let isHungRead = true;
-    globalThis.fetch = ((input: RequestInfo | URL) => {
+    setGlobalFetch(((input: RequestInfo | URL) => {
         const url = String(input);
         if (isHungRead && url.endsWith("/control/evaluations")) {
             return new Promise<Response>((_resolve, reject) => {
@@ -6298,15 +6314,14 @@ test("a Control API that is reachable but slow is not reported as unreachable", 
                 // catch is reached the way it is in production rather than by a stub
                 // that throws synchronously.
                 const timer = setTimeout(() => {
-                    const error = new Error("This operation was aborted");
-                    error.name = "AbortError";
+                    const error = new DOMException("This operation was aborted", "AbortError");
                     reject(error);
                 }, 5000);
                 void timer;
             });
         }
         throw new Error(`Unexpected Evaluations page request: ${url}`);
-    }) as typeof globalThis.fetch;
+    }) as typeof globalThis.fetch);
 
     try {
         const timedOut = await EvaluationsPage({
@@ -6337,13 +6352,13 @@ test("a Control API that is reachable but slow is not reported as unreachable", 
         // treating every read failure as a timeout. A read that fails immediately is
         // the service not being there, and it must keep saying so.
         isHungRead = false;
-        globalThis.fetch = (async (input: RequestInfo | URL) => {
+        setGlobalFetch((async (input: RequestInfo | URL) => {
             const url = String(input);
             if (url.endsWith("/control/evaluations")) {
                 throw new TypeError("fetch failed");
             }
             throw new Error(`Unexpected Evaluations page request: ${url}`);
-        }) as typeof globalThis.fetch;
+        }) as typeof globalThis.fetch);
 
         const refused = renderToStaticMarkup(await EvaluationsPage({ searchParams: Promise.resolve({}) }));
         assert.match(refused, /autodev_unreachable/, "a transport failure is still the unreachable state: " + refused.slice(0, 400));
@@ -6354,7 +6369,7 @@ test("a Control API that is reachable but slow is not reported as unreachable", 
             "and it keeps the shared advice, which is the right advice for this one"
         );
     } finally {
-        globalThis.fetch = originalFetch;
+        setGlobalFetch(originalFetch);
     }
 });
 
@@ -6377,12 +6392,12 @@ test("a refused connection says what was refused without printing the address", 
         const cause = Object.assign(new Error(`connect ${code} 127.0.0.1:4101`), {
             code
         });
-        const error = Object.assign(new TypeError("fetch failed"), { cause });
-        globalThis.fetch = (async (input: RequestInfo | URL) => {
+        const error = new TypeError("fetch failed", { cause });
+        setGlobalFetch((async (input: RequestInfo | URL) => {
             const url = String(input);
             if (url.endsWith("/control/evaluations")) throw error;
             throw new Error(`Unexpected Evaluations page request: ${url}`);
-        }) as typeof globalThis.fetch;
+        }) as typeof globalThis.fetch);
     };
 
     try {
@@ -6410,7 +6425,7 @@ test("a refused connection says what was refused without printing the address", 
         assert.doesNotMatch(refusedMarkup, /<table/);
         assert.doesNotMatch(refusedMarkup, /data-stat-grid/);
     } finally {
-        globalThis.fetch = originalFetch;
+        setGlobalFetch(originalFetch);
     }
 });
 
@@ -6428,26 +6443,25 @@ test("a write abandoned at the deadline reads the same as a read that was", asyn
     const cause = Object.assign(new Error("connect ECONNREFUSED 127.0.0.1:4101"), {
         code: "ECONNREFUSED"
     });
-    const abort = Object.assign(new TypeError("fetch failed"), { cause });
+    const abort = new TypeError("fetch failed", { cause });
 
     const hang = (): void => {
-        globalThis.fetch = ((_input: RequestInfo | URL, init?: RequestInit) =>
+        setGlobalFetch(((_input: RequestInfo | URL, init?: RequestInit) =>
             new Promise<Response>((_resolve, reject) => {
                 const signal = init?.signal;
                 if (!signal) return;
-                const abortError = new Error("This operation was aborted");
-                abortError.name = "AbortError";
+                const abortError = new DOMException("This operation was aborted", "AbortError");
                 signal.addEventListener("abort", () => reject(abortError), {
                     once: true
                 });
                 // Never settles on its own: only the reader's own deadline ends it, which
                 // is the thing under test.
-            })) as typeof globalThis.fetch;
+            })) as typeof globalThis.fetch);
     };
     const refuse = (): void => {
-        globalThis.fetch = (async () => {
+        setGlobalFetch((async () => {
             throw abort;
-        }) as typeof globalThis.fetch;
+        }) as typeof globalThis.fetch);
     };
 
     const originalFetch = fetch;
@@ -6482,7 +6496,7 @@ test("a write abandoned at the deadline reads the same as a read that was", asyn
         // the drift looked like when both messages happened to be `fetch failed`.
         assert.equal(writeRefused.message, "Nothing is listening at the configured AutoDev Control API address.");
     } finally {
-        globalThis.fetch = originalFetch;
+        setGlobalFetch(originalFetch);
     }
 });
 
@@ -6504,9 +6518,9 @@ test("an unconfigured Control API says which results it would have read", async 
     delete process.env.AUTODEV_CONTROL_API_TOKEN;
     delete process.env.AUTODEV_OPENLIT_SECRET_FILE;
     const previousFetch = fetch;
-    globalThis.fetch = (async (input: RequestInfo | URL) => {
+    setGlobalFetch((async (input: RequestInfo | URL) => {
         throw new Error(`An unconfigured read must not reach the network: ${String(input)}`);
-    }) as typeof fetch;
+    }) as typeof fetch);
 
     try {
         const markup = renderToStaticMarkup(await EvaluationsPage({}));
@@ -6520,7 +6534,7 @@ test("an unconfigured Control API says which results it would have read", async 
         assert.doesNotMatch(markup, /No evaluation results match these filters/);
         assert.doesNotMatch(markup, /Pass Rate/);
     } finally {
-        globalThis.fetch = previousFetch;
+        setGlobalFetch(previousFetch);
         restoreConsolePageEnvironment(previousEnvironment);
         rmSync(isolatedHome, { recursive: true, force: true });
     }
@@ -6555,7 +6569,7 @@ test("a trace lookup that failed says what failed and offers the way back", asyn
         process.env.AUTODEV_CONTROL_API_BASE_URL = "http://127.0.0.1:4101";
         process.env.AUTODEV_OPENLIT_USAGE_TOKEN = "evaluation-usage-test-token";
         process.env.AUTODEV_OPENLIT_USAGE_URL = "http://127.0.0.1:3000";
-        globalThis.fetch = async (input) => {
+        setGlobalFetch(async (input) => {
             const url = String(input);
             requested.push(url);
             if (url.endsWith("/control/evaluations")) {
@@ -6586,7 +6600,7 @@ test("a trace lookup that failed says what failed and offers the way back", asyn
                 return Response.json({ error: { code: "autodev_usage_trace_not_found" } }, { status: 404 });
             }
             throw new Error(`Unexpected Evaluations page request: ${url}`);
-        };
+        });
 
         // A span id that is not a span id. Nothing is requested, because nothing
         // could be: the failure is the request itself.
@@ -6625,7 +6639,7 @@ test("a trace lookup that failed says what failed and offers the way back", asyn
             );
         }
     } finally {
-        globalThis.fetch = previousFetch;
+        setGlobalFetch(previousFetch);
         restoreConsolePageEnvironment(previousEnvironment);
         rmSync(isolatedHome, { recursive: true, force: true });
     }
@@ -6650,7 +6664,7 @@ test("EvaluationsPage loads the linked trace through the Usage token and keeps p
         process.env.AUTODEV_CONTROL_API_BASE_URL = "http://127.0.0.1:4101";
         process.env.AUTODEV_OPENLIT_USAGE_TOKEN = "evaluation-usage-test-token";
         process.env.AUTODEV_OPENLIT_USAGE_URL = "http://127.0.0.1:3000";
-        globalThis.fetch = async (input, init) => {
+        setGlobalFetch(async (input, init) => {
             const url = String(input);
             requests.push({
                 url,
@@ -6699,7 +6713,7 @@ test("EvaluationsPage loads the linked trace through the Usage token and keeps p
                 });
             }
             throw new Error(`Unexpected Evaluations page request: ${url}`);
-        };
+        });
 
         const markup = renderToStaticMarkup(
             await EvaluationsPage({
@@ -6719,7 +6733,7 @@ test("EvaluationsPage loads the linked trace through the Usage token and keeps p
         assert.equal(requests[1]?.headers.get("authorization"), "Bearer evaluation-usage-test-token");
         assert.equal(markup.includes("evaluation-usage-test-token"), false);
     } finally {
-        globalThis.fetch = previousFetch;
+        setGlobalFetch(previousFetch);
         restoreConsolePageEnvironment(previousEnvironment);
         rmSync(isolatedHome, { recursive: true, force: true });
     }
@@ -6763,7 +6777,7 @@ test("the trace table marks the span the trace was opened for, and only that one
         process.env.AUTODEV_CONTROL_API_BASE_URL = "http://127.0.0.1:4101";
         process.env.AUTODEV_OPENLIT_USAGE_TOKEN = "evaluation-usage-test-token";
         process.env.AUTODEV_OPENLIT_USAGE_URL = "http://127.0.0.1:3000";
-        globalThis.fetch = async (input) => {
+        setGlobalFetch(async (input) => {
             const url = String(input);
             if (url.endsWith("/control/evaluations")) {
                 return Response.json({
@@ -6782,7 +6796,7 @@ test("the trace table marks the span the trace was opened for, and only that one
                 partial: false,
                 spans
             });
-        };
+        });
 
         const markup = renderToStaticMarkup(await EvaluationsPage({ searchParams: Promise.resolve({ spanId: root }) }));
 
@@ -6833,7 +6847,7 @@ test("the trace table marks the span the trace was opened for, and only that one
             "only the selected span is an anchor, so a link scrolls to exactly one place"
         );
     } finally {
-        globalThis.fetch = previousFetch;
+        setGlobalFetch(previousFetch);
         restoreConsolePageEnvironment(previousEnvironment);
         rmSync(isolatedHome, { recursive: true, force: true });
     }
@@ -6852,7 +6866,7 @@ test("EvaluationsPage rejects malformed trace query IDs without calling the Usag
         process.env.AUTODEV_CONTROL_API_BASE_URL = "http://127.0.0.1:4101";
         process.env.AUTODEV_OPENLIT_USAGE_TOKEN = "evaluation-usage-test-token";
         process.env.AUTODEV_OPENLIT_USAGE_URL = "http://127.0.0.1:3000";
-        globalThis.fetch = async (input) => {
+        setGlobalFetch(async (input) => {
             const url = String(input);
             if (url.endsWith("/control/evaluations")) {
                 return Response.json({
@@ -6866,7 +6880,7 @@ test("EvaluationsPage rejects malformed trace query IDs without calling the Usag
             }
             usageRequests += 1;
             throw new Error(`Unexpected trace lookup: ${url}`);
-        };
+        });
 
         const markup = renderToStaticMarkup(
             await EvaluationsPage({
@@ -6876,7 +6890,7 @@ test("EvaluationsPage rejects malformed trace query IDs without calling the Usag
         assert.match(markup, /data-trace-state="invalid-span-id"/);
         assert.equal(usageRequests, 0);
     } finally {
-        globalThis.fetch = previousFetch;
+        setGlobalFetch(previousFetch);
         restoreConsolePageEnvironment(previousEnvironment);
         rmSync(isolatedHome, { recursive: true, force: true });
     }
@@ -7229,14 +7243,13 @@ test("clearing the filters keeps the section and the run being looked for", () =
         return found;
     };
 
+    const clearedFilterMarkup = renderEvaluations({
+        evaluations: [],
+        filters: evaluationsFilters({ role: "worker" }),
+        tab: "comparisons"
+    });
     assert.deepEqual(
-        clearLinks(
-            renderEvaluations({
-                evaluations: [],
-                filters: evaluationsFilters({ role: "worker" }),
-                tab: "comparisons"
-            })
-        ),
+        clearLinks(clearedFilterMarkup),
         ["/evaluations?tab=comparisons"],
         "clearing the filters leaves the section the operator was reading"
     );
@@ -7260,8 +7273,9 @@ test("clearing the filters keeps the section and the run being looked for", () =
         "the way out of an excluded run goes to that run, not to the top of the list"
     );
 
+    const unfilteredMarkup = renderEvaluations({ evaluations: [], filters: evaluationsFilters({}) });
     assert.deepEqual(
-        clearLinks(renderEvaluations({ evaluations: [], filters: evaluationsFilters({}) })),
+        clearLinks(unfilteredMarkup),
         [],
         "there is nothing to clear, so there is no clear link"
     );
@@ -7326,7 +7340,7 @@ test("a repeated selection parameter is not a choice, and opens nothing", async 
         process.env.AUTODEV_CONTROL_API_BASE_URL = "http://127.0.0.1:4101";
         process.env.AUTODEV_OPENLIT_USAGE_TOKEN = "evaluation-usage-test-token";
         process.env.AUTODEV_OPENLIT_USAGE_URL = "http://127.0.0.1:3000";
-        globalThis.fetch = async (input) => {
+        setGlobalFetch(async (input) => {
             const url = String(input);
             if (url.endsWith("/control/evaluations")) {
                 return Response.json({
@@ -7340,7 +7354,7 @@ test("a repeated selection parameter is not a choice, and opens nothing", async 
             }
             usageRequests += 1;
             throw new Error(`Unexpected trace lookup: ${url}`);
-        };
+        });
 
         // Two valid span ids: the span id is well formed, so this is not a
         // malformed-id request -- it is two answers to one question. The page
@@ -7369,7 +7383,7 @@ test("a repeated selection parameter is not a choice, and opens nothing", async 
             "a repeated result id resolves to no selection, so no drawer opens"
         );
     } finally {
-        globalThis.fetch = previousFetch;
+        setGlobalFetch(previousFetch);
         restoreConsolePageEnvironment(previousEnvironment);
         rmSync(isolatedHome, { recursive: true, force: true });
     }
@@ -7829,7 +7843,9 @@ function elementChildrenOf(node: React.JSX.Element): React.JSX.Element[] {
     const flat: React.JSX.Element[] = [];
     const push = (child: React.ReactNode): void => {
         if (Array.isArray(child)) {
-            child.forEach(push);
+            for (const nestedChild of child) {
+                push(nestedChild);
+            }
             return;
         }
         if (
@@ -7946,6 +7962,15 @@ test("nothing on this page nests in a way the HTML parser rewrites", () => {
     // five nestings measured to be rewritten. A table of rules nothing exercises
     // is a comment that looks like a check.
     const element = (type: string, children: React.ReactNode): React.JSX.Element => React.createElement(type, null, children) as React.JSX.Element;
+    const invalidCell = element("div", "x");
+    const invalidRow = element("tr", invalidCell);
+    const nestedInvalidTable = element("table", element("tbody", invalidRow));
+    const preservedDefinitionList = element("dl", element("div", element("dt", "x")));
+    const preservedInlineContent = element("div", element("p", element("span", "x")));
+    const preservedCell = element("td", "x");
+    const preservedRow = element("tr", preservedCell);
+    const preservedBody = element("tbody", preservedRow);
+    const preservedTableCell = element("table", preservedBody);
     const rewrites = [
         { parent: "p", child: "div", tree: element("p", element("div", "x")) },
         {
@@ -7961,7 +7986,7 @@ test("nothing on this page nests in a way the HTML parser rewrites", () => {
         {
             parent: "tr",
             child: "div",
-            tree: element("table", element("tbody", element("tr", element("div", "x"))))
+            tree: nestedInvalidTable
         },
         {
             parent: "a",
@@ -7981,9 +8006,9 @@ test("nothing on this page nests in a way the HTML parser rewrites", () => {
     // cause a mismatch; a rule that flagged it would be reported as a defect.
     for (const tree of [
         element("ul", element("li", "x")),
-        element("dl", element("div", element("dt", "x"))),
-        element("div", element("p", element("span", "x"))),
-        element("table", element("tbody", element("tr", element("td", "x"))))
+        preservedDefinitionList,
+        preservedInlineContent,
+        preservedTableCell
     ]) {
         assert.deepEqual(parserRewritesIn(tree), [], "markup the parser preserves must not be reported");
     }
@@ -8109,7 +8134,7 @@ test("every link whose destination is the history table names an element that is
     // silence the case where the group simply did not participate, which is a
     // selector that stopped matching and not a value.
     const captured = (re: RegExp, markup: string): string[] =>
-        [...markup.matchAll(re)].flatMap((match) => (match[1] === undefined ? [] : [match[1]]));
+        markup.matchAll(re).flatMap((match) => (match[1] === undefined ? [] : [match[1]])).toArray();
 
     const listPage = renderEvaluations({
         evaluations: rows,
@@ -8309,18 +8334,18 @@ test("every link whose destination is the history table names an element that is
     // The pager emits `aria-label` before `href`, so `/<a href="/` matches its
     // steps never and reports zero of them -- which reads as "the pager is gone"
     // rather than as a selector that is wrong.
-    const hrefsOnLinks = (markup: string, wanted: RegExp): string[] =>
-        Array.from(markup.matchAll(/<a\b[^>]*>/g), (match) => match[0])
+    const hrefsOnLinks = (wanted: RegExp): string[] =>
+        Array.from(listPage.matchAll(/<a\b[^>]*>/g), (match) => match[0])
             .filter((tag) => wanted.test(tag))
             .flatMap((tag) => captured(/href="([^"]*)"/g, tag));
 
-    const rowLinks = hrefsOnLinks(listPage, /\?result=/);
+    const rowLinks = hrefsOnLinks(/\?result=/);
     assert.ok(rowLinks.length > 0, "the history table links to its rows");
     for (const href of rowLinks) {
         assert.ok(href.endsWith("#evaluation-detail-drawer"), `${href} opens a run, so it names the drawer rather than the history heading`);
     }
     // And the other way round: a step along the list is not the drawer.
-    const steps = hrefsOnLinks(listPage, /data-evaluations-page-step=/);
+    const steps = hrefsOnLinks(/data-evaluations-page-step=/);
     assert.ok(steps.length > 0, "the pager's steps are on this page");
     for (const href of steps) {
         assert.ok(href.endsWith("#evaluation-history"), `${href} moves along the list, so it names the history heading`);
@@ -8435,7 +8460,7 @@ test("a page past the end clamps to the last page, however far past it is", asyn
     const originalFetch = fetch;
     process.env.AUTODEV_CONTROL_API_TOKEN = "evaluation-page-clamp-test-token";
     process.env.AUTODEV_CONTROL_API_BASE_URL = "http://127.0.0.1:4101";
-    globalThis.fetch = async (input) => {
+    setGlobalFetch(async (input) => {
         if (String(input).endsWith("/control/evaluations")) {
             return Response.json({
                 schema: "autodev-control-evaluations-v1",
@@ -8454,7 +8479,7 @@ test("a page past the end clamps to the last page, however far past it is", asyn
             });
         }
         throw new Error(`Unexpected Evaluations page request: ${String(input)}`);
-    };
+    });
 
     try {
         const render = async (query: Record<string, string>) => renderToStaticMarkup(await EvaluationsPage({ searchParams: Promise.resolve(query) }));
@@ -8469,7 +8494,7 @@ test("a page past the end clamps to the last page, however far past it is", asyn
         assert.match(second, /Rows 51–100 of 120 in this view/);
         assert.match(second, /data-evaluations-page="2"/);
     } finally {
-        globalThis.fetch = originalFetch;
+        setGlobalFetch(originalFetch);
     }
 });
 
@@ -8491,7 +8516,7 @@ test("a page parameter that is not a page resolves to the first one", () => {
     // answer that contradicts the rule, silently, with nothing on the page to say
     // the request was discarded rather than clamped.
     for (const value of ["99", "100000", "9".repeat(64)]) {
-        assert.equal(resolveEvaluationsPage(value), Number.parseInt(value), `${value.length} digits is still a page, not a malformed one`);
+        assert.equal(resolveEvaluationsPage(value), Number(value), `${value.length} digits is still a page, not a malformed one`);
     }
 });
 
@@ -9389,12 +9414,12 @@ test("fetchEvaluations rejects a response whose size claims contradict its rows"
         passed: true,
         timestamp: "2026-10-05T12:00:00.000Z"
     });
-    const envelope = (totalEvaluations: number, truncated: boolean, evaluations: unknown[]) => ({
+    const envelope = (totalEvaluations: number, isTruncated: boolean, evaluations: unknown[]) => ({
         schema: "autodev-control-evaluations-v1",
         source: "openlit_evaluation",
         readOnly: true,
         totalEvaluations,
-        truncated,
+        truncated: isTruncated,
         evaluations
     });
     const read = async (body: unknown) =>
@@ -9434,13 +9459,13 @@ test("fetchEvaluations rejects a response whose size claims contradict its rows"
     const originalFetch = fetch;
     process.env.AUTODEV_CONTROL_API_TOKEN = "evaluations-total-test-token";
     process.env.AUTODEV_CONTROL_API_BASE_URL = "http://127.0.0.1:4101";
-    globalThis.fetch = (async (input: RequestInfo | URL) => {
+    setGlobalFetch((async (input: RequestInfo | URL) => {
         const url = String(input);
         if (url.endsWith("/control/evaluations")) {
             return Response.json(envelope(1, false, [row("a"), row("b")]));
         }
         throw new Error(`Unexpected Evaluations page request: ${url}`);
-    }) as typeof fetch;
+    }) as typeof fetch);
 
     try {
         const markup = renderToStaticMarkup(await EvaluationsPage({}));
@@ -9456,7 +9481,7 @@ test("fetchEvaluations rejects a response whose size claims contradict its rows"
             "and it is not the successful empty result the target state forbids"
         );
     } finally {
-        globalThis.fetch = originalFetch;
+        setGlobalFetch(originalFetch);
     }
 });
 
@@ -11101,7 +11126,8 @@ test("an empty list names its resource instead of inheriting a generic sentence"
     const featuresDirectory = join(import.meta.dirname, "..", "src", "features");
     const scanned: string[] = [];
     const offenders: string[] = [];
-    for (const relative of readdirSync(featuresDirectory, { recursive: true })) {
+    const featureEntries = readdirSync(featuresDirectory, { recursive: true });
+    for (const relative of featureEntries) {
         const file = join(featuresDirectory, relative.toString());
         if (!file.endsWith(".ts") || !statSync(file).isFile()) continue;
         scanned.push(file);
@@ -11440,11 +11466,11 @@ test("a skill that reached the catalog but reached no agent says so", () => {
 });
 
 test("Pagination reports the rows on the page and offers only the directions that exist", () => {
-    const at = (offset: number, limit: number, total: number): React.JSX.Element | null =>
+    const at = (offset: number, total: number): React.JSX.Element | null =>
         Pagination({
             label: "Records",
             offset,
-            limit,
+            limit: 50,
             total,
             hrefForOffset: (next: number) => `/memory?offset=${next}`
         }) as React.JSX.Element | null;
@@ -11458,8 +11484,8 @@ test("Pagination reports the rows on the page and offers only the directions tha
     assert.equal(pageRangeLabel({ offset: 500, limit: 50, total: 120 }), "No rows on this page");
 
     // A collection that fits in one page needs no bar at all.
-    assert.equal(at(0, 50, 12), null);
-    assert.equal(at(0, 50, 50), null);
+    assert.equal(at(0, 12), null);
+    assert.equal(at(0, 50), null);
 
     // The pages themselves. A short collection shows every page; a long one
     // shows the first, the last, and a window around the page the operator is
@@ -11472,7 +11498,7 @@ test("Pagination reports the rows on the page and offers only the directions tha
     assert.deepEqual(pagesOf({ offset: 0, limit: 50, total: 1204 }), [1, 2, "gap", 25]);
     assert.deepEqual(pagesOf({ offset: 600, limit: 50, total: 1204 }), [1, "gap", 12, 13, 14, "gap", 25]);
 
-    const middle = renderToStaticMarkup(at(50, 50, 120)) ?? "";
+    const middle = renderToStaticMarkup(at(50, 120)) ?? "";
     assert.match(middle, /aria-label="Records pagination"/);
     assert.match(middle, /51–100 of 120/);
     assert.match(middle, /<a\b(?=[^>]*href="\/memory\?offset=0")(?=[^>]*rel="prev")[^>]*>/u);
@@ -11480,24 +11506,24 @@ test("Pagination reports the rows on the page and offers only the directions tha
 
     // The strip links to the pages, and every one of them is an exact multiple
     // of the page size -- the grid the URL resolver snaps an offset to.
-    const strip = renderToStaticMarkup(at(50, 50, 120)) ?? "";
+    const strip = renderToStaticMarkup(at(50, 120)) ?? "";
     assert.match(strip, /<span aria-current="page"[^>]*>2<\/span>/u);
     assert.match(strip, /<a\b(?=[^>]*href="\/memory\?offset=0")(?=[^>]*aria-label="Page 1")[^>]*>/u);
     assert.match(strip, /<a\b(?=[^>]*href="\/memory\?offset=100")(?=[^>]*aria-label="Page 3")[^>]*>/u);
 
     // The unavailable direction is inert text, not a dead link a keyboard
     // operator could focus and find did nothing.
-    const first = renderToStaticMarkup(at(0, 50, 120)) ?? "";
+    const first = renderToStaticMarkup(at(0, 120)) ?? "";
     assert.match(first, /<span aria-disabled="true"[^>]*>Previous<\/span>/);
     assert.match(first, /<a\b(?=[^>]*href="\/memory\?offset=50")(?=[^>]*rel="next")[^>]*>/u);
 
-    const last = renderToStaticMarkup(at(100, 50, 120)) ?? "";
+    const last = renderToStaticMarkup(at(100, 120)) ?? "";
     assert.match(last, /<span aria-disabled="true"[^>]*>Next<\/span>/);
     assert.match(last, /<a\b(?=[^>]*href="\/memory\?offset=50")(?=[^>]*rel="prev")[^>]*>/u);
 
     // Past the end of a collection too small to paginate, the bar survives to
     // carry the way back.
-    const pastEnd = renderToStaticMarkup(at(100, 50, 12)) ?? "";
+    const pastEnd = renderToStaticMarkup(at(100, 12)) ?? "";
     assert.match(pastEnd, /No rows on this page/);
     assert.match(pastEnd, /<a\b(?=[^>]*href="\/memory\?offset=50")(?=[^>]*rel="prev")[^>]*>/u);
 });
@@ -12443,6 +12469,7 @@ test("a Disabled role preserves its exact assignment while provider discovery is
 });
 
 test("ProvidersView Models tab puts each model's toggle next to the model", () => {
+    const liveModelCounts = Object.fromEntries(MODELS_FIXTURE.models.map((model, index) => [`${model.provider}/${model.id}`, index + 1]));
     const markup = renderToStaticMarkup(
         React.createElement(ProvidersView, {
             modelDiscovery: PROVIDER_MODEL_DISCOVERY_FIXTURE,
@@ -12467,7 +12494,7 @@ test("ProvidersView Models tab puts each model's toggle next to the model", () =
                     byWorkspace: {},
                     byProviderRole: {},
                     byModelRole: {},
-                    byModel: Object.fromEntries(MODELS_FIXTURE.models.map((model, index) => [`${model.provider}/${model.id}`, index + 1])),
+                    byModel: liveModelCounts,
                     missingProvider: 0,
                     missingModel: 0
                 }
@@ -12863,11 +12890,11 @@ async function withControlRouteEnvironment(token: string, fetchImpl: typeof fetc
     const saved = Object.fromEntries(CONTROL_ROUTE_ENV_KEYS.map((key) => [key, process.env[key]]));
     process.env.AUTODEV_CONTROL_API_TOKEN = token;
     process.env.AUTODEV_CONTROL_API_BASE_URL = "http://127.0.0.1:4101";
-    globalThis.fetch = fetchImpl;
+    setGlobalFetch(fetchImpl);
     try {
         await run();
     } finally {
-        globalThis.fetch = previousFetch;
+        setGlobalFetch(previousFetch);
         for (const key of CONTROL_ROUTE_ENV_KEYS) {
             const value = saved[key];
             if (value === undefined) delete process.env[key];
@@ -14068,54 +14095,6 @@ test("ToolDetailView surfaces observed historical use and falls back to Unavaila
     assert.match(unavailableMarkup, /Usage telemetry unavailable/);
 });
 
-/**
-Purge erases a raw experience envelope irreversibly. Even with the
-allowlisted AppNav island, purge remains a server-rendered form action: the
-confirmation cannot depend on window.confirm or a disabled-until-checked
-button; it has to be a field the route refuses to act without. These tests pin
-that the route only forwards a purge with an experience id, a Runtime-accepted
-reason, and explicit confirmation.
-*/
-function memoryPurgeRequest(fields: Record<string, string>): NextRequest {
-    return new NextRequest("http://console.test/api/memory", {
-        method: "POST",
-        headers: {
-            origin: "http://console.test",
-            host: "console.test",
-            "sec-fetch-site": "same-origin",
-            "content-type": "application/x-www-form-urlencoded"
-        },
-        body: new URLSearchParams(fields).toString()
-    });
-}
-
-async function withMemoryRoute(
-    run: (requests: { url: string; method: string; body: string }[]) => Promise<void>,
-    respond: () => Response = () => Response.json({ purged: true }, { status: 200 })
-): Promise<void> {
-    const previousFetch = fetch;
-    const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
-    const token = "p".repeat(64);
-    process.env.AUTODEV_CONTROL_API_TOKEN = token;
-    const requests: { url: string; method: string; body: string }[] = [];
-    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
-        const request = input as Request;
-        requests.push({
-            url: String(request.url ?? input),
-            method: init?.method ?? "GET",
-            body: String(init?.body ?? "")
-        });
-        return respond();
-    }) as typeof fetch;
-
-    try {
-        await run(requests);
-    } finally {
-        globalThis.fetch = previousFetch;
-        if (previousToken === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;
-        else process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;
-    }
-}
 
 test("the generic Runtime refusal makes no claim about why", async () => {
     // The one sentence that covers an unrecognised failure must not name a
@@ -14366,12 +14345,11 @@ test("a catalog row missing the fields its view reads fails closed instead of th
     // --- nested record is nullable, but omitting the key yields `undefined`,
     // --- which is not `null`, so the badge's `!== null` test passes and the
     // --- read throws. This one crashed /providers in the browser sweep.
-    const providerRole = (overrides: Record<string, unknown> = {}) => ({
+    const providerRole = () => ({
         priority: 1,
         model: "anthropic/claude",
         mutable: false,
-        convergence: reconciliation,
-        ...overrides
+        convergence: reconciliation
     });
     const providerRow = {
         id: "anthropic",
@@ -14471,20 +14449,16 @@ test("a catalog row missing the fields its view reads fails closed instead of th
         policy,
         rolePermissions: {}
     });
-    assert.equal((await fetchPermissions(config, serve(permissionsEnvelope(policyRow)))).kind, "ok", "a complete policy is accepted");
-    assert.equal(
-        (
-            await fetchPermissions(
-                config,
-                serve({
-                    ...permissionsEnvelope(policyRow),
-                    readOnly: false
-                })
-            )
-        ).kind,
-        "invalid-response",
-        "a writable Permissions response must not reach the read-only view"
+    const completePolicy = await fetchPermissions(config, serve(permissionsEnvelope(policyRow)));
+    assert.equal(completePolicy.kind, "ok", "a complete policy is accepted");
+    const writablePolicy = await fetchPermissions(
+        config,
+        serve({
+            ...permissionsEnvelope(policyRow),
+            readOnly: false
+        })
     );
+    assert.equal(writablePolicy.kind, "invalid-response", "a writable Permissions response must not reach the read-only view");
     for (const dropped of ["approvalPolicy", "approvalsReviewer", "webSearch"]) {
         const incomplete = await fetchPermissions(config, serve(permissionsEnvelope({ ...policyRow, [dropped]: undefined })));
         assert.equal(incomplete.kind, "invalid-response", `a policy without "${dropped}" must not reach the view`);
@@ -14505,16 +14479,15 @@ test("a catalog row missing the fields its view reads fails closed instead of th
     // contract falls back to an empty one. The response has to say whether the
     // contract was read, or the Console cannot tell an empty matrix set from a
     // contract that declares no role.
+    const unreadPermissionsContract = await fetchPermissions(
+        config,
+        serve({
+            ...permissionsEnvelope(policyRow),
+            executionContractObserved: undefined
+        })
+    );
     assert.equal(
-        (
-            await fetchPermissions(
-                config,
-                serve({
-                    ...permissionsEnvelope(policyRow),
-                    executionContractObserved: undefined
-                })
-            )
-        ).kind,
+        unreadPermissionsContract.kind,
         "invalid-response",
         "a permissions response that does not say whether the contract was read must not reach the view"
     );
@@ -14576,7 +14549,8 @@ test("a catalog row missing the fields its view reads fails closed instead of th
     // The runs are null when the Actions read did not happen and a list when it
     // did, so the guard answers both. A third shape is not a shape the contract
     // has, and a runs field the Console cannot read must fail closed.
-    assert.equal((await fetchGithubWorkflows(config, serve({ ...githubEnvelope([workflowRow]), recentRuns: "none" }))).kind, "invalid-response");
+    const invalidRecentRuns = await fetchGithubWorkflows(config, serve({ ...githubEnvelope([workflowRow]), recentRuns: "none" }));
+    assert.equal(invalidRecentRuns.kind, "invalid-response");
     // Stats were checked only as "a record", so an *empty* one reached the view:
     // `Math.round(stats.successRate * 100)` published `NaN%` and `totalRuns` drew
     // an empty stat card. An unreadable projection must fail closed instead.
@@ -14588,11 +14562,8 @@ test("a catalog row missing the fields its view reads fails closed instead of th
         cancelledRuns: 0,
         successRate: 0.83
     };
-    assert.equal(
-        (await fetchGithubWorkflows(config, serve({ ...githubEnvelope([workflowRow]), stats: statsRow }))).kind,
-        "ok",
-        "a complete stats projection is accepted"
-    );
+    const completeStats = await fetchGithubWorkflows(config, serve({ ...githubEnvelope([workflowRow]), stats: statsRow }));
+    assert.equal(completeStats.kind, "ok", "a complete stats projection is accepted");
     for (const dropped of ["totalRuns", "successfulRuns", "failedRuns", "inProgressRuns", "cancelledRuns", "successRate"]) {
         const incomplete = await fetchGithubWorkflows(
             config,
@@ -14604,19 +14575,14 @@ test("a catalog row missing the fields its view reads fails closed instead of th
         assert.equal(incomplete.kind, "invalid-response", `stats without "${dropped}" must not reach the view`);
     }
     // A null rate is an observed absence, not a missing one.
-    assert.equal(
-        (
-            await fetchGithubWorkflows(
-                config,
-                serve({
-                    ...githubEnvelope([workflowRow]),
-                    stats: { ...statsRow, successRate: null }
-                })
-            )
-        ).kind,
-        "ok",
-        "a null success rate is a real reading"
+    const nullSuccessRate = await fetchGithubWorkflows(
+        config,
+        serve({
+            ...githubEnvelope([workflowRow]),
+            stats: { ...statsRow, successRate: null }
+        })
     );
+    assert.equal(nullSuccessRate.kind, "ok", "a null success rate is a real reading");
     for (const dropped of ["name", "path", "events", "schedules"]) {
         const incomplete = await fetchGithubWorkflows(config, serve(githubEnvelope([{ ...workflowRow, [dropped]: undefined }])));
         assert.equal(incomplete.kind, "invalid-response", `a workflow row without "${dropped}" must not reach the view`);
@@ -14770,7 +14736,7 @@ function installedSubmitListener(): (event: { target: unknown }) => void {
 }
 
 function changedSelect(
-    marked: boolean,
+    isMarked: boolean,
     options: { disabled?: boolean; tagName?: string; form?: boolean } = {}
 ): { target: unknown; submissions: () => number } {
     let submissions = 0;
@@ -14778,7 +14744,7 @@ function changedSelect(
         target: {
             tagName: options.tagName ?? "SELECT",
             disabled: options.disabled ?? false,
-            getAttribute: (name: string) => (name === "data-submit-on-change" && marked ? "true" : null),
+            getAttribute: (name: string) => (name === "data-submit-on-change" && isMarked ? "true" : null),
             form:
                 options.form === false
                     ? null
@@ -14901,7 +14867,9 @@ test("GET FilterBar submit cancels native document navigation", async () => {
         currentUrl: "http://console.test/usage?old=1",
         router: {
             prefetch: () => {},
-            push: (href) => pushes.push(href),
+            push: (href) => {
+                pushes.push(href);
+            },
             replace: () => assert.fail("a filter uses push, not replace"),
             refresh: () => refreshes++
         }
@@ -14996,7 +14964,9 @@ test("POST mutation submit cancels native navigation and preserves FormData", as
         router: {
             prefetch: () => {},
             push: () => assert.fail("a mutation return uses replace, not push"),
-            replace: (href) => replacements.push(href),
+            replace: (href) => {
+                replacements.push(href);
+            },
             refresh: () => refreshes++
         }
     });
@@ -15196,7 +15166,8 @@ test("no feature view hand-types a GET form: filter state belongs to FilterBar",
     // fails at the source rather than leaving it to a reviewer's eye.
     const featuresDirectory = join(import.meta.dirname, "..", "src", "features");
     const offenders: string[] = [];
-    for (const relative of readdirSync(featuresDirectory, { recursive: true })) {
+    const featureEntries = readdirSync(featuresDirectory, { recursive: true });
+    for (const relative of featureEntries) {
         const file = join(featuresDirectory, relative.toString());
         if (!file.endsWith(".ts") || !statSync(file).isFile()) continue;
         const source = readFileSync(file, "utf8");
@@ -15222,7 +15193,8 @@ test("no feature view hand-types a submit button: the Button vocabulary is share
     // specifically about submit buttons, which the shared Button owns.
     const featuresDirectory = join(import.meta.dirname, "..", "src", "features");
     const offenders: string[] = [];
-    for (const relative of readdirSync(featuresDirectory, { recursive: true })) {
+    const featureEntries = readdirSync(featuresDirectory, { recursive: true });
+    for (const relative of featureEntries) {
         const file = join(featuresDirectory, relative.toString());
         if (!file.endsWith(".ts") || !statSync(file).isFile()) continue;
         const source = readFileSync(file, "utf8");
@@ -15287,7 +15259,8 @@ test("no feature view re-copies the selected-item drawer surface", () => {
     // rebuilding the drawer instead of using it.
     const featuresDirectory = join(import.meta.dirname, "..", "src", "features");
     const offenders: string[] = [];
-    for (const relative of readdirSync(featuresDirectory, { recursive: true })) {
+    const featureEntries = readdirSync(featuresDirectory, { recursive: true });
+    for (const relative of featureEntries) {
         const file = join(featuresDirectory, relative.toString());
         if (!file.endsWith(".ts") || !statSync(file).isFile()) continue;
         const source = readFileSync(file, "utf8");
@@ -15364,7 +15337,8 @@ test("no feature view hand-types a code or config surface", () => {
     const featuresDirectory = join(import.meta.dirname, "..", "src", "features");
     const offenders: string[] = [];
     const surface = /createElement\(\s*"(?:pre|textarea)"\s*,\s*\{([^}]*)\}/gsu;
-    for (const relative of readdirSync(featuresDirectory, { recursive: true })) {
+    const featureEntries = readdirSync(featuresDirectory, { recursive: true });
+    for (const relative of featureEntries) {
         const file = join(featuresDirectory, relative.toString());
         if (!file.endsWith(".ts") || !statSync(file).isFile()) continue;
         const source = readFileSync(file, "utf8");
@@ -15420,7 +15394,8 @@ test("no feature view hand-types an empty state", () => {
     // which had drifted to a different font size.
     const featuresDirectory = join(import.meta.dirname, "..", "src", "features");
     const offenders: string[] = [];
-    for (const relative of readdirSync(featuresDirectory, { recursive: true })) {
+    const featureEntries = readdirSync(featuresDirectory, { recursive: true });
+    for (const relative of featureEntries) {
         const file = join(featuresDirectory, relative.toString());
         if (!file.endsWith(".ts") || !statSync(file).isFile()) continue;
         const source = readFileSync(file, "utf8");
@@ -15448,7 +15423,8 @@ test("one grid ladder: every card row and labelled-fact row resolves its columns
 
     const featuresDirectory = join(import.meta.dirname, "..", "src", "features");
     const offenders: string[] = [];
-    for (const relative of readdirSync(featuresDirectory, { recursive: true })) {
+    const featureEntries = readdirSync(featuresDirectory, { recursive: true });
+    for (const relative of featureEntries) {
         const name = relative.toString();
         if (EXEMPT.has(name)) continue;
         const file = join(featuresDirectory, name);
@@ -15457,8 +15433,7 @@ test("one grid ladder: every card row and labelled-fact row resolves its columns
         for (const m of source.matchAll(/className:\s*(["'`])([^"'`]*)\1/g)) {
             // `gridRowClass` and the two shared grids are the ladder itself. Anything
             // else carrying a `grid-cols-` step is a view choosing its own.
-            if (!/(^|\s)grid-cols-[\d]/.test(m[2] ?? "")) continue;
-            if (source.includes("components/panels/DetailGrid")) continue;
+            if (!/(^|\s)grid-cols-[\d]/.test(m[2] ?? "") || source.includes("components/panels/DetailGrid")) continue;
             offenders.push(`${name}: ${m[2] ?? ""}`);
         }
     }
@@ -15492,7 +15467,8 @@ test("every labelled fact has one implementation, and 'Not observed' has one spe
     const featuresDirectory = join(import.meta.dirname, "..", "src", "features");
     const detailCopies: string[] = [];
     const labelCopies: string[] = [];
-    for (const relative of readdirSync(featuresDirectory, { recursive: true })) {
+    const featureEntries = readdirSync(featuresDirectory, { recursive: true });
+    for (const relative of featureEntries) {
         const name = relative.toString();
         const file = join(featuresDirectory, name);
         if (!file.endsWith(".ts") || !statSync(file).isFile()) continue;
@@ -15608,7 +15584,8 @@ test("one page rhythm: every view body stacks its sections through the shared cl
     // not need to guess from the gap value.
     const featuresDirectory = join(import.meta.dirname, "..", "src", "features");
     const offenders: string[] = [];
-    for (const relative of readdirSync(featuresDirectory, { recursive: true })) {
+    const featureEntries = readdirSync(featuresDirectory, { recursive: true });
+    for (const relative of featureEntries) {
         const name = relative.toString();
         const file = join(featuresDirectory, name);
         if (!file.endsWith(".ts") || !statSync(file).isFile()) continue;
@@ -15664,7 +15641,8 @@ test("Console source names values only through the theme", () => {
     const inlineRoles: string[] = [];
     const numberedShade =
         /\b(?:bg|text|border|ring|outline|divide|from|to|via|fill|stroke|shadow|accent|caret|decoration|placeholder)-(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose|white|black)-[0-9]/gu;
-    for (const relative of readdirSync(sourceDirectory, { recursive: true })) {
+    const sourceEntries = readdirSync(sourceDirectory, { recursive: true });
+    for (const relative of sourceEntries) {
         const name = relative.toString();
         const file = join(sourceDirectory, name);
         if (!/\.tsx?$/u.test(file) || !statSync(file).isFile()) continue;
@@ -15711,15 +15689,15 @@ test("the monospace family has one spelling per role", () => {
     );
     const FEATURES = join(import.meta.dirname, "..", "src", "features");
     const offenders: string[] = [];
-    for (const relative of readdirSync(FEATURES, { recursive: true })) {
+    const featureEntries = readdirSync(FEATURES, { recursive: true });
+    for (const relative of featureEntries) {
         const name = relative.toString();
         const file = join(FEATURES, name);
         if (!file.endsWith(".ts") || !statSync(file).isFile()) continue;
         const source = readFileSync(file, "utf8");
         for (const m of source.matchAll(/className:\s*(["'`])((?:[^"'`\\]|\\.)*)\1/g)) {
             const value = (m[2] ?? "").trim();
-            if (value.includes("${")) continue; // composed at runtime
-            if (!CANONICAL.has([...new Set(value.split(/\s+/))].sort(compareStrings).join(" "))) continue;
+            if (value.includes("${") || !CANONICAL.has([...new Set(value.split(/\s+/))].sort(compareStrings).join(" "))) continue;
             offenders.push(`${name}: ${value}`);
         }
     }
@@ -15819,10 +15797,12 @@ test("nothing truncates text it cannot give back", () => {
     // own file is the only place those utilities appear at all.
     const shapes = allSharedShapeClasses(roots);
     for (const root of roots) {
-        for (const relative of readdirSync(root, { recursive: true })) {
+        const rootEntries = readdirSync(root, { recursive: true });
+        for (const relative of rootEntries) {
             const file = join(root, relative.toString());
             if (!file.endsWith(".ts") || !statSync(file).isFile() || SHAPE_OWNERS.has(relative.toString())) continue;
-            for (const line of unrecoverableTruncations(readFileSync(file, "utf8"), shapes)) {
+            const truncatedLines = unrecoverableTruncations(readFileSync(file, "utf8"), shapes);
+        for (const line of truncatedLines) {
                 offenders.push(`${relative}:${line}`);
             }
         }
@@ -15862,7 +15842,7 @@ function unrecoverableTruncations(source: string, shapes: ReadonlyMap<string, re
         const line = source.slice(0, at).split("\n").length;
         const written = writtenClassName(properties);
         const composed = [...shapes].filter(([name]) => written.includes(`\${${name}}`)).flatMap(([, values]) => values);
-        const cuts = cutsItsOwnText(written) || composed.some((v) => cutsItsOwnText(v));
+        const cuts = doesCutItsOwnText(written) || composed.some((v) => doesCutItsOwnText(v));
         const isTitled = /\btitle:/u.test(properties);
         const isTitledAbove = open.some((frame) => /\btitle:/u.test(frame.props));
         if (cuts && !isTitled && !isTitledAbove) {
@@ -15894,7 +15874,8 @@ quietly preferring one of them is how a composed shape slips through again.
 function allSharedShapeClasses(roots: readonly string[]): ReadonlyMap<string, readonly string[]> {
     const shapes = new Map<string, string[]>();
     for (const root of roots) {
-        for (const relative of readdirSync(root, { recursive: true })) {
+        const rootEntries = readdirSync(root, { recursive: true });
+        for (const relative of rootEntries) {
             const file = join(root, relative.toString());
             if (!file.endsWith(".ts") || !statSync(file).isFile()) continue;
             // Comments are stripped first, because a shape constant is allowed to
@@ -15925,7 +15906,7 @@ because `inline-flex` blockifies to `flex` as a flex item, `text-overflow`
 does not apply to it. Either utility inside a longer utility name is not the
 utility this is about, so both are matched on word boundaries.
 */
-function cutsItsOwnText(classList: string): boolean {
+function doesCutItsOwnText(classList: string): boolean {
     const bare = (utility: string): RegExp => new RegExp(String.raw`(^|\s)${utility}(\s|$)`, "u");
     if (bare("truncate").test(classList)) return true;
     return bare("whitespace-nowrap").test(classList) && (bare("max-w-full").test(classList) || bare("overflow-hidden").test(classList));
@@ -16026,7 +16007,8 @@ function importedNames(source: string): Set<string> {
         if (open === -1) continue;
         const close = matchingBrace(source, open);
         if (close === -1) continue;
-        for (const part of source.slice(open + 1, close).split(",")) {
+        const parts = source.slice(open + 1, close).split(",");
+        for (const part of parts) {
             const name = part.trim().replace(/^type\s+/u, "");
             if (name.length > 0) names.add(name);
         }
@@ -16048,7 +16030,8 @@ test("no feature view calls a shared component as a plain function", () => {
     // platform global such as URLSearchParams is not mistaken for a component.
     const featuresDirectory = join(import.meta.dirname, "..", "src", "features");
     const offenders: string[] = [];
-    for (const relative of readdirSync(featuresDirectory, { recursive: true })) {
+    const featureEntries = readdirSync(featuresDirectory, { recursive: true });
+    for (const relative of featureEntries) {
         const file = join(featuresDirectory, relative.toString());
         if (!file.endsWith(".ts") || !statSync(file).isFile()) continue;
         const source = readFileSync(file, "utf8");
@@ -16073,7 +16056,8 @@ test("client behavior stays in explicitly approved interaction islands", () => {
     const roots = ["app", "src"];
     const files: string[] = [];
     const collect = (directory: string): void => {
-        for (const relative of readdirSync(directory, { recursive: true })) {
+        const directoryEntries = readdirSync(directory, { recursive: true });
+        for (const relative of directoryEntries) {
             const file = join(directory, relative.toString());
             if (!file.endsWith(".ts") && !file.endsWith(".tsx")) continue;
             files.push(file);
@@ -16243,7 +16227,7 @@ test("client behavior stays in explicitly approved interaction islands", () => {
         }
     }
 
-    const approvedClientPaths = [...approvedClientModules.keys()].sort(compareStrings);
+    const approvedClientPaths = approvedClientModules.keys().toArray().sort(compareStrings);
     assert.deepEqual(
         clientDirective.sort(compareStrings),
         approvedClientPaths,
@@ -16869,7 +16853,7 @@ test("the MCP declaration route writes the server's launch configuration through
             sameOriginFormRequest(
                 "/api/mcps/openaiDeveloperDocs",
                 new URLSearchParams({
-                    expectedRevision: "a".repeat(64),
+                    expectedRevision: MCP_DECLARATION_REVISION,
                     command: "",
                     args: "",
                     cwd: "",
@@ -16937,7 +16921,7 @@ test("the MCP declaration route reports the Runtime's refusal as the outcome it 
                 sameOriginFormRequest(
                     "/api/mcps/openaiDeveloperDocs",
                     new URLSearchParams({
-                        expectedRevision: "a".repeat(64),
+                        expectedRevision: MCP_DECLARATION_REVISION,
                         command: "",
                         args: "",
                         cwd: "",
@@ -16976,7 +16960,7 @@ test("the MCP declaration route refuses a request that is not same-origin before
             sameOriginFormRequest(
                 "/api/mcps/openaiDeveloperDocs",
                 new URLSearchParams({
-                    expectedRevision: "a".repeat(64),
+                    expectedRevision: MCP_DECLARATION_REVISION,
                     command: "",
                     args: "",
                     cwd: "",

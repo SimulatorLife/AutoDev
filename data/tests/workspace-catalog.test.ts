@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { compareStrings } from "@simulatorlife/autodev-core";
 
 import {
+    doesWorkspaceAdmitRole,
     listEnabled,
     loadWorkspaceCatalog,
     parseWorkspaceCatalog,
@@ -17,7 +18,6 @@ import {
     resolveTarget,
     WORKSPACE_CATALOG_SCHEMA,
     WORKSPACE_ID_PATTERN,
-    workspaceAdmitsRole,
     WorkspaceCatalogError
 } from "../src/config/workspace-catalog.ts";
 
@@ -238,13 +238,13 @@ test("a workspace with no role scope admits every agent", () => {
     // the runtime's configuration health already read it that way; the owner
     // has to say the same thing, or the CI refuses every unscoped workspace.
     const unscoped = makeWorkspace({ id: "SimulatorLife/Open" });
-    assert.equal(workspaceAdmitsRole(unscoped, "codex"), true);
+    assert.equal(doesWorkspaceAdmitRole(unscoped, "codex"), true);
     const scoped = makeWorkspace({
         id: "SimulatorLife/Scoped",
         agentRoles: ["codex"]
     });
-    assert.equal(workspaceAdmitsRole(scoped, "codex"), true);
-    assert.equal(workspaceAdmitsRole(scoped, "gemini"), false);
+    assert.equal(doesWorkspaceAdmitRole(scoped, "codex"), true);
+    assert.equal(doesWorkspaceAdmitRole(scoped, "gemini"), false);
 
     const file = writeCatalog("unscoped", {
         schema: "autodev-workspaces-v1",

@@ -6,7 +6,7 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import test from "node:test";
 
-import { handleControlApiRequest } from "../src/control-api/request-handler.ts";
+import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { errorCode, makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
 import { sha256 } from "./support/hash.ts";
 
@@ -114,7 +114,7 @@ async function call(
 }> {
     const response = responseRecorder();
     await withControlApiCredential(async () => {
-        await handleControlApiRequest(request(method, url, body, actor), response, url, options);
+        await didHandleControlApiRequest(request(method, url, body, actor), response, url, options);
     });
     return {
         statusCode: response.statusCode,
@@ -237,7 +237,7 @@ test("hook reads and retired writes require authentication", async (t) => {
             ["PATCH", "/control/hooks/sessionStart"]
         ] as const) {
             const response = responseRecorder();
-            await handleControlApiRequest(makeRequest(method, resource), response, resource, options);
+            await didHandleControlApiRequest(makeRequest(method, resource), response, resource, options);
             assert.equal(response.statusCode, 401);
         }
     });

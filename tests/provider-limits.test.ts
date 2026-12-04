@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import {
@@ -26,13 +25,6 @@ import {
     terminalIncompleteEvents,
     truncationNotice
 } from "@simulatorlife/autodev-runtime/shared/provider-limits";
-
-import { normalizedSource } from "./source-text.ts";
-
-const read = (path: string) => {
-    const text = readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
-    return path.endsWith(".ts") ? normalizedSource(text) : text;
-};
 
 test("normalizes the shapes providers actually state a reset in", () => {
     assert.equal(normalizeResetsAt(1_757_174_400), "2025-09-06T16:00:00.000Z");
@@ -94,7 +86,7 @@ test("limit headers round-trip through the reader the router uses", () => {
 
     // An absent reset stays absent rather than becoming an empty header the
     // reader would have to treat as a value.
-    assert.equal(LIMIT_HEADER_RESETS_AT in limitResponseHeaders({ limitClass: "throttled" }), false);
+    assert.equal(Object.hasOwn(limitResponseHeaders({ limitClass: "throttled" }), LIMIT_HEADER_RESETS_AT), false);
     assert.equal(retryAfterSecondsFromLimit({ limitClass: "throttled" }), null);
     assert.equal(retryAfterSecondsFromLimit(limit, Date.parse("2026-09-06T15:39:00.000Z")), 60);
 });

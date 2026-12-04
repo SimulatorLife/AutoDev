@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import { CLIENT_SURFACES } from "../diagnostics/client-surface.ts";
 import type { RoutingPolicyState } from "../routing/types.ts";
-import { safeAutoDevSessionId as safeSessionId } from "../usage/session-id.ts";
+import { safeAutoDevelopmentSessionId as safeSessionId } from "../usage/session-id.ts";
 import { controlApiProviderAgentLimitsSchema, providerRoleAssignmentSchema } from "./providers.ts";
 import { reconciliationViewSchema } from "./shared.ts";
 

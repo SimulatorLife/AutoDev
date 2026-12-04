@@ -219,7 +219,7 @@ distinction per row.
 function activeWorkflowsSubtitle(counts: Record<WorkflowStateFilter, number>): string {
     const unobserved = counts["not-observed"] + counts.unavailable;
     if (unobserved === 0) return "Enabled in GitHub Actions";
-    return `Enabled in GitHub Actions; the state of ${unobserved} of ${counts.all} ` + "workflows was not observed";
+    return `Enabled in GitHub Actions; the state of ${unobserved} of ${counts.all} workflows was not observed`;
 }
 
 /**

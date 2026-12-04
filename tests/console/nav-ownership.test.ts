@@ -32,7 +32,8 @@ function code(relativePath: string): string {
 // added but not yet committed is still policed.
 function sourceFiles(directory: string): string[] {
     const found: string[] = [];
-    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    const entries = readdirSync(directory, { withFileTypes: true });
+    for (const entry of entries) {
         const child = path.join(directory, entry.name);
         if (entry.isDirectory()) found.push(...sourceFiles(child));
         else if (entry.name.endsWith(".ts") || entry.name.endsWith(".tsx")) {
@@ -66,7 +67,7 @@ test("no Console module re-exports a symbol owned by another module", () => {
     // second home: its boundary test keeps callers from reaching past it. Only
     // a re-export that leaves the file's directory is a pass-through.
     const reExports = /^export \{[^}]*\} from ["']((?:\.\.?\/|@simulatorlife\/)[^"']*)["']/gmu;
-    const passesThrough = (file: string): boolean => {
+    const shouldPassThrough = (file: string): boolean => {
         const targets = Array.from(source(file).matchAll(reExports), (match) => match[1]!);
         if (path.basename(file) !== "index.ts") return targets.length > 0;
         return targets.some((target) => !target.startsWith("./"));
@@ -75,7 +76,7 @@ test("no Console module re-exports a symbol owned by another module", () => {
     const offenders = sourceFiles(path.join(repositoryRoot, "console", "src"))
         .filter((file) => !file.endsWith(aggregator))
         .filter((file) => oneOffAlias.test(source(file)))
-        .filter(passesThrough);
+        .filter(shouldPassThrough);
 
     assert.deepEqual(offenders, []);
 });

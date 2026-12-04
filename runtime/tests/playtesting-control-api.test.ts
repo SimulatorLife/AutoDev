@@ -36,7 +36,7 @@ import {
     handlePlaytestingRunControlRequest,
     type PlaytestingRunControlApiOptions
 } from "../src/control-api/playtesting-run-control.ts";
-import { handleControlApiRequest, warmupDefaultPlaytestingRepository } from "../src/control-api/request-handler.ts";
+import { didHandleControlApiRequest, warmupDefaultPlaytestingRepository } from "../src/control-api/request-handler.ts";
 import { PlaytestArtifactStore } from "../src/playtesting/artifact-store.ts";
 import { PlaytestSandboxUnavailableError } from "../src/playtesting/docker-sandbox.ts";
 import { isOneJevLocalVisualPolicyAvailable, resetOneJevLocalPolicyAvailabilityCache } from "../src/playtesting/onejev-local-policy.ts";
@@ -1879,7 +1879,7 @@ test("Control API authenticates and routes workspace-scoped Playtesting reads", 
     });
     try {
         const response = responseRecorder();
-        await handleControlApiRequest(
+        await didHandleControlApiRequest(
             Object.assign(Readable.from([]), {
                 method: "GET",
                 url: uri,
@@ -1917,14 +1917,14 @@ test("Control API authenticates and routes workspace-scoped Playtesting reads", 
             "x-autodev-actor": "playtesting-viewer",
             "content-type": "application/json"
         };
-        await handleControlApiRequest(viewerRequest, viewerRun as unknown as ServerResponse, "/control/playtesting/runs", {
+        await didHandleControlApiRequest(viewerRequest, viewerRun as unknown as ServerResponse, "/control/playtesting/runs", {
             repositoryRoot: path.join(root, "repo"),
             playtestingRunControl: delegatedRunControl
         });
         assert.equal(viewerRun.statusCode, 403);
 
         const capabilitiesResponse = responseRecorder();
-        await handleControlApiRequest(
+        await didHandleControlApiRequest(
             Object.assign(Readable.from([]), {
                 method: "GET",
                 url: `/control/playtesting/capabilities?workspaceId=${encodeURIComponent(WORKSPACE)}`,
@@ -1961,7 +1961,7 @@ test("Control API authenticates and routes workspace-scoped Playtesting reads", 
             "x-autodev-actor": "playtesting-operator",
             "content-type": "application/json"
         };
-        await handleControlApiRequest(operatorRequest, operatorRun as unknown as ServerResponse, "/control/playtesting/runs", {
+        await didHandleControlApiRequest(operatorRequest, operatorRun as unknown as ServerResponse, "/control/playtesting/runs", {
             repositoryRoot: path.join(root, "repo"),
             playtestingRunControl: delegatedRunControl
         });
@@ -1969,7 +1969,7 @@ test("Control API authenticates and routes workspace-scoped Playtesting reads", 
         assert.equal((JSON.parse(operatorRun.body ?? "{}") as { schema?: string }).schema, "autodev-control-playtesting-run-started-v3");
 
         const unauthorized = responseRecorder();
-        await handleControlApiRequest(
+        await didHandleControlApiRequest(
             Object.assign(Readable.from([]), {
                 method: "GET",
                 url: uri,
@@ -2050,7 +2050,7 @@ test("Playtesting run credentials cannot authorize cross-session analysis", asyn
             "x-autodev-playtest-session": Buffer.from(JSON.stringify(session)).toString("base64url")
         };
         const capabilityResponse = responseRecorder();
-        await handleControlApiRequest(capabilityRequest, capabilityResponse as unknown as ServerResponse, "/control/playtesting/capabilities", {
+        await didHandleControlApiRequest(capabilityRequest, capabilityResponse as unknown as ServerResponse, "/control/playtesting/capabilities", {
             repositoryRoot: path.join(root, "repo"),
             playtestingRunControl: delegatedRunControl
         });
@@ -2076,7 +2076,7 @@ test("Playtesting run credentials cannot authorize cross-session analysis", asyn
             "x-autodev-playtest-session": Buffer.from(JSON.stringify(session)).toString("base64url")
         };
         const runResponse = responseRecorder();
-        await handleControlApiRequest(scopedRequest, runResponse as unknown as ServerResponse, "/control/playtesting/runs", {
+        await didHandleControlApiRequest(scopedRequest, runResponse as unknown as ServerResponse, "/control/playtesting/runs", {
             repositoryRoot: path.join(root, "repo"),
             playtestingRunControl: delegatedRunControl
         });
@@ -2100,7 +2100,7 @@ test("Playtesting run credentials cannot authorize cross-session analysis", asyn
             "x-autodev-playtest-session": Buffer.from(JSON.stringify(analystSession)).toString("base64url")
         };
         const analystResponse = responseRecorder();
-        await handleControlApiRequest(analystRequest, analystResponse as unknown as ServerResponse, `/control/playtesting/analyses`, {
+        await didHandleControlApiRequest(analystRequest, analystResponse as unknown as ServerResponse, `/control/playtesting/analyses`, {
             repositoryRoot: path.join(root, "repo"),
             playtestingRunControl: runControlFixture(delegatedCalls)
         });
@@ -2118,7 +2118,7 @@ test("Playtesting run credentials cannot authorize cross-session analysis", asyn
             "content-type": "application/json"
         };
         const consoleDispatchResponse = responseRecorder();
-        await handleControlApiRequest(consoleDispatchRequest, consoleDispatchResponse as unknown as ServerResponse, "/control/playtesting/analyses", {
+        await didHandleControlApiRequest(consoleDispatchRequest, consoleDispatchResponse as unknown as ServerResponse, "/control/playtesting/analyses", {
             repositoryRoot: path.join(root, "repo"),
             playtestingRunControl: runControlFixture(delegatedCalls)
         });
@@ -2152,7 +2152,7 @@ test("Playtesting run credentials cannot authorize cross-session analysis", asyn
             "x-autodev-playtest-session": Buffer.from(JSON.stringify(analystSession)).toString("base64url")
         };
         const analystRunDenied = responseRecorder();
-        await handleControlApiRequest(analystCannotUseRunnerCredential, analystRunDenied as unknown as ServerResponse, "/control/playtesting/runs", {
+        await didHandleControlApiRequest(analystCannotUseRunnerCredential, analystRunDenied as unknown as ServerResponse, "/control/playtesting/runs", {
             repositoryRoot: path.join(root, "repo"),
             playtestingRunControl: runControlFixture(delegatedCalls)
         });
@@ -2173,7 +2173,7 @@ test("Playtesting run credentials cannot authorize cross-session analysis", asyn
             authorization: "Bearer scoped-playtest-secret",
             "content-type": "application/json"
         };
-        await handleControlApiRequest(missingSessionRequest, missingSessionResponse as unknown as ServerResponse, "/control/playtesting/runs", {
+        await didHandleControlApiRequest(missingSessionRequest, missingSessionResponse as unknown as ServerResponse, "/control/playtesting/runs", {
             repositoryRoot: path.join(root, "repo"),
             playtestingRunControl: runControlFixture(delegatedCalls)
         });
@@ -2195,7 +2195,7 @@ test("Playtesting run credentials cannot authorize cross-session analysis", asyn
             "x-autodev-playtest-session": Buffer.from(JSON.stringify({ ...session, role: "root" })).toString("base64url")
         };
         const escalated = responseRecorder();
-        await handleControlApiRequest(escalatedSessionRequest, escalated as unknown as ServerResponse, "/control/playtesting/runs", {
+        await didHandleControlApiRequest(escalatedSessionRequest, escalated as unknown as ServerResponse, "/control/playtesting/runs", {
             repositoryRoot: path.join(root, "repo"),
             playtestingRunControl: runControlFixture(delegatedCalls)
         });
@@ -2203,7 +2203,7 @@ test("Playtesting run credentials cannot authorize cross-session analysis", asyn
         assert.equal(delegatedCalls.length, 5);
 
         const forbiddenSurface = responseRecorder();
-        await handleControlApiRequest(
+        await didHandleControlApiRequest(
             Object.assign(Readable.from([]), {
                 method: "GET",
                 url: "/control/providers",
@@ -2358,7 +2358,7 @@ test("authorized human-study API registers consent, imports idempotently, suppre
             "x-autodev-actor": role === "operator" ? "human-study-operator" : "human-study-viewer"
         };
         const response = responseRecorder();
-        await handleControlApiRequest(request_, response as unknown as ServerResponse, new URL(url, "http://127.0.0.1").pathname, baseOptions);
+        await didHandleControlApiRequest(request_, response as unknown as ServerResponse, new URL(url, "http://127.0.0.1").pathname, baseOptions);
         return {
             status: response.statusCode,
             body: JSON.parse(response.body || "{}") as Record<string, unknown>

@@ -122,7 +122,7 @@ function makeRequest(
 function makeResponse() {
     const chunks: Buffer[] = [];
     const headers: Record<string, string> = {};
-    return {
+    const response = {
         statusCode: 0,
         body: "",
         headers,
@@ -132,9 +132,9 @@ function makeResponse() {
             headers[name.toLowerCase()] = value;
         },
         writeHead(status: number, values: Record<string, string>) {
-            this.statusCode = status;
+            response.statusCode = status;
             Object.assign(headers, Object.fromEntries(Object.entries(values).map(([key, value]) => [key.toLowerCase(), value])));
-            this.headersSent = true;
+            response.headersSent = true;
         },
         write(chunk: string | Buffer) {
             chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
@@ -142,10 +142,11 @@ function makeResponse() {
         },
         end(chunk?: string | Buffer) {
             if (chunk) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-            this.body = Buffer.concat(chunks).toString("utf8");
-            this.writableEnded = true;
+            response.body = Buffer.concat(chunks).toString("utf8");
+            response.writableEnded = true;
         }
     };
+    return response;
 }
 
 async function call(method: string, url: string, options: Parameters<typeof makeRequest>[2] = {}, runtimeOptions: ControlApiRequestOptions = {}) {
@@ -2759,7 +2760,10 @@ test("Control API surfaces all 13 typed resource families", async () => {
         assert.equal(permissions.response.statusCode, 200);
         assert.equal(permissions.body.schema, "autodev-control-permissions-v2");
         assert.equal(permissions.body.readOnly, true);
-        const permissionsRaw = readFileSync(join(fileURLToPath(new URL("../../", import.meta.url)), ".rulesync", "permissions.jsonc"), "utf8")
+        const repositoryRoot = fileURLToPath(new URL("../../", import.meta.url));
+        const permissionsPath = join(repositoryRoot, ".rulesync", "permissions.jsonc");
+        const permissionsSource = readFileSync(permissionsPath, "utf8");
+        const permissionsRaw = permissionsSource
             .split("\n")
             .filter((line) => !line.trimStart().startsWith("//"))
             .join("\n");
@@ -3291,7 +3295,9 @@ test("Control API prompt detail serves an unshadowed role prompt from its canoni
         assert.equal(detail.body.name, rolePrompt.role);
         assert.match(detail.body.revision, /^[a-f0-9]{64}$/u);
         assert.equal(detail.body.source, rolePrompt.path);
-        assert.equal(detail.body.content, readFileSync(join(process.cwd(), rolePrompt.path), "utf8"));
+        const rolePromptPath = join(process.cwd(), rolePrompt.path);
+        const rolePromptContent = readFileSync(rolePromptPath, "utf8");
+        assert.equal(detail.body.content, rolePromptContent);
         assert.equal(detail.body.preview, detail.body.content);
     } finally {
         restoreEnvironment(saved);

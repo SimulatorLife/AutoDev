@@ -560,7 +560,7 @@ export function selectPlaytestBatchReviews(input: PlaytestReviewSelectionInput):
     const reviewCap = Math.min(input.maxReviewedSessions, input.critiqueBudget);
     if (
         [input.maxReviewedSessions, input.critiqueBudget, input.surveillanceSessions, input.discoverySessions, input.unreviewableAssignments].some(
-            (value) => !Number.isSafeInteger(value) || !(value >= 0)
+            (value) => !Number.isSafeInteger(value) || value < 0
         ) ||
         input.surveillanceSessions + input.discoverySessions > input.maxReviewedSessions ||
         input.maxReviewedSessions > input.critiqueBudget
@@ -618,7 +618,7 @@ export function selectPlaytestBatchReviews(input: PlaytestReviewSelectionInput):
         });
     }
     if (discovery.selection.status === "selected") {
-        discovery.selection.sample.selected.forEach((assignmentId, index) => {
+        for (const [index, assignmentId] of discovery.selection.sample.selected.entries()) {
             const candidate = byId.get(assignmentId)!;
             selected.push({
                 assignmentId,
@@ -629,7 +629,7 @@ export function selectPlaytestBatchReviews(input: PlaytestReviewSelectionInput):
                 discoveryRank: index + 1,
                 signalValue: discovery.values.get(assignmentId) ?? null
             });
-        });
+        }
     }
     return {
         schema: PLAYTESTS_REVIEW_SELECTION_SCHEMA,

@@ -127,7 +127,7 @@ The shape is deliberately lossless about the launch keys: an applied
 projection is compared against this configuration key by key, and a
 comparison that cannot see a key cannot see it drift.
 */
-export interface McpServerLaunchConfiguration {
+export interface McpServerLaunchConfig {
     readonly name: string;
     readonly command?: string;
     readonly args?: readonly string[];
@@ -152,7 +152,7 @@ export interface RuleSyncMcpLaunchState {
   The target whose configuration this is.
   */
     readonly target: string;
-    readonly servers: readonly McpServerLaunchConfiguration[];
+    readonly servers: readonly McpServerLaunchConfig[];
 }
 
 export interface RuleSyncMcpState {

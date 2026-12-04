@@ -1,4 +1,4 @@
-import type { WorkspaceConfigurationHealth, WorkspaceRuntimeAvailability } from "@simulatorlife/autodev-core";
+import type { WorkspaceConfigHealth, WorkspaceRuntimeAvailability } from "@simulatorlife/autodev-core";
 
 import { NOT_OBSERVED_LABEL, type StatusBadgeVariant } from "../../components/status/StatusBadge.ts";
 
@@ -17,7 +17,7 @@ confident answer.
 /**
 The badge tone for a workspace's configuration health.
 */
-export function workspaceConfigBadgeVariant(health: WorkspaceConfigurationHealth): StatusBadgeVariant {
+export function workspaceConfigBadgeVariant(health: WorkspaceConfigHealth): StatusBadgeVariant {
     return health.status === "configured" ? "valid" : "invalid";
 }
 
@@ -28,7 +28,7 @@ A role scope that names roles nothing answers to is named in the label:
 the operator has to see *which* scope is broken, not only that something
 is.
 */
-export function workspaceConfigBadgeLabel(health: WorkspaceConfigurationHealth): string {
+export function workspaceConfigBadgeLabel(health: WorkspaceConfigHealth): string {
     if (health.status === "configured") return "Configured";
     if (health.unknownRoles.length === 1) {
         return `Unknown role: ${health.unknownRoles[0]}`;

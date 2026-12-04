@@ -28,7 +28,7 @@ export class AtomicWriteDirectoryError extends Error {
 /**
 Whether the bytes on disk already are `content` at the requested mode.
 */
-function holdsContent(stat: Stats, existing: Buffer, content: AtomicWriteContent, mode: number | undefined): boolean {
+function hasRequestedContent(stat: Stats, existing: Buffer, content: AtomicWriteContent, mode: number | undefined): boolean {
     return (mode === undefined || (stat.mode & 0o777) === (mode & 0o777)) && existing.equals(Buffer.from(content));
 }
 
@@ -36,7 +36,7 @@ function assertNotDirectory(stat: Stats, filePath: string): void {
     if (stat.isDirectory()) throw new AtomicWriteDirectoryError(filePath);
 }
 
-function missing(error: unknown): boolean {
+function isNotFoundError(error: unknown): boolean {
     return (error as NodeJS.ErrnoException).code === "ENOENT";
 }
 
@@ -51,9 +51,9 @@ export function atomicWriteSync(filePath: string, content: AtomicWriteContent, o
     try {
         const stat = lstatSync(filePath);
         assertNotDirectory(stat, filePath);
-        if (options.skipUnchanged === true && stat.isFile() && holdsContent(stat, readFileSync(filePath), content, options.mode)) return;
+        if (options.skipUnchanged === true && stat.isFile() && hasRequestedContent(stat, readFileSync(filePath), content, options.mode)) return;
     } catch (error) {
-        if (!missing(error)) throw error;
+        if (!isNotFoundError(error)) throw error;
     }
     mkdirSync(path.dirname(filePath), { recursive: true });
     writeFileAtomic.sync(filePath, content as string | Buffer, {
@@ -68,9 +68,9 @@ export async function atomicWrite(filePath: string, content: AtomicWriteContent,
     try {
         const stat = await lstat(filePath);
         assertNotDirectory(stat, filePath);
-        if (options.skipUnchanged === true && stat.isFile() && holdsContent(stat, await readFile(filePath), content, options.mode)) return;
+        if (options.skipUnchanged === true && stat.isFile() && hasRequestedContent(stat, await readFile(filePath), content, options.mode)) return;
     } catch (error) {
-        if (!missing(error)) throw error;
+        if (!isNotFoundError(error)) throw error;
     }
     await mkdir(path.dirname(filePath), { recursive: true });
     await writeFileAtomic(filePath, content as string | Buffer, {

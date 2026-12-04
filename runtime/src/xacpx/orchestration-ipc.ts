@@ -161,7 +161,7 @@ function isRoleReadOnly(role: string | undefined): boolean {
     return role !== undefined && hasRoleContract(role) && roleContract(role).readOnly === true;
 }
 
-function pathsOverlap(leftPath: string, rightPath: string): boolean {
+function arePathsOverlapping(leftPath: string, rightPath: string): boolean {
     try {
         const left = physicalPath(leftPath);
         const right = physicalPath(rightPath);
@@ -473,7 +473,7 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
             if (scope.kind === "peer") {
                 // Peer requests without explicit disjoint paths remain fail-closed when
                 // any mutating ticket or matching worker is unresolved.
-                if (!meta.readOnly || !scope.cwd || pathsOverlap(meta.cwd, scope.cwd)) {
+                if (!meta.readOnly || !scope.cwd || arePathsOverlapping(meta.cwd, scope.cwd)) {
                     throw deny(
                         receipt.reason ?? receipt.state,
                         `Peer delegation conflicts with unresolved ${meta.role} execution (ticket ${receipt.ticketId}, cwd=${meta.cwd}, state=${receipt.state}${receipt.reason ? `, reason=${receipt.reason}` : ""}).`,
@@ -489,7 +489,7 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
                     meta.transport
                 );
             }
-            if (!pathsOverlap(meta.cwd, scope.cwd)) {
+            if (!arePathsOverlapping(meta.cwd, scope.cwd)) {
                 // Disjoint directory subtree: demonstrably independent scope.
                 continue;
             }

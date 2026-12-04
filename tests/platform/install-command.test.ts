@@ -80,7 +80,8 @@ function withInstallerFixture(
         execInstall: (arguments_?: readonly string[], extraEnvironment?: NodeJS.ProcessEnv) => SpawnSyncReturns<string>;
     }) => void
 ): void {
-    const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-install-env-")));
+    const temporaryDirectory = mkdtempSync(path.join(tmpdir(), "autodev-install-env-"));
+    const root = realpathSync(temporaryDirectory);
     const repositoryRoot_ = path.join(root, "repo");
     const scriptsDirectory = path.join(repositoryRoot_, "scripts");
     const cliDirectory = path.join(repositoryRoot_, "runtime", "src", "cli");
@@ -197,7 +198,8 @@ test("scripts/install.sh loads repository-root .env via --env-file-if-exists and
 });
 
 test("normal install checks required Keychain API keys without migrating or overwriting Keychain", async () => {
-    const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-install-keychain-check-")));
+    const temporaryDirectory = mkdtempSync(path.join(tmpdir(), "autodev-install-keychain-check-"));
+    const root = realpathSync(temporaryDirectory);
     const previousDisable = process.env.AUTODEV_DISABLE_KEYCHAIN;
     const previousMinimax = process.env.MINIMAX_API_KEY;
     const previousContext7 = process.env.CONTEXT7_API_KEY;

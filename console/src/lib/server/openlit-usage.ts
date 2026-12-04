@@ -8,7 +8,7 @@ import {
     type ChatgptConversationReference,
     isToolFailureCategory,
     parseChatgptConversationReference,
-    safeAutoDevSessionId,
+    safeAutoDevelopmentSessionId,
     type ToolFailureCategory,
     USAGE_VARIABLE_IDS,
     type UsageCustomRange,
@@ -247,7 +247,7 @@ export function usageViewStateFromSearchParameters(searchParameters: UsageSearch
     const selection = usageSelectionFromSearchParameters(searchParameters, now);
     const rawSessionId = first(searchParameters.sessionId).trim();
     const validatedThreadId = first(searchParameters.threadId).trim();
-    const threadId = safeAutoDevSessionId(validatedThreadId) ?? undefined;
+    const threadId = safeAutoDevelopmentSessionId(validatedThreadId) ?? undefined;
     const rawFailureCategory = first(searchParameters.failureCategory).trim();
     const rawView = first(searchParameters.view);
     const rawTab = first(searchParameters.tab);
@@ -256,7 +256,7 @@ export function usageViewStateFromSearchParameters(searchParameters: UsageSearch
         selection,
         rawSessionId,
         chatgptReference: parseChatgptConversationReference(rawSessionId),
-        sessionId: safeAutoDevSessionId(rawSessionId),
+        sessionId: safeAutoDevelopmentSessionId(rawSessionId),
         view: FLEET_VIEWS.has(rawView as UsageFleetView) ? (rawView as UsageFleetView) : "overview",
         tab: SESSION_TABS.has(rawTab as UsageSessionTab) ? (rawTab as UsageSessionTab) : "overview",
         spanOffset: offsetValue(first(searchParameters.spanOffset)),

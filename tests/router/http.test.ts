@@ -15,11 +15,11 @@ import { XacpxSessionManager } from "@simulatorlife/autodev-runtime/xacpx/manage
 ensureLocalAdmission(process.env.CODEX_HOME!);
 
 class FakeRequest extends EventTarget {
+    private readonly body: Buffer;
     method: string;
     url: string;
     headers: Record<string, string>;
     socket: { remoteAddress: string };
-    private readonly body: Buffer;
     complete = true;
 
     constructor(method: string, url: string, body: unknown = "") {
@@ -47,7 +47,7 @@ class FakeRequest extends EventTarget {
 
 function responseRecorder(): any {
     const chunks: Buffer[] = [];
-    return {
+    const response = {
         statusCode: 0,
         headers: {} as Record<string, string>,
         body: "",
@@ -56,9 +56,9 @@ function responseRecorder(): any {
         destroyed: false,
         closed: false,
         writeHead(status: number, headers: Record<string, string>) {
-            this.statusCode = status;
-            this.headers = headers;
-            this.headersSent = true;
+            response.statusCode = status;
+            response.headers = headers;
+            response.headersSent = true;
         },
         write(chunk: string | Buffer) {
             chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
@@ -66,19 +66,20 @@ function responseRecorder(): any {
         },
         end(chunk?: string | Buffer) {
             if (chunk) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-            this.body = Buffer.concat(chunks).toString("utf8");
-            this.writableEnded = true;
+            response.body = Buffer.concat(chunks).toString("utf8");
+            response.writableEnded = true;
         },
         on() {
-            return this;
+            return response;
         },
         once() {
-            return this;
+            return response;
         },
         removeListener() {
-            return this;
+            return response;
         }
     };
+    return response;
 }
 
 test("workspace and session resolution prefer explicit continuity metadata", () => {

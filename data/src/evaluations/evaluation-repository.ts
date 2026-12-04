@@ -260,7 +260,7 @@ function parseCount(text: string): number {
         if (!isRecord(parsed) || typeof parsed.total !== "string" || !COUNT_PATTERN.test(parsed.total)) {
             throw new EvaluationSourceUnavailableError();
         }
-        return Number.parseInt(parsed.total);
+        return Number.parseInt(parsed.total, 10);
     }
     throw new EvaluationSourceUnavailableError();
 }

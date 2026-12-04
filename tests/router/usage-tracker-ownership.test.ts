@@ -31,7 +31,8 @@ Walk the router tree so a module added after this test is policed too.
 */
 function routerModules(directory: string): string[] {
     const found: string[] = [];
-    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    const entries = readdirSync(directory, { withFileTypes: true });
+    for (const entry of entries) {
         const child = path.join(directory, entry.name);
         if (entry.isDirectory()) found.push(...routerModules(child));
         else if (entry.name.endsWith(".ts")) found.push(child);
@@ -75,8 +76,8 @@ test("a router module owns attribution diagnostics and is the only one that name
     const modules = routerModules(routerRoot);
     assert.ok(modules.length > 10, "the router module tree is what this rule governs, not a fixed list");
 
-    const declares = (file: string): boolean => /^\s*readonly attributionDiagnostics\s*:/mu.test(readFileSync(file, "utf8"));
-    const owners = modules.filter(declares);
+    const doesDeclare = (file: string): boolean => /^\s*readonly attributionDiagnostics\s*:/mu.test(readFileSync(file, "utf8"));
+    const owners = modules.filter(doesDeclare);
     assert.equal(
         owners.length,
         1,
@@ -88,7 +89,7 @@ test("a router module owns attribution diagnostics and is the only one that name
     assert.deepEqual(
         reachers.map((file) => path.relative(routerRoot, file)),
         [],
-        "no module may read or mutate another object's diagnostics directly; " + "call UsageTracker's recordAttributionDiagnostic instead"
+        "no module may read or mutate another object's diagnostics directly; call UsageTracker's recordAttributionDiagnostic instead"
     );
 });
 

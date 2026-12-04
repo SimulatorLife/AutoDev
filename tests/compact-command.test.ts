@@ -10,7 +10,7 @@ assert.ok(match, "RuleSync frontmatter is required");
 const metadata = match[1];
 assert.ok(metadata !== undefined, "RuleSync frontmatter is empty");
 const prompt = source.slice(match[0].length);
-const openFences = [...prompt.matchAll(/^```markdown$/gmu)];
+const openFences = prompt.matchAll(/^```markdown$/gmu).toArray();
 const template = /^```markdown\n([\s\S]*?)\n```$/mu.exec(prompt);
 
 test("command metadata targets every agent and stays out of the prompt", () => {

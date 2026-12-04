@@ -27,7 +27,7 @@ one meaning is judgeable -- a role scope that names a role AutoDev does not
 define. Such an entry parses, the catalog reports "valid", and the scope
 silently excludes every agent that could ever work in the workspace.
 */
-export type WorkspaceConfigurationHealth =
+export type WorkspaceConfigHealth =
     | { readonly status: "configured" }
     | {
           readonly status: "invalid-role-scope";

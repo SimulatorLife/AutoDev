@@ -268,7 +268,7 @@ It inspects the active repository and toolchain configuration:
   tracked repository files, preserves pre-existing user configuration, and reruns
   are byte-identical when nothing has changed.
 
-`tests/bootstrap-repo-exclusions.test.ts` exercises the script against real
+`tests/bootstrap-repository-exclusions.test.ts` exercises the script against real
 temporary git repositories to prove idempotence, CGC/Repomix mode adaptations,
 safe merging, no-duplication guarantees, and non-zero exit outside a git repository.
 

@@ -4,7 +4,7 @@ description: Run a complete repository hygiene pass, resolving findings and veri
 ---
 Use the repository's documented commands, package manager, and authorized tools. Execute these stages in order:
 
-1. **Baseline:** Inspect Git status, install dependencies from the lockfile, and establish existing validation failures.
+1. **Baseline:** Inspect Git status, install dependencies.
 2. **Formatting:** Apply the repository formatter.
 3. **Lint autofix:** Apply automated lint fixes.
 4. **Typechecking:** Fix all type errors.

@@ -82,7 +82,8 @@ Every source file in the client, excluding build and install output.
 */
 function clientSourceFiles(root: string): string[] {
     const files: string[] = [];
-    for (const entry of readdirSync(root, { withFileTypes: true })) {
+    const entries = readdirSync(root, { withFileTypes: true });
+    for (const entry of entries) {
         if (entry.isDirectory()) {
             if (IGNORED_DIRECTORIES.has(entry.name)) continue;
             files.push(...clientSourceFiles(join(root, entry.name)));
@@ -152,7 +153,8 @@ The package names the lockfile installs.
 */
 function installedPackages(lock: Lockfile): Set<string> {
     const installed = new Set<string>();
-    for (const key of Object.keys(lock.packages ?? {})) {
+    const packages = lock.packages ?? {};
+    for (const key of Object.keys(packages)) {
         if (!key.startsWith("node_modules/")) continue;
         installed.add(key.slice("node_modules/".length));
     }

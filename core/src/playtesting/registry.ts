@@ -335,7 +335,7 @@ function assertDimensionRubric(value: unknown, field: string): asserts value is 
         throw new TypeError(`Dimension rubric ${field} must be a plain object.`);
     }
     for (const required of DIMENSION_RUBRIC_REQUIRED_FIELDS) {
-        if (!(required in value)) {
+        if (!Object.hasOwn(value, required)) {
             throw new TypeError(`Dimension rubric ${field} must include field "${required}".`);
         }
     }
@@ -577,11 +577,9 @@ function expandCoverageRequirements(raw: unknown, metrics: readonly PlaytestMetr
             !metric ||
             metric.mechanicKey !== entry.mechanicKey ||
             metric.modality !== entry.modality ||
-            (metric.aggregationWindow === "phase"
-                ? typeof entry.phaseId !== "string"
-                : metric.aggregationWindow === "whole-episode"
-                  ? entry.phaseId !== null
-                  : true)
+            (metric.aggregationWindow !== "phase" && metric.aggregationWindow !== "whole-episode") ||
+            (metric.aggregationWindow === "phase" && typeof entry.phaseId !== "string") ||
+            (metric.aggregationWindow === "whole-episode" && entry.phaseId !== null)
         ) {
             throw new TypeError(field + " must reference an episode- or phase-window metric with matching mechanic, phase, and modality.");
         }

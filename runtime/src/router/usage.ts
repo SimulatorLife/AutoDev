@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 
-import { type ClientSurface, type ControlApiLiveSessions, isClientSurface, safeAutoDevSessionId } from "@simulatorlife/autodev-core";
+import { type ClientSurface, type ControlApiLiveSessions, isClientSurface, safeAutoDevelopmentSessionId } from "@simulatorlife/autodev-core";
 import { AGENT_ACTIVITY_KINDS, AGENT_ACTIVITY_STATES } from "@simulatorlife/autodev-runtime/agents";
 import { ROLE_NAMES } from "@simulatorlife/autodev-runtime/router/routing";
 
@@ -688,7 +688,7 @@ export class UsageTracker {
   later requests for the same session never overwrite the recorded surface.
   */
     noteSessionClientSurface(sessionId: string | null | undefined, clientSurface: ClientSurface | null | undefined): void {
-        const validSessionId = safeAutoDevSessionId(sessionId);
+        const validSessionId = safeAutoDevelopmentSessionId(sessionId);
         if (!validSessionId || !isClientSurface(clientSurface) || this.sessionClientSurfaces.has(validSessionId)) return;
         this.sessionClientSurfaces.set(validSessionId, clientSurface);
         while (this.sessionClientSurfaces.size > 4096) {
@@ -702,7 +702,7 @@ export class UsageTracker {
   Return the first observed client surface for a session, or null.
   */
     sessionClientSurface(sessionId: string | null | undefined): ClientSurface | null {
-        const validSessionId = safeAutoDevSessionId(sessionId);
+        const validSessionId = safeAutoDevelopmentSessionId(sessionId);
         if (!validSessionId) return null;
         return this.sessionClientSurfaces.get(validSessionId) ?? null;
     }

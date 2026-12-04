@@ -40,11 +40,11 @@ function isFiniteNumber(value: unknown): value is number {
     return typeof value === "number" && Number.isFinite(value);
 }
 
-function isText(value: unknown, maximum = 256): value is string {
+function isText(value: unknown): value is string {
     return (
         typeof value === "string" &&
         value.trim().length > 0 &&
-        value.length <= maximum &&
+        value.length <= 256 &&
         ![...value].some((character) => {
             const point = character.codePointAt(0) ?? 0;
             return point < 32 || point === 127;
@@ -337,7 +337,7 @@ function aggregateRow(accumulator: MetricAccumulator, sourceIndexByPacketId: Rea
 function sortedMetricOmissions(
     omissions: ReadonlyMap<string, PlaytestCrossSessionMetricAggregation["omittedMetrics"][number]>
 ): PlaytestCrossSessionMetricAggregation["omittedMetrics"] {
-    return [...omissions.values()].sort((left, right) => {
+    return omissions.values().toArray().sort((left, right) => {
         const leftKey = String(left.metricId) + "@" + String(left.metricVersion) + ":" + left.reason;
         const rightKey = String(right.metricId) + "@" + String(right.metricVersion) + ":" + right.reason;
         return leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : 0;
@@ -676,7 +676,7 @@ function assertMetricAggregateSemantics(value: Record<string, unknown>): void {
         !isIdentifier(value.metricId) ||
         !isMetricVersion(value.metricVersion) ||
         (value.phaseId !== null && !isIdentifier(value.phaseId)) ||
-        !isText(value.unit, 256) ||
+        !isText(value.unit) ||
         value.aggregation !== RATIO_OF_SUMS_AGGREGATION ||
         !["episode", "decision", "cohort", "learner-identity", "participant"].includes(String(value.analysisUnit)) ||
         !["whole-episode", "phase", "session", "response"].includes(String(value.aggregationWindow)) ||

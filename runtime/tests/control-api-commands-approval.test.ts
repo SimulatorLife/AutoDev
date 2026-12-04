@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import test from "node:test";
 
-import { handleControlApiRequest } from "../src/control-api/request-handler.ts";
+import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { responseRecorder } from "./support/control-api-harness.ts";
 
 /**
@@ -131,7 +131,7 @@ function harness(
         },
         call: async (method, pathname) => {
             const response = responseRecorder();
-            await handleControlApiRequest(request(method, pathname, OPERATOR_ACTOR), response, pathname, { repositoryRoot });
+            await didHandleControlApiRequest(request(method, pathname, OPERATOR_ACTOR), response, pathname, { repositoryRoot });
             let parsed: Record<string, unknown> | null = null;
             if (response.body) {
                 try {

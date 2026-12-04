@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
-import { isPathWithin, pathsOverlap, physicalPath } from "@simulatorlife/autodev-data/files";
+import { isPathWithin, arePathsOverlapping, physicalPath } from "@simulatorlife/autodev-data/files";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import {
     isExecutable,
@@ -177,7 +177,7 @@ export function filesystemDirectoryArguments(workspace: string, repositoryRoot: 
     const root = physicalPath(workspace);
     const readOnly = [
         ...new Set([...resolveSkillRoots(repositoryRoot).map(physicalPath), ...localFilesystemReadOnlyDirectories(RUNTIME_SOURCE_DIRECTORY, home)])
-    ].filter((directory) => !pathsOverlap(directory, root));
+    ].filter((directory) => !arePathsOverlapping(directory, root));
     return ["--confine-roots", ...readOnly.flatMap((directory) => ["--read-only-dir", directory]), "--", root];
 }
 

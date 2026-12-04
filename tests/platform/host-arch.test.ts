@@ -44,8 +44,11 @@ test("executable architecture is read from the Mach-O or ELF header", () =>
             ["universal", "universal"],
             ["elf-arm64", "arm64"],
             ["elf-amd64", "amd64"]
-        ] as const)
-            assert.equal(executableArch(writeExecutable(directory, arch, executableHeader(arch))), expected, arch);
+        ] as const) {
+            const header = executableHeader(arch);
+            const executable = writeExecutable(directory, arch, header);
+            assert.equal(executableArch(executable), expected, arch);
+        }
         assert.equal(executableArch(writeExecutable(directory, "script", Buffer.from("#!/bin/sh\n"))), null);
         assert.equal(executableArch(join(directory, "missing")), null);
     }));

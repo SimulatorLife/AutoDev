@@ -782,7 +782,7 @@ function assertCrossSessionContext(value: unknown, packet: Record<string, unknow
     if (value.status === "unavailable") {
         if (
             Object.keys(value).length !== 4 ||
-            ["status", "reason", "inventoryHash", "eligibleSessions"].some((key) => !(key in value)) ||
+            ["status", "reason", "inventoryHash", "eligibleSessions"].some((key) => !Object.hasOwn(value, key)) ||
             !isText(value.reason, 2000) ||
             value.eligibleSessions !== 0
         ) {
@@ -794,7 +794,7 @@ function assertCrossSessionContext(value: unknown, packet: Record<string, unknow
         value.status !== "included" ||
         Object.keys(value).length !== 7 ||
         ["status", "inventoryHash", "selectionSeed", "eligibleSessions", "inclusionProbability", "selectionMethod", "sessions"].some(
-            (key) => !(key in value)
+            (key) => !Object.hasOwn(value, key)
         ) ||
         !isText(value.selectionSeed, 256) ||
         !isCount(value.eligibleSessions, 999) ||
@@ -832,7 +832,7 @@ function assertCrossSessionContext(value: unknown, packet: Record<string, unknow
                 "outcome",
                 "outcomeMetrics",
                 "metrics"
-            ].some((key) => !(key in session)) ||
+            ].some((key) => !Object.hasOwn(session, key)) ||
             !isText(session.workspaceId) ||
             !isText(session.batchId) ||
             !BUILD_SHA_PATTERN.test(String(session.buildSha)) ||
@@ -879,7 +879,7 @@ function assertCrossSessionContext(value: unknown, packet: Record<string, unknow
                     "missingReasons",
                     "independentUnits",
                     "unit"
-                ].some((key) => !(key in metric)) ||
+                ].some((key) => !Object.hasOwn(metric, key)) ||
                 !isText(metric.metricId) ||
                 ((typeof metric.metricVersion !== "string" || !isText(metric.metricVersion)) &&
                     !isCount(metric.metricVersion, Number.MAX_SAFE_INTEGER)) ||

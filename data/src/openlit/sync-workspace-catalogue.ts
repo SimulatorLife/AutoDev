@@ -382,23 +382,24 @@ const invokedDirectly =
         }
     })();
 
+async function runWorkspaceCatalogueCli(): Promise<void> {
+    try {
+        const result = await syncWorkspaceCatalogue();
+        process.stdout.write("Synchronized AutoDev Console project architecture for AutoDev:");
+        process.stdout.write(`  Organisation:      ${result.organisation}\n`);
+        process.stdout.write(`  Project:           ${result.project}\n`);
+        process.stdout.write(`  Environment:       ${result.environment}\n`);
+        process.stdout.write(`  Total Workspaces:  ${result.totalWorkspaces}\n`);
+        if (result.collapsedProjects.length > 0) {
+            process.stdout.write(`  Collapsed Silos:   ${result.collapsedProjects.join(", ")}`);
+        }
+        process.exitCode = 0;
+    } catch (error: unknown) {
+        process.stderr.write(`Workspace catalogue synchronization failed: ${error instanceof Error ? error.message : String(error)}`);
+        process.exitCode = 1;
+    }
+}
+
 if (invokedDirectly) {
-    syncWorkspaceCatalogue()
-        .then((result) => {
-            process.stdout.write("Synchronized AutoDev Console project architecture for AutoDev:");
-            process.stdout.write(`  Organisation:      ${result.organisation}\n`);
-            process.stdout.write(`  Project:           ${result.project}\n`);
-            process.stdout.write(`  Environment:       ${result.environment}\n`);
-            process.stdout.write(`  Total Workspaces:  ${result.totalWorkspaces}\n`);
-            if (result.collapsedProjects.length > 0) {
-                process.stdout.write(`  Collapsed Silos:   ${result.collapsedProjects.join(", ")}`);
-            }
-            process.exitCode = 0;
-            return result;
-        })
-        .catch((error) => {
-            process.stderr.write(`Workspace catalogue synchronization failed: ${error instanceof Error ? error.message : String(error)}`);
-            process.exitCode = 1;
-            return null;
-        });
+    await runWorkspaceCatalogueCli();
 }

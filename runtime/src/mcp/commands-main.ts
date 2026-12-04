@@ -27,7 +27,7 @@ import path from "node:path";
 
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
-import { isPathWithin, pathsOverlap, resolvePathWithExistingAncestor } from "@simulatorlife/autodev-data/files";
+import { isPathWithin, arePathsOverlapping, resolvePathWithExistingAncestor } from "@simulatorlife/autodev-data/files";
 import { autodevRunDirectory } from "@simulatorlife/autodev-runtime/shared/autodev-home";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
@@ -214,7 +214,7 @@ function ensureCommandRunDirectory(runDirectory: string, workspace?: string): st
     // existing ancestor first, so even /tmp aliases and redirected parents
     // cannot cause us to create command state inside an admitted workspace.
     const physicalRun = resolvePathWithExistingAncestor(absolute);
-    if (workspace && pathsOverlap(physicalRun, workspace)) {
+    if (workspace && arePathsOverlapping(physicalRun, workspace)) {
         throw new CommandsAdmissionError("Command state directory overlaps the authorized workspace.");
     }
     mkdirSync(absolute, { recursive: true, mode: 0o700 });

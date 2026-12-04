@@ -57,7 +57,7 @@ import {
     TaskStatusNotificationSchema
 } from "@modelcontextprotocol/sdk/types.js";
 import { isRecord, type NativeTaskCounts } from "@simulatorlife/autodev-core";
-import { pathsOverlap } from "@simulatorlife/autodev-data/files";
+import { arePathsOverlapping } from "@simulatorlife/autodev-data/files";
 import { z } from "zod";
 
 import { autodevRunDirectory } from "../shared/autodev-home.ts";
@@ -107,6 +107,7 @@ import {
     type NativeTaskEvidence,
     type NativeTaskObservation
 } from "./gateway-observations.ts";
+import type * as McpTelemetry from "./mcp-telemetry.ts";
 import type { McpToolCallCorrelation, ToolCallOutcome } from "./mcp-telemetry.ts";
 import { createRemoteMcpTransport, publicRemoteMcpMessage, remoteTransportErrorMessage } from "./remote-transport.ts";
 import { SESSION_GRANT_META_KEY, type SessionGrantClaims, verifySessionGrant } from "./session-grant.ts";
@@ -149,7 +150,29 @@ const MAX_SESSIONS_PER_SERVER = 256;
 // Limit gateway lifetime bookkeeping, not the backend's own task store.
 const MAX_PINNED_TASKS = 256;
 const MAX_TIMER_MS = 2_147_483_647;
+const MCP_BACKEND_PATH_PATTERN = /^\/mcp\/([a-zA-Z0-9_.-]+)$/u;
+
+function externalSwitchKey(key: string, role: string): string {
+    return JSON.stringify([key, role]);
+}
+
+function boundedTimerDelayUntil(deadlines: readonly number[]): number {
+    const earliestDeadline = Math.min(...deadlines);
+    const remainingMs = Math.ceil(earliestDeadline - performance.now());
+    return Math.min(MAX_TIMER_MS, Math.max(1, remainingMs));
+}
 const PROCESS_KILL_GRACE_MS = 5000;
+
+const NO_LIVE_ROUTER_GENERATION_PATTERN = /No live router worker generation is available for XACPX orchestration\./u;
+const XACPX_ORCHESTRATION_IPC_UNAVAILABLE_PATTERN = /xacpx daemon orchestration IPC is unavailable|connect (?:ENOENT|ECONNREFUSED|ECONNRESET)\b/u;
+const XACPX_IPC_PERMISSION_DENIED_PATTERN = /connect (?:EACCES|EPERM)\b/u;
+const XACPX_WORKSPACE_UNCONFIGURED_PATTERN = /workspace "[^"\r\n]*" is not configured/u;
+const XACPX_SESSION_CONFLICT_PATTERN = /conflicts with an existing logical session|already bound to workspace/u;
+const XACPX_REQUEST_OUTCOME_UNKNOWN_PATTERN = /ORCHESTRATION_REQUEST_OUTCOME_UNKNOWN/u;
+const XACPX_SESSION_AFFINITY_UNAVAILABLE_PATTERN = /ORCHESTRATION_SESSION_AFFINITY_UNAVAILABLE|The Router could not record the coordinator's session ownership\./u;
+const XACPX_SESSION_GENERATION_LOST_PATTERN = /ORCHESTRATION_SESSION_GENERATION_LOST|The Router worker that owned this XACPX coordinator is gone\./u;
+const XACPX_ORCHESTRATION_UNAVAILABLE_PATTERN = /ORCHESTRATION_UNAVAILABLE/u;
+const XACPX_PROCESS_PERMISSION_DENIED_PATTERN = /\b(?:EACCES|EPERM|Operation not permitted|Permission denied)\b/u;
 
 /**
 Map only recognized XACPX startup failures to fixed public diagnostics.
@@ -157,21 +180,16 @@ Never return arbitrary upstream stderr, which can include private paths,
 coordinator identifiers or credential material.
 */
 export function classifyXacpxStartupFailure(stderr: string): string {
-    if (/No live router worker generation is available for XACPX orchestration\./u.test(stderr)) return "Router has no live XACPX worker generation";
-    if (/xacpx daemon orchestration IPC is unavailable|connect (?:ENOENT|ECONNREFUSED|ECONNRESET)\b/u.test(stderr))
-        return "Router XACPX orchestration IPC is unavailable";
-    if (/connect (?:EACCES|EPERM)\b/u.test(stderr)) return "Router XACPX IPC connection was denied";
-    if (/workspace "[^"\r\n]*" is not configured/u.test(stderr)) return "XACPX coordinator workspace configuration was rejected";
-    if (/conflicts with an existing logical session|already bound to workspace/u.test(stderr))
-        return "XACPX coordinator identity conflicts with its registered workspace";
-    if (/ORCHESTRATION_REQUEST_OUTCOME_UNKNOWN/u.test(stderr)) return "The XACPX worker did not confirm the coordinator request";
-    if (/ORCHESTRATION_SESSION_AFFINITY_UNAVAILABLE|The Router could not record the coordinator's session ownership\./u.test(stderr))
-        return "The Router could not record XACPX coordinator ownership";
-    if (/ORCHESTRATION_SESSION_GENERATION_LOST|The Router worker that owned this XACPX coordinator is gone\./u.test(stderr))
-        return "The Router worker that owned this XACPX coordinator is gone";
-    if (/ORCHESTRATION_UNAVAILABLE/u.test(stderr)) return "Router XACPX orchestration is unavailable";
-    if (/\b(?:EACCES|EPERM|Operation not permitted|Permission denied)\b/u.test(stderr))
-        return "XACPX startup encountered a filesystem or process permission denial";
+    if (NO_LIVE_ROUTER_GENERATION_PATTERN.test(stderr)) return "Router has no live XACPX worker generation";
+    if (XACPX_ORCHESTRATION_IPC_UNAVAILABLE_PATTERN.test(stderr)) return "Router XACPX orchestration IPC is unavailable";
+    if (XACPX_IPC_PERMISSION_DENIED_PATTERN.test(stderr)) return "Router XACPX IPC connection was denied";
+    if (XACPX_WORKSPACE_UNCONFIGURED_PATTERN.test(stderr)) return "XACPX coordinator workspace configuration was rejected";
+    if (XACPX_SESSION_CONFLICT_PATTERN.test(stderr)) return "XACPX coordinator identity conflicts with its registered workspace";
+    if (XACPX_REQUEST_OUTCOME_UNKNOWN_PATTERN.test(stderr)) return "The XACPX worker did not confirm the coordinator request";
+    if (XACPX_SESSION_AFFINITY_UNAVAILABLE_PATTERN.test(stderr)) return "The Router could not record XACPX coordinator ownership";
+    if (XACPX_SESSION_GENERATION_LOST_PATTERN.test(stderr)) return "The Router worker that owned this XACPX coordinator is gone";
+    if (XACPX_ORCHESTRATION_UNAVAILABLE_PATTERN.test(stderr)) return "Router XACPX orchestration is unavailable";
+    if (XACPX_PROCESS_PERMISSION_DENIED_PATTERN.test(stderr)) return "XACPX startup encountered a filesystem or process permission denial";
     return "XACPX startup failed before MCP initialization; inspect Router and launcher diagnostics";
 }
 
@@ -191,17 +209,23 @@ function isXacpxGenerationLostResponse(response: JsonRecord): boolean {
 const MAX_XACPX_STARTUP_STDERR = 8192;
 
 const TASK_RESULT_METHOD = "tasks/result";
+const TOOL_CALL_METHOD = "tools/call";
+const TASK_LIST_METHOD = "tasks/list";
+const CANCELLED_NOTIFICATION_METHOD = "notifications/cancelled";
+const WORKSPACE_CONTROL_BACKEND_KIND = "workspace-control";
+const TASK_NOT_FOUND_MESSAGE = "Task not found";
+const EXTERNAL_MCP_REQUEST_CANCELLED_MESSAGE = "External MCP request cancelled";
 const CLIENT_METHODS = new Set([
     "initialize",
     "ping",
     "tools/list",
-    "tools/call",
+    TOOL_CALL_METHOD,
     "tasks/get",
-    "tasks/list",
+    TASK_LIST_METHOD,
     TASK_RESULT_METHOD,
     "tasks/cancel",
     "notifications/initialized",
-    "notifications/cancelled"
+    CANCELLED_NOTIFICATION_METHOD
 ]);
 
 const pooledLocalBackendSchema = z
@@ -288,7 +312,7 @@ type ExternalAdmittedBackendSpec = z.infer<typeof externalAdmittedBackendSchema>
 
 const workspaceControlBackendSchema = z
     .object({
-        kind: z.literal("workspace-control"),
+        kind: z.literal(WORKSPACE_CONTROL_BACKEND_KIND),
         server: z.literal(WORKSPACE_CONTROL_SERVER),
         role: z.string().regex(/^[a-z0-9-]+$/u),
         tools: z.array(z.enum(WORKSPACE_CONTROL_TOOLS)).min(1)
@@ -544,7 +568,7 @@ function parseJson(value: string): JsonRecord | null {
     }
 }
 
-function timingSafeBearerMatch(header: string | undefined, expectedToken: string): boolean {
+function isTimingSafeBearerMatch(header: string | undefined, expectedToken: string): boolean {
     if (!header) return false;
     const expected = `Bearer ${expectedToken}`;
     const actualBuffer = Buffer.from(header, "utf8");
@@ -553,23 +577,30 @@ function timingSafeBearerMatch(header: string | undefined, expectedToken: string
     return timingSafeEqual(actualBuffer, expectedBuffer);
 }
 
-let sharedTelemetryPromise: Promise<typeof import("./mcp-telemetry.ts")> | null = null;
+const sharedTelemetryState: { promise: Promise<typeof McpTelemetry> | null } = { promise: null };
 
-function loadSharedTelemetry(): Promise<typeof import("./mcp-telemetry.ts")> {
-    if (!sharedTelemetryPromise) {
-        sharedTelemetryPromise = import("./mcp-telemetry.ts").then((module_) => {
-            const token = readRuntimeSecret("OPENLIT_OTLP_API_KEY");
-            try {
-                module_.configureExternalMcpTelemetry("pooled", "http://127.0.0.1:4318/v1/traces", token ? { Authorization: `Bearer ${token}` } : {});
-            } catch {
-                /*
+function loadSharedTelemetry(): Promise<typeof McpTelemetry> {
+    sharedTelemetryState.promise ??= (async () => {
+        const module_ = await import("./mcp-telemetry.ts");
+        const token = readRuntimeSecret("OPENLIT_OTLP_API_KEY");
+        try {
+            module_.configureExternalMcpTelemetry("pooled", "http://127.0.0.1:4318/v1/traces", token ? { Authorization: `Bearer ${token}` } : {});
+        } catch {
+            /*
         Telemetry may already be initialized in the same process (e.g. tests).
         */
-            }
-            return module_;
-        });
+        }
+        return module_;
+    })();
+    return sharedTelemetryState.promise;
+}
+
+async function loadSharedTelemetryOrNull(): Promise<typeof McpTelemetry | null> {
+    try {
+        return await loadSharedTelemetry();
+    } catch {
+        return null;
     }
-    return sharedTelemetryPromise;
 }
 
 interface CachedInitialize {
@@ -577,6 +608,25 @@ interface CachedInitialize {
     readonly capabilities: JsonRecord;
     readonly instructions?: string;
     readonly fetchRawTools: () => Promise<readonly unknown[]>;
+}
+
+function getOrComputeAndEvictOnFailure<T>(
+    entries: Map<string, Promise<T>>,
+    key: string,
+    compute: () => Promise<T>
+): Promise<T> {
+    const existing = entries.get(key);
+    if (existing) return existing;
+    const pending = (async () => {
+        try {
+            return await compute();
+        } catch (error) {
+            if (entries.get(key) === pending) entries.delete(key);
+            throw error;
+        }
+    })();
+    entries.set(key, pending);
+    return pending;
 }
 
 class CatalogueDiscoveryCache {
@@ -596,30 +646,16 @@ class CatalogueDiscoveryCache {
     }
 
     getOrComputeInit(key: string, compute: () => Promise<CachedInitialize>): Promise<CachedInitialize> {
-        const existing = this.initEntries.get(key);
-        if (existing) return existing;
-        const pending = compute().catch((error: unknown) => {
-            if (this.initEntries.get(key) === pending) this.initEntries.delete(key);
-            throw error;
-        });
-        this.initEntries.set(key, pending);
-        return pending;
+        return getOrComputeAndEvictOnFailure(this.initEntries, key, compute);
     }
 
     getOrComputeTools(key: string, compute: () => Promise<readonly unknown[]>): Promise<readonly unknown[]> {
-        const existing = this.toolEntries.get(key);
-        if (existing) return existing;
-        const pending = compute().catch((error: unknown) => {
-            if (this.toolEntries.get(key) === pending) this.toolEntries.delete(key);
-            throw error;
-        });
-        this.toolEntries.set(key, pending);
-        return pending;
+        return getOrComputeAndEvictOnFailure(this.toolEntries, key, compute);
     }
 }
 
 function discoveryCacheKey(spec: PooledBackendSpec): string | null {
-    if (spec.kind === "workspace-control") return null;
+    if (spec.kind === WORKSPACE_CONTROL_BACKEND_KIND) return null;
     if (spec.kind === "remote") {
         return JSON.stringify(["remote", spec.url, spec.bearer_token_env_var ?? null, spec.http_headers ?? null]);
     }
@@ -633,7 +669,6 @@ interface ControllerDiscoveryOptions {
 }
 
 class PooledBackendController {
-    readonly name: string;
     private readonly spec: PooledBackendSpec;
     private readonly workspaceControl: WorkspaceControl | undefined;
     private readonly changeExternalWorkspace: ChatgptBackendPoolOptions["changeExternalWorkspace"];
@@ -677,6 +712,8 @@ class PooledBackendController {
     private readonly sessions = new Map<string, LogicalSession>();
     private readonly resolveSession: ((sessionId: string) => LogicalSession | undefined) | undefined;
 
+    readonly name: string;
+
     constructor(
         name: string,
         spec: PooledBackendSpec,
@@ -716,7 +753,8 @@ class PooledBackendController {
         const finish = this.observations?.begin(invocation);
         let status: ToolCallOutcome["status"] = "error";
         try {
-            status = (await call()).status;
+            const outcome = await call();
+            status = outcome.status;
         } finally {
             finish?.(status);
         }
@@ -729,23 +767,6 @@ class PooledBackendController {
                 this.taskPins.delete(id);
             }
         }
-    }
-
-    /**
-  Include task execution and result retention, not just pending RPCs.
-  */
-    busy(): boolean {
-        this.pruneTaskPins();
-        return this.activeCalls > 0 || this.pending.size > 0 || this.taskPins.size > 0 || this.uncertainTaskBackend !== null;
-    }
-
-    busyForOwner(owner: string, canIgnoreSettledGoalResults = false): boolean {
-        this.pruneTaskPins();
-        return (
-            this.uncertainTaskBackend !== null ||
-            [...this.pending.values()].some((request) => request.taskOwner === owner) ||
-            [...this.taskPins.values()].some((pin) => pin.owner === owner && (!canIgnoreSettledGoalResults || pin.goalCommandSettled !== true))
-        );
     }
 
     private canCreateTask(): boolean {
@@ -762,6 +783,23 @@ class PooledBackendController {
             if (pin.backend === backend) this.taskPins.delete(id);
         }
         if (this.uncertainTaskBackend === backend) this.uncertainTaskBackend = null;
+    }
+
+    /**
+  Include task execution and result retention, not just pending RPCs.
+  */
+    busy(): boolean {
+        this.pruneTaskPins();
+        return this.activeCalls > 0 || this.pending.size > 0 || this.taskPins.size > 0 || this.uncertainTaskBackend !== null;
+    }
+
+    busyForOwner(owner: string, canIgnoreSettledGoalResults = false): boolean {
+        this.pruneTaskPins();
+        return (
+            this.uncertainTaskBackend !== null ||
+            this.pending.values().some((request) => request.taskOwner === owner) ||
+            this.taskPins.values().some((pin) => pin.owner === owner && (!canIgnoreSettledGoalResults || pin.goalCommandSettled !== true))
+        );
     }
 
     private observeTask(backend: LiveBackend, task: Task): void {
@@ -794,177 +832,199 @@ class PooledBackendController {
   rejected creation may still have started work. Never forward unverified
   task receipts, list metadata or upstream task errors.
   */
+    private taskResultEnvelope(pending: PendingRpc, value: unknown): JsonRecord {
+        return {
+            jsonrpc: "2.0",
+            id: pending.clientId,
+            result: value
+        };
+    }
+
+    private unavailableTaskReply(pending: PendingRpc): JsonRecord {
+        const message = pending.createsTask
+            ? "Backend task creation unavailable"
+            : pending.method === TASK_LIST_METHOD
+              ? "Backend task list unavailable"
+              : "Backend task reply unavailable";
+        return errorResponse(pending.clientId, message, -32_603);
+    }
+
+    private noteGoalTaskResultUnavailable(pending: PendingRpc, outcome: "unavailable" | "unknown", detail: string): void {
+        const pin = pending.taskPin;
+        if (!pending.method.startsWith("tasks/") || !pin?.goalCommand || !this.workspaceControl) return;
+        recordGoalTaskOutcome(this.workspaceControl.goals, pin, outcome, detail);
+    }
+
+    private taskErrorReply(pending: PendingRpc, message: JsonRecord): JsonRecord {
+        if (pending.method.startsWith("tasks/")) {
+            const error = isRecord(message.error) ? message.error : null;
+            const outcome = error?.code === -32_601 ? "unavailable" : "unknown";
+            const tool = pending.taskPin?.invocation.tool ?? "validation";
+            const detail = "commands__" + tool + ": " + pending.method + " unavailable; outcome=" + outcome + ".";
+            this.noteGoalTaskResultUnavailable(pending, outcome, detail);
+        }
+        return this.unavailableTaskReply(pending);
+    }
+
+    private createTaskReply(pending: PendingRpc, message: JsonRecord): JsonRecord {
+        const parsed = CreateTaskResultSchema.safeParse(message.result);
+        if (!parsed.success) {
+            this.uncertainTaskBackend = pending.backend;
+            return this.unavailableTaskReply(pending);
+        }
+        const task = parsed.data.task;
+        const createdAt = Date.parse(task.createdAt);
+        const updatedAt = Date.parse(task.lastUpdatedAt);
+        if (
+            message.jsonrpc !== "2.0" ||
+            "error" in message ||
+            !task.taskId ||
+            pending.taskOwner === null ||
+            !pending.taskInvocation ||
+            !Number.isFinite(createdAt) ||
+            !Number.isFinite(updatedAt) ||
+            updatedAt < createdAt ||
+            this.taskPins.has(task.taskId)
+        ) {
+            this.uncertainTaskBackend = pending.backend;
+            return this.unavailableTaskReply(pending);
+        }
+        // The installed SDK store treats zero as unlimited too.
+        const ttl = task.ttl !== null && Number.isFinite(task.ttl) && task.ttl > 0 ? task.ttl : null;
+        const pin: TaskPin = {
+            backend: pending.backend,
+            owner: pending.taskOwner,
+            invocation: pending.taskInvocation,
+            ...(pending.goalCommand && { goalCommand: pending.goalCommand }),
+            ttl,
+            createdAt,
+            status: task.status,
+            statusUpdatedAt: updatedAt,
+            expiresAt: null
+        };
+        this.taskPins.set(task.taskId, pin);
+        if (isTerminal(task.status)) this.markTaskTerminal(pin);
+        if (pin.goalCommand && this.workspaceControl) {
+            try {
+                const outcome = goalTaskOutcome(task.status);
+                const detail =
+                    "commands__" +
+                    pin.invocation.tool +
+                    ": task " +
+                    task.status +
+                    "; outcome=" +
+                    outcome +
+                    "; awaiting verified command result.";
+                recordGoalTaskOutcome(this.workspaceControl.goals, pin, outcome, detail);
+            } catch {
+                // Task delivery must not depend on the goal store.
+            }
+        }
+        // The SDK's ResultSchema permits extra fields. Publish only the
+        // validated task receipt, not arbitrary outer metadata.
+        return this.taskResultEnvelope(pending, { task });
+    }
+
+    private ownedTaskPin(pending: PendingRpc, taskId: string): TaskPin | undefined {
+        const pin = this.taskPins.get(taskId);
+        return pin && pin.backend === pending.backend && pin.owner === pending.taskOwner ? pin : undefined;
+    }
+
+    private listTasksReply(pending: PendingRpc, message: JsonRecord): JsonRecord {
+        const parsed = ListTasksResultSchema.safeParse(message.result);
+        if (!parsed.success) return this.unavailableTaskReply(pending);
+        const { tasks, nextCursor } = parsed.data;
+        const uniqueIds = new Set(tasks.map((task) => task.taskId));
+        if (uniqueIds.size !== tasks.length) return this.unavailableTaskReply(pending);
+        for (const task of tasks) this.observeTask(pending.backend, task);
+        const ownedTasks = tasks.filter((task) => this.ownedTaskPin(pending, task.taskId) !== undefined);
+        return this.taskResultEnvelope(pending, {
+            tasks: ownedTasks,
+            ...(nextCursor !== undefined && { nextCursor })
+        });
+    }
+
+    private taskResultReply(pending: PendingRpc, message: JsonRecord, taskId: string, pin: TaskPin): JsonRecord {
+        const parsed = CallToolResultSchema.safeParse(message.result);
+        const result = message.result;
+        const hasToolContent = isRecord(result) && (Array.isArray(result.content) || isRecord(result.structuredContent));
+        if (!hasToolContent || !parsed.success) {
+            const detail = "commands__" + pin.invocation.tool + ": task result was malformed; outcome=unknown.";
+            this.noteGoalTaskResultUnavailable(pending, "unknown", detail);
+            return this.unavailableTaskReply(pending);
+        }
+        const related = parsed.data._meta?.[RELATED_TASK_META_KEY];
+        if (related !== undefined && related.taskId !== taskId) {
+            const detail = "commands__" + pin.invocation.tool + ": task result identity did not match; outcome=unknown.";
+            this.noteGoalTaskResultUnavailable(pending, "unknown", detail);
+            return this.unavailableTaskReply(pending);
+        }
+        this.markTaskTerminal(pin);
+        if (pin.goalCommand && this.workspaceControl) {
+            try {
+                const toolResult = parsed.data;
+                const command = recordGoalCommandResult(
+                    this.workspaceControl.goals,
+                    pin.invocation.tool,
+                    pin.goalCommand,
+                    isRecord(toolResult.structuredContent) ? toolResult.structuredContent : null,
+                    toolResult.isError === true
+                );
+                pin.goalCommandOutcome = classifyGoalCommandResult(command, toolResult.isError === true);
+                pin.goalCommandSettled = command?.cleanupVerified === true || command?.status === "startup_failure";
+                // Keep the correlation while execution settlement is unverified so
+                // a later result read can repair missing or unavailable evidence.
+                if (pin.goalCommandSettled) delete pin.goalCommand;
+            } catch {
+                // The caller can still fetch its result when the goal store is busy.
+            }
+        }
+        return this.taskResultEnvelope(pending, parsed.data);
+    }
+
+    private taskStatusReply(pending: PendingRpc, message: JsonRecord, taskId: string, pin: TaskPin): JsonRecord {
+        const parsed = TaskSchema.safeParse(message.result);
+        if (!parsed.success || parsed.data.taskId !== taskId) {
+            const detail = "commands__" + pin.invocation.tool + ": " + pending.method + " reply was malformed; outcome=unknown.";
+            this.noteGoalTaskResultUnavailable(pending, "unknown", detail);
+            return this.unavailableTaskReply(pending);
+        }
+        this.observeTask(pending.backend, parsed.data);
+        if (pin.goalCommand && this.workspaceControl && pin.status === parsed.data.status) {
+            try {
+                const outcome = goalTaskOutcome(parsed.data.status);
+                const detail =
+                    "commands__" +
+                    pin.invocation.tool +
+                    ": task " +
+                    parsed.data.status +
+                    "; outcome=" +
+                    outcome +
+                    "; awaiting verified command result.";
+                recordGoalTaskOutcome(this.workspaceControl.goals, pin, outcome, detail);
+            } catch {
+                // Status reads must not depend on the goal store.
+            }
+        }
+        return this.taskResultEnvelope(pending, parsed.data);
+    }
+
     private taskReply(pending: PendingRpc, message: JsonRecord): JsonRecord {
         const id = pending.clientId;
         if (!pending.createsTask && !pending.method.startsWith("tasks/")) return { ...message, id };
-
-        const failure = (): JsonRecord =>
-            errorResponse(
-                id,
-                pending.createsTask
-                    ? "Backend task creation unavailable"
-                    : pending.method === "tasks/list"
-                      ? "Backend task list unavailable"
-                      : "Backend task reply unavailable",
-                -32_603
-            );
-        const result = (value: unknown): JsonRecord => ({
-            jsonrpc: "2.0",
-            id,
-            result: value
-        });
-        const noteGoalResultUnavailable = (outcome: "unavailable" | "unknown", detail: string) => {
-            const pin = pending.taskPin;
-            if (!pending.method.startsWith("tasks/") || !pin?.goalCommand || !this.workspaceControl) return;
-            recordGoalTaskOutcome(this.workspaceControl.goals, pin, outcome, detail);
-        };
-        if (JSONRPCErrorResponseSchema.safeParse(message).success) {
-            if (pending.method.startsWith("tasks/")) {
-                const error = isRecord(message.error) ? message.error : null;
-                const outcome = error?.code === -32601 ? "unavailable" : "unknown";
-                noteGoalResultUnavailable(
-                    outcome,
-                    `commands__${pending.taskPin?.invocation.tool ?? "validation"}: ${pending.method} unavailable; outcome=${outcome}.`
-                );
-            }
-            return failure();
-        }
-        if (pending.createsTask) {
-            const parsed = CreateTaskResultSchema.safeParse(message.result);
-            const task = parsed.success ? parsed.data.task : null;
-            const createdAt = task ? Date.parse(task.createdAt) : NaN;
-            const updatedAt = task ? Date.parse(task.lastUpdatedAt) : NaN;
-            if (
-                message.jsonrpc !== "2.0" ||
-                "error" in message ||
-                !task?.taskId ||
-                pending.taskOwner === null ||
-                !pending.taskInvocation ||
-                !Number.isFinite(createdAt) ||
-                !Number.isFinite(updatedAt) ||
-                updatedAt < createdAt ||
-                this.taskPins.has(task.taskId)
-            ) {
-                this.uncertainTaskBackend = pending.backend;
-                return failure();
-            }
-            const ttl =
-                // The installed SDK store treats zero as unlimited too.
-                task.ttl !== null && Number.isFinite(task.ttl) && task.ttl > 0 ? task.ttl : null;
-            const pin: TaskPin = {
-                backend: pending.backend,
-                owner: pending.taskOwner,
-                invocation: pending.taskInvocation,
-                ...(pending.goalCommand && { goalCommand: pending.goalCommand }),
-                ttl,
-                createdAt,
-                status: task.status,
-                statusUpdatedAt: updatedAt,
-                expiresAt: null
-            };
-            this.taskPins.set(task.taskId, pin);
-            if (isTerminal(task.status)) this.markTaskTerminal(pin);
-            if (pin.goalCommand && this.workspaceControl) {
-                try {
-                    const outcome = goalTaskOutcome(task.status);
-                    recordGoalTaskOutcome(
-                        this.workspaceControl.goals,
-                        pin,
-                        outcome,
-                        `commands__${pin.invocation.tool}: task ${task.status}; outcome=${outcome}; awaiting verified command result.`
-                    );
-                } catch {
-                    // Task delivery must not depend on the goal store.
-                }
-            }
-            // The SDK's ResultSchema permits extra fields. Publish only the
-            // validated task receipt, not arbitrary outer metadata.
-            return result({ task });
-        }
-        if (message.jsonrpc !== "2.0" || "error" in message) return failure();
-
+        if (JSONRPCErrorResponseSchema.safeParse(message).success) return this.taskErrorReply(pending, message);
+        if (pending.createsTask) return this.createTaskReply(pending, message);
+        if (message.jsonrpc !== "2.0" || "error" in message) return this.unavailableTaskReply(pending);
         this.pruneTaskPins();
-        const owned = (taskId: string): TaskPin | undefined => {
-            const pin = this.taskPins.get(taskId);
-            return pin && pin.backend === pending.backend && pin.owner === pending.taskOwner ? pin : undefined;
-        };
-
-        if (pending.method === "tasks/list") {
-            const parsed = ListTasksResultSchema.safeParse(message.result);
-            if (!parsed.success) return failure();
-            const { tasks, nextCursor } = parsed.data;
-            if (new Set(tasks.map((task) => task.taskId)).size !== tasks.length) return failure();
-            for (const task of tasks) this.observeTask(pending.backend, task);
-            return result({
-                tasks: tasks.filter((task) => owned(task.taskId)),
-                ...(nextCursor !== undefined && { nextCursor })
-            });
-        }
-
+        if (pending.method === TASK_LIST_METHOD) return this.listTasksReply(pending, message);
         const taskId = pending.taskId;
-        const pin = taskId === undefined ? undefined : owned(taskId);
-        if (!pin || pin !== pending.taskPin) return errorResponse(id, "Task not found");
-        if (pending.method === TASK_RESULT_METHOD) {
-            // This gateway creates Tasks only for tools/call. The SDK's generic
-            // task payload schema accepts any object; require actual tool output.
-            const parsed = CallToolResultSchema.safeParse(message.result);
-            if (
-                !isRecord(message.result) ||
-                (!Array.isArray(message.result.content) && !isRecord(message.result.structuredContent)) ||
-                !parsed.success
-            ) {
-                noteGoalResultUnavailable("unknown", `commands__${pin.invocation.tool}: task result was malformed; outcome=unknown.`);
-                return failure();
-            }
-            const related = parsed.data._meta?.[RELATED_TASK_META_KEY];
-            if (related !== undefined && related.taskId !== taskId) {
-                noteGoalResultUnavailable("unknown", `commands__${pin.invocation.tool}: task result identity did not match; outcome=unknown.`);
-                return failure();
-            }
-            this.markTaskTerminal(pin);
-            if (pin.goalCommand && this.workspaceControl) {
-                try {
-                    const command = recordGoalCommandResult(
-                        this.workspaceControl.goals,
-                        pin.invocation.tool,
-                        pin.goalCommand,
-                        isRecord(parsed.data.structuredContent) ? parsed.data.structuredContent : null,
-                        parsed.data.isError === true
-                    );
-                    pin.goalCommandOutcome = classifyGoalCommandResult(command, parsed.data.isError === true);
-                    pin.goalCommandSettled = command?.cleanupVerified === true || command?.status === "startup_failure";
-                    // Keep the correlation while execution settlement is unverified so
-                    // a later result read can repair missing or unavailable evidence.
-                    if (pin.goalCommandSettled) delete pin.goalCommand;
-                } catch {
-                    // The caller can still fetch its result when the goal store is busy.
-                }
-            }
-            return result(parsed.data);
-        }
-        if (pending.method === "tasks/get" || pending.method === "tasks/cancel") {
-            const parsed = TaskSchema.safeParse(message.result);
-            if (!parsed.success || parsed.data.taskId !== taskId) {
-                noteGoalResultUnavailable("unknown", `commands__${pin.invocation.tool}: ${pending.method} reply was malformed; outcome=unknown.`);
-                return failure();
-            }
-            this.observeTask(pending.backend, parsed.data);
-            if (pin.goalCommand && this.workspaceControl && pin.status === parsed.data.status) {
-                try {
-                    const outcome = goalTaskOutcome(parsed.data.status);
-                    recordGoalTaskOutcome(
-                        this.workspaceControl.goals,
-                        pin,
-                        outcome,
-                        `commands__${pin.invocation.tool}: task ${parsed.data.status}; outcome=${outcome}; awaiting verified command result.`
-                    );
-                } catch {
-                    // Status reads must not depend on the goal store.
-                }
-            }
-            return result(parsed.data);
-        }
-        return failure();
+        if (taskId === undefined) return errorResponse(id, TASK_NOT_FOUND_MESSAGE);
+        const pin = this.ownedTaskPin(pending, taskId);
+        if (!pin || pin !== pending.taskPin) return errorResponse(id, TASK_NOT_FOUND_MESSAGE);
+        if (pending.method === TASK_RESULT_METHOD) return this.taskResultReply(pending, message, taskId, pin);
+        if (pending.method === "tasks/get" || pending.method === "tasks/cancel")
+            return this.taskStatusReply(pending, message, taskId, pin);
+        return this.unavailableTaskReply(pending);
     }
 
     private async observeGoalResultOnTaskStatus(
@@ -1146,7 +1206,7 @@ class PooledBackendController {
             if (deadlines.length > 0) {
                 this.idleTimer = setTimeout(
                     () => this.armIdleTimer(),
-                    Math.min(MAX_TIMER_MS, Math.max(1, Math.ceil(Math.min(...deadlines) - performance.now())))
+                    boundedTimerDelayUntil(deadlines)
                 );
                 this.idleTimer.unref();
             }
@@ -1177,10 +1237,10 @@ class PooledBackendController {
         this.removePending(entry);
         entry.backend.send({
             jsonrpc: "2.0",
-            method: "notifications/cancelled",
+            method: CANCELLED_NOTIFICATION_METHOD,
             params: { requestId: entry.internalId }
         });
-        entry.resolve(errorResponse(entry.clientId, "External MCP request cancelled"));
+        entry.resolve(errorResponse(entry.clientId, EXTERNAL_MCP_REQUEST_CANCELLED_MESSAGE));
         this.armIdleTimer();
     }
 
@@ -1295,17 +1355,32 @@ class PooledBackendController {
     ): Promise<LiveBackend> {
         let closing: Promise<void> | undefined;
         const close = (): Promise<void> => {
-            closing ??= closeServer().finally(() => client.close());
+            closing ??= (async () => {
+                try {
+                    await closeServer();
+                } finally {
+                    client.close();
+                }
+            })();
             return closing;
+        };
+        const sendToClient = async (message: unknown): Promise<void> => {
+            try {
+                await client.send(message as JSONRPCMessage);
+            } catch {
+                this.handleBackendExit(live, failureMessage);
+                try {
+                    await close();
+                } catch {
+                    // The original send failure already initiated backend cleanup.
+                }
+            }
         };
         const live: LiveBackend = {
             ...(commandTimeoutMs && { commandTimeoutMs }),
             send: (message) => {
                 if (closing) return;
-                void client.send(message as unknown as JSONRPCMessage).catch(() => {
-                    this.handleBackendExit(live, failureMessage);
-                    void close().catch(() => {});
-                });
+                void sendToClient(message);
             },
             close,
             kill: () => {
@@ -1334,7 +1409,7 @@ class PooledBackendController {
 
     private async spawnLiveBackend(): Promise<LiveBackend> {
         this.spawns += 1;
-        if (this.spec.kind === "workspace-control") {
+        if (this.spec.kind === WORKSPACE_CONTROL_BACKEND_KIND) {
             if (!this.workspaceControl) throw new Error("Workspace control is unavailable.");
             const [client, transport] = InMemoryTransport.createLinkedPair();
             const server = createWorkspaceControlServer({
@@ -1354,9 +1429,7 @@ class PooledBackendController {
                 }),
                 changeWorkspace:
                     this.changeExternalWorkspace ??
-                    (async () => {
-                        throw new Error("Workspace switching is unavailable.");
-                    })
+                    (() => Promise.reject(new Error("Workspace switching is unavailable.")))
             });
             await server.connect(transport);
             return this.inMemoryBackend(client, () => server.close(), "Workspace control transport closed");
@@ -1365,34 +1438,45 @@ class PooledBackendController {
             const transport = createRemoteMcpTransport(this.spec, this.name, this.secretEnv);
             let isClosed = false;
             let sendChain: Promise<void> = Promise.resolve();
+            const sendQueuedMessage = async (previousSend: Promise<void>, message: unknown, releaseSend: () => void): Promise<void> => {
+                try {
+                    await previousSend;
+                    if (isClosed) return;
+                    await transport.send(message as JSONRPCMessage);
+                } catch (error) {
+                    const messageId = isRecord(message) && (typeof message.id === "string" || typeof message.id === "number") ? String(message.id) : null;
+                    if (messageId) {
+                        const entry = this.pending.get(messageId);
+                        if (entry && entry.backend === live) {
+                            if (entry.createsTask) this.uncertainTaskBackend = live;
+                            this.removePending(entry);
+                            entry.resolve(errorResponse(entry.clientId, remoteTransportErrorMessage(error)));
+                        }
+                    }
+                } finally {
+                    releaseSend();
+                }
+            };
             const live: LiveBackend = {
                 setProtocolVersion: (version) => {
                     transport.setProtocolVersion(version);
                 },
                 send: (message) => {
                     if (isClosed) return;
-                    sendChain = sendChain.then(async () => {
-                        if (isClosed) return;
-                        try {
-                            await transport.send(message as unknown as JSONRPCMessage);
-                        } catch (error) {
-                            const id = typeof message.id === "string" || typeof message.id === "number" ? String(message.id) : null;
-                            if (id) {
-                                const entry = this.pending.get(id);
-                                if (entry && entry.backend === live) {
-                                    if (entry.createsTask) this.uncertainTaskBackend = live;
-                                    this.removePending(entry);
-                                    entry.resolve(errorResponse(entry.clientId, remoteTransportErrorMessage(error)));
-                                }
-                            }
-                        }
-                    });
+                    const previousSend = sendChain;
+                    const queuedSend = Promise.withResolvers<void>();
+                    sendChain = queuedSend.promise;
+                    void sendQueuedMessage(previousSend, message, queuedSend.resolve);
                 },
                 close: async () => {
                     if (isClosed) return;
                     isClosed = true;
                     await settledWithin(transport.terminateSession(), 300);
-                    await transport.close().catch(() => {});
+                    try {
+                        await transport.close();
+                    } catch {
+                        // Closing the remote transport is best-effort after termination.
+                    }
                 },
                 kill: () => {
                     void live.close();
@@ -1525,14 +1609,14 @@ class PooledBackendController {
         clientId: JsonRpcId,
         sessionId: string | null,
         timeoutMs: number,
-        taskOwner: string | null = null,
+        taskOwnerId: string | null = null,
         signal?: AbortSignal,
         expectedTaskPin?: TaskPin,
         taskInvocation?: GatewayInvocation,
         goalCommand?: GoalCommandObservation
     ): Promise<JsonRecord> {
-        if (signal?.aborted) return Promise.resolve(errorResponse(clientId, "External MCP request cancelled"));
-        const createsTask = method === "tools/call" && isRecord(parameters) && parameters.task !== undefined;
+        if (signal?.aborted) return Promise.resolve(errorResponse(clientId, EXTERNAL_MCP_REQUEST_CANCELLED_MESSAGE));
+        const createsTask = method === TOOL_CALL_METHOD && isRecord(parameters) && parameters.task !== undefined;
         if (createsTask && !this.canCreateTask()) {
             return Promise.resolve(errorResponse(clientId, "Backend task retention capacity unavailable"));
         }
@@ -1541,11 +1625,11 @@ class PooledBackendController {
         // admitted handle must never be sent to a replacement backend, and
         // an expired/reused ID cannot authorize a different task's reply.
         let taskPin: TaskPin | undefined;
-        if (method !== "tasks/list" && method.startsWith("tasks/")) {
+        if (method !== TASK_LIST_METHOD && method.startsWith("tasks/")) {
             this.pruneTaskPins();
             taskPin = taskId === undefined ? undefined : this.taskPins.get(taskId);
-            if (!taskPin || taskPin !== expectedTaskPin || taskPin.backend !== backend || taskPin.owner !== taskOwner)
-                return Promise.resolve(errorResponse(clientId, "Task not found"));
+            if (!taskPin || taskPin !== expectedTaskPin || taskPin.backend !== backend || taskPin.owner !== taskOwnerId)
+                return Promise.resolve(errorResponse(clientId, TASK_NOT_FOUND_MESSAGE));
         }
         const internalId = `pool:${++this.nextInternalId}`;
         const meta = isRecord(parameters) && isRecord(parameters._meta) ? parameters._meta : null;
@@ -1561,7 +1645,7 @@ class PooledBackendController {
                 if (!entry.cancelled) {
                     backend.send({
                         jsonrpc: "2.0",
-                        method: "notifications/cancelled",
+                        method: CANCELLED_NOTIFICATION_METHOD,
                         params: { requestId: internalId, reason: "timeout" }
                     });
                 }
@@ -1594,7 +1678,7 @@ class PooledBackendController {
                 ...(taskPin !== undefined && { taskPin }),
                 ...(createsTask && taskInvocation && { taskInvocation }),
                 ...(createsTask && goalCommand && { goalCommand }),
-                taskOwner,
+                taskOwner: taskOwnerId,
                 ...(progressToken.success && { progressToken: progressToken.data }),
                 timer,
                 detachAbort: () => signal?.removeEventListener("abort", onAbort),
@@ -1614,11 +1698,11 @@ class PooledBackendController {
         });
     }
 
-    private async ensureStarted(): Promise<LiveBackend> {
-        if (this.closing) throw new Error("Backend pool is shutting down");
+    private ensureStarted(): Promise<LiveBackend> {
+        if (this.closing) return Promise.reject(new Error("Backend pool is shutting down"));
         if (this.live) {
             this.clearIdleTimer();
-            return this.live;
+            return Promise.resolve(this.live);
         }
         if (this.starting) return this.starting;
         const startPromise = (async (): Promise<LiveBackend> => {
@@ -1653,7 +1737,7 @@ class PooledBackendController {
                 backend.setProtocolVersion?.(backendProtocol);
                 const rawCaps = isRecord(initResp.result.capabilities) ? initResp.result.capabilities : {};
                 const instructions =
-                    this.spec.kind === "workspace-control" &&
+                    this.spec.kind === WORKSPACE_CONTROL_BACKEND_KIND &&
                     typeof initResp.result.instructions === "string" &&
                     initResp.result.instructions.trim().length > 0
                         ? initResp.result.instructions
@@ -1693,13 +1777,21 @@ class PooledBackendController {
                 if (this.live === backend) this.live = null;
                 this.cachedInitialize = null;
                 this.cachedTools = null;
-                await backend.close().catch(() => {});
+                try {
+                    await backend.close();
+                } catch {
+                    // Preserve the startup error after best-effort backend cleanup.
+                }
                 throw error;
             }
         })();
-        const tracked = startPromise.finally(() => {
-            if (this.starting === tracked) this.starting = null;
-        });
+        const tracked = (async () => {
+            try {
+                return await startPromise;
+            } finally {
+                if (this.starting === tracked) this.starting = null;
+            }
+        })();
         this.starting = tracked;
         return tracked;
     }
@@ -1716,28 +1808,30 @@ class PooledBackendController {
 
     private async fetchRawTools(backend: LiveBackend): Promise<unknown[]> {
         const collected: unknown[] = [];
-        let cursor: string | undefined;
         const seenCursors = new Set<string>();
-        do {
-            const resp = await this.sendRawRequest(backend, "tools/list", cursor ? { cursor } : {}, 0, null, this.requestTimeoutMs);
-            if (resp.error || !isRecord(resp.result)) {
+        const collectPage = async (cursor?: string): Promise<void> => {
+            const response = await this.sendRawRequest(backend, "tools/list", cursor ? { cursor } : {}, 0, null, this.requestTimeoutMs);
+            if (response.error || !isRecord(response.result)) {
                 throw new Error(
-                    isRecord(resp.error) && typeof resp.error.message === "string" ? resp.error.message : `Backend "${this.name}" failed tools/list`
+                    isRecord(response.error) && typeof response.error.message === "string"
+                        ? response.error.message
+                        : `Backend "${this.name}" failed tools/list`
                 );
             }
-            if (Array.isArray(resp.result.tools)) {
-                collected.push(...resp.result.tools);
+            if (Array.isArray(response.result.tools)) {
+                collected.push(...response.result.tools);
             }
-            const next = typeof resp.result.nextCursor === "string" ? resp.result.nextCursor : undefined;
-            if (!next) break;
+            const next = typeof response.result.nextCursor === "string" ? response.result.nextCursor : undefined;
+            if (!next) return;
             if (seenCursors.has(next)) throw new Error(`Backend "${this.name}" repeated a tool discovery cursor`);
             seenCursors.add(next);
-            cursor = next;
-        } while (cursor);
+            await collectPage(next);
+        };
+        await collectPage();
         return collected;
     }
 
-    private async ensureSharedInitialize(): Promise<CachedInitialize> {
+    private ensureSharedInitialize(): Promise<CachedInitialize> {
         return this.discoveryCache!.getOrComputeInit(this.discoveryKey!, async () => {
             await this.ensureStarted();
             return {
@@ -1786,11 +1880,15 @@ class PooledBackendController {
             this.cachedTools = collected;
             return collected;
         })();
-        const tracked = fetchPromise.finally(() => {
-            if (this.toolsRefreshInFlight === tracked) {
-                this.toolsRefreshInFlight = null;
+        const tracked = (async () => {
+            try {
+                return await fetchPromise;
+            } finally {
+                if (this.toolsRefreshInFlight === tracked) {
+                    this.toolsRefreshInFlight = null;
+                }
             }
-        });
+        })();
         this.toolsRefreshInFlight = tracked;
         return tracked;
     }
@@ -1807,16 +1905,18 @@ class PooledBackendController {
 
     handleCancellation(sessionId: string, requestId: JsonRpcId, owner?: string): void {
         // An ambiguous request ID is not authority to cancel multiple requests.
-        const matches = [...this.pending.values()].filter(
-            (entry) => entry.sessionId === sessionId && entry.clientId === requestId && (owner === undefined || entry.taskOwner === owner)
-        );
+        const matches = this.pending
+            .values()
+            .filter((entry) => entry.sessionId === sessionId && entry.clientId === requestId && (owner === undefined || entry.taskOwner === owner))
+            .take(2)
+            .toArray();
         const [entry] = matches;
         if (!entry || matches.length !== 1) return;
         this.cancelPending(entry);
     }
 
     private hasApprovedUiResource(): boolean {
-        return this.spec.kind === "workspace-control" && hasGoalUiResource(this.allowed);
+        return this.spec.kind === WORKSPACE_CONTROL_BACKEND_KIND && hasGoalUiResource(this.allowed);
     }
 
     async handleRequest(
@@ -1847,7 +1947,7 @@ class PooledBackendController {
             return null;
         }
 
-        if (method === "notifications/cancelled") {
+        if (method === CANCELLED_NOTIFICATION_METHOD) {
             const parsed = CancelledNotificationSchema.safeParse(message);
             if (sessionId && parsed.success && parsed.data.params.requestId !== undefined) {
                 this.handleCancellation(sessionId, parsed.data.params.requestId, ownerOverride);
@@ -1856,7 +1956,7 @@ class PooledBackendController {
         }
 
         if (id === null) return null;
-        if (signal?.aborted) return errorResponse(id, "External MCP request cancelled");
+        if (signal?.aborted) return errorResponse(id, EXTERNAL_MCP_REQUEST_CANCELLED_MESSAGE);
 
         if (method === "ping") {
             return { jsonrpc: "2.0", id, result: {} };
@@ -1956,7 +2056,7 @@ class PooledBackendController {
         }
 
         const owner = ownerOverride ?? taskOwner(message.params, sessionId);
-        if (method === "tools/call") {
+        if (method === TOOL_CALL_METHOD) {
             const parameters = isRecord(message.params) ? message.params : null;
             const toolName = parameters?.name;
             if (typeof toolName !== "string" || !this.allowed.has(toolName)) {
@@ -1980,8 +2080,8 @@ class PooledBackendController {
             // External routes are distinct from locally admitted routes. Correlation
             // is observation only: never turn platform metadata into an execution grant.
             const conversation = this.chatgptSessions ? chatgptConversationKey(parameters?._meta) : null;
-            const isGoalMutation = this.spec.kind === "workspace-control" && GOAL_MUTATION_TOOLS.has(toolName);
-            if (this.spec.kind === "workspace-control") {
+            const isGoalMutation = this.spec.kind === WORKSPACE_CONTROL_BACKEND_KIND && GOAL_MUTATION_TOOLS.has(toolName);
+            if (this.spec.kind === WORKSPACE_CONTROL_BACKEND_KIND) {
                 correlation = { ...correlation, server: WORKSPACE_CONTROL_SERVER, role: this.spec.role };
                 if (conversation) {
                     try {
@@ -2039,7 +2139,7 @@ class PooledBackendController {
                             const preflight = (name: string) =>
                                 this.sendRawRequest(
                                     backend,
-                                    "tools/call",
+                                    TOOL_CALL_METHOD,
                                     {
                                         name,
                                         arguments: scopedCodeGraphArguments(graphWorkspace, name, {})
@@ -2061,7 +2161,7 @@ class PooledBackendController {
                         const sendToolCall = (targetBackend: LiveBackend) =>
                             this.sendRawRequest(
                                 targetBackend,
-                                "tools/call",
+                                TOOL_CALL_METHOD,
                                 forwardedParameters,
                                 id,
                                 sessionId,
@@ -2090,7 +2190,11 @@ class PooledBackendController {
                                 this.cachedInitialize = null;
                                 this.cachedTools = null;
                             }
-                            await backend.close().catch(() => {});
+                            try {
+                                await backend.close();
+                            } catch {
+                                // Retry against a fresh backend even if stale transport cleanup fails.
+                            }
                             const freshBackend = await this.ensureStarted();
                             response = await sendToolCall(freshBackend);
                         }
@@ -2110,7 +2214,7 @@ class PooledBackendController {
                                 : null;
                         const hasFailed = Boolean(response.error || resultObject?.isError === true);
                         const goalContinuation =
-                            this.spec.kind === "workspace-control"
+                            this.spec.kind === WORKSPACE_CONTROL_BACKEND_KIND
                                 ? continuationInvocationOutcome(toolName, parameters?.arguments, resultObject?.structuredContent, hasFailed)
                                 : undefined;
                         const outcome: ToolCallOutcome = hasFailed
@@ -2133,7 +2237,7 @@ class PooledBackendController {
                     return outcome;
                 };
                 try {
-                    const telemetry = await loadSharedTelemetry().catch(() => null);
+                    const telemetry = await loadSharedTelemetryOrNull();
                     await this.observedToolCall(invocation, () =>
                         telemetry ? telemetry.recordToolCallSpan(`${this.name}__${toolName}`, runCall, parameters?._meta, correlation) : runCall()
                     );
@@ -2153,11 +2257,11 @@ class PooledBackendController {
         if (owner === null) return errorResponse(id, TASK_OWNER_REQUIRED);
         const named = isRecord(message.params) && typeof message.params.taskId === "string" ? message.params.taskId : undefined;
         let requestedPin: TaskPin | undefined;
-        if (method !== "tasks/list") {
+        if (method !== TASK_LIST_METHOD) {
             this.pruneTaskPins();
             // Not found, whether it never existed or belongs to someone else.
             requestedPin = named === undefined ? undefined : this.taskPins.get(named);
-            if (!requestedPin || requestedPin.owner !== owner) return errorResponse(id, "Task not found");
+            if (!requestedPin || requestedPin.owner !== owner) return errorResponse(id, TASK_NOT_FOUND_MESSAGE);
         }
         this.activeCalls += 1;
         this.clearIdleTimer();
@@ -2197,7 +2301,7 @@ class PooledBackendController {
     async close(): Promise<void> {
         this.closing = true;
         this.clearIdleTimer();
-        for (const sessionId of [...this.sessions.keys()]) {
+        for (const sessionId of this.sessions.keys()) {
             this.deleteSession(sessionId);
         }
         for (const entry of this.pending.values()) {
@@ -2206,7 +2310,11 @@ class PooledBackendController {
         }
         const starting = this.starting;
         if (starting) {
-            await starting.catch(() => {});
+            try {
+                await starting;
+            } catch {
+                // Continue shutdown after failed startup.
+            }
         }
         const backend = this.live;
         this.live = null;
@@ -2215,7 +2323,11 @@ class PooledBackendController {
         }
 
         this.forgetBackendTasks(backend);
-        await backend.close().catch(() => {});
+        try {
+            await backend.close();
+        } catch {
+            // Backend shutdown is best-effort after pending requests settle.
+        }
     }
 }
 
@@ -2373,7 +2485,7 @@ interface GoalCommandObservation {
 
 export type GoalCommandEvidenceOutcome = "passed" | "failed" | "pending" | "interrupted" | "unavailable" | "unknown" | "blocked";
 
-function recordGoalCommandCheck(
+function didRecordGoalCommandCheck(
     goals: WorkspaceControl["goals"],
     tool: string,
     { scope, attempt, isGoalWorkspaceRoot }: GoalCommandObservation,
@@ -2400,22 +2512,34 @@ function recordGoalCommandCheck(
 export function classifyGoalCommandResult(command: CommandResult | null, hasToolError: boolean): GoalCommandEvidenceOutcome {
     if (!command || (hasToolError && command.status === "succeeded")) return "unknown";
     switch (command.status) {
-        case "succeeded":
+        case "succeeded": {
             if (command.cleanupVerified !== true) return "blocked";
             if (command.exitCode !== 0) return "unknown";
             if (command.inputFreshness !== "unchanged" || !command.workspaceRevision) return "unavailable";
             return "passed";
-        case "failed":
+        }
+        case "failed": {
             if (command.exitCode === null || command.exitCode === 0) return "unknown";
             return command.cleanupVerified === true ? "failed" : "blocked";
-        case "cancelled":
+        }
+        case "cancelled": {
             return "interrupted";
-        case "startup_failure":
+        }
+        case "startup_failure": {
             return "unavailable";
-        case "timed_out":
-        case "output_limit":
-        case "infrastructure_error":
+        }
+        case "timed_out": {
             return "blocked";
+        }
+        case "output_limit": {
+            return "blocked";
+        }
+        case "infrastructure_error": {
+            return "blocked";
+        }
+        default: {
+            return "unknown";
+        }
     }
 }
 
@@ -2433,15 +2557,24 @@ function goalCommandResultDetail(tool: string, command: CommandResult | null, ou
 
 function goalTaskOutcome(status: Task["status"]): GoalCommandEvidenceOutcome {
     switch (status) {
-        case "working":
+        case "working": {
             return "pending";
-        case "input_required":
-        case "failed":
+        }
+        case "input_required": {
             return "blocked";
-        case "cancelled":
+        }
+        case "failed": {
+            return "blocked";
+        }
+        case "cancelled": {
             return "interrupted";
-        case "completed":
+        }
+        case "completed": {
             return "unknown";
+        }
+        default: {
+            return "unknown";
+        }
     }
 }
 
@@ -2454,7 +2587,7 @@ function recordGoalTaskOutcome(goals: WorkspaceControl["goals"], pin: TaskPin, o
         !GOAL_VERIFICATION_COMMANDS.has(pin.invocation.tool)
     )
         return;
-    if (recordGoalCommandCheck(goals, pin.invocation.tool, observation, outcome, detail)) pin.goalCommandOutcome = outcome;
+    if (didRecordGoalCommandCheck(goals, pin.invocation.tool, observation, outcome, detail)) pin.goalCommandOutcome = outcome;
 }
 
 function activeToolGoalId(goals: WorkspaceControl["goals"], scope: ChatgptGoalScope | undefined, delegatedGoalId: string | undefined): string | null {
@@ -2476,7 +2609,7 @@ async function goalToolAttempt(
     expectedGoalId: string | null,
     signal?: AbortSignal
 ): Promise<GoalToolAttempt | null> {
-    if (!workspaceControl || message.method !== "tools/call") return null;
+    if (!workspaceControl || message.method !== TOOL_CALL_METHOD) return null;
     const parameters = isRecord(message.params) ? message.params : null;
     const tool = parameters?.name;
     const isCommand = server === MCP_SERVER_COMMANDS;
@@ -2517,7 +2650,7 @@ function recordGoalCommandResult(
 
     const outcome = classifyGoalCommandResult(command, hasToolError);
     const detail = goalCommandResultDetail(tool, command, outcome);
-    recordGoalCommandCheck(goals, tool, observation, outcome, detail, command?.settledAt ?? new Date().toISOString(), {
+    didRecordGoalCommandCheck(goals, tool, observation, outcome, detail, command?.settledAt ?? new Date().toISOString(), {
         ...(outcome === "passed" &&
             command?.inputFreshness === "changed" && {
                 stale: true
@@ -2644,7 +2777,7 @@ async function observeGoalToolOutcome(
     attempt: GoalToolAttempt | null,
     signal?: AbortSignal
 ): Promise<void> {
-    if (!attempt || !workspaceControl || !server || message.method !== "tools/call") {
+    if (!attempt || !workspaceControl || !server || message.method !== TOOL_CALL_METHOD) {
         return;
     }
     const parameters = isRecord(message.params) ? message.params : null;
@@ -2716,21 +2849,21 @@ class ScopedController {
     private readonly activeOwners = new Map<string, number>();
     private readonly filesystemMutations = new Map<string, number>();
     private readonly allowUnscopedSessionCancellation: boolean;
-    private readonly resolve: (message: JsonRecord, settlementProbe?: boolean) => ScopeResolution;
+    private readonly resolve: (message: JsonRecord, isSettlementProbe?: boolean) => ScopeResolution;
     readonly name: string;
 
     constructor(
         name: string,
         catalogueSpec: PooledBackendSpec,
-        resolve: (message: JsonRecord, settlementProbe?: boolean) => ScopeResolution,
+        resolve: (message: JsonRecord, isSettlementProbe?: boolean) => ScopeResolution,
         options: ChatgptBackendPoolOptions,
         catalogueDiscovery?: ControllerDiscoveryOptions,
-        allowUnscopedSessionCancellation = false
+        isUnscopedSessionCancellationAllowed = false
     ) {
         this.name = name;
         this.resolve = resolve;
         this.options = options;
-        this.allowUnscopedSessionCancellation = allowUnscopedSessionCancellation;
+        this.allowUnscopedSessionCancellation = isUnscopedSessionCancellationAllowed;
         this.maxScopes = options.maxConversations ?? DEFAULT_MAX_CONVERSATIONS;
         const discoverySpec =
             catalogueSpec.kind === "stdio" && catalogueSpec.server === MCP_SERVER_XACPX && options.xacpxCatalogueSocket
@@ -2782,22 +2915,27 @@ class ScopedController {
         this.catalogue.attachSse(session, response);
     }
 
-    async handleRequest(message: JsonRecord, sessionId: string | null, signal?: AbortSignal, settlementProbe = false): Promise<JsonRecord | null> {
+    async handleRequest(message: JsonRecord, sessionId: string | null, signal?: AbortSignal, isSettlementProbe = false): Promise<JsonRecord | null> {
         const method = message.method;
-        if (method === "notifications/cancelled") {
+        if (method === CANCELLED_NOTIFICATION_METHOD) {
             // Supergateway strips/omits conversation metadata on MCP client
             // cancellations; on external/conversation-scoped routes without
             // metadata, allow cancelling only an unambiguous single pending RPC on
             // the caller's own session. Local admitted routes always require grants.
             const parameters = isRecord(message.params) ? message.params : {};
             const meta = isRecord(parameters._meta) ? parameters._meta : {};
-            if (this.allowUnscopedSessionCancellation && sessionId && !(CHATGPT_CONVERSATION_META_KEY in meta)) {
+            if (sessionId && this.allowUnscopedSessionCancellation && !Object.hasOwn(meta, CHATGPT_CONVERSATION_META_KEY)) {
                 const parsed = CancelledNotificationSchema.safeParse(message);
                 if (parsed.success && parsed.data.params.requestId !== undefined) {
                     const requestId = parsed.data.params.requestId;
-                    const matches = [...this.scopes.values()].filter((controller) => controller.matchingPendingCount(sessionId, requestId) > 0);
-                    if (matches.length === 1 && matches[0]!.matchingPendingCount(sessionId, requestId) === 1) {
-                        await matches[0]!.handleRequest(message, sessionId, signal);
+                    const matches = this.scopes
+                        .values()
+                        .filter((controller) => controller.matchingPendingCount(sessionId, requestId) > 0)
+                        .take(2)
+                        .toArray();
+                    const [controller] = matches;
+                    if (matches.length === 1 && controller?.matchingPendingCount(sessionId, requestId) === 1) {
+                        await controller.handleRequest(message, sessionId, signal);
                     }
                 }
                 return null;
@@ -2805,19 +2943,19 @@ class ScopedController {
             // Resolve the same scope and owner as the original invocation.
             // A cancellation never provisions a new backend or searches unrelated
             // scopes. Missing/expired grants and ambiguous identities fail closed.
-            const resolution = this.resolve(message, settlementProbe);
+            const resolution = this.resolve(message, isSettlementProbe);
             if (!sessionId || typeof resolution === "string" || "refusal" in resolution) return null;
             const owner = resolution.owner ?? taskOwner(resolution.message.params, sessionId);
             if (owner === null) return null;
             await this.scopes.get(resolution.key)?.handleRequest(resolution.message, sessionId, signal, owner);
             return null;
         }
-        if (typeof method !== "string" || (method !== "tools/call" && !method.startsWith("tasks/")))
+        if (typeof method !== "string" || (method !== TOOL_CALL_METHOD && !method.startsWith("tasks/")))
             return this.catalogue.handleRequest(message, sessionId, signal);
         const rawId = message.id;
         const id = typeof rawId === "string" || typeof rawId === "number" ? rawId : null;
-        if (signal?.aborted) return id === null ? null : errorResponse(id, "External MCP request cancelled");
-        const resolution = this.resolve(message, settlementProbe);
+        if (signal?.aborted) return id === null ? null : errorResponse(id, EXTERNAL_MCP_REQUEST_CANCELLED_MESSAGE);
+        const resolution = this.resolve(message, isSettlementProbe);
         if (typeof resolution === "string") return id === null ? null : errorResponse(id, resolution);
         if ("refusal" in resolution) return id === null ? null : errorResponse(id, resolution.refusal, resolution.code);
         const controller = this.scope(resolution.key, resolution.spec);
@@ -2830,18 +2968,18 @@ class ScopedController {
         try {
             const workspaceControl = this.options.admission?.workspaceControl;
             const goalId =
-                workspaceControl && resolution.message.method === "tools/call"
+                workspaceControl && resolution.message.method === TOOL_CALL_METHOD
                     ? activeToolGoalId(workspaceControl.goals, resolution.goalScope, resolution.delegatedGoalId)
                     : null;
             const attempt = await goalToolAttempt(workspaceControl, resolution, goalId, signal);
             const parameters = isRecord(resolution.message.params) ? resolution.message.params : null;
             const toolName = typeof parameters?.name === "string" ? parameters.name : null;
             const goalCommand =
+                parameters?.task !== undefined &&
                 attempt?.expectedGoalId &&
                 resolution.goalScope &&
                 resolution.server === MCP_SERVER_COMMANDS &&
-                toolName &&
-                parameters?.task !== undefined
+                toolName
                     ? {
                           attempt: { ...attempt, expectedGoalId: attempt.expectedGoalId },
                           scope: resolution.goalScope,
@@ -2862,7 +3000,7 @@ class ScopedController {
                 const taskResult = isRecord(response?.result) ? response.result : null;
                 if (response?.error || !isRecord(taskResult?.task)) {
                     try {
-                        recordGoalCommandCheck(
+                        didRecordGoalCommandCheck(
                             workspaceControl.goals,
                             toolName,
                             goalCommand,
@@ -2884,12 +3022,12 @@ class ScopedController {
     busyForOwner(owner: string, canIgnoreSettledGoalResults = false): boolean {
         return (
             (this.activeOwners.get(owner) ?? 0) > 0 ||
-            [...this.scopes.values()].some((controller) => controller.busyForOwner(owner, canIgnoreSettledGoalResults))
+            this.scopes.values().some((controller) => controller.busyForOwner(owner, canIgnoreSettledGoalResults))
         );
     }
 
     isFilesystemMutationActive(workspace: string): boolean {
-        return this.filesystemMutations.keys().some((target) => pathsOverlap(target, workspace));
+        return this.filesystemMutations.keys().some((target) => arePathsOverlapping(target, workspace));
     }
 
     /** Retire the frontend after the Router has acknowledged coordinator close.
@@ -2990,10 +3128,10 @@ function admitted(
                     return refuse("This conversation is changing workspace; retry after selection settles.");
                 }
                 claims = admission.resolveExternal?.(conversationKey, spec.role) ?? null;
-                if (!claims && message.method === "tools/call" && admission.selectExternalForPath) {
-                    const name = parameters.name;
-                    if (typeof name === "string" && spec.tools.includes(name)) {
-                        const paths = nominatedWorkspacePaths(spec.server, name, parameters.arguments);
+                if (!claims && message.method === TOOL_CALL_METHOD && admission.selectExternalForPath) {
+                    const selectedToolName = parameters.name;
+                    if (typeof selectedToolName === "string" && spec.tools.includes(selectedToolName)) {
+                        const paths = nominatedWorkspacePaths(spec.server, selectedToolName, parameters.arguments);
                         if (paths.length > 0) {
                             try {
                                 claims = admission.selectExternalForPath(conversationKey, spec.role, paths);
@@ -3006,7 +3144,7 @@ function admitted(
                 if (!claims) {
                     // Retain pending observation for exceptional operator intervention,
                     // not as a prerequisite to ordinary in-policy assignment.
-                    if (message.method === "tools/call") admission.recordPendingExternal?.(conversationKey, spec.role);
+                    if (message.method === TOOL_CALL_METHOD) admission.recordPendingExternal?.(conversationKey, spec.role);
                     return refuse(
                         `External conversation ${conversationKey} (role ${spec.role}) is not authorized for a workspace. Call workspace__list_workspaces or workspace__set_workspace with an eligible project; do not retry against a default directory.`
                     );
@@ -3022,7 +3160,7 @@ function admitted(
             const { workspace, session, role, runtimeSession } = claims;
             const coordinator = spec.server === MCP_SERVER_XACPX ? session : undefined;
             const tool = parameters.name;
-            const isAdmittedToolCall = message.method === "tools/call" && typeof tool === "string" && spec.tools.includes(tool);
+            const isAdmittedToolCall = message.method === TOOL_CALL_METHOD && typeof tool === "string" && spec.tools.includes(tool);
             const isMutation = typeof tool === "string" && isGoalWorkspaceMutation(spec.server, tool);
             const delegatedGoal = !isExternal && isAdmittedToolCall ? admission.resolveDelegatedGoal?.(claims) : null;
             return {
@@ -3158,10 +3296,10 @@ export async function startChatgptBackendPool(
     const discoveryCache = new CatalogueDiscoveryCache();
     const controllers = new Map<string, BackendRoute>();
     const switching = new Set<string>();
-    const switchKey = (key: string, role: string) => JSON.stringify([key, role]);
+
     const idle = (key: string, session: string, canIgnoreSettledGoalResults = false) => {
         const owner = `external:${key}:${session}`;
-        return [...controllers.values()].every(
+        return controllers.values().every(
             (controller) => !(controller instanceof ScopedController) || !controller.busyForOwner(owner, canIgnoreSettledGoalResults)
         );
     };
@@ -3169,7 +3307,7 @@ export async function startChatgptBackendPool(
     // Reuse the authorized XACPX frontend to register/recover the exact old
     // coordinator. Lists are not evidence of settlement: only its owning
     // Router generation can acknowledge an idle close.
-    async function delegationSettled(key: string, role: string, previous: { workspace: string; session: string }, meta: unknown): Promise<boolean> {
+    async function isDelegationSettled(key: string, role: string, previous: { workspace: string; session: string }, meta: unknown): Promise<boolean> {
         const controller = controllers.get(`${role}.${MCP_SERVER_XACPX}`);
         if (!controller) return true;
         const admission = options.admission;
@@ -3189,7 +3327,7 @@ export async function startChatgptBackendPool(
                 {
                     jsonrpc: "2.0",
                     id: "task_list",
-                    method: "tools/call",
+                    method: TOOL_CALL_METHOD,
                     params: { name: "task_list", arguments: {}, _meta: meta }
                 },
                 session.id,
@@ -3230,14 +3368,14 @@ export async function startChatgptBackendPool(
     async function changeExternalWorkspace(key: string, role: string, nomination: string, metadata: unknown) {
         const control = options.admission?.workspaceControl;
         if (!control) throw new Error("Workspace control is unavailable.");
-        const fence = switchKey(key, role);
+        const fence = externalSwitchKey(key, role);
         if (switching.has(fence)) throw new Error("A workspace change is already in progress.");
         switching.add(fence);
         try {
             const previous = control.get(key, role);
             const destination = control.resolve(nomination);
             if (previous?.workspace === destination) return control.select(key, role, destination, false);
-            const goalIsClear = () =>
+            const isGoalClear = () =>
                 !previous ||
                 control.goals.get({
                     conversationKey: key,
@@ -3245,13 +3383,13 @@ export async function startChatgptBackendPool(
                     workspace: previous.workspace,
                     session: previous.session
                 }).goal === null;
-            if (!goalIsClear()) {
+            if (!isGoalClear()) {
                 throw new Error("Clear the current goal before changing workspace; goal ownership never moves.");
             }
-            if (previous && (!idle(key, previous.session) || !(await delegationSettled(key, role, previous, metadata)))) {
+            if (previous && (!idle(key, previous.session) || !(await isDelegationSettled(key, role, previous, metadata)))) {
                 throw new Error("The previous workspace has active or unverified delegation or task activity; settle it before changing workspace.");
             }
-            return control.select(key, role, destination, true, (session) => session === previous?.session && idle(key, session) && goalIsClear());
+            return control.select(key, role, destination, true, (session) => session === previous?.session && idle(key, session) && isGoalClear());
         } finally {
             switching.delete(fence);
         }
@@ -3333,7 +3471,7 @@ export async function startChatgptBackendPool(
                 {
                     jsonrpc: "2.0",
                     id: "goal_task_list",
-                    method: "tools/call",
+                    method: TOOL_CALL_METHOD,
                     params: { name: "task_list", arguments: {}, _meta: metadata }
                 },
                 session.id,
@@ -3451,7 +3589,7 @@ export async function startChatgptBackendPool(
 
     const server = createServer((request, response) => {
         void (async () => {
-            if (!timingSafeBearerMatch(request.headers.authorization, token)) {
+            if (!isTimingSafeBearerMatch(request.headers.authorization, token)) {
                 response.writeHead(401, { "content-type": "application/json" }).end(
                     JSON.stringify({
                         jsonrpc: "2.0",
@@ -3468,7 +3606,7 @@ export async function startChatgptBackendPool(
                 return;
             }
 
-            const match = /^\/mcp\/([a-zA-Z0-9_.-]+)$/u.exec(parsedUrl.pathname);
+            const match = MCP_BACKEND_PATH_PATTERN.exec(parsedUrl.pathname);
             const controller = match?.[1] ? controllers.get(match[1]) : undefined;
             if (!controller) {
                 response.writeHead(404, { "content-type": "application/json" }).end(
@@ -3645,21 +3783,23 @@ export async function startChatgptBackendPool(
         stats: () => Object.fromEntries(Array.from(controllers, ([name, ctrl]) => [name, ctrl.stats()])),
         close: async () => {
             await browserContinuation?.stop();
-            const serverClosed = new Promise<void>((resolve) => server.close(() => resolve()));
+            const serverClosed = new Promise<void>((resolve) => {
+                server.close(() => resolve());
+            });
             server.closeAllConnections();
             await serverClosed;
             await Promise.all([...Array.from(controllers.values(), (controller) => controller.close()), cocoIndexDaemon?.close()]);
-            if (sharedTelemetryPromise) {
-                await settledWithin(
-                    sharedTelemetryPromise.then(
-                        // The pool does not own the process's telemetry: deliver its
-                        // spans, leaving the provider to whatever outlives the pool.
-                        (module_) => module_.flushTelemetry(),
-                        () => {}
-                    ),
-                    400
-                );
-            }
+            const telemetryPromise = sharedTelemetryState.promise;
+            if (!telemetryPromise) return;
+            const flushTelemetry = async (): Promise<void> => {
+                try {
+                    const module_ = await telemetryPromise;
+                    await module_.flushTelemetry();
+                } catch {
+                    // Telemetry flush is best-effort during pool shutdown.
+                }
+            };
+            await settledWithin(flushTelemetry(), 400);
         }
     };
 }

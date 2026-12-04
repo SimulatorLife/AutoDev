@@ -1355,10 +1355,10 @@ still needs the deployed services.
   and metadata, and checks the approved execution semantics. Uncovered links,
   unavailable observations or changed inputs prevent reuse; completed
   results are never cached. Unlisted generated outputs, large dependency
-  stores and concurrent edits
-  may make real workloads ineligible. A command may exclude only exact outputs
-  declared in its approved definition; their parent directories and target
-  types remain checked while every other input stays covered. Qualification
+  stores, and concurrent edits may make real workloads ineligible. A command
+  may exclude only exact outputs declared in its approved definition; their
+  parent directories and target types remain checked while every other input
+  stays covered. Qualification
   must measure actual joins, not merely mock equivalent requests.
   Separate scheduling events and wait metrics are emitted through the
   existing OTel owner. Native task records and requested MCP progress

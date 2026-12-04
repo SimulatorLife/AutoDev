@@ -331,7 +331,8 @@ function addGroundingWords(target: Set<string>, value: unknown): void {
     if (typeof value === "string" && HASH_LIKE_VALUE_PATTERN.test(value)) {
         return;
     }
-    for (const word of groundingWords(String(value))) target.add(word);
+    const words = groundingWords(String(value));
+    for (const word of words) target.add(word);
 }
 
 function addVisibleJsonWords(target: Set<string>, value: unknown): void {
@@ -677,7 +678,7 @@ export function assertPlaytestReviewCompleteness(
         throw new TypeError(`Review "${review.reviewId}" is missing its report-completeness record.`);
     }
     const requiredSections = ["crossSessionContext", "alternatives", "experiments", "followUp"];
-    if (Object.keys(completeness).length !== requiredSections.length || requiredSections.some((section) => !(section in completeness))) {
+    if (Object.keys(completeness).length !== requiredSections.length || requiredSections.some((section) => !Object.hasOwn(completeness, section))) {
         throw new TypeError(`Review "${review.reviewId}" has an incomplete report-completeness record.`);
     }
     const isHistoricalNotRecorded = Object.values(completeness).some((section) => section.status === PLAYTEST_REVIEW_SECTION_NOT_RECORDED);

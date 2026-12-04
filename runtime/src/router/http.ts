@@ -59,7 +59,7 @@ import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point"
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { isDirectory, parseTurnMetadataJson, WORKSPACE_KEYS } from "@simulatorlife/autodev-runtime/shared/resolve-workspace";
 
-import { handleControlApiRequest, setControlApiLiveAgentCountsSource, setControlApiProviderHealthSource } from "../control-api/request-handler.ts";
+import { didHandleControlApiRequest, setControlApiLiveAgentCountsSource, setControlApiProviderHealthSource } from "../control-api/request-handler.ts";
 import { readLocalAdmission } from "../mcp/gateway-admission.ts";
 import { providerModelDiscoveryPersistenceSnapshot, restoreProviderModelDiscoveryPersistence } from "../providers/model-discovery.ts";
 import { providerCapabilities } from "../shared/execution-contract.ts";
@@ -1334,7 +1334,7 @@ async function handlePreflightRoutes(pathname: string, request: IncomingMessage,
         sendJson(response, 200, getRouterStatus(), { "cache-control": "no-store" });
         return true;
     }
-    return Boolean(await handleControlApiRequest(request, response, pathname));
+    return Boolean(await didHandleControlApiRequest(request, response, pathname));
 }
 
 export async function handle(request: IncomingMessage, response: ServerResponse): Promise<void> {

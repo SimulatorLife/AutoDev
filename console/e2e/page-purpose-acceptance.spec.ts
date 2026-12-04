@@ -66,6 +66,6 @@ for (const route of ROUTES) {
         // route belongs to -- not a sentence of its own, and not the sentence of
         // some other resource.
         const canonical = canonicalSectionPurpose(purpose.section as CanonicalNavSection);
-        expect(purpose.text, `${route.path} states a purpose that is not the canonical sentence for ` + `"${purpose.section}"`).toBe(canonical);
+        expect(purpose.text, `${route.path} states a purpose that is not the canonical sentence for "${purpose.section}"`).toBe(canonical);
     });
 }

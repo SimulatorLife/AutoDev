@@ -153,23 +153,19 @@ function dependencies(overrides: Partial<ServiceRestartDependencies> = {}, initi
     };
 }
 
-function captureStderr<T>(run: () => Promise<T>): Promise<[T, string]> {
+async function captureStderr<T>(run: () => Promise<T>): Promise<[T, string]> {
     const original = process.stderr.write.bind(process.stderr);
     let captured = "";
     process.stderr.write = ((chunk: string | Uint8Array): boolean => {
         captured += typeof chunk === "string" ? chunk : Buffer.from(chunk).toString();
         return true;
     }) as typeof process.stderr.write;
-    return run().then(
-        (value): [T, string] => {
-            process.stderr.write = original;
-            return [value, captured];
-        },
-        (error: unknown) => {
-            process.stderr.write = original;
-            throw error;
-        }
-    );
+    try {
+        const value = await run();
+        return [value, captured];
+    } finally {
+        process.stderr.write = original;
+    }
 }
 
 test("a supervised restart reloads each service with bootstrap alone and runs no ensure hooks", async () => {
@@ -871,7 +867,7 @@ test("refuses to bootstrap the Console when BUILD_ID remains missing after rebui
 
 test("failure log tailing is scoped to output written after reload instead of reprinting stale history", async () => {
     const errorPath = `/home/.codex/run/${LABEL_AUTODEV_CONSOLE}.err.log`;
-    let consoleErrorContent = "run-autodev-console: console/.next/BUILD_ID is missing\n" + "stale earlier error line\n";
+    let consoleErrorContent = "run-autodev-console: console/.next/BUILD_ID is missing\nstale earlier error line\n";
     const observedOffsets: Array<number | undefined> = [];
     const base = dependencies();
     const [status, stderr] = await captureStderr(() =>

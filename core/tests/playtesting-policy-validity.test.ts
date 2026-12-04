@@ -136,9 +136,9 @@ test("measured metrics are applied against the caller's preregistered bounds", (
         ["distributionDivergence", { distributionDivergence: 0.9 }],
         ["coverage", { coverage: 0.1 }]
     ] as const) {
-        const validity = buildPlaytestPolicyValidity(input(overrides));
-        assert.equal(validity.competence, "failed", `${name} below bound must fail`);
-        assert.match(playtestHumanProxyRefusal(validity)!, /below a preregistered acceptance bound/u);
+        const candidateValidity = buildPlaytestPolicyValidity(input(overrides));
+        assert.equal(candidateValidity.competence, "failed", `${name} below bound must fail`);
+        assert.match(playtestHumanProxyRefusal(candidateValidity)!, /below a preregistered acceptance bound/u);
     }
 });
 

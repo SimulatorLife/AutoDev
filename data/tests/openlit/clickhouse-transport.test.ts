@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { mock } from "node:test";
 
 import { syncModelCatalogue } from "@simulatorlife/autodev-data/openlit";
 
@@ -31,10 +31,9 @@ with newline-delimited JSON rather than the `{ data: [...] }` envelope the
 `FORMAT JSON` tables use.
 */
 function stubClickHouse(responses: Readonly<Record<string, StubResponse>>) {
-    const realFetch = fetch;
     const recorded: RecordedRequest[] = [];
 
-    globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
+    const fetchMock = mock.method(globalThis, "fetch", (async (input: string | URL, init?: RequestInit) => {
         const url = new URL(String(input));
         const query = url.searchParams.get("query") ?? "";
         const headers = (init?.headers ?? {}) as Record<string, string>;
@@ -53,7 +52,7 @@ function stubClickHouse(responses: Readonly<Record<string, StubResponse>>) {
             return new Response(response?.text ?? "", { status });
         }
         return new Response(response?.text ?? "", { status });
-    }) as typeof globalThis.fetch;
+    }) as typeof globalThis.fetch);
 
     return {
         recorded,
@@ -66,7 +65,7 @@ function stubClickHouse(responses: Readonly<Record<string, StubResponse>>) {
             return found;
         },
         restore: () => {
-            globalThis.fetch = realFetch;
+            fetchMock.mock.restore();
         }
     };
 }

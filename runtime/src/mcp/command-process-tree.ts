@@ -44,13 +44,12 @@ export function observedExecutorGate() {
     };
 }
 
-type BlockingWriteStream = NodeJS.WriteStream & {
-    readonly _handle?: { setBlocking(blocking: boolean): void };
-};
-
 function setBlockingOutput(stream: NodeJS.WriteStream): void {
+    type BlockingWriteStream = NodeJS.WriteStream & {
+        readonly _handle?: { setBlocking(isBlocking: boolean): void };
+    };
     const handle = (stream as BlockingWriteStream)._handle;
-    if (typeof handle?.setBlocking !== "function") throw new Error("Executor output pipe is unavailable.");
+    if (typeof handle?.setBlocking !== "function") throw new TypeError("Executor output pipe is unavailable.");
     handle.setBlocking(true);
 }
 

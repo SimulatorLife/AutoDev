@@ -11,6 +11,11 @@ import {
 import type { Metadata } from "next";
 import React from "react";
 
+import type { BreadcrumbsProperties } from "../../src/components/navigation/Breadcrumbs.ts";
+import { NavigationLink } from "../../src/components/navigation/NavigationLink.ts";
+import { DetailGrid, DetailValue } from "../../src/components/panels/DetailGrid.ts";
+import { ACTION_LINK_CLASS } from "../../src/components/ui/text-classes.ts";
+import { ChatgptGoalDetail } from "../../src/features/mcps/ChatgptGoalsPanel.ts";
 import {
     type SessionDiagnosticsFailure,
     SessionDiagnosticsView,
@@ -19,11 +24,6 @@ import {
 import { ACTIVE_SESSIONS_REFRESH_SCOPE, DASHBOARD_REFRESH_SCOPE } from "../../src/features/usage/usage-api.ts";
 import { UsageFleetDiagnosticsView, type UsageFleetFailure } from "../../src/features/usage/UsageFleetDiagnosticsView.ts";
 import { type UsageMcpInventory, type UsageTraceLookup, UsageView } from "../../src/features/usage/UsageView.ts";
-import type { BreadcrumbsProperties } from "../../src/components/navigation/Breadcrumbs.ts";
-import { NavigationLink } from "../../src/components/navigation/NavigationLink.ts";
-import { DetailGrid, DetailValue } from "../../src/components/panels/DetailGrid.ts";
-import { ACTION_LINK_CLASS } from "../../src/components/ui/text-classes.ts";
-import { ChatgptGoalDetail } from "../../src/features/mcps/ChatgptGoalsPanel.ts";
 import { usageSessionHref } from "../../src/lib/routes.ts";
 import {
     type ControlApiConfig,
@@ -270,7 +270,7 @@ function usageDetailBreadcrumbs(
     if (sessionId) {
         trail.push({
             label: sessionId,
-            ...(threadId || span ? { href: usageSessionHref(sessionViewState(state, sessionId), { tab: "overview" }) } : {})
+            ...((threadId || span) && { href: usageSessionHref(sessionViewState(state, sessionId), { tab: "overview" }) })
         });
     }
     if (threadId) trail.push({ label: threadId });
@@ -332,7 +332,7 @@ export default async function UsagePage({ searchParams }: UsagePageProperties): 
     const { section, config } = readNodeContext("/usage");
     const parameters = await searchParams;
     const state = usageViewStateFromSearchParameters(parameters);
-    const typedLookup = parameters.lookup === "1";
+    const isTypedLookup = parameters.lookup === "1";
     const rawTask = parameters.taskId;
     const rawGoal = parameters.goalId;
     const explicitTask = typeof rawTask === "string" ? exactTaskId(rawTask) : null;
@@ -340,7 +340,7 @@ export default async function UsagePage({ searchParams }: UsagePageProperties): 
     if ((rawTask !== undefined || rawGoal !== undefined) && (state.rawSessionId || (rawTask !== undefined && rawGoal !== undefined) || (!explicitTask && !explicitGoal))) {
         return React.createElement(ConsolePageShell, { section }, lookupNotice("Invalid or conflicting Usage lookup parameters."));
     }
-    const taskId = explicitTask ?? (typedLookup ? exactTaskId(state.rawSessionId) : null);
+    const taskId = explicitTask ?? (isTypedLookup ? exactTaskId(state.rawSessionId) : null);
     if (taskId) {
         const scope = { kind: "task", id: taskId } as const;
         return renderExecutionScope(scope, state.selection, await executionDetail(scope, config));
@@ -349,7 +349,7 @@ export default async function UsagePage({ searchParams }: UsagePageProperties): 
         const scope = { kind: "goal", id: explicitGoal } as const;
         return renderExecutionScope(scope, state.selection, await executionDetail(scope, config));
     }
-    const typedGoal = typedLookup ? exactGoalId(state.rawSessionId) : null;
+    const typedGoal = isTypedLookup ? exactGoalId(state.rawSessionId) : null;
     const goalLookup = typedGoal ? await readGoalLookup(typedGoal, config) : undefined;
     if (typedGoal && goalLookup && goalLookup.kind !== "missing" && goalLookup.kind !== "unavailable") {
         const scope = { kind: "goal", id: typedGoal } as const;

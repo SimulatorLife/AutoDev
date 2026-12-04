@@ -266,7 +266,8 @@ function routerTotals(router: readonly SessionRouterSummary[]): RouterTotals {
         totals.exhaustionWaits += summary.exhaustionWaits?.count ?? 0;
         totals.providerHops += Math.max(0, summary.providerSequence.length - 1);
         addProviderStats(byProvider, summary.byProvider);
-        for (const skipped of summary.skipped ?? []) {
+        const skippedEntries = summary.skipped ?? [];
+        for (const skipped of skippedEntries) {
             totals.routerSkippedTotal += 1;
             addCount(routerSkippedByReason, skipped.reason);
         }

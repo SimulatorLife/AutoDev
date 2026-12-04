@@ -54,7 +54,7 @@ import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 
 import { isRecord } from "@simulatorlife/autodev-core";
-import { atomicWriteSync, pathsOverlap } from "@simulatorlife/autodev-data/files";
+import { atomicWriteSync, arePathsOverlapping } from "@simulatorlife/autodev-data/files";
 import { CANONICAL_TO_MCODE_TOOL_NAMES } from "@simulatorlife/autodev-runtime/shared/tool-names";
 
 import { runRulesyncGenerate } from "./runtime-files.ts";
@@ -509,8 +509,8 @@ neither may ever act on the other's tree.
 */
 function assertProfilesDisjoint(managedProfile: string, operatorProfile: string): void {
     if (
-        pathsOverlap(path.resolve(managedProfile), path.resolve(operatorProfile)) ||
-        pathsOverlap(resolvedProfilePath(managedProfile), resolvedProfilePath(operatorProfile))
+        arePathsOverlapping(path.resolve(managedProfile), path.resolve(operatorProfile)) ||
+        arePathsOverlapping(resolvedProfilePath(managedProfile), resolvedProfilePath(operatorProfile))
     ) {
         throw new Error("Managed MiniMax Code profile overlaps the operator profile.");
     }
@@ -868,7 +868,7 @@ export function enrollMcodeOperatorProfile(options: {
     const home = options.home ?? process.env.HOME?.trim() ?? homedir();
     const profileDirectory = operatorMcodeProfileDirectory(home);
     assertProfilesDisjoint(options.managedProfileDirectory, profileDirectory);
-    if (pathsOverlap(resolvedProfilePath(options.enrollmentRecord), resolvedProfilePath(profileDirectory))) {
+    if (arePathsOverlapping(resolvedProfilePath(options.enrollmentRecord), resolvedProfilePath(profileDirectory))) {
         throw new Error("The MiniMax Code operator enrollment record must live outside the operator profile.");
     }
     let profileStat;

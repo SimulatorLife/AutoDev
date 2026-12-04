@@ -96,7 +96,7 @@ function boundaryEvents(input: PlaytestNativeTimingInput): Map<number, BoundaryE
 
 function resolveIntervals(input: PlaytestNativeTimingInput): PlaytestNativeTimingInterval[] {
     const events = boundaryEvents(input);
-    const boundaries = [...events.keys()].sort((left, right) => left - right);
+    const boundaries = events.keys().toArray().sort((left, right) => left - right);
     const activeCounts = new Map<PlaytestNativeTimingState, number>(PLAYTEST_NATIVE_TIMING_STATES.map((state) => [state, 0]));
     const resolved: PlaytestNativeTimingInterval[] = [];
 

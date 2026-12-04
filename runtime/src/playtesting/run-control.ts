@@ -1002,7 +1002,7 @@ function runningBatchCounts(assignmentCount: number): PlaytestCompletionCounts {
     };
 }
 
-function cancelActiveRun(run: ActivePlaytestRun, reason: RunCancellationReason): boolean {
+function didCancelActiveRun(run: ActivePlaytestRun, reason: RunCancellationReason): boolean {
     if (run.phase !== "running" || run.reason !== null) return false;
     run.reason = reason;
     run.controller.abort(reason);
@@ -1219,7 +1219,7 @@ function historicalBatchRunStatus(batch: PlaytestBatch): PlaytestRunStatus {
 function coverageFromStoredBatch(
     batch: PlaytestAdapterBatch,
     episodes: readonly PlaytestEpisode[],
-    interrupted: boolean
+    wasInterrupted: boolean
 ): PlaytestCoverageManifest | null {
     if (batch.assignmentInventory.status !== "frozen") return null;
     const assignments = batch.assignmentInventory.manifest.assignments;
@@ -1232,7 +1232,7 @@ function coverageFromStoredBatch(
         rubricHash: batch.rubricHash,
         assignmentManifestHash: batch.assignmentInventory.manifest.contentHash,
         mode: persisted.mode,
-        generatedAt: interrupted ? new Date().toISOString() : persisted.generatedAt,
+        generatedAt: wasInterrupted ? new Date().toISOString() : persisted.generatedAt,
         batchId: batch.batchId,
         workspaceId: batch.workspaceId,
         buildSha: batch.buildSha,
@@ -1319,12 +1319,12 @@ function playerDebriefForInterruptedVisualEpisode(report: PlaytestPlayerDebriefV
 function recoveredVisualAssignmentOutcome(
     assignment: PlaytestVisualBatchAssignment,
     episode: PlaytestEpisode | null,
-    cancellationRequested: boolean
+    isCancellationRequested: boolean
 ): PlaytestRunAssignmentOutcome {
     if (!episode) {
         return {
             assignmentId: assignment.assignmentId,
-            state: cancellationRequested ? "cancelled" : PLAYTEST_INFRASTRUCTURE_FAILURE_STATE,
+            state: isCancellationRequested ? "cancelled" : PLAYTEST_INFRASTRUCTURE_FAILURE_STATE,
             episodeId: null,
             started: false,
             eligible: false,
@@ -1559,10 +1559,7 @@ function readStoredRunStatus(
 
 export async function withAssignmentLock<Result>(locks: Map<string, Promise<void>>, key: string, operation: () => Promise<Result>): Promise<Result> {
     const previous = locks.get(key) ?? Promise.resolve();
-    let release!: () => void;
-    const current = new Promise<void>((resolve) => {
-        release = resolve;
-    });
+    const { promise: current, resolve: release } = Promise.withResolvers<void>();
     locks.set(key, current);
     await previous;
     try {
@@ -1577,6 +1574,12 @@ function markRunPersisting(run: ActivePlaytestRun): void {
     run.phase = "persisting";
 }
 
+function compareAssignmentIds(left: PlaytestRunAssignmentOutcome, right: PlaytestRunAssignmentOutcome): number {
+    if (left.assignmentId < right.assignmentId) return -1;
+    if (left.assignmentId > right.assignmentId) return 1;
+    return 0;
+}
+
 function activeRunProgress(run: ActivePlaytestRun): {
     readonly batchId: string;
     readonly assignmentCount: number;
@@ -1588,11 +1591,7 @@ function activeRunProgress(run: ActivePlaytestRun): {
     readonly cancellation: RunCancellationReason | null;
     readonly selectedReviewEpisodeIds: readonly string[];
 } {
-    const outcomes = [...run.outcomes.values()].sort((left, right) => {
-        if (left.assignmentId < right.assignmentId) return -1;
-        if (left.assignmentId > right.assignmentId) return 1;
-        return 0;
-    });
+    const outcomes = run.outcomes.values().toArray().sort(compareAssignmentIds);
     return {
         batchId: run.batchId,
         assignmentCount: run.assignmentCount,
@@ -1946,14 +1945,14 @@ function prepareApprovedBatch(input: {
     const resolved: PlaytestBatchAssignment[] = [];
     const policies = new Map<string, PlaytestPolicy>();
     const maxSteps = new Map<string, number>();
-    assignments.forEach((request, index) => {
-        const assignmentId = "a-" + String(index + 1).padStart(4, "0");
+    for (const [index, request] of assignments.entries()) {
         if (!config.scenarios.includes(request.scenario) || !approval.allowedScenarios.includes(request.scenario)) {
             throw new PlaytestMcpValidationError('Scenario "' + request.scenario + '" is not approved for this workspace.');
         }
         if (!config.policies.includes(request.policy) || !approval.allowedPolicies.includes(request.policy)) {
             throw new PlaytestMcpValidationError('Policy "' + request.policy + '" is not an approved policy version for this workspace.');
         }
+        const assignmentId = "a-" + String(index + 1).padStart(4, "0");
         if (!policies.has(request.policy)) {
             policies.set(request.policy, resolvePolicy(request.policy, prepared.benchmark));
         }
@@ -1977,7 +1976,7 @@ function prepareApprovedBatch(input: {
             maxSteps: totalReservedSteps,
             ...(branch !== undefined && { branch })
         });
-    });
+    }
     try {
         if (prepared.benchmark) {
             assertPlaytestAssignmentsMatchBenchmark(resolved, prepared.benchmark);
@@ -2046,7 +2045,10 @@ async function reserveBatchBudget(input: {
     const { repository, activeRuns, workspaceId, approval, prepared, assignmentCount, requestedWorkers } = input;
     const assignmentLimit = Math.min(approval.limits.episodeCount, prepared.configuration.budget.episodes);
     const persisted = await persistedAssignedEpisodes(repository, workspaceId, prepared.build.buildSha, assignmentLimit);
-    const reservations = [...activeRuns.values()].filter((run) => run.workspaceId === workspaceId && run.buildSha === prepared.build.buildSha);
+    const reservations = activeRuns
+        .values()
+        .filter((run) => run.workspaceId === workspaceId && run.buildSha === prepared.build.buildSha)
+        .toArray();
     const reservationsMissingFromData = reservations
         .filter((run) => !persisted.batchIds.has(run.batchId))
         .reduce((sum, run) => sum + run.assignmentCount, 0);
@@ -2060,7 +2062,7 @@ async function reserveBatchBudget(input: {
     }
 }
 
-function attachSandboxToRun(run: ActivePlaytestRun, sandbox: PlaytestSandboxHandle): boolean {
+function didAttachSandboxToRun(run: ActivePlaytestRun, sandbox: PlaytestSandboxHandle): boolean {
     if (run.reason !== null || run.controller.signal.aborted) {
         void sandbox.cancel().catch(() => undefined);
         return false;
@@ -2281,7 +2283,7 @@ function runAssignmentInApprovedSandbox(
         signal: context.activeRun.controller.signal,
         isApprovalActive: () => {
             const reason = approvalIsStillExact(input.approval, input.approvalRepository, input.readWorkspaceCatalog);
-            if (reason !== null) cancelActiveRun(context.activeRun, reason);
+            if (reason !== null) didCancelActiveRun(context.activeRun, reason);
             return reason === null;
         }
     });
@@ -2382,10 +2384,7 @@ async function registerApprovedBatch(input: ExecuteBatchInput): Promise<Register
         throw new PlaytestSandboxApprovalError("The active approval or workspace enablement changed before execution.");
     }
     const controller = new AbortController();
-    let resolveCompletion!: (status: PlaytestRunStatus) => void;
-    const completion = new Promise<PlaytestRunStatus>((resolve) => {
-        resolveCompletion = resolve;
-    });
+    const { promise: completion, resolve: resolveCompletion } = Promise.withResolvers<PlaytestRunStatus>();
     const createdAt = context.manifest.createdAt;
     const activeRun: ActivePlaytestRun = {
         batchId,
@@ -2740,7 +2739,8 @@ function prepareReviewPacketReceipt(input: {
     const assignment = context.assignments.find((candidate) => candidate.assignmentId === assignmentId);
     const episode = context.observedEpisodes.get(assignmentId);
     const assignmentById = new Map(context.assignments.map((candidate) => [candidate.assignmentId, candidate]));
-    const crossSessionCandidates = [...context.observedEpisodes.values()]
+    const crossSessionCandidates = context.observedEpisodes
+        .values()
         .filter((candidate) => candidate.episodeId !== episodeId && candidate.status === "completed" && candidate.completeness === "complete")
         .map((candidate) => {
             const siblingAssignment = candidate.assignmentId ? assignmentById.get(candidate.assignmentId) : undefined;
@@ -2748,7 +2748,8 @@ function prepareReviewPacketReceipt(input: {
                 throw new TypeError("Completed sibling episode has no frozen batch assignment.");
             }
             return { episode: candidate, assignment: siblingAssignment };
-        });
+        })
+        .toArray();
     const crossSessionInventoryHash = createHash("sha256").update(playtestCrossSessionInventoryHashInput(crossSessionCandidates)).digest("hex");
     const crossSessionSelectionSeed = createHash("sha256")
         .update(
@@ -2915,7 +2916,7 @@ async function executeApprovedBatch(input: ExecuteBatchInput) {
     try {
         approvalMonitor = setInterval(() => {
             const reason = approvalIsStillExact(input.approval, input.approvalRepository, input.readWorkspaceCatalog);
-            if (reason !== null) cancelActiveRun(activeRun, reason);
+            if (reason !== null) didCancelActiveRun(activeRun, reason);
         }, APPROVAL_POLL_INTERVAL_MS);
         approvalMonitor.unref();
 
@@ -2944,11 +2945,11 @@ async function executeApprovedBatch(input: ExecuteBatchInput) {
                               ]
                           }
                 );
-                if (!attachSandboxToRun(activeRun, sandbox)) {
+                if (!didAttachSandboxToRun(activeRun, sandbox)) {
                     throw new PlaytestSandboxApprovalError("The active approval or workspace enablement changed before execution.");
                 }
                 if (approvalIsStillExact(input.approval, input.approvalRepository, input.readWorkspaceCatalog) !== null) {
-                    cancelActiveRun(activeRun, APPROVAL_REVOKED_REASON);
+                    didCancelActiveRun(activeRun, APPROVAL_REVOKED_REASON);
                     throw new PlaytestSandboxApprovalError("The active approval or workspace enablement changed before execution.");
                 }
                 const result = await runAssignmentInApprovedSandbox(input, context, assignment, sandbox);
@@ -2995,7 +2996,7 @@ async function executeApprovedBatch(input: ExecuteBatchInput) {
             approval: input.approval,
             outcomes
         });
-        const completedEpisodes = [...context.observedEpisodes.values()];
+        const completedEpisodes = context.observedEpisodes.values().toArray();
         const coverageManifest = coverageManifestForBatch({
             manifest: context.manifest,
             prepared: context.prepared,
@@ -3096,7 +3097,7 @@ async function executeApprovedBatch(input: ExecuteBatchInput) {
             outcomes: terminalOutcomes,
             reviewed: 0
         });
-        const incompleteEpisodes = [...context.observedEpisodes.values()];
+        const incompleteEpisodes = context.observedEpisodes.values().toArray();
         const coverageManifest = coverageManifestForBatch({
             manifest: context.manifest,
             prepared: context.prepared,
@@ -3609,10 +3610,10 @@ function isSmartDirectBudgetExhaustion(error: unknown): boolean {
 /**
 Nine-field completion counters for exactly one visual-session episode.
 */
-function visualCompletionCounts(status: PlaytestEpisodeState, started: boolean): PlaytestCompletionCounts {
+function visualCompletionCounts(status: PlaytestEpisodeState, isStarted: boolean): PlaytestCompletionCounts {
     return {
         assigned: 1,
-        started: started ? 1 : 0,
+        started: isStarted ? 1 : 0,
         completed: status === "completed" ? 1 : 0,
         crashed: status === "crashed" ? 1 : 0,
         infrastructureFailed: status === PLAYTEST_INFRASTRUCTURE_FAILURE_STATE ? 1 : 0,
@@ -3753,7 +3754,10 @@ function visualDecisionFailureExit(input: {
 The exit a policy stop produces, classified by why the policy stopped.
 */
 function visualStopExit(decision: PlaytestVisualDecision, step: number): VisualEpisodeExit {
-    return decision.stopReason === "stuck" ? { kind: PLAYTEST_VISUAL_LOOP_GUARD_KIND, step } : { kind: "policy-stop", step };
+    return {
+        kind: decision.stopReason === "stuck" ? PLAYTEST_VISUAL_LOOP_GUARD_KIND : "policy-stop",
+        step
+    };
 }
 
 /**
@@ -4350,10 +4354,7 @@ async function executeApprovedVisualBatch(input: ExecuteVisualBatchInput) {
     await input.repository.insertBatch(initialBatch);
 
     const controller = new AbortController();
-    let resolveCompletion!: (status: PlaytestRunStatus) => void;
-    const completion = new Promise<PlaytestRunStatus>((resolve) => {
-        resolveCompletion = resolve;
-    });
+    const { promise: completion, resolve: resolveCompletion } = Promise.withResolvers<PlaytestRunStatus>();
     const activeRun: ActivePlaytestRun = {
         batchId,
         workspaceId: input.workspaceId,
@@ -4607,7 +4608,7 @@ async function executeApprovedVisualBatch(input: ExecuteVisualBatchInput) {
 
             stepCount = traceSteps.length;
             // eslint-disable-next-line no-await-in-loop -- the driver must close before the next episode opens, so the browser budget is released in the order the episodes ran.
-            await driver.close().catch(() => {});
+            await Promise.allSettled([driver.close()]);
 
             const traceArtifact = input.artifacts.writeWindow({
                 artifactId: "trace-" + episodeId,
@@ -4653,12 +4654,12 @@ async function executeApprovedVisualBatch(input: ExecuteVisualBatchInput) {
         markRunPersisting(activeRun);
         const finalCounts = playtestBatchCountsFromAssignments({
             assignmentCount: assignments.length,
-            outcomes: [...activeRun.outcomes.values()],
+            outcomes: activeRun.outcomes.values().toArray(),
             reviewed: 0
         });
         const terminalStatus = playtestBatchTerminalState({
             assignmentCount: assignments.length,
-            outcomes: [...activeRun.outcomes.values()],
+            outcomes: activeRun.outcomes.values().toArray(),
             cancelled: activeRun.reason !== null,
             aborted: false
         });
@@ -4770,6 +4771,31 @@ export function requiredRunRepository(repository: PlaytestingRepositoryOps | und
 function requiredLaunchIntentRepository(repository: PlaytestLaunchIntentRepository | undefined): PlaytestLaunchIntentRepository {
     if (!repository) {
         throw new PlaytestMcpUnavailableError("Durable launch-intent storage is unavailable; no playtest was started.");
+    }
+    return repository;
+}
+
+function assertComparisonDecisionIdentity(expectedVersion: number, comparisonId: string): void {
+    if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1 || comparisonId.trim().length === 0) {
+        throw new PlaytestMcpValidationError("Comparison decision identity or expected revision is invalid.");
+    }
+}
+
+function assertLaunchIntentRequestId(requestId: string): void {
+    if (!LAUNCH_INTENT_REQUEST_ID_PATTERN.test(requestId)) {
+        throw new PlaytestMcpValidationError("requestId is invalid.");
+    }
+}
+
+function assertRunWaitDuration(waitMs: number): void {
+    if (!Number.isSafeInteger(waitMs) || waitMs < 0 || waitMs > 30_000) {
+        throw new PlaytestMcpValidationError("Run wait duration must be between 0 and 30000 milliseconds.");
+    }
+}
+
+function requiredCrossSessionReviewRepository(repository: PlaytestingRepositoryOps | undefined): PlaytestingRepositoryOps {
+    if (!repository) {
+        throw new PlaytestMcpUnavailableError("Playtest Data storage is unavailable for analyst packet retrieval.");
     }
     return repository;
 }
@@ -4927,6 +4953,18 @@ function uniqueRunnablePolicyProfiles(assignments: readonly PlaytestRunnableAssi
     return profiles;
 }
 
+type AnalystProcessCompletion =
+    | { readonly status: "fulfilled"; readonly result: PlaytestAnalystProcessResult }
+    | { readonly status: "rejected" };
+
+async function captureAnalystProcessCompletion(completion: Promise<PlaytestAnalystProcessResult>): Promise<AnalystProcessCompletion> {
+    try {
+        return { status: "fulfilled", result: await completion };
+    } catch {
+        return { status: "rejected" };
+    }
+}
+
 export function createPlaytestRunControl(options: PlaytestRunControlOptions): PlaytestRunOwner {
     const {
         artifactStoreForWorkspace,
@@ -5028,13 +5066,7 @@ export function createPlaytestRunControl(options: PlaytestRunControlOptions): Pl
 
     const pruneAnalystReviewHistory = (): void => {
         while (analystReviewRuns.size > MAX_RETAINED_ANALYST_RUNS) {
-            let oldestTerminal: string | undefined;
-            for (const analysisId of analystReviewRuns.keys()) {
-                if (!activeAnalystRuns.has(analysisId)) {
-                    oldestTerminal = analysisId;
-                    break;
-                }
-            }
+            const oldestTerminal = analystReviewRuns.keys().find((analysisId) => !activeAnalystRuns.has(analysisId));
             if (oldestTerminal === undefined) return;
             analystReviewRuns.delete(oldestTerminal);
         }
@@ -5121,9 +5153,7 @@ export function createPlaytestRunControl(options: PlaytestRunControlOptions): Pl
         recordComparisonDecision(session, workspaceId, comparisonId, expectedVersion, disposition, reason) {
             assertPlaytestToolRole(session.role, OWNER_DECISION_ROLES, "playtest.decideComparison");
             const authorizedWorkspaceId = authorizeWorkspace(workspaceId, session);
-            if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1 || comparisonId.trim().length === 0) {
-                throw new PlaytestMcpValidationError("Comparison decision identity or expected revision is invalid.");
-            }
+            assertComparisonDecisionIdentity(expectedVersion, comparisonId);
             const repository = requiredRunRepository(playtestRepository);
             return withAssignmentLock(assignmentLocks, "comparison-owner-decision\0" + authorizedWorkspaceId + "\0" + comparisonId, async () => {
                 const current = await repository.getLatestComparison(authorizedWorkspaceId, comparisonId);
@@ -5405,9 +5435,7 @@ export function createPlaytestRunControl(options: PlaytestRunControlOptions): Pl
         async lookupRunByRequest(session, workspaceId, requestId) {
             assertRunStatusReader(session);
             const authorizedWorkspaceId = authorizeExistingRunWorkspace(session, workspaceId, readWorkspaceCatalog);
-            if (!LAUNCH_INTENT_REQUEST_ID_PATTERN.test(requestId)) {
-                throw new PlaytestMcpValidationError("requestId is invalid.");
-            }
+            assertLaunchIntentRequestId(requestId);
             const intent = await requiredLaunchIntentRepository(options.launchIntentRepository).getLaunchIntent(
                 authorizedWorkspaceId,
                 session.actor,
@@ -5515,7 +5543,8 @@ export function createPlaytestRunControl(options: PlaytestRunControlOptions): Pl
                 };
                 await reconcilePage(undefined, new Set());
             }
-            return [...activeRuns.values()]
+            return activeRuns
+                .values()
                 .filter((run) => run.workspaceId === authorizedWorkspaceId)
                 .map((run) => ({
                     batchId: run.batchId,
@@ -5523,7 +5552,8 @@ export function createPlaytestRunControl(options: PlaytestRunControlOptions): Pl
                     createdAt: run.createdAt,
                     sessions: run.sessions,
                     status: activeRunStatus(run)
-                }));
+                }))
+                .toArray();
         },
         cancelRun(session, workspaceId, batchId) {
             if (!RUNNER_ROLES.has(session.role) && session.role !== "operator") {
@@ -5544,15 +5574,13 @@ export function createPlaytestRunControl(options: PlaytestRunControlOptions): Pl
             }
             return {
                 batchId,
-                cancellationRequested: cancelActiveRun(run, "cancelled")
+                cancellationRequested: didCancelActiveRun(run, "cancelled")
             };
         },
         async waitForRun(session, workspaceId, batchId, waitMs) {
             assertRunStatusReader(session);
             const authorizedWorkspaceId = authorizeExistingRunWorkspace(session, workspaceId, readWorkspaceCatalog);
-            if (!Number.isSafeInteger(waitMs) || waitMs < 0 || waitMs > 30_000) {
-                throw new PlaytestMcpValidationError("Run wait duration must be between 0 and 30000 milliseconds.");
-            }
+            assertRunWaitDuration(waitMs);
             const active = activeRuns.get(batchId);
             const completed = completedRuns.get(batchId);
             if ((active && active.workspaceId !== authorizedWorkspaceId) || (completed && completed.workspaceId !== authorizedWorkspaceId)) {
@@ -5577,9 +5605,9 @@ export function createPlaytestRunControl(options: PlaytestRunControlOptions): Pl
             return activeRunStatus(current);
         },
         async shutdown() {
-            const active = [...activeRuns.values()];
-            const activeAnalysts = [...activeAnalystRuns.values()];
-            for (const run of active) cancelActiveRun(run, "cancelled");
+            const active = activeRuns.values().toArray();
+            const activeAnalysts = activeAnalystRuns.values().toArray();
+            for (const run of active) didCancelActiveRun(run, "cancelled");
             for (const analysis of activeAnalysts) analysis.process.terminate();
             if (active.length === 0 && activeAnalysts.length === 0) return;
             await settledWithin(
@@ -5593,7 +5621,6 @@ export function createPlaytestRunControl(options: PlaytestRunControlOptions): Pl
             const uniqueEpisodeIds = [...new Set(episodeIds)];
             // A request that asks for findings is a different job from a hypothesis
             // review, and the analyst has to be told which one it is running.
-            const isRequireFindings = request?.requireFindings === true;
             if (
                 uniqueEpisodeIds.length === 0 ||
                 uniqueEpisodeIds.length > PLAYTESTS_MAX_ANALYSIS_SESSIONS ||
@@ -5601,6 +5628,7 @@ export function createPlaytestRunControl(options: PlaytestRunControlOptions): Pl
             ) {
                 throw new PlaytestMcpValidationError(`Analyst dispatch requires 1-${String(PLAYTESTS_MAX_ANALYSIS_SESSIONS)} distinct sessions.`);
             }
+            const isRequireFindings = request?.requireFindings === true;
             return withAssignmentLock(assignmentLocks, "analyst-review-dispatch", async () => {
                 if (!launchAnalystProcess) {
                     throw new PlaytestMcpUnavailableError("Runtime analyst dispatch is not configured.");
@@ -5649,7 +5677,8 @@ export function createPlaytestRunControl(options: PlaytestRunControlOptions): Pl
                 });
                 const receipts = [...prepared.receipts];
                 const activeEpisodeIds = new Set(
-                    [...analystReviewRuns.values()]
+                    analystReviewRuns
+                        .values()
                         .filter((run) => run.workspaceId === authorizedWorkspaceId && run.status === "running")
                         .flatMap((run) => run.packets.map((packet) => packet.episodeId))
                 );
@@ -5801,17 +5830,16 @@ export function createPlaytestRunControl(options: PlaytestRunControlOptions): Pl
                 });
                 analystReviewRuns.set(analysisId, record);
                 activeAnalystRuns.set(analysisId, { process });
-                void process.completion.then(
-                    (result) => finalizeAnalystRun(analysisId, result),
-                    () =>
-                        finalizeAnalystRun(analysisId, {
-                            exitCode: null,
-                            signal: null,
-                            timedOut: false,
-                            launchFailed: true,
-                            diagnostic: null
-                        })
-                );
+                void captureAnalystProcessCompletion(process.completion).then((completion) => {
+                    if (completion.status === "fulfilled") return finalizeAnalystRun(analysisId, completion.result);
+                    return finalizeAnalystRun(analysisId, {
+                        exitCode: null,
+                        signal: null,
+                        timedOut: false,
+                        launchFailed: true,
+                        diagnostic: null
+                    });
+                });
                 pruneAnalystReviewHistory();
                 return {
                     run: record,
@@ -5825,8 +5853,10 @@ export function createPlaytestRunControl(options: PlaytestRunControlOptions): Pl
             assertPlaytestToolRole(session.role, ANALYST_STATUS_READER_ROLES, "Console playtest analyst status");
             const authorizedWorkspaceId = authorizeWorkspace(workspaceId, session);
             const repository = requiredRunRepository(playtestRepository);
-            const workspaceRuns = [...analystReviewRuns.values()]
+            const workspaceRuns = analystReviewRuns
+                .values()
                 .filter((run) => run.workspaceId === authorizedWorkspaceId)
+                .toArray()
                 .sort((left, right) => ANALYST_REVIEW_RUN_COLLATOR.compare(right.createdAt, left.createdAt));
             const active = workspaceRuns.filter((run) => run.status === "running");
             const recent = workspaceRuns.filter((run) => run.status !== "running").slice(0, Math.max(0, 20 - active.length));
@@ -5839,14 +5869,12 @@ export function createPlaytestRunControl(options: PlaytestRunControlOptions): Pl
         prepareCrossSessionReview(receivedSession, workspaceId, episodeIds) {
             assertPlaytestToolRole(receivedSession.role, CROSS_SESSION_PACKET_READER_ROLES, "playtest.prepareCrossSessionReview");
             const authorizedWorkspaceId = authorizeWorkspace(workspaceId, receivedSession);
-            if (!playtestRepository) {
-                throw new PlaytestMcpUnavailableError("Playtest Data storage is unavailable for analyst packet retrieval.");
-            }
+            const repository = requiredCrossSessionReviewRepository(playtestRepository);
             return prepareCrossSessionReview({
                 workspaceId: authorizedWorkspaceId,
                 episodeIds,
                 selectionLimit: PLAYTESTS_MAX_CROSS_SESSION_PACKET_SESSIONS,
-                repository: playtestRepository,
+                repository,
                 // A store that cannot be opened is not a selection that failed: it is
                 // a packet that could not be read, and is reported per session rather
                 // than collapsing the whole dispatch into one opaque error.
@@ -6029,28 +6057,26 @@ async function dispatchVisualDiscoveryReview(input: {
     readonly finalizeAnalystRun: (analysisId: string, result: PlaytestAnalystProcessResult) => Promise<void>;
     readonly pruneAnalystReviewHistory: () => void;
 }): Promise<VisualDiscoveryReviewDispatch> {
-    const episode = input.episode;
-    const firstBatch = input.batch;
     if (input.episodeIds.length !== 1) {
         throw new PlaytestMcpValidationError(
             "Visual discovery reviews are dispatched one episode at a time and cannot be mixed with adapter confirmatory reviews."
         );
     }
     if (
-        firstBatch.assignmentInventory.status !== PLAYTEST_FROZEN_VISUAL_INVENTORY_STATUS ||
-        firstBatch.status === "running" ||
-        firstBatch.status === "queued"
+        input.batch.assignmentInventory.status !== PLAYTEST_FROZEN_VISUAL_INVENTORY_STATUS ||
+        input.batch.status === "running" ||
+        input.batch.status === "queued"
     ) {
         throw new PlaytestMcpUnavailableError("Visual discovery review requires a terminal run and its frozen visual assignment manifest.");
     }
-    if (episode.stepCount < 1 || episode.trace === null) {
+    if (input.episode.stepCount < 1 || input.episode.trace === null) {
         return {
             run: null,
             packets: [],
             receipts: [
                 {
-                    episodeId: episode.episodeId,
-                    batchId: firstBatch.batchId,
+                    episodeId: input.episode.episodeId,
+                    batchId: input.batch.batchId,
                     reason: "packet-unavailable",
                     detail: "The visual session has no persisted trace steps to review."
                 }
@@ -6058,9 +6084,13 @@ async function dispatchVisualDiscoveryReview(input: {
             budget: []
         };
     }
-    const activeDiscoveryReservations = [...input.analystReviewRuns.values()]
+    const episode = input.episode;
+    const firstBatch = input.batch;
+    const activeDiscoveryReservations = input.analystReviewRuns
+        .values()
         .filter((run) => run.workspaceId === input.workspaceId && run.analysisKind === "discovery" && run.status === "running")
-        .flatMap((run) => run.packets.filter((packet) => packet.batchId === firstBatch.batchId).map((packet) => packet.episodeId));
+        .flatMap((run) => run.packets.filter((packet) => packet.batchId === firstBatch.batchId).map((packet) => packet.episodeId))
+        .toArray();
     const assignmentLimit = firstBatch.assignmentInventory.manifest.assignments.length;
     const assignmentEpisodeIds = firstBatch.assignmentInventory.manifest.assignments.map((assignment) =>
         playtestVisualEpisodeRecordId(firstBatch.batchId, assignment.assignmentId)
@@ -6185,17 +6215,16 @@ async function dispatchVisualDiscoveryReview(input: {
     });
     input.analystReviewRuns.set(analysisId, record);
     input.activeAnalystRuns.set(analysisId, { process });
-    void process.completion.then(
-        (result) => input.finalizeAnalystRun(analysisId, result),
-        () =>
-            input.finalizeAnalystRun(analysisId, {
-                exitCode: null,
-                signal: null,
-                timedOut: false,
-                launchFailed: true,
-                diagnostic: null
-            })
-    );
+    void captureAnalystProcessCompletion(process.completion).then((completion) => {
+        if (completion.status === "fulfilled") return input.finalizeAnalystRun(analysisId, completion.result);
+        return input.finalizeAnalystRun(analysisId, {
+            exitCode: null,
+            signal: null,
+            timedOut: false,
+            launchFailed: true,
+            diagnostic: null
+        });
+    });
     input.pruneAnalystReviewHistory();
     return {
         run: record,
@@ -6448,12 +6477,7 @@ async function prepareCrossSessionReview(input: {
 
     // The per-batch cap is checked across the whole selection, not per session:
     // N sessions that each fit under the cap must still not exceed it together.
-    const selectionsByBatch = new Map<string, EligibleCrossSessionSelection[]>();
-    for (const selection of resolved) {
-        const group = selectionsByBatch.get(selection.batch.batchId) ?? [];
-        group.push(selection);
-        selectionsByBatch.set(selection.batch.batchId, group);
-    }
+    const selectionsByBatch = Map.groupBy(resolved, (selection) => selection.batch.batchId);
     const budgets: PlaytestCrossSessionBudget[] = [];
     const allowed = new Map<string, ReadonlySet<string>>();
     for (const [batchId, selections] of selectionsByBatch) {

@@ -164,7 +164,8 @@ test("source declares each launch definition consistently", () => {
 test("Codex projection matches the Codex declaration without mutating the portable source", () => {
     const files: string[] = [];
     const walk = (directory: string): void => {
-        for (const entry of readdirSync(directory, { withFileTypes: true })) {
+        const entries = readdirSync(directory, { withFileTypes: true });
+        for (const entry of entries) {
             const path = join(directory, entry.name);
             if (entry.isDirectory()) walk(path);
             else if (entry.isFile()) files.push(relative(codexRoot, path));
@@ -172,7 +173,10 @@ test("Codex projection matches the Codex declaration without mutating the portab
     };
     walk(codexRoot);
     assert.deepEqual(files, [".codex/config.toml"]);
-    const generated = serverMap((parse(readFileSync(join(codexRoot, ".codex/config.toml"), "utf8")) as Record<string, unknown>).mcp_servers);
+    const generatedPath = join(codexRoot, ".codex/config.toml");
+    const generatedSource = readFileSync(generatedPath, "utf8");
+    const generatedConfig = parse(generatedSource) as Record<string, unknown>;
+    const generated = serverMap(generatedConfig.mcp_servers);
     const expected = declared("codexcli");
     assert.deepEqual(Object.keys(generated).sort(compareStrings), Object.keys(expected).sort(compareStrings));
     for (const [name, server] of Object.entries(expected)) {
@@ -227,7 +231,9 @@ test("the run-scoped playtest server reaches no client's global registration", (
     // declares it disabled and enables it for the run's own role.
     assert.ok(serverMap(source().mcpServers).playtest);
     for (const relativePath of Object.values(userLevelFiles)) {
-        assert.equal(Object.hasOwn(readMcpFile(join(home, relativePath)), "playtest"), false, relativePath);
+        const configuration = readMcpFile(join(home, relativePath));
+        const includesPlaytest = Object.hasOwn(configuration, "playtest");
+        assert.equal(includesPlaytest, false, relativePath);
     }
     assert.equal(declared("codexcli").playtest?.disabled, true);
 });

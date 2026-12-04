@@ -66,7 +66,7 @@ async function findProblems(page: Page): Promise<readonly string[]> {
             const overflow = region.scrollWidth - region.clientWidth;
             if (overflow > 1) {
                 problems.push(
-                    `the table is ${String(overflow)}px wider than the column it is given, ` + "so a column sits past the right edge of the page"
+                    `the table is ${String(overflow)}px wider than the column it is given, so a column sits past the right edge of the page`
                 );
             }
 

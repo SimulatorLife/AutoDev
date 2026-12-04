@@ -186,9 +186,9 @@ test("the audit classifier routes names to the right bucket", () => {
     ]);
     assert.deepEqual(audit.canonical.sort(compareStrings), [EXEC_TOOL, MULTI_AGENT_SPAWN_TOOL, WEB_SEARCH_TOOL].sort(compareStrings));
     assert.equal(audit.exceptions.length, 3);
-    assert.ok(audit.exceptions.some((e) => e.tool === "WebSearch" && e.provider.startsWith("claude")));
-    assert.ok(audit.exceptions.some((e) => e.tool === "search_web" && e.provider.startsWith("antigravity")));
-    assert.ok(audit.exceptions.some((e) => e.tool === "bash" && (e.provider.startsWith("copilot") || e.provider.startsWith("antigravity"))));
+    assert.ok(audit.exceptions.some((error) => error.tool === "WebSearch" && error.provider.startsWith("claude")));
+    assert.ok(audit.exceptions.some((error) => error.tool === "search_web" && error.provider.startsWith("antigravity")));
+    assert.ok(audit.exceptions.some((error) => error.tool === "bash" && (error.provider.startsWith("copilot") || error.provider.startsWith("antigravity"))));
     assert.deepEqual(audit.unrecognised, ["NotAToolName"]);
 });
 
@@ -203,12 +203,13 @@ const SOURCE_ROOTS = [
 ];
 const CANONICAL_TOOL_NAMES = fileURLToPath(new URL("../../runtime/src/shared/tool-names.ts", import.meta.url));
 
-function listTypeScriptFiles(dir: string): string[] {
+function listTypeScriptFiles(directory: string): string[] {
     const out: string[] = [];
-    const stack = [dir];
+    const stack = [directory];
     while (stack.length > 0) {
         const current = stack.pop()!;
-        for (const entry of readdirSync(current, { withFileTypes: true })) {
+        const entries = readdirSync(current, { withFileTypes: true });
+        for (const entry of entries) {
             const full = join(current, entry.name);
             if (entry.isDirectory()) stack.push(full);
             else if (entry.isFile() && (entry.name.endsWith(".ts") || entry.name.endsWith(".tsx"))) out.push(full);

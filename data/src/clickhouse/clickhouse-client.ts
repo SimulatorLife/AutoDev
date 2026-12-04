@@ -175,7 +175,7 @@ export function runParameterizedClickHouseStatement(
     const maxRetries = 2;
     return withClickHouseConnectionRetry(
         async () => {
-            const response = await fetchImpl(url.toString(), {
+            const response = await fetchImpl(url.href, {
                 method: "POST",
                 ...(options.body !== undefined && {
                     headers: {

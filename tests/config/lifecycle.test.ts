@@ -34,7 +34,9 @@ test("macOS lifecycle uses typed launchd operations without shell interpolation"
     const client = new LaunchdClient({
         runner,
         uid: 501,
-        sleep: (ms) => sleeps.push(ms)
+        sleep: (ms) => {
+            sleeps.push(ms);
+        }
     });
     const lifecycle = createMacosServiceLifecycle(client);
     const service = { label: "com.autodev.router", plist: "/tmp/router.plist" };
@@ -71,7 +73,9 @@ test("bootout throws when the job is still loaded after the bounded wait, so no 
         uid: 501,
         unloadAttempts: 3,
         unloadDelayMs: 25,
-        sleep: (ms) => sleeps.push(ms)
+        sleep: (ms) => {
+            sleeps.push(ms);
+        }
     });
     assert.throws(
         () => client.bootout("com.autodev.router"),

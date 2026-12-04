@@ -57,15 +57,13 @@ export function resolveSkillScopes(names: readonly string[], options: SkillScope
     const scopes = new Map<string, SkillScopeFacts>();
     const workspace = readRepositoryWorkspaceId(options.roots.repositoryRoot, options.workspaces);
     for (const name of names) {
-        for (const candidate of skillScopeCandidates(name, options.roots)) {
-            if (!existsSync(candidate.directory)) continue;
-            scopes.set(name, {
-                scope: candidate.scope,
-                location: candidate.directory,
-                workspace: candidate.scope === "repo" ? workspace : null
-            });
-            break;
-        }
+        const candidate = skillScopeCandidates(name, options.roots).find((scopeCandidate) => existsSync(scopeCandidate.directory));
+        if (!candidate) continue;
+        scopes.set(name, {
+            scope: candidate.scope,
+            location: candidate.directory,
+            workspace: candidate.scope === "repo" ? workspace : null
+        });
     }
     return scopes;
 }

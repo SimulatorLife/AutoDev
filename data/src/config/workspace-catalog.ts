@@ -158,7 +158,7 @@ export function parseWorkspaceCatalog(raw: unknown): WorkspaceCatalog {
         }
         workspaces.set(workspace.id, workspace);
     }
-    return { workspaces, list: [...workspaces.values()] };
+    return { workspaces, list: workspaces.values().toArray() };
 }
 
 /**
@@ -196,18 +196,17 @@ type CatalogLoad =
       };
 
 function loadCatalogFile(catalogPath: string): CatalogLoad {
-    const absolute = path.resolve(catalogPath);
-    if (!existsSync(absolute)) {
+    if (!existsSync(catalogPath)) {
         return {
             ok: false,
             status: "unavailable",
-            reason: `Workspace catalog not found: ${absolute}`,
+            reason: `Workspace catalog not found: ${catalogPath}`,
             revision: null
         };
     }
     let bytes: Buffer;
     try {
-        bytes = readFileSync(absolute);
+        bytes = readFileSync(catalogPath);
     } catch (error) {
         return {
             ok: false,
@@ -408,7 +407,7 @@ The enablement flag a write asks for.
 The rules are the ones `parseWorkspaceCatalog` enforces, checked here so a
 write that could not be expressed is refused before it touches the file.
 */
-function readEnabledFlag(value: unknown): boolean {
+function isEnabledFlag(value: unknown): boolean {
     if (typeof value !== "boolean") {
         throw new WorkspaceCatalogValidationError("A workspace enablement flag must be true or false.");
     }
@@ -471,7 +470,7 @@ function readCatalogUpdate(update: WorkspaceCatalogUpdate): WorkspaceCatalogChan
         agentRoles?: readonly string[] | null | undefined;
     } = {};
     if (update.enabled !== undefined) {
-        change.enabled = readEnabledFlag(update.enabled);
+        change.enabled = isEnabledFlag(update.enabled);
     }
     if (update.baseBranch !== undefined) {
         change.baseBranch = readBaseBranch(update.baseBranch);
@@ -575,11 +574,11 @@ export function updateWorkspaceCatalogEntry(
     expectedRevision: string,
     update: WorkspaceCatalogUpdate
 ): WorkspaceCatalogWrite {
-    const absolute = path.resolve(catalogPath);
-    const change = readCatalogUpdate(update);
     if (!REVISION_PATTERN.test(expectedRevision)) {
         throw new WorkspaceCatalogValidationError("A workspace write must name the revision it was decided on.");
     }
+    const absolute = path.resolve(catalogPath);
+    const change = readCatalogUpdate(update);
     const bytes = readCatalogBytes(absolute);
     const revision = workspaceCatalogRevision(bytes);
     if (revision !== expectedRevision) {
@@ -605,7 +604,7 @@ export function updateWorkspaceCatalogEntry(
     }
     if (change.agentRoles !== undefined) {
         const next = change.agentRoles === null ? null : [...change.agentRoles];
-        if (!sameRoleScope(entry.agentRoles, next)) {
+        if (!isSameRoleScope(entry.agentRoles, next)) {
             changedFields.push("agentRoles");
         }
         entry.agentRoles = next;
@@ -640,7 +639,7 @@ roles in a different order is a different list, and the write reports it as
 the change it is. The current scope is read from the document as it stands,
 so it is whatever the catalog holds -- a list of names, or null.
 */
-function sameRoleScope(current: unknown, next: readonly string[] | null): boolean {
+function isSameRoleScope(current: unknown, next: readonly string[] | null): boolean {
     if (next === null) return current === null;
     if (!Array.isArray(current)) return false;
     return current.length === next.length && current.every((role, index) => role === next[index]);
@@ -655,7 +654,7 @@ catalog's own type says so ("null means workspace role scope has not been
 configured"), and the scheduler and the runtime's configuration health
 already read it that way.
 */
-export function workspaceAdmitsRole(workspace: WorkspaceCatalogEntry, agentRole: string): boolean {
+export function doesWorkspaceAdmitRole(workspace: WorkspaceCatalogEntry, agentRole: string): boolean {
     if (workspace.agentRoles === null) return true;
     return workspace.agentRoles.includes(agentRole);
 }
@@ -706,7 +705,7 @@ export function resolveTarget(
             reason: `base_branch must match the Workspace registry for ${repositoryId}.`
         };
     }
-    if (typeof agentRole === "string" && agentRole.length > 0 && !workspaceAdmitsRole(workspace, agentRole)) {
+    if (typeof agentRole === "string" && agentRole.length > 0 && !doesWorkspaceAdmitRole(workspace, agentRole)) {
         return {
             ok: false,
             reason: `agent '${agentRole}' is not allowed for workspace ${repositoryId}.`
@@ -838,7 +837,7 @@ const invokedDirectly =
         }
     })();
 
-if (invokedDirectly) {
+function runCliEntrypoint(): void {
     try {
         runCli(process.argv.slice(2));
     } catch (error) {
@@ -849,4 +848,8 @@ if (invokedDirectly) {
         process.stderr.write(`${message}\n`);
         process.exitCode = 1;
     }
+}
+
+if (invokedDirectly) {
+    runCliEntrypoint();
 }

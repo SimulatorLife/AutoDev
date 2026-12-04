@@ -86,6 +86,22 @@ import { startXacpxOrchestrationIpcServer } from "../src/xacpx/orchestration-ipc
 const repository = fileURLToPath(new URL("../../", import.meta.url));
 const gatewayPoolCleanup = new WeakMap<ChildProcess, Promise<void>>();
 
+function createTemporaryRoot(prefix: string): string {
+    const temporaryDirectory = mkdtempSync(path.join(tmpdir(), prefix));
+    return realpathSync(temporaryDirectory);
+}
+
+async function waitForMissingNotification(): Promise<never> {
+    await delay(5000);
+    throw new Error("Missing tools/list_changed");
+}
+
+function readBackendPoolConfig(directory: string) {
+    const configPath = path.join(directory, "backend-pool.json");
+    const serializedConfig = readFileSync(configPath, "utf8");
+    return JSON.parse(serializedConfig);
+}
+
 async function allocateLoopbackPort(): Promise<number> {
     const server = createNetServer();
     server.listen(0, "127.0.0.1");
@@ -97,6 +113,14 @@ async function allocateLoopbackPort(): Promise<number> {
     return port;
 }
 
+async function closeClient(client: Pick<Client, "close">): Promise<void> {
+    try {
+        await client.close();
+    } catch {
+        // The transport may already be closed.
+    }
+}
+
 async function stopProcess(proc: ChildProcess | undefined): Promise<void> {
     if (!proc) return;
     const exited = await stopChild(proc, { termGraceMs: 5000, killGraceMs: 1000 });
@@ -105,6 +129,45 @@ async function stopProcess(proc: ChildProcess | undefined): Promise<void> {
 }
 
 const workspaceToolNames = WORKSPACE_CONTROL_TOOLS.map((name) => "workspace__" + name).sort(compareStrings);
+
+function fixtureToolNamesForServer(server: string, role: string): string[] {
+    switch (server) {
+        case "commands": {
+            return [...(roleContract(role).mcpTools?.commands ?? [])];
+        }
+        case "filesystem": {
+            return ["read_text_file", "write_file", "edit_file", "list_allowed_directories"];
+        }
+        case "lsp": {
+            return ["lsp_find_symbol", "lsp_workspace_diagnostics"];
+        }
+        case "xacpx": {
+            return [
+                "delegate_request",
+                "task_get",
+                "task_list",
+                "task_watch",
+                "task_cancel",
+                "peer_delegate",
+                "peer_approve",
+                "peer_watch",
+                "peer_confirm",
+                "peer_cancel",
+                "peer_list",
+                "peer_get"
+            ];
+        }
+        case "openaiDeveloperDocs": {
+            return ["search_openai_docs", "list_openai_docs"];
+        }
+        case "context7": {
+            return ["resolve-library-id", "query-docs"];
+        }
+        default: {
+            return [];
+        }
+    }
+}
 
 function conversationDigest(conversationId: string): string {
     return createHash("sha256").update(conversationId.trim()).digest("hex").slice(0, 24);
@@ -183,9 +246,10 @@ async function startSupergatewayServer(
     }
 ): Promise<ChildProcess> {
     let logs = "";
-    const pool = environment[CHATGPT_MCP_POOL_PORT_ENV]
+    const poolPort = environment[CHATGPT_MCP_POOL_PORT_ENV];
+    const pool = poolPort
         ? undefined
-        : await startChatgptBackendPool(JSON.parse(readFileSync(path.join(path.dirname(config), "backend-pool.json"), "utf8")), {
+        : await startChatgptBackendPool(readBackendPoolConfig(path.dirname(config)), {
               gatewayEnv: environment,
               secretEnv: environment,
               ...(options?.xacpxCatalogueSocket && {
@@ -263,7 +327,7 @@ test(
         timeout: 180_000
     },
     async () => {
-        const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-supergateway-")));
+        const root = createTemporaryRoot("autodev-supergateway-");
         const codexHome = path.join(root, ".codex");
         const workspace = path.join(root, "workspace");
         const client = new Client({
@@ -362,7 +426,10 @@ test(
                 })
             });
             assert.equal(unauth.status, 401);
-            await verifyPublishedInventory(supergatewayConfigSchema.parse(JSON.parse(readFileSync(config, "utf8"))), localToken);
+            const publishedConfigText = readFileSync(config, "utf8");
+            const publishedConfigJson = JSON.parse(publishedConfigText);
+            const publishedConfig = supergatewayConfigSchema.parse(publishedConfigJson);
+            await verifyPublishedInventory(publishedConfig, localToken);
 
             const authHeaders = { Authorization: `Bearer ${localToken}` };
             const transportA = new StreamableHTTPClientTransport(endpoint, {
@@ -672,7 +739,7 @@ test("externalMcpBackend runs backends from the Runtime tree it is given, not th
     // The installer runs from the editable checkout; the gateway it renders must
     // run the installed tree. A tree is a `src` link to a generation, as
     // installed: backends pin the generation's physical launcher.
-    const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-runtime-tree-")));
+    const root = createTemporaryRoot("autodev-runtime-tree-");
     try {
         const generation = path.join(root, ".src-0000000000000000");
         const packageDirectory = path.join(generation, "node_modules", "@modelcontextprotocol", "server-filesystem");
@@ -714,7 +781,7 @@ test("externalMcpBackend resolves wrapper Node shims to the direct Node binary f
 
 test("OS sandbox denies protected file reads and loopback network", { skip: process.platform !== "darwin" }, async () => {
     const { createServer } = await import("node:net");
-    const root = realpathSync(mkdtempSync(path.join(tmpdir(), "external-mcp-sandbox-")));
+    const root = createTemporaryRoot("external-mcp-sandbox-");
     const workspace = path.join(root, "workspace");
     const nested = path.join(workspace, "console");
     mkdirSync(nested, { recursive: true });
@@ -869,11 +936,11 @@ test("official CLI argv, scope and sanitized authorization failure", () => {
                     'if [ "$4" = create ]; then',
                     '  test "$OPENAI_ADMIN_KEY" = test-admin && test -z "$CONTROL_PLANE_API_KEY" && test -z "$AUTODEV_CHATGPT_TUNNEL_API_KEY" || exit 9',
                     '  test "$9" = --organization-id && test "${10}" = org_test && test "${11}" = --workspace-id && test "${12}" = ws_test || exit 10',
-                    '  printf \'{"id":"tunnel_test"}\\n\'',
+                    String.raw`  printf '{"id":"tunnel_test"}\n'`,
                     'elif [ "$4" = get ]; then',
                     '  test -z "$OPENAI_ADMIN_KEY" && test -z "$AUTODEV_CHATGPT_TUNNEL_API_KEY" || exit 11',
-                    '  if [ "$CONTROL_PLANE_API_KEY" != test-runtime ]; then printf "HTTP 403 private-fixture-secret\\n" >&2; exit 12; fi',
-                    '  printf \'{"id":"tunnel_test","organization_ids":["org_test"],"workspace_ids":["ws_test"]}\\n\'',
+                    String.raw`  if [ "$CONTROL_PLANE_API_KEY" != test-runtime ]; then printf "HTTP 403 private-fixture-secret\n" >&2; exit 12; fi`,
+                    String.raw`  printf '{"id":"tunnel_test","organization_ids":["org_test"],"workspace_ids":["ws_test"]}\n'`,
                     "else exit 13; fi"
                 ].join("\n"),
             { mode: 0o700 }
@@ -951,7 +1018,7 @@ test(
         timeout: 180_000
     },
     async () => {
-        const root = realpathSync(mkdtempSync(path.join(tmpdir(), "external-mcp-fixtures-")));
+        const root = createTemporaryRoot("external-mcp-fixtures-");
         const home = path.join(root, "home");
         const codexHome = path.join(home, ".codex");
         const workspace = path.join(root, "workspace");
@@ -1079,13 +1146,10 @@ test(
             await delay(100);
             controller.abort();
             await cancelled;
-            for (let attempt = 0; attempt < 30 && !readFileExists(marker); attempt++) await delay(100);
+            for (let attempt = 0; attempt < 30 && !doesFileExist(marker); attempt++) await delay(100);
             assert.match(readFileSync(marker, "utf8"), /cancelled/);
             assert.match(JSON.stringify(await callClient({ name: "stable__read", arguments: {} })), /stable/);
-            let notify!: () => void;
-            const notification = new Promise<void>((resolve) => {
-                notify = resolve;
-            });
+            const { promise: notification, resolve: notify } = Promise.withResolvers<void>();
             client.setNotificationHandler(ToolListChangedNotificationSchema, async () => {
                 notify();
             });
@@ -1093,12 +1157,7 @@ test(
                 name: "stable__read",
                 arguments: { change: true }
             });
-            await Promise.race([
-                notification,
-                delay(5000).then(() => {
-                    throw new Error("Missing tools/list_changed");
-                })
-            ]);
+            await Promise.race([notification, waitForMissingNotification()]);
             const overlapping = await Promise.all([names(client), names(client)]);
             assert.ok(overlapping.every((list) => list.includes("stable__changed")));
             // A fresh session shares the pooled backends, so it sees the changed
@@ -1129,7 +1188,7 @@ test(
     }
 );
 
-function readFileExists(file: string): boolean {
+function doesFileExist(file: string): boolean {
     try {
         readFileSync(file);
         return true;
@@ -1278,32 +1337,7 @@ function serviceFixture(root: string) {
         backend: () => ({ command: "/fixture/filesystem", args: [] }),
         hasSecret: (name) => name === "CONTEXT7_API_KEY",
         discoverTools: async (server, _descriptor, _paths, _workspace, _node, environment) =>
-            server === "commands"
-                ? [...(roleContract(environment.AUTODEV_AGENT_ROLE!).mcpTools?.commands ?? [])]
-                : server === "filesystem"
-                  ? ["read_text_file", "write_file", "edit_file", "list_allowed_directories"]
-                  : server === "lsp"
-                    ? ["lsp_find_symbol", "lsp_workspace_diagnostics"]
-                    : server === "xacpx"
-                      ? [
-                            "delegate_request",
-                            "task_get",
-                            "task_list",
-                            "task_watch",
-                            "task_cancel",
-                            "peer_delegate",
-                            "peer_approve",
-                            "peer_watch",
-                            "peer_confirm",
-                            "peer_cancel",
-                            "peer_list",
-                            "peer_get"
-                        ]
-                      : server === "openaiDeveloperDocs"
-                        ? ["search_openai_docs", "list_openai_docs"]
-                        : server === "context7"
-                          ? ["resolve-library-id", "query-docs"]
-                          : [],
+            fixtureToolNamesForServer(server, environment.AUTODEV_AGENT_ROLE!),
         launchValues: () => ({
             ...paths,
             nodeBin: process.execPath,
@@ -1390,7 +1424,8 @@ function fakeSpawner(exitImmediately: string) {
             kill: () => {
                 queueMicrotask(() => {
                     proc.exitCode = 0;
-                    for (const callback of listeners.get("exit") ?? []) callback(0);
+                    const exitListeners = listeners.get("exit") ?? [];
+                    for (const callback of exitListeners) callback(0);
                 });
                 return true;
             },
@@ -1409,7 +1444,7 @@ function fakeSpawner(exitImmediately: string) {
 }
 
 test("the MCP gateway service reviews role surfaces, reconciles idempotently, and runs without the tunnel", { timeout: 30_000 }, async () => {
-    const root = realpathSync(mkdtempSync(path.join(tmpdir(), "mcp-gateway-install-")));
+    const root = createTemporaryRoot("mcp-gateway-install-");
     try {
         const { codexHome, workspace, paths, events, running, gatewayDeps } = serviceFixture(root);
         const directory = path.join(codexHome, "mcp-gateway");
@@ -1506,8 +1541,9 @@ test("the MCP gateway service reviews role surfaces, reconciles idempotently, an
         // Replacing the running gateway first drains the commands it runs:
         // stopping it would cancel them.
         const replaced = events.slice(count);
-        assert.ok(
-            replaced.indexOf("drain 123") !== -1 && replaced.indexOf("drain 123") < replaced.indexOf(`stop ${MCP_GATEWAY_LABEL}`),
+        const drainIndex = replaced.indexOf("drain 123");
+        const stopIndex = replaced.indexOf(`stop ${MCP_GATEWAY_LABEL}`);
+        assert.ok(drainIndex !== -1 && drainIndex < stopIndex,
             replaced.join(", ")
         );
         // Once approved, the gateway grants the orchestrator role's canonical
@@ -1622,7 +1658,7 @@ test("the MCP gateway service reviews role surfaces, reconciles idempotently, an
 });
 
 test("gateway rediscovery follows Runtime generation and workspace without widening explicit grants", { timeout: 30_000 }, async () => {
-    const root = realpathSync(mkdtempSync(path.join(tmpdir(), "mcp-gateway-discovery-")));
+    const root = createTemporaryRoot("mcp-gateway-discovery-");
     try {
         const { codexHome, workspace, paths, gatewayDeps, events } = serviceFixture(root);
         const environment = { HOME: paths.home };
@@ -1778,7 +1814,7 @@ test(
     "the ChatGPT tunnel publishes the live gateway, stores its credential in Keychain, and disabling it leaves the gateway serving",
     { timeout: 30_000 },
     async () => {
-        const root = realpathSync(mkdtempSync(path.join(tmpdir(), "external-mcp-install-")));
+        const root = createTemporaryRoot("external-mcp-install-");
         try {
             const { codexHome, workspace, paths, events, running, failReady, gatewayDeps } = serviceFixture(root);
             let isWrongScope = false;
@@ -1800,9 +1836,12 @@ test(
                     events.push("create");
                     return "tunnel_fixture";
                 },
-                run: (command, arguments_, options) => {
+                run: async (command, arguments_, options) => {
                     assert.ok(!options.env.OPENAI_ADMIN_KEY);
-                    if (command !== "/fixture/tunnel-client") return gatewayDeps.run(command, arguments_, options);
+                    if (command !== "/fixture/tunnel-client") {
+                        await gatewayDeps.run(command, arguments_, options);
+                        return;
+                    }
                     events.push(`tunnel-client ${arguments_[0]}`);
                     if (arguments_[0] === "init") {
                         assert.ok(!options.env.AUTODEV_CHATGPT_TUNNEL_API_KEY);
@@ -2061,7 +2100,7 @@ test(
         timeout: 180_000
     },
     async () => {
-        const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-multi-mcp-")));
+        const root = createTemporaryRoot("autodev-multi-mcp-");
         const home = path.join(root, "home");
         const codexHome = path.join(home, ".codex");
         const workspace = path.join(root, "workspace");
@@ -2088,13 +2127,13 @@ test(
                 'rl.on("line", (line) => {',
                 "  const m = JSON.parse(line);",
                 '  if (m.method === "initialize") {',
-                '    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, result: { protocolVersion: m.params.protocolVersion, capabilities: { tools: {}, prompts: {}, resources: {} }, serverInfo: { name: "local-code", version: "1" } } }) + "\\n");',
+                String.raw`    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, result: { protocolVersion: m.params.protocolVersion, capabilities: { tools: {}, prompts: {}, resources: {} }, serverInfo: { name: "local-code", version: "1" } } }) + "\n");`,
                 '  } else if (m.method === "ping") {',
-                '    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, result: {} }) + "\\n");',
+                String.raw`    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, result: {} }) + "\n");`,
                 '  } else if (m.method === "tools/list") {',
-                '    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, result: { tools: [{ name: "find_symbol", inputSchema: { type: "object" }, annotations: { readOnlyHint: true, openWorldHint: false } }, { name: "mutate", inputSchema: { type: "object" }, annotations: { readOnlyHint: false, destructiveHint: true } }] } }) + "\\n");',
+                String.raw`    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, result: { tools: [{ name: "find_symbol", inputSchema: { type: "object" }, annotations: { readOnlyHint: true, openWorldHint: false } }, { name: "mutate", inputSchema: { type: "object" }, annotations: { readOnlyHint: false, destructiveHint: true } }] } }) + "\n");`,
                 '  } else if (m.method === "tools/call") {',
-                '    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, result: { content: [{ type: "text", text: "symbol:" + (m.params.arguments?.name ?? "") }] } }) + "\\n");',
+                String.raw`    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, result: { content: [{ type: "text", text: "symbol:" + (m.params.arguments?.name ?? "") }] } }) + "\n");`,
                 "  }",
                 "});"
             ].join("\n")
@@ -2119,7 +2158,9 @@ test(
                 return;
             }
             const chunks: Buffer[] = [];
-            request.on("data", (c) => chunks.push(c));
+            request.on("data", (chunk) => {
+                chunks.push(chunk);
+            });
             request.on("end", () => {
                 const message = JSON.parse(Buffer.concat(chunks).toString("utf8"));
                 const sessionId =
@@ -2337,7 +2378,7 @@ test(
             );
             await probeSupergateway(executable, probeConfig, environment);
         } finally {
-            await client.close().catch(() => {});
+            await closeClient(client);
             await stopProcess(gateway);
             remoteServer.closeAllConnections();
             remoteServer.close();
@@ -2353,7 +2394,7 @@ test(
         timeout: 180_000
     },
     async () => {
-        const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-tunnel-e2e-")));
+        const root = createTemporaryRoot("autodev-tunnel-e2e-");
         const workspace = path.join(root, "workspace");
         const codexHome = path.join(root, ".codex");
         const urlFile = path.join(root, "proxy.json");
@@ -2537,7 +2578,7 @@ test(
             ]);
             assert.match(JSON.stringify(r1), /tunnel-roundtrip-ok/);
             assert.match(JSON.stringify(r2), /tunnel-roundtrip-ok/);
-            assert.match(JSON.stringify(r3), new RegExp(workspace.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")));
+            assert.match(JSON.stringify(r3), new RegExp(workspace.replaceAll(/[.*+?^${}()|[\]\\]/gu, String.raw`\$&`)));
 
             // 3. Reconnection after closing a previous session.
             await second.client.close();
@@ -2587,7 +2628,7 @@ test(
         timeout: 180_000
     },
     async () => {
-        const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-code-tools-e2e-")));
+        const root = createTemporaryRoot("autodev-code-tools-e2e-");
         const home = path.join(root, "home");
         const codexHome = path.join(home, ".codex");
         const workspace = path.join(root, "workspace");
@@ -2801,7 +2842,7 @@ test(
                 });
                 assert.equal((JSON.parse(firstText(isolatedStatus)) as { servers: unknown[] }).servers.length, 1);
             } finally {
-                await isolatedClient.close().catch(() => {});
+                await closeClient(isolatedClient);
             }
 
             // Wait past typescript-language-server's 3-second watchDog (`process.kill(parentPid, 0)`).
@@ -2881,7 +2922,7 @@ test(
                 assert.ok(parsedSearch.results.some((entry) => entry.file_path.endsWith("greeter.ts")));
             }
         } finally {
-            await client.close().catch(() => {});
+            await closeClient(client);
             await stopProcess(proxy);
             await stopProcess(gateway);
             rmSync(root, { recursive: true, force: true });
@@ -2896,7 +2937,7 @@ test(
         timeout: 180_000
     },
     async () => {
-        const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-chatgpt-rw-e2e-")));
+        const root = createTemporaryRoot("autodev-chatgpt-rw-e2e-");
         const home = path.join(root, "home");
         const codexHome = path.join(home, ".codex");
         const workspace = path.join(root, "workspace");
@@ -3047,7 +3088,7 @@ test(
             assert.equal(readFileSync(outsideFile, "utf8"), "outside-secret");
             assert.equal(readFileSync(secretEnvironment, "utf8"), "SECRET_TOKEN=never-leak\n");
         } finally {
-            await client.close().catch(() => {});
+            await closeClient(client);
             await stopProcess(gateway);
             rmSync(root, { recursive: true, force: true });
         }
@@ -3061,7 +3102,7 @@ test(
         timeout: 180_000
     },
     async () => {
-        const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-chatgpt-xacpx-e2e-")));
+        const root = createTemporaryRoot("autodev-chatgpt-xacpx-e2e-");
         const home = path.join(root, "home");
         const codexHome = path.join(home, ".codex");
         const workspace = path.join(root, "workspace");
@@ -3105,7 +3146,8 @@ test(
                 .onRequest(AGENT_METHODS.session_prompt, async ({ params, client }) => {
                     const text = params.prompt.map((block) => (block.type === "text" ? block.text : "")).join("");
                     if (text.includes("HOLD_OPEN")) {
-                        for (let index = 0; !isCancelled && index < 60; index++) {
+                        for (let index = 0; index < 60; index++) {
+                            if (isCancelled) break;
                             await delay(50);
                         }
                         return { stopReason: isCancelled ? "cancelled" : "end_turn" };
@@ -3338,14 +3380,17 @@ test(
 
             // A real call before Router startup must fail rather than fall back
             // to the isolated discovery coordinator (which has no child tasks).
-            const beforeRouter = await callA({
-                name: "xacpx__task_list",
-                arguments: {}
-            }).then(
-                (result) => result.isError === true,
-                () => true
-            );
-            assert.equal(beforeRouter, true);
+            let didFailBeforeRouter = false;
+            try {
+                const result = await callA({
+                    name: "xacpx__task_list",
+                    arguments: {}
+                });
+                didFailBeforeRouter = result.isError === true;
+            } catch {
+                didFailBeforeRouter = true;
+            }
+            assert.equal(didFailBeforeRouter, true);
             assert.equal(recordedLaunches.length, 0);
 
             // Bring up the real IPC without restarting either gateway. All
@@ -3534,7 +3579,7 @@ test(
     "a conversation-scoped pooled backend gives each ChatGPT conversation its own coordinator and refuses calls without one",
     { timeout: 30_000 },
     async () => {
-        const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-conversation-pool-")));
+        const root = createTemporaryRoot("autodev-conversation-pool-");
         const serverScript = path.join(root, "coordinator-fixture.mjs");
         writeFileSync(
             serverScript,
@@ -3623,7 +3668,11 @@ lines.on("line", (line) => {
                     })
                 ).body;
             };
-            const identity = (body: Awaited<ReturnType<typeof call>>) => body.result?.content[0]?.text.split("|", 1)[0];
+            const identity = (body: Awaited<ReturnType<typeof call>>) => {
+                const text = body.result?.content[0]?.text;
+                const separatorIndex = text?.indexOf("|") ?? -1;
+                return text === undefined ? undefined : separatorIndex === -1 ? text : text.slice(0, separatorIndex);
+            };
 
             const a1 = await call({ "openai/session": "conversation-A" });
             const a2 = await call({
@@ -3673,7 +3722,7 @@ test(
     "pooled loopback backend host coalesces many one-shot sessions onto one backend process, enforces auth/grants, reaps idle backends, and cleans up process groups",
     { timeout: 30_000 },
     async () => {
-        const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-backend-pool-")));
+        const root = createTemporaryRoot("autodev-backend-pool-");
         const spawnLog = path.join(root, "spawns.log");
         const grandchildPidFile = path.join(root, "grandchild.pid");
         const serverScript = path.join(root, "pooled-fixture.mjs");
@@ -3892,7 +3941,7 @@ test(
         timeout: 180_000
     },
     async () => {
-        const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-supergateway-pooled-")));
+        const root = createTemporaryRoot("autodev-supergateway-pooled-");
         const home = path.join(root, "home");
         const codexHome = path.join(home, ".codex");
         const workspace = path.join(root, "workspace");
@@ -4073,7 +4122,7 @@ test("XACPX startup diagnostics never return arbitrary backend stderr", () => {
         ["ORCHESTRATION_SESSION_AFFINITY_UNAVAILABLE", "The Router could not record XACPX coordinator ownership"],
         ["ORCHESTRATION_SESSION_GENERATION_LOST", "The Router worker that owned this XACPX coordinator is gone"],
         ["The Router worker that owned this XACPX coordinator is gone.", "The Router worker that owned this XACPX coordinator is gone"],
-        ["The Router could not record the coordinator\'s session ownership.", "The Router could not record XACPX coordinator ownership"],
+        ["The Router could not record the coordinator's session ownership.", "The Router could not record XACPX coordinator ownership"],
         ["unrecognized startup error", "XACPX startup failed before MCP initialization; inspect Router and launcher diagnostics"]
     ] as const) {
         assert.equal(classifyXacpxStartupFailure(stderr + "\n" + secret), expected);
@@ -4117,7 +4166,7 @@ test(
         timeout: 120_000
     },
     async () => {
-        const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-gateway-command-deadline-")));
+        const root = createTemporaryRoot("autodev-gateway-command-deadline-");
         const workspace = path.join(root, "workspace");
         const codexHome = path.join(root, ".codex");
         const home = homedir();
@@ -4201,7 +4250,7 @@ test(
                 catalogueWorkspace: workspace,
                 runtimeSource: path.join(repository, "runtime", "src")
             });
-            pool = await startChatgptBackendPool(JSON.parse(readFileSync(path.join(root, "backend-pool.json"), "utf8")), {
+            pool = await startChatgptBackendPool(readBackendPoolConfig(root), {
                 gatewayEnv: environment,
                 commandsScheduler: new CommandScheduler(),
                 admission,

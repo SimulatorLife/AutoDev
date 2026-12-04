@@ -88,6 +88,193 @@ function renderPromptHistoryPages(promptUrl: string, history: Extract<PromptHist
     );
 }
 
+type AvailablePromptHistory = Extract<PromptHistoryState, { readonly status: "available" }>;
+type PromptHistoryVersion = AvailablePromptHistory["versions"][number];
+
+function promptHistoryHeading(promptUrl: string, selectedVersion: ControlApiPromptVersionResponse | undefined): React.JSX.Element {
+    return React.createElement(
+        "div",
+        { className: "mb-4 flex flex-wrap items-start justify-between gap-3" },
+        React.createElement(
+            "div",
+            null,
+            React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Git Version History"),
+            React.createElement(
+                "p",
+                { className: "mt-1 text-xs text-fg-secondary" },
+                "Committed RuleSync revisions compared with the current working-tree source."
+            )
+        ),
+        selectedVersion ? promptHistoryCurrentSourceLink(promptUrl) : null
+    );
+}
+
+function promptHistoryCurrentSourceLink(promptUrl: string): React.JSX.Element {
+    return React.createElement(
+        NavigationLink,
+        {
+            href: promptUrl,
+            className: `text-xs font-medium ${ACTION_LINK_CLASS}`
+        },
+        "Return to current source"
+    );
+}
+
+function promptVersionEntry(
+    version: PromptHistoryVersion,
+    history: AvailablePromptHistory,
+    selectedVersion: ControlApiPromptVersionResponse | undefined,
+    promptUrl: string
+): React.JSX.Element {
+    const isSelected = selectedVersion?.versionHash === version.versionHash;
+    const revisionQuery = new URLSearchParams({ revision: version.versionHash });
+    if (history.offset > 0) {
+        revisionQuery.set("historyOffset", String(history.offset));
+    }
+    return React.createElement(
+        "li",
+        {
+            key: version.versionHash,
+            className: "flex flex-wrap items-center gap-2"
+        },
+        React.createElement(InstantDisplay, {
+            value: version.updatedAt,
+            label: "Prompt version updated"
+        }),
+        React.createElement(
+            NavigationLink,
+            {
+                href: `${promptUrl}?${revisionQuery.toString()}`,
+                ...(isSelected && { "aria-current": "page" as const }),
+                className: "flex flex-wrap items-center gap-2 rounded border border-border px-3 py-2 text-xs hover:bg-hover ",
+                dataAttributes: {
+                    "data-prompt-version": version.versionHash
+                }
+            },
+            React.createElement("span", { className: `font-mono ${MUTED_TEXT_CLASS}` }, version.versionHash.slice(0, 12)),
+            isSelected ? React.createElement("span", { className: "text-accent" }, "Selected") : null
+        )
+    );
+}
+
+function promptHistoryEntries(
+    history: PromptHistoryState,
+    selectedVersion: ControlApiPromptVersionResponse | undefined,
+    promptUrl: string
+): React.ReactNode {
+    if (history.status === "unavailable") {
+        return React.createElement(
+            "p",
+            {
+                className: "text-sm text-warning",
+                role: "status",
+                "data-prompt-history-unavailable": "true"
+            },
+            history.message
+        );
+    }
+    if (history.versions.length === 0) {
+        return React.createElement(
+            "p",
+            { className: MUTED_BODY_CLASS, role: "status" },
+            "No committed versions are available; the current working tree remains the source of truth."
+        );
+    }
+    return React.createElement(
+        "ol",
+        {
+            className: "mb-4 flex flex-col gap-2",
+            "aria-label": "Recent committed versions"
+        },
+        ...history.versions.map((version) => promptVersionEntry(promptUrl, history, selectedVersion, version))
+    );
+}
+
+function promptHistoryPager(promptUrl: string, history: PromptHistoryState): React.ReactNode {
+    if (history.status !== "available" || (history.offset === 0 && !history.hasMore)) return null;
+    return renderPromptHistoryPages(promptUrl, history);
+}
+
+function promptVersionErrorNotice(versionSelectionError: string | undefined): React.ReactNode {
+    if (!versionSelectionError) return null;
+    return React.createElement(
+        "p",
+        {
+            className: `${CALLOUT_WARNING_CLASS} mb-4`,
+            role: "status",
+            "data-prompt-version-error": "true"
+        },
+        versionSelectionError
+    );
+}
+
+function selectedPromptVersionHeading(version: ControlApiPromptVersionResponse): React.JSX.Element {
+    return React.createElement(
+        "h4",
+        { className: "text-sm font-semibold text-fg" },
+        React.createElement(
+            React.Fragment,
+            null,
+            `Changes since ${version.versionHash.slice(0, 12)} (`,
+            React.createElement(InstantDisplay, {
+                value: version.updatedAt,
+                label: "Selected prompt version updated"
+            }),
+            ")"
+        )
+    );
+}
+
+function selectedPromptVersionDiff(version: ControlApiPromptVersionResponse): React.ReactNode {
+    if (version.diff.length > 0) {
+        return React.createElement(CodeBlock, {
+            content: version.diff,
+            ariaLabel: "Unified diff from committed version to working tree",
+            dataAttributes: { "data-prompt-diff": "observed" }
+        });
+    }
+    return React.createElement(
+        "p",
+        {
+            className: MUTED_BODY_CLASS,
+            "data-prompt-diff": "unchanged"
+        },
+        "The selected committed version matches the current working tree."
+    );
+}
+
+function selectedPromptVersionSource(version: ControlApiPromptVersionResponse): React.JSX.Element {
+    return React.createElement(
+        "details",
+        { className: NESTED_PANEL_CLASS },
+        React.createElement(
+            "summary",
+            {
+                className: "cursor-pointer text-xs font-medium text-fg-secondary"
+            },
+            "View committed source"
+        ),
+        React.createElement(CodeBlock, {
+            content: version.content,
+            className: "mt-3",
+            dataAttributes: { "data-prompt-version-content": "observed" }
+        })
+    );
+}
+
+function selectedPromptVersionComparison(version: ControlApiPromptVersionResponse): React.JSX.Element {
+    return React.createElement(
+        "div",
+        {
+            className: "flex flex-col gap-3 border-t border-border pt-4",
+            "data-prompt-version-comparison": version.versionHash
+        },
+        selectedPromptVersionHeading(version),
+        selectedPromptVersionDiff(version),
+        selectedPromptVersionSource(version)
+    );
+}
+
 function renderPromptHistory(
     prompt: PromptDocument,
     history: PromptHistoryState,
@@ -104,157 +291,11 @@ function renderPromptHistory(
             "aria-label": "Prompt version history",
             "data-prompt-history": history.status
         },
-        React.createElement(
-            "div",
-            { className: "mb-4 flex flex-wrap items-start justify-between gap-3" },
-            React.createElement(
-                "div",
-                null,
-                React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Git Version History"),
-                React.createElement(
-                    "p",
-                    { className: "mt-1 text-xs text-fg-secondary" },
-                    "Committed RuleSync revisions compared with the current working-tree source."
-                )
-            ),
-            selectedVersion
-                ? React.createElement(
-                      NavigationLink,
-                      {
-                          href: promptUrl,
-                          className: `text-xs font-medium ${ACTION_LINK_CLASS}`
-                      },
-                      "Return to current source"
-                  )
-                : null
-        ),
-        history.status === "unavailable"
-            ? React.createElement(
-                  "p",
-                  {
-                      className: "text-sm text-warning",
-                      role: "status",
-                      "data-prompt-history-unavailable": "true"
-                  },
-                  history.message
-              )
-            : history.versions.length === 0
-              ? React.createElement(
-                    "p",
-                    { className: MUTED_BODY_CLASS, role: "status" },
-                    "No committed versions are available; the current working tree remains the source of truth."
-                )
-              : React.createElement(
-                    "ol",
-                    {
-                        className: "mb-4 flex flex-col gap-2",
-                        "aria-label": "Recent committed versions"
-                    },
-                    ...history.versions.map((version) => {
-                        const isSelected = selectedVersion?.versionHash === version.versionHash;
-                        // The revision is opened together with the page it was found on,
-                        // so a reload shows the operator the list they chose it from.
-                        const revisionQuery = new URLSearchParams({
-                            revision: version.versionHash
-                        });
-                        if (history.offset > 0) {
-                            revisionQuery.set("historyOffset", String(history.offset));
-                        }
-                        return React.createElement(
-                            "li",
-                            {
-                                key: version.versionHash,
-                                className: "flex flex-wrap items-center gap-2"
-                            },
-                            React.createElement(InstantDisplay, {
-                                value: version.updatedAt,
-                                label: "Prompt version updated"
-                            }),
-                            React.createElement(
-                                NavigationLink,
-                                {
-                                    href: `${promptUrl}?${revisionQuery.toString()}`,
-                                    ...(isSelected && { "aria-current": "page" as const }),
-                                    className: "flex flex-wrap items-center gap-2 rounded border border-border px-3 py-2 text-xs hover:bg-hover ",
-                                    dataAttributes: {
-                                        "data-prompt-version": version.versionHash
-                                    }
-                                },
-                                React.createElement("span", { className: `font-mono ${MUTED_TEXT_CLASS}` }, version.versionHash.slice(0, 12)),
-                                isSelected ? React.createElement("span", { className: "text-accent" }, "Selected") : null
-                            )
-                        );
-                    })
-                ),
-        history.status === "available" && (history.offset > 0 || history.hasMore) ? renderPromptHistoryPages(promptUrl, history) : null,
-        versionSelectionError
-            ? React.createElement(
-                  "p",
-                  {
-                      // Quoted as a string rather than interpolated, so this rendered
-                      // `class="${CALLOUT_WARNING_CLASS} mb-4"` -- the literal source
-                      // text -- while line 91 uses the same constant correctly. The error
-                      // element below it has always been toned; this one was not.
-                      className: `${CALLOUT_WARNING_CLASS} mb-4`,
-                      role: "status",
-                      "data-prompt-version-error": "true"
-                  },
-                  versionSelectionError
-              )
-            : null,
-        selectedVersion
-            ? React.createElement(
-                  "div",
-                  {
-                      className: "flex flex-col gap-3 border-t border-border pt-4",
-                      "data-prompt-version-comparison": selectedVersion.versionHash
-                  },
-                  React.createElement(
-                      "h4",
-                      { className: "text-sm font-semibold text-fg" },
-                      React.createElement(
-                          React.Fragment,
-                          null,
-                          `Changes since ${selectedVersion.versionHash.slice(0, 12)} (`,
-                          React.createElement(InstantDisplay, {
-                              value: selectedVersion.updatedAt,
-                              label: "Selected prompt version updated"
-                          }),
-                          ")"
-                      )
-                  ),
-                  selectedVersion.diff.length > 0
-                      ? React.createElement(CodeBlock, {
-                            content: selectedVersion.diff,
-                            ariaLabel: "Unified diff from committed version to working tree",
-                            dataAttributes: { "data-prompt-diff": "observed" }
-                        })
-                      : React.createElement(
-                            "p",
-                            {
-                                className: MUTED_BODY_CLASS,
-                                "data-prompt-diff": "unchanged"
-                            },
-                            "The selected committed version matches the current working tree."
-                        ),
-                  React.createElement(
-                      "details",
-                      { className: NESTED_PANEL_CLASS },
-                      React.createElement(
-                          "summary",
-                          {
-                              className: "cursor-pointer text-xs font-medium text-fg-secondary"
-                          },
-                          "View committed source"
-                      ),
-                      React.createElement(CodeBlock, {
-                          content: selectedVersion.content,
-                          className: "mt-3",
-                          dataAttributes: { "data-prompt-version-content": "observed" }
-                      })
-                  )
-              )
-            : null
+        promptHistoryHeading(promptUrl, selectedVersion),
+        promptHistoryEntries(history, selectedVersion, promptUrl),
+        promptHistoryPager(promptUrl, history),
+        promptVersionErrorNotice(versionSelectionError),
+        selectedVersion ? selectedPromptVersionComparison(selectedVersion) : null
     );
 }
 

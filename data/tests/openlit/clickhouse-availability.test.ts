@@ -7,37 +7,38 @@ import { isClickHouseUnavailable } from "./clickhouse-availability.ts";
 The shape undici raises when a single address refused the connection.
 */
 function fetchFailed(cause: unknown): TypeError {
-    return Object.assign(new TypeError("fetch failed"), { cause });
+    return new TypeError("fetch failed", { cause });
+}
+
+function connectionError(code: string): Error {
+    const error = new Error("connect");
+    Object.defineProperty(error, "code", { value: code });
+    return error;
 }
 
 /**
 The shape undici raises when it tried several addresses at once.
 */
 function aggregateFetchFailed(code: string): TypeError {
-    return Object.assign(new TypeError("fetch failed"), {
-        cause: new AggregateError([Object.assign(new Error("connect"), { code })], "all failed")
-    });
+    const connection = connectionError(code);
+    const aggregate = new AggregateError([connection], "all failed");
+    return fetchFailed(aggregate);
 }
 
 test("a refused connection reads as an unavailable ClickHouse, however fetch reported it", () => {
-    assert.equal(isClickHouseUnavailable(fetchFailed(Object.assign(new Error("connect"), { code: "ECONNREFUSED" }))), true);
+    const refusedConnection = connectionError("ECONNREFUSED");
+    const directFetchFailure = fetchFailed(refusedConnection);
+    assert.equal(isClickHouseUnavailable(directFetchFailure), true);
     assert.equal(isClickHouseUnavailable(aggregateFetchFailed("ECONNREFUSED")), true);
-    assert.equal(
-        isClickHouseUnavailable(
-            Object.assign(new TypeError("fetch failed"), {
-                cause: { code: "ECONNREFUSED" }
-            })
-        ),
-        true
-    );
+
+    const codeOnlyFailure = fetchFailed({ code: "ECONNREFUSED" });
+    assert.equal(isClickHouseUnavailable(codeOnlyFailure), true);
 });
 
 test("a refused connection buried two causes deep still reads as unavailable", () => {
-    const nested = Object.assign(new TypeError("fetch failed"), {
-        cause: Object.assign(new Error("connect"), {
-            cause: Object.assign(new Error("connect"), { code: "ECONNREFUSED" })
-        })
-    });
+    const innermost = connectionError("ECONNREFUSED");
+    const middle = new Error("connect", { cause: innermost });
+    const nested = new TypeError("fetch failed", { cause: middle });
     assert.equal(isClickHouseUnavailable(nested), true);
 });
 

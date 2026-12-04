@@ -48,16 +48,38 @@ A bare executable name, never a path or a dot-directory.
 */
 export const commandExecutableNameSchema = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.+-]{0,127}$/u);
 
-const generatedOutputPathSchema = z
-    .string()
-    .min(1)
-    .max(512)
-    .regex(/^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/u)
-    .refine((value) => value.split("/").every((segment) => segment !== "." && segment !== ".."));
+const generatedOutputPathSchema = z.string().min(1).max(512).refine((value) => {
+    const segments = value.split("/");
+    return segments.every(
+        (segment) =>
+            segment !== "" &&
+            segment !== "." &&
+            segment !== ".." &&
+            Array.from(segment).every((character) => {
+                const code = character.charCodeAt(0);
+                return (
+                    (code >= 48 && code <= 57) ||
+                    (code >= 65 && code <= 90) ||
+                    (code >= 97 && code <= 122) ||
+                    character === "." ||
+                    character === "_" ||
+                    character === "-"
+                );
+            })
+    );
+});
 const generatedOutputSchema = z.strictObject({
     path: generatedOutputPathSchema,
     kind: z.enum(["file", "directory"])
 });
+
+function overlappingGeneratedOutputIndex(paths: readonly string[]): number | null {
+    for (const [index, outputPath] of paths.entries()) {
+        if (paths.slice(0, index).some((previous) => outputPath === previous || outputPath.startsWith(`${previous}/`) || previous.startsWith(`${outputPath}/`)))
+            return index;
+    }
+    return null;
+}
 
 const commandDefinitionSchema = z
     .strictObject({
@@ -116,15 +138,13 @@ const commandDefinitionSchema = z
                 message: "Only verified-input validation commands may declare generated outputs"
             });
         }
-        const generatedOutputPaths = definition.generatedOutputs?.map(({ path }) => path) ?? [];
-        for (const [index, outputPath] of generatedOutputPaths.entries()) {
-            if (generatedOutputPaths.slice(0, index).some((previous) => outputPath === previous || outputPath.startsWith(`${previous}/`) || previous.startsWith(`${outputPath}/`))) {
-                context.addIssue({
-                    code: "custom",
-                    path: ["generatedOutputs", index, "path"],
-                    message: "Generated output paths must be unique and non-overlapping"
-                });
-            }
+        const overlappingIndex = overlappingGeneratedOutputIndex(definition.generatedOutputs?.map(({ path }) => path) ?? []);
+        if (overlappingIndex !== null) {
+            context.addIssue({
+                code: "custom",
+                path: ["generatedOutputs", overlappingIndex, "path"],
+                message: "Generated output paths must be unique and non-overlapping"
+            });
         }
         for (const [name, parameter] of Object.entries(definition.parameters)) {
             if (parameter.minLength > parameter.maxLength) {

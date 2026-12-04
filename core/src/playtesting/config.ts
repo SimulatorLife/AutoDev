@@ -66,8 +66,10 @@ function assertNonEmptyStrings(value: unknown, name: string): asserts value is r
     }
 }
 
-function assertNonNegativeInteger(value: unknown, name: string, maximum: number): void {
-    if (!Number.isSafeInteger(value) || (value as number) < 0 || (value as number) > maximum) {
+const MAX_REVIEWED_SESSIONS = 100_000;
+
+function assertNonNegativeInteger(value: unknown, name: string): void {
+    if (!Number.isSafeInteger(value) || (value as number) < 0 || (value as number) > MAX_REVIEWED_SESSIONS) {
         throw new TypeError(name + " must be a non-negative integer within the supported limit.");
     }
 }
@@ -117,8 +119,8 @@ function assertReviewSelection(value: unknown, maxReviewedSessions: number): voi
         throw new TypeError("analysis.reviewSelection must declare explicit surveillance and discovery budgets.");
     }
     assertOnlyKeys(value, ["surveillanceSessions", "discoverySessions", "discoverySignal"], "analysis.reviewSelection");
-    assertNonNegativeInteger(value.surveillanceSessions, "analysis.reviewSelection.surveillanceSessions", 100_000);
-    assertNonNegativeInteger(value.discoverySessions, "analysis.reviewSelection.discoverySessions", 100_000);
+    assertNonNegativeInteger(value.surveillanceSessions, "analysis.reviewSelection.surveillanceSessions");
+    assertNonNegativeInteger(value.discoverySessions, "analysis.reviewSelection.discoverySessions");
     if ((value.surveillanceSessions as number) + (value.discoverySessions as number) > maxReviewedSessions) {
         throw new TypeError("analysis.reviewSelection budgets must not exceed analysis.maxReviewedSessions.");
     }
@@ -221,7 +223,7 @@ export function assertPlaytestGameConfig(value: unknown): asserts value is Playt
     if (typeof value.analysis.critic !== "string" || value.analysis.critic.trim().length === 0) {
         throw new TypeError("analysis.critic must name auto or a configured critic.");
     }
-    assertNonNegativeInteger(value.analysis.maxReviewedSessions, "analysis.maxReviewedSessions", 100_000);
+    assertNonNegativeInteger(value.analysis.maxReviewedSessions, "analysis.maxReviewedSessions");
     assertReviewSelection(value.analysis.reviewSelection, value.analysis.maxReviewedSessions as number);
     assertOneOf(value.analysis.visualCapture, ["off", "on-anomaly", "sampled", "all"], "analysis.visualCapture");
     assertOneOf(value.analysis.counterfactuals, ["off", "targeted", "all"], "analysis.counterfactuals");

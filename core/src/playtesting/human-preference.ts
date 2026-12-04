@@ -58,6 +58,42 @@ export interface PlaytestPreferenceSensitivityResult {
     readonly reasons: readonly string[];
 }
 
+type MutablePreferenceCounts = {
+    preferA: number;
+    preferB: number;
+    ties: number;
+    unableToJudge: number;
+    missing: number;
+};
+
+function addPreferenceResponse(counts: MutablePreferenceCounts, answer: PlaytestHumanPreferenceResponse["answer"]): void {
+    switch (answer) {
+        case "A": {
+            counts.preferA += 1;
+            break;
+        }
+        case "B": {
+            counts.preferB += 1;
+            break;
+        }
+        case "tie": {
+            counts.ties += 1;
+            break;
+        }
+        case "unable-to-judge": {
+            counts.unableToJudge += 1;
+            break;
+        }
+        case null: {
+            counts.missing += 1;
+            break;
+        }
+        default: {
+            throw new TypeError("Preference answer is outside its closed vocabulary.");
+        }
+    }
+}
+
 /**
 Counts one project-authored A/B preference response per eligible participant.
 Include a null answer for eligible nonresponders so missingness is retained.
@@ -81,32 +117,8 @@ export function aggregatePlaytestPreferenceResponses(responses: readonly Playtes
         if (seen.has(participantKey)) {
             throw new TypeError("Preference data must contain no more than one row per participant.");
         }
-        seen.add(response.participantKey.trim());
-        switch (response.answer) {
-            case "A": {
-                counts.preferA += 1;
-                break;
-            }
-            case "B": {
-                counts.preferB += 1;
-                break;
-            }
-            case "tie": {
-                counts.ties += 1;
-                break;
-            }
-            case "unable-to-judge": {
-                counts.unableToJudge += 1;
-                break;
-            }
-            case null: {
-                counts.missing += 1;
-                break;
-            }
-            default: {
-                throw new TypeError("Preference answer is outside its closed vocabulary.");
-            }
-        }
+        seen.add(participantKey);
+        addPreferenceResponse(counts, response.answer);
     }
     return counts;
 }

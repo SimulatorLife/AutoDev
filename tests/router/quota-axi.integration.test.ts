@@ -61,24 +61,25 @@ async function stopRouter(child: ChildProcess): Promise<void> {
 }
 
 test("the router publishes the quota-axi CLI output with the audit tier removed on the providers API", async () => {
-    const temporaryHome = realpathSync(mkdtempSync(join(tmpdir(), "autodev-quota-axi-test-")));
+    const temporaryDirectory = mkdtempSync(join(tmpdir(), "autodev-quota-axi-test-"));
+    const temporaryHome = realpathSync(temporaryDirectory);
     // The expected reading is the one the Runtime asks for: the same command
     // line, from the Runtime's own owner of it, and the same public tier the
     // Runtime publishes. A test that spelled the flags out itself would be a
     // second answer to "what does the Runtime read?", and the two would drift
     // the moment the read changed.
-    const expectedQuotaAxi = JSON.parse(
-        execFileSync(QUOTA_AXI_BIN, quotaAxiArguments({ providers: null, deferred: new Set() }), {
-            cwd: RUNTIME_ROOT,
-            encoding: "utf8",
-            env: {
-                ...process.env,
-                CODEX_HOME: temporaryHome,
-                QUOTA_AXI_SNAPSHOT,
-                PATH: [path.dirname(process.execPath), process.env.PATH].filter(Boolean).join(path.delimiter)
-            }
-        })
-    ) as NonNullable<ControlApiProvidersResponse["quotaAxi"]>;
+    const arguments_ = quotaAxiArguments({ providers: null, deferred: new Set() });
+    const commandOutput = execFileSync(QUOTA_AXI_BIN, arguments_, {
+        cwd: RUNTIME_ROOT,
+        encoding: "utf8",
+        env: {
+            ...process.env,
+            CODEX_HOME: temporaryHome,
+            QUOTA_AXI_SNAPSHOT,
+            PATH: [path.dirname(process.execPath), process.env.PATH].filter(Boolean).join(path.delimiter)
+        }
+    });
+    const expectedQuotaAxi = JSON.parse(commandOutput) as NonNullable<ControlApiProvidersResponse["quotaAxi"]>;
     const portReservation = createServer();
     portReservation.listen(0, "127.0.0.1");
     await once(portReservation, "listening");
@@ -238,7 +239,8 @@ test("the router publishes the quota-axi CLI output with the audit tier removed 
 });
 
 test("the router includes the resolved agy CLI directory on quota-axi PATH", async () => {
-    const temporaryHome = realpathSync(mkdtempSync(join(tmpdir(), "autodev-quota-axi-agy-test-")));
+    const temporaryHomeDirectory = mkdtempSync(join(tmpdir(), "autodev-quota-axi-agy-test-"));
+    const temporaryHome = realpathSync(temporaryHomeDirectory);
     const fakeBinDirectory = join(temporaryHome, ".local", "bin");
     const temporaryDirectory = join(temporaryHome, "tmp");
     mkdirSync(fakeBinDirectory, { recursive: true });

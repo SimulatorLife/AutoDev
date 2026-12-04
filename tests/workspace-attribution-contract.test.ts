@@ -10,9 +10,8 @@ type Operation = JsonObject & { op: string };
 type Scenario = { operations: Operation[] };
 type Contract = { schema: string; scenarios: Record<string, Scenario> };
 
-const contract = await import("./fixtures/contracts/workspace-attribution-contract.json", { with: { type: "json" } }).then(
-    (m) => (m.default ?? m) as Contract
-);
+const importedContract = await import("./fixtures/contracts/workspace-attribution-contract.json", { with: { type: "json" } });
+const contract = (importedContract.default ?? importedContract) as Contract;
 assert.equal(contract.schema, "autodev-workspace-attribution-v5");
 
 const stringValue = (op: Operation, key: string): string => String(op[key]);
@@ -33,33 +32,31 @@ function pathValue(object: unknown, path: string): unknown {
     return path.split(".").reduce<unknown>((value, part) => (value && typeof value === "object" ? (value as JsonObject)[part] : undefined), object);
 }
 
-function runAssertOperation(name: string, op: Operation): boolean {
+function didRunAssertOperation(name: string, op: Operation): boolean {
     if (op.op === "privacyHelper") {
         assert.equal(safePrivacyWorkspace(op.path), op.expected, `${name}: privacy normalization`);
         assert.equal(safePrivacyWorkspace(op.path).includes("/Users/"), false);
         return true;
     }
     if (op.op === "assert") {
-        assert.deepEqual(
-            pathValue(workspace(stringValue(op, "workspace")), stringValue(op, "field")),
-            op.expected,
-            `${name}: ${stringValue(op, "workspace")}.${stringValue(op, "field")}`
-        );
+        const workspaceKey = stringValue(op, "workspace");
+        const field = stringValue(op, "field");
+        const observedValue = pathValue(workspace(workspaceKey), field);
+        assert.deepEqual(observedValue, op.expected, `${name}: ${workspaceKey}.${field}`);
         return true;
     }
     if (op.op === "assertFieldAbsent") {
-        assert.equal(
-            pathValue(workspace(stringValue(op, "workspace")), stringValue(op, "field")),
-            undefined,
-            `${name}: ${stringValue(op, "workspace")}.${stringValue(op, "field")} must not be published`
-        );
+        const workspaceKey = stringValue(op, "workspace");
+        const field = stringValue(op, "field");
+        const observedValue = pathValue(workspace(workspaceKey), field);
+        assert.equal(observedValue, undefined, `${name}: ${workspaceKey}.${field} must not be published`);
         return true;
     }
     return false;
 }
 
 function runOperation(name: string, op: Operation): void {
-    if (runAssertOperation(name, op)) return;
+    if (didRunAssertOperation(name, op)) return;
     if (op.op === "record") {
         recordRouterEvent({
             phase: stringValue(op, "phase"),

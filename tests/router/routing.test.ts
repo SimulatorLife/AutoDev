@@ -136,7 +136,8 @@ test("typed routing validation rejects malformed tiers and unknown providers", (
 test("every configured provider link is an https URL and malformed links are rejected", () => {
     const valid = structuredClone(ROUTING_POLICY.config);
     for (const [provider, { links }] of Object.entries(valid.providers)) {
-        for (const [kind, href] of Object.entries(links ?? {})) {
+        const providerLinks = links ?? {};
+        for (const [kind, href] of Object.entries(providerLinks)) {
             assert.equal(new URL(String(href)).protocol, "https:", `${provider} ${kind} link must be https`);
         }
     }
@@ -632,10 +633,9 @@ test("a provider enabled for subagents serves the tier their subagents run in", 
     // A priority is a group, not a place in front of the group: P1 is the tier's
     // first group, which the configured providers are in as well.
     assert.deepEqual(policy.effectiveProviderGroups("default", "subagent"), [["claude", "opencli-gemini"], ["copilot"]]);
-    assert.deepEqual(
-        new Set(policy.roleCandidates("explorer", seeded(1)).map(({ provider }) => provider)),
-        new Set(["claude", "copilot", "opencli-gemini"])
-    );
+    const request = seeded(1);
+    const candidates = policy.roleCandidates("explorer", request).map(({ provider }) => provider);
+    assert.deepEqual(new Set(candidates), new Set(["claude", "copilot", "opencli-gemini"]));
 });
 
 test("the providers a tier cannot use are named, and why", () => {
@@ -976,10 +976,10 @@ test("the verdict and the selection agree on the candidate the policy would take
 });
 
 test("allocation exhaustion distinguishes provider limits from other refusals", () => {
-    const policyWithCooldowns = (allRateLimited: boolean) =>
+    const policyWithCooldowns = (areAllRateLimited: boolean) =>
         new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, process.env, {
             cooldown: (provider) =>
-                allRateLimited || provider === "claude" ? { ...GENERIC_COOLDOWN, failureClass: "rate_limit" } : GENERIC_COOLDOWN,
+                areAllRateLimited || provider === "claude" ? { ...GENERIC_COOLDOWN, failureClass: "rate_limit" } : GENERIC_COOLDOWN,
             quotaExclusion: () => null
         });
     const limited = policyWithCooldowns(true);

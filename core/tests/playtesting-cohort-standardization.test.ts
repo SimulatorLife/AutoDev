@@ -254,8 +254,8 @@ test("three-build mix-shift gate: source coverage < 1 still yields numeric stand
         ]
     };
     const result = standardizePlaytestCohortRates(input);
-    const [d, e] = result.builds;
-    assert.ok(d && e, "two builds expected");
+    const [d, secondBuild] = result.builds;
+    assert.ok(d && secondBuild, "two builds expected");
 
     // Build D: rates 90%/50%, every observed; coverage drops because of missing.
     assert.equal(d.standardizationState, "standardized");
@@ -273,13 +273,13 @@ test("three-build mix-shift gate: source coverage < 1 still yields numeric stand
 
     // Build E: rates still 90% / 50%; standardized equals D's; raw differs
     // because the sample mix shifted.
-    assert.equal(e.standardizationState, "standardized");
-    assert.equal(e.standardizedRate, 0.7);
+    assert.equal(secondBuild.standardizationState, "standardized");
+    assert.equal(secondBuild.standardizedRate, 0.7);
     // E raw = (200/280)*0.9 + (80/280)*0.5 = 0.642857... + 0.142857... = 0.785714...
-    assert.ok(Math.abs(e.rawObservedRate! - 110 / 140) < 1e-12, `E: raw ${String(e.rawObservedRate)} != 110/140`);
-    assert.equal(e.totalObserved, 280);
-    assert.equal(e.totalMissing, 40);
-    assert.equal(e.totalEligible, 320);
+    assert.ok(Math.abs(secondBuild.rawObservedRate! - 110 / 140) < 1e-12, `E: raw ${String(secondBuild.rawObservedRate)} != 110/140`);
+    assert.equal(secondBuild.totalObserved, 280);
+    assert.equal(secondBuild.totalMissing, 40);
+    assert.equal(secondBuild.totalEligible, 320);
 });
 
 test("zero-denominator stratum: standardized rate is null with explicit unknown-zero-denominator-stratum state", () => {

@@ -31,7 +31,7 @@ import {
     type NativeTaskScopes,
     nativeTaskScopesSchema,
     type NativeTaskStatus,
-    safeAutoDevSessionId
+    safeAutoDevelopmentSessionId
 } from "@simulatorlife/autodev-core";
 import { safeAutoDevAgentRole, safeAutoDevWorkspaceKey } from "@simulatorlife/autodev-runtime/telemetry/resource-context";
 import { z } from "zod";
@@ -89,7 +89,7 @@ export function gatewayInvocation(invocation: GatewayInvocation): GatewayInvocat
         tool: invocation.tool,
         role: safeAutoDevAgentRole(invocation.role) ?? null,
         workspace: safeAutoDevWorkspaceKey(invocation.workspace) ?? null,
-        sessionId: safeAutoDevSessionId(invocation.sessionId) ?? null
+        sessionId: safeAutoDevelopmentSessionId(invocation.sessionId) ?? null
     };
 }
 

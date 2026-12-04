@@ -566,8 +566,7 @@ function findInstalledCgcVenv(): {
 test("patched FalkorDB schema preserves TypeScript symbols and parameters across RDB reloads", (t) => {
     const installed = findInstalledCgcVenv();
     if (!installed) {
-        t.skip("local codegraphcontext pipx venv is unavailable");
-        return;
+        assert.fail("local codegraphcontext pipx venv is required for the RDB reload integration test");
     }
     const base = mkdtempSync(join(tmpdir(), "autodev-cgc-falkor-rdb-"));
     t.after(() => rmSync(base, { recursive: true, force: true }));
@@ -578,7 +577,7 @@ test("patched FalkorDB schema preserves TypeScript symbols and parameters across
     patchCodeGraphContextFalkorDatabase(patchedOverlay);
     const patchedSchemaPath = join(patchedOverlay, "tools", "indexing", "schema.py");
 
-    const probeScript = `
+    const probeScript = String.raw`
 import asyncio, importlib.util, json, sys
 from pathlib import Path
 from codegraphcontext.core.database_falkordb import FalkorDBManager
@@ -617,7 +616,7 @@ mgr = FalkorDBManager(db_path=db_path, socket_path=sock_path_1)
 try:
     with mgr.get_driver().session() as s:
         for label, var in schema_mod.POSITIONAL_IDENTITY_LABELS.items():
-            s.run(f"CREATE INDEX FOR ({var}:{label}) ON ({var}.name, {var}.path, {var}.line_number, {var}.occurrence_index)")
+            s.run(f"CREATE INDEX FOR ({{var}}:{{label}}) ON ({{var}}.name, {{var}}.path, {{var}}.line_number, {{var}}.occurrence_index)")
     gb = GraphBuilder(mgr, JobManager(), asyncio.new_event_loop())
     asyncio.run(gb.build_graph_from_path_async(repo))
 finally:

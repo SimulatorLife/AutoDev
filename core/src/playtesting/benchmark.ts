@@ -98,13 +98,9 @@ function assertOnlyKeys(value: Record<string, unknown>, keys: readonly string[],
 }
 
 function isIsoTimestampSeparator(value: string, index: number): boolean {
-    return index === 4 || index === 7
-        ? value[index] === "-"
-        : index === 10
-          ? value[index] === "T"
-          : index === 13 || index === 16
-            ? value[index] === ":"
-            : false;
+    return ((index === 4 || index === 7) && value[index] === "-") ||
+        (index === 10 && value[index] === "T") ||
+        ((index === 13 || index === 16) && value[index] === ":");
 }
 
 function isIsoTimestamp(value: unknown): value is string {

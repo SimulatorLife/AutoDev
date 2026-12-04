@@ -101,7 +101,8 @@ The files a workspace owns, relative to the repository root.
 function workspaceFiles(workspace: { readonly directory: string; readonly roots: readonly string[] }): string[] {
     const files: string[] = [];
     for (const root of workspace.roots) {
-        for (const file of sourceFiles(path.join(repositoryRoot, workspace.directory, root))) {
+        const rootFiles = sourceFiles(path.join(repositoryRoot, workspace.directory, root));
+        for (const file of rootFiles) {
             const relative = path.relative(repositoryRoot, file);
             if (PLAYTESTING.test(relative)) continue;
             files.push(relative);
@@ -273,7 +274,7 @@ test("a cross-workspace import reaches for an export the target declares", () =>
             const target = targets.get(name);
             if (!target?.exports) continue;
             const key = `.${subpath}`;
-            if (key in target.exports) continue;
+            if (Object.hasOwn(target.exports, key)) continue;
             offenders.push(`${file} imports ${specifier}, which "${name}" does not export`);
         }
     }

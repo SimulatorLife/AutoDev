@@ -20,7 +20,7 @@ runs in `test:console` with no setup.
 const ROOT = join(import.meta.dirname, "..", "console");
 const APP = join(ROOT, "app");
 
-function isDir(p: string): boolean {
+function isDirectory(p: string): boolean {
     try {
         return statSync(p).isDirectory();
     } catch {
@@ -28,11 +28,12 @@ function isDir(p: string): boolean {
     }
 }
 
-const isAvailable = isDir(APP) && isDir(join(ROOT, "src"));
+const isAvailable = isDirectory(APP) && isDirectory(join(ROOT, "src"));
 
-function walk(dir: string, out: string[] = []): string[] {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-        const path = join(dir, entry.name);
+function walk(directory: string, out: string[] = []): string[] {
+    const entries = readdirSync(directory, { withFileTypes: true });
+    for (const entry of entries) {
+        const path = join(directory, entry.name);
         if (entry.isDirectory()) walk(path, out);
         else out.push(path);
     }
@@ -76,7 +77,7 @@ function toRoute(file: string): string {
 An interpolated suffix names a fixed prefix plus a value only known at
 runtime, so the target is truncated at the first `${` and wildcard-matched.
 */
-function matches(target: string, routes: Set<string>): boolean {
+function doesMatchRoute(target: string, routes: Set<string>): boolean {
     const candidate = before(before(before(target, "?"), "#"), "${");
     const base = normalise(candidate.replace(/\/$/, ""));
     if (routes.has(base)) return true;
@@ -112,7 +113,7 @@ Console API paths are commonly built by appending parameters to a prefix —
 `/api/providers`, which is a prefix of a served route rather than one. The
 caller supplies the rest, so a segment-wise prefix is the correct test here.
 */
-function matchesApi(target: string, routes: Set<string>): boolean {
+function doesMatchApiRoute(target: string, routes: Set<string>): boolean {
     const candidate = before(before(target, "?"), "${");
     const base = normalise(candidate.replace(/\/$/, ""));
     if (routes.has(base)) return true;
@@ -151,7 +152,7 @@ function deadTargetsInFile(file: string, pages: Set<string>, api: Set<string>): 
                 continue;
             }
             const routes = target.startsWith("/api/") ? api : pages;
-            if (!matches(target, routes)) {
+            if (!doesMatchRoute(target, routes)) {
                 dead.push(`${relative(ROOT, file)} (${name}) -> ${target}`);
             }
         }
@@ -163,9 +164,9 @@ test("every internal navigation target in the Console resolves to a served route
     const pages = new Set<string>();
     const api = new Set<string>();
     for (const file of walk(APP)) {
-        const rel = relative(APP, file);
-        if (/(^|\/)page\.tsx?$/.test(rel)) pages.add(normalise(toRoute(file)));
-        else if (/(^|\/)route\.tsx?$/.test(rel)) api.add(normalise(toRoute(file)));
+        const relativePath = relative(APP, file);
+        if (/(^|\/)page\.tsx?$/.test(relativePath)) pages.add(normalise(toRoute(file)));
+        else if (/(^|\/)route\.tsx?$/.test(relativePath)) api.add(normalise(toRoute(file)));
     }
 
     const sources = [...walk(join(ROOT, "src")), ...walk(APP)].filter(
@@ -197,9 +198,9 @@ test("every absolute path literal in the Console's UI code resolves", { skip: is
     const pages = new Set<string>();
     const api = new Set<string>();
     for (const file of walk(APP)) {
-        const rel = relative(APP, file);
-        if (/(^|\/)page\.tsx?$/.test(rel)) pages.add(normalise(toRoute(file)));
-        else if (/(^|\/)route\.tsx?$/.test(rel)) api.add(normalise(toRoute(file)));
+        const relativePath = relative(APP, file);
+        if (/(^|\/)page\.tsx?$/.test(relativePath)) pages.add(normalise(toRoute(file)));
+        else if (/(^|\/)route\.tsx?$/.test(relativePath)) api.add(normalise(toRoute(file)));
     }
 
     const sources = [...walk(join(ROOT, "src")), ...walk(APP)]
@@ -208,14 +209,14 @@ test("every absolute path literal in the Console's UI code resolves", { skip: is
         .filter((f) => UI_SOURCE.test(f));
 
     const dead: string[] = [];
-    for (const rel of sources) {
-        const body = stripComments(readFileSync(join(ROOT, rel), "utf8"));
+    for (const relativePath of sources) {
+        const body = stripComments(readFileSync(join(ROOT, relativePath), "utf8"));
         PATH_LITERAL.lastIndex = 0;
         for (const m of body.matchAll(PATH_LITERAL)) {
             const target = m[1]!;
             if (/^\/(_next|images|static|favicon)/.test(target)) continue;
-            const isOk = target.startsWith("/api/") ? matchesApi(target, api) : matches(target, pages);
-            if (!isOk) dead.push(`${rel} -> ${target}`);
+            const isOk = target.startsWith("/api/") ? doesMatchApiRoute(target, api) : doesMatchRoute(target, pages);
+            if (!isOk) dead.push(`${relativePath} -> ${target}`);
         }
     }
 
@@ -239,7 +240,7 @@ test(
         // The sections are read out of the Core source rather than imported, so the
         // check cannot be satisfied by a stale build artefact.
         const core = readFileSync(CORE_NAV, "utf8");
-        const sections = [...core.matchAll(/sections:\s*\[([^\]]*)\]/g)].flatMap((m) => Array.from(m[1]!.matchAll(/"([^"]+)"/g), (s) => s[1]!));
+        const sections = core.matchAll(/sections:\s*\[([^\]]*)\]/g).flatMap((m) => Array.from(m[1]!.matchAll(/"([^"]+)"/g), (s) => s[1]!)).toArray();
         assert.ok(sections.length > 0, "the canonical navigation list must not be empty");
 
         const pages = new Set<string>();

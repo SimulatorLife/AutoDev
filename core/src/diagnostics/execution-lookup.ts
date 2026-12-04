@@ -16,20 +16,33 @@ export function exactGoalId(value: string): string | null {
     return reference?.kind === "conversation" && reference.source === "uuid" ? reference.uuid : null;
 }
 
-export const delegatedTaskLookupSchema = z.discriminatedUnion("status", [
-    z.object({
+const exactTaskIdSchema = z.string().refine((id) => exactTaskId(id) === id);
+
+const delegatedTaskSchema = z
+    .object({
+        taskId: exactTaskIdSchema,
+        agent: z.string(),
+        role: z.string(),
+        state: z.enum(["needs_confirmation", "queued", "running", "blocked", "waiting_for_human", "completed", "failed", "cancelled"]),
+        createdAt: z.string().datetime(),
+        updatedAt: z.string().datetime()
+    })
+    .strict();
+
+const resolvedTaskLookupSchema = z
+    .object({
         status: z.literal("resolved"),
-        task: z.object({
-            taskId: z.string().refine((id) => exactTaskId(id) === id),
-            agent: z.string(),
-            role: z.string(),
-            state: z.enum(["needs_confirmation", "queued", "running", "blocked", "waiting_for_human", "completed", "failed", "cancelled"]),
-            createdAt: z.string().datetime(),
-            updatedAt: z.string().datetime()
-        }).strict()
-    }).strict(),
-    z.object({ status: z.literal("unresolved") }).strict(),
-    z.object({ status: z.literal("conflict") }).strict()
+        task: delegatedTaskSchema
+    })
+    .strict();
+
+const unresolvedTaskLookupSchema = z.object({ status: z.literal("unresolved") }).strict();
+const conflictTaskLookupSchema = z.object({ status: z.literal("conflict") }).strict();
+
+export const delegatedTaskLookupSchema = z.discriminatedUnion("status", [
+    resolvedTaskLookupSchema,
+    unresolvedTaskLookupSchema,
+    conflictTaskLookupSchema
 ]);
 
 export type DelegatedTaskLookup = z.infer<typeof delegatedTaskLookupSchema>;

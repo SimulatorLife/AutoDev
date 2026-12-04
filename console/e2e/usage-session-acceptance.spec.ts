@@ -137,11 +137,11 @@ test("custom session dates survive tab navigation and span pagination", async ({
     await waitForPageContent(page);
 
     const assertScope = () => {
-        const params = new URL(page.url()).searchParams;
-        expect(params.get("sessionId")).toBe(SESSION_ID);
-        expect(params.get("range")).toBe("CUSTOM");
-        expect(params.get("startDate")).toBe(startDate);
-        expect(params.get("endDate")).toBe(endDate);
+        const parameters = new URL(page.url()).searchParams;
+        expect(parameters.get("sessionId")).toBe(SESSION_ID);
+        expect(parameters.get("range")).toBe("CUSTOM");
+        expect(parameters.get("startDate")).toBe(startDate);
+        expect(parameters.get("endDate")).toBe(endDate);
     };
     for (const tab of ["threads", "failures", "requests", "spans"]) {
         await page.locator(`[data-tab-item="${tab}"]`).click();

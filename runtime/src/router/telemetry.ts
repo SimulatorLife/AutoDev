@@ -42,7 +42,7 @@ import {
     isClientSurface,
     type RouterAllocationOutcome,
     type RouterAllocationReason,
-    safeAutoDevSessionId
+    safeAutoDevelopmentSessionId
 } from "@simulatorlife/autodev-core";
 import { readOtlpHeaders, readOtlpMetricEndpoint, readOtlpTraceEndpoint } from "@simulatorlife/autodev-runtime/telemetry/otlp-config";
 import type { ProviderPhaseTiming } from "@simulatorlife/autodev-runtime/telemetry/provider-phases";
@@ -752,7 +752,7 @@ function addAutoDevelopmentSpanContext(
     if (workspace) attributes[ATTR_AUTODEV_WORKSPACE] = workspace;
     const role = safeAutoDevAgentRole(requestContext.role);
     if (role) attributes[ATTR_AUTODEV_AGENT_ROLE] = role;
-    const sessionId = safeAutoDevSessionId(requestContext.sessionId);
+    const sessionId = safeAutoDevelopmentSessionId(requestContext.sessionId);
     if (sessionId) attributes[ATTR_AUTODEV_SESSION_ID] = sessionId;
     const clientSurface = isClientSurface(requestContext.clientSurface) ? requestContext.clientSurface : null;
     if (clientSurface) attributes[ATTR_AUTODEV_CLIENT_SURFACE] = clientSurface;
@@ -1219,7 +1219,7 @@ export function recordXacpxStartupAttempt(event: XacpxStartupAttemptEvent): void
     };
     if (provider) attributes[ATTR_GEN_AI_PROVIDER_NAME] = provider;
     if (model) attributes[ATTR_GEN_AI_REQUEST_MODEL] = model;
-    const sessionId = safeAutoDevSessionId(event.sessionId);
+    const sessionId = safeAutoDevelopmentSessionId(event.sessionId);
     if (sessionId) attributes[ATTR_AUTODEV_SESSION_ID] = sessionId;
     try {
         const span = ensureOtelInitialized().startSpan("autodev.xacpx.startup_attempt", { kind: SpanKind.INTERNAL, attributes });

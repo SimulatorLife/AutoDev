@@ -4,7 +4,7 @@ import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync, wri
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
-import test from "node:test";
+import test, { mock } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { geminiModelLimit, OpencliCommandError } from "@simulatorlife/autodev-runtime/providers/opencli-turn";
@@ -212,8 +212,7 @@ test("the model is switched through the site's own API when the picker cannot be
     if (adapter === null) return;
     const { selectChatGPTModel } = adapter;
     const site = fakeBackgroundTab("balanced", "advanced");
-    const originalFetch = fetch;
-    globalThis.fetch = (async (input: unknown) => {
+    const fetchMock = mock.method(globalThis, "fetch", (async (input: unknown) => {
         const url = String(input);
         if (url.includes("/api/auth/session"))
             return {
@@ -227,14 +226,14 @@ test("the model is switched through the site's own API when the picker cannot be
             status: 200,
             json: async () => ({ success: true })
         };
-    }) as typeof globalThis.fetch;
+    }) as typeof globalThis.fetch);
     try {
         const result = await selectChatGPTModel(site.page, "advanced");
         assert.equal(result.Status, "Success");
         assert.equal(site.calls.nativeClick, 1, "the picker was tried before the site's own API");
         assert.equal(site.calls.api, 1, "the level was set through the site's settings API");
     } finally {
-        globalThis.fetch = originalFetch;
+        fetchMock.mock.restore();
     }
 });
 
@@ -480,14 +479,14 @@ async function withGeminiAccount<T>(account: string | null, body: () => Promise<
 A Gemini tab that always shows `url` signed in as `email`: the landing page
 an account without the Gemini app is redirected to, whatever is opened.
 */
-function geminiTab(url: string, email: string | null) {
+function geminiTab(url: string) {
     const visited: string[] = [];
     return {
         visited,
         page: {
             evaluate: (script: string) => {
                 if (script === "window.location.href") return Promise.resolve(url);
-                if (script.includes("SignOutOptions")) return Promise.resolve(email === null ? { kind: "auth" } : { ok: true, name: "", email });
+                if (script.includes("SignOutOptions")) return Promise.resolve({ ok: true, name: "", email: "work@example.com" });
                 // The unusual-traffic probe: the page is not blocked.
                 return Promise.resolve(false);
             },
@@ -524,13 +523,15 @@ test("the Gemini app is opened as the configured Google account", async () => {
 test("a Gemini tab that shows the landing page is a sign-in to fix, not a changed picker", async () => {
     const utilities = await geminiModule<GeminiPageUtilities>("utils.js");
     if (utilities === null) return;
-    const tab = geminiTab("https://gemini.google.com/u/0/", "work@example.com");
-    const failure = await withGeminiAccount(null, () =>
-        utilities.ensureGeminiPage(tab.page).then(
-            () => null,
-            (error: unknown) => error as Error & { code?: string }
-        )
-    );
+    const tab = geminiTab("https://gemini.google.com/u/0/");
+    let failure: (Error & { code?: string }) | null = null;
+    await withGeminiAccount(null, async () => {
+        try {
+            await utilities.ensureGeminiPage(tab.page);
+        } catch (error: unknown) {
+            failure = error as Error & { code?: string };
+        }
+    });
     assert.ok(failure, "the landing page is refused");
     assert.equal(failure.code, "AUTH_REQUIRED");
     assert.match(failure.message, /work@example\.com/u);
@@ -541,13 +542,15 @@ test("a Gemini tab that shows the landing page is a sign-in to fix, not a change
 test("a Gemini tab signed in as another account is reopened as the configured one", async () => {
     const utilities = await geminiModule<GeminiPageUtilities>("utils.js");
     if (utilities === null) return;
-    const tab = geminiTab("https://gemini.google.com/app", "work@example.com");
-    const failure = await withGeminiAccount("someone@example.com", () =>
-        utilities.ensureGeminiPage(tab.page).then(
-            () => null,
-            (error: unknown) => error as Error & { code?: string }
-        )
-    );
+    const tab = geminiTab("https://gemini.google.com/app");
+    let failure: (Error & { code?: string }) | null = null;
+    await withGeminiAccount("someone@example.com", async () => {
+        try {
+            await utilities.ensureGeminiPage(tab.page);
+        } catch (error: unknown) {
+            failure = error as Error & { code?: string };
+        }
+    });
     assert.deepEqual(tab.visited, ["https://gemini.google.com/app?authuser=someone%40example.com"]);
     // The browser is not signed in to the configured account, so the tab still
     // shows the other one: that is a sign-in for the operator to make.
@@ -849,7 +852,7 @@ a fetch that serves the session and the conversation.
 function chatgptChat(
     shown: string,
     stored: () => Response,
-    generating: () => boolean = () => false,
+    isGenerating: () => boolean = () => false,
     currentUrl: () => string = () => `https://chatgpt.com/c/${CHATGPT_CHAT_ID}`
 ) {
     const fetched: string[] = [];
@@ -867,7 +870,7 @@ function chatgptChat(
                 if (script === "window.location.href") return Promise.resolve(currentUrl());
                 if (script.includes("/backend-api/conversation/"))
                     return (new Function("fetch", `return ${script.trim()}`) as (fetch: unknown) => Promise<unknown>)(fetch);
-                if (script.includes("stop-button")) return Promise.resolve(generating());
+                if (script.includes("stop-button")) return Promise.resolve(isGenerating());
                 return Promise.resolve([
                     { role: "User", text: CHATGPT_PROMPT, html: "" },
                     { role: "Assistant", text: shown, html: "" }

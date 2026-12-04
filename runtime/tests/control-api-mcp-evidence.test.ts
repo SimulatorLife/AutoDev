@@ -7,7 +7,7 @@ import { Readable } from "node:stream";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
-import { handleControlApiRequest } from "../src/control-api/request-handler.ts";
+import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { mcpGatewayDirectory } from "../src/mcp/gateway-admission.ts";
 import {
     collectNativeTaskEvidence,
@@ -63,7 +63,7 @@ function harness(codexHome?: string): {
         },
         call: async (method, pathname) => {
             const response = responseRecorder();
-            await handleControlApiRequest(request(method, pathname), response, pathname, codexHome === undefined ? {} : { codexHome });
+            await didHandleControlApiRequest(request(method, pathname), response, pathname, codexHome === undefined ? {} : { codexHome });
             let parsed: Record<string, unknown> | null = null;
             if (response.body) {
                 try {

@@ -242,7 +242,8 @@ export function allocatePlaytestExperimentArms(
     const assignments: PlaytestExperimentAssignment[] = [];
     let offset = 0;
     for (const arm of arms) {
-        for (const unit of shuffled.slice(offset, offset + arm.assignments)) {
+        const armAssignments = shuffled.slice(offset, offset + arm.assignments);
+        for (const unit of armAssignments) {
             assignments.push({ independentUnitId: unit.id, armId: arm.armId });
         }
         offset += arm.assignments;

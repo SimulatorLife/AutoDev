@@ -105,7 +105,7 @@ function assignment(overrides: Partial<PlaytestBatchAssignment> = {}): PlaytestB
     };
 }
 
-function episodeFor(run: PlaytestBatchAssignment, episodeId: string, opportunities = 1): PlaytestCoverageEpisode {
+function episodeFor(run: PlaytestBatchAssignment, episodeId: string): PlaytestCoverageEpisode {
     return {
         batchId: BATCH_ID,
         assignmentId: run.assignmentId,
@@ -124,15 +124,15 @@ function episodeFor(run: PlaytestBatchAssignment, episodeId: string, opportuniti
                 metricId: "decision-rate",
                 metricVersion: 2,
                 phaseId: "race",
-                numerator: opportunities,
-                denominator: opportunities,
-                opportunityCount: opportunities,
-                coverage: opportunities === 0 ? 0 : 1,
+                numerator: 1,
+                denominator: 1,
+                opportunityCount: 1,
+                coverage: 1,
                 unit: "proportion",
-                estimate: opportunities === 0 ? null : 1,
+                estimate: 1,
                 missing: 0,
                 missingReasons: [],
-                independentUnits: opportunities === 0 ? 0 : 1,
+                independentUnits: 1,
                 provenance: {
                     workspaceId: WORKSPACE_ID,
                     buildSha: BUILD_SHA,

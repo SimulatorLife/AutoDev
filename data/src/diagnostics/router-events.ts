@@ -333,7 +333,7 @@ authoritative ACP session pin owns it, attribution comes directly from that pin.
 export function summarizeRouter(
     thread: SessionThreadTrace,
     rows: readonly SessionRouterEventRow[],
-    withEvents: boolean,
+    shouldIncludeEvents: boolean,
     acpPin?: AcpPinRecord | null
 ): SessionRouterSummary {
     const mine = routerEventsForThread(thread, rows);
@@ -350,7 +350,7 @@ export function summarizeRouter(
             failures: [],
             providerSequence: [acpPin.provider],
             modelSequence: [acpPin.model],
-            ...(withEvents && { events: [] })
+            ...(shouldIncludeEvents && { events: [] })
         };
     }
     const isGuessed = mine.some((row) => row.thread === null);
@@ -387,6 +387,6 @@ export function summarizeRouter(
         ...(accumulator.transportErrors > 0 && {
             transportErrors: accumulator.transportErrors
         }),
-        ...(withEvents && { events: mine })
+        ...(shouldIncludeEvents && { events: mine })
     };
 }
