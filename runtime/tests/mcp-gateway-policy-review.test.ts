@@ -8,7 +8,9 @@ import {
     missingRequiredXacpxTools,
     previousGrantSelection,
     REQUIRED_XACPX_PEER_TOOLS,
-    REQUIRED_XACPX_TOOLS
+    REQUIRED_XACPX_TOOLS,
+    unavailableServers,
+    unavailableServersMessage
 } from "../src/platform/mcp-gateway-policy-review.ts";
 
 test("review identity changes with the installed generation and workspace", () => {
@@ -102,4 +104,31 @@ test("explicit selection survives temporarily missing tools and never gains new 
         selection
     );
     assert.deepEqual(availableGrantSelection(selection, {}), {});
+});
+
+test("a server the role holds but whose credential is missing is reported", () => {
+    const catalogue = {
+        context7: { url: "https://mcp.context7.com/mcp", bearer_token_env_var: "CONTEXT7_API_KEY" },
+        exa: { url: "https://mcp.exa.ai/mcp", bearer_token_env_var: "EXA_API_KEY" },
+        filesystem: { command: "bash" }
+    };
+    const configured = new Set(["CONTEXT7_API_KEY"]);
+    const unavailable = unavailableServers({
+        catalogue,
+        roleAllowedServers: new Set(["context7", "exa"]),
+        requiredSecretNames: (server: string, descriptor: Record<string, unknown>) => {
+            if (descriptor.url === undefined) return [];
+            return typeof descriptor.bearer_token_env_var === "string" ? [descriptor.bearer_token_env_var] : [];
+        },
+        hasSecret: (name: string) => configured.has(name)
+    });
+    // Only the server the role grants and whose credential is missing is
+    // reported: a server the role does not hold is not the gateway's problem.
+    assert.deepEqual(unavailable.keys().toArray(), ["exa"]);
+    assert.deepEqual(unavailable.get("exa"), ["EXA_API_KEY"]);
+    const message = unavailableServersMessage("docs-researcher", new Map([["exa", ["EXA_API_KEY"]]]));
+    assert.match(message, /MCP gateway \(docs-researcher\)/u);
+    assert.match(message, /exa \(needs EXA_API_KEY\)/u);
+    // The message names the credential, never its value.
+    assert.doesNotMatch(message, /Bearer|secret-value/iu);
 });

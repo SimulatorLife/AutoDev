@@ -180,6 +180,25 @@ observed generations differing and the last observation dated 2026-11-28.
 same period — three observed servers, each with its health, tool counts,
 errors and role attribution.
 
+**The credentials the remote backends need, resolved the way the gateway
+resolves them.** The gateway's own environment under launchd carries only
+`HOME` and `PATH`, so a remote backend's credential comes from the macOS
+Keychain or the owner-only `~/.codex/openlit-secrets.env`:
+
+- `CONTEXT7_API_KEY` resolves (from the Keychain), so `context7` can
+  authenticate after the cut-over.
+- `GOOGLE_DEVELOPER_KNOWLEDGE_API_KEY` resolves nowhere — not in the
+  Keychain, not in the secrets file, not in the environment — so
+  `googleDeveloperKnowledge` cannot authenticate. The gateway leaves a
+  server whose credential is missing out of the catalogue rather than
+  offering it and failing at call time, and now says so in the gateway's
+  log: `MCP gateway (<role>): unavailable MCP server(s) -- the credential
+  they need is not configured: googleDeveloperKnowledge (needs
+  GOOGLE_DEVELOPER_KNOWLEDGE_API_KEY).`
+
+Storing that credential (Keychain or the secrets file) is what makes the
+server available; the installer does not create it.
+
 **What the installer will publish.** The projection was generated for every
 managed CLI target (`claudecode`, `codexcli`, `copilot`, `antigravity-cli`)
 from the canonical declaration, into a scratch root:

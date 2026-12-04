@@ -91,7 +91,9 @@ import {
     computePolicyDigest,
     missingRequiredXacpxTools,
     previousGrantSelection,
-    REQUIRED_XACPX_PEER_TOOLS
+    REQUIRED_XACPX_PEER_TOOLS,
+    unavailableServers,
+    unavailableServersMessage
 } from "./mcp-gateway-policy-review.ts";
 import {
     defaultGatewayReplacementDrainDependencies,
@@ -770,13 +772,14 @@ async function resolveReviewedFromRoleContract(
                 dependencies.discoveryProbe
             ));
 
+    const missingCredentials = unavailableServers({
+        catalogue,
+        roleAllowedServers,
+        requiredSecretNames,
+        hasSecret: (name: string) => hasSecret(name, environment)
+    });
     const candidates = Object.entries(catalogue).filter(([server, descriptor]) => {
-        if (
-            !roleAllowedServers.has(server) ||
-            descriptor.env !== undefined ||
-            requiredSecretNames(server, descriptor).some((secretName) => !hasSecret(secretName, environment))
-        )
-            return false;
+        if (!roleAllowedServers.has(server) || descriptor.env !== undefined || missingCredentials.has(server)) return false;
         if (descriptor.url !== undefined) {
             if (descriptor.command !== undefined || !isApprovedRemoteUrl(descriptor.url)) return false;
             return descriptor.http_headers === undefined || isApprovedHeaderTemplates(descriptor.http_headers);
@@ -784,6 +787,9 @@ async function resolveReviewedFromRoleContract(
         if (server === MCP_SERVER_COMMANDS && commandCatalogue === null) return false;
         return typeof descriptor.command === "string" && Boolean(descriptor.command.trim()) && hasExternalMcpProfile(server);
     });
+    if (missingCredentials.size > 0) {
+        writeErrorLine(unavailableServersMessage(role, missingCredentials));
+    }
     if (commandCatalogue === null && roleAllowedServers.has(MCP_SERVER_COMMANDS) && catalogue[MCP_SERVER_COMMANDS] !== undefined)
         writeErrorLine(
             `MCP gateway (${role}): Commands MCP unavailable -- no approved command catalogue in ${approvedCommandCataloguePath(paths.codexHome)}.`

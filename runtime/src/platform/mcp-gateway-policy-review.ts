@@ -24,6 +24,40 @@ export function missingRequiredXacpxTools(tools: readonly string[] | undefined):
     return REQUIRED_XACPX_TOOLS.filter((tool) => !discovered.has(tool));
 }
 
+/**
+The servers a role's contract grants that the gateway cannot offer, and the
+credentials each one is missing.
+
+A server whose credential is not configured is left out rather than offered
+and failing at call time: that is the fail-closed behaviour. The omission
+has to be reported, because a silently absent server is indistinguishable
+from a server that was never declared, and the operator can only fix what
+they can see. The names are credential names, never values.
+*/
+export function unavailableServers(options: {
+    readonly catalogue: Record<string, Record<string, unknown>>;
+    readonly roleAllowedServers: ReadonlySet<string>;
+    readonly requiredSecretNames: (server: string, descriptor: Record<string, unknown>) => readonly string[];
+    readonly hasSecret: (name: string) => boolean;
+}): Map<string, string[]> {
+    const unavailable = new Map<string, string[]>();
+    for (const [server, descriptor] of Object.entries(options.catalogue)) {
+        if (!options.roleAllowedServers.has(server)) continue;
+        const missing = options.requiredSecretNames(server, descriptor).filter((name) => !options.hasSecret(name));
+        if (missing.length > 0) unavailable.set(server, missing);
+    }
+    return unavailable;
+}
+
+/**
+One line an operator can act on: the servers a role holds that the gateway
+could not offer, and the credential each one needs.
+*/
+export function unavailableServersMessage(role: string, unavailable: ReadonlyMap<string, readonly string[]>): string {
+    const details = Array.from(unavailable, ([server, names]) => `${server} (needs ${names.join(", ")})`).join("; ");
+    return `MCP gateway (${role}): unavailable MCP server(s) -- the credential they need is not configured: ${details}.`;
+}
+
 interface ReviewedPolicy {
     role: string;
     policyFile: string;
