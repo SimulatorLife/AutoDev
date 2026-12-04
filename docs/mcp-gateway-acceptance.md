@@ -66,7 +66,7 @@ republishes the configuration.
 | GitHub Copilot app | VS Code extension configuration | none | no | no | no | unsupported: AutoDev writes no IDE MCP projection, so the extension is not enrolled |
 | Antigravity CLI | `~/.gemini/config/mcp_config.json` → `mcpServers` | gateway adapter | yes | partial | outstanding | the Antigravity CLI is not installed on this machine, so only its configuration file was read; the four remote documentation servers still carry their vendor URL in it |
 | Antigravity desktop app | Antigravity application settings | none | no | no | no | unsupported: no native MCP registration surface is written for the desktop shell |
-| MiniMax Code desktop and `mcode` CLI | `~/.minimax/mcp.json` → `mcpServers` | gateway adapter | yes | yes | outstanding | the `mcode` CLI exposes no MCP listing command, so only the configuration file was read; a same-named operator server that is not a gateway entry is reported as a conflict and left unchanged |
+| MiniMax Code desktop and `mcode` CLI | `~/.minimax/mcp.json` → `mcpServers` | gateway adapter | yes | yes | native client yes | the desktop app's own `mcp list` shows six servers, all stdio through the gateway adapter and no URL server; its own tools were not callable from the session that read the listing, so no tool call was made through it |
 | Runtime-managed ACP sessions (Claude, Codex, MiniMax, Copilot, Antigravity) | native ACP `mcpServers` on `session/new` | gateway client under the session's own grant | yes | yes | outstanding | — |
 | Runtime-managed browser tester (Codex) | the base configuration's registration, enabled by the role | gateway client under the session's own grant | yes | outstanding | outstanding | the gateway provisions a browser backend per session, so one session never inherits another's browser state |
 | ChatGPT desktop app and chatgpt.com | no client configuration; the MCP app points at the role surface | authenticated gateway ingress | yes | optional tunnel only | ingress surface yes | the local ingress endpoint was exercised directly (authentication, combined role-scoped tools, a call refused without a conversation identity); the ChatGPT app itself and the tunnel were not exercised |
@@ -101,6 +101,11 @@ readings of their effective configuration, not fixtures:
   Token Env Var` table with `https://mcp.context7.com/mcp` and
   `CONTEXT7_API_KEY`. The operator's own `cua_repl` and `node_repl` entries
   are present and untouched.
+- The MiniMax Code desktop app's own MCP view lists six servers —
+  `cocoindex-code`, `codegraphcontext`, `commands`, `filesystem`, `lsp`,
+  `xacpx` — every one of them stdio, every one of them launched through the
+  gateway adapter (`bash -lc 'exec "${AUTODEV_HOME:-$HOME/.autodev}/hooks/run-autodev-mcp.sh <server>"'`),
+  and no URL server at all.
 
 **A real MCP call, served by the gateway**
 
