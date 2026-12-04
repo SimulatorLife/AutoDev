@@ -305,7 +305,12 @@ so the local clients' traffic cannot depend on the external ingress.
   adapter.** The calls above are the client's own registration path, but they
   were issued directly rather than from a client's own session. A tool call
   made *inside* Claude Code, the Codex CLI or the MiniMax desktop app is
-  still outstanding.
+  still outstanding, and this machine's account state is what blocks it:
+  `claude -p` answers `Failed to authenticate: OAuth session expired and
+  could not be refreshed`, and `codex exec` answers `You've hit your usage
+  limit. Upgrade to Pro … try again at Dec 10th, 2026 2:37 AM`. Both are the
+  operator's to restore — a re-login and a plan with headroom — not something
+  the gateway or the installer can supply.
 - The **root `orchestrator` role holds no remote server**. That is the
   execution contract's own allocation (`docs-researcher`, `explorer` and
   `smart` hold them), so a root CLI session sees those four registrations
