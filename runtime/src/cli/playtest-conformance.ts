@@ -39,6 +39,22 @@ Bound so a game that never answers cannot hold the command open.
 */
 const CONFORMANCE_DEADLINE_MS = 15_000;
 
+/**
+The whole run's budget and the moment it runs out, so every stage draws on
+one budget and a failure names the budget it exceeded.
+*/
+interface ConformanceDeadline {
+    readonly at: number;
+    readonly budgetMs: number;
+}
+
+export interface ConformanceOptions {
+    /**
+  The whole run's budget; 15 seconds when not given.
+  */
+    readonly deadlineMs?: number;
+}
+
 interface ConformanceFailure {
     /**
   The protocol method, or `entry`/`factory`/`binding` for a load failure.
@@ -68,23 +84,23 @@ function failure(stage: string, error: unknown): ConformanceFailure {
     };
 }
 
-function remainingDeadlineMs(deadlineAt: number, stage: string): number {
-    const remaining = Math.floor(deadlineAt - performance.now());
+function remainingDeadlineMs(deadline: ConformanceDeadline, stage: string): number {
+    const remaining = Math.floor(deadline.at - performance.now());
     if (remaining <= 0) {
-        throw new Error(`Conformance exceeded its ${String(CONFORMANCE_DEADLINE_MS)}ms deadline before ${stage}.`);
+        throw new Error(`Conformance exceeded its ${String(deadline.budgetMs)}ms deadline before ${stage}.`);
     }
     return remaining;
 }
 
-async function beforeDeadline<T>(operation: Promise<T>, deadlineAt: number, stage: string): Promise<T> {
-    const remaining = remainingDeadlineMs(deadlineAt, stage);
+async function beforeDeadline<T>(operation: Promise<T>, deadline: ConformanceDeadline, stage: string): Promise<T> {
+    const remaining = remainingDeadlineMs(deadline, stage);
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
         return await Promise.race([
             operation,
             new Promise<never>((_resolve, reject) => {
                 timer = setTimeout(
-                    () => reject(new Error(`Conformance exceeded its ${String(CONFORMANCE_DEADLINE_MS)}ms deadline during ${stage}.`)),
+                    () => reject(new Error(`Conformance exceeded its ${String(deadline.budgetMs)}ms deadline during ${stage}.`)),
                     remaining
                 );
             })
@@ -127,8 +143,9 @@ Every call goes through the production client against the production host, so
 a method that returns a loosely-shaped result is rejected here exactly as an
 approved batch would reject it — with the same validator and the same message.
 */
-export async function runPlaytestConformance(checkoutRoot: string): Promise<ConformanceReport> {
-    const deadlineAt = performance.now() + CONFORMANCE_DEADLINE_MS;
+export async function runPlaytestConformance(checkoutRoot: string, options: ConformanceOptions = {}): Promise<ConformanceReport> {
+    const budgetMs = options.deadlineMs ?? CONFORMANCE_DEADLINE_MS;
+    const deadline: ConformanceDeadline = { at: performance.now() + budgetMs, budgetMs };
     const integrationDirectory = path.resolve(checkoutRoot, PLAYTESTS_INTEGRATION_DIR);
     if (!existsSync(integrationDirectory)) {
         return {
@@ -182,7 +199,7 @@ export async function runPlaytestConformance(checkoutRoot: string): Promise<Conf
             if (isAbandonedHostStart) await started.close();
             return started;
         });
-        host = await beforeDeadline(closingLateHost, deadlineAt, "loading the game entry");
+        host = await beforeDeadline(closingLateHost, deadline, "loading the game entry");
     } catch (error) {
         isAbandonedHostStart = true;
         return {
@@ -204,7 +221,7 @@ export async function runPlaytestConformance(checkoutRoot: string): Promise<Conf
 
     const call = async (method: PlaytestBindableMethod, parameters: Readonly<Record<string, unknown>>): Promise<Record<string, unknown> | null> => {
         const result = await client.call(`game.${method}` as never, parameters, {
-            deadlineMs: remainingDeadlineMs(deadlineAt, `game.${method}`)
+            deadlineMs: remainingDeadlineMs(deadline, `game.${method}`)
         });
         if (!result.ok) {
             failures.push({
@@ -218,7 +235,7 @@ export async function runPlaytestConformance(checkoutRoot: string): Promise<Conf
     };
 
     try {
-        const capabilities = await client.negotiateCapabilities(remainingDeadlineMs(deadlineAt, "capability negotiation"));
+        const capabilities = await client.negotiateCapabilities(remainingDeadlineMs(deadline, "capability negotiation"));
         // An advertisement the Runtime could never use would fail the first batch,
         // so it is proven here where the operator can act on it.
         if (capabilities.observationSchemaHash.length !== 64) {

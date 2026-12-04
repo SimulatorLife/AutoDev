@@ -17,6 +17,14 @@ import { PLAYTESTS_ADAPTER_BINDING_SCHEMA } from "@simulatorlife/autodev-core";
 import { checkPlaytestIntegration, initPlaytestIntegration, PLAYTESTS_BINDING_FILE } from "../src/cli/playtest.ts";
 import { formatConformanceReport, runPlaytestConformance } from "../src/cli/playtest-conformance.ts";
 
+/**
+The budget a hanging game is given. The deadline's behaviour does not depend
+on its length, and waiting out the 15-second production budget made these two
+tests the file's whole runtime. A second still leaves a loaded machine ample
+time to load the game entry before the hanging method is reached.
+*/
+const HANGING_GAME_DEADLINE_MS = 1000;
+
 const WORKING_GAME = `
 export function createGame() {
   let revision = 0;
@@ -150,26 +158,26 @@ test("a method returning a loosely shaped result fails at that method", async ()
     }
 });
 
-test("a game factory that never resolves fails within the conformance deadline", { timeout: 20_000 }, async () => {
+test("a game factory that never resolves fails within the conformance deadline", { timeout: 5000 }, async () => {
     const fixture = checkout("export async function createGame() { await new Promise(() => {}); }\n");
     try {
-        const report = await runPlaytestConformance(fixture.root);
+        const report = await runPlaytestConformance(fixture.root, { deadlineMs: HANGING_GAME_DEADLINE_MS });
         assert.equal(report.ok, false);
         assert.equal(report.failures[0]?.stage, "entry");
-        assert.match(report.failures[0]?.message ?? "", /deadline/u);
+        assert.match(report.failures[0]?.message ?? "", /exceeded its 1000ms deadline/u);
     } finally {
         fixture.cleanup();
     }
 });
 
-test("an adapter method that never resolves cannot extend the conformance deadline", { timeout: 20_000 }, async () => {
+test("an adapter method that never resolves cannot extend the conformance deadline", { timeout: 5000 }, async () => {
     const entry = WORKING_GAME.replace("reset: () => ({", "reset: () => new Promise(() => {}),\n    unusedResetShape: () => ({");
     const fixture = checkout(entry);
     try {
-        const report = await runPlaytestConformance(fixture.root);
+        const report = await runPlaytestConformance(fixture.root, { deadlineMs: HANGING_GAME_DEADLINE_MS });
         assert.equal(report.ok, false);
         assert.equal(report.failures[0]?.stage, "reset");
-        assert.match(report.failures[0]?.message ?? "", /deadline/u);
+        assert.match(report.failures[0]?.message ?? "", /exceeded its game\.reset deadline/u);
     } finally {
         fixture.cleanup();
     }
