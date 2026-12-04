@@ -153,17 +153,16 @@ typed receipt before the tunnel would cut it off. The task keeps running; the
 same call from the same conversation waits on that same task again, so a
 retry never starts a second run and a dropped connection loses nothing.
 */
-export const HOSTED_REQUEST_DEADLINE_MS = 120_000;
-export const HOSTED_RESPONSE_BUDGET_MS = 100_000;
+const HOSTED_RESPONSE_BUDGET_MS = 100_000;
 /**
 The `_meta` key of a hosted receipt for a command still running.
 */
-export const HOSTED_COMMAND_META_KEY = "autodev/hosted-command";
+const HOSTED_COMMAND_META_KEY = "autodev/hosted-command";
 
 /**
 The answer to a hosted call whose command is still running.
 */
-export function hostedCommandRunningResult(tool: string, taskId: string, elapsedMs: number): JsonRecord {
+function hostedCommandRunningResult(tool: string, taskId: string, elapsedMs: number): JsonRecord {
     const seconds = Math.round(elapsedMs / 1000);
     return {
         content: [
@@ -180,7 +179,7 @@ export function hostedCommandRunningResult(tool: string, taskId: string, elapsed
     };
 }
 
-export function isHostedCommandReceipt(result: unknown): boolean {
+function isHostedCommandReceipt(result: unknown): boolean {
     return isRecord(result) && isRecord(result._meta) && isRecord(result._meta[HOSTED_COMMAND_META_KEY]);
 }
 

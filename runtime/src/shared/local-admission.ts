@@ -16,7 +16,7 @@ import path from "node:path";
 
 import { assertPrivateDirectory, privateRead } from "./private-service-files.ts";
 
-export const MCP_GATEWAY_DIRECTORY = "mcp-gateway";
+const MCP_GATEWAY_DIRECTORY = "mcp-gateway";
 
 /**
 The gateway's private directory inside one installation's home.

@@ -408,7 +408,7 @@ export const OBSERVATION_MAX_ATTEMPTS = 3;
 /**
 Privacy-safe input classes a failed observation pass reports.
 */
-export const commandInputClasses = ["source", "dependencies", "vcs", "excluded_path", "cache"] as const;
+const commandInputClasses = ["source", "dependencies", "vcs", "excluded_path", "cache"] as const;
 
 export const commandInputObservationFailureSchema = z.enum([
     "execution_identity_unavailable",

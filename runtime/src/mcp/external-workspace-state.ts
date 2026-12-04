@@ -257,7 +257,7 @@ export function withStoreWriteLock<T>(codexHome: string, action: () => T): T {
     }
 }
 
-export function writeStore(codexHome: string, store: ExternalWorkspacesStore): string {
+function writeStore(codexHome: string, store: ExternalWorkspacesStore): string {
     ensurePrivateDirectory(mcpGatewayDirectory(codexHome));
     const serialized = JSON.stringify(store, null, 2) + "\n";
     privateWrite(externalWorkspacesFile(codexHome), serialized);
