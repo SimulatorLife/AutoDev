@@ -5,6 +5,7 @@ import type {
     ChatgptGoalOperatorView,
     ChatgptGoalProbeEvidence,
     ChatgptGoalsStatus,
+    ChatgptGoalStatusView,
     ChatgptGoalVerifiedCheckView
 } from "@simulatorlife/autodev-core";
 import React from "react";
@@ -16,6 +17,7 @@ import { DETAIL_PANEL_CLASS } from "../../components/layout/Panel.ts";
 import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
 import { DetailGrid, DetailValue } from "../../components/panels/DetailGrid.ts";
 import { NOT_OBSERVED_LABEL, NOT_OBSERVED_STATUS, StatusBadge, type StatusBadgeStatus } from "../../components/status/StatusBadge.ts";
+import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
 import { ACTION_LINK_CLASS, MONO_META_CLASS, MUTED_BODY_CLASS } from "../../components/ui/text-classes.ts";
 
 export interface ChatgptGoalsPanelProperties {
@@ -31,11 +33,29 @@ function panelStatus(goals: ChatgptGoalsStatus | null): {
     if (goals === null) return { status: NOT_OBSERVED_STATUS, label: NOT_OBSERVED_LABEL };
     const orphanedCount = goals.goals.filter((goal) => goal.orphaned).length;
     const activeCount = goals.goals.filter((goal) => !goal.orphaned && goal.status !== "completed" && goal.status !== "cancelled").length;
-    const activeLabel = activeCount === 0 ? "No active goals" : `${String(activeCount)} active`;
+    // A badge speaks the Console's word, so the count carries the state word
+    // the panel is about rather than the gateway's adjective.
+    const activeLabel = activeCount === 0 ? "No active goals" : `${String(activeCount)} Active goal${activeCount === 1 ? "" : "s"}`;
     return orphanedCount > 0
-        ? { status: "warning", label: `${activeLabel} · ${String(orphanedCount)} orphaned` }
+        ? { status: "warning", label: `${activeLabel} · ${String(orphanedCount)} Orphaned goal${orphanedCount === 1 ? "" : "s"}` }
         : { status: "ready", label: activeLabel };
 }
+
+/**
+The Console's word for a goal's state.
+
+The persisted status belongs to the gateway. A badge that shows it verbatim
+puts the stored contract in front of the operator, so every state is named the
+way the Console names a state everywhere else.
+*/
+const GOAL_STATUS_LABEL: Record<ChatgptGoalStatusView, string> = {
+    open: "In progress",
+    paused: "Paused",
+    blocked: "Blocked",
+    completion_requested: "Completion requested",
+    completed: "Completed",
+    cancelled: "Cancelled"
+};
 
 function goalBadgeStatus(status: ChatgptGoalOperatorView["status"]): StatusBadgeStatus {
     if (status === "completed") return "ready";
@@ -180,7 +200,7 @@ function goalCardHeader(goal: ChatgptGoalOperatorView): React.ReactElement {
         React.createElement("strong", { className: "text-sm" }, goal.title),
         React.createElement(StatusBadge, {
             status: goalBadgeStatus(goal.status),
-            label: goal.status
+            label: GOAL_STATUS_LABEL[goal.status]
         }),
         React.createElement(StatusBadge, {
             status: verificationBadgeStatus(goal.verification.status),
@@ -262,7 +282,7 @@ function goalDetailGrid(goal: ChatgptGoalOperatorView): React.ReactElement {
     );
 }
 
-function historyRow(key: string, label: string, metadata: string, detail?: string | null): React.ReactElement {
+function historyRow(key: string, label: string, metadata: React.ReactNode, detail?: string | null): React.ReactElement {
     return React.createElement(
         "li",
         { key, className: "space-y-1 rounded border border-border p-2" },
@@ -277,7 +297,14 @@ function checkpointRow(checkpoint: ChatgptGoalCheckpointView): React.ReactElemen
     return historyRow(
         `${checkpoint.revision}:${checkpoint.recordedAt}`,
         `Revision ${String(checkpoint.revision)} · ${status} · ${String(checkpoint.progressPercent)}% reported`,
-        `${checkpoint.recordedAt} · Remaining items ${String(checkpoint.remainingWorkCount)} · Passing checks ${String(checkpoint.verifiedCheckCount)}`,
+        // A moment is shown through the Console's one toggle: the reader hears
+        // "2 hours ago" and can open the full date in their own zone.
+        React.createElement(
+            React.Fragment,
+            null,
+            React.createElement(InstantDisplay, { value: checkpoint.recordedAt, label: "Checkpoint recorded" }),
+            ` · Remaining items ${String(checkpoint.remainingWorkCount)} · Passing checks ${String(checkpoint.verifiedCheckCount)}`
+        ),
         checkpoint.progressSummary
     );
 }
@@ -290,22 +317,36 @@ const deliveryEvidenceLabel = {
 
 function dispatchRow(attempt: ChatgptGoalDispatchAttemptView): React.ReactElement {
     const mode = attempt.mode === "automatic" ? "Automatic" : "User-confirmed";
-    const times = [`Requested ${attempt.requestedAt}`];
-    if (attempt.claimedAt) times.push(`Claimed ${attempt.claimedAt}`);
-    if (attempt.settledAt) times.push(`Settled ${attempt.settledAt}`);
-    times.push(attempt.dispatchId);
+    // Every moment is shown through the Console's one toggle, so the reader
+    // hears "2 hours ago" and can open the full date in their own zone.
+    const times: React.ReactNode[] = ["Requested ", React.createElement(InstantDisplay, { value: attempt.requestedAt, label: "Dispatch requested" })];
+    if (attempt.claimedAt) {
+        times.push(" · Claimed ", React.createElement(InstantDisplay, { value: attempt.claimedAt, label: "Dispatch claimed" }));
+    }
+    if (attempt.settledAt) {
+        times.push(" · Settled ", React.createElement(InstantDisplay, { value: attempt.settledAt, label: "Dispatch settled" }));
+    }
+    times.push(" · ", attempt.dispatchId);
     const evidence = attempt.deliveryEvidence ? ` · ${deliveryEvidenceLabel[attempt.deliveryEvidence]}` : "";
-    return historyRow(
-        attempt.dispatchId,
-        `${mode} · ${attempt.status}${evidence} · revision ${String(attempt.revision)}`,
-        times.join(" · "),
-        attempt.reason
-    );
+    return historyRow(attempt.dispatchId, `${mode} · ${attempt.status}${evidence} · revision ${String(attempt.revision)}`, times, attempt.reason);
 }
 
 function checkRow(check: ChatgptGoalVerifiedCheckView): React.ReactElement {
     const source = check.source === "gateway_command" ? "Commands" : "XACPX validator";
-    const metadata = check.invalidatedAt ? `Observed ${check.observedAt} · Invalidated ${check.invalidatedAt}` : `Observed ${check.observedAt}`;
+    const metadata = React.createElement(
+        React.Fragment,
+        null,
+        "Observed ",
+        React.createElement(InstantDisplay, { value: check.observedAt, label: "Check observed" }),
+        check.invalidatedAt
+            ? React.createElement(
+                  React.Fragment,
+                  null,
+                  " · Invalidated ",
+                  React.createElement(InstantDisplay, { value: check.invalidatedAt, label: "Check invalidated" })
+              )
+            : null
+    );
     const stale = check.stale ? " · stale" : "";
     return historyRow(check.id, `${check.name} · ${source} · ${check.outcome}${stale}`, metadata, check.detail);
 }
@@ -390,7 +431,11 @@ const probeAmbiguityLabel = {
 } as const satisfies Record<Exclude<NonNullable<ChatgptGoalProbeEvidence["widgetBridgeAmbiguity"]>["reason"], "rpc_error">, string>;
 
 function probeTimestamp(timestamp: string | null | undefined): React.ReactNode {
-    return timestamp ? React.createElement("time", { dateTime: timestamp }, timestamp) : PROBE_NOT_RECORDED;
+    // A moment is shown through the Console's one toggle, never as the value
+    // the service stored.
+    return timestamp === null || timestamp === undefined || timestamp.trim() === ""
+        ? PROBE_NOT_RECORDED
+        : React.createElement(InstantDisplay, { value: timestamp, label: "Probe" });
 }
 
 function diagnosticProbeCard(probe: ChatgptGoalProbeEvidence): React.ReactElement {

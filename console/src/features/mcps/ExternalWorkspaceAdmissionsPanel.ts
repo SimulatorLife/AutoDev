@@ -28,16 +28,18 @@ function admissionsStatus(admissions: ExternalWorkspaceAdmissionsStatus | null):
     readonly label: string;
 } {
     if (admissions === null) return { status: NOT_OBSERVED_STATUS, label: NOT_OBSERVED_LABEL };
+    // A badge speaks the Console's word, so a count carries the state word the
+    // panel is about rather than the gateway's adjective.
     if (admissions.bindings.length > 0) {
         return {
             status: "ready",
-            label: `${String(admissions.bindings.length)} active`
+            label: `${String(admissions.bindings.length)} Active binding${admissions.bindings.length === 1 ? "" : "s"}`
         };
     }
     if (admissions.pending.length > 0) {
         return {
             status: "warning",
-            label: `${String(admissions.pending.length)} pending`
+            label: `${String(admissions.pending.length)} Pending request${admissions.pending.length === 1 ? "" : "s"}`
         };
     }
     return { status: "ready", label: "No active bindings" };

@@ -11,7 +11,7 @@ import { fetchChatgptGoals } from "../src/lib/server/control-api.ts";
 
 test("ChatgptGoalsPanel renders active goals, budgets, gateway-verified checks, and reconciliation controls", () => {
     const html = renderToStaticMarkup(React.createElement(ChatgptGoalsPanel, { goals: STATUS }));
-    assert.match(html, /data-chatgpt-goals-status="1 active"/u);
+    assert.match(html, /data-chatgpt-goals-status="1 Active goal"/u);
     assert.match(html, /Harden ChatGPT goal lifecycle/u);
     assert.match(html, /Original objective/u);
     assert.match(html, /Preserve workspace ownership while verifying goal completion/u);
@@ -40,7 +40,9 @@ test("ChatgptGoalsPanel renders active goals, budgets, gateway-verified checks, 
     assert.match(html, /<summary[^>]*>Goal history<\/summary>/u);
     assert.match(html, /Continuation attempts/u);
     assert.match(html, /Message acknowledgment timed out/u);
-    assert.match(html, /Claimed 2026-12-02T20:55:02\.000Z/u);
+    // The moment is shown through the Console's one toggle, and the
+    // machine-readable value stays on the element.
+    assert.match(html, /Claimed <time dateTime="2026-12-02T20:55:02\.000Z"/u);
     assert.match(html, /Host rejected the earlier continuation/u);
     assert.match(html, /Checkpoint history/u);
     assert.match(html, /Remaining items 1 · Passing checks 1/u);
@@ -92,7 +94,7 @@ test("ChatgptGoalsPanel counts current bound goals separately from retained reco
         renderToStaticMarkup(React.createElement(ChatgptGoalsPanel, { goals: { ...STATUS, goals } }));
 
     const mixed = render([current, completed, cancelled, orphaned]);
-    assert.match(mixed, /data-chatgpt-goals-status="1 active · 1 orphaned"/u);
+    assert.match(mixed, /data-chatgpt-goals-status="1 Active goal · 1 Orphaned goal"/u);
     assert.match(mixed, /Finished goal record/u);
     assert.match(mixed, /Cancelled goal record/u);
     const retained = render([completed, cancelled]);

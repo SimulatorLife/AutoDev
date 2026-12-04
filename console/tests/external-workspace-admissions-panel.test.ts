@@ -42,7 +42,7 @@ test("external workspace admissions panel renders active bindings, pending reque
             roles: ["orchestrator", "reviewer"]
         })
     );
-    assert.match(html, /data-external-workspace-admissions-status="1 active"/u);
+    assert.match(html, /data-external-workspace-admissions-status="1 Active binding"/u);
     assert.match(html, /0123456789abcdef01234567/u);
     assert.match(html, /\/Users\/operator\/Projects\/other-repo/u);
     assert.match(html, /fedcba9876543210fedcba98/u);
