@@ -10,7 +10,8 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 
 import { chatgptSupergatewayEnvironment } from "../src/config/render-chatgpt-supergateway.ts";
 import { externalMcpBackend } from "../src/mcp/chatgpt-filesystem-sandbox.ts";
-import { probeEmptyXacpxPeerList, withXacpxDiscoveryProbe } from "../src/xacpx/discovery-probe.ts";
+import { probeEmptyXacpxPeerList } from "../src/shared/xacpx-peer-listing.ts";
+import { withXacpxDiscoveryProbe } from "../src/xacpx/discovery-probe.ts";
 
 const repositoryRoot = fileURLToPath(new URL("../../", import.meta.url));
 

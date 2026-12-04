@@ -23,9 +23,9 @@ import {
     PLAYTESTS_ADAPTER_METHODS
 } from "@simulatorlife/autodev-core";
 
+import { errorMessage } from "../shared/error-message.ts";
 import { createGenericAdapter, type GenericAdapter, GenericAdapterError, type GenericAdapterOptions } from "./generic-adapter.ts";
 import { JsonLineFramer } from "./jsonl-framer.ts";
-import { errorMessage } from "../shared/error-message.ts";
 
 const GAME_METHOD_PREFIX_PATTERN = /^game\./u;
 

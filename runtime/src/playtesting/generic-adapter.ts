@@ -26,8 +26,8 @@ import {
     resolvePlaytestAdapterBinding
 } from "@simulatorlife/autodev-core";
 
-import { playtestManifestHash } from "./hash-chain.ts";
 import { errorMessage } from "../shared/error-message.ts";
+import { playtestManifestHash } from "./hash-chain.ts";
 
 const GAME_METHOD_PREFIX_PATTERN = /^game\./u;
 

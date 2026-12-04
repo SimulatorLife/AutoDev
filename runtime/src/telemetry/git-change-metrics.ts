@@ -8,9 +8,9 @@ commit actually contains -- and a proxy would let a commit of nine empty
 files look like a large one.
 */
 
+import { type GitCommitActor, gitCommitActorFromEmail } from "../shared/git-commit-identity.ts";
 import { mapConcurrentOrdered } from "../shared/map-concurrent-ordered.ts";
 import { runCommand } from "../shared/subprocess.ts";
-import { type GitCommitActor, gitCommitActorFromEmail } from "./git-commit-identity.ts";
 
 const GIT_TIMEOUT_MS = 10_000;
 const COMMIT_PATTERN = /^[0-9a-f]{40}$/iu;

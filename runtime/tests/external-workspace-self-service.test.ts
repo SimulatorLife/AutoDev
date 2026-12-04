@@ -29,23 +29,12 @@ import { CommandScheduler } from "../src/mcp/command-scheduler.ts";
 import { commandWorkspaceKey } from "../src/mcp/commands-execution.ts";
 import { createWorkspaceLease } from "../src/mcp/commands-main.ts";
 import { createExternalProjectPolicy } from "../src/mcp/external-project-policy.ts";
-import {
-    admitExternalWorkspace,
-    readExternalWorkspaceState,
-    resolveSelectedExternalWorkspace,
-    revokeExternalWorkspace,
-    selectExternalWorkspace
-} from "../src/mcp/external-workspace-admission.ts";
-import {
-    createGatewayAdmission,
-    ensureLocalAdmission,
-    gatewayXacpxCoordinatorSession,
-    issueLaunchGrant,
-    mcpGatewayDirectory,
-    readLocalAdmission
-} from "../src/mcp/gateway-admission.ts";
+import { admitExternalWorkspace, revokeExternalWorkspace } from "../src/mcp/external-workspace-admission.ts";
+import { readExternalWorkspaceState, resolveSelectedExternalWorkspace, selectExternalWorkspace } from "../src/mcp/external-workspace-state.ts";
+import { createGatewayAdmission, ensureLocalAdmission, gatewayXacpxCoordinatorSession, issueLaunchGrant } from "../src/mcp/gateway-admission.ts";
 import { SESSION_GRANT_META_KEY, SESSION_GRANT_TTL_MS } from "../src/mcp/session-grant.ts";
 import { createWorkspaceControlServer, nominatedWorkspacePaths, WORKSPACE_CONTROL_TOOLS } from "../src/mcp/workspace-control.ts";
+import { mcpGatewayDirectory, readLocalAdmission } from "../src/shared/local-admission.ts";
 import { openXacpxCoordinatorJournal, xacpxCoordinatorJournalDirectory } from "../src/xacpx/coordinator-journal.ts";
 
 const A = "1234567890abcdef12345678";

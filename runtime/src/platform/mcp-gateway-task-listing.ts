@@ -8,7 +8,6 @@ import { homedir } from "node:os";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { ErrorCode, ListTasksResultSchema, McpError } from "@modelcontextprotocol/sdk/types.js";
-import { isRecord } from "@simulatorlife/autodev-core";
 
 import { qualifiedToolNames } from "../config/render-chatgpt-supergateway.ts";
 import { inspectLiveMcpInventory } from "../mcp/chatgpt-supergateway-probe.ts";
@@ -16,14 +15,15 @@ import { resolveGatewayClient } from "../mcp/gateway-client.ts";
 import { SESSION_GRANT_META_KEY } from "../mcp/session-grant.ts";
 import { closeToolDiscoverySession, listPaginatedMcpTools } from "../mcp/tool-discovery.ts";
 import { WORKSPACE_CONTROL_SERVER } from "../mcp/workspace-control.ts";
+import { isRecord } from "../shared/core-contract.ts";
 import { roleContract } from "../shared/execution-contract.ts";
 import { writeLine } from "../shared/output.ts";
 import { privateRead } from "../shared/private-service-files.ts";
 import { compareStrings } from "../shared/sorting.ts";
 import { MCP_SERVER_COMMANDS, MCP_SERVER_XACPX } from "../shared/tool-names.ts";
 import { isUnixSocketListening } from "../shared/unix-socket-ownership.ts";
+import { probeEmptyXacpxPeerList } from "../shared/xacpx-peer-listing.ts";
 import { resolveXacpxOrchestrationSocketPath } from "../shared/xacpx-socket-path.ts";
-import { probeEmptyXacpxPeerList } from "../xacpx/discovery-probe.ts";
 import { missingRequiredXacpxTools } from "./mcp-gateway-policy-review.ts";
 import { mcpGatewayAuthPaths, readInstalledMcpGatewayConfig, readMcpGatewayState } from "./mcp-gateway-service.ts";
 

@@ -13,8 +13,8 @@ import {
     observedLabel,
     observedWorkspace
 } from "../shared/native-session-observation.ts";
+import { postRuntimeObservation } from "../shared/runtime-observation.ts";
 import { extractHookContext, parseHookPayload } from "./hook-payload.ts";
-import { postRuntimeObservation } from "./runtime-observation.ts";
 
 /**
 The client a host's own hook projection declares with `--client=<marker>`.

@@ -242,8 +242,9 @@ The Seatbelt profile one command runs under.
 Intentionally narrower than the language-server profile: no blanket host
 file reads, no Mach services, no host IPC and no general network. Every
 descendant inherits the profile, so a command's own children cannot widen
-it. The only network entitlement is a single loopback port -- the registry
-proxy -- and only for the execution class that needs it.
+it. The network entitlements are a single loopback port -- the registry
+proxy -- for the commands that need it, and local IPC for commands that
+declare `allowsLocalListening`.
 */
 export function commandSandboxProfile(
     workspace: string,
@@ -258,6 +259,11 @@ export function commandSandboxProfile(
     Workspace-relative paths the command may neither read nor write.
     */
         readonly isolatedPaths?: readonly string[];
+        /**
+    Loopback TCP and Unix sockets inside `scratch` may be bound, accepted
+    and connected to.
+    */
+        readonly allowsLocalListening?: boolean;
     } = {}
 ): string {
     const readRoots = commandSandboxReadRoots(workspace, scratch, cache, toolchainRoots);
@@ -276,14 +282,17 @@ export function commandSandboxProfile(
             [
                 ...readRoots.map(subtree),
                 ...(observationCacheRoot ? [subtree(observationCacheRoot)] : []),
-                ...["/dev/null", "/dev/random", "/dev/urandom", "/private/etc/localtime"].map(literal)
+                ...["/dev/null", "/dev/random", "/dev/urandom", "/private/etc/localtime"].map(literal),
+                // A process's own open descriptors; reopening one grants nothing new.
+                subtree("/dev/fd")
             ].join(" ") +
             ")",
         "(allow file-write* " +
             [
                 ...(options.readOnly ? [] : [subtree(workspace), subtree(scratch), subtree(cache)]),
                 ...(observationCacheRoot ? [subtree(observationCacheRoot)] : []),
-                literal("/dev/null")
+                literal("/dev/null"),
+                subtree("/dev/fd")
             ].join(" ") +
             ")",
         // Workspace files can contain secrets too. Never grant dotenv/registry
@@ -320,6 +329,17 @@ export function commandSandboxProfile(
         rules.push(
             `(allow network-outbound (remote ip "localhost:${options.registryPort}"))`,
             `(allow network-inbound (remote ip "localhost:${options.registryPort}"))`
+        );
+    }
+    if (options.allowsLocalListening) {
+        // Seatbelt's `ip` filters accept only `*` or `localhost` as the host,
+        // so `localhost:*` is the narrowest loopback rule that parses. Unix
+        // sockets stay inside this execution's private scratch.
+        rules.push(
+            '(allow network-bind network-inbound (local ip "localhost:*"))',
+            '(allow network-outbound (remote ip "localhost:*"))',
+            "(allow network-bind network-inbound network-outbound (local unix-socket " + subtree(scratch) + "))",
+            "(allow network-outbound (remote unix-socket " + subtree(scratch) + "))"
         );
     }
     return rules.join("\n");
@@ -508,6 +528,7 @@ export function prepareCommand(
                 ...(registryPort && { registryPort }),
                 ...(definition.concurrency === "read_only" && { readOnly: true }),
                 ...(definition.isolatedPaths?.length && { isolatedPaths: definition.isolatedPaths }),
+                ...(definition.allowsLocalListening && { allowsLocalListening: true }),
                 ...(scope.inputRevisionCacheRoot && {
                     observationCacheRoot: scope.inputRevisionCacheRoot
                 })

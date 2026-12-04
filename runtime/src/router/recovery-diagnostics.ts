@@ -6,7 +6,12 @@ import { lstatSync } from "node:fs";
 import path from "node:path";
 
 import { type CommandLeaseReport, inspectCommandLeases } from "../mcp/commands-main.ts";
-import { type CoordinatorJournalSummary, listCoordinatorJournals, xacpxCoordinatorJournalDirectory } from "../xacpx/coordinator-journal.ts";
+import {
+    coordinatorJournalDirectory,
+    type CoordinatorJournalSummary,
+    isDirtyCoordinatorJournal,
+    listCoordinatorJournalSummaries
+} from "./xacpx-journal.ts";
 
 export interface RecoveryDiagnosticsReport {
     readonly summary: {
@@ -21,10 +26,8 @@ export interface RecoveryDiagnosticsReport {
 
 export function collectRecoveryDiagnostics(codexHome: string, isDirtyOnly = false): RecoveryDiagnosticsReport {
     const runDirectory = path.join(codexHome, "run");
-    const allCoordinators = listCoordinatorJournals(xacpxCoordinatorJournalDirectory(codexHome));
-    const xacpxCoordinators = isDirtyOnly
-        ? allCoordinators.filter((entry) => entry.mayHaveExecuted || entry.recoveryState !== "none")
-        : allCoordinators;
+    const allCoordinators = listCoordinatorJournalSummaries(coordinatorJournalDirectory(codexHome));
+    const xacpxCoordinators = isDirtyOnly ? allCoordinators.filter(isDirtyCoordinatorJournal) : allCoordinators;
     let commandLeases: CommandLeaseReport[] = [];
     try {
         if (lstatSync(runDirectory).isDirectory()) {

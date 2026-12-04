@@ -5,8 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
+import { gitCommitActorFromEmail, gitCommitIdentity } from "../src/shared/git-commit-identity.ts";
 import { listCommitsInRange, measureGitCommitChanges, parseChangeStatuses, parseNumstat } from "../src/telemetry/git-change-metrics.ts";
-import { gitCommitActorFromEmail, gitCommitIdentity } from "../src/telemetry/git-commit-identity.ts";
 
 function execGit(root: string, arguments_: readonly string[], options: { readonly env?: NodeJS.ProcessEnv } = {}): string {
     const environment: NodeJS.ProcessEnv = { ...process.env };

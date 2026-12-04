@@ -37,10 +37,10 @@ import {
     withObservationSchemaHash
 } from "../playtesting/hash-chain.ts";
 import { PLAYTESTS_BUILTIN_POLICY_IDS } from "../playtesting/policies.ts";
+import { errorMessage } from "../shared/error-message.ts";
 import { unsupportedChoice } from "./command-choice.ts";
 import { formatConformanceReport, runPlaytestConformance } from "./playtest-conformance.ts";
 import { PLAYTESTS_SCAFFOLD_BODY_COUNT, scaffoldAdapterModule, scaffoldBinding } from "./playtest-scaffold.ts";
-import { errorMessage } from "../shared/error-message.ts";
 
 export const PLAYTESTS_SUBCOMMANDS = ["init", "check", "conformance"] as const;
 export const PLAYTESTS_CONFIG_FILE = "playtest.config.json";

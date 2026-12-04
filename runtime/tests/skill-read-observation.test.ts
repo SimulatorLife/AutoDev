@@ -7,11 +7,12 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { CODEX_HOST_ARGUMENT } from "../src/hooks/hook-payload.ts";
 import { reportSkillRead } from "../src/hooks/skill-read-telemetry.ts";
-import { ensureLocalAdmission, readLocalAdmission } from "../src/mcp/gateway-admission.ts";
+import { ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
 import { handleRequest } from "../src/router/http.ts";
 import { getDefaultUsageTracker, safePrivacyWorkspace } from "../src/router/usage.ts";
+import { CODEX_HOST_ARGUMENT } from "../src/shared/codex-host-argument.ts";
+import { readLocalAdmission } from "../src/shared/local-admission.ts";
 import { SKILL_READ_EVENTS_PATH } from "../src/shared/skill-read-observation.ts";
 
 const REPO_ROOT = fileURLToPath(new URL("../..", import.meta.url));

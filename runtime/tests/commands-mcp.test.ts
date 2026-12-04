@@ -1157,6 +1157,59 @@ test(
     }
 );
 
+test(
+    "a command that serves local IPC listens on loopback and in its own scratch, and nowhere else",
+    { skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec"), timeout: 30_000 },
+    async () => {
+        // A short root: macOS socket paths are limited to 104 bytes.
+        const root = realpathSync(mkdtempSync("/tmp/autodev-listen-"));
+        try {
+            const scope = scopeFixture(root);
+            const node = realpathSync(process.execPath);
+            const nodeScope: ApprovedCommandScope = {
+                ...scope,
+                toolchainRoots: [...scope.toolchainRoots, path.dirname(node)],
+                executables: { ...scope.executables, node }
+            };
+            // Each probe binds, connects and reports what happened, never throws.
+            const script = [
+                'const net = require("node:net"), path = require("node:path");',
+                "const probe = (address) => new Promise((resolve) => {",
+                "  const server = net.createServer((socket) => socket.end(\"pong\"));",
+                '  server.once("error", (error) => resolve(error.code));',
+                "  server.listen(address, () => {",
+                "    const client = net.connect(typeof address === \"string\" ? address : server.address().port, \"127.0.0.1\");",
+                '    client.once("error", (error) => { server.close(); resolve("connect:" + error.code); });',
+                '    client.on("data", (data) => { server.close(); resolve(String(data)); });',
+                "  });",
+                "});",
+                "(async () => {",
+                "  const loopback = await probe({ host: \"127.0.0.1\", port: 0 });",
+                '  const scratch = await probe(path.join(process.env.TMPDIR, "s.sock"));',
+                '  const workspace = await probe(path.join(process.cwd(), "w.sock"));',
+                "  process.stdout.write(JSON.stringify({ loopback, scratch, workspace }));",
+                "})();"
+            ].join("\n");
+            const listening = { ...fixture, executable: "node", args: ["-e", script], timeoutMs: 10_000, allowsLocalListening: true };
+            const allowed = await runApprovedCommand("fixture", listening, listening.args, nodeScope, new AbortController().signal);
+            assert.equal(allowed.status, "succeeded", allowed.stderr);
+            assert.deepEqual(JSON.parse(allowed.stdout), { loopback: "pong", scratch: "pong", workspace: "EPERM" });
+
+            const { allowsLocalListening: _, ...confined } = listening;
+            const denied = await runApprovedCommand("fixture", confined, confined.args, nodeScope, new AbortController().signal);
+            assert.equal(denied.status, "succeeded", denied.stderr);
+            assert.deepEqual(JSON.parse(denied.stdout), { loopback: "EPERM", scratch: "EPERM", workspace: "EPERM" });
+        } finally {
+            rmSync(root, { recursive: true, force: true });
+        }
+    }
+);
+
+test("only a validation command may serve local IPC", () => {
+    const definition = { ...fixture, executionClass: "workspace_mutation", allowsLocalListening: true };
+    assert.throws(() => parseCommandCatalogue({ version: 1, commands: { definition } }), /Only validation commands may serve local IPC/u);
+});
+
 test("the command profile denies the network, the host and the credentials", () => {
     const profile = commandSandboxProfile("/workspace", "/scratch", "/cache", ["/toolchain"]);
     assert.match(profile, /\(deny default\)/u);
@@ -1897,6 +1950,13 @@ test("the installed catalogue is a valid, generic catalogue", () => {
             definition.description
         );
     }
+    // Only the regression suite starts real local servers.
+    assert.deepEqual(
+        Object.entries(parsed.commands)
+            .filter(([, definition]) => definition.allowsLocalListening)
+            .map(([id]) => id),
+        ["test"]
+    );
     const ids = Object.keys(parsed.commands);
     for (const required of [
         "install_dependencies",

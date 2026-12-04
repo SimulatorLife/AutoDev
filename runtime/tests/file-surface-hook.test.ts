@@ -7,7 +7,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { evaluateFileSurfaceHook } from "../src/hooks/file-surface.ts";
-import { CODEX_HOST_ARGUMENT } from "../src/hooks/hook-payload.ts";
+import { CODEX_HOST_ARGUMENT } from "../src/shared/codex-host-argument.ts";
 
 const hookPath = fileURLToPath(new URL("../src/hooks/file-surface.ts", import.meta.url));
 

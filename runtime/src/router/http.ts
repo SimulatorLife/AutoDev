@@ -60,9 +60,9 @@ import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { isDirectory, parseTurnMetadataJson, WORKSPACE_KEYS } from "@simulatorlife/autodev-runtime/shared/resolve-workspace";
 
 import { didHandleControlApiRequest, setControlApiLiveAgentCountsSource, setControlApiProviderHealthSource } from "../control-api/request-handler.ts";
-import { readLocalAdmission } from "../mcp/gateway-admission.ts";
 import { didRestoreProviderModelDiscoveryPersistence, providerModelDiscoveryPersistenceSnapshot } from "../providers/model-discovery.ts";
 import { providerCapabilities } from "../shared/execution-contract.ts";
+import { readLocalAdmission } from "../shared/local-admission.ts";
 import {
     NATIVE_SESSION_EVENT_LIMIT,
     NATIVE_SESSION_EVENTS_PATH,

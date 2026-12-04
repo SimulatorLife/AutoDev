@@ -27,11 +27,12 @@ import {
 import { isRecord, safeAutoDevelopmentSessionId } from "@simulatorlife/autodev-core";
 
 import { isEntryPoint } from "../shared/entry-point.ts";
+import { errorMessage } from "../shared/error-message.ts";
+import { readLocalAdmission } from "../shared/local-admission.ts";
 import { writeErrorLine } from "../shared/output.ts";
-import { issueLaunchGrant, localSurfaceUrl, readLocalAdmission } from "./gateway-admission.ts";
+import { issueLaunchGrant, localSurfaceUrl } from "./gateway-admission.ts";
 import { remoteTransportErrorMessage } from "./remote-transport.ts";
 import { SESSION_GRANT_META_KEY, SESSION_GRANT_TTL_MS, verifySessionGrant } from "./session-grant.ts";
-import { errorMessage } from "../shared/error-message.ts";
 
 /**
 A grant the launching Runtime issued for this session.

@@ -6,8 +6,8 @@ import { join, relative } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { CODEX_HOST_ARGUMENT } from "@simulatorlife/autodev-runtime/hooks/hook-payload";
 import { generateRepositoryRulesync, writeCodexUserHooks } from "@simulatorlife/autodev-runtime/platform/install-materializer";
+import { CODEX_HOST_ARGUMENT } from "@simulatorlife/autodev-runtime/shared/codex-host-argument";
 import { parse } from "smol-toml";
 
 import { compareText } from "./support/ordering.ts";

@@ -8,7 +8,7 @@ import test from "node:test";
 import { didHandleControlApiDiagnosticsRequest, setControlApiDiagnosticsRouterStatusSource } from "../src/control-api/diagnostics.ts";
 import { didHandleControlApiRequest, setControlApiDiagnosticsHandler } from "../src/control-api/request-handler.ts";
 import { createBrowserEnrollmentStore } from "../src/mcp/chatgpt-browser-enrollments.ts";
-import { mcpGatewayDirectory } from "../src/mcp/gateway-admission.ts";
+import { mcpGatewayDirectory } from "../src/shared/local-admission.ts";
 import { chatgptConversationDigest } from "../src/shared/native-session-observation.ts";
 import { makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
 

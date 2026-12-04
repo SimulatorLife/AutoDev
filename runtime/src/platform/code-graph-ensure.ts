@@ -18,13 +18,13 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { isRecord } from "@simulatorlife/autodev-core";
 import { atomicWriteSync, physicalPath } from "@simulatorlife/autodev-data/files";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { resolveCodeGraphContextBinary } from "@simulatorlife/autodev-runtime/shared/executables";
 import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 
 import { codeGraphWorkspaceEnvironment } from "../shared/code-graph-workspace.ts";
+import { isRecord } from "../shared/core-contract.ts";
 import { ensurePrivateDirectory, privateRead, privateWrite } from "../shared/private-service-files.ts";
 import { tryAcquireRuntimeDirectoryLease } from "../shared/runtime-directory-lease.ts";
 import { compareStrings } from "../shared/sorting.ts";

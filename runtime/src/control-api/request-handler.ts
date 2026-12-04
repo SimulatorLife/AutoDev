@@ -170,13 +170,8 @@ import {
     listGatewayOperatorGoals
 } from "../mcp/chatgpt-goal-operator.ts";
 import { hasGoalContinuationWidget } from "../mcp/chatgpt-goal-ui.ts";
-import {
-    admitExternalWorkspace,
-    ExternalWorkspaceAdmissionError,
-    readExternalWorkspaceState,
-    revokeExternalWorkspace,
-    toBindingView
-} from "../mcp/external-workspace-admission.ts";
+import { admitExternalWorkspace, revokeExternalWorkspace } from "../mcp/external-workspace-admission.ts";
+import { ExternalWorkspaceAdmissionError, readExternalWorkspaceState, toBindingView } from "../mcp/external-workspace-state.ts";
 import { WORKSPACE_CONTROL_SERVER } from "../mcp/workspace-control.ts";
 import type { PlaytestRunControl } from "../playtesting/run-control.ts";
 import { getDefaultPlaytestRunControl } from "../playtesting/run-control-service.ts";

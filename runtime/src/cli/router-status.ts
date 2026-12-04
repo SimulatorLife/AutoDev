@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 
 import { type RouterProviderRuntimeStatus, type RouterRuntimeStatus } from "@simulatorlife/autodev-runtime/router/status";
+import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 
 import { fetchRouterStatus } from "./router-status-client.ts";
-import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 
 let body: RouterRuntimeStatus;
 try {

@@ -21,7 +21,8 @@ import { chatgptGoalSetInputSchema, chatgptGoalUpdateInputSchema, createChatgptG
 import { commandWorkspaceKey } from "../src/mcp/commands-execution.ts";
 import { createWorkspaceLease } from "../src/mcp/commands-main.ts";
 import { admitExternalWorkspace } from "../src/mcp/external-workspace-admission.ts";
-import { ensureLocalAdmission, gatewayXacpxCoordinatorSession, mcpGatewayDirectory } from "../src/mcp/gateway-admission.ts";
+import { ensureLocalAdmission, gatewayXacpxCoordinatorSession } from "../src/mcp/gateway-admission.ts";
+import { mcpGatewayDirectory } from "../src/shared/local-admission.ts";
 import { openXacpxCoordinatorJournal, xacpxCoordinatorJournalDirectory } from "../src/xacpx/coordinator-journal.ts";
 
 async function withControlServer(codexHome: string, token: string, run: (baseUrl: string) => Promise<void>): Promise<void> {

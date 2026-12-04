@@ -4,16 +4,16 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
+import { admitExternalWorkspace, revokeExternalWorkspace } from "../src/mcp/external-workspace-admission.ts";
 import {
-    admitExternalWorkspace,
     ExternalWorkspaceAdmissionError,
     externalWorkspacesFile,
     readExternalWorkspaceState,
     recordPendingExternalAdmission,
-    resolveExternalWorkspaceGrant,
-    revokeExternalWorkspace
-} from "../src/mcp/external-workspace-admission.ts";
-import { ensureLocalAdmission, readLocalAdmission } from "../src/mcp/gateway-admission.ts";
+    resolveExternalWorkspaceGrant
+} from "../src/mcp/external-workspace-state.ts";
+import { ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
+import { readLocalAdmission } from "../src/shared/local-admission.ts";
 
 const FIRST = "1234567890abcdef12345678";
 const SECOND = "abcdef1234567890abcdef12";

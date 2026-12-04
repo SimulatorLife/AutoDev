@@ -31,10 +31,10 @@ import {
 } from "@simulatorlife/autodev-core";
 import { isPathWithin } from "@simulatorlife/autodev-data/files";
 
+import { errorMessage } from "../shared/error-message.ts";
 import { type CommandOptions, runCheckedCommandSync } from "../shared/subprocess.ts";
 import type { PlaytestAdapterExit, PlaytestAdapterStreams } from "./adapter-client.ts";
 import { type ApprovedPlaytestDefinition, loadApprovedPlaytestDefinition } from "./approved-config.ts";
-import { errorMessage } from "../shared/error-message.ts";
 
 const SHA_PATTERN = /^(?:[a-f\d]{40}|[a-f\d]{64})$/iu;
 const RUN_ID_PATTERN = /^[A-Za-z\d][A-Za-z\d._:-]{0,127}$/u;

@@ -26,7 +26,7 @@ import path from "node:path";
 import { z } from "zod";
 
 import type { CommandSchedulerQuiescence } from "../mcp/command-scheduler.ts";
-import { mcpGatewayDirectory } from "../mcp/gateway-admission.ts";
+import { mcpGatewayDirectory } from "../shared/local-admission.ts";
 import { privateRead, privateWrite } from "../shared/private-service-files.ts";
 
 const REPLACEMENT_DRAIN_SIGNAL = "SIGUSR2";

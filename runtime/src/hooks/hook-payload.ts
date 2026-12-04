@@ -4,6 +4,7 @@ Antigravity (`agy`), GitHub Copilot CLI, and MiniMax Code (`mcode`).
 */
 
 import { isRecord } from "@simulatorlife/autodev-core";
+import { CODEX_HOST_ARGUMENT } from "@simulatorlife/autodev-runtime/shared/codex-host-argument";
 import { MCODE_NATIVE_TOOL_NAMES } from "@simulatorlife/autodev-runtime/shared/tool-names";
 
 export interface NormalizedHookToolCall {
@@ -31,11 +32,6 @@ the hook can check:
   policies never apply to it.
 */
 export type HookSessionOrigin = "runtime" | "enrolled_root" | "unmanaged";
-
-/**
-The argument AutoDev's Codex hook projection appends to every hook command.
-*/
-export const CODEX_HOST_ARGUMENT = "--client=codex";
 
 export interface NormalizedHookContext {
     readonly origin: HookSessionOrigin;

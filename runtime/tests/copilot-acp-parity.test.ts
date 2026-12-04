@@ -11,13 +11,14 @@ import { fileURLToPath } from "node:url";
 import { AGENT_METHODS, AgentApp, CLIENT_METHODS, PROTOCOL_VERSION } from "@agentclientprotocol/sdk";
 
 import { buildAcpProviderLaunchSpec } from "../src/acp/provider-profiles.ts";
-import { ensureLocalAdmission, readLocalAdmission } from "../src/mcp/gateway-admission.ts";
+import { ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
 import { MCP_GRANT_ENV } from "../src/mcp/gateway-client.ts";
 import { verifySessionGrant } from "../src/mcp/session-grant.ts";
 import { COOLDOWNS } from "../src/router/cooldown/index.ts";
 import { RoutingPolicy } from "../src/router/routing.ts";
 import { ROUTING_POLICY } from "../src/router/routing-state.ts";
 import { roleContract } from "../src/shared/execution-contract.ts";
+import { readLocalAdmission } from "../src/shared/local-admission.ts";
 import { didHandleAcpRoute } from "../src/xacpx/http.ts";
 import { resolveAcpPermissionResponse, XacpxSessionManager } from "../src/xacpx/manager.ts";
 import { startXacpxOrchestrationIpcServer } from "../src/xacpx/orchestration-ipc.ts";

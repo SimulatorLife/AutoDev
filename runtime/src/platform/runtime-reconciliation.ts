@@ -1,8 +1,8 @@
 import { lstatSync, rmSync, unlinkSync } from "node:fs";
 
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
-import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
+import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 
 export type ReconciliationKind = "obsolete-launchagent" | "obsolete-runtime-path" | "obsolete-runtime-hook" | "obsolete-runtime-directory";
 const RECONCILIATION_KINDS: ReadonlySet<string> = new Set([

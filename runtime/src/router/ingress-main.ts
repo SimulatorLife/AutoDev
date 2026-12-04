@@ -8,6 +8,7 @@ Worker code is loaded only in independently spawned child processes.
 import { createServer, type Server } from "node:http";
 
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
+import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 
 import { resolveXacpxOrchestrationSocketPath } from "../shared/xacpx-socket-path.ts";
@@ -15,7 +16,6 @@ import { configuredControlApiListener } from "./control-plane-config.ts";
 import { RouterIngress } from "./ingress.ts";
 import { RouterIngressSupervisor } from "./ingress-control.ts";
 import { recordRouterIngressEvent } from "./telemetry.ts";
-import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 
 export interface RouterIngressProcessHandle {
     ingress: RouterIngress;

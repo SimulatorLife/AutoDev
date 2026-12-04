@@ -6,9 +6,9 @@ import {
     verifyControlApiCompatibility
 } from "@simulatorlife/autodev-runtime/cli/control-api-preflight";
 import { parseNonNegativeInteger } from "@simulatorlife/autodev-runtime/shared/env";
+import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { SERVICE_TEMPORARY_FAILURE_EXIT_CODE } from "@simulatorlife/autodev-runtime/shared/service-lifecycle";
-import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 
 // When launchd starts or restarts `com.codex.model-router` and
 // `com.codex.autodev-console` together, the Console preflight can run before

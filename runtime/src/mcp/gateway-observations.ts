@@ -33,11 +33,12 @@ import {
     type NativeTaskStatus,
     safeAutoDevelopmentSessionId
 } from "@simulatorlife/autodev-core";
-import { safeAutoDevAgentRole, safeAutoDevWorkspaceKey } from "@simulatorlife/autodev-runtime/telemetry/resource-context";
+import { safeAutoDevelopmentAgentRole } from "@simulatorlife/autodev-runtime/shared/execution-contract";
+import { safeAutoDevWorkspaceKey } from "@simulatorlife/autodev-runtime/telemetry/resource-context";
 import { z } from "zod";
 
+import { mcpGatewayDirectory } from "../shared/local-admission.ts";
 import { assertPrivateDirectory, privateRead, privateWrite } from "../shared/private-service-files.ts";
-import { mcpGatewayDirectory } from "./gateway-admission.ts";
 
 const MCP_GATEWAY_OBSERVATIONS_SCHEMA = "autodev-mcp-gateway-observations-v5";
 
@@ -87,7 +88,7 @@ export function gatewayInvocation(invocation: GatewayInvocation): GatewayInvocat
     return {
         server: invocation.server,
         tool: invocation.tool,
-        role: safeAutoDevAgentRole(invocation.role) ?? null,
+        role: safeAutoDevelopmentAgentRole(invocation.role) ?? null,
         workspace: safeAutoDevWorkspaceKey(invocation.workspace) ?? null,
         sessionId: safeAutoDevelopmentSessionId(invocation.sessionId) ?? null
     };

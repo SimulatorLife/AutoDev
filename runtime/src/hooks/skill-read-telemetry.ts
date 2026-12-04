@@ -8,10 +8,10 @@ import process from "node:process";
 
 import { isEntryPoint } from "../shared/entry-point.ts";
 import { observedLabel, observedWorkspace } from "../shared/native-session-observation.ts";
+import { postRuntimeObservation } from "../shared/runtime-observation.ts";
 import { SKILL_READ_EVENTS_PATH, skillReadObservationSchema } from "../shared/skill-read-observation.ts";
 import { identifySkillRead } from "../shared/skill-reads.ts";
 import { extractHookContext, extractHookToolCall, parseHookPayload, pickHookString } from "./hook-payload.ts";
-import { postRuntimeObservation } from "./runtime-observation.ts";
 
 /**
 Stable event identity, bounded independently of host-supplied identifiers.

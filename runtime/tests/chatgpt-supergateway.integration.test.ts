@@ -43,7 +43,7 @@ import { GOAL_UI_CLAIM_TOOL, GOAL_UI_HTML, GOAL_UI_MIME, GOAL_UI_STATUS_TOOL, GO
 import { probeSupergateway } from "../src/mcp/chatgpt-supergateway-probe.ts";
 import { CommandScheduler } from "../src/mcp/command-scheduler.ts";
 import { admitExternalWorkspace } from "../src/mcp/external-workspace-admission.ts";
-import { createGatewayAdmission, ensureLocalAdmission, localAdmissionPaths } from "../src/mcp/gateway-admission.ts";
+import { createGatewayAdmission, ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
 import { WORKSPACE_CONTROL_TOOLS } from "../src/mcp/workspace-control.ts";
 import {
     assertTunnelScope,
@@ -78,6 +78,7 @@ import {
 import { didStopChild } from "../src/shared/bounded-wait.ts";
 import { resolveCocoIndexBinary, resolveCommandOnPath } from "../src/shared/executables.ts";
 import { roleContract } from "../src/shared/execution-contract.ts";
+import { localAdmissionPaths } from "../src/shared/local-admission.ts";
 import { resolveXacpxOrchestrationSocketPath } from "../src/shared/xacpx-socket-path.ts";
 import { startXacpxDiscoveryProbe } from "../src/xacpx/discovery-probe.ts";
 import { XacpxSessionManager } from "../src/xacpx/manager.ts";

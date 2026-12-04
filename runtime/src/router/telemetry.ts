@@ -44,9 +44,10 @@ import {
     type RouterAllocationReason,
     safeAutoDevelopmentSessionId
 } from "@simulatorlife/autodev-core";
+import { safeAutoDevelopmentAgentRole } from "@simulatorlife/autodev-runtime/shared/execution-contract";
 import { readOtlpHeaders, readOtlpMetricEndpoint, readOtlpTraceEndpoint } from "@simulatorlife/autodev-runtime/telemetry/otlp-config";
 import type { ProviderPhaseTiming } from "@simulatorlife/autodev-runtime/telemetry/provider-phases";
-import { safeAutoDevAgentRole, safeAutoDevWorkspaceKey } from "@simulatorlife/autodev-runtime/telemetry/resource-context";
+import { safeAutoDevWorkspaceKey } from "@simulatorlife/autodev-runtime/telemetry/resource-context";
 import { buildOtlpSpanProcessors, registerTracerProvider } from "@simulatorlife/autodev-runtime/telemetry/tracer-provider";
 
 import { SKILL_READ_SOURCE } from "../shared/skill-read-observation.ts";
@@ -384,7 +385,7 @@ function elapsedSeconds(startedAt: number): number {
 }
 
 function metricRole(role: string | null | undefined): string | null {
-    const safeRole = safeAutoDevAgentRole(role);
+    const safeRole = safeAutoDevelopmentAgentRole(role);
     return safeRole && METRIC_AGENT_ROLES.has(safeRole) ? safeRole : null;
 }
 
@@ -750,7 +751,7 @@ function addAutoDevelopmentSpanContext(
 ): void {
     const workspace = safeAutoDevWorkspaceKey(requestContext.workspace?.key);
     if (workspace) attributes[ATTR_AUTODEV_WORKSPACE] = workspace;
-    const role = safeAutoDevAgentRole(requestContext.role);
+    const role = safeAutoDevelopmentAgentRole(requestContext.role);
     if (role) attributes[ATTR_AUTODEV_AGENT_ROLE] = role;
     const sessionId = safeAutoDevelopmentSessionId(requestContext.sessionId);
     if (sessionId) attributes[ATTR_AUTODEV_SESSION_ID] = sessionId;
@@ -817,7 +818,7 @@ export function recordRouterAllocationDecision(options: {
     reason: RouterAllocationReason;
 }): void {
     const provider = sanitizeCategoricalLabel(options.provider);
-    const role = safeAutoDevAgentRole(options.role);
+    const role = safeAutoDevelopmentAgentRole(options.role);
     if (!provider || !role) return;
 
     const attributes: Record<string, string> = {
@@ -883,7 +884,7 @@ export function didRecordSkillReadTelemetry(options: { skill: string; role: stri
         "autodev.skill.name": name,
         "autodev.skill.source": SKILL_READ_SOURCE
     };
-    const role = safeAutoDevAgentRole(options.role);
+    const role = safeAutoDevelopmentAgentRole(options.role);
     if (role) attributes[ATTR_AUTODEV_AGENT_ROLE] = role;
     const workspace = safeAutoDevWorkspaceKey(options.workspace);
     if (workspace) attributes[ATTR_AUTODEV_WORKSPACE] = workspace;

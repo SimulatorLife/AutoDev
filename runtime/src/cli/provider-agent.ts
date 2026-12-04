@@ -12,12 +12,12 @@ import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point"
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { resolveCodexBinary } from "@simulatorlife/autodev-runtime/shared/executables";
 import { declaredRoleNames, hasRoleContract, providerCapabilities, roleContract } from "@simulatorlife/autodev-runtime/shared/execution-contract";
+import { gitCommitIdentityEnv } from "@simulatorlife/autodev-runtime/shared/git-commit-identity";
 import { managedToolchainPath } from "@simulatorlife/autodev-runtime/shared/managed-toolchain";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { readRuntimeSecret, resolveManagedSecret } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
 import { resolveRuntimeSourcePath, resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 import { runCommand } from "@simulatorlife/autodev-runtime/shared/subprocess";
-import { gitCommitIdentityEnv } from "@simulatorlife/autodev-runtime/telemetry";
 
 import { SharedRouterStateClient } from "../router/shared-state-ipc.ts";
 import { ingressControlSocketPath, routerSharedStateSocketPath } from "../shared/router-ingress-client.ts";

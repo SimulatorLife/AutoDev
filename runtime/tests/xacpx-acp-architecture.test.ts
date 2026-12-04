@@ -19,7 +19,7 @@ import { evaluatePreToolUse as evaluateBlockCcc } from "../src/hooks/block-ccc-c
 import { evaluateFileSurfaceHook } from "../src/hooks/file-surface.ts";
 import { extractHookContext, extractHookToolCall } from "../src/hooks/hook-payload.ts";
 import { evaluateRoleSandboxHook } from "../src/hooks/role-sandbox.ts";
-import { ensureLocalAdmission, readLocalAdmission } from "../src/mcp/gateway-admission.ts";
+import { ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
 import { MCP_GRANT_ENV } from "../src/mcp/gateway-client.ts";
 import { resolveMcpCommand } from "../src/mcp/launcher.ts";
 import { verifySessionGrant } from "../src/mcp/session-grant.ts";
@@ -33,6 +33,7 @@ import { ACP_PROVIDER_IDS } from "../src/shared/acp-executors.ts";
 import { autodevHome, autodevStateHome } from "../src/shared/autodev-home.ts";
 import { findMcodeBinary } from "../src/shared/executables.ts";
 import { declaredDelegatedRoleNames, roleContract } from "../src/shared/execution-contract.ts";
+import { readLocalAdmission } from "../src/shared/local-admission.ts";
 import { findPnpmGlobalBinary } from "../src/shared/managed-toolchain.ts";
 import { identifySkillRead } from "../src/shared/skill-reads.ts";
 import { didHandleAcpRoute, XACPX_TURN_OBSERVATION } from "../src/xacpx/http.ts";

@@ -18,8 +18,8 @@ import {
     GithubWorkflowRepository
 } from "@simulatorlife/autodev-data";
 
-import { resolveRuntimeSourceRoot } from "../shared/runtime-source-root.ts";
 import { errorMessage } from "../shared/error-message.ts";
+import { resolveRuntimeSourceRoot } from "../shared/runtime-source-root.ts";
 
 const GITHUB_WORKFLOW_YAML_SOURCE = ".github/workflows";
 const DEFAULT_REPO_ROOT = resolveRuntimeSourceRoot(import.meta.dirname, process.env.AUTODEV_REPO_ROOT);

@@ -14,11 +14,17 @@ domain plus an allowlisted role and provider; it never carries a session id,
 a model id, a path, a URL, or any free text, because a commit is permanent
 and may be pushed. Out-of-allowlist values collapse to `other` rather than
 being written verbatim.
+
+The identity is shared rather than owned by one layer because three peers
+need it: the processes that spawn an agent have to give it the environment it
+commits under, and the observer that reads those commits back has to parse
+the same identity. A copy per layer would be a copy that can disagree about
+which committer an agent has.
 */
 
 import { ANTIGRAVITY_PROVIDERS } from "@simulatorlife/autodev-core";
 
-import { safeAutoDevAgentRole as safeAutoDevelopmentAgentRole } from "./resource-context/index.ts";
+import { safeAutoDevelopmentAgentRole } from "./execution-contract.ts";
 
 const IDENTITY_DOMAIN = "agents.autodev.local";
 const IDENTITY_NAME_PREFIX = "AutoDev Agent";

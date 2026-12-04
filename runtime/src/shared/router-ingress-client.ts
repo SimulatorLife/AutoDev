@@ -2,8 +2,8 @@ import { createHash } from "node:crypto";
 import { request as httpRequest } from "node:http";
 import path from "node:path";
 
-import type { XacpxOperatorRecoveryRequest } from "./xacpx-recovery-contract.ts";
 import { errorMessage } from "./error-message.ts";
+import type { XacpxOperatorRecoveryRequest } from "./xacpx-recovery-contract.ts";
 
 // Increment when the stable ingress must be replaced to support a new
 // required ownership, listener, shared-state RPC or lifecycle contract.

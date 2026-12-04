@@ -12,12 +12,12 @@ import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 
-import type { ChatgptTunnelStatus } from "@simulatorlife/autodev-core";
 import { writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 import satisfies from "semver/functions/satisfies.js";
 import { z } from "zod";
 
 import { parseCliVersion } from "../shared/cli-version.ts";
+import type { ChatgptTunnelStatus } from "../shared/core-contract.ts";
 import { isEntryPoint } from "../shared/entry-point.ts";
 import { resolveCommandOnPath } from "../shared/executables.ts";
 import { didDeleteKeychainSecret, readKeychainSecret, writeKeychainSecret } from "../shared/runtime-secrets.ts";

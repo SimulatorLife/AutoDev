@@ -6,9 +6,9 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { CODEX_HOST_ARGUMENT } from "../src/hooks/hook-payload.ts";
 import { RUNTIME_MODULES } from "../src/platform/install-materializer.ts";
 import { renderRuntimeMirrorPackage } from "../src/platform/runtime-mirror-package.ts";
+import { CODEX_HOST_ARGUMENT } from "../src/shared/codex-host-argument.ts";
 
 /**
 The installed tree's own tests.

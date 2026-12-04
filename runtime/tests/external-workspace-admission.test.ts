@@ -15,18 +15,18 @@ import { dispatchGatewayCommand } from "../src/cli/gateway.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { startChatgptBackendPool } from "../src/mcp/chatgpt-backend-pool.ts";
 import { createChatgptSessionObserver } from "../src/mcp/chatgpt-session-observation.ts";
+import { admitExternalWorkspace, revokeExternalWorkspace } from "../src/mcp/external-workspace-admission.ts";
 import {
-    admitExternalWorkspace,
     ExternalWorkspaceAdmissionError,
     externalWorkspacesFile,
     readExternalWorkspaceState,
-    resolveExternalWorkspaceGrant,
-    revokeExternalWorkspace
-} from "../src/mcp/external-workspace-admission.ts";
-import { createGatewayAdmission, ensureLocalAdmission, readLocalAdmission } from "../src/mcp/gateway-admission.ts";
+    resolveExternalWorkspaceGrant
+} from "../src/mcp/external-workspace-state.ts";
+import { createGatewayAdmission, ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
 import { getFinishedSpans, resetTelemetryForTest, setTestExporter, shutdownTelemetryForTest } from "../src/mcp/mcp-telemetry.ts";
 import { issueSessionGrant } from "../src/mcp/session-grant.ts";
 import { probeNativeTaskListing } from "../src/platform/mcp-gateway-task-listing.ts";
+import { readLocalAdmission } from "../src/shared/local-admission.ts";
 import type { NativeSessionObservation } from "../src/shared/native-session-observation.ts";
 import { responseBody, responseRecorder } from "./support/control-api-harness.ts";
 

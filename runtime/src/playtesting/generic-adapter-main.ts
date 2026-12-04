@@ -23,10 +23,10 @@ import {
     PLAYTESTS_INTEGRATION_DIR
 } from "@simulatorlife/autodev-core";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
+import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 
 import { resolveEntryModule } from "./entry-module-boundary.ts";
 import { type GenericAdapterHostOptions, startGenericAdapterHost } from "./generic-adapter-host.ts";
-import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 
 /**
 Bounded so a hostile or corrupt file cannot be read into memory whole.

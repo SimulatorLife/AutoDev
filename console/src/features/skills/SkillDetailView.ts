@@ -1,7 +1,7 @@
 import type { ControlApiSkillContentResponse, ScopedSkillDefinition } from "@simulatorlife/autodev-core";
-import { parseRuleSyncFrontmatter } from "@simulatorlife/autodev-data/rulesync-parser";
 import React from "react";
 
+import { ruleSyncSourceBody } from "../../components/code/rule-sync-frontmatter.ts";
 import { SourceView } from "../../components/code/SourceView.ts";
 import { EntityTitle, SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { PageBody } from "../../components/layout/PageBody.ts";
@@ -64,7 +64,7 @@ function skillInstallation(scopedSkill: ScopedSkillDefinition | null): {
 
 export function SkillDetailView({ source, scopedSkill = null }: SkillDetailViewProperties): React.JSX.Element {
     const installation = skillInstallation(scopedSkill);
-    const parsed = parseRuleSyncFrontmatter(source.content);
+    const parsed = ruleSyncSourceBody(source.content);
     const installationValues = React.createElement(
         DetailGrid,
         { columns: 2 },
@@ -72,9 +72,9 @@ export function SkillDetailView({ source, scopedSkill = null }: SkillDetailViewP
         installation.place === null ? null : React.createElement(DetailValue, { label: installation.place.label }, installation.place.value)
     );
     const renderedSource =
-        parsed.kind === "valid"
-            ? React.createElement(PromptMarkdown, { body: parsed.body })
-            : React.createElement("p", { className: MUTED_META_CLASS, role: "status" }, "Skill frontmatter could not be read. Inspect the source.");
+        parsed === null
+            ? React.createElement("p", { className: MUTED_META_CLASS, role: "status" }, "Skill frontmatter could not be read. Inspect the source.")
+            : React.createElement(PromptMarkdown, { body: parsed });
     return React.createElement(
         PageBody,
         {

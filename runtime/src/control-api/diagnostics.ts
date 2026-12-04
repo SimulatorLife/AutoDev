@@ -43,11 +43,11 @@ import {
 } from "@simulatorlife/autodev-data/diagnostics";
 
 import { createBrowserEnrollmentStore } from "../mcp/chatgpt-browser-enrollments.ts";
-import { mcpGatewayDirectory } from "../mcp/gateway-admission.ts";
 import { errorBody, sendJson } from "../router/proxy.ts";
 import { collectRecoveryDiagnostics, renderRecoveryDiagnosticsText } from "../router/recovery-diagnostics.ts";
+import { coordinatorJournalDirectory, lookupRetainedTaskEvidence } from "../router/xacpx-journal.ts";
+import { mcpGatewayDirectory } from "../shared/local-admission.ts";
 import { chatgptConversationDigest, nativeSessionIdentity } from "../shared/native-session-observation.ts";
-import { lookupCoordinatorTask, xacpxCoordinatorJournalDirectory } from "../xacpx/coordinator-journal.ts";
 
 /**
 The base path the diagnostics routes are mounted under.
@@ -325,7 +325,7 @@ function handleTaskLookupRoute(response: ServerResponse, parameters: URLSearchPa
         return;
     }
     try {
-        const result = lookupCoordinatorTask(xacpxCoordinatorJournalDirectory(codexHome), taskId);
+        const result = lookupRetainedTaskEvidence(coordinatorJournalDirectory(codexHome), taskId);
         sendJsonBody(response, delegatedTaskLookupSchema.parse(result));
     } catch {
         sendError(response, 503, "autodev_task_lookup_unavailable", "Retained coordinator task evidence could not be fully read.");

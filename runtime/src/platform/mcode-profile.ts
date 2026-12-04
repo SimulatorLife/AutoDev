@@ -53,10 +53,10 @@ import {
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 
-import { isRecord } from "@simulatorlife/autodev-core";
 import { arePathsOverlapping, atomicWriteSync } from "@simulatorlife/autodev-data/files";
 import { CANONICAL_TO_MCODE_TOOL_NAMES } from "@simulatorlife/autodev-runtime/shared/tool-names";
 
+import { isRecord } from "../shared/core-contract.ts";
 import { runRulesyncGenerate } from "./runtime-files.ts";
 
 const PROFILE_INSTRUCTIONS_FILE = "AGENTS.md";

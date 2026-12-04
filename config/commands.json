@@ -63,6 +63,7 @@
         "tmp"
       ],
       "requiresPackageRegistry": true,
+      "allowsLocalListening": true,
       "generatedOutputs": [
         {
           "path": "node_modules/.pnpm-task-run-state-v1",

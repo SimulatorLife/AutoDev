@@ -8,7 +8,6 @@ import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
-import { mcpGatewayDirectory } from "../src/mcp/gateway-admission.ts";
 import {
     collectNativeTaskEvidence,
     GatewayCallObservations,
@@ -17,6 +16,7 @@ import {
     publishedGatewayCallObservations,
     readMcpGatewayObservations
 } from "../src/mcp/gateway-observations.ts";
+import { mcpGatewayDirectory } from "../src/shared/local-admission.ts";
 import { ensurePrivateDirectory, privateWrite } from "../src/shared/private-service-files.ts";
 import { responseRecorder } from "./support/control-api-harness.ts";
 

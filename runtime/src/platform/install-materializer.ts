@@ -25,9 +25,9 @@ import {
     serializeToml,
     type TomlTable
 } from "@simulatorlife/autodev-runtime/config";
-import { CODEX_HOST_ARGUMENT } from "@simulatorlife/autodev-runtime/hooks/hook-payload";
 import { autodevHome as resolveAutodevHome } from "@simulatorlife/autodev-runtime/shared/autodev-home";
 import { listBundledPlugins } from "@simulatorlife/autodev-runtime/shared/bundled-plugins";
+import { CODEX_HOST_ARGUMENT } from "@simulatorlife/autodev-runtime/shared/codex-host-argument";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { findAgyBinary, findCopilotBinary, resolveCommandOnPath } from "@simulatorlife/autodev-runtime/shared/executables";
@@ -81,12 +81,13 @@ export const RUNTIME_MODULES = [
     "runtime/src/router/telemetry.ts",
     "runtime/src/router/git-commit-observation.ts",
     "runtime/src/telemetry/git-change-metrics.ts",
-    "runtime/src/telemetry/git-commit-identity.ts",
+    "runtime/src/telemetry/otel-resource-context.ts",
     "runtime/src/telemetry/resource-context/index.ts",
     "runtime/src/telemetry/workspace-commit-observer.ts",
     "runtime/src/control-api/json-request-body.ts",
     "runtime/src/control-api/diagnostics.ts",
     "runtime/src/router/recovery-diagnostics.ts",
+    "runtime/src/router/xacpx-journal.ts",
     "runtime/src/router/routing.ts",
     "runtime/src/router/routing-state.ts",
     "runtime/src/control-api/playtesting.ts",
@@ -152,12 +153,14 @@ export const RUNTIME_MODULES = [
     "runtime/src/shared/code-graph-workspace.ts",
     "runtime/src/shared/runtime-secrets.ts",
     "runtime/src/shared/private-service-files.ts",
+    "runtime/src/shared/local-admission.ts",
     "runtime/src/shared/runtime-source-root.ts",
     "runtime/src/shared/installed-skills.ts",
     "runtime/src/shared/mcp-headers.ts",
     "runtime/src/shared/autodev-home.ts",
     "runtime/src/shared/env.ts",
     "runtime/src/shared/execution-contract.ts",
+    "runtime/src/shared/git-commit-identity.ts",
     "runtime/src/shared/provider-http.ts",
     "runtime/src/shared/provider-limits.ts",
     "runtime/src/shared/provider-reset-headers.ts",
@@ -174,10 +177,13 @@ export const RUNTIME_MODULES = [
     "runtime/src/shared/router-ingress-secret.ts",
     "runtime/src/shared/router-shutdown-budget.ts",
     "runtime/src/shared/unix-socket-ownership.ts",
+    "runtime/src/shared/xacpx-peer-listing.ts",
     "runtime/src/shared/xacpx-coordinator-session.ts",
     "runtime/src/shared/xacpx-recovery-contract.ts",
     "runtime/src/shared/xacpx-socket-path.ts",
     "runtime/src/shared/sorting.ts",
+    "runtime/src/shared/core-contract.ts",
+    "runtime/src/shared/codex-host-argument.ts",
     "runtime/vendor/jev-playtest-lab/src/core.js",
     "runtime/src/control-api/request-handler.ts",
     "runtime/src/control-api/github.ts",
@@ -198,6 +204,7 @@ export const RUNTIME_MODULES = [
     "runtime/src/router/cooldown/index.ts",
     "runtime/src/router/events.ts",
     "runtime/src/router/lifecycle/index.ts",
+    "runtime/src/router/playtesting-shutdown.ts",
     "runtime/src/router/live-feed.ts",
     "runtime/src/router/persistence/index.ts",
     "runtime/src/router/status.ts",
@@ -253,6 +260,7 @@ export const RUNTIME_MODULES = [
     "runtime/src/mcp/gateway-admission.ts",
     "runtime/src/mcp/external-project-policy.ts",
     "runtime/src/mcp/external-workspace-admission.ts",
+    "runtime/src/mcp/external-workspace-state.ts",
     "runtime/src/mcp/workspace-control.ts",
     "runtime/src/mcp/chatgpt-goals.ts",
     "runtime/src/mcp/chatgpt-goal-operator.ts",
@@ -278,7 +286,7 @@ export const RUNTIME_MODULES = [
     "runtime/src/hooks/skill-read-telemetry.ts",
     "runtime/src/hooks/session-start.ts",
     "runtime/src/hooks/native-session.ts",
-    "runtime/src/hooks/runtime-observation.ts",
+    "runtime/src/shared/runtime-observation.ts",
     "runtime/src/shared/native-session-observation.ts",
     "runtime/src/mcp/chatgpt-session-observation.ts",
     "runtime/src/shared/skill-read-observation.ts",

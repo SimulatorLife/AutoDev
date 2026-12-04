@@ -282,6 +282,31 @@ function normalizedRoleKey(role: unknown): string | null {
     return trimmed.length > 0 ? trimmed : null;
 }
 
+/**
+The bounded grammar a role name has to answer to when it is carried as an
+attribute rather than as a declared role.
+
+A role reaches this layer from a caller, not from the contract, so it is
+untrusted: it is bounded to a plain identifier, and a label that names no
+actor at all collapses to `null` instead of being carried onward. The
+contract's own role vocabulary is the same vocabulary, so the rule lives here
+rather than in each consumer that has to bound a role before using it.
+*/
+const AGENT_ROLE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u;
+const NON_ROLE_LABELS = new Set(["unknown", "unattributed", "unattributed-subagent"]);
+
+/**
+Validate a bounded agent role before it becomes an attribute or an identity.
+*/
+export function safeAutoDevelopmentAgentRole(value: unknown): string | null {
+    if (typeof value !== "string") return null;
+    const role = value.trim();
+    if (!role || !AGENT_ROLE_PATTERN.test(role) || NON_ROLE_LABELS.has(role.toLowerCase())) {
+        return null;
+    }
+    return role;
+}
+
 function skillNames(value: unknown): string[] {
     return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string" && entry.trim().length > 0) : [];
 }

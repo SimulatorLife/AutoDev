@@ -31,8 +31,8 @@ import { arePathsOverlapping, isPathWithin, resolvePathWithExistingAncestor } fr
 import { autodevRunDirectory } from "@simulatorlife/autodev-runtime/shared/autodev-home";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
+import { gitCommitIdentityEnv } from "@simulatorlife/autodev-runtime/shared/git-commit-identity";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
-import { gitCommitIdentityEnv } from "@simulatorlife/autodev-runtime/telemetry";
 
 import { readProcessStartIdentitySync } from "./command-process-tree.ts";
 import { recordLeaseTransition, SUPERVISED_NOT_STARTED_KEY, SUPERVISED_SETTLED_KEY } from "./command-recovery-record.ts";

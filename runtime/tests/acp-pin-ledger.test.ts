@@ -7,9 +7,10 @@ import test from "node:test";
 import { AGENT_METHODS, AgentApp, PROTOCOL_VERSION } from "@agentclientprotocol/sdk";
 import { ACP_PIN_LEDGER_SCHEMA, extractCoordinatorThreadId, parseAcpPinLedger } from "@simulatorlife/autodev-core";
 
-import { ensureLocalAdmission, localAdmissionPaths, readLocalAdmission } from "../src/mcp/gateway-admission.ts";
+import { ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
 import { resolveGatewayClient } from "../src/mcp/gateway-client.ts";
 import { verifySessionGrant } from "../src/mcp/session-grant.ts";
+import { localAdmissionPaths, readLocalAdmission } from "../src/shared/local-admission.ts";
 import { XacpxSessionManager } from "../src/xacpx/manager.ts";
 import { AcpPinLedgerPublisher, acpPinsFile } from "../src/xacpx/pin-ledger.ts";
 

@@ -1,18 +1,18 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { safeAutoDevelopmentAgentRole } from "@simulatorlife/autodev-runtime/shared/execution-contract";
 import {
-    safeAutoDevAgentRole,
-    safeAutoDevWorkspaceKey,
-    validatedAutoDevOtelResourceAttributes,
-    withAutoDevOtelResourceContext
-} from "@simulatorlife/autodev-runtime/telemetry/resource-context";
+    validatedAutoDevelopmentOtelResourceAttributes,
+    withAutoDevelopmentOtelResourceContext
+} from "@simulatorlife/autodev-runtime/telemetry/otel-resource-context";
+import { safeAutoDevWorkspaceKey } from "@simulatorlife/autodev-runtime/telemetry/resource-context";
 
 test("AutoDev OTel resource context is bounded, source-owned, and preserves other attributes", () => {
     const environment = {
         OTEL_RESOURCE_ATTRIBUTES: "service.name=copilot,autodev.workspace=stale,custom.label=one%2Ctwo,autodev.agent.role=old"
     };
-    const updated = withAutoDevOtelResourceContext(environment, "SimulatorLife/AutoDev", "worker");
+    const updated = withAutoDevelopmentOtelResourceContext(environment, "SimulatorLife/AutoDev", "worker");
 
     assert.equal(
         updated.OTEL_RESOURCE_ATTRIBUTES,
@@ -26,7 +26,7 @@ test("AutoDev OTel resource context is bounded, source-owned, and preserves othe
 });
 
 test("missing or unsafe context cannot inherit stale AutoDev resource identity", () => {
-    const updated = withAutoDevOtelResourceContext(
+    const updated = withAutoDevelopmentOtelResourceContext(
         {
             OTEL_RESOURCE_ATTRIBUTES: "service.name=bridge,autodev.workspace=stale,autodev.agent.role=old"
         },
@@ -37,8 +37,8 @@ test("missing or unsafe context cannot inherit stale AutoDev resource identity",
     assert.equal(updated.OTEL_RESOURCE_ATTRIBUTES, "service.name=bridge");
     assert.equal(safeAutoDevWorkspaceKey("file:///Users/private/AutoDev"), null);
     assert.equal(safeAutoDevWorkspaceKey("unknown"), null);
-    assert.equal(safeAutoDevAgentRole("unattributed"), null);
-    assert.equal(safeAutoDevAgentRole("worker"), "worker");
+    assert.equal(safeAutoDevelopmentAgentRole("unattributed"), null);
+    assert.equal(safeAutoDevelopmentAgentRole("worker"), "worker");
 });
 
 test("long canonical workspace keys remain bounded while path labels stay limited", () => {
@@ -51,19 +51,19 @@ test("long canonical workspace keys remain bounded while path labels stay limite
 
 test("child MCP resource context forwards only validated AutoDev identity", () => {
     assert.equal(
-        validatedAutoDevOtelResourceAttributes({
+        validatedAutoDevelopmentOtelResourceAttributes({
             OTEL_RESOURCE_ATTRIBUTES: "service.name=claude,autodev.workspace=SimulatorLife%2FAutoDev,autodev.agent.role=worker,custom.value=secret"
         }),
         "autodev.workspace=SimulatorLife%2FAutoDev,autodev.agent.role=worker"
     );
     assert.equal(
-        validatedAutoDevOtelResourceAttributes({
+        validatedAutoDevelopmentOtelResourceAttributes({
             OTEL_RESOURCE_ATTRIBUTES: "autodev.workspace=%2FUsers%2Fprivate,autodev.agent.role=unknown"
         }),
         null
     );
     assert.equal(
-        validatedAutoDevOtelResourceAttributes({
+        validatedAutoDevelopmentOtelResourceAttributes({
             OTEL_RESOURCE_ATTRIBUTES: "autodev.workspace=valid,autodev.workspace=%2FUsers%2Fprivate,autodev.agent.role=worker"
         }),
         "autodev.agent.role=worker",

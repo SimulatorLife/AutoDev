@@ -9,16 +9,11 @@ import { InMemorySpanExporter } from "@opentelemetry/sdk-trace";
 
 import { startChatgptBackendPool } from "../src/mcp/chatgpt-backend-pool.ts";
 import { probeSupergateway } from "../src/mcp/chatgpt-supergateway-probe.ts";
-import {
-    createGatewayAdmission,
-    ensureLocalAdmission,
-    localAdmissionPaths,
-    localSurfaceUrl,
-    readLocalAdmission
-} from "../src/mcp/gateway-admission.ts";
+import { createGatewayAdmission, ensureLocalAdmission, localSurfaceUrl } from "../src/mcp/gateway-admission.ts";
 import { withGrant } from "../src/mcp/gateway-client.ts";
 import { getFinishedSpans, resetTelemetryForTest, setTestExporter, shutdownTelemetryForTest } from "../src/mcp/mcp-telemetry.ts";
 import { admitWorkspace, issueSessionGrant, newGrantSession, SESSION_GRANT_META_KEY, verifySessionGrant } from "../src/mcp/session-grant.ts";
+import { localAdmissionPaths, readLocalAdmission } from "../src/shared/local-admission.ts";
 import { assertJsonRpcError, readJsonRpcReply } from "./support/json-rpc-reply.ts";
 
 const SECRET = "test-admission-secret";

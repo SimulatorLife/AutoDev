@@ -12,7 +12,7 @@ import {
     runBlockCccCli,
     splitShellSegments
 } from "../src/hooks/block-ccc-cli.ts";
-import { CODEX_HOST_ARGUMENT } from "../src/hooks/hook-payload.ts";
+import { CODEX_HOST_ARGUMENT } from "../src/shared/codex-host-argument.ts";
 
 test("isCccInvocation identifies direct and compound ccc CLI invocations", () => {
     const blocked = [

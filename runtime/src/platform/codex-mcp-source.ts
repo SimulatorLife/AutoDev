@@ -2,9 +2,9 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import path from "node:path";
 
 import { ConfigError } from "@simulatorlife/autodev-runtime/config";
+import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 
 import { runRulesyncGenerate } from "./runtime-files.ts";
-import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 
 /**
 The Codex MCP projection of the canonical declaration.

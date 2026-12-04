@@ -24,6 +24,7 @@ import {
     type PlaytestVisualPolicy,
     type WorkspaceVisualPlaytestTargetApproval
 } from "@simulatorlife/autodev-core";
+import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { isDirectory } from "@simulatorlife/autodev-runtime/shared/resolve-workspace";
 
@@ -36,7 +37,6 @@ import {
     isCodexDecisionAvailable,
     runCodexDecision
 } from "./codex-decision.ts";
-import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 
 export const SMART_DIRECT_POLICY_VERSION = "1" as const;
 const CODEX_REASONING_EFFORTS: ReadonlySet<string> = new Set(["low", "medium", "high"]);

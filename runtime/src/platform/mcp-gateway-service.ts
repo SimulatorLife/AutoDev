@@ -49,7 +49,6 @@ import {
     supergatewayConfigSchema,
     validateChatgptWorkspace
 } from "../config/render-chatgpt-supergateway.ts";
-import { postRuntimeObservation } from "../hooks/runtime-observation.ts";
 import {
     CHATGPT_MCP_POOL_PORT_ENV,
     CHATGPT_MCP_POOL_TOKEN_ENV,
@@ -63,28 +62,25 @@ import { createChatgptSessionObserver } from "../mcp/chatgpt-session-observation
 import { verifyLiveMcpInventory } from "../mcp/chatgpt-supergateway-probe.ts";
 import { CommandScheduler } from "../mcp/command-scheduler.ts";
 import { readBridgeMcpCatalogue } from "../mcp/filesystem-server.ts";
-import { requiredLaunchSecretNames } from "../mcp/launcher.ts";
-import {
-    createGatewayAdmission,
-    ensureLocalAdmission,
-    localAdmissionPaths,
-    mcpGatewayDirectory,
-    readLocalAdmission
-} from "../mcp/gateway-admission.ts";
+import { createGatewayAdmission, ensureLocalAdmission } from "../mcp/gateway-admission.ts";
 import { mcpRuntimeServersFromGateway, publishedGatewayCallObservations, readMcpGatewayObservations } from "../mcp/gateway-observations.ts";
+import { requiredLaunchSecretNames } from "../mcp/launcher.ts";
 import { listPaginatedMcpTools } from "../mcp/tool-discovery.ts";
 import { WORKSPACE_CONTROL_SERVER } from "../mcp/workspace-control.ts";
 import { didWaitForProbe } from "../shared/bounded-wait.ts";
 import { isEntryPoint } from "../shared/entry-point.ts";
 import { resolveCommandOnPath, runtimeBinDirectory } from "../shared/executables.ts";
 import { declaredRoleNames, roleContract } from "../shared/execution-contract.ts";
+import { localAdmissionPaths, mcpGatewayDirectory, readLocalAdmission } from "../shared/local-admission.ts";
 import { resolveRemoteMcpHeaders } from "../shared/mcp-headers.ts";
 import { NATIVE_SESSION_EVENTS_PATH } from "../shared/native-session-observation.ts";
 import { ensurePrivateDirectory, privateRead, privateWrite } from "../shared/private-service-files.ts";
+import { postRuntimeObservation } from "../shared/runtime-observation.ts";
 import { readRuntimeSecret, resolveManagedSecret } from "../shared/runtime-secrets.ts";
 import { compareStrings } from "../shared/sorting.ts";
 import { MCP_SERVER_COMMANDS, MCP_SERVER_FILESYSTEM, MCP_SERVER_XACPX } from "../shared/tool-names.ts";
-import { probeEmptyXacpxPeerList, withXacpxDiscoveryProbe } from "../xacpx/discovery-probe.ts";
+import { probeEmptyXacpxPeerList } from "../shared/xacpx-peer-listing.ts";
+import { withXacpxDiscoveryProbe } from "../xacpx/discovery-probe.ts";
 import { acquireCodeGraphReadLease, createAdmittedCodeGraphEnsurer } from "./code-graph-ensure.ts";
 import { approvedCommandCataloguePath, installedCommandCatalogueDigest } from "./command-catalogue-approval.ts";
 import { httpHealthProbe } from "./health-probe.ts";

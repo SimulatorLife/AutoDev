@@ -1,13 +1,15 @@
 /**
-The shared MCP gateway's local admission: its private files and how a backend
-is provisioned for an admitted workspace.
+The shared MCP gateway's local admission: how a backend is provisioned for an
+admitted workspace.
 
 Local clients reach `/local/<role>/<server>/mcp` with the local key and attach
 a session grant (`session-grant.ts`) to every call; the backend pool verifies
 the grant with the admission secret and starts the role's server confined to
 the grant's workspace through `provision`. The gateway service and its
 install-time probe build the same admission from the same files, so the probe
-exercises exactly what the service runs.
+exercises exactly what the service runs. The admission files themselves are
+shared vocabulary (`shared/local-admission.ts`), and the external workspaces
+this admission grants are read from the shared external-workspace state.
 */
 import { randomBytes } from "node:crypto";
 import { lstatSync, realpathSync, writeFileSync } from "node:fs";
@@ -18,6 +20,7 @@ import { isPathWithin } from "@simulatorlife/autodev-data/files";
 
 import { autodevHome } from "../shared/autodev-home.ts";
 import { roleContract } from "../shared/execution-contract.ts";
+import { localAdmissionPaths, mcpGatewayDirectory, readLocalAdmission, readLocalAdmissionKey } from "../shared/local-admission.ts";
 import { assertPrivateDirectory, ensurePrivateDirectory, privateRead } from "../shared/private-service-files.ts";
 import { MCP_FILESYSTEM_READ_ONLY_ENV, MCP_SERVER_XACPX } from "../shared/tool-names.ts";
 import { readXacpxCoordinatorCheckpoint, xacpxCoordinatorJournalDirectory } from "../xacpx/coordinator-journal.ts";
@@ -31,10 +34,8 @@ import {
     recordPendingExternalAdmission,
     resolveSelectedExternalWorkspace,
     selectExternalWorkspace
-} from "./external-workspace-admission.ts";
+} from "./external-workspace-state.ts";
 import { admitWorkspace, issueSessionGrant, newGrantSession, type SessionGrantClaims } from "./session-grant.ts";
-
-export const MCP_GATEWAY_DIRECTORY = "mcp-gateway";
 
 export function gatewayXacpxCoordinatorSession(surface: "local" | "external", role: string, workspace: string, session: string | undefined): string {
     const namespace = surface === "external" ? "chatgpt" : "local";
@@ -47,52 +48,6 @@ export function readGatewayGoalCoordinatorCheckpoint(
 ) {
     const { role, workspace, session } = binding;
     return readXacpxCoordinatorCheckpoint(journalRoot, gatewayXacpxCoordinatorSession("external", role, workspace, session), workspace);
-}
-
-export function mcpGatewayDirectory(codexHome: string): string {
-    return path.join(codexHome, MCP_GATEWAY_DIRECTORY);
-}
-
-/**
-The gateway's local admission files: the key every local surface requires
-(never given to the ChatGPT tunnel) and the secret session grants are signed
-with.
-*/
-export function localAdmissionPaths(codexHome: string): {
-    keyFile: string;
-    secretFile: string;
-} {
-    const directory = mcpGatewayDirectory(codexHome);
-    return {
-        keyFile: path.join(directory, "local.key"),
-        secretFile: path.join(directory, "admission.key")
-    };
-}
-
-const ADMISSION_KEY = /^[0-9a-f]{64}$/u;
-
-function readAdmissionKey(file: string): string {
-    const value = privateRead(file);
-    if (!ADMISSION_KEY.test(value)) {
-        throw new Error("Missing or invalid private gateway admission key.");
-    }
-    return value;
-}
-
-/**
-The keys are usable only in the gateway's owned private directory.
-*/
-export function readLocalAdmission(codexHome: string): { key: string; secret: string } | null {
-    try {
-        assertPrivateDirectory(mcpGatewayDirectory(codexHome));
-        const files = localAdmissionPaths(codexHome);
-        return {
-            key: readAdmissionKey(files.keyFile),
-            secret: readAdmissionKey(files.secretFile)
-        };
-    } catch {
-        return null;
-    }
 }
 
 /**
@@ -117,7 +72,7 @@ export function ensureLocalAdmission(codexHome: string): void {
                 }
             }
         }
-        readAdmissionKey(file);
+        readLocalAdmissionKey(file);
     }
 }
 

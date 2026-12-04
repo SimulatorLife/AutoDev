@@ -163,6 +163,16 @@ launchd services and the live provider surfaces still carry the previous state.
   confined command may open exactly that one loopback port and nothing else.
   The package store is per workspace, so one workspace cannot poison another's
   cache.
+- **A regression suite can serve local IPC, and only that command can.** A
+  validation command that declares `allowsLocalListening` (only `test` does)
+  may bind, accept and connect on loopback TCP and on Unix sockets inside its
+  own per-execution scratch. That is what a suite starting real HTTP, MCP and
+  socket servers needs. It gets no route off the host, no Unix socket outside
+  that scratch (the workspace included), and no Mach or other host IPC.
+  Seatbelt restricts loopback only by port and `localhost:*` is the narrowest
+  rule that parses, so the grant covers the whole host's loopback: any
+  service listening there is reachable from the suite and must authenticate
+  its callers. The catalogue rejects the flag on any other execution class.
 - `runtime/src/mcp/commands-server.ts` registers one native SDK task tool per
   approved command. The effective tool set is the intersection of the
   approved catalogue, the canonical role contract

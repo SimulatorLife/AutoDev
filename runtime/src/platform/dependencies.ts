@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { parseCliVersion } from "@simulatorlife/autodev-runtime/shared/cli-version";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
+import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import {
     resolveAgyBinary,
     resolveCocoIndexBinary,
@@ -13,7 +14,6 @@ import {
 } from "@simulatorlife/autodev-runtime/shared/executables";
 import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { runCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess";
-import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 
 export interface DependencyOptions {
     readonly cocoindexPackage: string;

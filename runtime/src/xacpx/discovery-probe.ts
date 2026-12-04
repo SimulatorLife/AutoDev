@@ -1,45 +1,8 @@
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import path from "node:path";
 
-import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { isRecord } from "@simulatorlife/autodev-core";
-
 import { XacpxSessionManager } from "./manager.ts";
 import { startXacpxOrchestrationIpcServer } from "./orchestration-ipc.ts";
-
-export type XacpxPeerListingStatus = "ok" | "unsupported-rpc" | "tool-error" | "call-failed" | "invalid-result" | "unexpected-requests";
-
-/**
-Qualify the actual vendor tool, not just its advertised name. Both callers
-use fresh scoped identities, so a nonempty list is an isolation failure.
-Return only fixed diagnostic categories; upstream errors can contain secrets.
-*/
-export async function probeEmptyXacpxPeerList(
-    client: Pick<Client, "callTool">,
-    timeout: number,
-    meta?: () => Record<string, unknown>
-): Promise<XacpxPeerListingStatus> {
-    try {
-        const result = await client.callTool({ name: "peer_list", arguments: {}, ...(meta && { _meta: meta() }) }, undefined, { timeout });
-        if (result.isError === true) {
-            const unsupported =
-                Array.isArray(result.content) &&
-                result.content.some(
-                    (entry: unknown) =>
-                        isRecord(entry) &&
-                        entry.type === "text" &&
-                        typeof entry.text === "string" &&
-                        /Unsupported XACPX orchestration RPC method: peer\.list\b/u.test(entry.text)
-                );
-            return unsupported ? "unsupported-rpc" : "tool-error";
-        }
-        const content = result.structuredContent;
-        if (!isRecord(content) || !Array.isArray(content.requests)) return "invalid-result";
-        return content.requests.length === 0 ? "ok" : "unexpected-requests";
-    } catch {
-        return "call-failed";
-    }
-}
 
 /**
 Catalogue discovery must never register a coordinator against the live

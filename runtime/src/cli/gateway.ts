@@ -23,15 +23,14 @@ import {
     listGatewayOperatorGoals
 } from "../mcp/chatgpt-goal-operator.ts";
 import { type ChatgptGoalOperatorAction, type ChatgptGoalOperatorClearReceipt, createChatgptGoalStore } from "../mcp/chatgpt-goals.ts";
+import { admitExternalWorkspace, revokeExternalWorkspace } from "../mcp/external-workspace-admission.ts";
 import {
-    admitExternalWorkspace,
     type ExternalWorkspaceBindingView,
     type PendingExternalWorkspaceRequest,
     readExternalWorkspaceState,
-    revokeExternalWorkspace,
     toBindingView
-} from "../mcp/external-workspace-admission.ts";
-import { mcpGatewayDirectory } from "../mcp/gateway-admission.ts";
+} from "../mcp/external-workspace-state.ts";
+import { mcpGatewayDirectory } from "../shared/local-admission.ts";
 import { isChoice, unsupportedChoice } from "./command-choice.ts";
 
 export const GATEWAY_COMMANDS = ["check-tasks", "check-tools", "check-xacpx", "external", "goals", "goal-tabs"] as const;

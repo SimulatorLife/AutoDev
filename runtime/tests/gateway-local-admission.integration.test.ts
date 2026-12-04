@@ -21,9 +21,10 @@ import {
 import { CHATGPT_MCP_POOL_PORT_ENV, CHATGPT_MCP_POOL_TOKEN_ENV, startChatgptBackendPool } from "../src/mcp/chatgpt-backend-pool.ts";
 import { externalMcpBackend } from "../src/mcp/chatgpt-filesystem-sandbox.ts";
 import { probeSupergateway } from "../src/mcp/chatgpt-supergateway-probe.ts";
-import { createGatewayAdmission, ensureLocalAdmission, localAdmissionPaths, readLocalAdmission } from "../src/mcp/gateway-admission.ts";
+import { createGatewayAdmission, ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
 import { issueSessionGrant, newGrantSession, SESSION_GRANT_META_KEY } from "../src/mcp/session-grant.ts";
 import { resolveSupergateway } from "../src/platform/mcp-gateway-service.ts";
+import { localAdmissionPaths, readLocalAdmission } from "../src/shared/local-admission.ts";
 
 const repository = path.resolve(import.meta.dirname, "../..");
 

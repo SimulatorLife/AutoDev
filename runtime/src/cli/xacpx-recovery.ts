@@ -7,17 +7,18 @@ import path from "node:path";
 import { ConfigError } from "@simulatorlife/autodev-runtime/config";
 import { ingressControlSocketPath, readIngressControlSecret } from "@simulatorlife/autodev-runtime/platform";
 
+import {
+    coordinatorJournalDirectory,
+    CoordinatorJournalLeaseUnavailable,
+    hasCoordinatorJournal,
+    inspectCoordinatorJournal,
+    isDirtyCoordinatorJournal,
+    listCoordinatorJournalSummaries,
+    reconcileCoordinatorJournal
+} from "../router/xacpx-journal.ts";
 import { writeLine } from "../shared/output.ts";
 import { requestLiveXacpxRecovery } from "../shared/router-ingress-client.ts";
 import { operatorRecoveryRequestSchema, type XacpxOperatorRecoveryRequest } from "../shared/xacpx-recovery-contract.ts";
-import {
-    hasXacpxCoordinatorJournal,
-    inspectCoordinatorCheckpoint,
-    listCoordinatorJournals,
-    openXacpxCoordinatorJournal,
-    reconcileCoordinatorCheckpoint,
-    XacpxJournalLeaseUnavailable
-} from "../xacpx/coordinator-journal.ts";
 import { unsupportedChoice } from "./command-choice.ts";
 
 export const XACPX_RECOVERY_COMMANDS = [
@@ -42,7 +43,7 @@ async function requestOwnerRecovery(request: XacpxOperatorRecoveryRequest): Prom
 export function dispatchXacpxRecoveryCommand(
     command: string,
     arguments_: readonly string[],
-    root = path.join(process.env.CODEX_HOME?.trim() || path.join(homedir(), ".codex"), "run", "xacpx-coordinators"),
+    root = coordinatorJournalDirectory(process.env.CODEX_HOME?.trim() || path.join(homedir(), ".codex")),
     requestOwner = requestOwnerRecovery
 ): number | Promise<number> {
     if (XACPX_RECOVERY_COMMANDS.every((choice) => choice !== command))
@@ -52,9 +53,8 @@ export function dispatchXacpxRecoveryCommand(
         if (arguments_.some((argument) => argument !== "--dirty") || arguments_.length > 1) {
             throw new ConfigError("xacpx list accepts only an optional --dirty flag.");
         }
-        const journals = listCoordinatorJournals(root);
-        const filtered = isDirtyOnly ? journals.filter((entry) => entry.mayHaveExecuted || entry.recoveryState !== "none") : journals;
-        writeLine(JSON.stringify(filtered, null, 2));
+        const journals = listCoordinatorJournalSummaries(root);
+        writeLine(JSON.stringify(isDirtyOnly ? journals.filter(isDirtyCoordinatorJournal) : journals, null, 2));
         return 0;
     }
     const isInspect = command.startsWith("inspect");
@@ -96,31 +96,23 @@ export function dispatchXacpxRecoveryCommand(
     };
 
     if (command.endsWith("-live")) return live();
-    if (!hasXacpxCoordinatorJournal(root, session)) throw new ConfigError("No existing journal for that coordinator.");
+    if (!hasCoordinatorJournal(root, session)) throw new ConfigError("No existing journal for that coordinator.");
 
     // The exclusive lease is the authoritative ownership check. Prefer the
     // offline path when available; only lease contention routes to the live
     // owner. A corrupt checkpoint or failed reconciliation is never retried
     // against a second authority.
-    let journal: ReturnType<typeof openXacpxCoordinatorJournal>;
     try {
-        journal = openXacpxCoordinatorJournal(root, session, workspace);
-    } catch (error) {
-        if (error instanceof XacpxJournalLeaseUnavailable && !command.endsWith("-offline")) return live();
-        throw error;
-    }
-    try {
-        const snapshot = journal.previous;
-        if (!snapshot) throw new ConfigError("No coordinator checkpoint.");
         if (isInspect) {
-            const report = inspectCoordinatorCheckpoint(snapshot, journal.inspectTickets(snapshot.recoveryTickets));
+            const report = inspectCoordinatorJournal(root, session, workspace);
             writeLine(JSON.stringify({ ...report, liveOwner: false }, null, 2));
             return 0;
         }
-        reconcileCoordinatorCheckpoint(journal, snapshot, digest!, evidence!);
+        reconcileCoordinatorJournal(root, session, workspace, digest!, evidence!);
         writeLine(RECONCILED);
         return 0;
-    } finally {
-        journal.close();
+    } catch (error) {
+        if (error instanceof CoordinatorJournalLeaseUnavailable && !command.endsWith("-offline")) return live();
+        throw error;
     }
 }

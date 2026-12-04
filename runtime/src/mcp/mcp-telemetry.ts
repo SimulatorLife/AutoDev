@@ -28,7 +28,7 @@ still flow to the shim's spans; it then layers the shim's own
 `service.name=autodev-codex-tools-mcp` and `service.version` on top
 so the producer is identifiable regardless of the operator-set
 `OTEL_SERVICE_NAME`. Validated AutoDev context is only attached
-after `safeAutoDevWorkspaceKey` / `safeAutoDevAgentRole` accept the
+after `safeAutoDevWorkspaceKey` / `safeAutoDevelopmentAgentRole` accept the
 value, so the same privacy contract holds for inherited attributes.
 
 Per-call correlation: a shared gateway serves many roles, workspaces and
@@ -85,13 +85,14 @@ import type { ReadableSpan, SpanExporter, TracerProvider } from "@opentelemetry/
 // redirect entries, and are guarded by the semantic-convention pin test.
 import { ATTR_ERROR_TYPE, ATTR_NETWORK_TRANSPORT, ATTR_SERVICE_NAME, ATTR_SERVICE_VERSION } from "@opentelemetry/semantic-conventions";
 import { safeAutoDevelopmentSessionId } from "@simulatorlife/autodev-core";
+import { safeAutoDevelopmentAgentRole } from "@simulatorlife/autodev-runtime/shared/execution-contract";
 import {
     readOtlpHeaders,
     readOtlpMetricEndpoint,
     readOtlpTraceEndpoint,
     resolveOtlpSignalEndpoint
 } from "@simulatorlife/autodev-runtime/telemetry/otlp-config";
-import { safeAutoDevAgentRole, safeAutoDevWorkspaceKey } from "@simulatorlife/autodev-runtime/telemetry/resource-context";
+import { safeAutoDevWorkspaceKey } from "@simulatorlife/autodev-runtime/telemetry/resource-context";
 import { buildOtlpSpanProcessors, registerTracerProvider } from "@simulatorlife/autodev-runtime/telemetry/tracer-provider";
 
 import type { CommandSchedulingEvent } from "./command-scheduler.ts";
@@ -258,7 +259,7 @@ Build the resource the shim attaches to its spans: an explicit shim
 `service.name` and `service.version`, merged with the env-detected
 attributes (`OTEL_RESOURCE_ATTRIBUTES`, `OTEL_SERVICE_NAME`) that the
 Claude CLI passes down to this MCP server subprocess. AutoDev context
-is validated through `safeAutoDevWorkspaceKey` / `safeAutoDevAgentRole`
+is validated through `safeAutoDevWorkspaceKey` / `safeAutoDevelopmentAgentRole`
 before it can become telemetry; missing or unsafe values are dropped.
 
 The function is intentionally synchronous against the env detector
@@ -268,7 +269,7 @@ registration happens before any tool call.
 */
 function buildResource(): Resource {
     // Start with the env-detected attributes so the parent's
-    // OTEL_RESOURCE_ATTRIBUTES (set by withAutoDevOtelResourceContext in
+    // OTEL_RESOURCE_ATTRIBUTES (set by withAutoDevelopmentOtelResourceContext in
     // runtime/src/providers/claude.ts) and OTEL_SERVICE_NAME reach the shim's
     // spans. Non-AutoDev attributes pass through verbatim; AutoDev
     // context is validated below.
@@ -284,7 +285,7 @@ function buildResource(): Resource {
     const workspace = safeAutoDevWorkspaceKey(commandExecutionContext ? commandExecutionContext.workspace : merged[ATTR_AUTODEV_WORKSPACE]);
     if (workspace) merged[ATTR_AUTODEV_WORKSPACE] = workspace;
     else delete merged[ATTR_AUTODEV_WORKSPACE];
-    const role = safeAutoDevAgentRole(commandExecutionContext ? commandExecutionContext.role : merged[ATTR_AUTODEV_AGENT_ROLE]);
+    const role = safeAutoDevelopmentAgentRole(commandExecutionContext ? commandExecutionContext.role : merged[ATTR_AUTODEV_AGENT_ROLE]);
     if (role) merged[ATTR_AUTODEV_AGENT_ROLE] = role;
     else delete merged[ATTR_AUTODEV_AGENT_ROLE];
     return resourceFromAttributes(merged);
@@ -547,7 +548,7 @@ function correlationAttributes(correlation: McpToolCallCorrelation | undefined):
     const attributes: Record<string, string> = {};
     const server = safeTrim(correlation?.server);
     if (server) attributes[ATTR_AUTODEV_MCP_SERVER] = server;
-    const role = safeAutoDevAgentRole(correlation?.role);
+    const role = safeAutoDevelopmentAgentRole(correlation?.role);
     if (role) attributes[ATTR_AUTODEV_AGENT_ROLE] = role;
     const workspace = safeAutoDevWorkspaceKey(correlation?.workspace);
     if (workspace) attributes[ATTR_AUTODEV_WORKSPACE] = workspace;
@@ -676,7 +677,7 @@ function mcpMetricAttributes(outcome: ToolCallOutcome, correlation?: McpToolCall
     }
     const server = safeTrim(correlation?.server ?? externalTelemetry?.server);
     if (server) attributes[ATTR_AUTODEV_MCP_SERVER] = server;
-    const role = safeAutoDevAgentRole(correlation?.role);
+    const role = safeAutoDevelopmentAgentRole(correlation?.role);
     if (role) attributes[ATTR_AUTODEV_AGENT_ROLE] = role;
     const workspace = safeAutoDevWorkspaceKey(correlation?.workspace);
     if (workspace) attributes[ATTR_AUTODEV_WORKSPACE] = workspace;
@@ -850,8 +851,8 @@ export async function recordCommandExecutionSpan(
                 attributes: {
                     "autodev.command.id": safeCommandId,
                     "autodev.command.class": executionClass,
-                    ...(safeAutoDevAgentRole(executionContext.role) && {
-                        [ATTR_AUTODEV_AGENT_ROLE]: safeAutoDevAgentRole(executionContext.role)!
+                    ...(safeAutoDevelopmentAgentRole(executionContext.role) && {
+                        [ATTR_AUTODEV_AGENT_ROLE]: safeAutoDevelopmentAgentRole(executionContext.role)!
                     }),
                     ...(safeAutoDevWorkspaceKey(executionContext.workspace) && {
                         [ATTR_AUTODEV_WORKSPACE]: safeAutoDevWorkspaceKey(executionContext.workspace)!

@@ -26,7 +26,6 @@ import {
     setControlApiProviderQuotaAxiSource,
     warmupDefaultPlaytestingRepository
 } from "../control-api/request-handler.ts";
-import { shutdownDefaultPlaytestRunControl } from "../playtesting/run-control-service.ts";
 import { claudeQuotaAxiEnvironment } from "../providers/claude-credential.ts";
 import { createProviderCliVersionService } from "../providers/cli-versions.ts";
 import { createProviderModelDiscoveryService } from "../providers/model-discovery.ts";
@@ -40,6 +39,7 @@ import { startXacpxOrchestrationIpcServer, type XacpxOrchestrationIpcHandle } fr
 import { configuredControlApiListener, isControlApiPath } from "./control-plane-config.ts";
 import { checkProvider, getRouterStatus, handle, HOST, initializeWorkerSharedState, PORT, recordProviderSignIn } from "./http.ts";
 import { WORKER_EXECUTIONS_MESSAGE } from "./ingress.ts";
+import { closePlaytesting } from "./playtesting-shutdown.ts";
 import { isClientDisconnectError, ROUTER_INSTANCE_ID, transportErrorInfo } from "./proxy.ts";
 import { QUOTA_POLL, quotaAxiArgs as quotaAxiArguments } from "./quota-poll.ts";
 import { ROUTING_POLICY } from "./routing-state.ts";
@@ -257,7 +257,7 @@ export function startRouterServer(port = PORT, host = HOST): Server {
     );
     const closePlaytestingSafely = (): Promise<void> => {
         if (playtestingShutdown !== null) return playtestingShutdown;
-        playtestingShutdown = shutdownDefaultPlaytestRunControl().catch(() => {
+        playtestingShutdown = closePlaytesting().catch(() => {
             writeErrorLine("playtest-run-control: shutdown cancellation failed.");
         });
         return playtestingShutdown;

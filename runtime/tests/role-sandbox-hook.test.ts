@@ -5,8 +5,8 @@ import path from "node:path";
 import test from "node:test";
 
 import { sanitizeCommandHead } from "../src/hooks/hook-log.ts";
-import { CODEX_HOST_ARGUMENT } from "../src/hooks/hook-payload.ts";
 import { evaluateRoleSandboxHook, runRoleSandboxHook } from "../src/hooks/role-sandbox.ts";
+import { CODEX_HOST_ARGUMENT } from "../src/shared/codex-host-argument.ts";
 
 /**
 The arguments AutoDev's Codex hook projection gives every hook.
