@@ -230,7 +230,7 @@ concurrently from two different workspaces — the repository and a directory
 the gateway had never seen — and each asked the `filesystem` server for its
 allowed directories:
 
-- the repository's client was answered with `/Users/henrykirk/AutoDev` and the
+- the repository's client was answered with the repository's own path and the
   shared skills and prompt roots;
 - the second client's was answered with its own temporary directory (plus the
   shared roots) and not with the repository's.
