@@ -11,8 +11,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { startRouterIngressProcess } from "../src/router/ingress-main.ts";
 import { SharedRouterStateClient, SharedRouterStateServer } from "../src/router/shared-state-ipc.ts";
 import { didWaitForProbe } from "../src/shared/bounded-wait.ts";
-import { SHARED_ROUTER_STATE_CONTRACT_VERSION } from "../src/shared/router-ingress-client.ts";
-import { ROUTER_INGRESS_CONTRACT_VERSION } from "../src/shared/router-ingress-client.ts";
+import { ROUTER_INGRESS_CONTRACT_VERSION, SHARED_ROUTER_STATE_CONTRACT_VERSION } from "../src/shared/router-ingress-client.ts";
 import { publishRouterWorker } from "./support/router-worker-release.ts";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../..");

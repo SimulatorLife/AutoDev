@@ -660,11 +660,6 @@ The shape of the flag that gives a shell its script.
 const SHELL_COMMAND_FLAG = /^-[a-z]*c$/u;
 
 /**
-The shape of the whitespace that separates a shell's words.
-*/
-const WHITESPACE = /\s/u;
-
-/**
 The boundary between two words of a camel-cased tool name.
 */
 const CAMEL_CASE_BOUNDARY = /([a-z0-9])([A-Z])/gu;

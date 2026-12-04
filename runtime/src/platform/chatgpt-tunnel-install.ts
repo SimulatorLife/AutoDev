@@ -361,8 +361,6 @@ function controlRevision(paths: ServicePaths, reviewed: unknown): string {
         .digest("hex");
 }
 
-type TunnelLaunchd = ReturnType<McpGatewayDependencies["launchd"]>;
-
 export interface ChatgptTunnelDependencies extends McpGatewayDependencies {
     tunnelBinary(environment: NodeJS.ProcessEnv): string;
     metadata: typeof tunnelMetadata;

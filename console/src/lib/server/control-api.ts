@@ -18,20 +18,15 @@ state instead of fabricating values.
 import nodePath from "node:path";
 
 import {
+    CHATGPT_CONVERSATION_LOOKUP_PATH,
     CHATGPT_GOALS_CONTROL_PATH,
     CHATGPT_GOALS_SCHEMA_ID,
     CHATGPT_TUNNEL_CONTROL_PATH,
+    type ChatgptConversationLookup,
     type ChatgptGoalsStatus,
     chatgptGoalsStatusSchema,
     type ChatgptTunnelStatus,
     chatgptTunnelStatusSchema,
-    EXTERNAL_WORKSPACE_ADMISSION_CONTROL_PATH,
-    type ExternalWorkspaceAdmissionsStatus,
-    externalWorkspaceAdmissionsStatusSchema
-} from "@simulatorlife/autodev-core";
-import {
-    CHATGPT_CONVERSATION_LOOKUP_PATH,
-    type ChatgptConversationLookup,
     CONTROL_API_EVALUATIONS_SCHEMA_ID,
     CONTROL_API_GITHUB_SCHEMA_ID,
     CONTROL_API_MCP_RUNTIME_SCHEMA_ID,
@@ -117,6 +112,9 @@ import {
     controlApiWorkspaceVisualPlaytestTargetsResponseSchema,
     type DelegatedTaskLookup,
     delegatedTaskLookupSchema,
+    EXTERNAL_WORKSPACE_ADMISSION_CONTROL_PATH,
+    type ExternalWorkspaceAdmissionsStatus,
+    externalWorkspaceAdmissionsStatusSchema,
     isChatgptConversationLookup,
     isControlApiToolsResponse,
     isSessionDiagnosticsReport,

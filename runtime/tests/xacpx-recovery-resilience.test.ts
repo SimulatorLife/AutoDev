@@ -17,8 +17,7 @@ import {
     writeSync
 } from "node:fs";
 import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
-import { connect as connectUnixSocket } from "node:net";
+import { type AddressInfo, connect as connectUnixSocket } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";

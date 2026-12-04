@@ -284,7 +284,7 @@ test(
     {
         skip: process.platform !== "darwin"
     },
-    async (t) => {
+    async () => {
         // The repository's own catalogue is the approved one; a workspace that
         // contains it would let an agent edit its own authority, so the server
         // must refuse rather than serve.

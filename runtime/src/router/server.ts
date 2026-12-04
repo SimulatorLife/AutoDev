@@ -137,7 +137,6 @@ export function startRouterServer(port = PORT, host = HOST): Server {
     const server = createServer((request, response) => {
         void handle(request, response);
     });
-    const isLivePollStarted = false;
     let quotaPollInterval: ReturnType<typeof setInterval> | null = null;
     let backgroundWarmupTimer: ReturnType<typeof setTimeout> | null = null;
     let quotaAxiRefresh: Promise<void> | null = null;

@@ -9,8 +9,7 @@ import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
-import type { ControlApiProvidersResponse } from "@simulatorlife/autodev-core";
-import { publicQuotaEntry } from "@simulatorlife/autodev-core";
+import { type ControlApiProvidersResponse, publicQuotaEntry } from "@simulatorlife/autodev-core";
 
 import { quotaAxiArgs as quotaAxiArguments } from "../../runtime/src/router/quota-poll.ts";
 
