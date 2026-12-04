@@ -70,6 +70,9 @@
         // Started by scripts/run-autodev-console.sh, scripts/openlit/up.sh and
         // package scripts (which production mode does not read).
         "src/cli/verify-control-api.ts!",
+        // The MCP gateway service's process entry point: launchd starts it and
+        // the installer reconciles it by path.
+        "src/cli/mcp-gateway-service.ts!",
         "src/platform/verify-deployed-usage.ts!",
         // Manually run GitHub metrics benchmark (`pnpm run bench:github-metrics`).
         "src/benchmarks/github-metrics.ts!",
