@@ -1466,6 +1466,7 @@ test("XacpxSessionManager executes live ACP turns, enforces read-only permission
         sessionId: "sess-mcode-1",
         env: {
             CODEX_HOME: process.env.CODEX_HOME!,
+            MAVIS_REGION: "cn",
             MINIMAX_API_KEY: "minimax-secret",
             CONTEXT7_API_KEY: "context7-secret"
         }
@@ -1478,6 +1479,7 @@ test("XacpxSessionManager executes live ACP turns, enforces read-only permission
     // MCODE_HOME, so the AutoDev-managed profile is handed over that way.
     assert.equal(mcodeLaunch.env.MINIMAX_DATA_DIR, path.join(autodevHome(), "providers", "mcode"));
     assert.equal(mcodeLaunch.env.MCODE_HOME, undefined);
+    assert.equal(mcodeLaunch.env.MAVIS_REGION, "en");
 
     const claudeWorker = buildAcpProviderLaunchSpec({
         provider: "claude",
@@ -1493,6 +1495,7 @@ test("XacpxSessionManager executes live ACP turns, enforces read-only permission
         }
     });
     assert.equal(claudeWorker.env.MINIMAX_API_KEY, undefined);
+    assert.equal(claudeWorker.env.MAVIS_REGION, undefined);
     assert.equal(claudeWorker.env.CONTEXT7_API_KEY, undefined);
 
     const documentationResearcher = buildAcpProviderLaunchSpec({

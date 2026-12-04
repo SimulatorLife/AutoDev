@@ -28,7 +28,7 @@ that do not hold them.
 The profile links the operator's own MiniMax Code `config.yaml`, so a
 session runs with the models the operator already configured. It owns a
 private `auth` directory of its own, signed in once with
-`MINIMAX_DATA_DIR=<profile> mcode login`: MiniMax Code derives its
+`MINIMAX_DATA_DIR=<profile> mcode login --region global`: MiniMax Code derives its
 credential home as `<data dir>/auth`, refuses any path component that is a
 link (reporting "The OAuth credential file permissions are not private."),
 and keys its Keychain credential by that home, so the operator's credential
@@ -62,6 +62,7 @@ import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 
 import { arePathsOverlapping, atomicWriteSync } from "@simulatorlife/autodev-data/files";
+import { MCODE_MANAGED_REGION } from "@simulatorlife/autodev-runtime/shared/acp-executors";
 import { CANONICAL_TO_MCODE_TOOL_NAMES } from "@simulatorlife/autodev-runtime/shared/tool-names";
 
 import { isRecord } from "../shared/core-contract.ts";
@@ -497,27 +498,18 @@ before an ACP `session/new` can succeed.
 const MCODE_SIGNED_IN_STATES: ReadonlySet<string> = new Set(["authenticated", "refreshing"]);
 
 /**
-The MiniMax Code regions whose OAuth state lives under
-`auth/prod/<region>/mcode-public` (`MAVIS_REGION`, `en` for global).
+Read sign-in evidence for the managed ACP region from MiniMax Code's
+non-secret `auth-state.json`. A different region is not readiness evidence.
+The ACP `auth_required` verdict at `session/new` stays authoritative.
 */
-const MCODE_AUTH_REGIONS = ["en", "cn"] as const;
-
-/**
-The regions in which a MiniMax Code profile holds a signed-in OAuth
-credential, read from MiniMax Code's own non-secret `auth-state.json`.
-This is readiness evidence only; the ACP `auth_required` verdict at
-`session/new` stays authoritative.
-*/
-export function mcodeSignedInRegions(profileDirectory: string): string[] {
-    return MCODE_AUTH_REGIONS.filter((region) => {
-        const statePath = path.join(profileDirectory, MCODE_AUTH_DIRECTORY, "prod", region, "mcode-public", "auth-state.json");
-        try {
-            const state: unknown = JSON.parse(readFileSync(statePath, "utf8"));
-            return isRecord(state) && typeof state.status === "string" && MCODE_SIGNED_IN_STATES.has(state.status);
-        } catch {
-            return false;
-        }
-    });
+export function isMcodeManagedRegionSignedIn(profileDirectory: string): boolean {
+    const statePath = path.join(profileDirectory, MCODE_AUTH_DIRECTORY, "prod", MCODE_MANAGED_REGION.native, "mcode-public", "auth-state.json");
+    try {
+        const state: unknown = JSON.parse(readFileSync(statePath, "utf8"));
+        return isRecord(state) && typeof state.status === "string" && MCODE_SIGNED_IN_STATES.has(state.status);
+    } catch {
+        return false;
+    }
 }
 
 function removeObsoleteProfileFiles(

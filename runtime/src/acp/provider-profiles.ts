@@ -17,7 +17,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 
 import type { McpServer } from "@agentclientprotocol/sdk";
-import { acpExecutorCommand, type AcpProviderId, findAcpExecutor } from "@simulatorlife/autodev-runtime/shared/acp-executors";
+import { acpExecutorCommand, type AcpProviderId, findAcpExecutor, MCODE_MANAGED_REGION } from "@simulatorlife/autodev-runtime/shared/acp-executors";
 import { autodevHome } from "@simulatorlife/autodev-runtime/shared/autodev-home";
 import { findClaudeBinary, findCodexBinary } from "@simulatorlife/autodev-runtime/shared/executables";
 import { roleContract } from "@simulatorlife/autodev-runtime/shared/execution-contract";
@@ -326,6 +326,7 @@ export function buildAcpProviderLaunchSpec(options: AcpProfileOptions): AcpProvi
                     // reads MCODE_HOME, so the AutoDev-managed profile is handed over
                     // here.
                     MINIMAX_DATA_DIR: mcodeHome,
+                    MAVIS_REGION: MCODE_MANAGED_REGION.native,
                     ...(minimaxApiKey && { MINIMAX_API_KEY: minimaxApiKey })
                 },
                 isolation: {

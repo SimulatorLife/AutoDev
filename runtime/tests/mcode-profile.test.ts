@@ -28,8 +28,8 @@ import { parseJsoncObject } from "@simulatorlife/autodev-data/files";
 
 import { extractHookToolCall } from "../src/hooks/hook-payload.ts";
 import {
+    isMcodeManagedRegionSignedIn,
     materializeMcodeProfile,
-    mcodeSignedInRegions,
     renderMcodeProfileArtifacts,
     toMcodeHookMatcher,
     toMcodePermissionEntry
@@ -389,17 +389,17 @@ test("an earlier profile's credential link is replaced without touching the oper
         mkdirSync(signedIn, { recursive: true, mode: 0o700 });
         writeFileSync(path.join(signedIn, "auth-state.json"), JSON.stringify({ status: "authenticated" }));
         materializeMcodeProfile({ repositoryRoot: REPO_ROOT, profileDirectory, home });
-        assert.deepEqual(mcodeSignedInRegions(profileDirectory), ["en"]);
+        assert.equal(isMcodeManagedRegionSignedIn(profileDirectory), true);
         assert.deepEqual(materializeMcodeProfile({ repositoryRoot: REPO_ROOT, profileDirectory, home, check: true }).drifted, []);
     } finally {
         rmSync(home, { recursive: true, force: true });
     }
 });
 
-test("only a usable MiniMax Code OAuth state counts as signed in", () => {
+test("only a usable global MiniMax Code OAuth state counts as managed sign-in", () => {
     const profileDirectory = mkdtempSync(path.join(tmpdir(), "autodev-mcode-signin-"));
     try {
-        assert.deepEqual(mcodeSignedInRegions(profileDirectory), []);
+        assert.equal(isMcodeManagedRegionSignedIn(profileDirectory), false);
         for (const [region, status] of [
             ["en", "authorizing"],
             ["cn", "refreshing"]
@@ -408,9 +408,18 @@ test("only a usable MiniMax Code OAuth state counts as signed in", () => {
             mkdirSync(namespace, { recursive: true });
             writeFileSync(path.join(namespace, "auth-state.json"), JSON.stringify({ status }));
         }
-        assert.deepEqual(mcodeSignedInRegions(profileDirectory), ["cn"]);
-        writeFileSync(path.join(profileDirectory, "auth", "prod", "cn", "mcode-public", "auth-state.json"), "{not json");
-        assert.deepEqual(mcodeSignedInRegions(profileDirectory), []);
+        assert.equal(isMcodeManagedRegionSignedIn(profileDirectory), false);
+        const globalState = path.join(profileDirectory, "auth", "prod", "en", "mcode-public", "auth-state.json");
+        for (const status of ["authenticated", "refreshing"]) {
+            writeFileSync(globalState, JSON.stringify({ status }));
+            assert.equal(isMcodeManagedRegionSignedIn(profileDirectory), true);
+        }
+        for (const status of ["anonymous", "expired", "error"]) {
+            writeFileSync(globalState, JSON.stringify({ status }));
+            assert.equal(isMcodeManagedRegionSignedIn(profileDirectory), false);
+        }
+        writeFileSync(globalState, "{not json");
+        assert.equal(isMcodeManagedRegionSignedIn(profileDirectory), false);
     } finally {
         rmSync(profileDirectory, { recursive: true, force: true });
     }
