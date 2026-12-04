@@ -54,7 +54,9 @@ gateway-mediated registration for that client. Where the installed
 configuration is still the pre-cutover one, the row says so: the local
 servers already run through the adapter, while the four remote
 documentation servers still carry their vendor URL until the installer
-republishes the configuration.
+republishes the configuration. The gateway-mediated remote path itself is
+verified against the real vendor, so what those rows wait for is the
+clients' configuration, not the mechanism.
 
 | Client | Registration the client reads | Mechanism | implemented | installed | live-verified | unsupported / outstanding |
 |---|---|---|---|---|---|---|
@@ -184,6 +186,26 @@ observed generations differing and the last observation dated 2026-11-28.
 `GET /control/mcp-runtime` reported the gateway's own live evidence for the
 same period — three observed servers, each with its health, tool counts,
 errors and role attribution.
+
+**The remote path, against the real vendor, from the source.** The gateway's
+backend pool was started with the canonical declaration's own backend spec
+for `context7` — `https://mcp.context7.com/mcp` with
+`bearer_token_env_var: CONTEXT7_API_KEY` — and the credential was resolved
+by the gateway in its own environment, from the macOS Keychain, exactly as
+it will be after the cut-over:
+
+- `initialize` and `tools/list` against the real endpoint returned the
+  vendor's own tools (`resolve-library-id`, …).
+- A real `tools/call` returned real documentation data: `/vercel/next.js`,
+  "Next.js is a React framework for building full-stack web applications…
+  8497 code snippets".
+- A call with no grant was refused before the vendor saw it:
+  `context7 needs a valid AutoDev session grant (_meta "autodev/grant")`.
+- A call carrying another role's grant was refused too: `This session's
+  grant is for the explorer role, not docs-researcher`.
+
+So the mechanism the cut-over installs is verified against the real backend;
+what remains is that the clients' own configuration still has to point at it.
 
 **The credentials the remote backends need, resolved the way the gateway
 resolves them.** The gateway's own environment under launchd carries only
