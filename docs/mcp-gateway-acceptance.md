@@ -197,7 +197,10 @@ Keychain or the owner-only `~/.codex/openlit-secrets.env`:
   GOOGLE_DEVELOPER_KNOWLEDGE_API_KEY).`
 
 Storing that credential (Keychain or the secrets file) is what makes the
-server available; the installer does not create it.
+server available; the installer does not create it. The install check
+reports the same fact from the declaration itself, before anything is
+published: `unavailable-mcp-backend googleDeveloperKnowledge needs
+GOOGLE_DEVELOPER_KNOWLEDGE_API_KEY`.
 
 **What the installer will publish.** The projection was generated for every
 managed CLI target (`claudecode`, `codexcli`, `copilot`, `antigravity-cli`)
