@@ -48,26 +48,30 @@ A bare executable name, never a path or a dot-directory.
 */
 export const commandExecutableNameSchema = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.+-]{0,127}$/u);
 
-const generatedOutputPathSchema = z.string().min(1).max(512).refine((value) => {
-    const segments = value.split("/");
-    return segments.every(
-        (segment) =>
-            segment !== "" &&
-            segment !== "." &&
-            segment !== ".." &&
-            Array.from(segment).every((character) => {
-                const code = character.charCodeAt(0);
-                return (
-                    (code >= 48 && code <= 57) ||
-                    (code >= 65 && code <= 90) ||
-                    (code >= 97 && code <= 122) ||
-                    character === "." ||
-                    character === "_" ||
-                    character === "-"
-                );
-            })
-    );
-});
+const generatedOutputPathSchema = z
+    .string()
+    .min(1)
+    .max(512)
+    .refine((value) => {
+        const segments = value.split("/");
+        return segments.every(
+            (segment) =>
+                segment !== "" &&
+                segment !== "." &&
+                segment !== ".." &&
+                Array.from(segment).every((character) => {
+                    const code = character.charCodeAt(0);
+                    return (
+                        (code >= 48 && code <= 57) ||
+                        (code >= 65 && code <= 90) ||
+                        (code >= 97 && code <= 122) ||
+                        character === "." ||
+                        character === "_" ||
+                        character === "-"
+                    );
+                })
+        );
+    });
 const generatedOutputSchema = z.strictObject({
     path: generatedOutputPathSchema,
     kind: z.enum(["file", "directory"])
@@ -75,7 +79,11 @@ const generatedOutputSchema = z.strictObject({
 
 function overlappingGeneratedOutputIndex(paths: readonly string[]): number | null {
     for (const [index, outputPath] of paths.entries()) {
-        if (paths.slice(0, index).some((previous) => outputPath === previous || outputPath.startsWith(`${previous}/`) || previous.startsWith(`${outputPath}/`)))
+        if (
+            paths
+                .slice(0, index)
+                .some((previous) => outputPath === previous || outputPath.startsWith(`${previous}/`) || previous.startsWith(`${outputPath}/`))
+        )
             return index;
     }
     return null;

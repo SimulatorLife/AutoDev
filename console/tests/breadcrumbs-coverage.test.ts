@@ -38,7 +38,7 @@ interface Route {
 
 function routes(): readonly Route[] {
     return filesUnder(APP_ROOT)
-        .filter((path) => (path.endsWith(`${sep}page.tsx`) || path.endsWith(`${sep}page.ts`)))
+        .filter((path) => path.endsWith(`${sep}page.tsx`) || path.endsWith(`${sep}page.ts`))
         .map((page) => ({
             segments: relative(APP_ROOT, page).split(sep).slice(0, -1),
             page

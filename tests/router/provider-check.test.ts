@@ -16,10 +16,7 @@ listing -- and records the result as health evidence.
 const PROVIDER = "opencli-chatgpt";
 const CREDENTIAL = "CODEX_ROUTER_OPENCLI_API_KEY";
 
-async function withProbe(
-    shouldRespond: boolean,
-    body: (setFetch: (implementation: typeof fetch) => void) => Promise<void>
-): Promise<void> {
+async function withProbe(shouldRespond: boolean, body: (setFetch: (implementation: typeof fetch) => void) => Promise<void>): Promise<void> {
     const originalCredential = process.env[CREDENTIAL];
     process.env[CREDENTIAL] = "test-bridge-key";
     const fetchMock = mock.method(globalThis, "fetch", (async () => {
@@ -212,21 +209,17 @@ test("a provider the Runtime does not know at all still fails the check", async 
 test("a bridge whose account is signed out fails its check as a sign-in", async () => {
     const originalCredential = process.env[CREDENTIAL];
     process.env[CREDENTIAL] = "test-bridge-key";
-    const fetchMock = mock.method(
-        globalThis,
-        "fetch",
-        (async () =>
-            Response.json(
-                {
-                    error: {
-                        type: "authentication_error",
-                        code: "sign_in_required",
-                        message: "Not logged in to chatgpt"
-                    }
-                },
-                { status: 401 }
-            )) as typeof fetch
-    );
+    const fetchMock = mock.method(globalThis, "fetch", (async () =>
+        Response.json(
+            {
+                error: {
+                    type: "authentication_error",
+                    code: "sign_in_required",
+                    message: "Not logged in to chatgpt"
+                }
+            },
+            { status: 401 }
+        )) as typeof fetch);
     COOLDOWNS.clear(PROVIDER);
     try {
         const result = await checkProvider(PROVIDER, null);
@@ -268,14 +261,10 @@ test("a listing that finds the account signed out is health evidence until it li
 
 test("ACP provider checks validate local ACP executors without probing retired loopback bridges", async () => {
     let wasFetchCalled = false;
-    const fetchMock = mock.method(
-        globalThis,
-        "fetch",
-        (async () => {
-            wasFetchCalled = true;
-            throw new Error("ACP provider check must not probe an HTTP healthUrl");
-        }) as typeof fetch
-    );
+    const fetchMock = mock.method(globalThis, "fetch", (async () => {
+        wasFetchCalled = true;
+        throw new Error("ACP provider check must not probe an HTTP healthUrl");
+    }) as typeof fetch);
     const savedClaude = { ...providerState("claude") };
     const savedMinimax = { ...providerState("minimax") };
     try {

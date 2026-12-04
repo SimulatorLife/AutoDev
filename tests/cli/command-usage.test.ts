@@ -223,10 +223,20 @@ test("help advertises exactly what each command accepts", async () => {
     // the link through the real dispatch path: a value the help shows must not be
     // rejected as unsupported, and a value it does not show must be.
     const rows = advertisedCommands(await capture(["--", "--help"]));
-    assert.deepEqual(
-        rows.keys().toArray(),
-        ["check", "render", "router", "provider", "hook", "repo", "diagnostics", "playtest", "install", "lease", "gateway", "xacpx"]
-    );
+    assert.deepEqual(rows.keys().toArray(), [
+        "check",
+        "render",
+        "router",
+        "provider",
+        "hook",
+        "repo",
+        "diagnostics",
+        "playtest",
+        "install",
+        "lease",
+        "gateway",
+        "xacpx"
+    ]);
 
     for (const [command, choices] of rows) {
         // The rejection the family gives when it is called bare: the values it

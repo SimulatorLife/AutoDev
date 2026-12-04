@@ -337,11 +337,14 @@ function aggregateRow(accumulator: MetricAccumulator, sourceIndexByPacketId: Rea
 function sortedMetricOmissions(
     omissions: ReadonlyMap<string, PlaytestCrossSessionMetricAggregation["omittedMetrics"][number]>
 ): PlaytestCrossSessionMetricAggregation["omittedMetrics"] {
-    return omissions.values().toArray().sort((left, right) => {
-        const leftKey = String(left.metricId) + "@" + String(left.metricVersion) + ":" + left.reason;
-        const rightKey = String(right.metricId) + "@" + String(right.metricVersion) + ":" + right.reason;
-        return leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : 0;
-    });
+    return omissions
+        .values()
+        .toArray()
+        .sort((left, right) => {
+            const leftKey = String(left.metricId) + "@" + String(left.metricVersion) + ":" + left.reason;
+            const rightKey = String(right.metricId) + "@" + String(right.metricVersion) + ":" + right.reason;
+            return leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : 0;
+        });
 }
 
 function metricAggregationOutcome(input: {

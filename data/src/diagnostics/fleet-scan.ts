@@ -242,7 +242,10 @@ export async function scanRecentSessions(options: FleetScanOptions): Promise<Ses
         }
         accumulator.row.cacheHitPct =
             accumulator.row.inputTokens > 0 ? round1((accumulator.row.cachedInputTokens / accumulator.row.inputTokens) * 100) : null;
-        const topFailure = accumulator.failureCounts.entries().toArray().sort((a, b) => b[1] - a[1])[0];
+        const topFailure = accumulator.failureCounts
+            .entries()
+            .toArray()
+            .sort((a, b) => b[1] - a[1])[0];
         accumulator.row.topFailureCategory = topFailure?.[0] ?? null;
         sessionRows.push(accumulator.row);
     }

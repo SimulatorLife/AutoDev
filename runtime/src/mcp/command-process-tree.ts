@@ -11,7 +11,14 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 import { isEntryPoint } from "../shared/entry-point.ts";
-import { commandFailureMessage, type CommandOptions, type CommandOutcome, runCheckedCommand, runCommand, runCommandSync } from "../shared/subprocess.ts";
+import {
+    commandFailureMessage,
+    type CommandOptions,
+    type CommandOutcome,
+    runCheckedCommand,
+    runCommand,
+    runCommandSync
+} from "../shared/subprocess.ts";
 
 const PROCESS_LIST = "/bin/ps";
 const SNAPSHOT_TIMEOUT_MS = 4000;

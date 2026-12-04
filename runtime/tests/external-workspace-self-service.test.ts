@@ -2068,12 +2068,8 @@ test("SDK goal continuation fails closed when delegated work is active or unobse
             workspaceRevision: "a".repeat(64)
         });
         const checked = await getGoal();
-        const checkOutcomes = (checks: readonly { readonly outcome: string }[]) =>
-            checks.map((check) => check.outcome);
-        assert.deepEqual(checkOutcomes(checked.verifiedChecks), [
-            ...checkOutcomes(failedGoal.verifiedChecks),
-            "pending", "unknown", "passed"
-        ]);
+        const checkOutcomes = (checks: readonly { readonly outcome: string }[]) => checks.map((check) => check.outcome);
+        assert.deepEqual(checkOutcomes(checked.verifiedChecks), [...checkOutcomes(failedGoal.verifiedChecks), "pending", "unknown", "passed"]);
         const results = await Promise.all([getNativeCheck(nativeCheck.taskId), getNativeCheck(nativeCheck.taskId)]);
         assert.partialDeepStrictEqual(
             results.map((result) => result.structuredContent),

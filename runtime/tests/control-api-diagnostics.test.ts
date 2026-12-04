@@ -356,7 +356,6 @@ test("the live router status is read in-process, not over loopback", async () =>
     }
 });
 
-
 test("delegated task lookup requires the Control API credential", async () => {
     const { codexHome, cleanup } = fixture();
     try {

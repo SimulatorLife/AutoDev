@@ -1543,9 +1543,7 @@ test("the MCP gateway service reviews role surfaces, reconciles idempotently, an
         const replaced = events.slice(count);
         const drainIndex = replaced.indexOf("drain 123");
         const stopIndex = replaced.indexOf(`stop ${MCP_GATEWAY_LABEL}`);
-        assert.ok(drainIndex !== -1 && drainIndex < stopIndex,
-            replaced.join(", ")
-        );
+        assert.ok(drainIndex !== -1 && drainIndex < stopIndex, replaced.join(", "));
         // Once approved, the gateway grants the orchestrator role's canonical
         // Commands tools exactly as the execution contract declares them.
         assert.deepEqual(approved.grants.commands, roleContract("orchestrator").mcpTools?.commands);
@@ -4191,9 +4189,9 @@ test(
                     'import { setTimeout as delay } from "node:timers/promises";',
                     'if (existsSync(".task-gate")) {',
                     '    while (!existsSync(".task-release")) await delay(25);',
-                    '} else {',
-                    '    await delay(1500);',
-                    '}',
+                    "} else {",
+                    "    await delay(1500);",
+                    "}",
                     'console.log("approved-command-completed");',
                     ""
                 ].join("\n")

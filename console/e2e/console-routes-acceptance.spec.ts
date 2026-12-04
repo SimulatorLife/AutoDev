@@ -116,7 +116,11 @@ test("Overview prioritizes active sessions and avoids explanatory clutter", asyn
     await expect(page.locator("[data-overview-signals]")).toBeVisible();
     await expect(page.locator("[data-overview-signal]").first()).toHaveAttribute("data-overview-signal", "live");
     await expect(page.getByRole("heading", { name: "Active sessions", exact: true })).toBeVisible();
-    await expect(page.getByText(/Fixed 24-hour window|These are separate measurements|Bounded scan of the newest rollout sessions|Live Runtime activity, provider verdicts/i)).toHaveCount(0);
+    await expect(
+        page.getByText(
+            /Fixed 24-hour window|These are separate measurements|Bounded scan of the newest rollout sessions|Live Runtime activity, provider verdicts/i
+        )
+    ).toHaveCount(0);
     await expect(page.getByText(/Active runtime sessions|Identified sessions/i)).toHaveCount(0);
     await expect(page.getByText(/system health|resource counts/i)).toHaveCount(0);
 });

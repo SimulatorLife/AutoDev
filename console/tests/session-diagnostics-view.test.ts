@@ -51,11 +51,10 @@ test("session navigation keeps the exact custom historical date bounds", () => {
     for (const tab of ["overview", "threads", "failures", "requests", "spans"]) {
         const markup = render(tab, undefined, sessionDiagnosticsReport(), customRange);
         const links = Array.from(markup.matchAll(/href="(\/usage\?[^"]+)"/gu), (match) => {
-                const href = match[1];
-                assert.ok(href);
-                return new URL(href.replaceAll("&amp;", "&"), "https://console.invalid").searchParams;
-            })
-            .filter((parameters) => parameters.get("sessionId") === DIAGNOSTICS_SESSION_ID);
+            const href = match[1];
+            assert.ok(href);
+            return new URL(href.replaceAll("&amp;", "&"), "https://console.invalid").searchParams;
+        }).filter((parameters) => parameters.get("sessionId") === DIAGNOSTICS_SESSION_ID);
         assert.ok(links.length >= 5, tab);
         for (const parameters of links) {
             assert.equal(parameters.get("range"), "CUSTOM");

@@ -788,14 +788,10 @@ test("Smart-direct consumes canonical allocation, quota/cooldown, and capacity d
         generation: "a".repeat(64)
     };
     const quotaPoll = new QuotaPoll({ credentials: { codex: () => credential } });
-    const routingPolicy = new RoutingPolicy(
-        ROUTING_POLICY.config,
-        ROUTING_POLICY.configFile,
-        {
-            environment: {},
-            runtime: { quotaExclusion: (candidate, now) => quotaPoll.exclusion(candidate, now) }
-        }
-    );
+    const routingPolicy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, {
+        environment: {},
+        runtime: { quotaExclusion: (candidate, now) => quotaPoll.exclusion(candidate, now) }
+    });
     routingPolicy.setProviderAssignment("codex", "subagent", {
         priority: 1,
         model: "gpt-6-sol",

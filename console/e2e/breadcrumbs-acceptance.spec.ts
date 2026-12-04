@@ -269,7 +269,6 @@ test("the trail keeps its labels inside the page at a phone width", async ({ pag
     await expect(trail.locator('[aria-current="page"]')).toHaveAttribute("title", MCP_TOOL_ID);
 });
 
-
 test("Usage detail breadcrumb lives in the header and returns to the fleet", async ({ page }) => {
     const id = "01a0ba14-d54c-78f2-9367-3f80e9a8f75f";
     await page.goto("/usage?sessionId=" + id);

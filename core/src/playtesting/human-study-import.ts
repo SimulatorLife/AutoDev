@@ -711,7 +711,13 @@ function validatePxiItemConstructMapping(study: HumanPlaytestStudy, manifest: Hu
     if (
         constructByItem.size !== itemIds.size ||
         itemIds.values().some((itemId) => !constructByItem.has(itemId)) ||
-        PLAYTESTS_PXI_CONSTRUCTS.some((constructId) => constructByItem.values().filter((value) => value === constructId).toArray().length !== 3)
+        PLAYTESTS_PXI_CONSTRUCTS.some(
+            (constructId) =>
+                constructByItem
+                    .values()
+                    .filter((value) => value === constructId)
+                    .toArray().length !== 3
+        )
     ) {
         throw new TypeError("Full PXI must map exactly three published items to each of its ten constructs.");
     }

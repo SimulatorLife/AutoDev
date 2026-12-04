@@ -32,11 +32,9 @@ without losing its own spelling. A timestamp that only parses is not the same
 value as one that was written down, and two readers that disagree about the
 spelling disagree about the fact.
 */
-export const canonicalTimestampSchema = z
-    .string()
-    .refine((value) => Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value, {
-        message: "A timestamp must be a canonical ISO 8601 instant."
-    });
+export const canonicalTimestampSchema = z.string().refine((value) => Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value, {
+    message: "A timestamp must be a canonical ISO 8601 instant."
+});
 
 /**
 A provider's own model, and whether this Runtime can route it.

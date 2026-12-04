@@ -62,7 +62,7 @@ function consistentRepository(t: TestContext): string {
             "packages:",
             "  - runtime",
             "patchedDependencies:",
-              `  '${opencliPatchKey(OPENCLI_VERSION)}': ${opencliPatchFileName(OPENCLI_VERSION)}`,
+            `  '${opencliPatchKey(OPENCLI_VERSION)}': ${opencliPatchFileName(OPENCLI_VERSION)}`,
             ""
         ].join("\n")
     );
@@ -208,7 +208,10 @@ describe("the drift check", () => {
         const patched = parsePatchedDependencies(workspace);
         assert.equal(patched.get(opencliPatchKey(OPENCLI_VERSION)), opencliPatchFileName(OPENCLI_VERSION));
         assert.deepEqual(
-            patched.keys().filter((key) => key.startsWith(OPENCLI_PACKAGE)).toArray(),
+            patched
+                .keys()
+                .filter((key) => key.startsWith(OPENCLI_PACKAGE))
+                .toArray(),
             [opencliPatchKey(OPENCLI_VERSION)]
         );
     });
@@ -219,7 +222,7 @@ describe("the drift check", () => {
             "  - runtime",
             "# Patches AutoDev applies to dependencies.",
             "patchedDependencies:",
-              `  '${OPENCLI_PACKAGE}@0.0.1': patches/${OPENCLI_PACKAGE.split("/").join("__")}@0.0.1.patch`,
+            `  '${OPENCLI_PACKAGE}@0.0.1': patches/${OPENCLI_PACKAGE.split("/").join("__")}@0.0.1.patch`,
             "  quota-axi@1.0.0: patches/quota-axi@1.0.0.patch",
             "skills:",
             "  dirs: []",

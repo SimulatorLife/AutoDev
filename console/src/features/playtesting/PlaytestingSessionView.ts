@@ -489,18 +489,9 @@ function recordedJsonDisclosure(step: number | null, entry: PlaytestJsonValue): 
     );
 }
 
-function episodeStepHeader(
-    facts: TraceStepFacts,
-    isSelected: boolean,
-    scope: PlaytestingScope,
-    episodeId: string
-): React.JSX.Element {
+function episodeStepHeader(facts: TraceStepFacts, isSelected: boolean, scope: PlaytestingScope, episodeId: string): React.JSX.Element {
     const step = facts.step;
-    const title = React.createElement(
-        "h3",
-        { className: "text-sm font-semibold" },
-        step === null ? "Unindexed trace entry" : `Step ${step}`
-    );
+    const title = React.createElement("h3", { className: "text-sm font-semibold" }, step === null ? "Unindexed trace entry" : `Step ${step}`);
     const summary = React.createElement("p", { className: "mt-1 text-sm text-fg" }, stepSummaryLine(facts));
     const titleAndSummary = React.createElement("div", null, title, summary);
     const navigation =
@@ -518,12 +509,7 @@ function episodeStepHeader(
                   isSelected ? "Selected step" : "Open this step"
               );
 
-    return React.createElement(
-        "div",
-        { className: "mb-2 flex flex-wrap items-center justify-between gap-2" },
-        titleAndSummary,
-        navigation
-    );
+    return React.createElement("div", { className: "mb-2 flex flex-wrap items-center justify-between gap-2" }, titleAndSummary, navigation);
 }
 
 function episodeStepDetails(entry: PlaytestJsonValue, facts: TraceStepFacts, isSelected: boolean): React.JSX.Element {
@@ -555,12 +541,7 @@ function episodeStepDetails(entry: PlaytestJsonValue, facts: TraceStepFacts, isS
     );
 }
 
-function episodeStepRow(
-    entry: PlaytestJsonValue,
-    index: number,
-    episodeId: string,
-    scope: PlaytestingScope
-): React.JSX.Element {
+function episodeStepRow(entry: PlaytestJsonValue, index: number, episodeId: string, scope: PlaytestingScope): React.JSX.Element {
     const facts = traceStepFacts(entry);
     const step = facts.step;
     const isSelected = step !== null && scope.step === step;
@@ -1200,21 +1181,12 @@ function spectatorCockpitPanel({
     readonly content: React.ReactNode;
     readonly labelClassName?: string;
 }): React.JSX.Element {
-    const label = React.createElement(
-        "p",
-        { className: labelClassName },
-        React.createElement(Icon, { name: icon, size: 14 }),
-        title
-    );
+    const label = React.createElement("p", { className: labelClassName }, React.createElement(Icon, { name: icon, size: 14 }), title);
     return React.createElement("div", { className: RAISED_PANEL_CLASS }, label, content);
 }
 
 function spectatorCockpitPanels(facts: TraceStepFacts | null, executedAction: string | null, phaseText: string | null): React.JSX.Element {
-    const intention = React.createElement(
-        "p",
-        { className: "mt-1 text-xs text-fg leading-relaxed" },
-        facts?.intention ?? NOT_RECORDED_LABEL
-    );
+    const intention = React.createElement("p", { className: "mt-1 text-xs text-fg leading-relaxed" }, facts?.intention ?? NOT_RECORDED_LABEL);
     const predictedEffect = React.createElement(
         "p",
         { className: "mt-1 text-xs text-fg leading-relaxed" },
@@ -1331,9 +1303,7 @@ function spectatorTelemetryStrip(episode: PlaytestEpisode, executedAction: strin
     const executionContent = React.createElement(
         "p",
         { className: "mt-1 text-xs font-medium text-fg" },
-        episode.simulationWallMs === null
-            ? NOT_OBSERVED_LABEL
-            : durationLabel(episode.simulationWallMs) + " (" + String(ticks) + " ticks)"
+        episode.simulationWallMs === null ? NOT_OBSERVED_LABEL : durationLabel(episode.simulationWallMs) + " (" + String(ticks) + " ticks)"
     );
 
     return React.createElement(
@@ -1366,7 +1336,8 @@ function spectatorStageHeader({
     isFollowingLive,
     workspaceId
 }: SpectatorStageHeaderProperties): React.JSX.Element {
-    const scenarioAndStep = (episode.identity.scenarioId ?? "Visual Exploration") +
+    const scenarioAndStep =
+        (episode.identity.scenarioId ?? "Visual Exploration") +
         " · Step " +
         String(currentStep) +
         " of " +
@@ -1404,7 +1375,8 @@ function spectatorStageHeader({
               NavigationLink,
               {
                   href: playtestingEpisodeHref(traceScope, episode.episodeId, null),
-                  className: "rounded-full border border-border bg-surface px-2.5 py-1 text-xs font-semibold text-fg hover:bg-surface-raised transition",
+                  className:
+                      "rounded-full border border-border bg-surface px-2.5 py-1 text-xs font-semibold text-fg hover:bg-surface-raised transition",
                   dataAttributes: { "data-testid": "jump-to-live" }
               },
               "Follow live →"
@@ -1437,7 +1409,12 @@ function spectatorFrameHud(currentStep: number, phaseText: string | null, execut
         { className: "rounded-md bg-black/75 px-2.5 py-1 text-xs font-mono font-medium text-accent backdrop-blur-sm" },
         executedAction === null ? "NO ACTION RECORDED" : "ACTION: " + executedAction
     );
-    return React.createElement("div", { className: "absolute top-3 inset-x-3 flex items-center justify-between pointer-events-none" }, stepBadge, actionBadge);
+    return React.createElement(
+        "div",
+        { className: "absolute top-3 inset-x-3 flex items-center justify-between pointer-events-none" },
+        stepBadge,
+        actionBadge
+    );
 }
 
 function spectatorIntentionBanner(intention: string | null): React.JSX.Element | null {
@@ -1475,7 +1452,8 @@ function spectatorFrame(
     return React.createElement(
         "div",
         {
-            className: "relative aspect-video max-h-[500px] w-full overflow-hidden rounded-xl border border-border bg-black flex items-center justify-center shadow-inner",
+            className:
+                "relative aspect-video max-h-[500px] w-full overflow-hidden rounded-xl border border-border bg-black flex items-center justify-center shadow-inner",
             "data-testid": "spectator-game-screen"
         },
         image,
@@ -1517,8 +1495,22 @@ function spectatorScrubberNavigation(
     previousStep: number | null,
     nextStep: number | null
 ): React.JSX.Element {
-    const first = spectatorStepButton(firstStep, currentStep === firstStep, "Step 0", { icon: "chevronsLeft", isIconBeforeLabel: true }, scope, episodeId);
-    const previous = spectatorStepButton(previousStep, previousStep === null, "Prev Step", { icon: "chevronLeft", isIconBeforeLabel: true }, scope, episodeId);
+    const first = spectatorStepButton(
+        firstStep,
+        currentStep === firstStep,
+        "Step 0",
+        { icon: "chevronsLeft", isIconBeforeLabel: true },
+        scope,
+        episodeId
+    );
+    const previous = spectatorStepButton(
+        previousStep,
+        previousStep === null,
+        "Prev Step",
+        { icon: "chevronLeft", isIconBeforeLabel: true },
+        scope,
+        episodeId
+    );
     const beginningControls = React.createElement("div", { className: "flex items-center gap-1.5" }, first, previous);
     const current = React.createElement(
         "span",
@@ -1526,9 +1518,22 @@ function spectatorScrubberNavigation(
         "Step " + String(currentStep)
     );
     const next = spectatorStepButton(nextStep, nextStep === null, "Next Step", { icon: "chevronRight", isIconBeforeLabel: false }, scope, episodeId);
-    const last = spectatorStepButton(lastStep, currentStep === lastStep, "Last Step", { icon: "chevronsRight", isIconBeforeLabel: false }, scope, episodeId);
+    const last = spectatorStepButton(
+        lastStep,
+        currentStep === lastStep,
+        "Last Step",
+        { icon: "chevronsRight", isIconBeforeLabel: false },
+        scope,
+        episodeId
+    );
     const endControls = React.createElement("div", { className: "flex items-center gap-1.5" }, next, last);
-    return React.createElement("div", { className: "flex flex-wrap items-center justify-between gap-2 pt-1" }, beginningControls, current, endControls);
+    return React.createElement(
+        "div",
+        { className: "flex flex-wrap items-center justify-between gap-2 pt-1" },
+        beginningControls,
+        current,
+        endControls
+    );
 }
 
 function spectatorScrubber(
@@ -1585,7 +1590,12 @@ function spectatorIntentionCallout(
     const title = React.createElement("h4", { className: "text-sm font-semibold text-fg" }, "AI Player Tactical Intention & Prediction");
     const titleGroup = React.createElement("div", { className: "flex items-center gap-2" }, titleIcon, title);
     const policy = React.createElement("span", { className: MONO_META_CLASS }, "Policy: " + policyLabel(episode.identity.policyId));
-    const header = React.createElement("div", { className: "flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2.5" }, titleGroup, policy);
+    const header = React.createElement(
+        "div",
+        { className: "flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2.5" },
+        titleGroup,
+        policy
+    );
     const panels = spectatorCockpitPanels(currentFacts, executedAction, phaseText);
     const warnings = spectatorVisibleWarnings(currentFacts);
     return React.createElement(
@@ -1785,7 +1795,12 @@ function aiGameplayCriticScorecard(
         { className: "rounded bg-surface px-2.5 py-0.5 text-xs font-medium text-fg-muted" },
         review ? "Status: " + review.status : "No persisted review"
     );
-    const header = React.createElement("div", { className: "flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3" }, titleGroup, status);
+    const header = React.createElement(
+        "div",
+        { className: "flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3" },
+        titleGroup,
+        status
+    );
     const cards = claims.map(({ kind, claim }, index) => persistedHypothesisCard(kind, claim, index, scope, episode.episodeId));
     const claimList =
         cards.length > 0
@@ -1833,7 +1848,12 @@ function discoveryAnalystReview(review: PlaytestDiscoverySessionReview | null, s
         },
         "Unscored · " + review.status
     );
-    const header = React.createElement("div", { className: "flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3" }, titleBlock, status);
+    const header = React.createElement(
+        "div",
+        { className: "flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3" },
+        titleBlock,
+        status
+    );
     const summary = React.createElement("p", { className: MUTED_BODY_CLASS }, review.chronologicalSummary);
     const cards = claims.map(({ section, claim }, index) => discoveryClaimCard(section, claim, index, scope, review.episodeId));
     const claimList =
@@ -1842,11 +1862,7 @@ function discoveryAnalystReview(review: PlaytestDiscoverySessionReview | null, s
             : React.createElement("p", { className: MUTED_META_CLASS }, "No observation or interpretation claims were persisted.");
     const experimentRows = review.experiments.map((experiment, index) => discoveryExperimentRow(experiment, index, scope, review.episodeId));
     const followUpSummary = React.createElement("summary", { className: "cursor-pointer text-xs font-semibold text-fg" }, "Suggested follow-ups");
-    const followUpList = React.createElement(
-        "ul",
-        { className: "mt-2 list-disc space-y-1 pl-5 text-xs text-fg-secondary" },
-        ...experimentRows
-    );
+    const followUpList = React.createElement("ul", { className: "mt-2 list-disc space-y-1 pl-5 text-xs text-fg-secondary" }, ...experimentRows);
     const followUps =
         experimentRows.length === 0
             ? null
@@ -2001,7 +2017,9 @@ function visualSessionContextFacts(
             ? `${NOT_OBSERVED_LABEL}. No verified browser-build fingerprint is bound to this URL-only target.`
             : (visualSource.artifactFingerprint ?? episode.identity.buildSha ?? `${NOT_OBSERVED_LABEL}.`);
     const assignmentFocus =
-        visualAssignment === null ? "Visual assignment context is unavailable." : (visualAssignment.areasOfFocus ?? "No operator focus was requested.");
+        visualAssignment === null
+            ? "Visual assignment context is unavailable."
+            : (visualAssignment.areasOfFocus ?? "No operator focus was requested.");
     const frozenTarget =
         visualAssignment === null
             ? "Visual assignment context is unavailable."
@@ -2080,12 +2098,7 @@ function playtestingSessionNavigation(episode: PlaytestEpisode, scope: Playtesti
         },
         "Analyze this session"
     );
-    return React.createElement(
-        "div",
-        { className: "flex flex-wrap items-center justify-between gap-3" },
-        backLink,
-        analyzeLink
-    );
+    return React.createElement("div", { className: "flex flex-wrap items-center justify-between gap-3" }, backLink, analyzeLink);
 }
 
 function playtestingSessionHeader(
@@ -2093,11 +2106,7 @@ function playtestingSessionHeader(
     scope: PlaytestingScope,
     window: ControlApiPlaytestingWindowResponse | null
 ): React.JSX.Element {
-    const title = React.createElement(
-        "h2",
-        { className: `${MONO_ID_CLASS} break-all`, "data-episode-title": episode.episodeId },
-        episode.episodeId
-    );
+    const title = React.createElement("h2", { className: `${MONO_ID_CLASS} break-all`, "data-episode-title": episode.episodeId }, episode.episodeId);
     const executionSummary =
         `${executionModeLabel(episode.executionProvenance.mode)} · ${executionSourceSummary(episode.executionProvenance)}` +
         (episode.executionProvenance.mode === "adapter-accelerated" ? ` · engine ${episode.identity.gameBuild ?? "Build unknown"}` : "");
@@ -2182,11 +2191,7 @@ function recordedTraceWindowPanel(
 ): React.JSX.Element {
     const title = heading("episode-trace-heading", "Recorded trace window");
     const artifact = detail.record.trace
-        ? React.createElement(
-              "p",
-              { className: MUTED_META_CLASS },
-              `Artifact ${detail.record.trace.id} · requested step ${scope.step ?? 0}`
-          )
+        ? React.createElement("p", { className: MUTED_META_CLASS }, `Artifact ${detail.record.trace.id} · requested step ${scope.step ?? 0}`)
         : null;
     const digest = window ? React.createElement("span", { className: "break-all" }, window.sha256) : null;
     const integrity = window
@@ -2204,12 +2209,7 @@ function recordedTraceWindowPanel(
 
 type PlaytestHighlightClip = NonNullable<PlaytestEpisode["highlightClips"]>[number];
 
-function highlightClipCard(
-    episode: PlaytestEpisode,
-    workspaceId: string,
-    scope: PlaytestingScope,
-    clip: PlaytestHighlightClip
-): React.JSX.Element {
+function highlightClipCard(episode: PlaytestEpisode, workspaceId: string, scope: PlaytestingScope, clip: PlaytestHighlightClip): React.JSX.Element {
     const source = `/api/playtesting/episodes/${encodeURIComponent(episode.episodeId)}/media/${encodeURIComponent(clip.id)}?workspaceId=${encodeURIComponent(workspaceId)}`;
     const stepHref = playtestingEpisodeHref(scope, episode.episodeId, clip.startStep);
     const image = React.createElement("img", {
@@ -2227,16 +2227,8 @@ function highlightClipCard(
     });
     const titleLine = React.createElement("div", { className: "flex flex-wrap items-center justify-between gap-2" }, title, status);
     const durationSeconds = (clip.durationMs / 1000).toFixed(1);
-    const summary = React.createElement(
-        "span",
-        null,
-        `Steps ${clip.startStep}–${clip.endStep} · ${clip.frameCount} frames · ${durationSeconds}s`
-    );
-    const inspectLink = React.createElement(
-        NavigationLink,
-        { href: stepHref, className: ACTION_LINK_CLASS },
-        `Inspect step ${clip.startStep}`
-    );
+    const summary = React.createElement("span", null, `Steps ${clip.startStep}–${clip.endStep} · ${clip.frameCount} frames · ${durationSeconds}s`);
+    const inspectLink = React.createElement(NavigationLink, { href: stepHref, className: ACTION_LINK_CLASS }, `Inspect step ${clip.startStep}`);
     const metadata = React.createElement(
         "div",
         { className: `flex flex-wrap items-center justify-between gap-2 ${MUTED_META_CLASS}` },
@@ -2256,11 +2248,7 @@ function highlightClipCard(
     );
 }
 
-function highlightClipsPanel(
-    episode: PlaytestEpisode,
-    workspaceId: string,
-    scope: PlaytestingScope
-): React.JSX.Element | null {
+function highlightClipsPanel(episode: PlaytestEpisode, workspaceId: string, scope: PlaytestingScope): React.JSX.Element | null {
     const clips = episode.highlightClips;
     if (!clips || clips.length === 0) return null;
     const title = heading("episode-highlights-heading", "Highlight GIFs");
@@ -2270,11 +2258,7 @@ function highlightClipsPanel(
         `${clips.length} animated highlight clip${clips.length === 1 ? "" : "s"} recorded from episode frames.`
     );
     const cards = clips.map((clip) => highlightClipCard(episode, workspaceId, scope, clip));
-    const list = React.createElement(
-        "ul",
-        { className: "mt-3 grid gap-4 sm:grid-cols-2", "aria-label": "Recorded highlight GIFs" },
-        ...cards
-    );
+    const list = React.createElement("ul", { className: "mt-3 grid gap-4 sm:grid-cols-2", "aria-label": "Recorded highlight GIFs" }, ...cards);
     return React.createElement(
         "section",
         {
@@ -2288,7 +2272,12 @@ function highlightClipsPanel(
     );
 }
 
-function recordedFrameCard(episode: PlaytestEpisode, workspaceId: string, frame: PlaytestEpisode["frames"][number], index: number): React.JSX.Element {
+function recordedFrameCard(
+    episode: PlaytestEpisode,
+    workspaceId: string,
+    frame: PlaytestEpisode["frames"][number],
+    index: number
+): React.JSX.Element {
     const frameIndex = frame.frameIndex ?? index;
     const source = `/api/playtesting/episodes/${encodeURIComponent(episode.episodeId)}/media/${encodeURIComponent(frame.id)}?workspaceId=${encodeURIComponent(workspaceId)}`;
     const image = React.createElement("img", {
@@ -2302,11 +2291,7 @@ function recordedFrameCard(episode: PlaytestEpisode, workspaceId: string, frame:
     const captionText = `Recorded frame ${frameIndex + 1}${frame.step === undefined ? "" : ` · step ${frame.step}`}. Image retrieval is workspace-authorized.`;
     const caption = React.createElement("figcaption", { className: MUTED_META_CLASS }, captionText);
     const figure = React.createElement("figure", { className: "flex flex-col gap-2" }, image, caption);
-    return React.createElement(
-        "li",
-        { key: `${frame.id}:${frameIndex}`, className: "rounded border border-border bg-surface-raised p-3" },
-        figure
-    );
+    return React.createElement("li", { key: `${frame.id}:${frameIndex}`, className: "rounded border border-border bg-surface-raised p-3" }, figure);
 }
 
 function recordedFramesPanel(episode: PlaytestEpisode, workspaceId: string): React.JSX.Element {
@@ -2318,12 +2303,7 @@ function recordedFramesPanel(episode: PlaytestEpisode, workspaceId: string): Rea
     const cards = episode.frames.map((frame, index) => recordedFrameCard(episode, workspaceId, frame, index));
     const list = React.createElement("ul", { className: "grid gap-4 sm:grid-cols-2", "aria-label": "Recorded game frames" }, ...cards);
     const content = episode.frames.length === 0 ? empty : list;
-    return React.createElement(
-        "section",
-        { className: LIST_PANEL_CLASS, "aria-labelledby": "episode-media-heading" },
-        title,
-        content
-    );
+    return React.createElement("section", { className: LIST_PANEL_CLASS, "aria-labelledby": "episode-media-heading" }, title, content);
 }
 
 function analystReviewPanel(detail: ControlApiPlaytestingEpisodeDetailResponse, scope: PlaytestingScope): React.JSX.Element {

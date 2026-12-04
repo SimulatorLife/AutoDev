@@ -324,11 +324,14 @@ export function suppliedArtifactsFor(input: {
             }
         }
     }
-    return artifacts.values().toArray().sort((left, right) => {
-        if (left.kind !== right.kind) return left.kind < right.kind ? -1 : 1;
-        if (left.artifactId === right.artifactId) return 0;
-        return left.artifactId < right.artifactId ? -1 : 1;
-    });
+    return artifacts
+        .values()
+        .toArray()
+        .sort((left, right) => {
+            if (left.kind !== right.kind) return left.kind < right.kind ? -1 : 1;
+            if (left.artifactId === right.artifactId) return 0;
+            return left.artifactId < right.artifactId ? -1 : 1;
+        });
 }
 
 /**

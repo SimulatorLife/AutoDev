@@ -86,11 +86,17 @@ export function summarizeHookDenials(codexHome: string, sinceDays = 7, nowMs = D
         preToolUseDenials: accumulator.preToolUseDenials,
         byPolicy: accumulator.byPolicy,
         byRole: accumulator.byRole,
-        byReason: accumulator.reasonCounts.entries().toArray()
+        byReason: accumulator.reasonCounts
+            .entries()
+            .toArray()
             .sort((a, b) => b[1] - a[1])
             .slice(0, REASON_LIMIT)
             .map(([reason, count]) => ({ reason, count })),
-        topCommands: accumulator.commandCounts.values().toArray().sort((a, b) => b.count - a.count).slice(0, COMMAND_LIMIT)
+        topCommands: accumulator.commandCounts
+            .values()
+            .toArray()
+            .sort((a, b) => b.count - a.count)
+            .slice(0, COMMAND_LIMIT)
     };
 }
 

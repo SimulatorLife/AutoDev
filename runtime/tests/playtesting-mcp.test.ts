@@ -2130,10 +2130,7 @@ test("workspace agent-role allowlists govern status, wait, and cancellation on t
         };
         const isDenied = (error: unknown) => error instanceof Error && error.name === "PlaytestMcpAuthorizationError";
 
-        await assert.rejects(
-            async () => server.playtestRunControl.listActiveRuns(analyst, WORKSPACE_ID),
-            isDenied
-        );
+        await assert.rejects(async () => server.playtestRunControl.listActiveRuns(analyst, WORKSPACE_ID), isDenied);
         await assert.rejects(server.playtestRunControl.waitForRun(analyst, WORKSPACE_ID, "batch-unknown", 0), isDenied);
 
         const controlViewer: PlaytestMcpSession = {

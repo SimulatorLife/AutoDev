@@ -207,7 +207,6 @@ test("the fleet's hook denials summarize the policy that blocked what", async ({
     await expect(page.getByText("cat .env").first()).toBeVisible();
 });
 
-
 test("Usage ID search resolves delegated tasks and goals", async ({ page }) => {
     for (const [id, kind, detail] of [
         [FIXTURE_TASK_ID, "task", "completed"],

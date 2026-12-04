@@ -551,37 +551,42 @@ export class GithubActionsAdapter {
 
     async listWorkflows(owner: string, repository_: string, token?: string): Promise<readonly GithubApiWorkflow[]> {
         const repository = this.validateRepository(owner, repository_);
-            return this.withOctokit(token, async (octokit) => {
-                const result = await collectPaginatedItems(
-                    octokit.paginate.iterator(octokit.rest.actions.listRepoWorkflows, {
-                        ...repository,
-                        per_page: MAX_WORKFLOWS,
-                        headers: GITHUB_API_HEADERS
-                    }),
-                    "workflows",
-                    MAX_WORKFLOWS,
-                    true
-                );
-                validateWorkflowCount(result.totalCount, result.items.length);
-                return result.items.map(parseApiWorkflow);
+        return this.withOctokit(token, async (octokit) => {
+            const result = await collectPaginatedItems(
+                octokit.paginate.iterator(octokit.rest.actions.listRepoWorkflows, {
+                    ...repository,
+                    per_page: MAX_WORKFLOWS,
+                    headers: GITHUB_API_HEADERS
+                }),
+                "workflows",
+                MAX_WORKFLOWS,
+                true
+            );
+            validateWorkflowCount(result.totalCount, result.items.length);
+            return result.items.map(parseApiWorkflow);
         });
     }
 
-    async listRecentRuns(owner: string, repository_: string, token?: string, options: { limit?: number } = {}): Promise<readonly GithubWorkflowRun[]> {
+    async listRecentRuns(
+        owner: string,
+        repository_: string,
+        token?: string,
+        options: { limit?: number } = {}
+    ): Promise<readonly GithubWorkflowRun[]> {
         const repository = this.validateRepository(owner, repository_);
-            const limit = boundedRunsLimit(options.limit);
-            return this.withOctokit(token, async (octokit) => {
-                const result = await collectPaginatedItems(
-                    octokit.paginate.iterator(octokit.rest.actions.listWorkflowRunsForRepo, {
-                        ...repository,
-                        per_page: limit,
-                        headers: GITHUB_API_HEADERS
-                    }),
-                    "workflow_runs",
-                    limit,
-                    false
-                );
-                return result.items.map((item, index) => parseWorkflowRun(item, index)).slice(0, limit);
+        const limit = boundedRunsLimit(options.limit);
+        return this.withOctokit(token, async (octokit) => {
+            const result = await collectPaginatedItems(
+                octokit.paginate.iterator(octokit.rest.actions.listWorkflowRunsForRepo, {
+                    ...repository,
+                    per_page: limit,
+                    headers: GITHUB_API_HEADERS
+                }),
+                "workflow_runs",
+                limit,
+                false
+            );
+            return result.items.map((item, index) => parseWorkflowRun(item, index)).slice(0, limit);
         });
     }
 

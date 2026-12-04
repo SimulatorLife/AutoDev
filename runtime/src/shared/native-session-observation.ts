@@ -5,7 +5,12 @@ authorize a model request, tool, workspace or role.
 import { createHash } from "node:crypto";
 import path from "node:path";
 
-import { isChatgptConversationDigest, NATIVE_SESSION_CLIENTS, NATIVE_SESSION_EVENTS, safeAutoDevelopmentSessionId } from "@simulatorlife/autodev-core";
+import {
+    isChatgptConversationDigest,
+    NATIVE_SESSION_CLIENTS,
+    NATIVE_SESSION_EVENTS,
+    safeAutoDevelopmentSessionId
+} from "@simulatorlife/autodev-core";
 import { z } from "zod";
 
 export const NATIVE_SESSION_EVENTS_PATH = "/v1/agent-events/native-session";

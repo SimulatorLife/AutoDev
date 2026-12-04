@@ -800,7 +800,7 @@ test("Node actions use the pnpm-compatible .node-version pin", async () => {
     assert.equal(manifest.engines.node, `>=${pin} <${Number(major) + 1}`);
     assert.equal(manifest.devDependencies["@types/node"], "catalog:");
     const workspace = await readFile(path.join(root, "pnpm-workspace.yaml"), "utf8");
-    assert.match(workspace, new RegExp(String.raw`"@types/node": \^${major}\.`,"u"));
+    assert.match(workspace, new RegExp(String.raw`"@types/node": \^${major}\.`, "u"));
     for (const directory of ["runtime", "data", "console"]) {
         const package_ = JSON.parse(await readFile(path.join(root, directory, "package.json"), "utf8")) as {
             devDependencies: Record<string, string>;

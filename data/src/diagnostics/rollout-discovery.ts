@@ -221,7 +221,11 @@ export function listRecentSessions(sessionsRoot: string | readonly string[], lim
         const meta = readHeadMeta(file);
         if (meta) addRecentSession(sessions, file, meta);
     }
-    return sessions.values().toArray().sort((a, b) => COLLATOR.compare(b.lastWrite, a.lastWrite)).slice(0, limit);
+    return sessions
+        .values()
+        .toArray()
+        .sort((a, b) => COLLATOR.compare(b.lastWrite, a.lastWrite))
+        .slice(0, limit);
 }
 
 /**

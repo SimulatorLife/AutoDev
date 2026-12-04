@@ -169,7 +169,8 @@ const XACPX_IPC_PERMISSION_DENIED_PATTERN = /connect (?:EACCES|EPERM)\b/u;
 const XACPX_WORKSPACE_UNCONFIGURED_PATTERN = /workspace "[^"\r\n]*" is not configured/u;
 const XACPX_SESSION_CONFLICT_PATTERN = /conflicts with an existing logical session|already bound to workspace/u;
 const XACPX_REQUEST_OUTCOME_UNKNOWN_PATTERN = /ORCHESTRATION_REQUEST_OUTCOME_UNKNOWN/u;
-const XACPX_SESSION_AFFINITY_UNAVAILABLE_PATTERN = /ORCHESTRATION_SESSION_AFFINITY_UNAVAILABLE|The Router could not record the coordinator's session ownership\./u;
+const XACPX_SESSION_AFFINITY_UNAVAILABLE_PATTERN =
+    /ORCHESTRATION_SESSION_AFFINITY_UNAVAILABLE|The Router could not record the coordinator's session ownership\./u;
 const XACPX_SESSION_GENERATION_LOST_PATTERN = /ORCHESTRATION_SESSION_GENERATION_LOST|The Router worker that owned this XACPX coordinator is gone\./u;
 const XACPX_ORCHESTRATION_UNAVAILABLE_PATTERN = /ORCHESTRATION_UNAVAILABLE/u;
 const XACPX_PROCESS_PERMISSION_DENIED_PATTERN = /\b(?:EACCES|EPERM|Operation not permitted|Permission denied)\b/u;
@@ -610,11 +611,7 @@ interface CachedInitialize {
     readonly fetchRawTools: () => Promise<readonly unknown[]>;
 }
 
-function getOrComputeAndEvictOnFailure<T>(
-    entries: Map<string, Promise<T>>,
-    key: string,
-    compute: () => Promise<T>
-): Promise<T> {
+function getOrComputeAndEvictOnFailure<T>(entries: Map<string, Promise<T>>, key: string, compute: () => Promise<T>): Promise<T> {
     const existing = entries.get(key);
     if (existing) return existing;
     const pending = (async () => {
@@ -908,13 +905,7 @@ class PooledBackendController {
             try {
                 const outcome = goalTaskOutcome(task.status);
                 const detail =
-                    "commands__" +
-                    pin.invocation.tool +
-                    ": task " +
-                    task.status +
-                    "; outcome=" +
-                    outcome +
-                    "; awaiting verified command result.";
+                    "commands__" + pin.invocation.tool + ": task " + task.status + "; outcome=" + outcome + "; awaiting verified command result.";
                 recordGoalTaskOutcome(this.workspaceControl.goals, pin, outcome, detail);
             } catch {
                 // Task delivery must not depend on the goal store.
@@ -1022,8 +1013,7 @@ class PooledBackendController {
         const pin = this.ownedTaskPin(pending, taskId);
         if (!pin || pin !== pending.taskPin) return errorResponse(id, TASK_NOT_FOUND_MESSAGE);
         if (pending.method === TASK_RESULT_METHOD) return this.taskResultReply(pending, message, taskId, pin);
-        if (pending.method === "tasks/get" || pending.method === "tasks/cancel")
-            return this.taskStatusReply(pending, message, taskId, pin);
+        if (pending.method === "tasks/get" || pending.method === "tasks/cancel") return this.taskStatusReply(pending, message, taskId, pin);
         return this.unavailableTaskReply(pending);
     }
 
@@ -1204,10 +1194,7 @@ class PooledBackendController {
             // Active/unobserved tasks never expire merely because of elapsed time.
             const deadlines = Array.from(this.taskPins.values(), (pin) => pin.expiresAt).filter((deadline): deadline is number => deadline !== null);
             if (deadlines.length > 0) {
-                this.idleTimer = setTimeout(
-                    () => this.armIdleTimer(),
-                    boundedTimerDelayUntil(deadlines)
-                );
+                this.idleTimer = setTimeout(() => this.armIdleTimer(), boundedTimerDelayUntil(deadlines));
                 this.idleTimer.unref();
             }
             return;
@@ -1427,9 +1414,7 @@ class PooledBackendController {
                 ...(this.commandsScheduler && {
                     observeWorkspaceRevision: (workspace, signal) => observeCommandWorkspaceRevision(workspace, signal, true)
                 }),
-                changeWorkspace:
-                    this.changeExternalWorkspace ??
-                    (() => Promise.reject(new Error("Workspace switching is unavailable.")))
+                changeWorkspace: this.changeExternalWorkspace ?? (() => Promise.reject(new Error("Workspace switching is unavailable.")))
             });
             await server.connect(transport);
             return this.inMemoryBackend(client, () => server.close(), "Workspace control transport closed");
@@ -1444,7 +1429,8 @@ class PooledBackendController {
                     if (isClosed) return;
                     await transport.send(message as JSONRPCMessage);
                 } catch (error) {
-                    const messageId = isRecord(message) && (typeof message.id === "string" || typeof message.id === "number") ? String(message.id) : null;
+                    const messageId =
+                        isRecord(message) && (typeof message.id === "string" || typeof message.id === "number") ? String(message.id) : null;
                     if (messageId) {
                         const entry = this.pending.get(messageId);
                         if (entry && entry.backend === live) {
@@ -3299,9 +3285,9 @@ export async function startChatgptBackendPool(
 
     const idle = (key: string, session: string, canIgnoreSettledGoalResults = false) => {
         const owner = `external:${key}:${session}`;
-        return controllers.values().every(
-            (controller) => !(controller instanceof ScopedController) || !controller.busyForOwner(owner, canIgnoreSettledGoalResults)
-        );
+        return controllers
+            .values()
+            .every((controller) => !(controller instanceof ScopedController) || !controller.busyForOwner(owner, canIgnoreSettledGoalResults));
     };
 
     // Reuse the authorized XACPX frontend to register/recover the exact old

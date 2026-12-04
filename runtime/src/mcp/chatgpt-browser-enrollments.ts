@@ -164,9 +164,7 @@ export function createBrowserEnrollmentStore(directory: string): BrowserEnrollme
     const file = path.join(root, FILE_NAME);
 
     function invalidStore(message: string, error?: z.ZodError): Error {
-        const fields = error
-            ? [...new Set(error.issues.map((issue) => issue.path.map(String).join(".") || "root"))].slice(0, 8).join(", ")
-            : "";
+        const fields = error ? [...new Set(error.issues.map((issue) => issue.path.map(String).join(".") || "root"))].slice(0, 8).join(", ") : "";
         return new Error(
             "Browser tab enrollment store " +
                 message +

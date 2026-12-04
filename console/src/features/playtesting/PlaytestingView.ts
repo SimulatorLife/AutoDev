@@ -377,12 +377,7 @@ function latestRunStatus(latest: PlaytestBatch): React.JSX.Element {
         "div",
         { className: "flex flex-wrap items-center gap-2" },
         React.createElement(StatusBadge, {
-            status:
-                latest.status === "completed"
-                    ? "valid"
-                    : latest.status === "running" || latest.status === "queued"
-                      ? "pending"
-                      : "unavailable",
+            status: latest.status === "completed" ? "valid" : latest.status === "running" || latest.status === "queued" ? "pending" : "unavailable",
             label: batchStateLabel(latest.status)
         }),
         React.createElement(
@@ -393,11 +388,7 @@ function latestRunStatus(latest: PlaytestBatch): React.JSX.Element {
     );
 }
 
-function latestRunInformation(
-    latest: PlaytestBatch | undefined,
-    latestSourceLabel: string | null,
-    currentBuildSha: string | null
-): React.ReactNode {
+function latestRunInformation(latest: PlaytestBatch | undefined, latestSourceLabel: string | null, currentBuildSha: string | null): React.ReactNode {
     if (!latest) {
         return React.createElement(
             "p",
@@ -407,10 +398,7 @@ function latestRunInformation(
     }
 
     const sourceLabel = latestSourceLabel ?? "";
-    const isEarlierBuild =
-        currentBuildSha !== null &&
-        latest.executionMode === "adapter-accelerated" &&
-        latest.buildSha !== currentBuildSha;
+    const isEarlierBuild = currentBuildSha !== null && latest.executionMode === "adapter-accelerated" && latest.buildSha !== currentBuildSha;
     return React.createElement(
         React.Fragment,
         null,
@@ -578,11 +566,7 @@ function recentSessionsHeader(episodeCount: number, batchCount: number): React.J
     );
 }
 
-function recentSessionsContent(
-    recentEpisodes: readonly PlaytestEpisode[],
-    episodeCount: number,
-    scope: PlaytestingScope
-): React.ReactNode {
+function recentSessionsContent(recentEpisodes: readonly PlaytestEpisode[], episodeCount: number, scope: PlaytestingScope): React.ReactNode {
     if (recentEpisodes.length === 0) {
         return React.createElement(EmptyState, {
             variant: "inline",
@@ -736,15 +720,9 @@ function coverageCellDetails(cell: PlaytestCoverageCell): React.JSX.Element {
     return React.createElement(
         "div",
         { className: "min-w-0 flex-1" },
-        React.createElement(
-            "p",
-            { className: "font-medium" },
-            `${cell.coverageMetricId} · ${cell.phaseId ?? "whole episode"}`
-        ),
+        React.createElement("p", { className: "font-medium" }, `${cell.coverageMetricId} · ${cell.phaseId ?? "whole episode"}`),
         React.createElement("p", { className: MUTED_META_CLASS }, coverageCellDescription(cell)),
-        cell.unsupportedReason === null
-            ? null
-            : React.createElement("p", { className: MUTED_META_CLASS }, `Unsupported: ${cell.unsupportedReason}`)
+        cell.unsupportedReason === null ? null : React.createElement("p", { className: MUTED_META_CLASS }, `Unsupported: ${cell.unsupportedReason}`)
     );
 }
 
@@ -788,11 +766,7 @@ function coverageDetailsPanel(coverage: PlaytestCoverageManifest): React.JSX.Ele
             "data-coverage-manifest": coverage.contentHash
         },
         coverageSummary(coverage),
-        React.createElement(
-            "div",
-            { className: "mt-4 flex flex-col gap-3" },
-            ...coverage.cells.map(coverageCellCard)
-        )
+        React.createElement("div", { className: "mt-4 flex flex-col gap-3" }, ...coverage.cells.map(coverageCellCard))
     );
 }
 
@@ -924,11 +898,7 @@ function reviewHypothesesSection(review: ControlApiPlaytestingReview): React.JSX
     return React.createElement(
         "div",
         { className: SECTION_STACK_CLASS },
-        React.createElement(
-            "h3",
-            { className: SECTION_HEADING_CLASS },
-            `The analyst's conclusions (${String(review.hypotheses.length)})`
-        ),
+        React.createElement("h3", { className: SECTION_HEADING_CLASS }, `The analyst's conclusions (${String(review.hypotheses.length)})`),
         reviewHypothesesContent(review)
     );
 }
@@ -985,11 +955,7 @@ function reviewFindingsSection(review: ControlApiPlaytestingReview, scope: Playt
     return React.createElement(
         "div",
         { className: SECTION_STACK_CLASS },
-        React.createElement(
-            "h3",
-            { className: SECTION_HEADING_CLASS },
-            `Findings this review raised (${String(review.findings.length)})`
-        ),
+        React.createElement("h3", { className: SECTION_HEADING_CLASS }, `Findings this review raised (${String(review.findings.length)})`),
         reviewFindingsContent(review, scope)
     );
 }
@@ -1019,22 +985,14 @@ function reviewEvidenceContent(review: ControlApiPlaytestingReview): React.React
     if (review.evidenceRefs.length === 0) {
         return React.createElement("p", { className: MUTED_BODY_CLASS }, "This review cites no evidence.");
     }
-    return React.createElement(
-        "ul",
-        { className: "flex flex-col gap-1 text-sm text-fg-secondary" },
-        ...review.evidenceRefs.map(reviewEvidenceEntry)
-    );
+    return React.createElement("ul", { className: "flex flex-col gap-1 text-sm text-fg-secondary" }, ...review.evidenceRefs.map(reviewEvidenceEntry));
 }
 
 function reviewEvidenceSection(review: ControlApiPlaytestingReview): React.JSX.Element {
     return React.createElement(
         "div",
         { className: SECTION_STACK_CLASS },
-        React.createElement(
-            "h3",
-            { className: SECTION_HEADING_CLASS },
-            `Evidence cited (${String(review.evidenceRefs.length)})`
-        ),
+        React.createElement("h3", { className: SECTION_HEADING_CLASS }, `Evidence cited (${String(review.evidenceRefs.length)})`),
         reviewEvidenceContent(review)
     );
 }
@@ -1787,12 +1745,7 @@ function activeFilterMarker(active: number): React.ReactNode {
 }
 
 function workspaceFilterSummary(active: number): React.JSX.Element {
-    return React.createElement(
-        "summary",
-        { className: "cursor-pointer text-sm font-medium" },
-        "Filters",
-        activeFilterMarker(active)
-    );
+    return React.createElement("summary", { className: "cursor-pointer text-sm font-medium" }, "Filters", activeFilterMarker(active));
 }
 
 function workspaceFilterForm(scope: PlaytestingScope, fields: ReturnType<typeof filterFields>): React.JSX.Element {
@@ -1812,11 +1765,7 @@ function workspaceControls(scope: PlaytestingScope, fields: ReturnType<typeof fi
         "details",
         { className: "rounded-lg border border-border bg-surface p-4" },
         workspaceFilterSummary(active),
-        React.createElement(
-            "div",
-            { className: "mt-4" },
-            workspaceFilterForm(scope, fields)
-        )
+        React.createElement("div", { className: "mt-4" }, workspaceFilterForm(scope, fields))
     );
 }
 

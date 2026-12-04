@@ -188,7 +188,9 @@ test("the audit classifier routes names to the right bucket", () => {
     assert.equal(audit.exceptions.length, 3);
     assert.ok(audit.exceptions.some((error) => error.tool === "WebSearch" && error.provider.startsWith("claude")));
     assert.ok(audit.exceptions.some((error) => error.tool === "search_web" && error.provider.startsWith("antigravity")));
-    assert.ok(audit.exceptions.some((error) => error.tool === "bash" && (error.provider.startsWith("copilot") || error.provider.startsWith("antigravity"))));
+    assert.ok(
+        audit.exceptions.some((error) => error.tool === "bash" && (error.provider.startsWith("copilot") || error.provider.startsWith("antigravity")))
+    );
     assert.deepEqual(audit.unrecognised, ["NotAToolName"]);
 });
 

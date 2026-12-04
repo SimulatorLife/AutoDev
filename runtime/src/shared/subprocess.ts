@@ -127,13 +127,7 @@ function outcome(result: CommandResult): CommandOutcome {
     // An overflowing command is killed mid-write: whatever status it reports,
     // its output is truncated and cannot be trusted as its answer.
     if (!result.isMaxBuffer && result.exitCode !== undefined) return { status: result.exitCode, stdout, stderr };
-    const failure: CommandFailure = result.isMaxBuffer
-        ? "output_limit"
-        : result.timedOut
-          ? "timeout"
-          : result.isCanceled
-            ? "cancelled"
-            : "start";
+    const failure: CommandFailure = result.isMaxBuffer ? "output_limit" : result.timedOut ? "timeout" : result.isCanceled ? "cancelled" : "start";
     const error = failure === "start" && result.cause instanceof Error ? result.cause : new Error(NO_STATUS_MESSAGES[failure]);
     return { status: null, failure, error, stdout, stderr };
 }

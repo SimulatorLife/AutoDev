@@ -363,7 +363,11 @@ export function prepareCommand(
         arePathsOverlapping(scratch, cache) ||
         roots.length === 0 ||
         roots.some(
-            (root) => root === path.parse(root).root || arePathsOverlapping(root, workspace) || arePathsOverlapping(root, scratch) || arePathsOverlapping(root, cache)
+            (root) =>
+                root === path.parse(root).root ||
+                arePathsOverlapping(root, workspace) ||
+                arePathsOverlapping(root, scratch) ||
+                arePathsOverlapping(root, cache)
         )
     ) {
         throw new Error("Command scope overlaps a protected toolchain or scratch root.");

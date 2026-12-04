@@ -371,7 +371,10 @@ function unionEvidenceReferences(a: readonly PlaytestEvidenceLocator[], b: reado
     // Filter out any locator-derived artifacts whose `frameIndex` is set to
     // `undefined` (allowed in zod's input, forbidden by
     // exactOptionalPropertyTypes in the canonical type).
-    return seen.values().filter((locator) => !("frameIndex" in locator) || typeof locator.frameIndex === "number").toArray();
+    return seen
+        .values()
+        .filter((locator) => !("frameIndex" in locator) || typeof locator.frameIndex === "number")
+        .toArray();
 }
 
 function unionStringSet(a: readonly string[], b: readonly string[]): readonly string[] {
@@ -1254,7 +1257,12 @@ export function createPlaytestMcpServer(options: PlaytestMcpOptions): PlaytestMc
             safely(async () => {
                 const session = await sessionProvider.current();
                 assertPlaytestToolRole(session.role, RUN_STATUS_READER_ROLES, "playtest.readEpisode");
-                assertPlaytestRepositoryAvailable(playtestRepository, workspaceId, session, "Playtest data repository is not configured for reading episodes.");
+                assertPlaytestRepositoryAvailable(
+                    playtestRepository,
+                    workspaceId,
+                    session,
+                    "Playtest data repository is not configured for reading episodes."
+                );
                 const targetWorkspaceId = authorizeWorkspace(workspaceId, session);
 
                 const episode = await playtestRepository.getEpisode(targetWorkspaceId, episodeId);
@@ -1352,7 +1360,12 @@ export function createPlaytestMcpServer(options: PlaytestMcpOptions): PlaytestMc
                 assertPlaytestToolRole(session.role, ANALYSIS_READER_ROLES, "playtest.metrics");
                 const targetWorkspaceId = authorizeWorkspace(workspaceId, session);
                 assertExactlyOneMetricScope(episodeId, batchId);
-                assertPlaytestRepositoryAvailable(playtestRepository, workspaceId, session, "Playtest data repository is not configured for metrics.");
+                assertPlaytestRepositoryAvailable(
+                    playtestRepository,
+                    workspaceId,
+                    session,
+                    "Playtest data repository is not configured for metrics."
+                );
 
                 if (episodeId) {
                     const episode = await playtestRepository.getEpisode(targetWorkspaceId, episodeId);
@@ -1402,7 +1415,12 @@ export function createPlaytestMcpServer(options: PlaytestMcpOptions): PlaytestMc
             safely(async () => {
                 const session = await sessionProvider.current();
                 assertPlaytestToolRole(session.role, ANALYSIS_READER_ROLES, "playtest.compare");
-                assertPlaytestRepositoryAvailable(playtestRepository, workspaceId, session, "Playtest data repository is not configured for comparisons.");
+                assertPlaytestRepositoryAvailable(
+                    playtestRepository,
+                    workspaceId,
+                    session,
+                    "Playtest data repository is not configured for comparisons."
+                );
                 const targetWorkspaceId = authorizeWorkspace(workspaceId, session);
 
                 const page = await playtestRepository.listComparisons(

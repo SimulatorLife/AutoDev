@@ -83,7 +83,9 @@ function VisualReadinessTarget({ targetReadiness }: { readonly targetReadiness: 
 
 function VisualReadinessDetails({ readiness }: { readonly readiness: VisualModeReadiness | null }): React.JSX.Element {
     const reasonItems = (readiness?.reasons ?? []).map((reason) => React.createElement(VisualReadinessReason, { key: reason.code, reason }));
-    const targetItems = readiness?.targets.map((targetReadiness) => React.createElement(VisualReadinessTarget, { key: targetReadiness.target.targetId, targetReadiness }));
+    const targetItems = readiness?.targets.map((targetReadiness) =>
+        React.createElement(VisualReadinessTarget, { key: targetReadiness.target.targetId, targetReadiness })
+    );
     return React.createElement(
         "details",
         { className: "mt-2", "data-testid": "visual-readiness-details" },
@@ -177,7 +179,10 @@ const FORM_LABEL_CLASS = `${SECTION_LABEL_CLASS} font-semibold`;
 const AUTONOMOUS_VISUAL_MODE = "autonomous-visual";
 const ADAPTER_ACCELERATED_MODE = "adapter-accelerated";
 type PlaytestingDashboardMode = typeof AUTONOMOUS_VISUAL_MODE | typeof ADAPTER_ACCELERATED_MODE;
-type VisualModeReadiness = Extract<PlaytestingRunSetup, { readonly kind: "available" }>["capabilities"]["modeReadiness"][typeof AUTONOMOUS_VISUAL_MODE];
+type VisualModeReadiness = Extract<
+    PlaytestingRunSetup,
+    { readonly kind: "available" }
+>["capabilities"]["modeReadiness"][typeof AUTONOMOUS_VISUAL_MODE];
 
 const VISUAL_FOCUS_PRESETS = [
     {
@@ -475,11 +480,7 @@ function VisualTargetMetadata({ target }: { readonly target: WorkspaceVisualPlay
         React.createElement(VisualTargetMetadataItem, { icon: "globe", label: "", value: target.entryUrl, valueStyle: "code" }),
         React.createElement(VisualTargetMetadataItem, { icon: "gamepad", label: "Controls: ", value: controls }),
         React.createElement(VisualTargetMetadataItem, { icon: "clock", label: "Timing: ", value: target.controlTimingClass }),
-        React.createElement(
-            "span",
-            { "data-testid": "visual-target-build-identity" },
-            `Build identity: ${NOT_OBSERVED_LABEL} (URL-only target)`
-        )
+        React.createElement("span", { "data-testid": "visual-target-build-identity" }, `Build identity: ${NOT_OBSERVED_LABEL} (URL-only target)`)
     );
 }
 
@@ -507,7 +508,9 @@ function VisualTargetBudgetEntry({ label, value }: { readonly label: string; rea
 }
 
 function VisualTargetBudget({ target }: { readonly target: WorkspaceVisualPlaytestTargetApproval }): React.JSX.Element {
-    const entries = visualTargetBudgetEntries(target).map(([label, value]) => React.createElement(VisualTargetBudgetEntry, { key: label, label, value }));
+    const entries = visualTargetBudgetEntries(target).map(([label, value]) =>
+        React.createElement(VisualTargetBudgetEntry, { key: label, label, value })
+    );
     return React.createElement(
         "details",
         { className: "mt-3", "data-testid": "visual-approved-budget-details" },
@@ -715,12 +718,7 @@ function VisualLaunchIntroduction(): React.JSX.Element {
     );
 }
 
-function visualLaunchSummary(
-    target: WorkspaceVisualPlaytestTargetApproval | null,
-    episodes: number,
-    steps: number,
-    focusLabel: string
-): string {
+function visualLaunchSummary(target: WorkspaceVisualPlaytestTargetApproval | null, episodes: number, steps: number, focusLabel: string): string {
     if (target === null) return "No approved visual target is available; configure one in Workspaces before starting.";
     return (
         target.name +
@@ -893,11 +891,7 @@ function VisualPlaytestLaunchCockpit({
         React.createElement(
             "div",
             { className: TARGET_GRID_CLASS },
-            React.createElement(
-                "label",
-                { htmlFor: "visual-focus-textarea", className: FORM_LABEL_CLASS },
-                "2. Areas of Focus & Objectives"
-            ),
+            React.createElement("label", { htmlFor: "visual-focus-textarea", className: FORM_LABEL_CLASS }, "2. Areas of Focus & Objectives"),
             React.createElement("textarea", {
                 id: "visual-focus-textarea",
                 rows: 2,
@@ -1132,13 +1126,7 @@ function PlaytestingLaunchDialog({
     );
 }
 
-function PlaytestingStartButton({
-    workspaceId,
-    onOpen
-}: {
-    readonly workspaceId: string | null;
-    readonly onOpen: () => void;
-}): React.JSX.Element {
+function PlaytestingStartButton({ workspaceId, onOpen }: { readonly workspaceId: string | null; readonly onOpen: () => void }): React.JSX.Element {
     return React.createElement(
         "button",
         {

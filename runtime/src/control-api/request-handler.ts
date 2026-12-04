@@ -218,8 +218,6 @@ export type ControlApiDiagnosticsHandler = (
     repositoryRoot: string | undefined
 ) => Promise<boolean>;
 
-
-
 /**
 Register the Control API's session-diagnostics routes.
 */
@@ -749,10 +747,6 @@ Canonical session identities derived from the same live activity source.
 */
 export type ControlApiLiveSessionsSource = (now: number) => ControlApiLiveSessions;
 
-
-
-
-
 const controlApiSources = {
     diagnosticsHandler: null as ControlApiDiagnosticsHandler | null,
     providerHealthSource: null as ControlApiProviderHealthSource | null,
@@ -770,9 +764,6 @@ The router registers its provider check here; a standalone Control API has none.
 export function setControlApiProviderCheckSource(source: ControlApiProviderCheckSource | null): void {
     controlApiSources.providerCheckSource = source;
 }
-
-
-
 
 /**
 The router registers its live per-provider evidence here. Without a
@@ -811,8 +802,6 @@ Register the Runtime-owned provider model discovery snapshot.
 export function setControlApiProviderModelDiscoverySource(source: (() => ControlApiProviderModelsResponse) | null): void {
     controlApiSources.providerModelDiscoverySource = source;
 }
-
-
 
 /**
 Register the Runtime-owned provider CLI version snapshot.
@@ -1757,7 +1746,9 @@ function deriveCoverage(
     if (catalog.size === 0) {
         return rulesyncValidity === "valid" ? "unavailable" : "unknown";
     }
-    const hasRulesyncBacked = catalog.values().some((entry) => entry.sourceAuthority === "rulesync-mcp" || entry.sourceAuthority === "rulesync-plugin");
+    const hasRulesyncBacked = catalog
+        .values()
+        .some((entry) => entry.sourceAuthority === "rulesync-mcp" || entry.sourceAuthority === "rulesync-plugin");
     if (hasRulesyncBacked) return "complete";
     return "partial";
 }

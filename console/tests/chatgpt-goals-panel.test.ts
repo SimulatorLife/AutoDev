@@ -220,7 +220,6 @@ test("fetchChatgptGoals validates schema and fails closed on invalid payloads", 
     assert.equal(bad.kind, "invalid-response");
 });
 
-
 test("Usage goal details render retained goal evidence without operator mutations", () => {
     const html = renderToStaticMarkup(React.createElement(ChatgptGoalDetail, { goal: STATUS.goals[0]! }));
     assert.match(html, /Harden ChatGPT goal lifecycle/u);

@@ -2155,7 +2155,12 @@ test("27-remove-otter-chat-docs-onboarding-chrome removes Otter/chat/docs/onboar
         for (const line of documentationSearch.stdout.split("")) {
             if (!line) continue;
             const relativePath = line.slice(directory.length + 1);
-            if (relativePath.includes("__tests__") || relativePath.endsWith("openground/sdk-usage-dialog.tsx") || relativePath.endsWith("agents/no-coding-agents.tsx")) continue;
+            if (
+                relativePath.includes("__tests__") ||
+                relativePath.endsWith("openground/sdk-usage-dialog.tsx") ||
+                relativePath.endsWith("agents/no-coding-agents.tsx")
+            )
+                continue;
             documentationOffenders.push(relativePath);
         }
         assert.deepEqual(

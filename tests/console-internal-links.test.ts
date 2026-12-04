@@ -240,7 +240,10 @@ test(
         // The sections are read out of the Core source rather than imported, so the
         // check cannot be satisfied by a stale build artefact.
         const core = readFileSync(CORE_NAV, "utf8");
-        const sections = core.matchAll(/sections:\s*\[([^\]]*)\]/g).flatMap((m) => Array.from(m[1]!.matchAll(/"([^"]+)"/g), (s) => s[1]!)).toArray();
+        const sections = core
+            .matchAll(/sections:\s*\[([^\]]*)\]/g)
+            .flatMap((m) => Array.from(m[1]!.matchAll(/"([^"]+)"/g), (s) => s[1]!))
+            .toArray();
         assert.ok(sections.length > 0, "the canonical navigation list must not be empty");
 
         const pages = new Set<string>();

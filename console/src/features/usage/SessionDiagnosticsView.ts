@@ -1177,11 +1177,7 @@ function bridgeAlertsPanel(bridgeAlerts: SessionDiagnosticsReport["bridgeAlerts"
     const content =
         bridgeAlerts.length === 0
             ? React.createElement("p", { className: MUTED_BODY_CLASS }, "No bridge log line reported a problem in the observed tail.")
-            : React.createElement(
-                  "div",
-                  { className: PANEL_CONTENT_STACK_CLASS },
-                  ...bridgeAlerts.map(bridgeAlertElement)
-              );
+            : React.createElement("div", { className: PANEL_CONTENT_STACK_CLASS }, ...bridgeAlerts.map(bridgeAlertElement));
     return panel("Bridge log alerts", content);
 }
 
@@ -1267,67 +1263,67 @@ Router Requests.
 
 function renderRequests(report: SessionDiagnosticsReport, state: SessionDiagnosticsViewState): React.JSX.Element {
     const routerEventsPanel = panel(
-            "Router events",
-            React.createElement(
-                "div",
-                { className: PANEL_CONTENT_STACK_CLASS },
-                React.createElement<DataTableProperties<SessionRouterEventRow>>(DataTable, {
-                    data: report.eventsPage.items,
-                    columns: [
-                        {
-                            id: "at",
-                            header: TIME_UTC_HEADER,
-                            cell: ({ row: { original: event } }) =>
-                                React.createElement(InstantDisplay, {
-                                    value: event.at,
-                                    label: "Event time"
-                                }),
-                            meta: { weight: 170, align: "tokens" }
-                        },
-                        {
-                            id: "phase",
-                            header: "Phase",
-                            cell: ({ row: { original: event } }) => event.phase,
-                            meta: { weight: 120, align: "tokens" }
-                        },
-                        {
-                            id: "provider",
-                            header: "Provider",
-                            cell: ({ row: { original: event } }) => event.provider ?? NOT_OBSERVED_LABEL,
-                            meta: { weight: 120, align: "tokens" }
-                        },
-                        {
-                            id: "model",
-                            header: "Model",
-                            cell: ({ row: { original: event } }) => event.model ?? NOT_OBSERVED_LABEL,
-                            meta: { weight: 140, align: "tokens" }
-                        },
-                        {
-                            id: "outcome",
-                            header: "Outcome",
-                            cell: ({ row: { original: event } }) => event.outcome ?? NOT_OBSERVED_LABEL,
-                            meta: { weight: 110, align: "tokens" }
-                        },
-                        {
-                            id: "elapsed",
-                            header: "Elapsed (ms)",
-                            cell: ({ row: { original: event } }) => (event.elapsedMs === null ? NOT_OBSERVED_LABEL : String(event.elapsedMs)),
-                            meta: { weight: 110, align: "tokens" }
-                        }
-                    ],
-                    keyExtractor: (event: SessionRouterEventRow) => `${event.at}:${event.requestId}:${event.phase}`,
-                    emptyMessage: NO_EVENTS_MESSAGE,
-                    label: "Router events"
-                }),
-                React.createElement(Pagination, {
-                    label: "Router events",
-                    offset: report.eventsPage.offset,
-                    limit: report.eventsPage.limit,
-                    total: report.eventsPage.total,
-                    hrefForOffset: (offset) => sessionViewHref(state, { eventsOffset: offset })
-                })
-            )
-        );
+        "Router events",
+        React.createElement(
+            "div",
+            { className: PANEL_CONTENT_STACK_CLASS },
+            React.createElement<DataTableProperties<SessionRouterEventRow>>(DataTable, {
+                data: report.eventsPage.items,
+                columns: [
+                    {
+                        id: "at",
+                        header: TIME_UTC_HEADER,
+                        cell: ({ row: { original: event } }) =>
+                            React.createElement(InstantDisplay, {
+                                value: event.at,
+                                label: "Event time"
+                            }),
+                        meta: { weight: 170, align: "tokens" }
+                    },
+                    {
+                        id: "phase",
+                        header: "Phase",
+                        cell: ({ row: { original: event } }) => event.phase,
+                        meta: { weight: 120, align: "tokens" }
+                    },
+                    {
+                        id: "provider",
+                        header: "Provider",
+                        cell: ({ row: { original: event } }) => event.provider ?? NOT_OBSERVED_LABEL,
+                        meta: { weight: 120, align: "tokens" }
+                    },
+                    {
+                        id: "model",
+                        header: "Model",
+                        cell: ({ row: { original: event } }) => event.model ?? NOT_OBSERVED_LABEL,
+                        meta: { weight: 140, align: "tokens" }
+                    },
+                    {
+                        id: "outcome",
+                        header: "Outcome",
+                        cell: ({ row: { original: event } }) => event.outcome ?? NOT_OBSERVED_LABEL,
+                        meta: { weight: 110, align: "tokens" }
+                    },
+                    {
+                        id: "elapsed",
+                        header: "Elapsed (ms)",
+                        cell: ({ row: { original: event } }) => (event.elapsedMs === null ? NOT_OBSERVED_LABEL : String(event.elapsedMs)),
+                        meta: { weight: 110, align: "tokens" }
+                    }
+                ],
+                keyExtractor: (event: SessionRouterEventRow) => `${event.at}:${event.requestId}:${event.phase}`,
+                emptyMessage: NO_EVENTS_MESSAGE,
+                label: "Router events"
+            }),
+            React.createElement(Pagination, {
+                label: "Router events",
+                offset: report.eventsPage.offset,
+                limit: report.eventsPage.limit,
+                total: report.eventsPage.total,
+                hrefForOffset: (offset) => sessionViewHref(state, { eventsOffset: offset })
+            })
+        )
+    );
     return React.createElement(
         "div",
         { className: PAGE_SECTION_STACK_CLASS },
@@ -1575,11 +1571,7 @@ export function SessionDiagnosticsView({
                     DetailGrid,
                     { columns: 2 },
                     React.createElement(DetailValue, { label: "Model" }, report.nativeSession.model ?? NOT_OBSERVED_LABEL),
-                    React.createElement(
-                        DetailValue,
-                        { label: "Last observed" },
-                        lastObserved
-                    )
+                    React.createElement(DetailValue, { label: "Last observed" }, lastObserved)
                 ),
                 React.createElement(
                     "p",

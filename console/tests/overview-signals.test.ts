@@ -245,17 +245,30 @@ test("overview distinguishes an idle runtime from incomplete or unavailable sess
     if (OK_DATA.liveActivity.status !== "ok") throw new Error("Missing fixture");
     const live = OK_DATA.liveActivity.data;
     const render = (activeSessions: typeof live.activeSessions) =>
-        renderToStaticMarkup(React.createElement(OverviewSignals, {
-            data: { ...OK_DATA, liveActivity: { status: "ok", data: { ...live, activeSessions } } }
-        }));
+        renderToStaticMarkup(
+            React.createElement(OverviewSignals, {
+                data: { ...OK_DATA, liveActivity: { status: "ok", data: { ...live, activeSessions } } }
+            })
+        );
     const idle = render({ ...live.activeSessions, identifiedSessionCount: 0, sessionIdentities: [], unattributedLiveActivityCount: 0 });
     assert.match(idle, /Sessions<\/dt><dd[^>]*>0</u);
     assert.match(idle, /No active sessions/u);
-    const unavailable = render({ ...live.activeSessions, identifiedSessionCount: null, sessionIdentities: null, sessionIdentitiesPartial: null, unattributedLiveActivityCount: null });
+    const unavailable = render({
+        ...live.activeSessions,
+        identifiedSessionCount: null,
+        sessionIdentities: null,
+        sessionIdentitiesPartial: null,
+        unattributedLiveActivityCount: null
+    });
     assert.match(unavailable, /Sessions<\/dt><dd[^>]*>Not observed/u);
     assert.match(unavailable, /Session list unavailable/u);
     assert.doesNotMatch(unavailable, /No active sessions/u);
-    const truncated = render({ ...live.activeSessions, identifiedSessionCount: 120, sessionIdentitiesPartial: true, unattributedLiveActivityCount: 0 });
+    const truncated = render({
+        ...live.activeSessions,
+        identifiedSessionCount: 120,
+        sessionIdentitiesPartial: true,
+        unattributedLiveActivityCount: 0
+    });
     assert.match(truncated, /Sessions<\/dt><dd[^>]*>120</u);
     assert.match(truncated, /Showing 2 of 120 sessions/u);
 });

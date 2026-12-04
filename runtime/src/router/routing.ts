@@ -1077,7 +1077,8 @@ export class RoutingPolicy {
   Provider-reported model IDs and routeability, not operator assignments.
   */
     discoveredModels(): DiscoveredProviderModel[] {
-        return this.discoveredProviderModels.values()
+        return this.discoveredProviderModels
+            .values()
             .flatMap((models) => models.values())
             .toArray()
             .sort(
@@ -1156,7 +1157,10 @@ export class RoutingPolicy {
             disabledModels: [...this.disabledModels].sort(compareStrings),
             disabledAgentRoles: [...this.disabledAgentRoles].sort(compareStrings),
             agentEnablementRevisions: Object.fromEntries(
-                this.agentEnablementRevisions.entries().toArray().sort(([left], [right]) => compareStrings(left, right))
+                this.agentEnablementRevisions
+                    .entries()
+                    .toArray()
+                    .sort(([left], [right]) => compareStrings(left, right))
             ),
             providerLimits: Object.fromEntries(this.providerLimits),
             agentModels: Object.fromEntries(Array.from(this.agentModels, ([provider, models]) => [provider, { ...models }]))

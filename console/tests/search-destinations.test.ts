@@ -65,7 +65,6 @@ test("a foreign ChatGPT-like URL is rejected rather than searched", () => {
     assert.equal(result?.kind, "rejected");
 });
 
-
 test("exact task and goal IDs produce distinct Usage destinations without guessing session identity", () => {
     const taskId = "task-fc1d24ba-803";
     const goalId = "03a18eb6-7f30-451d-9495-124c7495185c";

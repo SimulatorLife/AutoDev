@@ -4953,9 +4953,7 @@ function uniqueRunnablePolicyProfiles(assignments: readonly PlaytestRunnableAssi
     return profiles;
 }
 
-type AnalystProcessCompletion =
-    | { readonly status: "fulfilled"; readonly result: PlaytestAnalystProcessResult }
-    | { readonly status: "rejected" };
+type AnalystProcessCompletion = { readonly status: "fulfilled"; readonly result: PlaytestAnalystProcessResult } | { readonly status: "rejected" };
 
 async function captureAnalystProcessCompletion(completion: Promise<PlaytestAnalystProcessResult>): Promise<AnalystProcessCompletion> {
     try {

@@ -98,19 +98,26 @@ export function isSearchDestinationMatch(result: SearchableDestination, query: s
 
 export function executionLookupResults(query: string): readonly SearchableLookup[] {
     const taskId = exactTaskId(query);
-    if (taskId) return [{
-        id: `task-lookup:${taskId}`,
-        title: "Look up delegated task",
-        detail: taskId,
-        path: `/usage?${new URLSearchParams({ taskId })}`
-    }];
+    if (taskId)
+        return [
+            {
+                id: `task-lookup:${taskId}`,
+                title: "Look up delegated task",
+                detail: taskId,
+                path: `/usage?${new URLSearchParams({ taskId })}`
+            }
+        ];
     const goalId = exactGoalId(query);
-    return goalId ? [{
-        id: `goal-lookup:${goalId}`,
-        title: "Look up goal",
-        detail: goalId,
-        path: `/usage?${new URLSearchParams({ goalId })}`
-    }] : [];
+    return goalId
+        ? [
+              {
+                  id: `goal-lookup:${goalId}`,
+                  title: "Look up goal",
+                  detail: goalId,
+                  path: `/usage?${new URLSearchParams({ goalId })}`
+              }
+          ]
+        : [];
 }
 
 interface SearchableLookup {

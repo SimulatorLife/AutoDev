@@ -2118,10 +2118,15 @@ test("Playtesting run credentials cannot authorize cross-session analysis", asyn
             "content-type": "application/json"
         };
         const consoleDispatchResponse = responseRecorder();
-        await didHandleControlApiRequest(consoleDispatchRequest, consoleDispatchResponse as unknown as ServerResponse, "/control/playtesting/analyses", {
-            repositoryRoot: path.join(root, "repo"),
-            playtestingRunControl: runControlFixture(delegatedCalls)
-        });
+        await didHandleControlApiRequest(
+            consoleDispatchRequest,
+            consoleDispatchResponse as unknown as ServerResponse,
+            "/control/playtesting/analyses",
+            {
+                repositoryRoot: path.join(root, "repo"),
+                playtestingRunControl: runControlFixture(delegatedCalls)
+            }
+        );
         assert.equal(consoleDispatchResponse.statusCode, 202);
         assert.deepEqual(
             delegatedCalls.find((entry) => (entry as { operation?: string }).operation === "analyst-dispatch"),
@@ -2152,10 +2157,15 @@ test("Playtesting run credentials cannot authorize cross-session analysis", asyn
             "x-autodev-playtest-session": Buffer.from(JSON.stringify(analystSession)).toString("base64url")
         };
         const analystRunDenied = responseRecorder();
-        await didHandleControlApiRequest(analystCannotUseRunnerCredential, analystRunDenied as unknown as ServerResponse, "/control/playtesting/runs", {
-            repositoryRoot: path.join(root, "repo"),
-            playtestingRunControl: runControlFixture(delegatedCalls)
-        });
+        await didHandleControlApiRequest(
+            analystCannotUseRunnerCredential,
+            analystRunDenied as unknown as ServerResponse,
+            "/control/playtesting/runs",
+            {
+                repositoryRoot: path.join(root, "repo"),
+                playtestingRunControl: runControlFixture(delegatedCalls)
+            }
+        );
         assert.equal(analystRunDenied.statusCode, 401);
         assert.equal(delegatedCalls.length, 5);
 

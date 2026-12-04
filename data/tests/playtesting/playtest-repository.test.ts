@@ -1552,7 +1552,11 @@ function filterSyntheticRows(url: URL, rows: Record<string, unknown>[]): Record<
             filtered = filtered.filter((row) => row[column] === value);
         }
     }
-    const episodeIdParameters = url.searchParams.entries().filter(([key]) => /^param_episodeId\d+$/u.test(key)).map(([, value]) => value).toArray();
+    const episodeIdParameters = url.searchParams
+        .entries()
+        .filter(([key]) => /^param_episodeId\d+$/u.test(key))
+        .map(([, value]) => value)
+        .toArray();
     if (episodeIdParameters.length > 0) {
         const selected = new Set(episodeIdParameters);
         filtered = filtered.filter((row) => selected.has(String(row.episode_id)));

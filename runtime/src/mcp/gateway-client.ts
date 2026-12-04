@@ -71,7 +71,9 @@ export function resolveGatewayClient(context: GatewayClientContext): {
     if (handedOver) return { url, key: admission.key, grant: () => handedOver };
 
     const threadSession =
-        safeAutoDevelopmentSessionId(context.env.AUTODEV_SESSION_ID?.trim()) ?? safeAutoDevelopmentSessionId(context.env.CODEX_THREAD_ID?.trim()) ?? undefined;
+        safeAutoDevelopmentSessionId(context.env.AUTODEV_SESSION_ID?.trim()) ??
+        safeAutoDevelopmentSessionId(context.env.CODEX_THREAD_ID?.trim()) ??
+        undefined;
     const issued = issueLaunchGrant({
         env: context.env,
         launchDirectory: context.env.AUTODEV_MCP_WORKSPACE?.trim() || context.cwd,

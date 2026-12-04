@@ -236,11 +236,7 @@ function TargetApprovalStatus({
     return React.createElement(
         "div",
         { className: "sm:col-span-2" },
-        React.createElement(
-            "p",
-            { className: MUTED_META_CLASS },
-            `Revoked ${target.revokedAt} by ${target.revokedBy}: ${target.revocationReason}`
-        )
+        React.createElement("p", { className: MUTED_META_CLASS }, `Revoked ${target.revokedAt} by ${target.revokedBy}: ${target.revocationReason}`)
     );
 }
 
@@ -268,11 +264,7 @@ function targetCard(
         React.createElement(
             DetailGrid,
             { columns: 2, className: "mt-3" },
-            React.createElement(
-                DetailValue,
-                { label: "Allowed origins", valueClassName: `${MUTED_BODY_CLASS} break-all` },
-                allowedOrigins
-            ),
+            React.createElement(DetailValue, { label: "Allowed origins", valueClassName: `${MUTED_BODY_CLASS} break-all` }, allowedOrigins),
             React.createElement(DetailValue, { label: "Inputs / timing", valueClassName: MUTED_BODY_CLASS }, inputsAndTiming),
             React.createElement(DetailValue, { label: "Entry requirement", valueClassName: MUTED_BODY_CLASS }, target.entryRequirements),
             React.createElement(DetailValue, { label: "Budget", valueClassName: MUTED_BODY_CLASS }, budget),
@@ -342,9 +334,7 @@ function TargetApprovalIdentityFields({
 }
 
 function TargetTimingControl(): React.JSX.Element {
-    const options = (["turn-based", "pausable", "continuous"] as const).map((value) =>
-        React.createElement("option", { key: value, value }, value)
-    );
+    const options = (["turn-based", "pausable", "continuous"] as const).map((value) => React.createElement("option", { key: value, value }, value));
     return React.createElement(
         "label",
         { className: `flex flex-col gap-1 ${MUTED_META_CLASS}` },
@@ -742,7 +732,21 @@ export function WorkspaceVisualPlaytestTargetManager({
                       },
                       ...targets.map((target) => targetCard(target, (item, reason) => void revokeTarget(item, reason), pendingTargetId))
                   ),
-        React.createElement(VisualTargetApprovalDetails, { workspaceId, workspaceEnabled, targets, name, targetId, currentTarget, expectedRevision, canApproveTarget, pending, failure, announcement, onNameChange: setName, onSubmit: submitTarget }),
+        React.createElement(VisualTargetApprovalDetails, {
+            workspaceId,
+            workspaceEnabled,
+            targets,
+            name,
+            targetId,
+            currentTarget,
+            expectedRevision,
+            canApproveTarget,
+            pending,
+            failure,
+            announcement,
+            onNameChange: setName,
+            onSubmit: submitTarget
+        }),
         React.createElement(
             "p",
             { className: `${MUTED_META_CLASS} mt-3` },

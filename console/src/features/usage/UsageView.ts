@@ -391,10 +391,7 @@ function renderActiveSessionNotices(active: UsageActiveSessions): React.ReactNod
     return notices;
 }
 
-function renderActiveSessionIdentities(
-    active: UsageActiveSessions,
-    activeMcpRuntime: ControlApiMcpRuntimeResponse | null
-): React.ReactNode {
+function renderActiveSessionIdentities(active: UsageActiveSessions, activeMcpRuntime: ControlApiMcpRuntimeResponse | null): React.ReactNode {
     if (active.sessionIdentities === null) {
         return React.createElement(
             "p",
@@ -456,7 +453,6 @@ function renderActiveSessionsScope(
         React.createElement("div", { className: PAGE_SECTION_STACK_CLASS }, stats, ...notices, identities, taskEvidence)
     );
 }
-
 
 function formatDimension(value: string): string {
     return value.trim().length === 0 ? "Not attributed" : value;
@@ -1010,10 +1006,7 @@ function launchSummaryCardValue(isApplicable: boolean, value: number | null, for
     return isApplicable ? formatter(value) : "Not applicable";
 }
 
-function renderLaunchSummaryCards(
-    summary: UsageAgentLaunchSummary,
-    isPreSelectionApplicable: boolean
-): React.JSX.Element {
+function renderLaunchSummaryCards(summary: UsageAgentLaunchSummary, isPreSelectionApplicable: boolean): React.JSX.Element {
     return React.createElement(
         StatGrid,
         { columns: 4 },
@@ -1076,7 +1069,6 @@ function renderLaunchSummaryGrid(
         renderLaunchSummaryCards(summary, isPreSelectionApplicable)
     );
 }
-
 
 function renderAgentLaunchMetrics(metrics: UsageAgentLaunchMetrics): React.JSX.Element {
     if (metrics.status === NOT_APPLICABLE_STATUS) {
@@ -1450,7 +1442,12 @@ function providerHopBreakdownPanel(
     breakdown: ProviderHopBreakdown | null | undefined,
     chartLabel: string,
     unavailableLabel: string,
-    palette: (typeof CHART_PALETTE)["series1"] | (typeof CHART_PALETTE)["series2"] | (typeof CHART_PALETTE)["series3"] | (typeof CHART_PALETTE)["series4"] | (typeof CHART_PALETTE)["series5"],
+    palette:
+        | (typeof CHART_PALETTE)["series1"]
+        | (typeof CHART_PALETTE)["series2"]
+        | (typeof CHART_PALETTE)["series3"]
+        | (typeof CHART_PALETTE)["series4"]
+        | (typeof CHART_PALETTE)["series5"],
     unsupportedFilters: readonly string[]
 ): React.JSX.Element {
     const data =
@@ -1806,11 +1803,7 @@ function renderMcpServersPanel(mcpInventory: UsageMcpInventory | undefined): Rea
         mcpInventory.runtimeFailure === null
             ? "Runtime MCP observations are not attached; calls and failures are shown as Not observed."
             : `Runtime MCP observations are unavailable (${mcpInventory.runtimeFailure.code}): ${mcpInventory.runtimeFailure.message} Calls and failures are shown as Not observed.`;
-    const unavailableNotice = React.createElement(
-        "p",
-        { className: `${CALLOUT_WARNING_CLASS} mb-3`, role: "status" },
-        runtimeFailureMessage
-    );
+    const unavailableNotice = React.createElement("p", { className: `${CALLOUT_WARNING_CLASS} mb-3`, role: "status" }, runtimeFailureMessage);
     const runtimeNotice = isRuntimeObserved ? observedNotice : unavailableNotice;
     const table = React.createElement(DataTable<UsageMcpServerRow>, tableProperties);
     return React.createElement(
@@ -1845,10 +1838,7 @@ function usageBreakdownData<Item extends Readonly<{ count: number }>>(
     }));
 }
 
-function usageTimeBucketData(
-    rows: readonly Readonly<{ bucket: string; count: number }>[] | null,
-    label: string
-): readonly UsageChartDatum[] | null {
+function usageTimeBucketData(rows: readonly Readonly<{ bucket: string; count: number }>[] | null, label: string): readonly UsageChartDatum[] | null {
     if (rows === null) return null;
     return rows.map((item) => ({
         label: item.bucket,
@@ -2332,10 +2322,7 @@ function renderUsageFilterBar(
     );
 }
 
-function renderSessionFleetFilterNotice(
-    selection: UsageFilterSelection,
-    isSessionScoped: boolean
-): React.ReactNode {
+function renderSessionFleetFilterNotice(selection: UsageFilterSelection, isSessionScoped: boolean): React.ReactNode {
     if (!isSessionScoped) return null;
     const leftoverFilters = Object.entries(selection.values).filter(([, values]) => (values ?? []).length > 0);
     if (leftoverFilters.length === 0) return null;
@@ -2370,12 +2357,7 @@ function renderUsageBody({
     const history =
         isActiveSessions || metrics === undefined
             ? null
-            : React.createElement(
-                  React.Fragment,
-                  null,
-                  renderHistoricalMetrics(metrics, mcpInventory),
-                  renderRecentAttempts(traceList, selection)
-              );
+            : React.createElement(React.Fragment, null, renderHistoricalMetrics(metrics, mcpInventory), renderRecentAttempts(traceList, selection));
 
     return React.createElement(React.Fragment, null, fleetView, traceDetail, activeSessionView, history);
 }
@@ -2420,8 +2402,7 @@ export function UsageView({
         todayUtc
     );
     const sessionFilterNotice = renderSessionFleetFilterNotice(selection, isSessionScoped);
-    const freshnessControls =
-        isDetailScoped || freshness === undefined ? null : React.createElement(UsageFreshnessControls, freshness);
+    const freshnessControls = isDetailScoped || freshness === undefined ? null : React.createElement(UsageFreshnessControls, freshness);
     const usageBody = renderUsageBody({
         isActiveSessions,
         isDetailScoped,

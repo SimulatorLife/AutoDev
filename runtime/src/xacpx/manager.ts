@@ -372,8 +372,7 @@ function claudeModelAlias(model: string): (typeof CLAUDE_MODEL_FAMILIES)[number]
         if (model === family) return alias;
         const suffix = model.slice(family.length);
         const hasSupportedSeparatorPrefix = suffix.startsWith("-") || suffix.startsWith("@");
-        const hasLineTerminator =
-            suffix.includes("\r") || suffix.includes("\n") || suffix.includes("\u{2028}") || suffix.includes("\u{2029}");
+        const hasLineTerminator = suffix.includes("\r") || suffix.includes("\n") || suffix.includes("\u{2028}") || suffix.includes("\u{2029}");
         if (hasSupportedSeparatorPrefix && !hasLineTerminator) return alias;
     }
     return null;
@@ -479,8 +478,7 @@ function stripCodexWarningPrefix(text: string): string {
     const modelName = text.slice(modelStart, modelEnd);
     if (modelName.length === 0 || modelName.includes("\r") || modelName.includes("\n")) return text;
 
-    const warningSuffix =
-        "` not found. Defaulting to fallback metadata; this can degrade performance and cause issues.";
+    const warningSuffix = "` not found. Defaulting to fallback metadata; this can degrade performance and cause issues.";
     const warningEnd = modelEnd + warningSuffix.length;
     if (!text.startsWith(warningSuffix, modelEnd)) return text;
 

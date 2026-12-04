@@ -771,7 +771,7 @@ test("the loop applies the caller's backoff for each arm", async (t) => {
         assert.deepEqual(
             requestedDelays,
             [INITIAL_POLL_INTERVAL_MS, INITIAL_POLL_INTERVAL_MS * 2, INITIAL_POLL_INTERVAL_MS * 4],
-            'each arm asks for its own delay, so backoff advances per read rather than being computed once and reused'
+            "each arm asks for its own delay, so backoff advances per read rather than being computed once and reused"
         );
     } finally {
         t.mock.timers.reset();

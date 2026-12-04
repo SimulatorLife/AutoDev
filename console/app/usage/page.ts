@@ -296,22 +296,29 @@ function lookupNotice(message: string): React.JSX.Element {
     return React.createElement("p", { className: "text-sm text-warning", role: "status" }, message);
 }
 
-async function executionDetail(
-    scope: ExecutionScope,
-    config: ControlApiConfig | null,
-    goalLookup?: GoalLookup
-): Promise<React.JSX.Element> {
+async function executionDetail(scope: ExecutionScope, config: ControlApiConfig | null, goalLookup?: GoalLookup): Promise<React.JSX.Element> {
     if (scope.kind === "goal") {
-        const result = goalLookup ?? await readGoalLookup(scope.id, config);
+        const result = goalLookup ?? (await readGoalLookup(scope.id, config));
         if (result.kind === "found") return React.createElement(ChatgptGoalDetail, { goal: result.goal });
-        return lookupNotice(result.kind === "missing" ? "No retained goal matches this ID." : result.kind === "conflict" ? "Multiple retained goals match this ID." : "Goal lookup unavailable.");
+        return lookupNotice(
+            result.kind === "missing"
+                ? "No retained goal matches this ID."
+                : result.kind === "conflict"
+                  ? "Multiple retained goals match this ID."
+                  : "Goal lookup unavailable."
+        );
     }
     if (!config) return lookupNotice("Task lookup unavailable.");
     const result = await fetchDelegatedTaskLookup(scope.id, config);
     if (result.kind !== "ok") return lookupNotice("Task lookup unavailable: " + result.message);
-    if (result.data.status !== "resolved") return lookupNotice(result.data.status === "conflict" ? "Multiple retained tasks match this ID." : "No retained delegated task matches this ID.");
+    if (result.data.status !== "resolved")
+        return lookupNotice(
+            result.data.status === "conflict" ? "Multiple retained tasks match this ID." : "No retained delegated task matches this ID."
+        );
     const { task } = result.data;
-    return React.createElement(DetailGrid, { columns: 2 },
+    return React.createElement(
+        DetailGrid,
+        { columns: 2 },
         React.createElement(DetailValue, { label: "Task ID" }, task.taskId),
         React.createElement(DetailValue, { label: "Agent" }, task.agent),
         React.createElement(DetailValue, { label: "Role" }, task.role),
@@ -322,10 +329,14 @@ async function executionDetail(
 }
 
 function renderExecutionScope(scope: ExecutionScope, selection: UsageFilterSelection, content: React.ReactNode): React.JSX.Element {
-    return React.createElement(ConsolePageShell, {
-        section: "Usage",
-        breadcrumbs: [{ label: "Usage", href: "/usage" }, { label: scope.id }]
-    }, React.createElement(UsageView, { selection, executionScope: scope, executionView: content }));
+    return React.createElement(
+        ConsolePageShell,
+        {
+            section: "Usage",
+            breadcrumbs: [{ label: "Usage", href: "/usage" }, { label: scope.id }]
+        },
+        React.createElement(UsageView, { selection, executionScope: scope, executionView: content })
+    );
 }
 
 export default async function UsagePage({ searchParams }: UsagePageProperties): Promise<React.JSX.Element> {
@@ -337,7 +348,10 @@ export default async function UsagePage({ searchParams }: UsagePageProperties): 
     const rawGoal = parameters.goalId;
     const explicitTask = typeof rawTask === "string" ? exactTaskId(rawTask) : null;
     const explicitGoal = typeof rawGoal === "string" ? exactGoalId(rawGoal) : null;
-    if ((rawTask !== undefined || rawGoal !== undefined) && (state.rawSessionId || (rawTask !== undefined && rawGoal !== undefined) || (!explicitTask && !explicitGoal))) {
+    if (
+        (rawTask !== undefined || rawGoal !== undefined) &&
+        (state.rawSessionId || (rawTask !== undefined && rawGoal !== undefined) || (!explicitTask && !explicitGoal))
+    ) {
         return React.createElement(ConsolePageShell, { section }, lookupNotice("Invalid or conflicting Usage lookup parameters."));
     }
     const taskId = explicitTask ?? (isTypedLookup ? exactTaskId(state.rawSessionId) : null);
@@ -354,10 +368,16 @@ export default async function UsagePage({ searchParams }: UsagePageProperties): 
     if (typedGoal && goalLookup && goalLookup.kind !== "missing" && goalLookup.kind !== "unavailable") {
         const scope = { kind: "goal", id: typedGoal } as const;
         const sessionHref = usageSessionHref(sessionViewState(state, typedGoal), { tab: "overview" });
-        return renderExecutionScope(scope, state.selection, React.createElement(React.Fragment, null,
-            React.createElement(NavigationLink, { href: sessionHref, className: ACTION_LINK_CLASS }, "Look up as session"),
-            await executionDetail(scope, config, goalLookup)
-        ));
+        return renderExecutionScope(
+            scope,
+            state.selection,
+            React.createElement(
+                React.Fragment,
+                null,
+                React.createElement(NavigationLink, { href: sessionHref, className: ACTION_LINK_CLASS }, "Look up as session"),
+                await executionDetail(scope, config, goalLookup)
+            )
+        );
     }
 
     // A session id in the top bar scopes the whole page to one session. The
@@ -367,10 +387,15 @@ export default async function UsagePage({ searchParams }: UsagePageProperties): 
     if (state.rawSessionId.length > 0) {
         const scope = await resolveSessionScope(state, config ?? null);
         const view = await renderSessionScopedPage(parameters, state, scope);
-        const sessionId = "message" in scope ? state.sessionId ?? (state.chatgptReference?.kind === "conversation" ? state.chatgptReference.uuid : null) : scope.sessionId;
+        const sessionId =
+            "message" in scope
+                ? (state.sessionId ?? (state.chatgptReference?.kind === "conversation" ? state.chatgptReference.uuid : null))
+                : scope.sessionId;
         const spanId = selectedUsageSpanId(parameters);
         const breadcrumbs = usageDetailBreadcrumbs(sessionId, state, spanId);
-        return React.createElement(ConsolePageShell, { section, breadcrumbs },
+        return React.createElement(
+            ConsolePageShell,
+            { section, breadcrumbs },
             goalLookup?.kind === "unavailable" ? lookupNotice("Goal lookup unavailable; showing session lookup.") : null,
             view
         );

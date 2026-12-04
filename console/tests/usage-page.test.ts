@@ -760,7 +760,6 @@ test("UsagePage Active Sessions loads nativeTaskScopes and degrades independentl
     }
 });
 
-
 test("typed and explicit delegated task lookups show an exact task in the shared header without fleet reads", async () => {
     const restore = withUsageConfig();
     const restoreControl = withControlApiConfig();
@@ -769,7 +768,17 @@ test("typed and explicit delegated task lookups show an exact task in the shared
         const requests: string[] = [];
         globalThis.fetch = async (input) => {
             requests.push(String(input));
-            return Response.json({ status: "resolved", task: { taskId, agent: "explorer", role: "explorer", state: "completed", createdAt: "2026-12-03T12:00:00.000Z", updatedAt: "2026-12-03T12:01:00.000Z" } });
+            return Response.json({
+                status: "resolved",
+                task: {
+                    taskId,
+                    agent: "explorer",
+                    role: "explorer",
+                    state: "completed",
+                    createdAt: "2026-12-03T12:00:00.000Z",
+                    updatedAt: "2026-12-03T12:01:00.000Z"
+                }
+            });
         };
         for (const parameters of [{ taskId }, { sessionId: taskId, lookup: "1" }]) {
             const markup = renderToStaticMarkup(await UsagePage({ searchParams: Promise.resolve(parameters) }));

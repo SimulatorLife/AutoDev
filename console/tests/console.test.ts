@@ -763,7 +763,7 @@ test("the shell lets a keyboard user reach the page body without walking the nav
     assert.match(
         globals,
         /:where\([^)]*\ba\b[^)]*\):focus-visible[^{]*\{[^}]*outline:/,
-        'the shared focus-visible rule must still cover anchors, or the revealed skip link has no focus ring'
+        "the shared focus-visible rule must still cover anchors, or the revealed skip link has no focus ring"
     );
 });
 
@@ -6446,17 +6446,19 @@ test("a write abandoned at the deadline reads the same as a read that was", asyn
     const abort = new TypeError("fetch failed", { cause });
 
     const hang = (): void => {
-        setGlobalFetch(((_input: RequestInfo | URL, init?: RequestInit) =>
-            new Promise<Response>((_resolve, reject) => {
-                const signal = init?.signal;
-                if (!signal) return;
-                const abortError = new DOMException("This operation was aborted", "AbortError");
-                signal.addEventListener("abort", () => reject(abortError), {
-                    once: true
-                });
-                // Never settles on its own: only the reader's own deadline ends it, which
-                // is the thing under test.
-            })) as typeof globalThis.fetch);
+        setGlobalFetch(
+            ((_input: RequestInfo | URL, init?: RequestInit) =>
+                new Promise<Response>((_resolve, reject) => {
+                    const signal = init?.signal;
+                    if (!signal) return;
+                    const abortError = new DOMException("This operation was aborted", "AbortError");
+                    signal.addEventListener("abort", () => reject(abortError), {
+                        once: true
+                    });
+                    // Never settles on its own: only the reader's own deadline ends it, which
+                    // is the thing under test.
+                })) as typeof globalThis.fetch
+        );
     };
     const refuse = (): void => {
         setGlobalFetch((async () => {
@@ -7274,11 +7276,7 @@ test("clearing the filters keeps the section and the run being looked for", () =
     );
 
     const unfilteredMarkup = renderEvaluations({ evaluations: [], filters: evaluationsFilters({}) });
-    assert.deepEqual(
-        clearLinks(unfilteredMarkup),
-        [],
-        "there is nothing to clear, so there is no clear link"
-    );
+    assert.deepEqual(clearLinks(unfilteredMarkup), [], "there is nothing to clear, so there is no clear link");
 });
 
 test("applying a filter keeps the tab the operator was reading", () => {
@@ -8004,12 +8002,7 @@ test("nothing on this page nests in a way the HTML parser rewrites", () => {
     // And the other direction: nesting the parser preserves is not a finding, even
     // where it breaks the content model. `<ul><div>` is not conforming and cannot
     // cause a mismatch; a rule that flagged it would be reported as a defect.
-    for (const tree of [
-        element("ul", element("li", "x")),
-        preservedDefinitionList,
-        preservedInlineContent,
-        preservedTableCell
-    ]) {
+    for (const tree of [element("ul", element("li", "x")), preservedDefinitionList, preservedInlineContent, preservedTableCell]) {
         assert.deepEqual(parserRewritesIn(tree), [], "markup the parser preserves must not be reported");
     }
 
@@ -8134,7 +8127,10 @@ test("every link whose destination is the history table names an element that is
     // silence the case where the group simply did not participate, which is a
     // selector that stopped matching and not a value.
     const captured = (re: RegExp, markup: string): string[] =>
-        markup.matchAll(re).flatMap((match) => (match[1] === undefined ? [] : [match[1]])).toArray();
+        markup
+            .matchAll(re)
+            .flatMap((match) => (match[1] === undefined ? [] : [match[1]]))
+            .toArray();
 
     const listPage = renderEvaluations({
         evaluations: rows,
@@ -14095,7 +14091,6 @@ test("ToolDetailView surfaces observed historical use and falls back to Unavaila
     assert.match(unavailableMarkup, /Usage telemetry unavailable/);
 });
 
-
 test("the generic Runtime refusal makes no claim about why", async () => {
     // The one sentence that covers an unrecognised failure must not name a
     // cause. "It may still be citing this record" is true of one code out of many.
@@ -15802,7 +15797,7 @@ test("nothing truncates text it cannot give back", () => {
             const file = join(root, relative.toString());
             if (!file.endsWith(".ts") || !statSync(file).isFile() || SHAPE_OWNERS.has(relative.toString())) continue;
             const truncatedLines = unrecoverableTruncations(readFileSync(file, "utf8"), shapes);
-        for (const line of truncatedLines) {
+            for (const line of truncatedLines) {
                 offenders.push(`${relative}:${line}`);
             }
         }

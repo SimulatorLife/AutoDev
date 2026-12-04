@@ -196,7 +196,11 @@ function delegatedWorkDetails(work: ChatgptGoalOperatorView["delegatedWork"]): R
                 "li",
                 { key: task.taskId, title: task.updatedAt },
                 `${agent} · ${task.status.replaceAll("_", " ")} · `,
-                React.createElement(NavigationLink, { href: `/usage?${new URLSearchParams({ taskId: task.taskId })}`, className: ACTION_LINK_CLASS }, task.taskId)
+                React.createElement(
+                    NavigationLink,
+                    { href: `/usage?${new URLSearchParams({ taskId: task.taskId })}`, className: ACTION_LINK_CLASS },
+                    task.taskId
+                )
             );
         }),
         remaining > 0 ? React.createElement("li", null, `${String(remaining)} more in the coordinator journal`) : null
@@ -335,7 +339,13 @@ function goalCard(goal: ChatgptGoalOperatorView, readOnly = false): React.ReactE
             "data-chatgpt-goal": goal.recordKey
         },
         goalCardHeader(goal),
-        readOnly ? null : React.createElement(NavigationLink, { href: `/usage?${new URLSearchParams({ goalId: goal.id })}`, className: ACTION_LINK_CLASS }, goal.id),
+        readOnly
+            ? null
+            : React.createElement(
+                  NavigationLink,
+                  { href: `/usage?${new URLSearchParams({ goalId: goal.id })}`, className: ACTION_LINK_CLASS },
+                  goal.id
+              ),
         description,
         goalDetailGrid(goal),
         stopNotice,

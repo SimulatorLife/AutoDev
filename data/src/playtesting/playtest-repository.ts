@@ -903,8 +903,7 @@ export class PlaytestRepository {
             `SELECT workspace_id, synthesis_id, analysis_id, version, created_at, payload_json ` +
             `FROM ${PLAYTEST_CROSS_SESSION_SYNTHESES_TABLE} WHERE ${joinWhereClauses(where)} ` +
             `ORDER BY created_at DESC, synthesis_id DESC LIMIT {limit:UInt32} FORMAT JSONEachRow`;
-        const countQuery =
-            `SELECT count() AS total FROM ${PLAYTEST_CROSS_SESSION_SYNTHESES_TABLE} WHERE ${WORKSPACE_ID_PREDICATE} FORMAT JSONEachRow`;
+        const countQuery = `SELECT count() AS total FROM ${PLAYTEST_CROSS_SESSION_SYNTHESES_TABLE} WHERE ${WORKSPACE_ID_PREDICATE} FORMAT JSONEachRow`;
         const [rowsText, countText] = await Promise.all([
             this.execute(selectQuery, { ...where.params, limit }),
             this.execute(countQuery, { workspaceId })
