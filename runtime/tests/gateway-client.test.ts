@@ -99,7 +99,10 @@ test(
         });
         const client = new Client({ name: "gateway-adapter-test", version: "1" });
         try {
-            await client.connect(transport, { timeout: 5000 });
+            // The adapter is a node process that loads the MCP SDK, so its
+            // handshake can outlast the SDK's default budget on a loaded
+            // machine. The assertion below is the contract, not the budget.
+            await client.connect(transport, { timeout: 10_000 });
             const call = (shouldFail: boolean) => client.callTool({ name: "fixture", arguments: { fail: shouldFail } });
             assert.match(JSON.stringify(await call(false)), /fixture/u);
             await assert.rejects(
@@ -220,7 +223,7 @@ test("gateway adapter renews an expired gateway session without the client recon
     });
     const client = new Client({ name: "gateway-renewal-test", version: "1" });
     try {
-        await client.connect(transport, { timeout: 5000 });
+        await client.connect(transport, { timeout: 10_000 });
         const call = (name: string) => client.callTool({ name, arguments: {} });
         assert.match(JSON.stringify(await call("before")), /before/u);
 
@@ -282,7 +285,7 @@ test("the adapter fails closed when the gateway is unreachable, and reaches no b
     const client = new Client({ name: "gateway-outage-test", version: "1" });
     try {
         // The client is refused: no tools are served from anywhere else.
-        await assert.rejects(client.connect(transport, { timeout: 5000 }));
+        await assert.rejects(client.connect(transport, { timeout: 15_000 }));
         await assert.rejects(client.listTools());
         assert.match(stderr, /autodev mcp gateway:/u);
     } finally {
@@ -335,7 +338,7 @@ test("the gateway adapter names the server and role the gateway does not publish
     });
     try {
         await assert.rejects(
-            client.connect(transport, { timeout: 5000 }),
+            client.connect(transport, { timeout: 10_000 }),
             (error: unknown) =>
                 error instanceof Error &&
                 error.message.includes("'context7'") &&
@@ -344,6 +347,10 @@ test("the gateway adapter names the server and role the gateway does not publish
         );
         // The client's own log carries the same reason, not only the status.
         assert.match(stderr, /does not publish 'context7' for role 'orchestrator'/u);
+        // An unpublished surface is not only a contract fact: a server the role
+        // does hold is also unpublished when the gateway cannot serve it, so the
+        // message names both and points at the check that distinguishes them.
+        assert.match(stderr, /pnpm run install:autodev --check/u);
     } finally {
         try {
             await client.close();

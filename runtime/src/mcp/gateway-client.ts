@@ -136,11 +136,16 @@ The gateway does not publish this server for this role.
 The gateway publishes one surface per role and server, and only for the
 servers that role's contract grants. A client that asks for one the role does
 not hold is refused at the surface, which is a fact about the role's
-contract rather than a transport failure, so it is reported as one.
+contract rather than a transport failure, so it is reported as one. A server
+the role does hold can still be unpublished because the gateway cannot serve
+it -- a backend whose credential is missing is omitted rather than served
+without one -- and the client cannot tell those two cases apart from the
+status alone, so the message names both and points at the check that
+distinguishes them.
 */
 function unpublishedSurfaceFailure(context: GatewayClientContext, role: string, error: unknown): string | null {
     if (!(error instanceof StreamableHTTPError) || error.code !== 404 || !context.server) return null;
-    return `The AutoDev MCP gateway does not publish '${context.server}' for role '${role}'. That role's contract does not grant this server; run 'pnpm run install:autodev' after changing the MCP declaration or the execution contract.`;
+    return `The AutoDev MCP gateway does not publish '${context.server}' for role '${role}'. Either the role's contract does not grant this server, or the gateway cannot serve it (for example because a backend credential is missing). Run 'pnpm run install:autodev --check' to see which, and 'pnpm run install:autodev' after changing the MCP declaration or the execution contract.`;
 }
 
 /**

@@ -8,6 +8,7 @@ import { StreamableHTTPClientTransport, StreamableHTTPError } from "@modelcontex
 import { McpError } from "@modelcontextprotocol/sdk/types.js";
 
 import { startChatgptBackendPool } from "../src/mcp/chatgpt-backend-pool.ts";
+import { GatewayCallObservations } from "../src/mcp/gateway-observations.ts";
 import { createRemoteMcpTransport, remoteTransportErrorMessage } from "../src/mcp/remote-transport.ts";
 import { issueSessionGrant, newGrantSession, SESSION_GRANT_META_KEY } from "../src/mcp/session-grant.ts";
 
@@ -338,6 +339,81 @@ test("a published remote backend refuses a call with no conversation binding", {
             (error: unknown) =>
                 error instanceof McpError && error.message.includes("is not authorized for a workspace") && !error.message.includes(SECRET)
         );
+    } finally {
+        try {
+            await client.close();
+        } catch {
+            // The connection never opened, so there is nothing to close.
+        }
+        await pool?.close();
+        await fixture.close();
+    }
+});
+
+test("the gateway's ledger attributes a remote call to the backend's role", { timeout: 30_000 }, async () => {
+    const fixture = await remoteFixture();
+    let pool: Awaited<ReturnType<typeof startChatgptBackendPool>> | undefined;
+    const client = new Client({ name: "remote-role-attribution-test", version: "1" });
+    const observations = new GatewayCallObservations();
+    try {
+        pool = await startChatgptBackendPool(
+            {
+                version: 1,
+                servers: {
+                    "local.orchestrator.fixture": {
+                        kind: "remote",
+                        role: "orchestrator",
+                        server: "fixture",
+                        url: fixture.url,
+                        bearer_token_env_var: "FIXTURE_TOKEN",
+                        tools: ["fixture"]
+                    }
+                }
+            },
+            {
+                gatewayEnv: {},
+                secretEnv: { FIXTURE_TOKEN: SECRET },
+                observations,
+                admission: {
+                    secret: ADMISSION_SECRET,
+                    catalogueWorkspace: process.cwd(),
+                    provision: () => {
+                        throw new Error("a remote backend provisions no workspace");
+                    }
+                }
+            }
+        );
+        await client.connect(
+            new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${pool.port}/mcp/local.orchestrator.fixture`), {
+                requestInit: { headers: { Authorization: `Bearer ${pool.token}` } }
+            })
+        );
+        const grant = issueSessionGrant(ADMISSION_SECRET, {
+            workspace: process.cwd(),
+            role: "orchestrator",
+            session: newGrantSession()
+        });
+        assert.match(
+            JSON.stringify(
+                await client.callTool({
+                    name: "fixture",
+                    arguments: { mode: "success" },
+                    _meta: { [SESSION_GRANT_META_KEY]: grant }
+                })
+            ),
+            /ordinary tool result/u
+        );
+        // The caller's grant was verified against the backend's role before the
+        // request reached the vendor, so the gateway's own ledger names that
+        // role for the call instead of leaving the attribution empty.
+        const server = observations.snapshot().servers.find((entry) => entry.name === "fixture");
+        assert.ok(server, "the remote call is not in the gateway's ledger");
+        assert.deepEqual(
+            server.roles.map((entry) => entry.role),
+            ["orchestrator"]
+        );
+        assert.equal(server.calls, 1);
+        assert.equal(server.failures, 0);
     } finally {
         try {
             await client.close();

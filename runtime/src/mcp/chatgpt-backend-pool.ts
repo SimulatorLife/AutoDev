@@ -2330,6 +2330,13 @@ class PooledBackendController {
                     }
                 }
             }
+            if (this.spec.kind === "remote") {
+                // A remote backend's authority is the caller's own grant, verified
+                // against this backend's role before the request reaches the
+                // vendor, so the gateway's ledger attributes the call to that
+                // role like it attributes an admitted local call.
+                correlation = { ...correlation, role: this.spec.role };
+            }
             const observed = conversation ? this.chatgptSessions?.begin(conversation, correlation?.workspace ?? null) : undefined;
             if (observed) {
                 correlation = { ...correlation, sessionId: observed.sessionId };

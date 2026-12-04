@@ -47,28 +47,33 @@ The canonical declaration `.rulesync/mcp.jsonc` states this twice, on purpose:
   this section, so no client configuration can inherit a backend address or a
   credential reference.
 
+A remote backend is published per role, exactly like a local one. The gateway's
+own surface list for `context7` is `local-docs-researcher-context7` and
+`local-explorer-context7`; `exa` is `local-docs-researcher-exa` and
+`local-smart-exa`; `openaiDeveloperDocs` is `local-docs-researcher-openaiDeveloperDocs`
+and `local-smart-openaiDeveloperDocs`. No other role has a surface for them,
+and a call on any other role is refused before a vendor is contacted.
+
 ## Matrix
 
 "installed" means the machine's own configuration already carries the
-gateway-mediated registration for that client. Where the installed
-configuration is still the pre-cutover one, the row says so: the local
-servers already run through the adapter, while the four remote
-documentation servers still carry their vendor URL until the installer
-republishes the configuration. The gateway-mediated remote path itself is
-verified against the real vendor, so what those rows wait for is the
-clients' configuration, not the mechanism.
+gateway-mediated registration for that client, read back from the file that
+client reads. Since the cut-over (below) every managed client's configuration
+carries the adapter for **all** canonical servers, the four remote
+documentation servers included: no client configuration holds a vendor URL or
+a credential reference any more.
 
 | Client | Registration the client reads | Mechanism | implemented | installed | live-verified | unsupported / outstanding |
 |---|---|---|---|---|---|---|
-| Codex CLI | `$CODEX_HOME/config.toml` → `[mcp_servers.*]` | gateway adapter | yes | partial | native client yes | the client's own view (`codex mcp list`) shows every local server on the gateway adapter; the four remote documentation servers still carry their vendor URL in the installed `config.toml`, which the installer republishes |
-| Codex desktop app | same `config.toml`, plus the bundled plugin's own `.mcp.json` | gateway adapter | yes | partial | outstanding | `codex_app` is a Codex-owned bundled plugin whose cache Codex rewrites; it is not an AutoDev backend and is outside the gateway's ownership |
-| Claude Code | `~/.claude.json` → `mcpServers` | gateway adapter | yes | partial | native client yes | `claude mcp list` connects `filesystem`, `commands`, `lsp`, `cocoindex-code`, `codegraphcontext` and `xacpx` through the gateway; the four remote documentation servers still carry their vendor URL in the installed `~/.claude.json` |
-| Claude desktop app | reads `~/.claude.json` | gateway adapter | yes | outstanding | outstanding | the desktop shell's own configuration read is not established in this repository; enrollment is not inferred from the CLI |
-| GitHub Copilot CLI | `~/.copilot/mcp-config.json` → `mcpServers` | gateway adapter | yes | partial | outstanding | the Copilot CLI is not installed on this machine, so only its configuration file was read; the four remote documentation servers still carry their vendor URL in it |
+| Codex CLI | `$CODEX_HOME/config.toml` → `[mcp_servers.*]` | gateway adapter | yes | yes | native client view + adapter call | `codex mcp list` shows every canonical server — the four remote documentation servers included — on the adapter, with no vendor URL and no bearer token; the operator's own `cua_repl` and `node_repl` are untouched; a real call through the adapter was served by the gateway (`commands` / `git_status`, `context7` / `resolve-library-id`, `exa` / `web_search_exa`) |
+| Codex desktop app | same `config.toml`, plus the bundled plugin's own `.mcp.json` | gateway adapter | yes | yes | outstanding | the desktop shell reads the same `$CODEX_HOME/config.toml` the installer writes, and the installer re-asserts the bundled plugin's own gates in its cache, so its registration surface is known from this repository; the shell itself was not exercised live. `codex_app` is a Codex-owned bundled plugin whose cache Codex rewrites; it is not an AutoDev backend and is outside the gateway's ownership |
+| Claude Code | `~/.claude.json` → `mcpServers` | gateway adapter | yes | yes | native client yes | `claude mcp list` connects `filesystem`, `commands`, `lsp`, `cocoindex-code`, `codegraphcontext` and `xacpx` through the gateway (`✔ Connected`); the four remote documentation servers are now adapter registrations too, and the root `orchestrator` role is refused them because the orchestrator's contract does not hold them — the roles that do hold them served real calls (below) |
+| Claude desktop app | reads `~/.claude.json` | gateway adapter | yes | outstanding | outstanding | the desktop shell's own configuration read is not established in this repository — unlike the Codex desktop app, nothing here states which file it reads — so enrollment is not inferred from the CLI |
+| GitHub Copilot CLI | `~/.copilot/mcp-config.json` → `mcpServers` | gateway adapter | yes | yes | outstanding | the Copilot CLI is not installed on this machine, so only its configuration file was read — it carries the adapter for every canonical server |
 | GitHub Copilot app | VS Code extension configuration | none | no | no | no | unsupported: AutoDev writes no IDE MCP projection, so the extension is not enrolled |
-| Antigravity CLI | `~/.gemini/config/mcp_config.json` → `mcpServers` | gateway adapter | yes | partial | outstanding | the Antigravity CLI is not installed on this machine, so only its configuration file was read; the four remote documentation servers still carry their vendor URL in it |
+| Antigravity CLI | `~/.gemini/config/mcp_config.json` → `mcpServers` | gateway adapter | yes | yes | outstanding | the Antigravity CLI is not installed on this machine, so only its configuration file was read — it carries the adapter for every canonical server |
 | Antigravity desktop app | Antigravity application settings | none | no | no | no | unsupported: no native MCP registration surface is written for the desktop shell |
-| MiniMax Code desktop and `mcode` CLI | `~/.minimax/mcp.json` → `mcpServers` | gateway adapter | yes | yes | native client yes | the desktop app's own `mcp list` shows six servers, all stdio through the gateway adapter and no URL server; its own tools were not callable from the session that read the listing, so no tool call was made through it |
+| MiniMax Code desktop and `mcode` CLI | `~/.minimax/mcp.json` → `mcpServers` | gateway adapter | yes | yes | native client view | the desktop app's own `mcp list` shows six servers, all stdio through the gateway adapter and no URL server; its own tools were not callable from the session that read the listing, so no tool call was made through it |
 | Runtime-managed ACP sessions (Claude, Codex, MiniMax, Copilot, Antigravity) | native ACP `mcpServers` on `session/new` | gateway client under the session's own grant | yes | yes | outstanding | — |
 | Runtime-managed browser tester (Codex) | the base configuration's registration, enabled by the role | gateway client under the session's own grant | yes | outstanding | outstanding | the gateway provisions a browser backend per session, so one session never inherits another's browser state |
 | ChatGPT desktop app and chatgpt.com | no client configuration; the MCP app points at the role surface | authenticated gateway ingress | yes | optional tunnel only | ingress surface yes | the local ingress endpoint was exercised directly (authentication, combined role-scoped tools, a call refused without a conversation identity); the ChatGPT app itself and the tunnel were not exercised |
@@ -76,40 +81,66 @@ clients' configuration, not the mechanism.
 
 ## Live evidence
 
-Exercised on this machine on 2026-12-04: against the running gateway
-(`generation-NKA8a7`, `mcpPort` 3312, role `orchestrator`), and — for the
-remote backends — against a backend pool started from this checkout with
-the canonical declaration's own backend specs.
-The adapter is the one every managed client launches, so a call through it
-is a call through the client's own registration path.
+Exercised on this machine on 2026-12-04, against the running gateway
+(`generation-lz0FZs`, health 3311, `mcpPort` 3312, Control API 4101), which was
+restarted at 15:51 local time by the cut-over install and has served every call
+below since. The adapter is the one every managed client launches, so a call
+through it is a call through the client's own registration path.
+
+**The cut-over is installed in the clients' own configuration.** The machine's
+installation was refreshed today, and the gateway's own state records it: the
+generation directory `~/.codex/mcp-gateway/generation-lz0FZs` was written at
+15:51:03 local time with the new `backend-pool.json` and `supergateway.json`,
+the LaunchAgent was re-rendered at 15:51:06, and the gateway process started at
+15:51:07. The clients' configuration now carries the cut-over:
+
+- `~/.codex/config.toml`, `~/.claude.json`, `~/.copilot/mcp-config.json` and
+  `~/.gemini/config/mcp_config.json` each register `context7`, `exa`,
+  `openaiDeveloperDocs` and `googleDeveloperKnowledge` as the gateway adapter
+  — `bash -lc 'exec "${AUTODEV_HOME:-$HOME/.autodev}/hooks/run-autodev-mcp.sh
+  <server>"'` — and hold no vendor URL and no credential reference.
+- The gateway's own applied catalogue
+  (`~/.codex/provider-runtime/mcp-servers.json`) is the gateway's *backend*
+  view by design: it names the remote URL and the credential reference the
+  gateway resolves itself. Rendered from `.rulesync/mcp.jsonc`, all 14 entries
+  are identical to the installed file, so the applied state and the declaration
+  describe the same set.
+- `GET /control/mcp-applied` reports `convergence: "converged"` with
+  `desiredGeneration` and `observedGeneration` equal
+  (`41a1565f89d773b1c96555ce89dd8aebf3823eb816f329abedbd77add64b3bbe`), and
+  `GET /control/mcp-runtime` reports the gateway's own live evidence for the
+  same period — observed servers with their health, tool counts, errors and
+  role attribution.
+- The read-only install check (`bash scripts/install.sh --check`) passes
+  end to end and reports the one fact that is not a pass:
+  `unavailable-mcp-backend googleDeveloperKnowledge needs
+  GOOGLE_DEVELOPER_KNOWLEDGE_API_KEY`.
 
 **The clients' own views, read from the real CLIs.** These are the clients'
 readings of their effective configuration, not fixtures:
 
+- `codex mcp list` (Codex CLI 0.171.0) lists every canonical server on the
+  gateway adapter — `cocoindex-code`, `codegraphcontext`, `commands`,
+  `context7`, `exa`, `filesystem`, `github`, `googleDeveloperKnowledge`, `lsp`,
+  `openaiDeveloperDocs`, `playtest`, `playwright`, `xacpx` — with no URL
+  server and no bearer-token column. The operator's own `cua_repl` and
+  `node_repl` entries are present and untouched.
 - `claude mcp list` (Claude Code 2.1.280) connects six servers through the
   gateway — `filesystem`, `commands`, `lsp`, `cocoindex-code`,
-  `codegraphcontext`, `xacpx` — each reported `✔ Connected`, each launched
-  as the gateway adapter.
-- The same listing reports `github` and `playwright` as refused with
-  `-32603: Remote MCP request failed (HTTP 404)`: the root role's contract
-  does not publish them, and the gateway refuses them rather than serving a
-  server the role does not hold. (The updated adapter names the server and
-  the role in that refusal; the installed client still runs the previous
-  adapter, which reports only the status.)
-- The same listing reports the four remote documentation servers as
-  `Skipped — MCP server "…" has a "url" but no "type"`. The client refuses
-  those entries outright, which is the bypass the installer removes: after
-  the cut-over they are the gateway adapter like every other server.
-- `codex mcp list` (Codex CLI 0.171.0) lists every local server on the
-  gateway adapter, and the four remote servers in Codex's own `Url / Bearer
-  Token Env Var` table with `https://mcp.context7.com/mcp` and
-  `CONTEXT7_API_KEY`. The operator's own `cua_repl` and `node_repl` entries
-  are present and untouched.
+  `codegraphcontext`, `xacpx` — each reported `✔ Connected`, each launched as
+  the gateway adapter.
+- The same listing reports `github`, `playwright`, `openaiDeveloperDocs`,
+  `context7`, `googleDeveloperKnowledge` and `exa` as refused with
+  `-32603: The AutoDev MCP gateway does not publish '…' for role
+  'orchestrator'`. The root `orchestrator` role's contract does not hold those
+  servers, and the gateway refuses them rather than serving a server the role
+  does not hold. The four remote documentation servers are refused for the
+  same reason the local `github` server is, not because they are remote: the
+  roles that do hold them are `docs-researcher`, `explorer` and `smart`.
 - The MiniMax Code desktop app's own MCP view lists six servers —
   `cocoindex-code`, `codegraphcontext`, `commands`, `filesystem`, `lsp`,
   `xacpx` — every one of them stdio, every one of them launched through the
-  gateway adapter (`bash -lc 'exec "${AUTODEV_HOME:-$HOME/.autodev}/hooks/run-autodev-mcp.sh <server>"'`),
-  and no URL server at all.
+  gateway adapter, and no URL server at all.
 
 **A real MCP call, served by the gateway**
 
@@ -124,6 +155,25 @@ readings of their effective configuration, not fixtures:
   `lastStatus: "ok"`, `lastCallAt: 2026-12-04T17:58:16.574Z`, role
   `orchestrator`.
 
+**The remote documentation servers, live, through the running gateway.** These
+are the calls that the cut-over exists for: a client's registration, the
+gateway's role-scoped surface, the vendor. Each was made through the adapter
+the client launches, in the role that holds the server:
+
+| Backend | Role | Live result through the gateway |
+| --- | --- | --- |
+| `context7` | `docs-researcher` | `tools/list` returned `resolve-library-id`, `query-docs`; a real `tools/call resolve-library-id` returned the vendor's own data — `/reactjs/react.dev`, "React.dev is the official documentation website for React…", 5030 code snippets |
+| `exa` | `docs-researcher` | `tools/list` returned `web_search_exa`, `web_fetch_exa`; a real `tools/call web_search_exa` returned the MCP specification at `https://modelcontextprotocol.io/specification/2026-07-28` |
+| `openaiDeveloperDocs` | `docs-researcher` | `tools/list` returned `search_openai_docs`, `list_openai_docs`, `fetch_openai_doc`, `list_api_endpoints`, `get_openapi_spec` |
+| `googleDeveloperKnowledge` | `docs-researcher` | refused: the server is not published, because the credential it needs is not configured (below). The refusal happens at the surface, before any vendor is contacted |
+
+Correlated gateway evidence, from the gateway's own ledger
+(`~/.codex/mcp-gateway/observations.json`, published `2026-12-04T21:16:43.357Z`):
+`context7` with `calls: 2` and `failures: 1` — the failure is the deliberate
+call with the wrong argument shape, which the vendor itself rejected — and
+`exa` with `calls: 1` and `failures: 0`. Both are recorded next to the local
+servers, so the remote traffic is the gateway's traffic.
+
 **Denial paths, each refused before any backend ran**
 
 | Attempt | Answer from the gateway |
@@ -136,6 +186,8 @@ readings of their effective configuration, not fixtures:
 | a grant for another workspace | refused: the command catalogue resolves inside the authorized workspace only |
 | a grant for the home directory | refused: the home directory is never an admissible workspace |
 | a server the role does not publish (`playwright` for `orchestrator`) | HTTP 404 — the surface does not exist; the adapter reports `The AutoDev MCP gateway does not publish 'playwright' for role 'orchestrator'` |
+| a remote server the role does not hold (`context7` for `orchestrator`) | HTTP 404 — the same refusal; the surface list names only the roles that hold it |
+| a remote server whose credential is missing (`googleDeveloperKnowledge`) | HTTP 404 — the server is omitted from the catalogue rather than served without its credential |
 | the role's own grant, own workspace | the call succeeds |
 
 **A workspace the gateway has never seen needs no installation.** The
@@ -180,61 +232,18 @@ operator's own entries and are left alone by the projection. The run-scoped
 `playtest` server is `enabled = false` there and absent from the Claude,
 Copilot and Antigravity blocks, so it never reaches a global registration.
 
-**The drift is visible in the Control API, not only in the files.** The live
-`GET /control/mcp-applied` (the installed catalogue against the declaration)
-reported exactly the gap this document describes: the declared servers are
-the gateway adapter (`command: bash`, no URL, no bearer token), the applied
-servers are still `https://mcp.context7.com/mcp` with
-`bearer_token_env_var: CONTEXT7_API_KEY`, `https://mcp.exa.ai/mcp`,
-`https://developers.openai.com/mcp` and
-`https://developerknowledge.googleapis.com/mcp` with the `X-Goog-Api-Key`
-header. The reconciliation status is `pending`, with the desired and
-observed generations differing and the last observation dated 2026-11-28.
-`GET /control/mcp-runtime` reported the gateway's own live evidence for the
-same period — three observed servers, each with its health, tool counts,
-errors and role attribution.
-
-**The remote path, against the real vendor, from the source.** The gateway's
-backend pool was started with the canonical declaration's own backend spec
-for `context7` — `https://mcp.context7.com/mcp` with
-`bearer_token_env_var: CONTEXT7_API_KEY` — and the credential was resolved
-by the gateway in its own environment, from the macOS Keychain, exactly as
-it will be after the cut-over:
-
-- `initialize` and `tools/list` against the real endpoint returned the
-  vendor's own tools (`resolve-library-id`, …).
-- A real `tools/call` returned real documentation data: `/vercel/next.js`,
-  "Next.js is a React framework for building full-stack web applications…
-  8497 code snippets".
-- A call with no grant was refused before the vendor saw it:
-  `context7 needs a valid AutoDev session grant (_meta "autodev/grant")`.
-- A call carrying another role's grant was refused too: `This session's
-  grant is for the explorer role, not docs-researcher`.
-
-So the mechanism the cut-over installs is verified against the real backend;
-what remains is that the clients' own configuration still has to point at it.
-
-The same exercise for the other three remote backends:
-
-| Backend | Credential | Result |
-| --- | --- | --- |
-| `context7` | the Keychain | `tools/list` returned `resolve-library-id`; a real call returned `/vercel/next.js` with 8497 snippets |
-| `exa` | none needed | `tools/list` returned `web_search_exa`, `web_fetch_exa`; a real search returned "What is the Model Context Protocol (MCP)?" |
-| `openaiDeveloperDocs` | none needed | `tools/list` returned five tools; a real search returned the `tools-connectors-mcp` documentation hit |
-| `googleDeveloperKnowledge` | missing | the gateway refused to serve it and named the credential: `Missing credential for remote MCP server googleDeveloperKnowledge: GOOGLE_DEVELOPER_KNOWLEDGE_API_KEY` |
-
 **The credentials the remote backends need, resolved the way the gateway
 resolves them.** The gateway's own environment under launchd carries only
 `HOME` and `PATH`, so a remote backend's credential comes from the macOS
 Keychain or the owner-only `~/.codex/openlit-secrets.env`:
 
-- `CONTEXT7_API_KEY` resolves (from the Keychain), so `context7` can
-  authenticate after the cut-over.
+- `CONTEXT7_API_KEY` resolves (from the Keychain), which is why the live
+  `context7` call above returned the vendor's own data.
 - `GOOGLE_DEVELOPER_KNOWLEDGE_API_KEY` resolves nowhere — not in the
   Keychain, not in the secrets file, not in the environment — so
   `googleDeveloperKnowledge` cannot authenticate. The gateway leaves a
   server whose credential is missing out of the catalogue rather than
-  offering it and failing at call time, and now says so in the gateway's
+  offering it and failing at call time, and says so in the gateway's
   log: `MCP gateway (<role>): unavailable MCP server(s) -- the credential
   they need is not configured: googleDeveloperKnowledge (needs
   GOOGLE_DEVELOPER_KNOWLEDGE_API_KEY).`
@@ -244,25 +253,6 @@ server available; the installer does not create it. The install check
 reports the same fact from the declaration itself, before anything is
 published: `unavailable-mcp-backend googleDeveloperKnowledge needs
 GOOGLE_DEVELOPER_KNOWLEDGE_API_KEY`.
-
-**What the installer will publish.** The projection was generated for every
-managed CLI target (`claudecode`, `codexcli`, `copilot`, `antigravity-cli`)
-from the canonical declaration, into a scratch root:
-
-- `.mcp.json`, `.vscode/mcp.json`, `.agents/mcp_config.json` and
-  `.codex/config.toml` each register `context7`, `exa`,
-  `openaiDeveloperDocs` and `googleDeveloperKnowledge` as the gateway
-  adapter — `bash -lc 'exec "${AUTODEV_HOME:-$HOME/.autodev}/hooks/run-autodev-mcp.sh <server>"'`
-  — and nothing else.
-- No projected file contains a vendor URL (`mcp.context7.com`,
-  `mcp.exa.ai`, `developers.openai.com/mcp`,
-  `developerknowledge.googleapis.com`), a credential reference
-  (`CONTEXT7_API_KEY`, `GOOGLE_DEVELOPER_KNOWLEDGE_API_KEY`) or a
-  `bearer_token_env_var`.
-
-So the cut-over is a fact about the projection, not a hope about the
-installer. What is still missing is that nobody has run it: the machine's
-own files still carry the old entries.
 
 **A gateway outage has no direct-backend fallback.** The adapter's only
 upstream is the gateway surface: the URL comes from the installed gateway
@@ -308,25 +298,44 @@ so the local clients' traffic cannot depend on the external ingress.
 
 ## Open work
 
-- **Run the installer** (`pnpm run install:autodev`). It is the one step that
-  publishes the cut-over to the clients' own configuration files and
-  restarts the gateway, the router and the console. It has not been run: the
-  operator's approval is required before the installer and the launchd
-  services are touched, and no approval has been given.
-- After that run: call the four remote documentation servers through the
-  gateway *from the clients*, and record the correlated evidence. The
-  gateway's own path to all four is already verified against their real
-  endpoints, so what this step adds is the clients' side of it.
-- Store `GOOGLE_DEVELOPER_KNOWLEDGE_API_KEY` (Keychain or the owner-only
+- **Store `GOOGLE_DEVELOPER_KNOWLEDGE_API_KEY`** (Keychain or the owner-only
   `~/.codex/openlit-secrets.env`) if `googleDeveloperKnowledge` should be
   served at all; without it the gateway refuses that server and says so.
-- Exercise each enrolled client in its own native application (not only
-  through the adapter) and record the call evidence that promotes a row.
-  Claude Code, the Codex CLI and the MiniMax desktop app have already
-  reported their own registrations; a tool call made *through* them is
+- **A remote server called from a native client, not only through the
+  adapter.** The calls above are the client's own registration path, but they
+  were issued directly rather than from a client's own session. A tool call
+  made *inside* Claude Code, the Codex CLI or the MiniMax desktop app is
   still outstanding.
+- The **root `orchestrator` role holds no remote server**. That is the
+  execution contract's own allocation (`docs-researcher`, `explorer` and
+  `smart` hold them), so a root CLI session sees those four registrations
+  refused. If a root client should hold them, that is a change to
+  `config/execution-contract.json`, not to the gateway.
 - Exercise the browser tester's per-session browser backend, the ACP
   sessions' own grants, and the ChatGPT role surface through the
   authenticated ingress, live.
 - Enroll the desktop shells whose native configuration surface is still
   unknown, or record them as unsupported once their surface is established.
+- The installed adapter still carries the previous wording of the
+  unpublished-surface refusal; the improved wording below reaches the clients
+  with the next install.
+
+## Changes in this revision
+
+- **A remote call is attributed to its role in the gateway's ledger.** The
+  remote path verified the caller's grant against the backend's role before
+  the request reached the vendor, but the observation it recorded carried no
+  role, so the ledger showed the remote servers with an empty attribution
+  while the local servers carried theirs. The pool now records the verified
+  role for a remote call, pinned by `runtime/tests/remote-mcp-transport.test.ts`
+  ("the gateway's ledger attributes a remote call to the backend's role"). The
+  running gateway still shows the remote servers without that attribution
+  until the next install installs this revision.
+- **The unpublished-surface refusal names both causes.** A server the role
+  does not hold and a server the gateway cannot serve — a backend whose
+  credential is missing — are both answered with HTTP 404, and the refusal
+  said only that the contract does not grant the server. It now says that
+  either the contract does not grant it or the gateway cannot serve it, and
+  points at `pnpm run install:autodev --check`, which is the check that
+  reports which of the two it is. The refusal still never names a credential
+  value.
