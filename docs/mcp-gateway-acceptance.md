@@ -69,7 +69,7 @@ republishes the configuration.
 | MiniMax Code desktop and `mcode` CLI | `~/.minimax/mcp.json` → `mcpServers` | gateway adapter | yes | yes | outstanding | a same-named operator server that is not a gateway entry is reported as a conflict and left unchanged |
 | Runtime-managed ACP sessions (Claude, Codex, MiniMax, Copilot, Antigravity) | native ACP `mcpServers` on `session/new` | gateway client under the session's own grant | yes | yes | outstanding | — |
 | Runtime-managed browser tester (Codex) | the base configuration's registration, enabled by the role | gateway client under the session's own grant | yes | outstanding | outstanding | the gateway provisions a browser backend per session, so one session never inherits another's browser state |
-| ChatGPT desktop app and chatgpt.com | no client configuration; the MCP app points at the role surface | authenticated gateway ingress | yes | optional tunnel only | outstanding | the tunnel is optional: local clients never require it |
+| ChatGPT desktop app and chatgpt.com | no client configuration; the MCP app points at the role surface | authenticated gateway ingress | yes | optional tunnel only | ingress surface yes | the local ingress endpoint was exercised directly (authentication, combined role-scoped tools, a call refused without a conversation identity); the ChatGPT app itself and the tunnel were not exercised |
 | IDE hosts (VS Code, JetBrains, Cursor, Zed, Windsurf) | none | none | no | no | no | unsupported: no IDE MCP registration is produced, and a shared CLI projection is not treated as enrollment |
 
 ## Live evidence
@@ -119,6 +119,22 @@ workspace, was asked to read the first workspace's file and refused it:
 `Access denied - path outside allowed directories` — the allowed roots were
 the second workspace and the skills and prompt directories, not the first
 workspace. Reading the second workspace's own file succeeded.
+
+**The published role surface behaves like a combined, authenticated MCP
+endpoint.** The gateway's own ingress (`http://127.0.0.1:3312/orchestrator/mcp`,
+the endpoint the ChatGPT MCP app and the tunnel point at) was exercised
+directly:
+
+- No key → HTTP 401 `Unauthorized: a valid API key is required`.
+- With the ingress key → `initialize` succeeds and reports the combined
+  server (`supergateway`, title `orchestrator`), and `tools/list` returns the
+  role's whole tool set with its namespaces intact —
+  `cocoindex_code__search`, `codegraphcontext__find_code`,
+  `commands__git_status`, `commands__typecheck`, and so on. One endpoint, one
+  role, the servers' own tool names preserved under their prefixes.
+- A tool call with no conversation identity → refused before any backend:
+  `orchestrator.commands requires a platform conversation identity (_meta
+  "openai/session")`.
 
 **What the installer will publish.** The projection was generated for every
 managed CLI target (`claudecode`, `codexcli`, `copilot`, `antigravity-cli`)
