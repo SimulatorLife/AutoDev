@@ -761,7 +761,14 @@ The installed typecheck reported `inputFreshness: unverified` (`input_changed`, 
 - **Declared outputs, not ignored directories.** Live observation found three outputs the catalogue had not declared: `console/tsconfig.tsbuildinfo` (typecheck), `.eslintcache` (lint) and pnpm 12's task ledger `node_modules/.pnpm-task-run-state-v1/`, which every pnpm-run command writes. They are declared per command in `generatedOutputs`; nothing else is excluded.
 - **Evidence names its exclusions.** A command result carries `workspaceExclusions` next to `workspaceRevision`. Goal completion observes the workspace once per distinct exclusion set and compares each verified check against the revision for its own set, so a check made with isolated scratch is never compared with a revision taken without it.
 
-**Installed evidence (2026-12-04, catalogue `sha256:e9bd6302…`).** `commands__typecheck` through the installed gateway returned exit 0 with `inputFreshness: "unchanged"` and a verified `workspaceRevision`; both observations completed over 135,045 entries in about 3.5 s each with zero cache misses. Runs that overlapped other agents' edits correctly reported `changed`. The full suite through `commands__test` still fails inside the command sandbox: tests that bind loopback TCP or Unix sockets get `listen EPERM`, and a PID start-identity test cannot inspect processes. Granting the `test` command loopback/IPC listening is a permission decision that remains open; the same suite passes unconfined.
+**Installed evidence (2026-12-04, catalogue `sha256:e9bd6302…`).** `commands__typecheck` through the installed gateway returned exit 0 with `inputFreshness: "unchanged"` and a verified `workspaceRevision`; both observations completed over 135,045 entries in about 3.5 s each with zero cache misses. Runs that overlapped other agents' edits correctly reported `changed`. The full suite through `commands__test` still fails inside the command sandbox, though it passes unconfined. Since `sha256:d59525da…` the `test` command declares `allowsLocalListening`, and `listen EPERM` is gone, but 149 runtime tests still fail there (2026-12-04) on capabilities no narrow grant can supply:
+
+- **Nested Seatbelt.** About 56 tests confine a child with `sandbox-exec` themselves, and a `(deny default)` profile cannot permit `sandbox_apply` (`sandbox-exec: sandbox_apply: Operation not permitted`).
+- **Setuid executables.** Process start-identity tests run `/bin/ps`, which is setuid root; macOS refuses to exec a setuid binary inside any Seatbelt profile, even `(allow default)`.
+- **Host services.** Keychain, Chromium visual-browser and Python/SciPy worker tests need Mach services and host files the profile denies.
+- **Fixed `/tmp` roots.** Tests that create short socket roots directly under `/tmp` cannot write there.
+
+Running the whole suite inside the command sandbox therefore needs a policy decision, not more grants.
 
 The dangling links themselves are an operational hazard (a pnpm install run in a temporary checkout whose `node_modules` were symlinked to this one); `pnpm install --offline --frozen-lockfile` in the checkout relinks them.
 
