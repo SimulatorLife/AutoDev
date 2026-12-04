@@ -4,7 +4,7 @@ import { join } from "node:path";
 import test from "node:test";
 
 import { codexHookTrustEntries } from "@simulatorlife/autodev-runtime/platform/hook-trust";
-import { checkHookTrust, reconcileStaleOrchestratorState, syncHookTrust } from "@simulatorlife/autodev-runtime/platform/install-materializer";
+import { didReconcileStaleOrchestratorState, isHookTrustValid, syncHookTrust } from "@simulatorlife/autodev-runtime/platform/install-materializer";
 
 import { withTemporaryDirectory } from "../support/test-helpers.ts";
 
@@ -136,14 +136,14 @@ trusted_hash = "sha256:obsolete2"
 `;
         writeFileSync(configPath, initialContent);
 
-        // Before sync, checkHookTrust must fail
-        assert.equal(checkHookTrust(configPath, codexHome, repositoryRoot), false);
+        // Before sync, isHookTrustValid must fail
+        assert.equal(isHookTrustValid(configPath, codexHome, repositoryRoot), false);
 
         // Run sync
         syncHookTrust(configPath, codexHome, repositoryRoot);
 
-        // After sync, checkHookTrust must pass
-        assert.equal(checkHookTrust(configPath, codexHome, repositoryRoot), true);
+        // After sync, isHookTrustValid must pass
+        assert.equal(isHookTrustValid(configPath, codexHome, repositoryRoot), true);
 
         // Verify the content doesn't contain obsolete entries
         const updatedContent = readFileSync(configPath, "utf8");
@@ -159,7 +159,7 @@ trusted_hash = "sha256:obsolete2"
         }
     }));
 
-test("checkHookTrust detects a hash Codex no longer computes", () =>
+test("isHookTrustValid detects a hash Codex no longer computes", () =>
     withTemporaryDirectory((directory) => {
         const codexHome = join(directory, ".codex");
         const repositoryRoot = join(directory, "AutoDev");
@@ -170,7 +170,7 @@ test("checkHookTrust detects a hash Codex no longer computes", () =>
         writeFileSync(configPath, 'model = "test"\n');
 
         syncHookTrust(configPath, codexHome, repositoryRoot);
-        assert.equal(checkHookTrust(configPath, codexHome, repositoryRoot), true);
+        assert.equal(isHookTrustValid(configPath, codexHome, repositoryRoot), true);
 
         // Tamper with a hash
         const content = readFileSync(configPath, "utf8");
@@ -180,10 +180,10 @@ test("checkHookTrust detects a hash Codex no longer computes", () =>
         );
         writeFileSync(configPath, tampered);
 
-        assert.equal(checkHookTrust(configPath, codexHome, repositoryRoot), false);
+        assert.equal(isHookTrustValid(configPath, codexHome, repositoryRoot), false);
     }));
 
-test("checkHookTrust fails when the hook definition Codex is given has changed", () =>
+test("isHookTrustValid fails when the hook definition Codex is given has changed", () =>
     withTemporaryDirectory((directory) => {
         const codexHome = join(directory, ".codex");
         const repositoryRoot = join(directory, "AutoDev");
@@ -193,7 +193,7 @@ test("checkHookTrust fails when the hook definition Codex is given has changed",
         writeCodexHooks(codexHome);
         writeFileSync(configPath, 'model = "test"\n');
         syncHookTrust(configPath, codexHome, repositoryRoot);
-        assert.equal(checkHookTrust(configPath, codexHome, repositoryRoot), true);
+        assert.equal(isHookTrustValid(configPath, codexHome, repositoryRoot), true);
 
         // The definition changed, so the stored hash is no longer the hash Codex
         // computes for it.
@@ -216,10 +216,10 @@ test("checkHookTrust fails when the hook definition Codex is given has changed",
         };
         writeFileSync(join(codexHome, "hooks.json"), `${JSON.stringify(changed, null, 2)}\n`);
 
-        assert.equal(checkHookTrust(configPath, codexHome, repositoryRoot), false);
+        assert.equal(isHookTrustValid(configPath, codexHome, repositoryRoot), false);
     }));
 
-test("reconcileStaleOrchestratorState upgrades legacy degraded orchestrator defaults while keeping operator overrides", () =>
+test("didReconcileStaleOrchestratorState upgrades legacy degraded orchestrator defaults while keeping operator overrides", () =>
     withTemporaryDirectory((directory) => {
         const codexHome = join(directory, ".codex");
         const statePath = join(codexHome, "codex-router-state.json");
@@ -256,7 +256,7 @@ test("reconcileStaleOrchestratorState upgrades legacy degraded orchestrator defa
             })
         );
 
-        assert.equal(reconcileStaleOrchestratorState(codexHome), true);
+        assert.equal(didReconcileStaleOrchestratorState(codexHome), true);
         const updated = JSON.parse(readFileSync(statePath, "utf8")) as {
             roleAssignments: Record<string, Record<string, unknown>>;
         };
@@ -282,5 +282,5 @@ test("reconcileStaleOrchestratorState upgrades legacy degraded orchestrator defa
             priority: "disabled",
             model: "copilot"
         });
-        assert.equal(reconcileStaleOrchestratorState(codexHome), false);
+        assert.equal(didReconcileStaleOrchestratorState(codexHome), false);
     }));

@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { parseNonNegativeInteger } from "@simulatorlife/autodev-runtime/shared/env";
+import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { resolveCommandOnPath } from "@simulatorlife/autodev-runtime/shared/executables";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 import {
@@ -37,7 +38,6 @@ import { ingressRuntimeFingerprint } from "./runtime-module-closure.ts";
 import { RUNTIME_SOURCE_LINK } from "./runtime-source-generation.ts";
 import { sleep } from "./sleep.ts";
 import { ensureUsageStack } from "./usage-stack.ts";
-import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 
 const WHITESPACE_SPLIT_PATTERN = /\s+/u;
 const PID_NUMERIC_PATTERN = /^\d+$/u;
@@ -373,7 +373,7 @@ function defaultDependencies(options: ServiceRestartOptions): ServiceRestartDepe
             // the published admission policy. Compare its own protected release,
             // never the active worker's release, before accepting a cutover.
             try {
-                if (await ingressReleaseNeedsReplacement(status, release, tree)) {
+                if (await doesIngressReleaseNeedReplacement(status, release, tree)) {
                     writeErrorLine("Router ingress maintenance required: supervisor executable closure changed.");
                     return "restart-required";
                 }
@@ -418,7 +418,7 @@ function defaultDependencies(options: ServiceRestartOptions): ServiceRestartDepe
 /**
 Compare verified immutable ingress code, not worker generation IDs.
 */
-export async function ingressReleaseNeedsReplacement(
+export async function doesIngressReleaseNeedReplacement(
     status: IngressStatusResponse,
     publication: RuntimeWorkerRelease,
     publishedTree: RuntimeSourceTree
@@ -442,7 +442,7 @@ export async function assessRouterIngress(
     status: IngressStatusResponse,
     expectedSocket: string,
     expectedSharedStateSocket: string,
-    listening: (socket: string, timeoutMs: number) => Promise<boolean>
+    isListening: (socket: string, timeoutMs: number) => Promise<boolean>
 ): Promise<"compatible" | "older-contract" | "newer-contract" | "socket-mismatch" | "socket-unavailable"> {
     const version = status.ingressContractVersion;
     const sharedVersion = status.sharedStateContractVersion;
@@ -457,7 +457,7 @@ export async function assessRouterIngress(
         return "older-contract";
     }
     if (status.xacpxSocketPath !== expectedSocket || status.sharedStateSocketPath !== expectedSharedStateSocket) return "socket-mismatch";
-    const probes = await Promise.all([listening(expectedSocket, 1000), listening(expectedSharedStateSocket, 1000)]);
+    const probes = await Promise.all([isListening(expectedSocket, 1000), isListening(expectedSharedStateSocket, 1000)]);
     return probes.every(Boolean) ? "compatible" : "socket-unavailable";
 }
 
@@ -592,11 +592,11 @@ function errorText(error: unknown): string {
     return error instanceof Error ? error.message.trim() : String(error);
 }
 
-async function waitForPortRelease(dependencies: ServiceRestartDependencies, port: number, pid: number, attempts: number): Promise<boolean> {
+async function didWaitForPortRelease(dependencies: ServiceRestartDependencies, port: number, pid: number, attempts: number): Promise<boolean> {
     if (!(dependencies.listeningPids(port) ?? []).includes(pid)) return true;
     if (attempts <= 0) return false;
     await dependencies.sleep(REAP_DELAY_MS);
-    return waitForPortRelease(dependencies, port, pid, attempts - 1);
+    return didWaitForPortRelease(dependencies, port, pid, attempts - 1);
 }
 
 /**
@@ -604,7 +604,7 @@ Stop a process this CODEX_HOME's hook runs outside launchd, and wait until
 it has let go of the port: bootstrapping while it still listens starts a
 KeepAlive EADDRINUSE crash loop.
 */
-async function reapUnmanaged(
+async function didReapUnmanaged(
     options: ServiceRestartOptions,
     label: ManagedServiceLabel,
     dependencies: ServiceRestartDependencies,
@@ -619,14 +619,14 @@ async function reapUnmanaged(
     }
     writeErrorLine(`reaping unmanaged ${label} on port ${port} (pid ${pid})`);
     dependencies.kill(pid, "SIGTERM");
-    if (!(await waitForPortRelease(dependencies, port, pid, REAP_TERM_ATTEMPTS))) {
+    if (!(await didWaitForPortRelease(dependencies, port, pid, REAP_TERM_ATTEMPTS))) {
         dependencies.kill(pid, "SIGKILL");
-        if (!(await waitForPortRelease(dependencies, port, pid, REAP_KILL_ATTEMPTS))) {
+        if (!(await didWaitForPortRelease(dependencies, port, pid, REAP_KILL_ATTEMPTS))) {
             writeErrorLine(`pid ${pid} still holds port ${port}; ${label} not started`);
             return false;
         }
     }
-    return reapUnmanaged(options, label, dependencies, rest);
+    return didReapUnmanaged(options, label, dependencies, rest);
 }
 
 async function runDirectEnsures(options: ServiceRestartOptions, dependencies: ServiceRestartDependencies): Promise<number> {
@@ -811,7 +811,7 @@ a dev session — which the reload path stops before it bootstraps the
 managed job. A holder this runtime does not own is a hard stop, because
 neither the build nor the restart may take its port.
 */
-function consolePortIsSafeToPublish(options: ServiceRestartOptions, dependencies: ServiceRestartDependencies): boolean {
+function isConsolePortSafeToPublish(options: ServiceRestartOptions, dependencies: ServiceRestartDependencies): boolean {
     const listeners = dependencies.listeningPids(options.consolePort);
     if (listeners === null) {
         writeErrorLine(`could not verify Console port ${options.consolePort}; refusing to replace its production build.`);
@@ -892,7 +892,7 @@ async function reloadOneLabel(
         writeErrorLine(`could not unload ${label}: ${errorText(error)}`);
         return "failed";
     }
-    if (!(await reapUnmanaged(options, label, dependencies))) return "failed";
+    if (!(await didReapUnmanaged(options, label, dependencies))) return "failed";
     if (logOffsets && dependencies.fileSize) {
         const stderrPath = readPlistStderrPath(dependencies, plist);
         if (stderrPath) {
@@ -947,7 +947,7 @@ async function awaitDependency(
     return dependencyCheck;
 }
 
-function ensureConsoleBuildBeforeLaunch(dependencies: ServiceRestartDependencies, options: ServiceRestartOptions): boolean {
+function didEnsureConsoleBuildBeforeLaunch(dependencies: ServiceRestartDependencies, options: ServiceRestartOptions): boolean {
     const buildIdPath = path.join(options.repositoryRoot, "console", ".next", "BUILD_ID");
     if (dependencies.fileExists(buildIdPath)) return true;
     writeErrorLine(`Console build artifact missing at ${buildIdPath}; building staged Console artifact before launch.`);
@@ -984,7 +984,7 @@ async function reloadLabels(
         results.push("blocked");
         return results;
     }
-    if (label === CONSOLE_SERVICE_LABEL && !ensureConsoleBuildBeforeLaunch(dependencies, options)) {
+    if (label === CONSOLE_SERVICE_LABEL && !didEnsureConsoleBuildBeforeLaunch(dependencies, options)) {
         results.push("build-failed");
         return results;
     }
@@ -1019,7 +1019,7 @@ export async function restartServices(
         writeErrorLine("the managed Console LaunchAgent and launcher must be materialized before publishing a production build.");
         return 1;
     }
-    if (!consolePortIsSafeToPublish(options, dependencies)) return 1;
+    if (!isConsolePortSafeToPublish(options, dependencies)) return 1;
     try {
         dependencies.buildConsole();
     } catch (error) {

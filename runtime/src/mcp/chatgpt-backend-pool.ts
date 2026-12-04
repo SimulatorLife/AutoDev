@@ -61,8 +61,8 @@ import { arePathsOverlapping } from "@simulatorlife/autodev-data/files";
 import { z } from "zod";
 
 import { autodevRunDirectory } from "../shared/autodev-home.ts";
-import { settledWithin, signalChild, stopChild } from "../shared/bounded-wait.ts";
-import { scopedCodeGraphArguments, verifyCodeGraphWorkspaceListing, verifyCodeGraphWorkspaceStats } from "../shared/code-graph-workspace.ts";
+import { didSettleWithin, didStopChild, signalChild } from "../shared/bounded-wait.ts";
+import { didVerifyCodeGraphWorkspaceListing, scopedCodeGraphArguments, verifyCodeGraphWorkspaceStats } from "../shared/code-graph-workspace.ts";
 import { chatgptConversationDigest } from "../shared/native-session-observation.ts";
 import { KEYCHAIN_SECRET_NAMES, readRuntimeSecret } from "../shared/runtime-secrets.ts";
 import {
@@ -1523,7 +1523,7 @@ class PooledBackendController {
                 close: async () => {
                     if (isClosed) return;
                     isClosed = true;
-                    await settledWithin(transport.terminateSession(), 300);
+                    await didSettleWithin(transport.terminateSession(), 300);
                     try {
                         await transport.close();
                     } catch {
@@ -1603,7 +1603,7 @@ class PooledBackendController {
                 if (isClosed) return;
                 isClosed = true;
                 lines.close();
-                await stopChild(child, {
+                await didStopChild(child, {
                     termGraceMs: PROCESS_KILL_GRACE_MS,
                     killGraceMs: 1000,
                     group: true
@@ -2289,7 +2289,7 @@ class PooledBackendController {
                                     signal
                                 );
                             const listing = await preflight("list_indexed_repositories");
-                            if (listing.error || !verifyCodeGraphWorkspaceListing(graphWorkspace, listing.result))
+                            if (listing.error || !didVerifyCodeGraphWorkspaceListing(graphWorkspace, listing.result))
                                 throw new Error("CodeGraphContext workspace is not indexed or its scope cannot be verified.");
                             if (toolName !== "get_repository_stats") {
                                 const stats = await preflight("get_repository_stats");
@@ -2349,7 +2349,7 @@ class PooledBackendController {
                         }
                         if (graphWorkspace !== undefined) {
                             if (toolName === "list_indexed_repositories") {
-                                const listed = verifyCodeGraphWorkspaceListing(graphWorkspace, response.result);
+                                const listed = didVerifyCodeGraphWorkspaceListing(graphWorkspace, response.result);
                                 if (graphLease && !listed)
                                     throw new Error("CodeGraphContext workspace graph disappeared; indexing must be repaired.");
                             } else if (toolName === "get_repository_stats") {
@@ -3966,7 +3966,7 @@ export async function startChatgptBackendPool(
                     // Telemetry flush is best-effort during pool shutdown.
                 }
             };
-            await settledWithin(flushTelemetry(), 400);
+            await didSettleWithin(flushTelemetry(), 400);
         }
     };
 }

@@ -9,9 +9,9 @@ export class ConfigError extends Error {}
 
 const TRAILING_NEWLINES = /\n*$/;
 
-export function parseTomlFile(filePath: string, label: string, required = true): TomlTable {
+export function parseTomlFile(filePath: string, label: string, isRequired = true): TomlTable {
     if (!existsSync(filePath)) {
-        if (!required) return {};
+        if (!isRequired) return {};
         throw new ConfigError(`${label} not found: ${filePath}`);
     }
     let text: string;

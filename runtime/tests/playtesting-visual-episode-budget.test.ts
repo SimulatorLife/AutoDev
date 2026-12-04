@@ -243,8 +243,10 @@ async function runVisualEpisode(options: {
     // and the operating system's temporary directory is one on macOS. The
     // root is resolved first so the repository is given the directory it will
     // actually use, as the other visual suites do.
-    const visualRoot = realpathSync(mkdtempSync(path.join(tmpdir(), "visual-budget-target-")));
-    const artifactRoot = realpathSync(mkdtempSync(path.join(tmpdir(), "visual-budget-artifacts-")));
+    const visualTarget = mkdtempSync(path.join(tmpdir(), "visual-budget-target-"));
+    const visualRoot = realpathSync(visualTarget);
+    const artifactTarget = mkdtempSync(path.join(tmpdir(), "visual-budget-artifacts-"));
+    const artifactRoot = realpathSync(artifactTarget);
     const decisions = fakeDecisions(options.decision, options.routerDelayMs);
     const episodes: PlaytestEpisode[] = [];
     let driver: FakeVisualDriver | null = null;

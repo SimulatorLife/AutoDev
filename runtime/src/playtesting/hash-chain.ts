@@ -85,7 +85,7 @@ export function observationSchemaHash(schema: PlaytestJsonSchema): string {
 /**
 True when the contract points at the adapter's declared observation schema.
 */
-export function observationSchemaHashMatches(contract: PlaytestObservationContract, schema: PlaytestJsonSchema): boolean {
+export function doesObservationSchemaHashMatch(contract: PlaytestObservationContract, schema: PlaytestJsonSchema): boolean {
     return contract.schemaHash.toLowerCase() === observationSchemaHash(schema).toLowerCase();
 }
 

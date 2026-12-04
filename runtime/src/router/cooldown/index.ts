@@ -407,7 +407,7 @@ export class ProviderCooldowns {
 
     allowsLastResort(entry: CooldownEntry | null, now = Date.now()): boolean {
         if (!entry) return true;
-        return entry.kind !== "config" && !hardCooldownBlocksAttempt(entry, now);
+        return entry.kind !== "config" && !doesHardCooldownBlockAttempt(entry, now);
     }
 
     summary(candidates: readonly { provider: string; model: string }[], now = Date.now(), role: ProviderRole = "subagent"): CooldownSummary[] {
@@ -481,7 +481,7 @@ two paths cannot drift.
 A `hard` cooldown with no known reset stays attemptable: the provider named
 no window, so a bounded probe is the only way to learn whether it recovered.
 */
-export function hardCooldownBlocksAttempt(entry: CooldownEntry | null, now = Date.now()): entry is CooldownEntry {
+export function doesHardCooldownBlockAttempt(entry: CooldownEntry | null, now = Date.now()): entry is CooldownEntry {
     if (!entry || entry.kind !== "hard" || !entry.resetsAt) return false;
     const resetsAt = Date.parse(entry.resetsAt);
     return Number.isFinite(resetsAt) && resetsAt > now;

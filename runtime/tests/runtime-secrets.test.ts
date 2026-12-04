@@ -6,7 +6,7 @@ import path from "node:path";
 import test from "node:test";
 
 import {
-    deleteKeychainSecret,
+    didDeleteKeychainSecret,
     readKeychainSecret,
     readRuntimeSecret,
     resolveManagedSecret,
@@ -133,7 +133,7 @@ test("writeKeychainSecret passes secret via stdin to security -i and trusts /usr
         }),
         secretValue
     );
-    assert.equal(deleteKeychainSecret("AUTODEV_CHATGPT_TUNNEL_API_KEY", environment, dependencies), true);
+    assert.equal(didDeleteKeychainSecret("AUTODEV_CHATGPT_TUNNEL_API_KEY", environment, dependencies), true);
     assert.equal(
         readKeychainSecret("AUTODEV_CHATGPT_TUNNEL_API_KEY", environment, {
             deps: dependencies
@@ -168,7 +168,7 @@ test("real macOS security CLI round-trips Keychain items unattended in an isolat
                 }),
                 "override-val"
             );
-            assert.equal(deleteKeychainSecret(name, environment), true);
+            assert.equal(didDeleteKeychainSecret(name, environment), true);
             assert.equal(readKeychainSecret(name, environment), null);
         }
     } finally {

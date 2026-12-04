@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-    ensureOpencliProxy,
+    didEnsureOpencliProxy,
     OPENCLI_PROXY_LABEL,
     type OpencliEnsureDependencies,
     resolveOpencliEnsureOptions
@@ -48,11 +48,11 @@ test("missing opencli is an optional no-op and a loaded agent is kickstarted", a
         HOME: "/home/test",
         OPENCLI_BIN: "/nonexistent/opencli"
     });
-    assert.equal(await ensureOpencliProxy(unavailable, dependencies()), true);
+    assert.equal(await didEnsureOpencliProxy(unavailable, dependencies()), true);
 
     const calls: string[] = [];
     let probes = 0;
-    const ready = await ensureOpencliProxy(
+    const ready = await didEnsureOpencliProxy(
         { ...unavailable, available: true, readyTimeoutMs: 20 },
         dependencies({
             launchd: {

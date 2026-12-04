@@ -134,10 +134,10 @@ import {
 } from "@simulatorlife/autodev-data";
 import {
     chatgptTunnelStatus,
-    checkMcpGateway,
     commandCatalogueHomes,
     dependencyEnvironment,
-    installedSkillMatches,
+    doesInstalledSkillMatch,
+    isMcpGatewayReady,
     materializeCurrentMcpConfig,
     MCP_GATEWAY_LABEL,
     mcpGatewayRoleSurfaceUrl,
@@ -187,11 +187,11 @@ import { createSerialQueue } from "../shared/serial-queue.ts";
 import { compareStrings } from "../shared/sorting.ts";
 import { githubWorkflowsView } from "./github.ts";
 import { readControlApiJsonObject } from "./json-request-body.ts";
-import { handlePlaytestingControlApiRequest, type PlaytestingControlRepository } from "./playtesting.ts";
-import { handlePlaytestingHumanStudyControlApiRequest, type PlaytestingHumanStudyRepository } from "./playtesting-human-studies.ts";
-import { handlePlaytestingRunControlRequest, isPlaytestingRunControlPath } from "./playtesting-run-control.ts";
-import { handleWorkspacePlaytestingApprovalRequest } from "./workspace-playtesting.ts";
-import { handleWorkspaceVisualPlaytestTargetRequest } from "./workspace-visual-playtesting.ts";
+import { didHandlePlaytestingControlApiRequest, type PlaytestingControlRepository } from "./playtesting.ts";
+import { didHandlePlaytestingHumanStudyControlApiRequest, type PlaytestingHumanStudyRepository } from "./playtesting-human-studies.ts";
+import { didHandlePlaytestingRunControlRequest, isPlaytestingRunControlPath } from "./playtesting-run-control.ts";
+import { didHandleWorkspacePlaytestingApprovalRequest } from "./workspace-playtesting.ts";
+import { didHandleWorkspaceVisualPlaytestTargetRequest } from "./workspace-visual-playtesting.ts";
 
 export type { GithubWorkflowsViewOptions } from "./github.ts";
 
@@ -1492,7 +1492,7 @@ async function mcpGatewayView(repositoryRoot: string, codexHome: string): Promis
     return {
         label: MCP_GATEWAY_LABEL,
         installed: state !== undefined,
-        ready: state !== undefined && (await checkMcpGateway(paths)),
+        ready: state !== undefined && (await isMcpGatewayReady(paths)),
         port,
         readinessUrl: port === null ? null : `http://127.0.0.1:${port}/readyz`,
         generation: state?.generation ?? null,
@@ -3304,7 +3304,7 @@ function skillReconciliationView(arguments_: {
     const resource = `${CONTROL_API_PATHS.skills}/${arguments_.name}/content`;
     const desiredGeneration = promptGeneration(arguments_.desiredRevision);
     const latest = findLatestAuditFor(resource);
-    const installed = installedSkillMatches({
+    const installed = doesInstalledSkillMatch({
         repositoryRoot: arguments_.repositoryRoot,
         home: arguments_.home,
         name: arguments_.name
@@ -5469,7 +5469,7 @@ function isWorkspacePlaytestingApprovalRoute(
     actor: ControlApiActor,
     options: ControlApiRequestOptions
 ): Promise<boolean> {
-    return handleWorkspacePlaytestingApprovalRequest(request, response, pathname, actor, {
+    return didHandleWorkspacePlaytestingApprovalRequest(request, response, pathname, actor, {
         ...(options.repositoryRoot !== undefined && {
             repositoryRoot: options.repositoryRoot
         }),
@@ -5497,7 +5497,7 @@ function isWorkspaceVisualPlaytestTargetsRoute(
     actor: ControlApiActor,
     options: ControlApiRequestOptions
 ): Promise<boolean> {
-    return handleWorkspaceVisualPlaytestTargetRequest(request, response, pathname, actor, {
+    return didHandleWorkspaceVisualPlaytestTargetRequest(request, response, pathname, actor, {
         ...(options.repositoryRoot !== undefined && {
             repositoryRoot: options.repositoryRoot
         }),
@@ -5529,7 +5529,7 @@ function isPlaytestingHumanStudyRoute(
         return Promise.resolve(false);
     }
     const configRepository = new ConfigRepository(options.repositoryRoot);
-    return handlePlaytestingHumanStudyControlApiRequest(request, response, pathname, actor, {
+    return didHandlePlaytestingHumanStudyControlApiRequest(request, response, pathname, actor, {
         repository: options.playtestingHumanStudyRepository ?? new PlaytestRepository(),
         responses: options.restrictedHumanResponseRepository ?? getDefaultRestrictedHumanResponseRepository(),
         workspaceApprovals: options.workspacePlaytestApprovalRepository ?? new WorkspacePlaytestApprovalRepository(),
@@ -5556,7 +5556,7 @@ function isPlaytestingRunControlRoute(
     options: ControlApiRequestOptions
 ): Promise<boolean> {
     if (!isPlaytestingRunControlPath(pathname)) return Promise.resolve(false);
-    return handlePlaytestingRunControlRequest(request, response, pathname, actor, {
+    return didHandlePlaytestingRunControlRequest(request, response, pathname, actor, {
         ...(options.repositoryRoot !== undefined && {
             repositoryRoot: options.repositoryRoot
         }),
@@ -5590,7 +5590,7 @@ async function isPlaytestingRoute(
     options: ControlApiRequestOptions
 ): Promise<boolean> {
     if (!pathname.startsWith(CONTROL_API_PATHS.playtesting + "/")) return false;
-    await handlePlaytestingControlApiRequest(request, response, pathname, actor, {
+    await didHandlePlaytestingControlApiRequest(request, response, pathname, actor, {
         ...(options.repositoryRoot !== undefined && {
             repositoryRoot: options.repositoryRoot
         }),

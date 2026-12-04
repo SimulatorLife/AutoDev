@@ -72,7 +72,7 @@ function sendTargetError(response: ServerResponse, status: number, code: string,
     );
 }
 
-function onlyKeys(value: Readonly<Record<string, unknown>>, allowed: readonly string[]): boolean {
+function hasOnlyKeys(value: Readonly<Record<string, unknown>>, allowed: readonly string[]): boolean {
     return Object.keys(value).every((key) => allowed.includes(key));
 }
 
@@ -134,13 +134,13 @@ function report(
 
 function responseFor(
     workspaceId: string,
-    workspaceEnabled: boolean,
+    isWorkspaceEnabled: boolean,
     targets: readonly WorkspaceVisualPlaytestTargetApproval[]
 ): ControlApiWorkspaceVisualPlaytestTargetsResponse {
     return {
         schema: "autodev-control-workspace-visual-playtest-targets-v1",
         workspaceId,
-        workspaceEnabled,
+        workspaceEnabled: isWorkspaceEnabled,
         targets
     };
 }
@@ -150,7 +150,7 @@ async function approveTarget(
     response: ServerResponse,
     route: TargetRoute,
     actor: WorkspaceVisualPlaytestTargetActor,
-    workspaceEnabled: boolean,
+    isWorkspaceEnabled: boolean,
     options: WorkspaceVisualPlaytestTargetControlApiOptions,
     repository: WorkspaceVisualPlaytestTargetRepository
 ): Promise<void> {
@@ -160,7 +160,7 @@ async function approveTarget(
         sendTargetError(response, 403, "autodev_workspace_visual_target_forbidden", "Operator approval is required.");
         return;
     }
-    if (!workspaceEnabled) {
+    if (!isWorkspaceEnabled) {
         report(options, actor, action, route.workspaceId, null, "denied", null, "workspace_disabled");
         sendTargetError(response, 409, "autodev_workspace_visual_target_disabled", "A disabled workspace cannot receive a visual target approval.");
         return;
@@ -171,7 +171,7 @@ async function approveTarget(
         sendTargetError(response, parsed.status, parsed.code, parsed.message);
         return;
     }
-    if (!onlyKeys(parsed.body, APPROVAL_BODY_KEYS)) {
+    if (!hasOnlyKeys(parsed.body, APPROVAL_BODY_KEYS)) {
         report(options, actor, action, route.workspaceId, null, "denied", null, "unsupported_fields");
         sendTargetError(response, 400, "autodev_workspace_visual_target_invalid_body", "Visual target approval contains unsupported fields.");
         return;
@@ -247,7 +247,7 @@ async function approveTarget(
             progressPolicy: saved.progressPolicy ?? null,
             revision: saved.revision
         });
-        sendJson(response, 200, responseFor(route.workspaceId, workspaceEnabled, targets), { "cache-control": "no-store" });
+        sendJson(response, 200, responseFor(route.workspaceId, isWorkspaceEnabled, targets), { "cache-control": "no-store" });
     } catch (error) {
         if (error instanceof WorkspaceVisualPlaytestTargetConflictError) {
             report(options, actor, action, route.workspaceId, parsed.body.targetId, "denied", null, "revision_conflict");
@@ -269,7 +269,7 @@ async function revokeTarget(
     response: ServerResponse,
     route: TargetRoute,
     actor: WorkspaceVisualPlaytestTargetActor,
-    workspaceEnabled: boolean,
+    isWorkspaceEnabled: boolean,
     options: WorkspaceVisualPlaytestTargetControlApiOptions,
     repository: WorkspaceVisualPlaytestTargetRepository
 ): Promise<void> {
@@ -286,7 +286,7 @@ async function revokeTarget(
         sendTargetError(response, parsed.status, parsed.code, parsed.message);
         return;
     }
-    if (!onlyKeys(parsed.body, REVOCATION_BODY_KEYS)) {
+    if (!hasOnlyKeys(parsed.body, REVOCATION_BODY_KEYS)) {
         report(options, actor, action, route.workspaceId, targetId, "denied", null, "unsupported_fields");
         sendTargetError(response, 400, "autodev_workspace_visual_target_invalid_body", "Visual target revocation contains unsupported fields.");
         return;
@@ -334,7 +334,7 @@ async function revokeTarget(
             200,
             responseFor(
                 route.workspaceId,
-                workspaceEnabled,
+                isWorkspaceEnabled,
                 previousTargets.map((target) => (target.targetId === targetId ? revoked : target))
             ),
             { "cache-control": "no-store" }
@@ -358,7 +358,7 @@ async function revokeTarget(
 /**
 Handle the exact Workspaces-owned target list, approve, and revoke routes.
 */
-export async function handleWorkspaceVisualPlaytestTargetRequest(
+export async function didHandleWorkspaceVisualPlaytestTargetRequest(
     request: IncomingMessage,
     response: ServerResponse,
     pathname: string,

@@ -357,7 +357,7 @@ export function serializeRouterState(customSnapshot?: Record<string, unknown>): 
     return getDefaultPersistenceManager().serialize(customSnapshot);
 }
 
-export function loadRouterState(file?: string): boolean {
+export function didLoadRouterState(file?: string): boolean {
     return getDefaultPersistenceManager().load(file);
 }
 

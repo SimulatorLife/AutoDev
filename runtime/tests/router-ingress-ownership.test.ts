@@ -14,7 +14,7 @@ import {
     ingressSocketDirectory,
     readIngressControlSecret
 } from "../src/platform/install-state.ts";
-import { waitForProbe } from "../src/shared/bounded-wait.ts";
+import { didWaitForProbe } from "../src/shared/bounded-wait.ts";
 import { queryIngressStatus } from "../src/shared/router-ingress-client.ts";
 
 const ingressEntry = fileURLToPath(new URL("../src/router/ingress-main.ts", import.meta.url));
@@ -56,7 +56,7 @@ test("live secret rotation preserves socket ownership and survives an ingress cr
             stdio: "ignore"
         });
     const observe = (controlToken: string) =>
-        waitForProbe(
+        didWaitForProbe(
             {
                 sleep: delay,
                 probe: async () => (await queryIngressStatus(controlSocket, controlToken, 1000)) !== null
@@ -226,7 +226,7 @@ test("abruptly closing an XACPX orchestration client socket does not crash the R
         stderr += chunk.toString("utf8");
     });
     try {
-        const ready = await waitForProbe(
+        const ready = await didWaitForProbe(
             {
                 sleep: delay,
                 probe: async () => (await queryIngressStatus(controlSocket, secret.token, 1000)) !== null

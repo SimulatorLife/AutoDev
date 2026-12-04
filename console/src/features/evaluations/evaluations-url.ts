@@ -687,7 +687,7 @@ export function reportedPrompt(evaluation: EvaluationResult): string | undefined
     return typeof name === "string" && name.trim() !== "" ? name.trim() : undefined;
 }
 
-function matchesOutcome(evaluation: EvaluationResult, outcome: EvaluationOutcomeFilter): boolean {
+function doesMatchOutcome(evaluation: EvaluationResult, outcome: EvaluationOutcomeFilter): boolean {
     if (outcome === "all") return true;
     if (outcome === "not-observed") return !hasExplicitVerdict(evaluation);
     return evaluation.passed === (outcome === "passed");
@@ -734,7 +734,7 @@ export function filterEvaluations(evaluations: readonly EvaluationResult[], filt
     let unplaceable = 0;
     let promptless = 0;
     for (const evaluation of evaluations) {
-        if (!matchesTarget(evaluation, filters)) continue;
+        if (!doesMatchTarget(evaluation, filters)) continue;
         const verdict = runTimeVerdict(evaluation, from, until);
         if (verdict === RUN_UNPLACEABLE) {
             unplaceable += 1;
@@ -787,7 +787,7 @@ Both bounds must be readable days. One bound alone cannot exclude every
 instant -- a window with no end may still reach runs -- and an unreadable day
 is not a bound at all, which the caller already reports on its own terms.
 */
-export function contradictoryWindow(filters: EvaluationsFilters): boolean {
+export function hasContradictoryWindow(filters: EvaluationsFilters): boolean {
     const from = resolveUtcDayBound(filters.from);
     const until = resolveUtcDayBound(filters.until);
     return from !== undefined && until !== undefined && from > until;
@@ -819,13 +819,13 @@ Rows whose run time is not a readable instant are skipped rather than
 compared: they cannot date the read, and a row that cannot be placed cannot be
 evidence that the window was reached either.
 */
-export function unreadWindow(evaluations: readonly EvaluationResult[], filters: EvaluationsFilters, truncated: boolean): UnreadWindow | undefined {
+export function unreadWindow(evaluations: readonly EvaluationResult[], filters: EvaluationsFilters, isTruncated: boolean): UnreadWindow | undefined {
     // One exit, for the reason `resolveUtcDayBound` has one: a function that
     // answers "the read reached it" on some paths and a figure on others is the
     // shape `consistent-return` is configured here to reject, and the single
     // comparison at the end states the rule in full -- truncated, ended, and older
     // than everything the read holds, or nothing to say.
-    const until = truncated ? resolveUtcDayEnd(filters.until) : undefined;
+    const until = isTruncated ? resolveUtcDayEnd(filters.until) : undefined;
     let oldestReadAt: number | undefined;
     if (until !== undefined) {
         for (const evaluation of evaluations) {
@@ -846,8 +846,8 @@ some other prompt, so dropping it from a filtered view would report a smaller
 history than the source holds. The page states how many rows that was rather
 than leaving the inclusion silent.
 */
-function matchesTarget(evaluation: EvaluationResult, filters: EvaluationsFilters): boolean {
-    if (!matchesOutcome(evaluation, filters.outcome)) return false;
+function doesMatchTarget(evaluation: EvaluationResult, filters: EvaluationsFilters): boolean {
+    if (!doesMatchOutcome(evaluation, filters.outcome)) return false;
     if (filters.role !== "" && evaluation.agentRole !== filters.role) return false;
     if (filters.model !== "" && evaluation.model !== filters.model) return false;
     if (filters.prompt !== "") {
@@ -953,7 +953,7 @@ export function filterOptionsFor(
         const scope = withoutAxis(filters, axis);
         const values = new Set<string>();
         for (const evaluation of evaluations) {
-            if (!matchesTarget(evaluation, scope) || runTimeVerdict(evaluation, from, until) !== "inside") continue;
+            if (!doesMatchTarget(evaluation, scope) || runTimeVerdict(evaluation, from, until) !== "inside") continue;
             const candidate = value(evaluation);
             if (candidate !== undefined && candidate !== "") values.add(candidate);
         }

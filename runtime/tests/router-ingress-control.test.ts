@@ -19,7 +19,7 @@ import { GENERATION_RETENTION_MS, materializeRuntimeSourceGeneration } from "../
 import { configuredControlApiListener } from "../src/router/control-plane-config.ts";
 import { startRouterIngressProcess } from "../src/router/ingress-main.ts";
 import { getFinishedSpans, resetTelemetryExporter, setTelemetryExporter } from "../src/router/telemetry.ts";
-import { waitForProbe } from "../src/shared/bounded-wait.ts";
+import { didWaitForProbe } from "../src/shared/bounded-wait.ts";
 import { queryIngressStatus, uniqueGenerationId } from "../src/shared/router-ingress-client.ts";
 import { publishRouterWorker, routerWorkerTree } from "./support/router-worker-release.ts";
 
@@ -374,7 +374,7 @@ test("a worker's running delegated executions hold its retirement until they set
 
     await activate("generation-b");
     assert.ok(
-        await waitForProbe(
+        await didWaitForProbe(
             {
                 sleep: delay,
                 probe: async () =>
@@ -512,7 +512,7 @@ test("collection retains an old release while its worker is starting", { timeout
         id: "candidate",
         entry: path.join(releases, old.generation, "router", "server.ts")
     });
-    const starting = await waitForProbe(
+    const starting = await didWaitForProbe(
         {
             probe: async () => existsSync(started),
             sleep: delay
@@ -635,7 +635,7 @@ test("the installed ingress keeps its release after its initial worker retires",
     });
     const exited = once(child, "exit");
     try {
-        const ready = await waitForProbe(
+        const ready = await didWaitForProbe(
             {
                 sleep: delay,
                 probe: async () => {

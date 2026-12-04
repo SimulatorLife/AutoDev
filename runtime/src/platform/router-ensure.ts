@@ -15,14 +15,14 @@ import path from "node:path";
 import { atomicWrite } from "@simulatorlife/autodev-data/files";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { parseNonNegativeInteger } from "@simulatorlife/autodev-runtime/shared/env";
+import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 
 import { runCommandSync } from "../shared/subprocess.ts";
 import { httpHealthProbe } from "./health-probe.ts";
 import { LaunchdClient, launchdJobPid } from "./macos/launchd.ts";
-import { ensureOpencliProxy } from "./opencli-ensure.ts";
+import { didEnsureOpencliProxy } from "./opencli-ensure.ts";
 import { sleep } from "./sleep.ts";
-import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 
 export interface RouterEnsurePaths {
     readonly codexHome: string;
@@ -249,7 +249,7 @@ export function createDefaultRouterEnsureDependencies(options: RouterEnsureOptio
             }
         },
         setExitHandler: defaultSetExitHandler,
-        ensureOptionalBridges: [ensureOpencliProxy]
+        ensureOptionalBridges: [didEnsureOpencliProxy]
     };
 }
 

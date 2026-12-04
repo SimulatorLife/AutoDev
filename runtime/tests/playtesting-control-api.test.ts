@@ -29,11 +29,11 @@ import {
 } from "@simulatorlife/autodev-data/playtesting";
 import { WorkspacePlaytestApprovalRepository } from "@simulatorlife/autodev-data/workspaces";
 
-import { handlePlaytestingControlApiRequest, type PlaytestingControlRepository } from "../src/control-api/playtesting.ts";
+import { didHandlePlaytestingControlApiRequest, type PlaytestingControlRepository } from "../src/control-api/playtesting.ts";
 import type { PlaytestingHumanStudyRepository } from "../src/control-api/playtesting-human-studies.ts";
 import {
+    didHandlePlaytestingRunControlRequest,
     formatControlApiInternalErrorDiagnostic,
-    handlePlaytestingRunControlRequest,
     type PlaytestingRunControlApiOptions
 } from "../src/control-api/playtesting-run-control.ts";
 import { didHandleControlApiRequest, warmupDefaultPlaytestingRepository } from "../src/control-api/request-handler.ts";
@@ -164,7 +164,7 @@ function readRepository(overrides: Partial<PlaytestingControlRepository> = {}): 
 async function call(
     method: string,
     url: string,
-    options: Parameters<typeof handlePlaytestingControlApiRequest>[4] = {},
+    options: Parameters<typeof didHandlePlaytestingControlApiRequest>[4] = {},
     actor?: { actor: string; role: "viewer" | "operator" }
 ): Promise<{
     readonly status: number;
@@ -172,7 +172,7 @@ async function call(
     readonly body: Record<string, unknown>;
 }> {
     const response = responseRecorder();
-    await handlePlaytestingControlApiRequest(
+    await didHandlePlaytestingControlApiRequest(
         request(method, url),
         response as unknown as ServerResponse,
         new URL(url, "http://127.0.0.1").pathname,
@@ -213,7 +213,7 @@ async function callRunControl(
     body: Record<string, unknown>;
 }> {
     const response = responseRecorder();
-    await handlePlaytestingRunControlRequest(
+    await didHandlePlaytestingRunControlRequest(
         runRequest(method, url, body),
         response as unknown as ServerResponse,
         new URL(url, "http://127.0.0.1").pathname,
@@ -1191,7 +1191,7 @@ test("Control API preserves the trusted MCP role and run ownership session acros
         "x-autodev-playtest-session": Buffer.from(JSON.stringify(session)).toString("base64url")
     };
     const response = responseRecorder();
-    await handlePlaytestingRunControlRequest(sessionRequest, response as unknown as ServerResponse, "/control/playtesting/runs", operator, {
+    await didHandlePlaytestingRunControlRequest(sessionRequest, response as unknown as ServerResponse, "/control/playtesting/runs", operator, {
         readWorkspaceCatalog: catalog,
         ...options
     });
@@ -1216,7 +1216,7 @@ test("Control API preserves the trusted MCP role and run ownership session acros
         "x-autodev-playtest-session": Buffer.from(JSON.stringify(session)).toString("base64url")
     };
     const forbidden = responseRecorder();
-    await handlePlaytestingRunControlRequest(
+    await didHandlePlaytestingRunControlRequest(
         viewerRequest,
         forbidden as unknown as ServerResponse,
         "/control/playtesting/runs",
@@ -1232,7 +1232,7 @@ test("Control API preserves the trusted MCP role and run ownership session acros
         "x-autodev-playtest-session": "not-base64-json"
     };
     const malformed = responseRecorder();
-    await handlePlaytestingRunControlRequest(malformedRequest, malformed as unknown as ServerResponse, "/control/playtesting/runs", operator, {
+    await didHandlePlaytestingRunControlRequest(malformedRequest, malformed as unknown as ServerResponse, "/control/playtesting/runs", operator, {
         readWorkspaceCatalog: catalog,
         ...options
     });
@@ -1428,7 +1428,7 @@ test("default workspace-scoped Playtesting reads gate on readiness and reuse an 
     const callDefaultRepository = async (resource: "episodes" | "findings") => {
         const url = `/control/playtesting/${resource}?workspaceId=${encodeURIComponent(WORKSPACE)}`;
         const response = responseRecorder();
-        await handlePlaytestingControlApiRequest(
+        await didHandlePlaytestingControlApiRequest(
             request("GET", url),
             response as unknown as ServerResponse,
             new URL(url, "http://127.0.0.1").pathname,
@@ -1444,7 +1444,7 @@ test("default workspace-scoped Playtesting reads gate on readiness and reuse an 
         const readinessPath = method === "POST" ? "/control/playtesting/initialize" : "/control/playtesting/readiness";
         const url = `${readinessPath}?workspaceId=${encodeURIComponent(WORKSPACE)}`;
         const response = responseRecorder();
-        await handlePlaytestingControlApiRequest(
+        await didHandlePlaytestingControlApiRequest(
             request(method, url),
             response as unknown as ServerResponse,
             new URL(url, "http://127.0.0.1").pathname,
@@ -2771,7 +2771,7 @@ test("frame API serves only linked, bounded, signature-checked raster images", a
             getEpisode: async () => episode as never
         });
         const response = responseRecorder();
-        await handlePlaytestingControlApiRequest(
+        await didHandlePlaytestingControlApiRequest(
             request(
                 "GET",
                 `/control/playtesting/episodes/episode-frame/media/${written.reference.artifactId}?workspaceId=${encodeURIComponent(WORKSPACE)}`
@@ -2791,7 +2791,7 @@ test("frame API serves only linked, bounded, signature-checked raster images", a
         assert.equal(response.headers["content-length"], imageBytes.byteLength);
 
         const unlinked = responseRecorder();
-        await handlePlaytestingControlApiRequest(
+        await didHandlePlaytestingControlApiRequest(
             request("GET", `/control/playtesting/episodes/episode-frame/media/unlinked-frame?workspaceId=${encodeURIComponent(WORKSPACE)}`),
             unlinked as unknown as ServerResponse,
             "/control/playtesting/episodes/episode-frame/media/unlinked-frame",

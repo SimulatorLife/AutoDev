@@ -4,13 +4,13 @@ import { homedir } from "node:os";
 import path from "node:path";
 
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
+import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 
-import { waitForProbe } from "../shared/bounded-wait.ts";
+import { didWaitForProbe } from "../shared/bounded-wait.ts";
 import { httpHealthProbe } from "./health-probe.ts";
 import { LaunchdClient } from "./macos/launchd.ts";
 import { sleep } from "./sleep.ts";
-import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 
 export const LABEL_AUTODEV_CONSOLE = "com.codex.autodev-console";
 export const DEFAULT_CONSOLE_PORT = 3300;
@@ -99,7 +99,7 @@ async function startFallback(options: ConsoleEnsureOptions, dependencies: Consol
         return 1;
     }
     dependencies.startFallback(options.launcher, options.logPath);
-    if (await waitForProbe(dependencies, options.readyTimeoutMs)) return 0;
+    if (await didWaitForProbe(dependencies, options.readyTimeoutMs)) return 0;
     writeErrorLine(`Console did not become ready at http://${options.host}:${options.port}/api/health.`);
     return 1;
 }
@@ -122,7 +122,7 @@ export async function ensureConsole(
       report after readiness
       */
         }
-        if (await waitForProbe(dependencies, options.readyTimeoutMs)) return 0;
+        if (await didWaitForProbe(dependencies, options.readyTimeoutMs)) return 0;
         writeErrorLine(`Console LaunchAgent ${options.label} did not become ready.`);
         return 1;
     }
@@ -130,7 +130,7 @@ export async function ensureConsole(
     if (dependencies.plistExists()) {
         try {
             dependencies.launchd.bootstrap(options.plist);
-            if (await waitForProbe(dependencies, options.readyTimeoutMs)) return 0;
+            if (await didWaitForProbe(dependencies, options.readyTimeoutMs)) return 0;
         } catch {
             /*
       launchd may be unavailable inside a sandbox

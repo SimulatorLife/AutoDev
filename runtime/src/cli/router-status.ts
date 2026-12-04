@@ -79,14 +79,14 @@ if (body.limits && typeof body.limits === "object") {
     );
 }
 
-const groupContainsProvider = (group: unknown, providerName: string): boolean =>
+const doesGroupContainProvider = (group: unknown, providerName: string): boolean =>
     Array.isArray(group) && (group as unknown[]).some((name) => typeof name === "string" && name.toLowerCase() === providerName.toLowerCase());
 
 const configuredGroupPriorities = (providerName: string): string[] => {
     const tierPrios: string[] = [];
     for (const [tier, groups] of Object.entries(asRecord(routing.providerGroups))) {
         if (!Array.isArray(groups)) continue;
-        const gIndex = (groups as unknown[]).findIndex((group) => groupContainsProvider(group, providerName));
+        const gIndex = (groups as unknown[]).findIndex((group) => doesGroupContainProvider(group, providerName));
         if (gIndex !== -1) tierPrios.push(`${tier}: P${gIndex + 1}`);
     }
     return tierPrios;

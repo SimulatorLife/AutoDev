@@ -216,6 +216,11 @@ const resultSchema = z.strictObject({
     exitCode: z.literal(0),
     conversationId: z.string().min(1)
 });
+const roleTurnErrorSchema = z.strictObject({
+    message: z.string(),
+    code: z.string(),
+    exitCode: z.number().int().nullable()
+});
 const responseSchema = z.discriminatedUnion("ok", [
     z.strictObject({
         ok: z.literal(true),
@@ -231,14 +236,15 @@ const responseSchema = z.discriminatedUnion("ok", [
         state: z.enum(OPENCLI_EXECUTION_STATES).optional(),
         settled: z.boolean().optional(),
         settlementReason: z.enum(OPENCLI_SETTLEMENT_REASONS).nullable().optional(),
-        error: z.strictObject({
-            message: z.string(),
-            code: z.string(),
-            exitCode: z.number().int().nullable()
-        })
+        error: roleTurnErrorSchema
     })
 ]);
 
+const executionLookupErrorSchema = z.strictObject({
+    message: z.string(),
+    code: z.string(),
+    exitCode: z.number().int().nullable()
+});
 const executionLookupResponseSchema = z.discriminatedUnion("ok", [
     z.strictObject({
         ok: z.literal(true),
@@ -248,11 +254,7 @@ const executionLookupResponseSchema = z.discriminatedUnion("ok", [
     z.strictObject({
         ok: z.literal(false),
         durable: z.boolean().optional(),
-        error: z.strictObject({
-            message: z.string(),
-            code: z.string(),
-            exitCode: z.number().int().nullable()
-        })
+        error: executionLookupErrorSchema
     })
 ]);
 

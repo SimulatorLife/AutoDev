@@ -27,7 +27,7 @@ import { fileURLToPath } from "node:url";
 import { AGENT_METHODS, AgentApp, CLIENT_METHODS, PROTOCOL_VERSION } from "@agentclientprotocol/sdk";
 
 import { dispatchXacpxRecoveryCommand } from "../src/cli/xacpx-recovery.ts";
-import { CONTROL_API_DIAGNOSTICS_PATH, handleControlApiDiagnosticsRequest } from "../src/control-api/diagnostics.ts";
+import { CONTROL_API_DIAGNOSTICS_PATH, didHandleControlApiDiagnosticsRequest } from "../src/control-api/diagnostics.ts";
 import { startChatgptBackendPool } from "../src/mcp/chatgpt-backend-pool.ts";
 import { CommandProcessTree, type ProcessRecord, readProcessStartIdentitySync, startProcessTreeObserver } from "../src/mcp/command-process-tree.ts";
 import { CommandScheduler } from "../src/mcp/command-scheduler.ts";
@@ -1122,7 +1122,7 @@ test("Control API /control/diagnostics/recovery and CLI xacpx list expose action
     // Control API diagnostics endpoint
     const server = createServer((request, response) => {
         const pathname = new URL(request.url ?? "/", "http://127.0.0.1").pathname;
-        void handleControlApiDiagnosticsRequest(request, response, pathname, {
+        void didHandleControlApiDiagnosticsRequest(request, response, pathname, {
             codexHome
         });
     });

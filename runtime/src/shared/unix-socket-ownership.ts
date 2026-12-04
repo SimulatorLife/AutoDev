@@ -10,12 +10,12 @@ export async function isUnixSocketListening(socketPath: string, timeoutMs = 250)
     return new Promise<boolean>((resolve) => {
         let isSettled = false;
         const socket = createConnection({ path: socketPath });
-        const finish = (ok: boolean): void => {
+        const finish = (isOk: boolean): void => {
             if (isSettled) return;
             isSettled = true;
             clearTimeout(timer);
             socket.destroy();
-            resolve(ok);
+            resolve(isOk);
         };
         const timer = setTimeout(() => finish(false), timeoutMs);
         socket.once("connect", () => finish(true));

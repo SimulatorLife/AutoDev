@@ -6,14 +6,14 @@ import { homedir } from "node:os";
 import path from "node:path";
 
 import { ensureUsageStack, isPortListening, openlitHttpReady, sleep } from "@simulatorlife/autodev-runtime/platform";
-import { waitForProbe } from "@simulatorlife/autodev-runtime/shared/bounded-wait";
+import { didWaitForProbe } from "@simulatorlife/autodev-runtime/shared/bounded-wait";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
+import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 import { runCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess";
 
 import { parseEnvironmentFileToken, readControlApiConfig, verifyControlApiCompatibility } from "./control-api-preflight.ts";
-import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 
 export const IS_MAIN = isEntryPoint(import.meta.url);
 
@@ -200,7 +200,7 @@ export interface DevelopmentRouterDependencies {
     readonly forceRestart?: boolean;
 }
 
-export async function ensureModelRouter(overrides: Partial<DevelopmentRouterDependencies> = {}): Promise<boolean> {
+export async function didEnsureModelRouter(overrides: Partial<DevelopmentRouterDependencies> = {}): Promise<boolean> {
     const dependencies: DevelopmentRouterDependencies = {
         repoRoot: repositoryRoot,
         isPortListening: (port) => isPortListening(port),
@@ -258,7 +258,7 @@ export async function ensureModelRouter(overrides: Partial<DevelopmentRouterDepe
         });
     }
 
-    const ready = await waitForProbe(
+    const ready = await didWaitForProbe(
         {
             probe: async () => {
                 const [p4100, p4101] = await Promise.all([dependencies.isPortListening(4100), dependencies.isPortListening(4101)]);
@@ -312,7 +312,7 @@ export async function ensureConsolePortAvailable(port = 3300, overrides: Partial
                 cwd: dependencies.repoRoot,
                 stdio: "ignore"
             });
-            const cleared = await waitForProbe(
+            const cleared = await didWaitForProbe(
                 {
                     probe: async () => {
                         const isListening = await dependencies.isPortListening(port);
@@ -345,7 +345,7 @@ export async function startDevelopment(): Promise<void> {
     try {
         ensureConsoleSecrets();
         await ensureBackends();
-        await ensureModelRouter();
+        await didEnsureModelRouter();
         try {
             await verifyControlApiCompatibility(readControlApiConfig(repositoryRoot), undefined, {
                 timeoutMs: 15_000,
@@ -358,7 +358,7 @@ export async function startDevelopment(): Promise<void> {
                 probeMessage.includes("Control API contract revision is missing or stale")
             ) {
                 writeLine("[dev] Incompatible Control API contract detected; refreshing runtime integration and restarting router...");
-                await ensureModelRouter({ forceRestart: true });
+                await didEnsureModelRouter({ forceRestart: true });
                 await verifyControlApiCompatibility(readControlApiConfig(repositoryRoot), undefined, {
                     timeoutMs: 15_000,
                     retryDelayMs: 250

@@ -117,7 +117,7 @@ import { PlaytestInvalidCursorError, type PlaytestLaunchIntent, PlaytestSourceUn
 import { type WorkspacePlaytestApprovalRepository, WorkspaceVisualPlaytestTargetRepository } from "@simulatorlife/autodev-data/workspaces";
 
 import type { PlaytestingReadRepository } from "../control-api/playtesting.ts";
-import { settledWithin } from "../shared/bounded-wait.ts";
+import { didSettleWithin } from "../shared/bounded-wait.ts";
 import { mapConcurrentOrdered } from "../shared/map-concurrent-ordered.ts";
 import { writeErrorLine } from "../shared/output.ts";
 import { resolveRuntimePackageManifest } from "../shared/runtime-source-root.ts";
@@ -5592,7 +5592,7 @@ export function createPlaytestRunControl(options: PlaytestRunControlOptions): Pl
                 return readStoredRunStatus(repository, authorizedWorkspaceId, batchId, assignmentLocks);
             }
             if (active && waitMs > 0) {
-                await settledWithin(active.completion, waitMs);
+                await didSettleWithin(active.completion, waitMs);
             }
             const terminal = completedRuns.get(batchId);
             if (terminal) return terminal.status;
@@ -5608,7 +5608,7 @@ export function createPlaytestRunControl(options: PlaytestRunControlOptions): Pl
             for (const run of active) didCancelActiveRun(run, "cancelled");
             for (const analysis of activeAnalysts) analysis.process.terminate();
             if (active.length === 0 && activeAnalysts.length === 0) return;
-            await settledWithin(
+            await didSettleWithin(
                 Promise.allSettled([...active.map((run) => run.completion), ...activeAnalysts.map((analysis) => analysis.process.completion)]),
                 RUN_SHUTDOWN_GRACE_MS
             );

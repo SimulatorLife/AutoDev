@@ -14,7 +14,7 @@ import {
 } from "@simulatorlife/autodev-core";
 import type { WorkspaceCatalogRead } from "@simulatorlife/autodev-data";
 
-import { handlePlaytestingControlApiRequest } from "../src/control-api/playtesting.ts";
+import { didHandlePlaytestingControlApiRequest } from "../src/control-api/playtesting.ts";
 import { PlaytestArtifactStore } from "../src/playtesting/artifact-store.ts";
 import {
     CodexDecisionError,
@@ -349,7 +349,7 @@ test("visual reports persist checkpoints and cold-owner recovery preserves parti
 
         const response = responseRecorder();
         const mediaPath = "/control/playtesting/episodes/" + encodeURIComponent(episodeId) + "/media/" + encodeURIComponent(liveFrame.id);
-        await handlePlaytestingControlApiRequest(
+        await didHandlePlaytestingControlApiRequest(
             makeRequest("GET", mediaPath + "?workspaceId=" + encodeURIComponent(WORKSPACE)),
             response as unknown as ServerResponse,
             mediaPath,
@@ -447,7 +447,7 @@ test("visual reports persist checkpoints and cold-owner recovery preserves parti
         const tracePath =
             "/control/playtesting/episodes/" + encodeURIComponent(episodeId) + "/windows/" + encodeURIComponent(completedEpisode.trace.id);
         const traceResponse = responseRecorder();
-        await handlePlaytestingControlApiRequest(
+        await didHandlePlaytestingControlApiRequest(
             makeRequest("GET", tracePath + "?workspaceId=" + encodeURIComponent(WORKSPACE) + "&startStep=0&endStep=1"),
             traceResponse as unknown as ServerResponse,
             tracePath,

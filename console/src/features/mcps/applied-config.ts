@@ -44,6 +44,20 @@ export function McpAppliedConfig({
     }
 
     const server = applied.servers.find((entry) => entry.name === serverName);
+    const serverFields = server
+        ? React.createElement(
+              "dl",
+              { className: "grid grid-cols-1 gap-2 sm:grid-cols-2" },
+              // The labels name the applied configuration, because the panel
+              // above it labels the declaration's fields with the same names:
+              // "Command" on its own would not say which of the two it is.
+              React.createElement(FieldBox, { label: "Applied command" }, server.command ?? NOT_OBSERVED_LABEL),
+              React.createElement(FieldBox, { label: "Applied arguments" }, server.args.length > 0 ? server.args.join(" ") : NOT_OBSERVED_LABEL),
+              React.createElement(FieldBox, { label: "Applied endpoint URL" }, server.url ?? NOT_OBSERVED_LABEL),
+              React.createElement(FieldBox, { label: "Applied working directory" }, server.cwd ?? NOT_OBSERVED_LABEL),
+              React.createElement(FieldBox, { label: "Applied bearer token environment variable" }, server.bearerTokenEnvVar ?? NOT_OBSERVED_LABEL)
+          )
+        : React.createElement("p", { className: MUTED_META_CLASS }, "This server is not in the configuration the Runtime published.");
     return React.createElement(
         "div",
         { className: "flex flex-col gap-3" },
@@ -58,28 +72,7 @@ export function McpAppliedConfig({
                       `The Runtime published this MCP configuration for the "${applied.target}" target from ${applied.source}.`
                   )
                 : React.createElement("p", { className: MUTED_META_CLASS }, "The Runtime has published no MCP configuration on this machine yet."),
-            server
-                ? React.createElement(
-                      "dl",
-                      { className: "grid grid-cols-1 gap-2 sm:grid-cols-2" },
-                      // The labels name the applied configuration, because the panel
-                      // above it labels the declaration's fields with the same names:
-                      // "Command" on its own would not say which of the two it is.
-                      React.createElement(FieldBox, { label: "Applied command" }, server.command ?? NOT_OBSERVED_LABEL),
-                      React.createElement(
-                          FieldBox,
-                          { label: "Applied arguments" },
-                          server.args.length > 0 ? server.args.join(" ") : NOT_OBSERVED_LABEL
-                      ),
-                      React.createElement(FieldBox, { label: "Applied endpoint URL" }, server.url ?? NOT_OBSERVED_LABEL),
-                      React.createElement(FieldBox, { label: "Applied working directory" }, server.cwd ?? NOT_OBSERVED_LABEL),
-                      React.createElement(
-                          FieldBox,
-                          { label: "Applied bearer token environment variable" },
-                          server.bearerTokenEnvVar ?? NOT_OBSERVED_LABEL
-                      )
-                  )
-                : React.createElement("p", { className: MUTED_META_CLASS }, "This server is not in the configuration the Runtime published.")
+            serverFields
         ),
         React.createElement(ReconciliationPanel, {
             status: applied.reconciliation.status,

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { COOLDOWN_CONFIG, hardCooldownBlocksAttempt, ProviderCooldowns } from "@simulatorlife/autodev-runtime/router/cooldown";
+import { COOLDOWN_CONFIG, doesHardCooldownBlockAttempt, ProviderCooldowns } from "@simulatorlife/autodev-runtime/router/cooldown";
 
 const NOW = 1_700_000_000_000;
 
@@ -193,7 +193,7 @@ test("a hard cooldown with a reset days out stays blocking past the hard ceiling
     const entry = cooldowns.get("claude", sevenHoursLater);
     assert.equal(entry?.kind, "hard");
     assert.equal(entry?.until, Date.parse(resetsAt));
-    assert.equal(hardCooldownBlocksAttempt(entry, sevenHoursLater), true);
+    assert.equal(doesHardCooldownBlockAttempt(entry, sevenHoursLater), true);
     assert.equal(cooldowns.allowsLastResort(entry, sevenHoursLater), false);
     assert.equal(cooldowns.nextRetryMs([{ provider: "claude", model: "claude-opus-5-5" }], sevenHoursLater), Date.parse(resetsAt) - sevenHoursLater);
 
@@ -223,7 +223,7 @@ test("a restored hard cooldown keeps the deadline it was persisted with", () => 
     assert.equal(entry?.until, Date.parse(resetsAt));
     assert.equal(entry?.resetsAt, resetsAt);
     assert.equal(entry?.since, NOW);
-    assert.equal(hardCooldownBlocksAttempt(entry, restartedAt + 1), true);
+    assert.equal(doesHardCooldownBlockAttempt(entry, restartedAt + 1), true);
     assert.equal(restored.allowsLastResort(entry, restartedAt + 1), false);
 });
 

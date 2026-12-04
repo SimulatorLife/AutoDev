@@ -142,11 +142,11 @@ export function filterTools(tools: readonly ToolCatalogItem[], filters: ToolsLis
     return tools.filter((tool) => {
         if (source !== null && tool.source !== source) return false;
         if (role !== "" && !tool.exposedRoles.includes(role)) return false;
-        if (needle !== "" && !toolMatchesQuery(tool, needle)) return false;
+        if (needle !== "" && !isToolMatchingQuery(tool, needle)) return false;
         return true;
     });
 }
 
-function toolMatchesQuery(tool: ToolCatalogItem, needle: string): boolean {
+function isToolMatchingQuery(tool: ToolCatalogItem, needle: string): boolean {
     return [tool.name, tool.server ?? "", tool.description ?? ""].some((field) => field.toLowerCase().includes(needle));
 }

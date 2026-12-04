@@ -11,13 +11,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 import { isEntryPoint } from "../shared/entry-point.ts";
-import {
-    commandFailureMessage,
-    type CommandOptions,
-    type CommandOutcome,
-    runCheckedCommand,
-    runCommandSync
-} from "../shared/subprocess.ts";
+import { commandFailureMessage, type CommandOptions, type CommandOutcome, runCheckedCommand, runCommandSync } from "../shared/subprocess.ts";
 
 const PROCESS_LIST = "/bin/ps";
 const SNAPSHOT_TIMEOUT_MS = 4000;
@@ -128,7 +122,7 @@ export async function observeExecutorGate(tree: CommandProcessTree, canObserve: 
 /**
 No asynchronous boundary between ownership/cancellation check and release.
 */
-export function releaseObservedExecutor(
+export function didReleaseObservedExecutor(
     child: ChildProcess,
     tree: CommandProcessTree,
     payload: string,
@@ -362,13 +356,13 @@ export class CommandProcessLedger {
         processes: ReadonlyMap<number, ProcessRecord>,
         rootPid: number | undefined,
         brokerPid: number,
-        rootExited: boolean
+        isRootExited: boolean
     ): CommandProcessNode[] {
         for (const [pid, node] of this.tracked) {
             if (processes.get(pid)?.started !== node.started) this.tracked.delete(pid);
         }
-        if (rootExited && rootPid !== undefined) this.tracked.delete(rootPid);
-        if (!rootExited && rootPid !== undefined) {
+        if (isRootExited && rootPid !== undefined) this.tracked.delete(rootPid);
+        if (!isRootExited && rootPid !== undefined) {
             const root = processes.get(rootPid);
             if (root?.parent === brokerPid && (this.rootStarted === undefined || this.rootStarted === root.started)) {
                 this.rootStarted = root.started;
@@ -391,7 +385,7 @@ export class CommandProcessLedger {
         }
         const frontier = [...this.tracked.values()];
         const add = (pid: number, depth: number): void => {
-            if (pid === brokerPid || (rootExited && pid === rootPid) || this.tracked.has(pid)) return;
+            if (pid === brokerPid || (isRootExited && pid === rootPid) || this.tracked.has(pid)) return;
             const record = processes.get(pid);
             if (!record) return;
             const node = { pid, started: record.started, depth };
@@ -427,7 +421,7 @@ export class CommandProcessLedger {
         // the ChildProcess exit event has reaped is not a signal target.
         return frontier.filter((node) => {
             const record = processes.get(node.pid);
-            return record && !isZombie(record) && (!rootExited || node.pid !== rootPid);
+            return record && !isZombie(record) && (!isRootExited || node.pid !== rootPid);
         });
     }
 }

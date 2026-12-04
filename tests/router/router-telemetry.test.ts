@@ -11,6 +11,8 @@ import {
     ATTR_AUTODEV_GIT_ATTRIBUTION,
     ATTR_AUTODEV_GIT_PARTIAL,
     createOtlpMetricExporter,
+    didRecordGitCommit,
+    didRecordSkillReadTelemetry,
     endAttemptSpan,
     endLogicalRequestSpan,
     flushTelemetryMetrics,
@@ -21,9 +23,7 @@ import {
     METRIC_GIT_FILES_DELETED,
     METRIC_GIT_LINES_ADDED,
     METRIC_GIT_LINES_REMOVED,
-    recordGitCommit,
     recordRouterAllocationDecision,
-    recordSkillReadTelemetry,
     resetTelemetryExporter,
     resetTrackedGitCommitsForTest,
     sanitizeCategoricalLabel,
@@ -224,9 +224,9 @@ test("a skill read is one AutoDev span with bounded metric dimensions", { concur
         role: "worker",
         workspace: "skill-contract-workspace"
     };
-    assert.equal(recordSkillReadTelemetry(read), true);
+    assert.equal(didRecordSkillReadTelemetry(read), true);
     // A name that is not a safe skill label is not observed at all.
-    assert.equal(recordSkillReadTelemetry({ ...read, skill: "../private/SKILL.md" }), false);
+    assert.equal(didRecordSkillReadTelemetry({ ...read, skill: "../private/SKILL.md" }), false);
 
     const skillSpans = snapshotSpans().filter((span) => span.name === "autodev.skill");
     assert.equal(skillSpans.length, 1);
@@ -332,7 +332,7 @@ test("a git commit's change output is recorded once, with no identity in dimensi
     resetTrackedGitCommitsForTest();
 
     const commit = "a".repeat(40);
-    const recorded = recordGitCommit({
+    const recorded = didRecordGitCommit({
         commit,
         filesChanged: 3,
         filesAdded: 1,
@@ -348,7 +348,7 @@ test("a git commit's change output is recorded once, with no identity in dimensi
 
     // A second producer observing the same commit must not double-count it.
     assert.equal(
-        recordGitCommit({
+        didRecordGitCommit({
             commit,
             filesChanged: 3,
             filesAdded: 1,
@@ -403,7 +403,7 @@ test("an actor the observer merely guessed is dropped, not blended onto a role",
 
     // An actor the observing Runtime merely guessed is dropped, so a commit made
     // in a workspace shared with subagents cannot be blended onto the root role.
-    recordGitCommit({
+    didRecordGitCommit({
         commit: "d".repeat(40),
         filesChanged: 1,
         filesAdded: 1,
@@ -433,7 +433,7 @@ test("a partially measurable commit is labelled rather than silently shrunk", as
     installExporter();
     resetTrackedGitCommitsForTest();
 
-    recordGitCommit({
+    didRecordGitCommit({
         commit: "b".repeat(40),
         filesChanged: 2,
         filesAdded: 1,
@@ -460,7 +460,7 @@ test("an unmeasurable commit is refused rather than recorded as zero changes", a
     // Negative counts cannot come from git, so they are rejected instead of
     // being clamped into a plausible-looking zero.
     assert.equal(
-        recordGitCommit({
+        didRecordGitCommit({
             commit: "c".repeat(40),
             filesChanged: -1,
             filesAdded: 0,
@@ -471,7 +471,7 @@ test("an unmeasurable commit is refused rather than recorded as zero changes", a
         false
     );
     assert.equal(
-        recordGitCommit({
+        didRecordGitCommit({
             commit: "",
             filesChanged: 1,
             filesAdded: 1,
@@ -500,7 +500,7 @@ test("an invalid observation does not consume the commit's idempotency claim", a
     const commit = "e".repeat(40);
 
     assert.equal(
-        recordGitCommit({
+        didRecordGitCommit({
             commit,
             filesChanged: -1,
             filesAdded: 0,
@@ -511,7 +511,7 @@ test("an invalid observation does not consume the commit's idempotency claim", a
         false
     );
     assert.equal(
-        recordGitCommit({
+        didRecordGitCommit({
             commit,
             filesChanged: 1,
             filesAdded: 1,

@@ -6,6 +6,7 @@ import test from "node:test";
 
 import {
     createAntigravityModelDiscoveryAdapters,
+    didRestoreProviderModelDiscoveryPersistence,
     discoverBridgeModels,
     discoverCodexModels,
     discoverMiniMaxModels,
@@ -14,8 +15,7 @@ import {
     parseCodexModelList,
     type ProviderModelDiscoveryAdapter,
     providerModelDiscoveryPersistenceSnapshot,
-    ProviderModelDiscoveryService,
-    restoreProviderModelDiscoveryPersistence
+    ProviderModelDiscoveryService
 } from "../src/providers/model-discovery.ts";
 import { RouterPersistence } from "../src/router/persistence/index.ts";
 import { ROUTING_POLICY } from "../src/router/routing-state.ts";
@@ -437,7 +437,7 @@ test("discovery snapshots distinguish observed-empty, unavailable, and unsupport
     ]);
     assert.equal(afterRefresh.providers.find((entry) => entry.provider === "codex")?.discovery.status, "unavailable");
     service.stop();
-    restoreProviderModelDiscoveryPersistence(null);
+    didRestoreProviderModelDiscoveryPersistence(null);
 });
 
 test("a failed refresh retains the last observed list as stale, not as current", async () => {
@@ -470,7 +470,7 @@ test("a failed refresh retains the last observed list as stale, not as current",
     assert.match(discovery.reason, /fixture failure/u);
     assert.equal(discovery.models.length, 2);
     service.stop();
-    restoreProviderModelDiscoveryPersistence(null);
+    didRestoreProviderModelDiscoveryPersistence(null);
 });
 
 test("restoring persisted listings drops providers that are no longer configured", () => {
@@ -483,7 +483,7 @@ test("restoring persisted listings drops providers that are no longer configured
         models: [{ id: "gemini-3.8-flash-high", displayName: null }]
     });
     assert.equal(
-        restoreProviderModelDiscoveryPersistence({
+        didRestoreProviderModelDiscoveryPersistence({
             schema: "autodev-provider-model-discovery-state-v1",
             providers: [snapshot("antigravity-gemini"), snapshot("retired-provider")]
         }),
@@ -496,11 +496,11 @@ test("restoring persisted listings drops providers that are no longer configured
         persisted.providers.map(({ provider }) => provider),
         ["antigravity-gemini"]
     );
-    restoreProviderModelDiscoveryPersistence(null);
+    didRestoreProviderModelDiscoveryPersistence(null);
 });
 
 test("an empty listing keeps the provider's last non-empty models", async () => {
-    restoreProviderModelDiscoveryPersistence(null);
+    didRestoreProviderModelDiscoveryPersistence(null);
     let isEmpty = false;
     const service = new ProviderModelDiscoveryService({
         providerIds: () => ["antigravity-gemini"],
@@ -521,11 +521,11 @@ test("an empty listing keeps the provider's last non-empty models", async () => 
     assert.equal(discovery.models.length, 2);
     assert.match(discovery.reason, /listed no models/u);
     service.stop();
-    restoreProviderModelDiscoveryPersistence(null);
+    didRestoreProviderModelDiscoveryPersistence(null);
 });
 
 test("a failed listing is retried soon rather than at the next refresh interval", async () => {
-    restoreProviderModelDiscoveryPersistence(null);
+    didRestoreProviderModelDiscoveryPersistence(null);
     let attempts = 0;
     const service = new ProviderModelDiscoveryService({
         providerIds: () => ["antigravity-gemini"],
@@ -550,7 +550,7 @@ test("a failed listing is retried soon rather than at the next refresh interval"
     assert.equal(service.snapshot().providers[0]?.discovery.status, "observed");
     assert.equal(attempts, 2);
     service.stop();
-    restoreProviderModelDiscoveryPersistence(null);
+    didRestoreProviderModelDiscoveryPersistence(null);
 });
 
 test("last-known provider models survive restart as stale until a fresh listing succeeds", async () => {
@@ -565,7 +565,7 @@ test("last-known provider models survive restart as stale until a fresh listing 
             displayName,
             routeability
         }));
-    restoreProviderModelDiscoveryPersistence(null);
+    didRestoreProviderModelDiscoveryPersistence(null);
     let writes = 0;
     const persistence = new RouterPersistence({
         stateFile,
@@ -597,13 +597,13 @@ test("last-known provider models survive restart as stale until a fresh listing 
     assert.deepEqual(serialized.providerModelDiscovery, persisted);
     firstRuntime.stop();
 
-    restoreProviderModelDiscoveryPersistence(null);
+    didRestoreProviderModelDiscoveryPersistence(null);
     const restoration = new RouterPersistence({
         stateFile,
         isMain: true,
         restoreSection: (section, value) => {
             if (section === "providerModelDiscovery") {
-                assert.equal(restoreProviderModelDiscoveryPersistence(value), true);
+                assert.equal(didRestoreProviderModelDiscoveryPersistence(value), true);
             }
         }
     });
@@ -644,7 +644,7 @@ test("last-known provider models survive restart as stale until a fresh listing 
     }
 
     restartedRuntime.stop();
-    restoreProviderModelDiscoveryPersistence(previousPersistence);
+    didRestoreProviderModelDiscoveryPersistence(previousPersistence);
     ROUTING_POLICY.setDiscoveredProviderModels(provider, previousDiscovered);
     rmSync(directory, { recursive: true, force: true });
 });
@@ -659,7 +659,7 @@ test("an invalid persisted model snapshot is discarded and remains unavailable",
             routeability
         }));
     assert.equal(
-        restoreProviderModelDiscoveryPersistence({
+        didRestoreProviderModelDiscoveryPersistence({
             schema: "autodev-provider-model-discovery-state-v1",
             providers: [
                 {
@@ -689,7 +689,7 @@ test("an invalid persisted model snapshot is discarded and remains unavailable",
         assert.match(discovery.reason, /persisted model snapshot was invalid/u);
     }
     service.stop();
-    restoreProviderModelDiscoveryPersistence(previousPersistence);
+    didRestoreProviderModelDiscoveryPersistence(previousPersistence);
     ROUTING_POLICY.setDiscoveredProviderModels("antigravity-gemini", previousDiscovered);
 });
 
@@ -703,7 +703,7 @@ test("Copilot declares documented models without probing or persisting a listing
             routeability
         }));
     assert.equal(
-        restoreProviderModelDiscoveryPersistence({
+        didRestoreProviderModelDiscoveryPersistence({
             schema: "autodev-provider-model-discovery-state-v1",
             providers: [
                 {
@@ -752,7 +752,7 @@ test("Copilot declares documented models without probing or persisting a listing
         );
     } finally {
         service.stop();
-        restoreProviderModelDiscoveryPersistence(previousPersistence);
+        didRestoreProviderModelDiscoveryPersistence(previousPersistence);
         ROUTING_POLICY.setDiscoveredProviderModels("copilot", previousDiscovered);
     }
 });

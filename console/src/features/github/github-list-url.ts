@@ -184,8 +184,8 @@ is not a state the page knows is "not observed" -- the same distinction the
 column draws between a state it could not read and a state it read and did
 not recognise.
 */
-export function workflowState(workflow: GithubWorkflowDefinition, runtimeFactsAvailable: boolean): WorkflowStateFilter {
-    if (!runtimeFactsAvailable) return "unavailable";
+export function workflowState(workflow: GithubWorkflowDefinition, areRuntimeFactsAvailable: boolean): WorkflowStateFilter {
+    if (!areRuntimeFactsAvailable) return "unavailable";
     const state = workflow.actionsState;
     if (state === undefined || state === "unavailable") return "unavailable";
     if (state === "active") return "active";
@@ -202,10 +202,10 @@ The workflows a set of filters keeps.
 export function filterWorkflows(
     workflows: readonly GithubWorkflowDefinition[],
     filters: GithubListFilters,
-    runtimeFactsAvailable: boolean
+    areRuntimeFactsAvailable: boolean
 ): readonly GithubWorkflowDefinition[] {
     if (!filters.state || filters.state === "all") return workflows;
-    return workflows.filter((workflow) => workflowState(workflow, runtimeFactsAvailable) === filters.state);
+    return workflows.filter((workflow) => workflowState(workflow, areRuntimeFactsAvailable) === filters.state);
 }
 
 /**
@@ -217,7 +217,7 @@ is selected.
 */
 export function countWorkflowStates(
     workflows: readonly GithubWorkflowDefinition[],
-    runtimeFactsAvailable: boolean
+    areRuntimeFactsAvailable: boolean
 ): Record<WorkflowStateFilter, number> {
     const counts: Record<WorkflowStateFilter, number> = {
         all: workflows.length,
@@ -228,7 +228,7 @@ export function countWorkflowStates(
         "not-observed": 0
     };
     for (const workflow of workflows) {
-        counts[workflowState(workflow, runtimeFactsAvailable)] += 1;
+        counts[workflowState(workflow, areRuntimeFactsAvailable)] += 1;
     }
     return counts;
 }

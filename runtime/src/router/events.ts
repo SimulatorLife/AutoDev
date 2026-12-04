@@ -1,9 +1,9 @@
 import { type AllocationCandidateVerdict, type ClientSurface, isClientSurface, SIGN_IN_REQUIRED_FAILURE_CLASS } from "@simulatorlife/autodev-core";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 import {
-    providerRequestUnsupported,
-    providerSignInRequiredMessage,
-    providerToolChannelUnavailable
+    isProviderRequestUnsupported,
+    isProviderToolChannelUnavailable,
+    providerSignInRequiredMessage
 } from "@simulatorlife/autodev-runtime/shared/provider-http";
 
 export type ProviderFailureClass =
@@ -136,10 +136,10 @@ export function classifyProviderFailure(status: number, body: unknown = ""): Pro
     // A route whose tool channel could not carry out the turn is its own case: it
     // is neither a refusal of the request nor a broken provider, and the chain
     // moves on while the provider cools down briefly.
-    if (providerToolChannelUnavailable(text)) return "tool_channel_unavailable";
+    if (isProviderToolChannelUnavailable(text)) return "tool_channel_unavailable";
     // A route that cannot serve this request is not a broken provider: the
     // router moves to the next candidate and leaves the provider healthy.
-    if (providerRequestUnsupported(text)) return "unsupported_request";
+    if (isProviderRequestUnsupported(text)) return "unsupported_request";
     // A provider whose account must be signed in again waits for the operator;
     // its message may mention availability, so it is read before the patterns.
     if (providerSignInRequiredMessage(text) !== null) return SIGN_IN_REQUIRED_FAILURE_CLASS;
@@ -197,8 +197,8 @@ export class RouterEventRecorder {
         return this.recentEvents.length;
     }
 
-    getRecentEvents(reversed = false): RouterEvent[] {
-        return reversed ? [...this.recentEvents].reverse() : [...this.recentEvents];
+    getRecentEvents(isReversed = false): RouterEvent[] {
+        return isReversed ? [...this.recentEvents].reverse() : [...this.recentEvents];
     }
 
     clear(): void {
@@ -344,8 +344,8 @@ export function noteRequestIdentity(
     getDefaultRouterEventRecorder().noteRequestIdentity(requestId, thread, activitySubject, clientSurface);
 }
 
-export function getRecentRouterEvents(reversed = false): RouterEvent[] {
-    return getDefaultRouterEventRecorder().getRecentEvents(reversed);
+export function getRecentRouterEvents(isReversed = false): RouterEvent[] {
+    return getDefaultRouterEventRecorder().getRecentEvents(isReversed);
 }
 
 export function resetRouterEvents(): void {

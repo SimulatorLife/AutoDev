@@ -6,15 +6,15 @@ import { fileURLToPath } from "node:url";
 
 import {
     computeRepositoryPathsFingerprint,
+    doesRuntimeFileMatch,
+    doesRuntimeLinkMatch,
+    doesSkillLinkMatch,
     linkRuntimeSource,
     linkSkillSource,
     materializeRuntimeFile,
     readRepositoryInstallCache,
     runRulesyncGitignore,
-    runtimeFileMatches,
-    runtimeLinkMatches,
     runtimeTarget,
-    skillLinkMatches,
     writeRepositoryInstallCache
 } from "@simulatorlife/autodev-runtime/platform/runtime-files";
 
@@ -88,13 +88,13 @@ test("runtime matching is content-based and rejects symlink targets", () =>
         const target = join(directory, "target");
         writeFileSync(source, "same");
         writeFileSync(target, "same");
-        assert.equal(runtimeFileMatches(source, target), true);
+        assert.equal(doesRuntimeFileMatch(source, target), true);
         writeFileSync(target, "different");
-        assert.equal(runtimeFileMatches(source, target), false);
+        assert.equal(doesRuntimeFileMatch(source, target), false);
         rmSync(target);
         symlinkSync(source, target);
         assert.equal(readlinkSync(target), source);
-        assert.equal(runtimeFileMatches(source, target), false);
+        assert.equal(doesRuntimeFileMatch(source, target), false);
     }));
 
 test("runtime links replace files and validate canonical skill directories", () =>
@@ -104,14 +104,14 @@ test("runtime links replace files and validate canonical skill directories", () 
         writeFileSync(source, "source");
         writeFileSync(target, "old");
         linkRuntimeSource(source, target);
-        assert.equal(runtimeLinkMatches(source, target), true);
+        assert.equal(doesRuntimeLinkMatch(source, target), true);
 
         const skill = join(directory, "skill");
         mkdirSync(skill);
         writeFileSync(join(skill, "SKILL.md"), "# skill");
         const skillTarget = join(directory, "skills", "skill");
         linkSkillSource(skill, skillTarget);
-        assert.equal(skillLinkMatches(skill, skillTarget), true);
+        assert.equal(doesSkillLinkMatch(skill, skillTarget), true);
     }));
 
 test("runtime links replace broken symlinks idempotently and refuse non-symlink directories", () =>
@@ -126,12 +126,12 @@ test("runtime links replace broken symlinks idempotently and refuse non-symlink 
 
         // First call should replace the broken symlink
         linkRuntimeSource(source, target);
-        assert.equal(runtimeLinkMatches(source, target), true);
+        assert.equal(doesRuntimeLinkMatch(source, target), true);
         assert.equal(readlinkSync(target), source);
 
         // Second call must be a clean idempotent no-op
         linkRuntimeSource(source, target);
-        assert.equal(runtimeLinkMatches(source, target), true);
+        assert.equal(doesRuntimeLinkMatch(source, target), true);
 
         // Non-symlink directories must fail closed to protect data
         const directoryTarget = join(directory, "managed-dir");

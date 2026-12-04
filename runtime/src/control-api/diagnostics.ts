@@ -150,9 +150,9 @@ class DiagnosticsRequestError extends Error {
 /**
 A boolean query flag; anything else is a rejected request.
 */
-function booleanParameter(parameters: URLSearchParams, name: string, fallback: boolean): boolean {
+function isBooleanParameter(parameters: URLSearchParams, name: string, isFallback: boolean): boolean {
     const raw = parameters.get(name);
-    if (raw === null) return fallback;
+    if (raw === null) return isFallback;
     if (raw === "0") return false;
     if (raw === "1") return true;
     throw new DiagnosticsRequestError("autodev_control_api_invalid_diagnostics_query", `The ${name} parameter must be 0 or 1.`);
@@ -222,7 +222,7 @@ const RECOVERY_PARAMS = ["format", "dirtyOnly"] as const;
 function handleRecoveryRoute(response: ServerResponse, parameters: URLSearchParams, codexHome: string): void {
     rejectUnknownParameters(parameters, RECOVERY_PARAMS);
     const format = formatParameter(parameters);
-    const isDirtyOnly = booleanParameter(parameters, "dirtyOnly", false);
+    const isDirtyOnly = isBooleanParameter(parameters, "dirtyOnly", false);
     const body = collectRecoveryDiagnostics(codexHome, isDirtyOnly);
     if (format === "text") sendText(response, renderRecoveryDiagnosticsText(body));
     else sendJsonBody(response, body);
@@ -234,7 +234,7 @@ Handle one diagnostics request.
 Returns false when the path is not a diagnostics path, so the caller can
 fall through to its own routing.
 */
-export async function handleControlApiDiagnosticsRequest(
+export async function didHandleControlApiDiagnosticsRequest(
     request: IncomingMessage,
     response: ServerResponse,
     pathname: string,
@@ -399,14 +399,14 @@ async function handleSessionRoute(
         sendError(response, 400, "autodev_control_api_invalid_thread_id", "The thread id is not a valid AutoDev session identity.");
         return;
     }
-    const isIncludeEvents = booleanParameter(parameters, "includeEvents", false);
-    const isIncludeItems = booleanParameter(parameters, "includeItems", false);
+    const isIncludeEvents = isBooleanParameter(parameters, "includeEvents", false);
+    const isIncludeItems = isBooleanParameter(parameters, "includeItems", false);
     const report = await buildSessionDiagnosticsReport({
         id: sessionId,
         codexHome,
         routerLog: diagnosticsRouterLog(codexHome),
-        offline: booleanParameter(parameters, "offline", false),
-        includeEfficiency: booleanParameter(parameters, "includeEfficiency", true),
+        offline: isBooleanParameter(parameters, "offline", false),
+        includeEfficiency: isBooleanParameter(parameters, "includeEfficiency", true),
         includeEvents: isIncludeEvents,
         eventsLimit: boundedInteger(parameters, "eventsLimit", SESSION_EVENTS_PAGE_DEFAULT, 1, SESSION_EVENTS_PAGE_LIMIT),
         eventsOffset: boundedInteger(parameters, "eventsOffset", 0, 0, 100_000),
@@ -423,9 +423,9 @@ async function handleSessionRoute(
         sendText(
             response,
             renderSessionDiagnosticsReport(report, {
-                failures: booleanParameter(parameters, "includeFailures", false),
-                allFailures: booleanParameter(parameters, "allFailures", false),
-                efficiency: booleanParameter(parameters, "includeEfficiency", true),
+                failures: isBooleanParameter(parameters, "includeFailures", false),
+                allFailures: isBooleanParameter(parameters, "allFailures", false),
+                efficiency: isBooleanParameter(parameters, "includeEfficiency", true),
                 items: isIncludeItems,
                 events: isIncludeEvents
             })

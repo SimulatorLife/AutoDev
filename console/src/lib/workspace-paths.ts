@@ -31,10 +31,10 @@ export function workspacePath(workspaceId: string): string {
 /**
 Same-origin Console mutation URL for the corresponding Runtime approval route.
 */
-export function workspacePlaytestApprovalPath(workspaceId: string, revoke = false): string {
+export function workspacePlaytestApprovalPath(workspaceId: string, shouldRevoke = false): string {
     const [owner, repository] = segmentsForWorkspaceId(workspaceId);
     const base = `/api/workspaces/${encodeURIComponent(owner)}/${encodeURIComponent(repository)}/playtesting-approval`;
-    return revoke ? `${base}/revoke` : base;
+    return shouldRevoke ? `${base}/revoke` : base;
 }
 
 /**

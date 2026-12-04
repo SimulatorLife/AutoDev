@@ -209,7 +209,7 @@ A caller that pointed the command at its own codex home or its own router
 log is asking about that machine, not about the running Runtime, so the API
 would answer a different question.
 */
-function needsLocalEngine(options: DiagnosticsCliOptions): boolean {
+function requiresLocalEngine(options: DiagnosticsCliOptions): boolean {
     return options.offline || options.customPaths;
 }
 
@@ -320,7 +320,7 @@ export async function runDiagnosticsCommand(argv: readonly string[]): Promise<nu
         writeErrorLine("autodev diagnostics: not a valid session identity.");
         return 2;
     }
-    if (!needsLocalEngine(options)) {
+    if (!requiresLocalEngine(options)) {
         const path = controlApiQueryPath(options);
         if (path) {
             const answer = await readControlApi(options, path);

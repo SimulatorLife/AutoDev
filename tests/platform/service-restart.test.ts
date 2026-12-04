@@ -6,7 +6,7 @@ import test from "node:test";
 import { LABEL_AUTODEV_CONSOLE } from "@simulatorlife/autodev-runtime/platform/console-ensure";
 import {
     assessRouterIngress,
-    ingressReleaseNeedsReplacement,
+    doesIngressReleaseNeedReplacement,
     type KillSignal,
     LABEL_MODEL_ROUTER,
     LABEL_OPENCLI_PROXY,
@@ -1173,20 +1173,20 @@ test("installer compares serving ingress release rather than its active worker",
             rollbackGenerationId: null,
             ready: true,
             generations: []
-        } satisfies Parameters<typeof ingressReleaseNeedsReplacement>[0];
-        assert.equal(await ingressReleaseNeedsReplacement(status, workerOnly.release, workerOnly.tree), false);
-        assert.equal(await ingressReleaseNeedsReplacement(status, changed.release, changed.tree), true);
+        } satisfies Parameters<typeof doesIngressReleaseNeedReplacement>[0];
+        assert.equal(await doesIngressReleaseNeedReplacement(status, workerOnly.release, workerOnly.tree), false);
+        assert.equal(await doesIngressReleaseNeedReplacement(status, changed.release, changed.tree), true);
         assert.equal(
-            await ingressReleaseNeedsReplacement({ ...status, ingressReleaseName: changed.release.name }, changed.release, changed.tree),
+            await doesIngressReleaseNeedReplacement({ ...status, ingressReleaseName: changed.release.name }, changed.release, changed.tree),
             false
         );
-        assert.equal(await ingressReleaseNeedsReplacement({ ...status, ingressReleaseName: null }, changed.release, changed.tree), true);
+        assert.equal(await doesIngressReleaseNeedReplacement({ ...status, ingressReleaseName: null }, changed.release, changed.tree), true);
         await assert.rejects(
-            ingressReleaseNeedsReplacement({ ...status, ingressReleaseName: "../invalid" }, changed.release, changed.tree),
+            doesIngressReleaseNeedReplacement({ ...status, ingressReleaseName: "../invalid" }, changed.release, changed.tree),
             /Invalid serving ingress release identity/u
         );
         writeFileSync(path.join(old.release.directory, "router/shared-state-ipc.ts"), "tampered");
-        await assert.rejects(ingressReleaseNeedsReplacement(status, changed.release, changed.tree), /content does not match/u);
+        await assert.rejects(doesIngressReleaseNeedReplacement(status, changed.release, changed.tree), /content does not match/u);
     } finally {
         rmSync(root, { recursive: true, force: true });
     }

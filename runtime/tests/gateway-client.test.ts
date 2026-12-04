@@ -100,7 +100,7 @@ test(
         const client = new Client({ name: "gateway-adapter-test", version: "1" });
         try {
             await client.connect(transport, { timeout: 5000 });
-            const call = (fail: boolean) => client.callTool({ name: "fixture", arguments: { fail } });
+            const call = (shouldFail: boolean) => client.callTool({ name: "fixture", arguments: { fail: shouldFail } });
             assert.match(JSON.stringify(await call(false)), /fixture/u);
             await assert.rejects(
                 call(true),

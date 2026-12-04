@@ -102,9 +102,9 @@ export function renderBridgeMcpCatalogue(source: string): string {
     return `${JSON.stringify(catalogue, null, 2)}\n`;
 }
 
-export function runBridgeMcpCatalogue(source: string, output: string, check = false): number {
+export function runBridgeMcpCatalogue(source: string, output: string, shouldCheck = false): number {
     const rendered = renderBridgeMcpCatalogue(source);
-    if (check) {
+    if (shouldCheck) {
         if (existsSync(output) && !lstatSync(output).isSymbolicLink() && readFileSync(output, "utf8") === rendered) {
             writeLine(`ok bridge MCP catalogue ${output}`);
             return 0;

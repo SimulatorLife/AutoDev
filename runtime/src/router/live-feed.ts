@@ -124,9 +124,9 @@ export class LiveFeedRecorder {
         return event;
     }
 
-    getRecentEvents(reversed = true, includeAgentCorrelation = false): LiveFeedEvent[] {
-        const events = reversed ? [...this.events].reverse() : [...this.events];
-        if (includeAgentCorrelation) return events.map((event) => ({ ...event }));
+    getRecentEvents(isReversed = true, shouldIncludeAgentCorrelation = false): LiveFeedEvent[] {
+        const events = isReversed ? [...this.events].reverse() : [...this.events];
+        if (shouldIncludeAgentCorrelation) return events.map((event) => ({ ...event }));
         return events.map(({ agent: _agent, ...event }) => event);
     }
 

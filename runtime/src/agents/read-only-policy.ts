@@ -798,7 +798,7 @@ A bare name is resolved through `PATH`, which the agent cannot change for
 its own shell -- an environment override is refused separately -- and a path
 has to be in a system directory the agent cannot write to.
 */
-function commandPathIsTrusted(command: string): boolean {
+function isCommandPathTrusted(command: string): boolean {
     if (!command.includes("/")) return true;
     return TRUSTED_COMMAND_PREFIXES.some((prefix) => command.startsWith(prefix));
 }
@@ -819,7 +819,7 @@ Whether a positional argument list matches a subcommand's reading rule.
 
 The list is the arguments after the subcommand, with the flags removed.
 */
-function positionalArgumentsMatch(positionals: readonly string[], rule: GitSubcommandRule | GhSubcommandRule): boolean {
+function doesPositionalsMatchRule(positionals: readonly string[], rule: GitSubcommandRule | GhSubcommandRule): boolean {
     if (rule.verbsAreArguments) {
         return positionals.length <= rule.maxArguments && (positionals.length > 0 || rule.bareAllowed);
     }
@@ -948,7 +948,7 @@ export function gitSubcommand(arguments_: readonly string[]): string | undefined
     return positionalArguments(splitGitGlobalOptions(arguments_).rest)[0];
 }
 
-export function gitCommandIsReadOnly(arguments_: readonly string[]): boolean {
+export function isGitCommandReadOnly(arguments_: readonly string[]): boolean {
     const { globals, rest } = splitGitGlobalOptions(arguments_);
     for (const option of globals) {
         // An option may carry its value attached (`--exec-path=/tmp`), so the
@@ -966,7 +966,7 @@ export function gitCommandIsReadOnly(arguments_: readonly string[]): boolean {
     const listOnly = LIST_ONLY_GIT_SUBCOMMANDS[subcommand];
     if (listOnly) {
         const valueFlags = GIT_SUBCOMMAND_VALUE_FLAGS[subcommand] ?? [];
-        return positionalArgumentsMatch(positionalArguments(positionals.slice(1), valueFlags), listOnly);
+        return doesPositionalsMatchRule(positionalArguments(positionals.slice(1), valueFlags), listOnly);
     }
     return READ_ONLY_GIT_SUBCOMMANDS.has(subcommand);
 }
@@ -974,14 +974,14 @@ export function gitCommandIsReadOnly(arguments_: readonly string[]): boolean {
 /**
 Whether a `gh` invocation only reads.
 */
-export function ghCommandIsReadOnly(arguments_: readonly string[]): boolean {
+export function isGhCommandReadOnly(arguments_: readonly string[]): boolean {
     if (hasFlag(arguments_, GH_WRITE_FLAGS)) return false;
     const positionals = positionalArguments(arguments_, GH_VALUE_FLAGS);
     const subcommand = positionals[0];
     if (subcommand === undefined) return false;
     const rule = GH_SUBCOMMANDS[subcommand];
     if (!rule) return false;
-    return positionalArgumentsMatch(positionals.slice(1), rule);
+    return doesPositionalsMatchRule(positionals.slice(1), rule);
 }
 
 /**
@@ -990,7 +990,7 @@ Whether a `curl` invocation only reads.
 The request method decides whether it writes: a GET or a HEAD reads, and
 anything else writes to the remote. A body flag implies a POST.
 */
-export function curlCommandIsReadOnly(arguments_: readonly string[]): boolean {
+export function isCurlCommandReadOnly(arguments_: readonly string[]): boolean {
     if (hasFlag(arguments_, CURL_OUTPUT_FLAGS) || hasFlag(arguments_, CURL_WRITE_FLAGS)) return false;
     for (let index = 0; index < arguments_.length; index += 1) {
         const argument = arguments_[index];
@@ -1028,7 +1028,7 @@ const SAFE_NPM_FLAGS: ReadonlySet<string> = new Set([
 Whether an `npm` invocation strictly inspects package metadata or dependency
 trees without writing files or overriding config/prefix paths.
 */
-export function npmCommandIsReadOnly(arguments_: readonly string[]): boolean {
+export function isNpmCommandReadOnly(arguments_: readonly string[]): boolean {
     const subcommand = arguments_[0];
     if (subcommand === undefined || !READ_ONLY_NPM_SUBCOMMANDS.has(subcommand)) return false;
     let hasTarget = subcommand === "list" || subcommand === "ls";
@@ -1075,7 +1075,7 @@ Whether a `sed` invocation is strictly a line-range print inspection.
 Rejects `-i`/`--in-place`, `-f`/`--file`, unknown flags, and any script that
 goes beyond printing (`p`), quitting (`q`), or printing line numbers (`=`).
 */
-export function sedCommandIsReadOnly(arguments_: readonly string[]): boolean {
+export function isSedCommandReadOnly(arguments_: readonly string[]): boolean {
     let script: string | null = null;
     let isEndOfFlags = false;
     for (let index = 0; index < arguments_.length; index += 1) {
@@ -1206,7 +1206,7 @@ function xargsTargetIsReadOnly(target: string | undefined): {
             why: "it sets an environment variable, which can change what `xargs` runs"
         };
     }
-    if (!commandPathIsTrusted(target)) {
+    if (!isCommandPathTrusted(target)) {
         return { ok: false, why: "it runs a program by path from `xargs`" };
     }
     const targetName = target.slice(target.lastIndexOf("/") + 1);
@@ -1235,23 +1235,23 @@ function xargsCommandIsReadOnly(arguments_: readonly string[]): {
 
 const SPECIALIZED_COMMAND_EVALUATORS: Readonly<Record<string, CommandEvaluator>> = {
     git: (arguments_) => ({
-        ok: gitCommandIsReadOnly(arguments_),
+        ok: isGitCommandReadOnly(arguments_),
         why: "git writes"
     }),
     gh: (arguments_) => ({
-        ok: ghCommandIsReadOnly(arguments_),
+        ok: isGhCommandReadOnly(arguments_),
         why: "gh writes"
     }),
     curl: (arguments_) => ({
-        ok: curlCommandIsReadOnly(arguments_),
+        ok: isCurlCommandReadOnly(arguments_),
         why: "curl writes"
     }),
     sed: (arguments_) => ({
-        ok: sedCommandIsReadOnly(arguments_),
+        ok: isSedCommandReadOnly(arguments_),
         why: "sed can write or execute commands unless restricted to line-range printing"
     }),
     npm: (arguments_) => ({
-        ok: npmCommandIsReadOnly(arguments_),
+        ok: isNpmCommandReadOnly(arguments_),
         why: "npm writes or executes scripts unless restricted to read-only package inspection"
     }),
     xargs: xargsCommandIsReadOnly
@@ -1276,7 +1276,7 @@ function segmentIsReadOnly(segment: string, depth: number): { ok: boolean; why: 
             why: "it sets an environment variable, which can change what the command runs"
         };
 
-    if (!commandPathIsTrusted(command))
+    if (!isCommandPathTrusted(command))
         return {
             ok: false,
             why: "it runs a program by path, and the agent can write the directories it may run from"

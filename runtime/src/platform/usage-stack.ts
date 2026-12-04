@@ -23,7 +23,7 @@ import path from "node:path";
 import { writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { runCommand, runCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess";
 
-import { waitForProbe } from "../shared/bounded-wait.ts";
+import { didWaitForProbe } from "../shared/bounded-wait.ts";
 import { httpHealthProbe } from "./health-probe.ts";
 import { sleep } from "./sleep.ts";
 
@@ -132,12 +132,12 @@ function defaultDependencies(): UsageStackDependencies {
     };
 }
 
-function commandSucceeded(result: UsageStackCommandResult): boolean {
+function didCommandSucceed(result: UsageStackCommandResult): boolean {
     return result.error === undefined && result.status === 0;
 }
 
-function dockerInfo(dependencies: UsageStackDependencies, options: UsageStackOptions): boolean {
-    return commandSucceeded(
+function isDockerEngineReady(dependencies: UsageStackDependencies, options: UsageStackOptions): boolean {
+    return didCommandSucceed(
         dependencies.runCommand("docker", ["info"], {
             cwd: options.repositoryRoot,
             stdio: "ignore",
@@ -146,10 +146,10 @@ function dockerInfo(dependencies: UsageStackDependencies, options: UsageStackOpt
     );
 }
 
-function waitForDockerEngine(dependencies: UsageStackDependencies, options: UsageStackOptions): Promise<boolean> {
-    return waitForProbe(
+function didWaitForDockerEngine(dependencies: UsageStackDependencies, options: UsageStackOptions): Promise<boolean> {
+    return didWaitForProbe(
         {
-            probe: () => Promise.resolve(dockerInfo(dependencies, options)),
+            probe: () => Promise.resolve(isDockerEngineReady(dependencies, options)),
             sleep: dependencies.sleep
         },
         DOCKER_READY_TIMEOUT_MS
@@ -186,7 +186,7 @@ export function desktopLaunchEnvironment(callerEnvironment: NodeJS.ProcessEnv): 
 }
 
 async function ensureDockerEngine(dependencies: UsageStackDependencies, options: UsageStackOptions): Promise<void> {
-    if (dockerInfo(dependencies, options)) return;
+    if (isDockerEngineReady(dependencies, options)) return;
     if (options.platform !== "darwin") {
         throw new Error("Docker Engine is required for OpenLIT Usage. Start Docker, then rerun this command.");
     }
@@ -198,10 +198,10 @@ async function ensureDockerEngine(dependencies: UsageStackDependencies, options:
         timeoutMs: 10_000,
         env: desktopLaunchEnvironment(dependencies.runnerEnv)
     });
-    if (!commandSucceeded(launched)) {
+    if (!didCommandSucceed(launched)) {
         throw new Error("Docker Desktop could not be launched. Install or start Docker Desktop, then rerun this command.");
     }
-    if (!(await waitForDockerEngine(dependencies, options))) {
+    if (!(await didWaitForDockerEngine(dependencies, options))) {
         throw new Error("Docker Desktop did not make Docker Engine ready within 120 seconds. Check Docker Desktop, then rerun this command.");
     }
 }
@@ -237,7 +237,7 @@ export async function ensureUsageStack(options: UsageStackOptions, overrides: Pa
         overrides.runCommand === undefined
             ? await runUsageCommandAsync("bash", [path.join(options.repositoryRoot, "scripts", "openlit", "up.sh")], upOptions)
             : dependencies.runCommand("bash", [path.join(options.repositoryRoot, "scripts", "openlit", "up.sh")], upOptions);
-    if (!commandSucceeded(started)) {
+    if (!didCommandSucceed(started)) {
         const detail = started.error?.message;
         throw new Error(
             detail
@@ -246,7 +246,7 @@ export async function ensureUsageStack(options: UsageStackOptions, overrides: Pa
         );
     }
 
-    const ready = await waitForProbe(
+    const ready = await didWaitForProbe(
         {
             probe: () => isStackReady(dependencies),
             sleep: dependencies.sleep

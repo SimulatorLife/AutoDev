@@ -110,7 +110,7 @@ Process-local commit-idempotency bound. A commit observed by two producers
 const MAX_TRACKED_GIT_COMMITS = 1000;
 const trackedGitCommits = new Set<string>();
 
-function claimGitCommit(commit: string): boolean {
+function didClaimGitCommit(commit: string): boolean {
     if (trackedGitCommits.has(commit)) return false;
     trackedGitCommits.add(commit);
     if (trackedGitCommits.size > MAX_TRACKED_GIT_COMMITS) {
@@ -649,7 +649,7 @@ because the measurement never carries them.
 Returns false when the commit was already recorded, was not measurable, or
 telemetry is unavailable -- so a caller can tell "not counted" from "counted".
 */
-export function recordGitCommit(options: RecordGitCommitOptions): boolean {
+export function didRecordGitCommit(options: RecordGitCommitOptions): boolean {
     if (!options.commit) return false;
     const counters = [options.filesChanged, options.filesAdded, options.filesDeleted, options.linesAdded, options.linesRemoved];
     if (counters.some((value) => !Number.isFinite(value) || value < 0)) {
@@ -662,7 +662,7 @@ export function recordGitCommit(options: RecordGitCommitOptions): boolean {
     // Claim only after the measurement and telemetry sink are usable. A failed
     // or unavailable observation must not consume the commit's one idempotency
     // slot before any counters were emitted.
-    if (!claimGitCommit(options.commit)) return false;
+    if (!didClaimGitCommit(options.commit)) return false;
 
     const attributes: Record<string, string> = metricAttributes({
         // Actor dimensions are only carried when the commit itself established
@@ -693,7 +693,7 @@ export function recordGitCommit(options: RecordGitCommitOptions): boolean {
 /**
 Router event listener for commit observations; this module owns the metric emitter.
 */
-export const observeRouterWorkspaceGitCommits = createRouterWorkspaceGitCommitObserver(recordGitCommit);
+export const observeRouterWorkspaceGitCommits = createRouterWorkspaceGitCommitObserver(didRecordGitCommit);
 
 /**
 Publish one provider hop on the request's own span.
@@ -873,7 +873,7 @@ The skill name is span-only; metric dimensions are the bounded event,
 workspace, and allowlisted agent role. Never attach paths, request IDs,
 read identities, or skill content.
 */
-export function recordSkillReadTelemetry(options: { skill: string; role: string | null; workspace: string | null }): boolean {
+export function didRecordSkillReadTelemetry(options: { skill: string; role: string | null; workspace: string | null }): boolean {
     const name = safeTrim(options.skill);
     if (!name || !SAFE_SKILL_NAME_PATTERN.test(name)) return false;
 

@@ -30,7 +30,7 @@ const ANALYSIS_RUN_COLLATOR = new Intl.Collator(undefined, { numeric: true });
 export async function dispatchAnalystReview(
     workspaceId: string,
     episodeIds: readonly string[],
-    requireFindings: boolean
+    requiresFindings: boolean
 ): Promise<
     | {
           readonly ok: true;
@@ -41,7 +41,7 @@ export async function dispatchAnalystReview(
     const body = new URLSearchParams({
         workspaceId,
         episodeIds: JSON.stringify(episodeIds),
-        requireFindings: requireFindings ? "true" : "false"
+        requireFindings: requiresFindings ? "true" : "false"
     });
     const response = await fetch("/api/playtesting/analyses", {
         method: "POST",

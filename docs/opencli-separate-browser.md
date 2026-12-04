@@ -74,7 +74,7 @@ The foreground lease is required only by the operations that actually use native
 
 Model selection is the subtle case, and it is the one that produced the reported failure. `selectChatGPTModel` tries the reasoning slider and the model menu with native input. AutoDev's patch catches exactly the visibility refusal and falls back to the site's own settings API (`user_last_used_model_config`), which needs no visible page -- but only the models that API covers. `advanced`, `pro` and `gpt-5.6-pro` carry a settings-API configuration; `fast`, `balanced` and `very-high`/`xhigh` do not, and for those the visible picker is the only path and the command fails without one. A model switch therefore always takes the foreground, whatever the model.
 
-The requirement is derived from the command (`opencliCommandRequiresForeground`), so a Gemini turn and a plain ChatGPT turn do not take the foreground from each other, and the foreground is released as soon as the prompt has been submitted rather than being held for the whole turn. A background command also waits for the foreground to be free before it replaces a lost tab, because creating a target activates it and would hide the page a native-input turn is holding.
+The requirement is derived from the command (`doesOpencliCommandRequireForeground`), so a Gemini turn and a plain ChatGPT turn do not take the foreground from each other, and the foreground is released as soon as the prompt has been submitted rather than being held for the whole turn. A background command also waits for the foreground to be free before it replaces a lost tab, because creating a target activates it and would hide the page a native-input turn is holding.
 
 Automated tests cover browser process/readiness, target leasing/replacement,
 per-command endpoint isolation, transport-failure health and recovery, bridge
@@ -343,7 +343,7 @@ Gemini over and over (2026-11-27). Three causes compounded:
    (`Target.createTarget` with `newWindow: true`), five windows for the
    three ChatGPT and one Gemini tabs the routes admit.
 2. Every bridge restart killed that browser and did it again. The
-   SessionStart optional-bridge ensure (`ensureOpencliProxy`) runs
+   SessionStart optional-bridge ensure (`didEnsureOpencliProxy`) runs
    `launchctl kickstart -k` whenever `/health/liveliness` is not 200, and
    health was 503 while the eager start ran and after the operator quit the
    browser ("Dedicated Chromium exited unexpectedly"). The live log held 142

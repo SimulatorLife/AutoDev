@@ -37,7 +37,7 @@ async function postCancel(workspaceId: string, batchId: string): Promise<{ ok: t
 Cancellation is confirmed against a server-read status, never against the
 browser's own idea of what the batch was doing a moment ago.
 */
-async function confirmBatchStillRunning(workspaceId: string, batchId: string, expected: ControlApiPlaytestingRunRecord): Promise<boolean> {
+async function isBatchStillRunning(workspaceId: string, batchId: string, expected: ControlApiPlaytestingRunRecord): Promise<boolean> {
     if (isTerminal(expected)) {
         return false;
     }
@@ -142,7 +142,7 @@ export function PlaytestingLiveRuns({
             try {
                 // Confirm against a fresh server read before mutating, so a batch that
                 // finished between polls is not cancelled as if it were live.
-                const stillRunning = await confirmBatchStillRunning(workspaceId, batchId, known.record);
+                const stillRunning = await isBatchStillRunning(workspaceId, batchId, known.record);
                 if (!stillRunning) {
                     setActionError("The batch is no longer running, so it was not cancelled. Refresh to see its final status.");
                     refresh();

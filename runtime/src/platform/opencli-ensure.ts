@@ -5,14 +5,14 @@ import path from "node:path";
 
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { parseNonNegativeInteger } from "@simulatorlife/autodev-runtime/shared/env";
+import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { findOpencliCommand } from "@simulatorlife/autodev-runtime/shared/executables";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 
-import { waitForProbe } from "../shared/bounded-wait.ts";
+import { didWaitForProbe } from "../shared/bounded-wait.ts";
 import { httpHealthProbe } from "./health-probe.ts";
 import { LaunchdClient } from "./macos/launchd.ts";
 import { sleep } from "./sleep.ts";
-import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 
 export const OPENCLI_PROXY_LABEL = "com.codex.opencli-proxy";
 export const OPENCLI_PROXY_PORT = 4004;
@@ -78,7 +78,7 @@ export function defaultOpencliEnsureDependencies(options: Pick<OpencliEnsureOpti
 /**
 Best-effort: opencli serves `github-worker` web automation tasks.
 */
-export async function ensureOpencliProxy(
+export async function didEnsureOpencliProxy(
     options: OpencliEnsureOptions = resolveOpencliEnsureOptions(),
     dependencies: OpencliEnsureDependencies = defaultOpencliEnsureDependencies(options)
 ): Promise<boolean> {
@@ -92,13 +92,13 @@ export async function ensureOpencliProxy(
       best effort
       */
         }
-        return waitForProbe(dependencies, options.readyTimeoutMs);
+        return didWaitForProbe(dependencies, options.readyTimeoutMs);
     }
 
     if (existsSync(options.plist)) {
         try {
             dependencies.launchd.bootstrap(options.plist);
-            if (await waitForProbe(dependencies, options.readyTimeoutMs)) return true;
+            if (await didWaitForProbe(dependencies, options.readyTimeoutMs)) return true;
         } catch {
             /*
       fall through to the sandbox fallback
@@ -108,13 +108,13 @@ export async function ensureOpencliProxy(
 
     if (existsSync(options.launcher)) {
         dependencies.startFallback(options.launcher, options.logPath);
-        return waitForProbe(dependencies, options.readyTimeoutMs);
+        return didWaitForProbe(dependencies, options.readyTimeoutMs);
     }
     return false;
 }
 
 if (isEntryPoint(import.meta.url)) {
-    ensureOpencliProxy()
+    didEnsureOpencliProxy()
         .then((ready) => {
             if (!ready) writeErrorLine("opencli runner did not become ready; router will route around it.");
             process.exitCode = ready ? 0 : 1;

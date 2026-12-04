@@ -3,7 +3,7 @@ import { once } from "node:events";
 import type { Server } from "node:http";
 import test from "node:test";
 
-import { handlePlaytestingControlApiRequest } from "../src/control-api/playtesting.ts";
+import { didHandlePlaytestingControlApiRequest } from "../src/control-api/playtesting.ts";
 import { warmupDefaultPlaytestingRepository } from "../src/control-api/request-handler.ts";
 import { startRouterServer } from "../src/router/server.ts";
 import { makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
@@ -12,7 +12,7 @@ test("GET-only Playtesting readiness drains a rejected request body", async () =
     const requestBody = makeRequest("POST", "/control/playtesting/readiness?workspaceId=fixture/game", { ignored: "body" });
     const bodyConsumed = once(requestBody, "end");
     const response = responseRecorder();
-    await handlePlaytestingControlApiRequest(requestBody, response, "/control/playtesting/readiness", { actor: "warmup-viewer", role: "viewer" });
+    await didHandlePlaytestingControlApiRequest(requestBody, response, "/control/playtesting/readiness", { actor: "warmup-viewer", role: "viewer" });
     await bodyConsumed;
     assert.equal(response.statusCode, 405);
     assert.equal(response.headers.allow, "GET");
@@ -24,7 +24,7 @@ test("GET-only Playtesting routes drain rejected request bodies", async () => {
         const incoming = makeRequest("POST", url, { ignored: "body" });
         const drained = once(incoming, "end");
         const response = responseRecorder();
-        await handlePlaytestingControlApiRequest(incoming, response, pathname, {
+        await didHandlePlaytestingControlApiRequest(incoming, response, pathname, {
             actor: "warmup-viewer",
             role: "viewer"
         });
@@ -136,7 +136,7 @@ test("router startup warms the shared Playtesting schema without blocking other 
         assert.equal(providersResponse.status, 200);
 
         const pendingReadinessResponse = responseRecorder();
-        await handlePlaytestingControlApiRequest(
+        await didHandlePlaytestingControlApiRequest(
             makeRequest("GET", "/control/playtesting/readiness?workspaceId=fixture/game"),
             pendingReadinessResponse,
             "/control/playtesting/readiness",
@@ -147,7 +147,7 @@ test("router startup warms the shared Playtesting schema without blocking other 
         assert.equal((responseBody(pendingReadinessResponse) as { status: string }).status, "initializing");
 
         const pendingReadResponse = responseRecorder();
-        await handlePlaytestingControlApiRequest(
+        await didHandlePlaytestingControlApiRequest(
             makeRequest("GET", "/control/playtesting/batches?workspaceId=fixture/game"),
             pendingReadResponse,
             "/control/playtesting/batches",
@@ -164,7 +164,7 @@ test("router startup warms the shared Playtesting schema without blocking other 
         await startupInitialization.catch(() => undefined);
 
         const failedReadinessResponse = responseRecorder();
-        await handlePlaytestingControlApiRequest(
+        await didHandlePlaytestingControlApiRequest(
             makeRequest("GET", "/control/playtesting/readiness?workspaceId=fixture/game"),
             failedReadinessResponse,
             "/control/playtesting/readiness",
@@ -176,7 +176,7 @@ test("router startup warms the shared Playtesting schema without blocking other 
 
         const failedAttemptQueryCount = clickhouseQueries.length;
         const readRoutePostResponse = responseRecorder();
-        await handlePlaytestingControlApiRequest(
+        await didHandlePlaytestingControlApiRequest(
             makeRequest("POST", "/control/playtesting/readiness?workspaceId=fixture/game"),
             readRoutePostResponse,
             "/control/playtesting/readiness",
@@ -187,7 +187,7 @@ test("router startup warms the shared Playtesting schema without blocking other 
         assert.equal(clickhouseQueries.length, failedAttemptQueryCount);
 
         const viewerRetryResponse = responseRecorder();
-        await handlePlaytestingControlApiRequest(
+        await didHandlePlaytestingControlApiRequest(
             makeRequest("POST", "/control/playtesting/initialize?workspaceId=fixture/game"),
             viewerRetryResponse,
             "/control/playtesting/initialize",
@@ -198,7 +198,7 @@ test("router startup warms the shared Playtesting schema without blocking other 
         assert.equal(clickhouseQueries.length, failedAttemptQueryCount);
 
         const retryResponse = responseRecorder();
-        await handlePlaytestingControlApiRequest(
+        await didHandlePlaytestingControlApiRequest(
             makeRequest("POST", "/control/playtesting/initialize?workspaceId=fixture/game"),
             retryResponse,
             "/control/playtesting/initialize",
@@ -212,7 +212,7 @@ test("router startup warms the shared Playtesting schema without blocking other 
         assert.equal(clickhouseQueries[failedAttemptQueryCount], clickhouseQueries[0], "the retry must repeat Data's schema initialization");
 
         const readyResponse = responseRecorder();
-        await handlePlaytestingControlApiRequest(
+        await didHandlePlaytestingControlApiRequest(
             makeRequest("GET", "/control/playtesting/readiness?workspaceId=fixture/game"),
             readyResponse,
             "/control/playtesting/readiness",
@@ -222,7 +222,7 @@ test("router startup warms the shared Playtesting schema without blocking other 
         assert.equal(readyResponse.statusCode, 200);
         assert.equal((responseBody(readyResponse) as { status: string }).status, "ready");
         const retryReadResponse = responseRecorder();
-        await handlePlaytestingControlApiRequest(
+        await didHandlePlaytestingControlApiRequest(
             makeRequest("GET", "/control/playtesting/batches?workspaceId=fixture/game"),
             retryReadResponse,
             "/control/playtesting/batches",

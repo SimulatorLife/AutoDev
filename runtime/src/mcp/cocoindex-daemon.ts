@@ -20,7 +20,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
-import { stopChild, waitForProbe } from "../shared/bounded-wait.ts";
+import { didStopChild, didWaitForProbe } from "../shared/bounded-wait.ts";
 import { resolveCocoIndexBinary } from "../shared/executables.ts";
 import { isUnixSocketListening } from "../shared/unix-socket-ownership.ts";
 
@@ -192,7 +192,7 @@ export function createCocoIndexDaemonSupervisor(
             }
         });
 
-        const isReady = await waitForProbe(
+        const isReady = await didWaitForProbe(
             {
                 probe: async () => {
                     // Check socket before process exit: if another host process won the
@@ -238,7 +238,7 @@ export function createCocoIndexDaemonSupervisor(
         const child = ownedChild;
         ownedChild = null;
         if (child && child.exitCode === null && child.signalCode === null) {
-            await stopChild(child, {
+            await didStopChild(child, {
                 termGraceMs: stopGraceMs,
                 killGraceMs: 1000,
                 group: true

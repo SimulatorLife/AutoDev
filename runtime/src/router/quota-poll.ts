@@ -122,7 +122,7 @@ const CREDENTIAL_GENERATION = /^[a-f0-9]{64}$/u;
 // No-reset evidence must be requalified; Claude is read every five minutes.
 const QUOTA_ROUTING_MAX_AGE_MS = 10 * 60_000;
 
-function retryPending(entry: QuotaAxiEntry, nowMs: number): boolean {
+function isRetryPending(entry: QuotaAxiEntry, nowMs: number): boolean {
     const retryAt = Date.parse(entry.state?.retryAfter ?? "");
     return Number.isFinite(retryAt) && retryAt > nowMs;
 }
@@ -304,7 +304,7 @@ export class QuotaPoll {
   that has not arrived, or its last read is younger than its interval.
   */
     private isWaiting(entry: QuotaAxiEntry, nowMs: number): boolean {
-        if (retryPending(entry, nowMs)) return true;
+        if (isRetryPending(entry, nowMs)) return true;
         const interval = this.intervals[entry.provider] ?? 0;
         const lastRead = this.readAt.get(entry.provider);
         return lastRead !== undefined && nowMs - lastRead < interval;

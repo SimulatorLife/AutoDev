@@ -9,7 +9,7 @@ import { AGENT_ACTIVITY_KINDS, AGENT_ACTIVITY_STATES, agentActivity } from "@sim
 import { getDefaultConcurrencyManager } from "@simulatorlife/autodev-runtime/router/concurrency";
 import { recordRouterEvent } from "@simulatorlife/autodev-runtime/router/events";
 import { agentsStatus, resetRouterTelemetry } from "@simulatorlife/autodev-runtime/router/http";
-import { loadRouterState } from "@simulatorlife/autodev-runtime/router/persistence";
+import { didLoadRouterState } from "@simulatorlife/autodev-runtime/router/persistence";
 import { getDefaultUsageTracker } from "@simulatorlife/autodev-runtime/router/usage";
 
 type AgentActivityState = (typeof AGENT_ACTIVITY_STATES)[number];
@@ -462,7 +462,7 @@ describe("agent reconciliation contract: router event -> usage projection keying
                 }),
                 "utf8"
             );
-            loadRouterState(temporaryFile);
+            didLoadRouterState(temporaryFile);
             const status = getDefaultUsageTracker().usageStatus();
             // Only the event carrying a requestId is keyed into Usage; the
             // null-requestId event is skipped rather than invented an identity.
@@ -518,7 +518,7 @@ describe("agent reconciliation contract: router event -> usage projection keying
                 }),
                 "utf8"
             );
-            loadRouterState(temporaryFile);
+            didLoadRouterState(temporaryFile);
             const status = getDefaultUsageTracker().usageStatus();
             assert.equal(status.byOrigin.subagent?.successes, 1);
             assert.equal(status.byOrigin.direct?.successes, 1);

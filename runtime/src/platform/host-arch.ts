@@ -24,14 +24,14 @@ Intel builds that Rosetta must translate on every cold start.
 export function hostArch(
     platform: NodeJS.Platform = process.platform,
     arch: string = process.arch,
-    appleSilicon: () => boolean = sysctlReportsArm64
+    isAppleSilicon: () => boolean = doesSysctlReportArm64
 ): HostArch {
-    if (arch === "arm64" || (platform === "darwin" && appleSilicon())) return "arm64";
+    if (arch === "arm64" || (platform === "darwin" && isAppleSilicon())) return "arm64";
     if (arch === "x64") return "amd64";
     throw new Error(`unsupported host architecture: ${platform}/${arch}`);
 }
 
-function sysctlReportsArm64(): boolean {
+function doesSysctlReportArm64(): boolean {
     const result = runCommandSync("/usr/sbin/sysctl", ["-n", "hw.optional.arm64"], { stdio: ["ignore", "pipe", "ignore"] });
     return result.status === 0 && result.stdout.trim() === "1";
 }
@@ -65,7 +65,7 @@ export function executableArch(filePath: string): ExecutableArch | null {
     return null;
 }
 
-export function runsNatively(filePath: string, host: HostArch = hostArch()): boolean {
+export function doesRunNatively(filePath: string, host: HostArch = hostArch()): boolean {
     const arch = executableArch(filePath);
     return arch === "universal" || arch === host;
 }
@@ -145,7 +145,7 @@ export function resolveServiceNode({ repositoryRoot, home, environment = process
     for (const candidate of binaries) {
         const identity = probeNode(candidate, repositoryRoot, probeEnvironment);
         if (!identity || !range.test(identity.version)) continue;
-        if (runsNatively(identity.executable, host)) return identity.executable;
+        if (doesRunNatively(identity.executable, host)) return identity.executable;
         fallback ??= identity.executable;
     }
     if (fallback !== null) return fallback;

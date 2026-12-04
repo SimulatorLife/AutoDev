@@ -144,7 +144,7 @@ export function providerModelDiscoveryPersistenceSnapshot(): unknown {
 /**
 Restore a bounded cache; Runtime will expose it as stale until refresh succeeds.
 */
-export function restoreProviderModelDiscoveryPersistence(value: unknown): boolean {
+export function didRestoreProviderModelDiscoveryPersistence(value: unknown): boolean {
     persistedProviderModels.clear();
     isInvalidPersistedProviderModels = false;
     if (value === null || value === undefined) return true;
@@ -587,7 +587,7 @@ export function parseCodexModelList(payload: unknown): readonly ProviderModelDis
     });
 }
 
-function codexRouteUsesAccountBackend(): boolean {
+function doesCodexRouteUseAccountBackend(): boolean {
     const route = ROUTES.find((candidate) => candidate.provider === "codex");
     if (!route) return false;
     try {
@@ -607,7 +607,7 @@ export async function discoverCodexModels(
     loadAuth: typeof loadCodexAuth = loadCodexAuth,
     parentSignal?: AbortSignal
 ): Promise<readonly ProviderModelDiscoveryItem[]> {
-    if (!codexRouteUsesAccountBackend()) {
+    if (!doesCodexRouteUseAccountBackend()) {
         throw new Error("Codex route is not the account backend used for provider model discovery.");
     }
     const timeout = AbortSignal.timeout(PROVIDER_API_DISCOVERY_TIMEOUT_MS);

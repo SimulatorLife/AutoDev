@@ -18,7 +18,7 @@ settled first (fulfilled or rejected, the rejection is not surfaced), `false`
 when the bound elapsed. The timer is always cancelled and never keeps the
 process alive.
 */
-export async function settledWithin(work: PromiseLike<unknown>, milliseconds: number): Promise<boolean> {
+export async function didSettleWithin(work: PromiseLike<unknown>, milliseconds: number): Promise<boolean> {
     const timer = new AbortController();
     try {
         return await Promise.race([
@@ -81,7 +81,7 @@ the last sleep still counts. Individual probes must be bounded by their
 owner; the last probe may finish after the wait budget. An invalid budget is
 a configuration error.
 */
-export async function waitForProbe(dependencies: ProbeWaitDependencies, timeoutMs: number): Promise<boolean> {
+export async function didWaitForProbe(dependencies: ProbeWaitDependencies, timeoutMs: number): Promise<boolean> {
     if (!Number.isFinite(timeoutMs) || timeoutMs < 0) {
         throw new RangeError("Readiness timeout must be finite and nonnegative.");
     }
@@ -107,9 +107,9 @@ Signal a child, or its whole POSIX process group when it leads one, so a
 wrapper never orphans its children. Falls back to the direct child when the
 group is gone.
 */
-export function signalChild(child: ChildProcess, signal: NodeJS.Signals, group: boolean): void {
+export function signalChild(child: ChildProcess, signal: NodeJS.Signals, isGroup: boolean): void {
     if (hasExited(child)) return;
-    if (group && process.platform !== "win32" && typeof child.pid === "number") {
+    if (isGroup && process.platform !== "win32" && typeof child.pid === "number") {
         try {
             process.kill(-child.pid, signal);
             return;
@@ -143,13 +143,13 @@ export interface StopChildOptions {
 SIGTERM, then SIGKILL after the grace, waiting at most the kill grace for the
 exit. Resolves `true` when the child was observed to have exited.
 */
-export async function stopChild(child: ChildProcess, options: StopChildOptions): Promise<boolean> {
+export async function didStopChild(child: ChildProcess, options: StopChildOptions): Promise<boolean> {
     if (hasExited(child)) return true;
     const group = options.group ?? false;
     const exited = once(child, "exit");
     signalChild(child, "SIGTERM", group);
-    if ((await settledWithin(exited, options.termGraceMs)) || hasExited(child)) return true;
+    if ((await didSettleWithin(exited, options.termGraceMs)) || hasExited(child)) return true;
     signalChild(child, "SIGKILL", group);
-    await settledWithin(exited, options.killGraceMs);
+    await didSettleWithin(exited, options.killGraceMs);
     return hasExited(child);
 }

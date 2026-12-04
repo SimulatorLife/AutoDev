@@ -7,13 +7,14 @@ import { fileURLToPath } from "node:url";
 import { isRecord, type QuotaAxiReport } from "@simulatorlife/autodev-core";
 import { agentActivity } from "@simulatorlife/autodev-runtime/agents";
 import { getDefaultRouterLifecycle } from "@simulatorlife/autodev-runtime/router/lifecycle";
-import { loadRouterState, persistRouterStateNow, scheduleRouterStatePersist } from "@simulatorlife/autodev-runtime/router/persistence";
+import { didLoadRouterState, persistRouterStateNow, scheduleRouterStatePersist } from "@simulatorlife/autodev-runtime/router/persistence";
 import { getDefaultUsageTracker } from "@simulatorlife/autodev-runtime/router/usage";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
+import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { runCommand } from "@simulatorlife/autodev-runtime/shared/subprocess";
 
-import { handleControlApiDiagnosticsRequest, setControlApiDiagnosticsRouterStatusSource } from "../control-api/diagnostics.ts";
+import { didHandleControlApiDiagnosticsRequest, setControlApiDiagnosticsRouterStatusSource } from "../control-api/diagnostics.ts";
 import {
     didHandleControlApiRequest,
     getControlApiAvailability,
@@ -29,7 +30,7 @@ import { shutdownDefaultPlaytestRunControl } from "../playtesting/run-control-se
 import { claudeQuotaAxiEnvironment } from "../providers/claude-credential.ts";
 import { createProviderCliVersionService } from "../providers/cli-versions.ts";
 import { createProviderModelDiscoveryService } from "../providers/model-discovery.ts";
-import { settledWithin } from "../shared/bounded-wait.ts";
+import { didSettleWithin } from "../shared/bounded-wait.ts";
 import { findAgyBinary, findClaudeBinary } from "../shared/executables.ts";
 import { resolveRuntimePackageManifest } from "../shared/runtime-source-root.ts";
 import { operatorRecoveryRequestSchema } from "../shared/xacpx-recovery-contract.ts";
@@ -43,7 +44,6 @@ import { isClientDisconnectError, ROUTER_INSTANCE_ID, transportErrorInfo } from 
 import { QUOTA_POLL, quotaAxiArgs as quotaAxiArguments } from "./quota-poll.ts";
 import { ROUTING_POLICY } from "./routing-state.ts";
 import type { SharedRouterStateClient } from "./shared-state-ipc.ts";
-import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 
 const IS_MAIN = isEntryPoint(import.meta.url);
 
@@ -133,7 +133,7 @@ export function createControlApiServer(): Server {
 }
 
 export function startRouterServer(port = PORT, host = HOST): Server {
-    loadRouterState();
+    didLoadRouterState();
     const server = createServer((request, response) => {
         void handle(request, response);
     });
@@ -250,7 +250,7 @@ export function startRouterServer(port = PORT, host = HOST): Server {
     // status from this process rather than calling the router over loopback.
     setControlApiDiagnosticsRouterStatusSource(getRouterStatus);
     setControlApiDiagnosticsHandler((request, response, pathname, codexHome, repositoryRoot) =>
-        handleControlApiDiagnosticsRequest(request, response, pathname, {
+        didHandleControlApiDiagnosticsRequest(request, response, pathname, {
             ...(codexHome !== undefined && { codexHome }),
             ...(repositoryRoot !== undefined && { repositoryRoot })
         })
@@ -296,7 +296,7 @@ export function startRouterServer(port = PORT, host = HOST): Server {
     const settleQuotaRead = async (): Promise<void> => {
         const inFlight = quotaAxiRefresh;
         if (!inFlight) return;
-        await settledWithin(inFlight, QUOTA_READ_SETTLE_MS);
+        await didSettleWithin(inFlight, QUOTA_READ_SETTLE_MS);
     };
 
     const sigtermHandler = (signal: string) => {
@@ -573,10 +573,10 @@ export {
     activeProviderRequests,
     declaredLimit,
     decrementActiveRequests,
-    fallbackable,
     getActiveRequests,
     incrementActiveRequests,
     isClientDisconnectError,
+    isFallbackable,
     ROUTER_INSTANCE_ID
 } from "./proxy.ts";
 export { safeAgentIdentity, safePrivacyWorkspace } from "./usage.ts";
@@ -584,4 +584,4 @@ export { AGENT_ACTIVITY_TTL_MS, agentActivity } from "@simulatorlife/autodev-run
 export { isLoopbackAddress } from "@simulatorlife/autodev-runtime/router/auth";
 export { parseConcurrencyConfig, PROCESS_FALLBACK_SESSION_KEY } from "@simulatorlife/autodev-runtime/router/concurrency";
 export { classifyProviderFailure, recordRouterEvent } from "@simulatorlife/autodev-runtime/router/events";
-export { loadRouterState, persistRouterStateNow, serializeRouterState } from "@simulatorlife/autodev-runtime/router/persistence";
+export { didLoadRouterState, persistRouterStateNow, serializeRouterState } from "@simulatorlife/autodev-runtime/router/persistence";

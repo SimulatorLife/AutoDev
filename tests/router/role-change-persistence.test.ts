@@ -9,7 +9,7 @@ import { join } from "node:path";
 import test from "node:test";
 
 import { didHandleControlApiRequest } from "@simulatorlife/autodev-runtime/control-api";
-import { loadRouterState, setDefaultPersistenceManager } from "@simulatorlife/autodev-runtime/router/persistence";
+import { didLoadRouterState, setDefaultPersistenceManager } from "@simulatorlife/autodev-runtime/router/persistence";
 import { ROUTING_POLICY as routing } from "@simulatorlife/autodev-runtime/router/routing-state";
 
 import { POST as postProviderRole } from "../../console/app/api/providers/[provider]/roles/[role]/route.ts";
@@ -54,7 +54,7 @@ A restart: the routing policy is emptied and read back from the file.
 */
 function restartRouter(): void {
     routing.restoreRuntimeState({});
-    assert.equal(loadRouterState(), true, "the restarted router read its state file");
+    assert.equal(didLoadRouterState(), true, "the restarted router read its state file");
 }
 
 function consoleForm(path: string, fields: Record<string, string>): Request & { nextUrl?: URL } {

@@ -47,7 +47,7 @@ export function keychainAccount(environment: NodeJS.ProcessEnv = process.env): s
     return environment.USER?.trim() || userInfo().username;
 }
 
-export function keychainAvailable(environment: NodeJS.ProcessEnv = process.env, dependencies: KeychainDeps = {}): boolean {
+export function isKeychainAvailable(environment: NodeJS.ProcessEnv = process.env, dependencies: KeychainDeps = {}): boolean {
     if (environment.AUTODEV_DISABLE_KEYCHAIN === "1") return false;
     if (environment.AUTODEV_DISABLE_KEYCHAIN !== "0" && !environment.AUTODEV_KEYCHAIN_FILE?.trim() && process.env.AUTODEV_DISABLE_KEYCHAIN === "1") {
         return false;
@@ -85,7 +85,7 @@ export function readKeychainSecret(
     } = {}
 ): string | null {
     const dependencies = options.deps ?? {};
-    if (!keychainAvailable(environment, dependencies)) return null;
+    if (!isKeychainAvailable(environment, dependencies)) return null;
     const runSecurity = dependencies.runSecurity ?? defaultRunSecurity;
     const extra = keychainFileArguments(environment);
     const attempts: string[][] = [["find-generic-password", "-a", keychainAccount(environment), "-s", service, "-w", ...extra]];
@@ -116,7 +116,7 @@ export function writeKeychainSecret(
     environment: NodeJS.ProcessEnv = process.env,
     dependencies: KeychainDeps = {}
 ): void {
-    if (!keychainAvailable(environment, dependencies)) {
+    if (!isKeychainAvailable(environment, dependencies)) {
         throw new Error(`macOS Keychain is unavailable for storing ${service}`);
     }
     if (!service.trim() || /\s/u.test(service) || hasControlCharacters(service)) {
@@ -153,8 +153,8 @@ export function writeKeychainSecret(
 Delete a generic-password secret from macOS Keychain. Returns `true` if a
 matching item was removed, `false` when no matching item existed.
 */
-export function deleteKeychainSecret(service: string, environment: NodeJS.ProcessEnv = process.env, dependencies: KeychainDeps = {}): boolean {
-    if (!keychainAvailable(environment, dependencies)) return false;
+export function didDeleteKeychainSecret(service: string, environment: NodeJS.ProcessEnv = process.env, dependencies: KeychainDeps = {}): boolean {
+    if (!isKeychainAvailable(environment, dependencies)) return false;
     const runSecurity = dependencies.runSecurity ?? defaultRunSecurity;
     const extra = keychainFileArguments(environment);
     const attempts: string[][] = [

@@ -119,7 +119,7 @@ that owner ID; completed outcomes are also checked for persisted/recovered
 runs. An unrelated active batch must never turn an arbitrary missing URL
 into a perpetual "initializing" state.
 */
-export function activeRunOwnsEpisode(run: PlaytestingActiveRun, episodeId: string): boolean {
+export function doesActiveRunOwnEpisode(run: PlaytestingActiveRun, episodeId: string): boolean {
     if (isTerminal(run.record)) return false;
     if (run.sessions.some((session) => session.episodeId === episodeId)) {
         return true;

@@ -45,19 +45,18 @@ export const playtestBranchLaunchRequestSchema = z.strictObject({
     })
 });
 
+const batchLaunchOperationSchema = z.strictObject({
+    kind: z.literal("batch"),
+    assignments: z.array(batchAssignmentSchema).min(1).max(PLAYTESTS_MAX_BATCH_ASSIGNMENTS)
+});
+
 const adapterLaunchRequestSchema = z.strictObject({
     schema: z.literal(PLAYTEST_LAUNCH_REQUEST_SCHEMA),
     mode: z.literal("adapter-accelerated"),
     workspaceId: workspaceIdSchema,
     requestId: requestIdSchema,
     capabilityRevision: z.string().regex(/^[a-f\d]{64}$/u),
-    operation: z.discriminatedUnion("kind", [
-        z.strictObject({
-            kind: z.literal("batch"),
-            assignments: z.array(batchAssignmentSchema).min(1).max(PLAYTESTS_MAX_BATCH_ASSIGNMENTS)
-        }),
-        playtestBranchLaunchRequestSchema.shape.operation
-    ])
+    operation: z.discriminatedUnion("kind", [batchLaunchOperationSchema, playtestBranchLaunchRequestSchema.shape.operation])
 });
 
 export const playtestLaunchRequestSchema = z.discriminatedUnion("mode", [

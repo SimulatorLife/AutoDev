@@ -30,6 +30,7 @@ import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { arePathsOverlapping, isPathWithin, resolvePathWithExistingAncestor } from "@simulatorlife/autodev-data/files";
 import { autodevRunDirectory } from "@simulatorlife/autodev-runtime/shared/autodev-home";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
+import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 import { gitCommitIdentityEnv } from "@simulatorlife/autodev-runtime/telemetry";
 
@@ -41,7 +42,6 @@ import { type ApprovedCommandScope, commandWorkspaceKey, resolveTrustedExecutabl
 import { startRegistryProxy } from "./commands-registry-proxy.ts";
 import { type CommandWorkspaceLease, createCommandsMcpServer, effectiveCommands } from "./commands-server.ts";
 import { configureCommandExecutionTelemetry, shutdownTelemetry } from "./mcp-telemetry.ts";
-import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 
 /**
 The environment variable that names the role this server serves.
@@ -198,9 +198,9 @@ Validate state directories using the same ownership and physical-path rules
 for leases, scratch and cache. A Runtime run directory may be readable by
 other users, but never writable by them; command-private children are 0700.
 */
-function commandDirectoryIdentity(directory: string, privateDirectory: boolean) {
+function commandDirectoryIdentity(directory: string, isPrivateDirectory: boolean) {
     const stat = lstatSync(directory);
-    if (!stat.isDirectory() || (stat.mode & (privateDirectory ? 0o077 : 0o022)) !== 0 || (process.getuid && stat.uid !== process.getuid())) {
+    if (!stat.isDirectory() || (stat.mode & (isPrivateDirectory ? 0o077 : 0o022)) !== 0 || (process.getuid && stat.uid !== process.getuid())) {
         throw new CommandsAdmissionError("Command state directory must be private and must not redirect.");
     }
     return stat;
@@ -226,9 +226,9 @@ function ensureCommandRunDirectory(runDirectory: string, workspace?: string): st
     return physicalRun;
 }
 
-function sameDirectory(directory: string, identity: ReturnType<typeof commandDirectoryIdentity>, privateDirectory = false): boolean {
+function isSameDirectory(directory: string, identity: ReturnType<typeof commandDirectoryIdentity>, isPrivateDirectory = false): boolean {
     try {
-        const current = commandDirectoryIdentity(directory, privateDirectory);
+        const current = commandDirectoryIdentity(directory, isPrivateDirectory);
         return realpathSync(directory) === directory && current.dev === identity.dev && current.ino === identity.ino;
     } catch {
         return false;
@@ -286,7 +286,7 @@ const LEASE_START_VALUE = /^[^\r\n=]{1,128}$/u;
 const MAX_LEASE_BYTES = 1024;
 const LEASE_RECOVERY_SUFFIX = ".recovery";
 
-function leaseRecoveryGuardPresent(lockPath: string): boolean {
+function hasLeaseRecoveryGuard(lockPath: string): boolean {
     try {
         lstatSync(`${lockPath}${LEASE_RECOVERY_SUFFIX}`);
         return true;
@@ -524,7 +524,7 @@ Anything unproven leaves the lease in place: an uncertain overlap between two
 commands is worse than a workspace that stays closed until the operator has
 looked at it.
 */
-function removeObservedLease(lockPath: string, snapshot: CommandLeaseSnapshot): boolean {
+function didRemoveObservedLease(lockPath: string, snapshot: CommandLeaseSnapshot): boolean {
     // Exclusive recovery ownership serializes automatic reclaim and operator
     // release. Otherwise two reclaimers could both check an old inode, then
     // the slower unlink could remove a newly acquired lease. Normal command
@@ -566,7 +566,7 @@ function removeObservedLease(lockPath: string, snapshot: CommandLeaseSnapshot): 
 
 function reclaimAbandonedLease(lockPath: string): void {
     const snapshot = readLeaseSnapshot(lockPath);
-    if (snapshot && assessLease(snapshot.record).state === "abandoned") removeObservedLease(lockPath, snapshot);
+    if (snapshot && assessLease(snapshot.record).state === "abandoned") didRemoveObservedLease(lockPath, snapshot);
 }
 
 /**
@@ -596,7 +596,7 @@ export function createWorkspaceLease(
     settled lock safely so the live scheduler can resume admitting work.
     */
         reconcileSettled(): boolean {
-            if (!sameDirectory(physicalRun, runIdentity)) return false;
+            if (!isSameDirectory(physicalRun, runIdentity)) return false;
             const snapshot = readLeaseSnapshot(lockPath);
             if (!snapshot) {
                 try {
@@ -646,13 +646,13 @@ export function createWorkspaceLease(
                     }
                 }
             }
-            return assessment.state === "abandoned" && removeObservedLease(lockPath, snapshot);
+            return assessment.state === "abandoned" && didRemoveObservedLease(lockPath, snapshot);
         },
         describeBlock(): string {
-            if (!sameDirectory(physicalRun, runIdentity)) return "Command state directory changed; execution refused.";
+            if (!isSameDirectory(physicalRun, runIdentity)) return "Command state directory changed; execution refused.";
             const snapshot = readLeaseSnapshot(lockPath);
             const assessment = assessLease(snapshot?.record ?? null);
-            if (leaseRecoveryGuardPresent(lockPath))
+            if (hasLeaseRecoveryGuard(lockPath))
                 return "Workspace lease recovery is already in progress or was interrupted; inspect it with autodev lease list.";
             if (assessment.settlement === "uncertain")
                 return "Workspace command cleanup is uncertain; inspect the retained lease with autodev lease list.";
@@ -670,7 +670,7 @@ export function createWorkspaceLease(
             return `Workspace lease could not be acquired safely (settlement: ${assessment.settlement}). ${recoveryHint}`;
         },
         tryAcquire(): CommandWorkspaceLease | null {
-            if (!sameDirectory(physicalRun, runIdentity)) return null;
+            if (!isSameDirectory(physicalRun, runIdentity)) return null;
             let descriptor = openLease(lockPath);
             if (descriptor === null) {
                 // The lease exists. Only recorded settlement and dead holder/root
@@ -705,7 +705,7 @@ export function createWorkspaceLease(
                         throw new Error("Cannot record the command process.");
                     // Refuse launch if the guard was replaced while preparing inputs.
                     const current = lstatSync(lockPath);
-                    if (!sameDirectory(physicalRun, runIdentity) || current.dev !== identity.dev || current.ino !== identity.ino)
+                    if (!isSameDirectory(physicalRun, runIdentity) || current.dev !== identity.dev || current.ino !== identity.ino)
                         throw new Error("Command recovery guard identity changed before launch.");
                     let commandStart: string | null = null;
                     try {
@@ -717,20 +717,20 @@ export function createWorkspaceLease(
                     recordLeaseTransition(descriptor, `${LEASE_COMMAND_KEY}=${pid}\n${startLine}`);
                     isCommandRecorded = true;
                 },
-                release(cleanupVerified = true): void {
+                release(isCleanupVerified = true): void {
                     if (isReleased) return;
                     isReleased = true;
                     try {
                         // Never mark uncertain cleanup as settled, even when the root
                         // has already exited. Close the descriptor but retain the lock.
-                        const marker = cleanupVerified ? LEASE_SETTLED_KEY : LEASE_UNCERTAIN_KEY;
+                        const marker = isCleanupVerified ? LEASE_SETTLED_KEY : LEASE_UNCERTAIN_KEY;
                         // Record evidence on the original open inode, even if the
                         // directory was moved. Never remove a replacement guard.
                         recordLeaseTransition(descriptor, `${marker}=1\n`);
-                        if (!sameDirectory(physicalRun, runIdentity)) throw new Error("Command recovery state directory changed.");
+                        if (!isSameDirectory(physicalRun, runIdentity)) throw new Error("Command recovery state directory changed.");
                         const current = lstatSync(lockPath);
                         if (current.dev !== identity.dev || current.ino !== identity.ino) throw new Error("Command recovery guard identity changed.");
-                        if (cleanupVerified) unlinkSync(lockPath);
+                        if (isCleanupVerified) unlinkSync(lockPath);
                     } catch {
                         // The scheduler must distinguish successful settlement from
                         // a missing, replaced or unwritable guard. Do not leak paths.
@@ -749,7 +749,7 @@ export function createWorkspaceLease(
 type CommandLeaseActivity = "idle" | "busy" | "unavailable";
 
 function inspectCommandLeaseActivity(lockPath: string, requiresSettlement: boolean): CommandLeaseActivity {
-    if (leaseRecoveryGuardPresent(lockPath)) return "unavailable";
+    if (hasLeaseRecoveryGuard(lockPath)) return "unavailable";
     const snapshot = readLeaseSnapshot(lockPath);
     if (!snapshot) {
         try {
@@ -789,7 +789,7 @@ export function inspectCommandWorkspaceActivity(
             const activity = inspectCommandLeaseActivity(commandWorkspaceLeasePath(physicalRun, key), quarantined.has(workspace));
             if (activity !== "idle") return activity;
         }
-        return sameDirectory(physicalRun, runIdentity) && realpathSync(runDirectory) === physicalRun ? "idle" : "unavailable";
+        return isSameDirectory(physicalRun, runIdentity) && realpathSync(runDirectory) === physicalRun ? "idle" : "unavailable";
     } catch (error) {
         // Only a missing run directory establishes that there was no guard to
         // inspect. An unobservable workspace or a replaced root is different.
@@ -822,7 +822,7 @@ export function inspectCommandLeases(runDirectory: string): CommandLeaseReport[]
         reports.push({
             workspaceKey,
             ...assessment,
-            recoveryGuardPresent: leaseRecoveryGuardPresent(lockPath)
+            recoveryGuardPresent: hasLeaseRecoveryGuard(lockPath)
         });
     }
     return reports.sort((left, right) => LEASE_KEY_ORDER.compare(left.workspaceKey, right.workspaceKey));
@@ -868,10 +868,10 @@ export function releaseCommandLease(
             reason: "the lease cannot be verified as abandoned; release it with --force once you have checked the workspace"
         };
     }
-    if (!removeObservedLease(lockPath, snapshot)) {
+    if (!didRemoveObservedLease(lockPath, snapshot)) {
         return {
             released: false,
-            reason: leaseRecoveryGuardPresent(lockPath)
+            reason: hasLeaseRecoveryGuard(lockPath)
                 ? "lease recovery is in progress or was interrupted"
                 : "the lease changed or could not be safely removed"
         };
@@ -1054,10 +1054,10 @@ export function resolveCommandsScope(options: CommandsServerOptions): ResolvedCo
         isAuthorized() {
             if (
                 !approved.isAuthorized() ||
-                !sameDirectory(runDirectory, runIdentity) ||
-                !sameDirectory(scope.scratch, scratchIdentity, true) ||
-                !sameDirectory(scope.cache, cacheIdentity, true) ||
-                !sameDirectory(taskDirectory, taskIdentity, true)
+                !isSameDirectory(runDirectory, runIdentity) ||
+                !isSameDirectory(scope.scratch, scratchIdentity, true) ||
+                !isSameDirectory(scope.cache, cacheIdentity, true) ||
+                !isSameDirectory(taskDirectory, taskIdentity, true)
             ) {
                 return false;
             }

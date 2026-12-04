@@ -28,7 +28,7 @@ import {
 import { z } from "zod";
 
 import { readProcessStartIdentitySync } from "../mcp/command-process-tree.ts";
-import { isLoopbackAddress, routerAuthorizationValid } from "../router/auth.ts";
+import { isLoopbackAddress, isRouterAuthorizationValid } from "../router/auth.ts";
 import { type ProviderRoute } from "../router/routing.ts";
 import { ROUTES, ROUTING_POLICY } from "../router/routing-state.ts";
 import { hasRoleContract, providerContract } from "../shared/execution-contract.ts";
@@ -42,7 +42,7 @@ import {
     OPENCLI_ROUTER_AUTH_VARIABLE,
     opencliRoleTurnSchema
 } from "./opencli-role.ts";
-import { OPENCLI_SITE_SPECS, OpencliCommandError, opencliCommandRequiresForeground, parseOpencliOutput } from "./opencli-turn.ts";
+import { doesOpencliCommandRequireForeground, OPENCLI_SITE_SPECS, OpencliCommandError, parseOpencliOutput } from "./opencli-turn.ts";
 
 type JsonRecord = Record<string, unknown>;
 
@@ -334,7 +334,7 @@ export function processRunner(
             {
                 // Only the operations that open a menu with a native click need the
                 // browser's foreground; the rest run without it and stay concurrent.
-                requiresVisiblePage: opencliCommandRequiresForeground(args),
+                requiresVisiblePage: doesOpencliCommandRequireForeground(args),
                 shouldOpenPage: existingPageOnly !== true
             }
         );
@@ -399,7 +399,7 @@ export function createOpencliHealthServer(options: OpencliHealthServerOptions): 
         return (
             Boolean(options.roleTurnToken) &&
             isLoopbackAddress(request.socket.remoteAddress) &&
-            routerAuthorizationValid(request, options.roleTurnToken!)
+            isRouterAuthorizationValid(request, options.roleTurnToken!)
         );
     }
 

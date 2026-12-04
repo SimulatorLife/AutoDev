@@ -14,7 +14,7 @@ import path from "node:path";
 
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 
-import { sameXacpxCoordinatorSession } from "../shared/xacpx-coordinator-session.ts";
+import { isSameXacpxCoordinatorSession } from "../shared/xacpx-coordinator-session.ts";
 import { type PinnedSessionRecord, type SessionTurnResult, validateDelegatedRole, validateDelegatedWorkspace } from "./manager.ts";
 import {
     type XacpxPeerRequestRecord,
@@ -153,7 +153,7 @@ function optionalPeerStatus(parameters: Record<string, unknown>, createError: (m
     return value as XacpxPeerRequestStatus;
 }
 
-function targetWorkspaceMatches(requestedWorkspace: string, target: PinnedSessionRecord, boundWorkspaceRoot: string | null): boolean {
+function isTargetWorkspaceMatching(requestedWorkspace: string, target: PinnedSessionRecord, boundWorkspaceRoot: string | null): boolean {
     if (requestedWorkspace === path.basename(target.cwd) || requestedWorkspace === target.cwd) return true;
     if (!path.isAbsolute(requestedWorkspace)) return false;
     try {
@@ -208,14 +208,14 @@ export class PeerDelegationController {
     }
 
     hasActiveExecutions(coordinatorSession: string): boolean {
-        return this.executions.values().some((execution) => sameXacpxCoordinatorSession(execution.coordinator, coordinatorSession));
+        return this.executions.values().some((execution) => isSameXacpxCoordinatorSession(execution.coordinator, coordinatorSession));
     }
 
     async settleExecutions(coordinatorSession: string): Promise<void> {
         await Promise.allSettled(
             this.executions
                 .values()
-                .filter((execution) => sameXacpxCoordinatorSession(execution.coordinator, coordinatorSession))
+                .filter((execution) => isSameXacpxCoordinatorSession(execution.coordinator, coordinatorSession))
                 .map((execution) => execution.finished)
         );
     }
@@ -223,7 +223,7 @@ export class PeerDelegationController {
     snapshot(coordinatorSession: string): XacpxPeerRequestRecord[] {
         return this.records
             .values()
-            .filter((record) => sameXacpxCoordinatorSession(record.coordinator, coordinatorSession))
+            .filter((record) => isSameXacpxCoordinatorSession(record.coordinator, coordinatorSession))
             .toArray();
     }
 
@@ -252,7 +252,7 @@ export class PeerDelegationController {
 
     forget(coordinatorSession: string): void {
         for (const [requestId, record] of this.records) {
-            if (!sameXacpxCoordinatorSession(record.coordinator, coordinatorSession)) continue;
+            if (!isSameXacpxCoordinatorSession(record.coordinator, coordinatorSession)) continue;
             this.records.delete(requestId);
             this.targetSessions.delete(requestId);
         }
@@ -299,7 +299,7 @@ export class PeerDelegationController {
 
     private assertOriginatorAuthorized(originatorAlias: string, coordinatorSession: string): void {
         if (
-            sameXacpxCoordinatorSession(originatorAlias, coordinatorSession) ||
+            isSameXacpxCoordinatorSession(originatorAlias, coordinatorSession) ||
             this.deps.isKnownWorkerOfCoordinator(originatorAlias, coordinatorSession)
         ) {
             return;
@@ -325,7 +325,7 @@ export class PeerDelegationController {
             throw this.deps.createInvalidRequestError(errorMessage(error));
         }
         const workspaceName = path.basename(target.cwd);
-        if (targetWorkspace !== undefined && !targetWorkspaceMatches(targetWorkspace, target, boundRoot)) {
+        if (targetWorkspace !== undefined && !isTargetWorkspaceMatching(targetWorkspace, target, boundRoot)) {
             throw this.deps.createInvalidRequestError(
                 `peer target session "${targetAlias}" is in workspace "${workspaceName}", not "${targetWorkspace}"`
             );
@@ -391,7 +391,7 @@ export class PeerDelegationController {
         const existing = this.records.get(requestId);
         if (existing) {
             if (
-                sameXacpxCoordinatorSession(existing.coordinator, coordinatorSession) &&
+                isSameXacpxCoordinatorSession(existing.coordinator, coordinatorSession) &&
                 existing.originator.alias === originatorAlias &&
                 existing.target.alias === targetAlias &&
                 existing.task === task &&
@@ -455,8 +455,8 @@ export class PeerDelegationController {
                 throw error(`the target session cannot approve a delegation addressed to itself (target=${record.target.alias})`);
             }
             if (
-                !sameXacpxCoordinatorSession(approverAlias, record.coordinator) ||
-                !sameXacpxCoordinatorSession(coordinatorSession, record.coordinator)
+                !isSameXacpxCoordinatorSession(approverAlias, record.coordinator) ||
+                !isSameXacpxCoordinatorSession(coordinatorSession, record.coordinator)
             ) {
                 throw error(`only the record's coordinator can approve peer request "${requestId}" (coordinator=${record.coordinator})`);
             }
@@ -577,10 +577,10 @@ export class PeerDelegationController {
         const callerAlias = requireNonEmptyString(parameters, "callerAlias", error);
         const coordinatorSession = requireNonEmptyString(parameters, "coordinatorSession", error);
         const statusFilter = optionalPeerStatus(parameters, error);
-        const isCoordinatorCaller = sameXacpxCoordinatorSession(callerAlias, coordinatorSession);
+        const isCoordinatorCaller = isSameXacpxCoordinatorSession(callerAlias, coordinatorSession);
         const results: XacpxPeerRequestRecord[] = [];
         for (const record of this.records.values()) {
-            if (!sameXacpxCoordinatorSession(record.coordinator, coordinatorSession)) {
+            if (!isSameXacpxCoordinatorSession(record.coordinator, coordinatorSession)) {
                 continue;
             }
             if (statusFilter !== undefined && record.status !== statusFilter) {
@@ -600,10 +600,10 @@ export class PeerDelegationController {
         const callerAlias = requireNonEmptyString(parameters, "callerAlias", error);
         const coordinatorSession = requireNonEmptyString(parameters, "coordinatorSession", error);
         const record = this.records.get(requestId);
-        if (!record || !sameXacpxCoordinatorSession(record.coordinator, coordinatorSession)) {
+        if (!record || !isSameXacpxCoordinatorSession(record.coordinator, coordinatorSession)) {
             return null;
         }
-        if (sameXacpxCoordinatorSession(callerAlias, coordinatorSession) || this.isParty(record, callerAlias)) {
+        if (isSameXacpxCoordinatorSession(callerAlias, coordinatorSession) || this.isParty(record, callerAlias)) {
             return record;
         }
         return null;

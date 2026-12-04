@@ -11,8 +11,8 @@ import { issueSessionGrant, newGrantSession, SESSION_GRANT_META_KEY } from "../s
 import {
     codeGraphWorkspaceEnvironment,
     codeGraphWorkspaceName,
+    didVerifyCodeGraphWorkspaceListing,
     scopedCodeGraphArguments,
-    verifyCodeGraphWorkspaceListing,
     verifyCodeGraphWorkspaceStats
 } from "../src/shared/code-graph-workspace.ts";
 
@@ -69,19 +69,19 @@ test("CGC namespace is canonical, workspace-specific and overrides inherited sel
         const result = (...paths: string[]) => ({
             content: [{ type: "text", text: JSON.stringify(listing(...paths)) }]
         });
-        assert.equal(verifyCodeGraphWorkspaceListing(a, result(a)), true);
-        assert.equal(verifyCodeGraphWorkspaceListing(a, result()), false);
-        assert.equal(verifyCodeGraphWorkspaceListing(a, { structuredContent: listing(a) }), true);
-        assert.throws(() => verifyCodeGraphWorkspaceListing(a, result(a, b)), /could not be verified/);
-        assert.throws(() => verifyCodeGraphWorkspaceListing(a, result(b)), /could not be verified/);
+        assert.equal(didVerifyCodeGraphWorkspaceListing(a, result(a)), true);
+        assert.equal(didVerifyCodeGraphWorkspaceListing(a, result()), false);
+        assert.equal(didVerifyCodeGraphWorkspaceListing(a, { structuredContent: listing(a) }), true);
+        assert.throws(() => didVerifyCodeGraphWorkspaceListing(a, result(a, b)), /could not be verified/);
+        assert.throws(() => didVerifyCodeGraphWorkspaceListing(a, result(b)), /could not be verified/);
         assert.throws(
             () =>
-                verifyCodeGraphWorkspaceListing(a, {
+                didVerifyCodeGraphWorkspaceListing(a, {
                     content: [{ type: "text", text: "broken" }]
                 }),
             /could not be verified/
         );
-        assert.throws(() => verifyCodeGraphWorkspaceListing(a, { ...result(a), isError: true }), /could not be verified/);
+        assert.throws(() => didVerifyCodeGraphWorkspaceListing(a, { ...result(a), isError: true }), /could not be verified/);
         const stats = (repository: string, files: number) => ({
             content: [
                 {

@@ -50,7 +50,8 @@ function setupCheckout(githubIssues: "disabled" | "review"): {
     readonly configuration: PlaytestGameConfig;
     readonly cleanup: () => void;
 } {
-    const root = mkdtempSync(path.join(realpathSync(tmpdir()), "playtest-issue-drafts-"));
+    const temporaryBase = realpathSync(tmpdir());
+    const root = mkdtempSync(path.join(temporaryBase, "playtest-issue-drafts-"));
     mkdirSync(path.join(root, ".autodev"));
     for (const filename of [
         "playtest.binding.json",
@@ -172,7 +173,8 @@ interface Harness {
 }
 
 async function harness(approved: WorkspacePlaytestApproval, rows: readonly PlaytestFinding[]): Promise<Harness> {
-    const temporaryRoot = realpathSync(mkdtempSync(path.join(tmpdir(), "playtest-issue-drafts-run-")));
+    const temporaryBase = tmpdir();
+    const temporaryRoot = realpathSync(mkdtempSync(path.join(temporaryBase, "playtest-issue-drafts-run-")));
     const artifactsDirectory = path.join(temporaryRoot, "artifacts");
     mkdirSync(artifactsDirectory, { recursive: true });
     const artifacts = new PlaytestArtifactStore({

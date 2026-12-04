@@ -4,7 +4,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "n
 import { join } from "node:path";
 import test from "node:test";
 
-import { launchAgentMatches, renderLaunchAgent } from "@simulatorlife/autodev-runtime/platform/launchagent";
+import { doesLaunchAgentMatch, renderLaunchAgent } from "@simulatorlife/autodev-runtime/platform/launchagent";
 
 import type { ConsoleHealthPayload } from "../../console/app/api/health/route.ts";
 import { withTemporaryDirectory } from "../support/test-helpers.ts";
@@ -86,7 +86,7 @@ test("console LaunchAgent rendering replaces all placeholders without interpolat
             /<key>AUTODEV_CONSOLE_PORT<\/key>\s*<string>4400<\/string>/u,
             "the console port must be rendered as the resolved value, not a template placeholder"
         );
-        assert.equal(launchAgentMatches(plistPath, target, values), true);
+        assert.equal(doesLaunchAgentMatch(plistPath, target, values), true);
     }));
 
 test("console launcher rejects a non-numeric port before starting Next", () =>

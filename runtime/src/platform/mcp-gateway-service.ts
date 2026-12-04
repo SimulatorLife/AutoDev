@@ -74,7 +74,7 @@ import {
 import { mcpRuntimeServersFromGateway, publishedGatewayCallObservations, readMcpGatewayObservations } from "../mcp/gateway-observations.ts";
 import { listPaginatedMcpTools } from "../mcp/tool-discovery.ts";
 import { WORKSPACE_CONTROL_SERVER } from "../mcp/workspace-control.ts";
-import { waitForProbe } from "../shared/bounded-wait.ts";
+import { didWaitForProbe } from "../shared/bounded-wait.ts";
 import { isEntryPoint } from "../shared/entry-point.ts";
 import { resolveCommandOnPath, runtimeBinDirectory } from "../shared/executables.ts";
 import { declaredRoleNames, roleContract } from "../shared/execution-contract.ts";
@@ -88,7 +88,7 @@ import { probeEmptyXacpxPeerList, withXacpxDiscoveryProbe } from "../xacpx/disco
 import { acquireCodeGraphReadLease, createAdmittedCodeGraphEnsurer } from "./code-graph-ensure.ts";
 import { approvedCommandCataloguePath, installedCommandCatalogueDigest } from "./command-catalogue-approval.ts";
 import { httpHealthProbe } from "./health-probe.ts";
-import { launchAgentMatches, type LaunchAgentValues, renderLaunchAgent, resolveLaunchAgentValues } from "./macos/launchagent.ts";
+import { doesLaunchAgentMatch, type LaunchAgentValues, renderLaunchAgent, resolveLaunchAgentValues } from "./macos/launchagent.ts";
 import { LaunchdClient, launchdJobPid } from "./macos/launchd.ts";
 import {
     availableGrantSelection,
@@ -283,7 +283,7 @@ function ensureGatewayAuth(codexHome: string): {
     return files;
 }
 
-function gatewayAuthValid(codexHome: string): boolean {
+function isGatewayAuthValid(codexHome: string): boolean {
     const files = mcpGatewayAuthPaths(codexHome);
     const key = privateRead(files.keyFile);
     return Boolean(key) && privateRead(files.headerFile) === `Bearer ${key}`;
@@ -496,7 +496,7 @@ export interface McpGatewayDependencies {
   the commands it runs have settled, so stopping it cancels none.
   */
     drainCommands(pid: number, codexHome: string): Promise<GatewayReplacementDrainOutcome>;
-    wait: typeof waitForProbe;
+    wait: typeof didWaitForProbe;
     run(command: string, arguments_: string[], options: { env: NodeJS.ProcessEnv; cwd?: string; timeoutMs: number }): void;
 }
 
@@ -910,7 +910,7 @@ export function readMcpGatewayStateRaw(codexHome: string): string {
 Whether the LaunchAgent `label` owns the single listener on each port (or
 its direct child does) and each port answers `/readyz`.
 */
-export async function serviceReady(
+export async function isServiceReady(
     launchd: Pick<LaunchdClient, "print">,
     label: string,
     ports: readonly number[],
@@ -946,7 +946,7 @@ export async function serviceReady(
     }
 }
 
-export function portFree(port: number): boolean {
+export function isPortFree(port: number): boolean {
     const result = runCommandSync("/usr/sbin/lsof", ["-nP", "-tiTCP:" + port, "-sTCP:LISTEN"], { stdio: "pipe", timeoutMs: 3000 });
     return result.status === 1 && !result.stderr.trim();
 }
@@ -967,12 +967,12 @@ export function defaultMcpGatewayDependencies(): McpGatewayDependencies {
         supergateway: resolveSupergateway,
         backend: externalMcpBackend,
         launchValues: resolveLaunchAgentValues,
-        ready: (job, label, port) => serviceReady(job, label, [port]),
+        ready: (job, label, port) => isServiceReady(job, label, [port]),
         verifyPublishedInventory,
-        portFree,
+        portFree: isPortFree,
         drainCommands: (pid, codexHome) =>
             drainGatewayForReplacement(pid, gatewayReplacementStatusFile(codexHome), defaultGatewayReplacementDrainDependencies(writeLine)),
-        wait: waitForProbe,
+        wait: didWaitForProbe,
         run: runCheckedCommandSync
     };
 }
@@ -1140,7 +1140,7 @@ export async function verifyPublishedInventory(config: ChatgptSupergatewayConfig
 /**
 Whether the installed gateway service matches its state and serves.
 */
-export async function checkMcpGateway(paths: ServicePaths, dependencies = defaultMcpGatewayDependencies()): Promise<boolean> {
+export async function isMcpGatewayReady(paths: ServicePaths, dependencies = defaultMcpGatewayDependencies()): Promise<boolean> {
     try {
         const state = readMcpGatewayState(paths.codexHome);
         if (!state) return false;
@@ -1150,7 +1150,7 @@ export async function checkMcpGateway(paths: ServicePaths, dependencies = defaul
         const generation = generationPath(directory, state.generation);
         const supergatewayRaw = privateRead(path.join(generation, "supergateway.json"));
         const poolRaw = privateRead(path.join(generation, "backend-pool.json"));
-        if (!supergatewayRaw || !poolRaw || !gatewayAuthValid(paths.codexHome) || !readLocalAdmission(paths.codexHome)) return false;
+        if (!supergatewayRaw || !poolRaw || !isGatewayAuthValid(paths.codexHome) || !readLocalAdmission(paths.codexHome)) return false;
         const pool = chatgptBackendPoolConfigSchema.parse(JSON.parse(poolRaw));
         const config = supergatewayConfigSchema.parse(JSON.parse(supergatewayRaw));
         // Every external workspace-dependent server must use dynamic external
@@ -1191,7 +1191,7 @@ export async function checkMcpGateway(paths: ServicePaths, dependencies = defaul
         )
             return false;
         const isReady =
-            launchAgentMatches(
+            doesLaunchAgentMatch(
                 serviceTemplatePath(paths, MCP_GATEWAY_LABEL),
                 serviceLaunchAgentPath(paths, MCP_GATEWAY_LABEL),
                 gatewayLaunchValues(paths, state, launchValues)
@@ -1355,7 +1355,7 @@ async function reconcileGateway(
             active &&
             privateRead(path.join(active, "supergateway.json")) === rendered.supergateway.trim() &&
             privateRead(path.join(active, "backend-pool.json")) === rendered.pool.trim() &&
-            (await checkMcpGateway(paths, dependencies))
+            (await isMcpGatewayReady(paths, dependencies))
         ) {
             writeLine(`AutoDev MCP gateway already ready: ${mcpGatewayRoleSurfaceUrl(mcpPort, role)}`);
             return prior;
@@ -1488,7 +1488,7 @@ export async function runMcpGatewayDaemon(
     const generation = generationPath(directory, state.generation);
     const config = path.join(generation, "supergateway.json");
     const poolRaw = privateRead(path.join(generation, "backend-pool.json"));
-    if (!poolRaw || !existsSync(config) || !gatewayAuthValid(paths.codexHome)) {
+    if (!poolRaw || !existsSync(config) || !isGatewayAuthValid(paths.codexHome)) {
         process.stderr.write("AutoDev MCP gateway configuration or local auth files are missing\n");
         return 1;
     }
@@ -1626,9 +1626,9 @@ export async function superviseChild(child: ChildProcess, name: string, cleanup:
 /**
 Wait until the gateway answers `/readyz`.
 */
-export function waitForMcpGateway(mcpPort: number, timeoutMs = 30_000): Promise<boolean> {
+export function didWaitForMcpGateway(mcpPort: number, timeoutMs = 30_000): Promise<boolean> {
     const probe = httpHealthProbe(`http://127.0.0.1:${mcpPort}/readyz`);
-    return waitForProbe({ sleep, probe }, timeoutMs);
+    return didWaitForProbe({ sleep, probe }, timeoutMs);
 }
 
 if (isEntryPoint(import.meta.url)) {
@@ -1638,7 +1638,7 @@ if (isEntryPoint(import.meta.url)) {
     if (mode === "run") {
         process.exitCode = await runMcpGatewayDaemon(paths);
     } else if (mode === "check") {
-        process.exitCode = (await checkMcpGateway(paths)) ? 0 : 1;
+        process.exitCode = (await isMcpGatewayReady(paths)) ? 0 : 1;
     } else if (mode === "reconcile") {
         try {
             await ensureMcpGateway(paths);

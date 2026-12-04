@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
-import { type ProbeWaitDependencies, waitForProbe } from "@simulatorlife/autodev-runtime/shared/bounded-wait";
+import { didWaitForProbe, type ProbeWaitDependencies } from "@simulatorlife/autodev-runtime/shared/bounded-wait";
 
 interface ProbeRecorder extends ProbeWaitDependencies {
     readonly sleeps: number[];
@@ -30,14 +30,14 @@ function recorder(readyAfter: number, overrides: Partial<ProbeWaitDependencies> 
 
 test("a healthy service resolves without sleeping", async () => {
     const dependencies = recorder(1);
-    assert.equal(await waitForProbe(dependencies, 1000), true);
+    assert.equal(await didWaitForProbe(dependencies, 1000), true);
     assert.equal(dependencies.probes, 1);
     assert.deepEqual(dependencies.sleeps, []);
 });
 
 test("the wait polls on a fixed interval until the service answers", async () => {
     const dependencies = recorder(3);
-    assert.equal(await waitForProbe(dependencies, 1000), true);
+    assert.equal(await didWaitForProbe(dependencies, 1000), true);
     assert.equal(dependencies.probes, 3);
     assert.deepEqual(dependencies.sleeps, [100, 100]);
 });
@@ -48,14 +48,14 @@ test("an elapsed deadline still probes once, so a service ready at the timeout c
     // step and failed for Console alone. A zero timeout must still observe the
     // service rather than assume it is down.
     const dependencies = recorder(1);
-    assert.equal(await waitForProbe(dependencies, 0), true);
+    assert.equal(await didWaitForProbe(dependencies, 0), true);
     assert.equal(dependencies.probes, 1);
     assert.deepEqual(dependencies.sleeps, []);
 });
 
 test("a service that never answers reports the final probe once, not forever", async () => {
     const dependencies = recorder(Number.MAX_SAFE_INTEGER);
-    assert.equal(await waitForProbe(dependencies, 0), false);
+    assert.equal(await didWaitForProbe(dependencies, 0), false);
     assert.equal(dependencies.probes, 1);
     assert.deepEqual(dependencies.sleeps, []);
 });
@@ -69,7 +69,7 @@ test("the wait stops at its timeout and returns the last probe's result", async 
             await delay(ms);
         }
     });
-    assert.equal(await waitForProbe(dependencies, 40), false);
+    assert.equal(await didWaitForProbe(dependencies, 40), false);
     assert.ok(performance.now() - started >= 39, "the wait must honour its timeout instead of returning immediately");
     assert.ok(dependencies.probes >= 1);
     assert.ok(
@@ -81,14 +81,14 @@ test("the wait stops at its timeout and returns the last probe's result", async 
 test("invalid readiness budgets fail instead of polling indefinitely", async () => {
     const dependencies = recorder(1);
     for (const timeout of [NaN, Infinity, -1]) {
-        await assert.rejects(waitForProbe(dependencies, timeout), RangeError);
+        await assert.rejects(didWaitForProbe(dependencies, timeout), RangeError);
     }
     assert.equal(dependencies.probes, 0);
 });
 
 test("a caller-named interval replaces the default gap between probes", async () => {
     const dependencies = recorder(3, { intervalMs: 25 });
-    assert.equal(await waitForProbe(dependencies, 1000), true);
+    assert.equal(await didWaitForProbe(dependencies, 1000), true);
     assert.deepEqual(dependencies.sleeps, [25, 25]);
 });
 
@@ -97,7 +97,7 @@ test("a probe that throws ends the wait with its error instead of waiting out th
     let probes = 0;
     const exited = new Error("the service exited before becoming ready");
     await assert.rejects(
-        waitForProbe(
+        didWaitForProbe(
             {
                 probe: async () => {
                     probes += 1;

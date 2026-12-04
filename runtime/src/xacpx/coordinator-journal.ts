@@ -9,7 +9,7 @@ import { z } from "zod";
 import { recordLeaseTransition } from "../mcp/command-recovery-record.ts";
 import { assertPrivateDirectory, ensurePrivateDirectory, privateRead, privateWrite } from "../shared/private-service-files.ts";
 import { tryAcquireRuntimeDirectoryLease } from "../shared/runtime-directory-lease.ts";
-import { sameXacpxCoordinatorSession } from "../shared/xacpx-coordinator-session.ts";
+import { isSameXacpxCoordinatorSession } from "../shared/xacpx-coordinator-session.ts";
 import { ACP_EXECUTOR_FAILURE_REASONS, ACP_EXECUTOR_SETTLED, type ExecutorAttribution, type ExecutorTicket } from "./executor-supervisor.ts";
 import {
     type XacpxGroupRecord,
@@ -185,21 +185,21 @@ export interface XacpxBlockingScope {
 function classifyCheckpointRecovery(
     snapshot: XacpxCoordinatorCheckpoint,
     receipts: readonly ExecutorReceiptEvidence[] | null,
-    legacyDirty: boolean,
-    terminal: boolean
+    isLegacyDirty: boolean,
+    isTerminal: boolean
 ): {
     readonly recoveryState: XacpxRecoveryState;
     readonly blockingScopes: readonly XacpxBlockingScope[];
     readonly recommendedAction: string;
 } {
-    if (terminal && !snapshot.mayHaveExecuted) {
+    if (isTerminal && !snapshot.mayHaveExecuted) {
         return {
             recoveryState: "none",
             blockingScopes: [],
             recommendedAction: "No recovery action needed."
         };
     }
-    if (legacyDirty) {
+    if (isLegacyDirty) {
         return {
             recoveryState: "legacy_recovery_state",
             blockingScopes: [
@@ -407,7 +407,7 @@ function decode(raw: string, session: string, workspace: string): XacpxCoordinat
     }
     if (
         parsed.groups.some((group) => group.coordinatorSession !== session) ||
-        parsed.peers.some((peer) => !sameXacpxCoordinatorSession(peer.coordinator, session))
+        parsed.peers.some((peer) => !isSameXacpxCoordinatorSession(peer.coordinator, session))
     )
         throw new Error("XACPX coordinator checkpoint contains invalid record ownership.");
     // All optional fields come from JSON, which cannot contain explicit undefined.

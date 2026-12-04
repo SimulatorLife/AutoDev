@@ -64,14 +64,14 @@ which one it is rendering, and the operator needs to know too -- "no
 commands are configured" when the query was "review" says the catalog is
 empty, and it is not.
 */
-function promptEmptyMessage(commandSourceValidity: boolean | null, query: string, rolePromptsObserved: boolean): string {
+function promptEmptyMessage(commandSourceValidity: boolean | null, query: string, areRolePromptsObserved: boolean): string {
     if (commandSourceValidity === false) {
         return "No prompt entries are available while the canonical command source is invalid.";
     }
     if (commandSourceValidity === null) {
         return "The canonical command source has not been observed.";
     }
-    if (!rolePromptsObserved) {
+    if (!areRolePromptsObserved) {
         // The catalogue is empty over a scope that was only partly read: the role
         // prompts' half of it was never read, so it is not known to be empty.
         return "No prompt entries were observed in the canonical sources.";
@@ -95,7 +95,7 @@ is a measurement of both.
 function promptsCatalogueCounts(
     commands: readonly PromptAsset[],
     commandSourceValidity: boolean | null,
-    rolePromptsObserved: boolean
+    areRolePromptsObserved: boolean
 ): {
     readonly canonical: number | string;
     readonly commands: number | string;
@@ -104,11 +104,11 @@ function promptsCatalogueCounts(
 } {
     const commandCount = commands.filter((c) => c.kind === "command" || c.path.includes("commands")).length;
     const rolePromptCount = commands.filter((c) => c.kind === "role" || c.path.includes("roles")).length;
-    const isObserved = commandSourceValidity === true && rolePromptsObserved;
+    const isObserved = commandSourceValidity === true && areRolePromptsObserved;
     return {
         canonical: commandSourceValidity === false ? "Invalid" : isObserved ? commands.length : NOT_OBSERVED_LABEL,
         commands: commandSourceValidity === true ? commandCount : commandSourceValidity === false ? "Invalid" : NOT_OBSERVED_LABEL,
-        rolePrompts: rolePromptsObserved ? rolePromptCount : NOT_OBSERVED_LABEL,
+        rolePrompts: areRolePromptsObserved ? rolePromptCount : NOT_OBSERVED_LABEL,
         observed: isObserved
     };
 }
@@ -269,6 +269,8 @@ export function PromptsView({
         }
     ];
 
+    const emptyMessage = promptEmptyMessage(commandSourceValidity, query, rolePromptsObserved);
+
     return React.createElement(
         PageBody,
         {
@@ -378,7 +380,7 @@ export function PromptsView({
                 data: matching,
                 columns,
                 keyExtractor: (prompt: PromptAsset) => prompt.path,
-                emptyMessage: promptEmptyMessage(commandSourceValidity, query, rolePromptsObserved)
+                emptyMessage: emptyMessage
             })
         )
     );

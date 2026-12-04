@@ -16,7 +16,7 @@ export function stableXacpxCoordinatorSession(session: string): string {
     return session.replace(RESET_SUFFIX_PATTERN, "");
 }
 
-export function sameXacpxCoordinatorSession(a: string, b: string): boolean {
+export function isSameXacpxCoordinatorSession(a: string, b: string): boolean {
     return stableXacpxCoordinatorSession(a) === stableXacpxCoordinatorSession(b);
 }
 

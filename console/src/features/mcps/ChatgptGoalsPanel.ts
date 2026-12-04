@@ -325,12 +325,12 @@ function goalHistory(goal: ChatgptGoalOperatorView): React.ReactElement | null {
     );
 }
 
-function goalCard(goal: ChatgptGoalOperatorView, readOnly = false): React.ReactElement {
+function goalCard(goal: ChatgptGoalOperatorView, isReadOnly = false): React.ReactElement {
     const description = goal.description ? React.createElement("p", { className: MUTED_BODY_CLASS }, goal.description) : null;
     const stopNotice = goal.stopReason
         ? React.createElement("p", { className: "text-sm" }, `Stopped (${goal.stopReason.code}): ${goal.stopReason.message}`)
         : null;
-    const actionRow = readOnly ? null : React.createElement("div", { className: "flex flex-wrap justify-end gap-2" }, ...goalActions(goal));
+    const actionRow = isReadOnly ? null : React.createElement("div", { className: "flex flex-wrap justify-end gap-2" }, ...goalActions(goal));
     return React.createElement(
         "div",
         {
@@ -339,7 +339,7 @@ function goalCard(goal: ChatgptGoalOperatorView, readOnly = false): React.ReactE
             "data-chatgpt-goal": goal.recordKey
         },
         goalCardHeader(goal),
-        readOnly
+        isReadOnly
             ? null
             : React.createElement(
                   NavigationLink,

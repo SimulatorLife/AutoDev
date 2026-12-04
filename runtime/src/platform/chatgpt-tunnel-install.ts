@@ -20,13 +20,14 @@ import { z } from "zod";
 import { parseCliVersion } from "../shared/cli-version.ts";
 import { isEntryPoint } from "../shared/entry-point.ts";
 import { resolveCommandOnPath } from "../shared/executables.ts";
-import { deleteKeychainSecret, readKeychainSecret, writeKeychainSecret } from "../shared/runtime-secrets.ts";
+import { didDeleteKeychainSecret, readKeychainSecret, writeKeychainSecret } from "../shared/runtime-secrets.ts";
 import { runCheckedCommandSync, runCommandSync } from "../shared/subprocess.ts";
 import { homebrewInvocation } from "./dependencies.ts";
-import { launchAgentMatches, type LaunchAgentValues, renderLaunchAgent } from "./macos/launchagent.ts";
+import { doesLaunchAgentMatch, type LaunchAgentValues, renderLaunchAgent } from "./macos/launchagent.ts";
 import {
     defaultMcpGatewayDependencies,
     dependencyEnvironment,
+    didWaitForMcpGateway,
     ensurePrivateDirectory,
     failureDetail,
     generationPath,
@@ -48,7 +49,6 @@ import {
     serviceSearchPath,
     serviceTemplatePath,
     superviseChild,
-    waitForMcpGateway,
     withInstallLock
 } from "./mcp-gateway-service.ts";
 import { sleep } from "./sleep.ts";
@@ -136,7 +136,7 @@ a range unless the range names the same tuple.
 */
 const TUNNEL_CLIENT_SUPPORTED_RANGE = ">=0.0.21";
 
-export function tunnelClientSupported(version: string): boolean {
+export function isTunnelClientSupported(version: string): boolean {
     const parsed = parseCliVersion(version);
     return parsed !== null && satisfies(parsed, TUNNEL_CLIENT_SUPPORTED_RANGE);
 }
@@ -146,15 +146,15 @@ function tunnelBinary(environment: NodeJS.ProcessEnv): string {
         .filter((entry): entry is string => Boolean(entry))
         .join(path.delimiter);
     let binary = resolveCommandOnPath("tunnel-client", searchPath);
-    const supported = (candidate: string): boolean => {
+    const isSupported = (candidate: string): boolean => {
         const result = runCommandSync(candidate, ["--version"], {
             env: environment,
             stdio: ["ignore", "pipe", "pipe"],
             timeoutMs: 5000
         });
-        return result.status === 0 && tunnelClientSupported(result.stdout);
+        return result.status === 0 && isTunnelClientSupported(result.stdout);
     };
-    if (binary && supported(binary)) return binary;
+    if (binary && isSupported(binary)) return binary;
     const brew = resolveCommandOnPath("brew", searchPath);
     if (!brew) throw new Error("Homebrew is required to install OpenAI tunnel-client >= 0.0.21");
     if (!binary) {
@@ -170,15 +170,15 @@ function tunnelBinary(environment: NodeJS.ProcessEnv): string {
         stdio: "inherit"
     });
     binary = resolveCommandOnPath("tunnel-client", searchPath);
-    if (!binary || !supported(binary)) throw new Error("OpenAI tunnel-client >= 0.0.21 is required");
+    if (!binary || !isSupported(binary)) throw new Error("OpenAI tunnel-client >= 0.0.21 is required");
     return binary;
 }
 
 class TunnelMetadataError extends Error {
-    readonly transient: boolean;
-    constructor(message: string, transient: boolean) {
+    readonly isTransient: boolean;
+    constructor(message: string, isTransient: boolean) {
         super(message);
-        this.transient = transient;
+        this.isTransient = isTransient;
     }
 }
 
@@ -380,7 +380,7 @@ function defaultTunnelDependencies(): ChatgptTunnelDependencies {
         create: createTunnel,
         readKey: (environment) => readKeychainSecret(CHATGPT_TUNNEL_API_KEY_ENV, environment),
         writeKey: (key, environment) => writeKeychainSecret(CHATGPT_TUNNEL_API_KEY_ENV, key, environment),
-        deleteKey: (environment) => deleteKeychainSecret(CHATGPT_TUNNEL_API_KEY_ENV, environment)
+        deleteKey: (environment) => didDeleteKeychainSecret(CHATGPT_TUNNEL_API_KEY_ENV, environment)
     };
 }
 
@@ -400,7 +400,7 @@ function tunnelLaunchValues(paths: ServicePaths, state: InstalledState, values: 
     };
 }
 
-export async function checkChatgptTunnel(
+export async function isChatgptTunnelHealthy(
     paths: ServicePaths,
     dependencies: ChatgptTunnelDependencies = defaultTunnelDependencies()
 ): Promise<boolean> {
@@ -426,7 +426,7 @@ export async function checkChatgptTunnel(
             profileText.includes(expectedRouting) &&
             !profileText.includes("commands:") &&
             !/api_key:\s*["']?file:/u.test(profileText) &&
-            launchAgentMatches(serviceTemplatePath(paths, label), plist, tunnelLaunchValues(paths, state, launchValues)) &&
+            doesLaunchAgentMatch(serviceTemplatePath(paths, label), plist, tunnelLaunchValues(paths, state, launchValues)) &&
             (await dependencies.ready(launchd, label, state.port))
         );
     } catch {
@@ -449,7 +449,7 @@ export async function chatgptTunnelStatus(
         revision: controlRevision(paths, surfaces.reviewed),
         configured: prior !== undefined,
         enabled: state?.enabled === true,
-        ready: state?.enabled === true && (await checkChatgptTunnel(paths, dependencies)),
+        ready: state?.enabled === true && (await isChatgptTunnelHealthy(paths, dependencies)),
         roles: surfaces.roles,
         tunnelId: prior?.tunnelId ?? null
     };
@@ -487,7 +487,7 @@ function disable(
     paths: ServicePaths,
     stateFile: string,
     prior: InstalledState | undefined,
-    forget: boolean,
+    shouldForget: boolean,
     environment: NodeJS.ProcessEnv,
     dependencies: ChatgptTunnelDependencies
 ): void {
@@ -497,7 +497,7 @@ function disable(
     launchd.bootout(label);
     rmSync(serviceLaunchAgentPath(paths, label), { force: true });
     // Only local credentials are forgotten. Remote revocation belongs to Platform.
-    if (forget && prior) dependencies.deleteKey(environment);
+    if (shouldForget && prior) dependencies.deleteKey(environment);
     writeLine("AutoDev ChatGPT tunnel disabled; normal installs will not re-enable it. The MCP gateway keeps serving local clients.");
 }
 
@@ -560,7 +560,7 @@ async function reconcile(
                         observation.metadata = dependencies.metadata(binary, ["get", id], runtimeEnvironment);
                         return true;
                     } catch (error) {
-                        if (!existingId && error instanceof TunnelMetadataError && error.transient) return false;
+                        if (!existingId && error instanceof TunnelMetadataError && error.isTransient) return false;
                         throw error;
                     }
                 }
@@ -583,7 +583,7 @@ async function reconcile(
         prior.node === node &&
         prior.servicePath === servicePath &&
         dependencies.readKey(environment) === rawKey &&
-        (await checkChatgptTunnel(paths, dependencies))
+        (await isChatgptTunnelHealthy(paths, dependencies))
     ) {
         writeLine("AutoDev ChatGPT tunnel already ready: " + id);
         return;
@@ -773,7 +773,7 @@ export async function runChatgptTunnelDaemon(
         );
         return 1;
     }
-    if (!(await (dependencies.waitForGateway ?? waitForMcpGateway)(gateway.mcpPort))) {
+    if (!(await (dependencies.waitForGateway ?? didWaitForMcpGateway)(gateway.mcpPort))) {
         process.stderr.write("AutoDev MCP gateway is not ready\n");
         return 1;
     }
@@ -825,7 +825,7 @@ if (isEntryPoint(import.meta.url)) {
     } else if (mode === "run") {
         process.exitCode = await runChatgptTunnelDaemon(paths);
     } else if (mode === "check") {
-        process.exitCode = (await checkChatgptTunnel(paths)) ? 0 : 1;
+        process.exitCode = (await isChatgptTunnelHealthy(paths)) ? 0 : 1;
     } else if (isChatgptTunnelMode(mode)) {
         try {
             await ensureChatgptTunnel(paths, mode);

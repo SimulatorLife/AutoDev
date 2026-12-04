@@ -449,6 +449,6 @@ falls back to an empty contract when the read fails -- so "the contract
 declares no role" and "nobody read the contract" are different claims, and
 only one of them is an empty list.
 */
-function agentEmptyMessage(executionContractObserved: boolean): string {
-    return executionContractObserved ? "No agents are configured." : "The execution contract was not read, so the agent catalogue is not known.";
+function agentEmptyMessage(isExecutionContractObserved: boolean): string {
+    return isExecutionContractObserved ? "No agents are configured." : "The execution contract was not read, so the agent catalogue is not known.";
 }

@@ -64,7 +64,7 @@ export interface ProviderAgentDependencies {
         binary: string,
         arguments_: string[],
         environment: NodeJS.ProcessEnv,
-        checkOnly: boolean,
+        isCheckOnly: boolean,
         signal?: AbortSignal
     ) => number | Promise<number>;
 }
@@ -143,9 +143,9 @@ function resolveAnalystCodexHomes(environment: NodeJS.ProcessEnv): AnalystCodexH
     };
 }
 
-function copyRegularFileIfPresent(source: string, destination: string, description: string, required = false): void {
+function copyRegularFileIfPresent(source: string, destination: string, description: string, isRequired = false): void {
     if (!existsSync(source)) {
-        if (required) throw new Error(`${description} is unavailable.`);
+        if (isRequired) throw new Error(`${description} is unavailable.`);
         return;
     }
     const sourceStat = lstatSync(source);
@@ -539,9 +539,9 @@ function browserTesterEnvironment(
 function providerCodexEnvironment(
     options: ProviderAgentOptions,
     executionEnvironment: NodeJS.ProcessEnv,
-    analystDispatch: boolean
+    isAnalystDispatch: boolean
 ): NodeJS.ProcessEnv {
-    const providerEnvironment = analystDispatch
+    const providerEnvironment = isAnalystDispatch
         ? analystCodexEnvironment(executionEnvironment, options)
         : {
               ...loadEnvironmentFile(executionEnvironment.CODEX_ENV_FILE?.trim() || path.join(options.codexHome, ".env"), executionEnvironment)
@@ -784,7 +784,7 @@ function playtesterCodexOverrides(options: ProviderAgentOptions): readonly strin
 function providerCodexArguments(
     options: ProviderAgentOptions,
     settings: RoleExecutionSettings,
-    analystDispatch: boolean,
+    isAnalystDispatch: boolean,
     executionEnvironment: NodeJS.ProcessEnv,
     allocation: SpecializedRoleAllocation
 ): string[] {
@@ -798,7 +798,7 @@ function providerCodexArguments(
     if (settings.reasoningSummary) {
         arguments_.push("-c", `model_reasoning_summary=${settings.reasoningSummary}`);
     }
-    if (analystDispatch) {
+    if (isAnalystDispatch) {
         const sourceCodexHome =
             executionEnvironment.AUTODEV_PLAYTEST_ANALYST_SOURCE_CODEX_HOME?.trim() ||
             executionEnvironment.CODEX_HOME?.trim() ||
@@ -848,11 +848,11 @@ export function runCodex(
     binary: string,
     arguments_: string[],
     environment: NodeJS.ProcessEnv,
-    checkOnly: boolean,
+    isCheckOnly: boolean,
     signal?: AbortSignal
 ): Promise<number> {
     if (signal?.aborted) return Promise.reject(new Error("Router allocation connection closed before execution."));
-    if (checkOnly) return codexCheckStatus(binary, arguments_, environment);
+    if (isCheckOnly) return codexCheckStatus(binary, arguments_, environment);
     return new Promise<number>((resolve, reject) => {
         const child = spawn(binary, arguments_, {
             stdio: ["ignore", "inherit", "inherit"],

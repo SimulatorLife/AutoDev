@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-    curlCommandIsReadOnly,
     evaluateReadOnlyCommand,
     evaluateReadOnlyToolCall,
-    ghCommandIsReadOnly,
-    gitCommandIsReadOnly,
+    isCurlCommandReadOnly,
+    isGhCommandReadOnly,
+    isGitCommandReadOnly,
     shellCommandFromToolInput
 } from "../src/agents/read-only-policy.ts";
 
@@ -280,12 +280,12 @@ test("the command is read from the shape the tool carries", () => {
 });
 
 test("the git, gh and curl rules answer on their own", () => {
-    assert.equal(gitCommandIsReadOnly(["status"]), true);
-    assert.equal(gitCommandIsReadOnly(["commit", "-m", "x"]), false);
-    assert.equal(ghCommandIsReadOnly(["pr", "list"]), true);
-    assert.equal(ghCommandIsReadOnly(["pr", "create"]), false);
-    assert.equal(curlCommandIsReadOnly(["https://example.com"]), true);
-    assert.equal(curlCommandIsReadOnly(["-X", "POST", "https://example.com"]), false);
+    assert.equal(isGitCommandReadOnly(["status"]), true);
+    assert.equal(isGitCommandReadOnly(["commit", "-m", "x"]), false);
+    assert.equal(isGhCommandReadOnly(["pr", "list"]), true);
+    assert.equal(isGhCommandReadOnly(["pr", "create"]), false);
+    assert.equal(isCurlCommandReadOnly(["https://example.com"]), true);
+    assert.equal(isCurlCommandReadOnly(["-X", "POST", "https://example.com"]), false);
 });
 
 test("an MCP server's tools are left to the role's own contract", () => {

@@ -8,11 +8,11 @@ import path from "node:path";
 
 import {
     CommandProcessTree,
+    didReleaseObservedExecutor,
     encodeExecutorLaunch,
     observedExecutorGate,
     observeExecutorGate,
     PROCESS_OBSERVATION_INTERVAL_MS,
-    releaseObservedExecutor,
     startProcessTreeObserver
 } from "../mcp/command-process-tree.ts";
 import { recordLeaseTransition } from "../mcp/command-recovery-record.ts";
@@ -289,7 +289,7 @@ export async function startExecutor(
         signal?.throwIfAborted();
         recordIdentity();
         if (
-            !releaseObservedExecutor(
+            !didReleaseObservedExecutor(
                 child,
                 tree,
                 payload,

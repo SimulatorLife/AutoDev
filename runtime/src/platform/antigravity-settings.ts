@@ -5,12 +5,12 @@ import path from "node:path";
 
 import { atomicWriteSync } from "@simulatorlife/autodev-data/files";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
+import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
 import { compareStrings } from "../shared/sorting.ts";
 import { runRulesyncGenerate } from "./runtime-files.ts";
-import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 
 export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
 export type JsonObject = { [key: string]: JsonValue };
@@ -283,8 +283,8 @@ export function antigravitySkillsStatus(
     return { missing: !managed, stale };
 }
 
-function runPermissions(filePath: string, check: boolean, rest: string[]): number {
-    if (!check) {
+function runPermissions(filePath: string, shouldCheck: boolean, rest: string[]): number {
+    if (!shouldCheck) {
         updateAntigravityPermissions(filePath, rest);
         writeErrorLine("ok Antigravity CLI permissions granted (MCP and read_file)");
         return 0;
@@ -298,10 +298,10 @@ function runPermissions(filePath: string, check: boolean, rest: string[]): numbe
     return 1;
 }
 
-function runSkills(filePath: string, check: boolean, rest: string[]): number {
+function runSkills(filePath: string, shouldCheck: boolean, rest: string[]): number {
     const expected = rest.shift();
     if (!expected) throw new Error("usage: antigravity-settings skills [--check] <path> <expected> [obsolete...]");
-    if (!check) {
+    if (!shouldCheck) {
         updateAntigravitySkills(filePath, expected, rest);
         writeErrorLine("ok agy code skills registered (ccc, lsp-mcp-server)");
         return 0;

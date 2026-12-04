@@ -23,7 +23,7 @@ const spans = new InMemorySpanExporter();
 const metrics = new InMemoryMetricExporter(AggregationTemporality.CUMULATIVE);
 telemetry.setTelemetryExporter(spans);
 telemetry.setTelemetryMetricExporterForTest(metrics);
-const recorded = telemetry.recordGitCommit({
+const recorded = telemetry.didRecordGitCommit({
   commit: "fixture-commit",
   filesChanged: 1,
   filesAdded: 1,

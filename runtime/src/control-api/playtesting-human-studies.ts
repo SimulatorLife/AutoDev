@@ -1138,7 +1138,7 @@ function respondHumanError(
 /**
 Authorized study management and import; only suppression-aware aggregates leave Data.
 */
-export async function handlePlaytestingHumanStudyControlApiRequest(
+export async function didHandlePlaytestingHumanStudyControlApiRequest(
     request: IncomingMessage,
     response: ServerResponse,
     pathname: string,

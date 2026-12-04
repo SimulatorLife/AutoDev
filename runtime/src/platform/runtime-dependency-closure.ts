@@ -143,7 +143,7 @@ export interface RuntimeDependencyClosureResult {
     readonly deployed: boolean;
 }
 
-function cloneSeededClosure(seedTarget: string, build: string): boolean {
+function didCloneSeededClosure(seedTarget: string, build: string): boolean {
     if (process.platform !== "darwin" || !doesExist(path.join(seedTarget, "node_modules"))) return false;
     // APFS copy-on-write clone preserves relative symlinks and allocates
     // distinct inodes (never hard links), so the cloned closure keeps full
@@ -182,7 +182,7 @@ export function materializeRuntimeDependencyClosure(
             deploy === deployWithPnpm &&
             seedFromHome !== undefined &&
             path.resolve(seedFromHome) !== path.resolve(codexHome) &&
-            cloneSeededClosure(path.join(seedFromHome, name), build);
+            didCloneSeededClosure(path.join(seedFromHome, name), build);
         if (!canSeed) {
             deploy(repositoryRoot, build);
             for (const entry of readdirSync(build)) if (entry !== "node_modules") rmSync(path.join(build, entry), { recursive: true, force: true });

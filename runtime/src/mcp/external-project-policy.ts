@@ -45,7 +45,7 @@ function physicalDirectory(directory: string): string | null {
     }
 }
 
-function visibleDirectoryName(name: string): boolean {
+function isVisibleDirectoryName(name: string): boolean {
     return (
         !name.startsWith(".") &&
         !["Library", "Applications", "Downloads", "Movies", "Music", "Pictures", "Public", "node_modules", "vendor"].includes(name)
@@ -74,7 +74,7 @@ function directories(parent: string, budget: { remaining: number }): string[] {
                 const entry = directory.readSync();
                 if (!entry) break;
                 budget.remaining -= 1;
-                if (entry.isDirectory() && visibleDirectoryName(entry.name)) {
+                if (entry.isDirectory() && isVisibleDirectoryName(entry.name)) {
                     result.push(path.join(parent, entry.name));
                 }
             }
@@ -120,18 +120,18 @@ export function createExternalProjectPolicy(context: ExternalProjectPolicyContex
         });
     }
 
-    function eligible(workspace: string, parents: readonly string[]): boolean {
+    function isEligible(workspace: string, parents: readonly string[]): boolean {
         if (admittedDirectory(workspace) !== workspace) return false;
         if (workspace === trustedRepository) return true;
         if (!hasProjectMarker(workspace)) return false;
-        const withinDepth = (parent: string, depth: number): boolean => {
+        const isWithinDepth = (parent: string, depth: number): boolean => {
             if (workspace === parent || !isPathWithin(parent, workspace)) return false;
             const segments = path.relative(parent, workspace).split(path.sep);
-            return segments.length <= depth && segments.every(visibleDirectoryName);
+            return segments.length <= depth && segments.every(isVisibleDirectoryName);
         };
         // A root selected as a container must never be admitted as a project.
         if (parents.includes(workspace)) return false;
-        return withinDepth(home, 1) || parents.some((parent) => withinDepth(parent, 2));
+        return isWithinDepth(home, 1) || parents.some((parent) => isWithinDepth(parent, 2));
     }
 
     function discover(): {
@@ -143,7 +143,7 @@ export function createExternalProjectPolicy(context: ExternalProjectPolicyContex
         const budget = { remaining: MAX_SCAN_ENTRIES };
         const add = (candidate: string) => {
             if (projects.size >= MAX_PROJECTS) return;
-            if (eligible(candidate, parents)) projects.add(candidate);
+            if (isEligible(candidate, parents)) projects.add(candidate);
         };
         if (trustedRepository) add(trustedRepository);
         for (const candidate of directories(home, budget)) add(candidate);
@@ -169,7 +169,7 @@ export function createExternalProjectPolicy(context: ExternalProjectPolicyContex
         };
     }
 
-    function resolve(nomination: string, containing = false): string {
+    function resolve(nomination: string, isContaining = false): string {
         const value = nomination.trim();
         if (!value || value.length > 4096) throw new Error("A project name or absolute workspace path is required.");
         let matches: string[] = [];
@@ -183,15 +183,15 @@ export function createExternalProjectPolicy(context: ExternalProjectPolicyContex
             }
             const lexical = path.resolve(value);
             if (lexical !== physical) throw new Error("Workspace selection cannot follow a redirected path.");
-            if (containing) {
+            if (isContaining) {
                 for (let candidate = lexical; ; candidate = path.dirname(candidate)) {
-                    if (eligible(candidate, parents)) matches.push(candidate);
+                    if (isEligible(candidate, parents)) matches.push(candidate);
                     if (candidate === path.dirname(candidate)) break;
                 }
             } else {
-                if (eligible(lexical, parents)) matches = [lexical];
+                if (isEligible(lexical, parents)) matches = [lexical];
             }
-        } else if (!containing && !value.includes("/") && !value.includes("\\")) {
+        } else if (!isContaining && !value.includes("/") && !value.includes("\\")) {
             const discovered = discover();
             if (!discovered.complete) {
                 throw new Error("Project discovery reached its bound; use an exact eligible workspace path.");
@@ -211,7 +211,7 @@ export function createExternalProjectPolicy(context: ExternalProjectPolicyContex
     return {
         list: () => discover().projects,
         resolve,
-        isEligible: (workspace: string) => eligible(workspace, developmentParents())
+        isEligible: (workspace: string) => isEligible(workspace, developmentParents())
     };
 }
 

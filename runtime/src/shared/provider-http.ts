@@ -69,7 +69,7 @@ export function sendToolChannelUnavailableFailure(response: ServerResponse, prov
 Whether a provider body reports that its tool channel could not carry out
 the turn (`provider_tool_channel_unavailable` or `codex_tools_unreachable`).
 */
-export function providerToolChannelUnavailable(body: unknown): boolean {
+export function isProviderToolChannelUnavailable(body: unknown): boolean {
     if (
         typeof body !== "string" ||
         (!body.includes(PROVIDER_TOOL_CHANNEL_UNAVAILABLE_TYPE) && !body.includes(INCOMPLETE_REASON_CODEX_TOOLS_UNREACHABLE))
@@ -163,7 +163,7 @@ The router reads this to move on to the next candidate (or wait out a
 primary stateful bridge's transient cooldown) while leaving the refusing
 provider healthy for smaller or compatible requests.
 */
-export function providerRequestUnsupported(body: unknown): boolean {
+export function isProviderRequestUnsupported(body: unknown): boolean {
     if (typeof body !== "string" || !body) return false;
     if (CONTEXT_WINDOW_EXCEEDED_PATTERN.test(body)) return true;
     try {

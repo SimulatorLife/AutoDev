@@ -31,11 +31,11 @@ itself in one of two ways:
 
 This runs in the page, so it must not close over anything out here.
 */
-export function pageHasRenderedInBrowser(): Promise<boolean> {
+export function hasPageRenderedInBrowser(): Promise<boolean> {
     return new Promise((resolve) => {
         requestAnimationFrame(() => {
             // eslint-disable-next-line unicorn/consistent-function-scoping -- this function is serialized into the page, so it cannot use module scope
-            const visible = (element: Element): boolean => {
+            const isVisible = (element: Element): boolean => {
                 const rect = element.getBoundingClientRect();
                 const style = getComputedStyle(element);
                 // An element that reaches past the viewport is still drawn; what
@@ -53,7 +53,7 @@ export function pageHasRenderedInBrowser(): Promise<boolean> {
                 );
             };
             for (const canvas of document.querySelectorAll("canvas")) {
-                if (!visible(canvas) || canvas.width === 0 || canvas.height === 0) continue;
+                if (!isVisible(canvas) || canvas.width === 0 || canvas.height === 0) continue;
                 const probe = document.createElement("canvas");
                 probe.width = 16;
                 probe.height = 16;
@@ -95,7 +95,7 @@ export function pageHasRenderedInBrowser(): Promise<boolean> {
             const controlSelector =
                 'button,a[href],input,textarea,select,[role="button"],[role="link"],[role="checkbox"],[role="radio"],[role="switch"],[role="tab"],[role="menuitem"],[role="option"],[role="textbox"],[role="combobox"]';
             for (const element of document.querySelectorAll(controlSelector)) {
-                if (visible(element)) {
+                if (isVisible(element)) {
                     resolve(true);
                     return;
                 }
@@ -178,7 +178,7 @@ export function pageReadInBrowser<Role extends string>(input: PageReadInput<Role
     // The page cannot change while this read runs, so the viewport is the
     // one the read started with.
     const viewport = { width: window.innerWidth, height: window.innerHeight };
-    const visible = (element: Element): boolean => {
+    const isVisible = (element: Element): boolean => {
         const rect = element.getBoundingClientRect();
         const style = getComputedStyle(element);
         return (
@@ -279,7 +279,7 @@ export function pageReadInBrowser<Role extends string>(input: PageReadInput<Role
   */
     const phaseText = (): string | null => {
         const heading = document.querySelector('h1,[role="heading"][aria-level="1"]');
-        const text = heading !== null && visible(heading) ? (heading.textContent ?? "") : (document.title ?? "");
+        const text = heading !== null && isVisible(heading) ? (heading.textContent ?? "") : (document.title ?? "");
         const trimmed = text.split(input.whitespace).join(" ").trim();
         return trimmed.length > 0 ? trimmed.slice(0, 128) : null;
     };
@@ -311,7 +311,7 @@ export function pageReadInBrowser<Role extends string>(input: PageReadInput<Role
         if (value === null || value.trim().length === 0) {
             return {
                 progress: null,
-                loading: isBusy || visible(element)
+                loading: isBusy || isVisible(element)
             };
         }
         return { progress: value.trim().slice(0, 64), loading: isBusy };
@@ -321,7 +321,7 @@ export function pageReadInBrowser<Role extends string>(input: PageReadInput<Role
     let isPasswordVisible = false;
     let visibleControlCount = 0;
     for (const [index, element] of candidates.entries()) {
-        if (!visible(element)) continue;
+        if (!isVisible(element)) continue;
         visibleControlCount += 1;
         if (controls.length >= 257) continue;
         const role = roleFor(element);

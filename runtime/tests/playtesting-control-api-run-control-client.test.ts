@@ -646,7 +646,8 @@ test("Playtesting Control API client forwards an attributed, expected-revision o
     assert.equal(JSON.parse(String(requestInit?.body)).expectedVersion, 2);
     const headers = new Headers(requestInit?.headers);
     assert.equal(headers.get("x-autodev-actor"), "runtime-service");
-    assert.equal(JSON.parse(Buffer.from(headers.get("x-autodev-playtest-session")!, "base64url").toString("utf8")).actor, actor);
+    const sessionHeader = headers.get("x-autodev-playtest-session")!;
+    assert.equal(JSON.parse(Buffer.from(sessionHeader, "base64url").toString("utf8")).actor, actor);
 });
 
 test("Playtesting MCP delegates run lifecycle through the authenticated shared Control API owner", async () => {

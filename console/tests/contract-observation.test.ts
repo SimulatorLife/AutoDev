@@ -32,19 +32,19 @@ const SKILL: ScopedSkillDefinition = {
     workspace: "SimulatorLife/AutoDev"
 };
 
-function renderAgents(executionContractObserved: boolean): string {
+function renderAgents(isExecutionContractObserved: boolean): string {
     return renderToStaticMarkup(
         React.createElement(AgentsView, {
             agents: [],
-            executionContractObserved
+            executionContractObserved: isExecutionContractObserved
         })
     );
 }
 
-function renderSkills(executionContractObserved: boolean): string {
+function renderSkills(isExecutionContractObserved: boolean): string {
     return renderToStaticMarkup(
         React.createElement(SkillsView, {
-            executionContractObserved,
+            executionContractObserved: isExecutionContractObserved,
             skills: [SKILL],
             eligibility: [{ skill: SKILL.name, roles: ["worker"] }],
             unresolvedAssignments: [],

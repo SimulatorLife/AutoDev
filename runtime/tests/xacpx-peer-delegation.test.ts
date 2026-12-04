@@ -1702,13 +1702,13 @@ test("sequential delegation reuses only an idle persistent worker in the same co
         authorizedWorkspaceRoot: root,
         repositoryRoot: REPO_ROOT
     });
-    const delegate = (coordinatorSession: string, cwd: string, task: string, parallel = false) =>
+    const delegate = (coordinatorSession: string, cwd: string, task: string, isParallel = false) =>
         rpcOk<{ taskId: string; workerSession: string }>(socketPath, "delegate.request", {
             sourceHandle: coordinatorSession,
             targetAgent: "explorer",
             cwd,
             task,
-            parallel
+            parallel: isParallel
         });
     const watch = (coordinatorSession: string, taskId: string) =>
         rpcOk<{ status: string; task: { status: string; resultText: string } }>(socketPath, "task.watch", {

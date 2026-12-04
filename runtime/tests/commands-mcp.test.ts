@@ -630,11 +630,11 @@ test(
             assert.equal(tools[0]?.annotations?.readOnlyHint, false);
             const ready = path.join(scope.workspace, "ready");
             const late = path.join(scope.workspace, "late");
-            async function waitUntil(predicate: () => boolean, message: string): Promise<void> {
-                for (let index = 0; index < 200 && !predicate(); index += 1) {
+            async function waitUntil(isSatisfied: () => boolean, message: string): Promise<void> {
+                for (let index = 0; index < 200 && !isSatisfied(); index += 1) {
                     await delay(25);
                 }
-                assert.ok(predicate(), message);
+                assert.ok(isSatisfied(), message);
             }
 
             const controller = new AbortController();

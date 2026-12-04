@@ -5,8 +5,8 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import {
-    activeRunOwnsEpisode,
     cancellationAvailability,
+    doesActiveRunOwnEpisode,
     isTerminal,
     PlaytestingActiveRunsPanel
 } from "../src/features/playtesting/active-runs/index.ts";
@@ -74,7 +74,7 @@ function run(batchId: string, status: string): PlaytestingActiveRun {
     };
 }
 
-test("activeRunOwnsEpisode checks exact frozen session references, never a derived ID", () => {
+test("doesActiveRunOwnEpisode checks exact frozen session references, never a derived ID", () => {
     const adapterRun = run("batch-abc", "running");
     const visualRun: PlaytestingActiveRun = {
         batchId: "batch-vis-1",
@@ -85,15 +85,15 @@ test("activeRunOwnsEpisode checks exact frozen session references, never a deriv
     };
     const terminalRun = run("batch-finished", "completed");
 
-    assert.equal(activeRunOwnsEpisode(adapterRun, "batch-abc.a-1"), true);
-    assert.equal(activeRunOwnsEpisode(visualRun, "ep-vis-1-vis-assign-1"), true);
+    assert.equal(doesActiveRunOwnEpisode(adapterRun, "batch-abc.a-1"), true);
+    assert.equal(doesActiveRunOwnEpisode(visualRun, "ep-vis-1-vis-assign-1"), true);
     // An episode ID that merely shares the batch prefix but is not in the
     // frozen session list must not be treated as owned by heuristic matching.
-    assert.equal(activeRunOwnsEpisode(visualRun, "ep-vis-1-other-assign"), false);
-    assert.equal(activeRunOwnsEpisode(adapterRun, "another-batch.a-1"), false);
-    assert.equal(activeRunOwnsEpisode(terminalRun, "batch-finished.a-1"), false);
+    assert.equal(doesActiveRunOwnEpisode(visualRun, "ep-vis-1-other-assign"), false);
+    assert.equal(doesActiveRunOwnEpisode(adapterRun, "another-batch.a-1"), false);
+    assert.equal(doesActiveRunOwnEpisode(terminalRun, "batch-finished.a-1"), false);
     assert.equal(
-        activeRunOwnsEpisode(
+        doesActiveRunOwnEpisode(
             {
                 ...adapterRun,
                 record: {

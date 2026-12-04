@@ -34,9 +34,9 @@ import { AllocationUnavailableError } from "../router/routing.ts";
 import { hasRoleContract, roleContract } from "../shared/execution-contract.ts";
 import {
     isReadOnlyXacpxRpc,
+    isSameXacpxCoordinatorSession,
     orchestrationCoordinatorSession,
     orchestrationPeerRequestId,
-    sameXacpxCoordinatorSession,
     stableXacpxCoordinatorSession,
     XACPX_WORKSPACE_RETIRE_METHOD
 } from "../shared/xacpx-coordinator-session.ts";
@@ -901,13 +901,13 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
     const listCoordinatorWorkers = (coordinatorSession: string): PinnedSessionRecord[] =>
         manager
             .listPinnedSessions()
-            .filter((session) => session.parentSessionId !== null && sameXacpxCoordinatorSession(session.parentSessionId, coordinatorSession));
+            .filter((session) => session.parentSessionId !== null && isSameXacpxCoordinatorSession(session.parentSessionId, coordinatorSession));
 
     const peerController = new PeerDelegationController({
         listCoordinatorWorkers,
         isKnownWorkerOfCoordinator: (workerSession, coordinatorSession) => {
             const recordedOwner = workerToCoordinator.get(workerSession);
-            if (recordedOwner !== undefined && sameXacpxCoordinatorSession(recordedOwner, coordinatorSession)) {
+            if (recordedOwner !== undefined && isSameXacpxCoordinatorSession(recordedOwner, coordinatorSession)) {
                 return true;
             }
             return listCoordinatorWorkers(coordinatorSession).some((session) => session.sessionId === workerSession);

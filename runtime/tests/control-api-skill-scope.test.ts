@@ -82,7 +82,8 @@ function harness(options: HarnessOptions = {}): Harness {
     // The temporary directory is resolved before use: the machine's own temporary
     // directory is a symlink on macOS, and a path that resolves through one is
     // not a real local directory to the stores that own these roots.
-    const root = mkdtempSync(join(realpathSync(tmpdir()), "autodev-skill-scope-"));
+    const temporaryBase = realpathSync(tmpdir());
+    const root = mkdtempSync(join(temporaryBase, "autodev-skill-scope-"));
     const repositoryRoot = join(root, "repo");
     for (const name of ["release-checklist", "repo-only"]) {
         const skillDirectory = join(repositoryRoot, ".rulesync", "skills", name);

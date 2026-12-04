@@ -6,11 +6,11 @@ import { MessageChannel, receiveMessageOnPort, Worker } from "node:worker_thread
 
 import { atomicWriteSync } from "@simulatorlife/autodev-data/files";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
+import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 
 import { compareStrings } from "../shared/sorting.ts";
 import { runCheckedCommandSync } from "../shared/subprocess.ts";
-import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 
 export type RuntimeFileMode = 0o644 | 0o755;
 
@@ -510,7 +510,7 @@ export function linkRuntimeSource(source: string, target: string): void {
     }
 }
 
-export function runtimeLinkMatches(source: string, target: string): boolean {
+export function doesRuntimeLinkMatch(source: string, target: string): boolean {
     try {
         return source.startsWith("/") && lstatSync(target).isSymbolicLink() && readlinkSync(target) === source;
     } catch {
@@ -531,10 +531,10 @@ export function linkSkillSource(source: string, target: string): void {
     linkRuntimeSource(source, target);
 }
 
-export function skillLinkMatches(source: string, target: string): boolean {
+export function doesSkillLinkMatch(source: string, target: string): boolean {
     try {
         validateSkillSource(source);
-        if (!runtimeLinkMatches(source, target)) return false;
+        if (!doesRuntimeLinkMatch(source, target)) return false;
         const skillDocument = lstatSync(`${target}/SKILL.md`);
         return skillDocument.isFile() && !skillDocument.isSymbolicLink();
     } catch {
@@ -542,7 +542,7 @@ export function skillLinkMatches(source: string, target: string): boolean {
     }
 }
 
-export function runtimeFileMatches(source: string, target: string): boolean {
+export function doesRuntimeFileMatch(source: string, target: string): boolean {
     try {
         const stat = lstatSync(target);
         if (!stat.isFile() || stat.isSymbolicLink()) return false;
@@ -568,17 +568,17 @@ function cli(argv: string[]): number {
         materializeRuntimeFile(arguments_[1]!, arguments_[2]!, parseMode(arguments_[0]));
         return 0;
     }
-    if (command === "check" && arguments_.length === 2) return runtimeFileMatches(arguments_[0]!, arguments_[1]!) ? 0 : 1;
+    if (command === "check" && arguments_.length === 2) return doesRuntimeFileMatch(arguments_[0]!, arguments_[1]!) ? 0 : 1;
     if (command === "link" && arguments_.length === 2) {
         linkRuntimeSource(arguments_[0]!, arguments_[1]!);
         return 0;
     }
-    if (command === "check-link" && arguments_.length === 2) return runtimeLinkMatches(arguments_[0]!, arguments_[1]!) ? 0 : 1;
+    if (command === "check-link" && arguments_.length === 2) return doesRuntimeLinkMatch(arguments_[0]!, arguments_[1]!) ? 0 : 1;
     if (command === "link-skill" && arguments_.length === 2) {
         linkSkillSource(arguments_[0]!, arguments_[1]!);
         return 0;
     }
-    if (command === "check-skill" && arguments_.length === 2) return skillLinkMatches(arguments_[0]!, arguments_[1]!) ? 0 : 1;
+    if (command === "check-skill" && arguments_.length === 2) return doesSkillLinkMatch(arguments_[0]!, arguments_[1]!) ? 0 : 1;
     throw new Error(
         "usage: runtime-files target <codex-home> <hooks-dir> <repo-path> | copy <0644|0755> <source> <target> | check <source> <target> | link <source> <target> | check-link <source> <target> | link-skill <source> <target> | check-skill <source> <target>"
     );

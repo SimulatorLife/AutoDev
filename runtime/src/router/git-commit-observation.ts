@@ -77,7 +77,7 @@ first observation of a workspace records its baseline; later ones measure
 every commit since. The observer serializes events for the same working
 tree; the shared metric emitter owns cross-observer SHA idempotency.
 */
-export function createRouterWorkspaceGitCommitObserver(recordGitCommit: (options: RecordGitCommitOptions) => boolean): (arguments_: {
+export function createRouterWorkspaceGitCommitObserver(didRecordGitCommit: (options: RecordGitCommitOptions) => boolean): (arguments_: {
     /**
   Bounded workspace identity: a canonical key or a directory label.
   */
@@ -108,7 +108,7 @@ export function createRouterWorkspaceGitCommitObserver(recordGitCommit: (options
             .observe()
             .then((observation) => {
                 for (const commit of observation.recordableCommits) {
-                    recordGitCommit(gitCommitObservationToRecordOptions(observation, commit));
+                    didRecordGitCommit(gitCommitObservationToRecordOptions(observation, commit));
                 }
                 if (observation.error) {
                     reportObservationFailure(workspace, observation.error, arguments_.routerInstanceId);

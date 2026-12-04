@@ -83,6 +83,84 @@ export function ConcurrencyLimitControl({ concurrency, returnTo }: ConcurrencyLi
     const isStoredOverride = configSource === "stored_override";
     const configFileLimit = concurrency.maxConcurrentThreadsPerSession;
 
+    const decrementButton = React.createElement(
+        Button,
+        {
+            type: "submit",
+            name: "setLimit",
+            value: String(stepped(effectiveLimit, -1, configFileLimit)),
+            size: "icon",
+            className: STEP_BUTTON_CLASS,
+            ariaLabel: "Decrease session concurrency limit",
+            title: "Decrease session concurrency limit",
+            dataAttributes: { "data-step": "concurrency-minus" }
+        },
+        "−"
+    );
+    const limitValue = React.createElement(
+        "span",
+        {
+            className:
+                "inline-flex h-7 w-8 shrink-0 items-center justify-center text-center font-mono text-xs tabular-nums text-fg border border-border rounded bg-surface",
+            "data-concurrency-value": String(effectiveLimit),
+            ...(isUnlimited && { title: "Unlimited (no ceiling)" })
+        },
+        display(effectiveLimit)
+    );
+    const incrementButton = React.createElement(
+        Button,
+        {
+            type: "submit",
+            name: "setLimit",
+            value: String(stepped(effectiveLimit, 1, configFileLimit)),
+            size: "icon",
+            className: STEP_BUTTON_CLASS,
+            ariaLabel: "Increase session concurrency limit",
+            title: "Increase session concurrency limit",
+            dataAttributes: { "data-step": "concurrency-plus" }
+        },
+        "+"
+    );
+    const unlimitedIndicator = React.createElement(
+        "span",
+        {
+            className: `inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border transition-colors ${
+                isUnlimited ? "border-accent bg-accent text-fg-inverse" : "border-border-strong bg-surface"
+            }`,
+            "aria-hidden": "true"
+        },
+        isUnlimited ? React.createElement("span", { className: "text-micro font-bold leading-none" }, "✓") : null
+    );
+    const sourceLabel = isStoredOverride
+        ? React.createElement(
+              "span",
+              {
+                  className: "text-warning font-medium",
+                  "data-concurrency-source": "stored_override"
+              },
+              "Stored override active",
+              ` (config file: ${configFileLimitLabel(configFileLimit)})`
+          )
+        : React.createElement(
+              "span",
+              {
+                  className: MUTED_TEXT_CLASS,
+                  "data-concurrency-source": configSource ?? "not-observed"
+              },
+              limitSourceLabel(configSource, configFileLimit)
+          );
+    const revisionLabel =
+        concurrency.revision === undefined
+            ? null
+            : React.createElement(
+                  "span",
+                  {
+                      className: `${MUTED_TEXT_CLASS} tabular-nums`,
+                      "data-concurrency-revision": String(concurrency.revision)
+                  },
+                  `• rev ${concurrency.revision}`
+              );
+
     return React.createElement(
         // A write surface inside a table cell is a group of controls rather
         // than a landmark: the operator finds it in the cell, and an
@@ -116,44 +194,9 @@ export function ConcurrencyLimitControl({ concurrency, returnTo }: ConcurrencyLi
                     className: "inline-flex items-center gap-1",
                     "data-concurrency-stepper": "true"
                 },
-                React.createElement(
-                    Button,
-                    {
-                        type: "submit",
-                        name: "setLimit",
-                        value: String(stepped(effectiveLimit, -1, configFileLimit)),
-                        size: "icon",
-                        className: STEP_BUTTON_CLASS,
-                        ariaLabel: "Decrease session concurrency limit",
-                        title: "Decrease session concurrency limit",
-                        dataAttributes: { "data-step": "concurrency-minus" }
-                    },
-                    "−"
-                ),
-                React.createElement(
-                    "span",
-                    {
-                        className:
-                            "inline-flex h-7 w-8 shrink-0 items-center justify-center text-center font-mono text-xs tabular-nums text-fg border border-border rounded bg-surface",
-                        "data-concurrency-value": String(effectiveLimit),
-                        ...(isUnlimited && { title: "Unlimited (no ceiling)" })
-                    },
-                    display(effectiveLimit)
-                ),
-                React.createElement(
-                    Button,
-                    {
-                        type: "submit",
-                        name: "setLimit",
-                        value: String(stepped(effectiveLimit, 1, configFileLimit)),
-                        size: "icon",
-                        className: STEP_BUTTON_CLASS,
-                        ariaLabel: "Increase session concurrency limit",
-                        title: "Increase session concurrency limit",
-                        dataAttributes: { "data-step": "concurrency-plus" }
-                    },
-                    "+"
-                )
+                decrementButton,
+                limitValue,
+                incrementButton
             ),
             React.createElement(
                 Button,
@@ -171,16 +214,7 @@ export function ConcurrencyLimitControl({ concurrency, returnTo }: ConcurrencyLi
                         "data-checked": isUnlimited ? "true" : "false"
                     }
                 },
-                React.createElement(
-                    "span",
-                    {
-                        className: `inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border transition-colors ${
-                            isUnlimited ? "border-accent bg-accent text-fg-inverse" : "border-border-strong bg-surface"
-                        }`,
-                        "aria-hidden": "true"
-                    },
-                    isUnlimited ? React.createElement("span", { className: "text-micro font-bold leading-none" }, "✓") : null
-                ),
+                unlimitedIndicator,
                 "Unlimited"
             ),
             isStoredOverride
@@ -201,37 +235,6 @@ export function ConcurrencyLimitControl({ concurrency, returnTo }: ConcurrencyLi
                   )
                 : null
         ),
-        React.createElement(
-            "div",
-            { className: "flex flex-wrap items-center gap-1.5 text-xs" },
-            isStoredOverride
-                ? React.createElement(
-                      "span",
-                      {
-                          className: "text-warning font-medium",
-                          "data-concurrency-source": "stored_override"
-                      },
-                      "Stored override active",
-                      ` (config file: ${configFileLimitLabel(configFileLimit)})`
-                  )
-                : React.createElement(
-                      "span",
-                      {
-                          className: MUTED_TEXT_CLASS,
-                          "data-concurrency-source": configSource ?? "not-observed"
-                      },
-                      limitSourceLabel(configSource, configFileLimit)
-                  ),
-            concurrency.revision === undefined
-                ? null
-                : React.createElement(
-                      "span",
-                      {
-                          className: `${MUTED_TEXT_CLASS} tabular-nums`,
-                          "data-concurrency-revision": String(concurrency.revision)
-                      },
-                      `• rev ${concurrency.revision}`
-                  )
-        )
+        React.createElement("div", { className: "flex flex-wrap items-center gap-1.5 text-xs" }, sourceLabel, revisionLabel)
     );
 }

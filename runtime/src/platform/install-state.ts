@@ -4,12 +4,13 @@ import path from "node:path";
 
 import { atomicWriteSync } from "@simulatorlife/autodev-data/files";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
+import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 import {
-    deleteKeychainSecret,
+    didDeleteKeychainSecret,
+    isKeychainAvailable,
     isKeychainSecretName,
     KEYCHAIN_SECRET_NAMES,
-    keychainAvailable,
     type KeychainDeps,
     type KeychainSecretName,
     readKeychainSecret,
@@ -20,7 +21,6 @@ import { ensurePrivateDirectory } from "../shared/private-service-files.ts";
 import { ingressControlSocketPath, ingressSocketDirectory, rotateIngressControlSecret } from "../shared/router-ingress-client.ts";
 import { controlTokenFileForSocket, readControlTokenFile, replaceControlTokenFile } from "../shared/router-ingress-secret.ts";
 import { checkRouterSocketInactive, tryLockRouterSocket } from "../shared/unix-socket-ownership.ts";
-import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 
 /**
 The private Router-to-bridge credentials, one per loopback bridge that
@@ -201,7 +201,7 @@ export function migrateEnvironmentSecretsToKeychain(
 ): KeychainSecretName[] {
     if (!existsSync(filePath)) return [];
     const dependencies = options.deps ?? {};
-    if (!keychainAvailable(environment, dependencies)) return [];
+    if (!isKeychainAvailable(environment, dependencies)) return [];
     const targets = new Set<string>(options.secrets ?? KEYCHAIN_SECRET_NAMES);
     const rawContent = readFileSync(filePath, "utf8");
     const lines = rawContent.split(LINE_SPLIT_PATTERN);
@@ -246,7 +246,7 @@ export function checkRequiredKeychainSecrets(
     environment: NodeJS.ProcessEnv = process.env,
     dependencies: KeychainDeps = {}
 ): KeychainSecretName[] {
-    if (!keychainAvailable(environment, dependencies)) return [];
+    if (!isKeychainAvailable(environment, dependencies)) return [];
     return names.filter((name) => readKeychainSecret(name, environment, { deps: dependencies }) === null);
 }
 
@@ -266,7 +266,7 @@ function cli(argv: string[]): number {
             if (!isKeychainSecretName(target)) {
                 throw new Error(`unsupported Keychain secret: ${target} (expected one of: ${KEYCHAIN_SECRET_NAMES.join(", ")})`);
             }
-            const deleted = deleteKeychainSecret(target);
+            const deleted = didDeleteKeychainSecret(target);
             writeLine(deleted ? `deleted ${target} from macOS Keychain` : `${target} was not present in macOS Keychain`);
             return 0;
         }

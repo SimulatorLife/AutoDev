@@ -170,12 +170,12 @@ function sessionFor(
     actor: PlaytestingRunControlActor,
     workspaceId: string,
     response: ServerResponse,
-    requireSessionHeader: boolean,
+    requiresSessionHeader: boolean,
     trustedSessionRole: string | undefined
 ): PlaytestMcpSession | null {
     const rawHeader = request.headers[PROCESS_SESSION_HEADER];
     if (rawHeader === undefined) {
-        if (requireSessionHeader) {
+        if (requiresSessionHeader) {
             sendError(
                 response,
                 401,
@@ -210,7 +210,7 @@ function sessionFor(
         return null;
     }
     const session = parsed.data;
-    if (requireSessionHeader && session.role !== trustedSessionRole) {
+    if (requiresSessionHeader && session.role !== trustedSessionRole) {
         sendError(
             response,
             403,
@@ -708,10 +708,10 @@ function addCapabilityReason(
 
 function adapterModeReadiness(
     capabilities: Awaited<ReturnType<PlaytestRunControl["getCapabilities"]>>,
-    operatorActionsAvailable: boolean
+    areOperatorActionsAvailable: boolean
 ): ControlApiPlaytestingModeReadiness {
     const reasons: ControlApiPlaytestingCapabilityReason[] = [];
-    if (!operatorActionsAvailable) {
+    if (!areOperatorActionsAvailable) {
         addCapabilityReason(reasons, OPERATOR_REQUIRED_REASON);
     }
     if (capabilities.workspaceCatalog !== "valid") {
@@ -892,9 +892,9 @@ function visualPolicyReadiness(input: {
     };
 }
 
-function scriptedModeReadiness(operatorActionsAvailable: boolean): ControlApiPlaytestingModeReadiness {
+function scriptedModeReadiness(areOperatorActionsAvailable: boolean): ControlApiPlaytestingModeReadiness {
     const reasons: ControlApiPlaytestingCapabilityReason[] = [];
-    if (!operatorActionsAvailable) {
+    if (!areOperatorActionsAvailable) {
         addCapabilityReason(reasons, OPERATOR_REQUIRED_REASON);
     }
     addCapabilityReason(reasons, {
@@ -1326,7 +1326,7 @@ export function isPlaytestingRunControlPath(pathname: string): boolean {
 /**
 Typed Control API entry points delegate to the exact MCP run-control owner.
 */
-export async function handlePlaytestingRunControlRequest(
+export async function didHandlePlaytestingRunControlRequest(
     request: IncomingMessage,
     response: ServerResponse,
     pathname: string,

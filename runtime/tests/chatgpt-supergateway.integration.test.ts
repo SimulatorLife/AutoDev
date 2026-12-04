@@ -50,20 +50,21 @@ import {
     chatgptTunnelChannels,
     type ChatgptTunnelDependencies,
     chatgptTunnelStatus,
-    checkChatgptTunnel,
     createTunnel,
     ensureChatgptTunnel,
+    isChatgptTunnelHealthy,
+    isTunnelClientSupported,
     runChatgptTunnelDaemon,
     tunnelClientMcpEnvironment,
-    tunnelClientSupported,
     tunnelMetadata,
     tunnelMutationSchema,
     validateRuntimeKey
 } from "../src/platform/chatgpt-tunnel-install.ts";
 import {
-    checkMcpGateway,
     dependencyEnvironment,
     ensureMcpGateway,
+    isMcpGatewayReady,
+    isServiceReady,
     MCP_GATEWAY_LABEL,
     type McpGatewayDependencies,
     privateRead,
@@ -71,11 +72,10 @@ import {
     readMcpGatewayState,
     resolveSupergateway,
     runMcpGatewayDaemon,
-    serviceReady,
     superviseChild,
     verifyPublishedInventory
 } from "../src/platform/mcp-gateway-service.ts";
-import { stopChild } from "../src/shared/bounded-wait.ts";
+import { didStopChild } from "../src/shared/bounded-wait.ts";
 import { resolveCocoIndexBinary, resolveCommandOnPath } from "../src/shared/executables.ts";
 import { roleContract } from "../src/shared/execution-contract.ts";
 import { resolveXacpxOrchestrationSocketPath } from "../src/shared/xacpx-socket-path.ts";
@@ -123,7 +123,7 @@ async function closeClient(client: Pick<Client, "close">): Promise<void> {
 
 async function stopProcess(proc: ChildProcess | undefined): Promise<void> {
     if (!proc) return;
-    const exited = await stopChild(proc, { termGraceMs: 5000, killGraceMs: 1000 });
+    const exited = await didStopChild(proc, { termGraceMs: 5000, killGraceMs: 1000 });
     assert.ok(exited, "Fixture process did not exit after SIGKILL.");
     await gatewayPoolCleanup.get(proc);
 }
@@ -308,18 +308,21 @@ async function startSupergatewayServer(
 }
 
 test("supported tunnel-client version floor", () => {
-    assert.equal(tunnelClientSupported("tunnel-client version v0.0.21"), true);
-    assert.equal(tunnelClientSupported("0.0.21+714f2d67844b660af25754f1d19b0360b346b13b (git sha: 714f2d67844b660af25754f1d19b0360b346b13b)"), true);
-    assert.equal(tunnelClientSupported("tunnel-client version 0.1.0"), true);
-    assert.equal(tunnelClientSupported("tunnel-client version 0.0.20"), false);
-    assert.equal(tunnelClientSupported("0.0.20+714f2d67844b660af25754f1d19b0360b346b13b"), false);
-    assert.equal(tunnelClientSupported("tunnel-client version 1.0.0"), true);
-    assert.equal(tunnelClientSupported("0.0.21-rc.1"), false);
-    assert.equal(tunnelClientSupported("0.0.22-rc.1"), false);
+    assert.equal(isTunnelClientSupported("tunnel-client version v0.0.21"), true);
+    assert.equal(
+        isTunnelClientSupported("0.0.21+714f2d67844b660af25754f1d19b0360b346b13b (git sha: 714f2d67844b660af25754f1d19b0360b346b13b)"),
+        true
+    );
+    assert.equal(isTunnelClientSupported("tunnel-client version 0.1.0"), true);
+    assert.equal(isTunnelClientSupported("tunnel-client version 0.0.20"), false);
+    assert.equal(isTunnelClientSupported("0.0.20+714f2d67844b660af25754f1d19b0360b346b13b"), false);
+    assert.equal(isTunnelClientSupported("tunnel-client version 1.0.0"), true);
+    assert.equal(isTunnelClientSupported("0.0.21-rc.1"), false);
+    assert.equal(isTunnelClientSupported("0.0.22-rc.1"), false);
     // A short version reads as its zero-filled release, as a semver range reads it.
-    assert.equal(tunnelClientSupported("tunnel-client version 1.2"), true);
-    assert.equal(tunnelClientSupported("tunnel-client version 0.0"), false);
-    assert.equal(tunnelClientSupported("unknown"), false);
+    assert.equal(isTunnelClientSupported("tunnel-client version 1.2"), true);
+    assert.equal(isTunnelClientSupported("tunnel-client version 0.0"), false);
+    assert.equal(isTunnelClientSupported("unknown"), false);
 });
 
 test(
@@ -879,7 +882,7 @@ test("a service listener must belong to the actual launchd job or its spawned ch
         return true;
     };
     assert.equal(
-        await serviceReady(launchd, label, [3311], {
+        await isServiceReady(launchd, label, [3311], {
             listeners: () => ["456"],
             probe,
             parentPid: () => "1"
@@ -888,21 +891,21 @@ test("a service listener must belong to the actual launchd job or its spawned ch
     );
     assert.equal(probes, 0);
     assert.equal(
-        await serviceReady(launchd, label, [3311], {
+        await isServiceReady(launchd, label, [3311], {
             listeners: () => ["123", "456"],
             probe
         }),
         false
     );
     assert.equal(
-        await serviceReady(launchd, label, [3311], {
+        await isServiceReady(launchd, label, [3311], {
             listeners: () => ["123"],
             probe
         }),
         true
     );
     assert.equal(
-        await serviceReady(launchd, label, [3311], {
+        await isServiceReady(launchd, label, [3311], {
             listeners: () => ["456"],
             probe,
             parentPid: (pid) => (pid === "456" ? "123" : null)
@@ -910,14 +913,14 @@ test("a service listener must belong to the actual launchd job or its spawned ch
         true
     );
     assert.equal(
-        await serviceReady(launchd, label, [3311], {
+        await isServiceReady(launchd, label, [3311], {
             listeners: () => ["123"],
             probe: async () => false
         }),
         false
     );
     assert.equal(
-        await serviceReady(launchd, label, [3311, 3312], {
+        await isServiceReady(launchd, label, [3311, 3312], {
             listeners: (target) => [target === 3311 ? "456" : "789"],
             probe,
             parentPid: (pid) => (pid === "456" ? "123" : "1")
@@ -1507,9 +1510,9 @@ test("the MCP gateway service reviews role surfaces, reconciles idempotently, an
         assert.ok(first.grants.filesystem!.includes("write_file"));
         assert.ok(first.grants.xacpx!.includes("delegate_request"));
         assert.match(first.policyFile, /\.rulesync\/permissions\.jsonc$/u);
-        assert.equal(await checkMcpGateway(paths, gatewayDeps), true);
+        assert.equal(await isMcpGatewayReady(paths, gatewayDeps), true);
         assert.equal(
-            await checkMcpGateway(paths, {
+            await isMcpGatewayReady(paths, {
                 ...gatewayDeps,
                 launchValues: () => ({
                     ...gatewayDeps.launchValues(paths),
@@ -1624,7 +1627,7 @@ test("the MCP gateway service reviews role surfaces, reconciles idempotently, an
                 throw new Error("fixture live inventory omitted XACPX");
             }
         };
-        assert.equal(await checkMcpGateway(paths, inventoryFailure), false);
+        assert.equal(await isMcpGatewayReady(paths, inventoryFailure), false);
         await assert.rejects(
             ensureMcpGateway(paths, { HOME: paths.home, AUTODEV_MCP_GATEWAY_ROLE: "orchestrator" }, undefined, inventoryFailure),
             /MCP gateway setup failed \(live MCP inventory\): fixture live inventory omitted XACPX/u
@@ -1753,7 +1756,7 @@ test("gateway rediscovery follows Runtime generation and workspace without widen
             grants: degradedGrants
         };
         privateWrite(stateFile, JSON.stringify(degraded) + "\n");
-        assert.equal(await checkMcpGateway(paths, dependencies), false);
+        assert.equal(await isMcpGatewayReady(paths, dependencies), false);
         const beforeFailure = events.length;
         setXacpxTools(["task_watch"]);
         await assert.rejects(reconcile(), /required XACPX delegation inventory is incomplete.*delegate_request/u);
@@ -1765,7 +1768,7 @@ test("gateway rediscovery follows Runtime generation and workspace without widen
         const recovered = await reconcile();
         assert.equal(recovered.policyDigest, initial.policyDigest);
         assert.deepEqual(recovered.reviewed.xacpx, xacpxTools);
-        assert.equal(await checkMcpGateway(paths, dependencies), true);
+        assert.equal(await isMcpGatewayReady(paths, dependencies), true);
 
         // No policy or catalogue change: only the installed backend changes.
         selectGeneration("new");
@@ -1780,15 +1783,15 @@ test("gateway rediscovery follows Runtime generation and workspace without widen
         const narrowed = await ensureMcpGateway(paths, environment, { workspace, grants: { filesystem: ["read_text_file"] } }, dependencies);
         assert.equal(narrowed.grants.xacpx, undefined);
         assert.deepEqual(narrowed.reviewed.xacpx, xacpxTools);
-        assert.equal(await checkMcpGateway(paths, dependencies), true);
+        assert.equal(await isMcpGatewayReady(paths, dependencies), true);
         const manifestFile = path.join(codexHome, "mcp-gateway", narrowed.generation, "backend-pool.json");
         const originalManifest = privateRead(manifestFile);
         const incomplete = JSON.parse(originalManifest);
         delete incomplete.servers["local.orchestrator.xacpx"];
         privateWrite(manifestFile, JSON.stringify(incomplete));
-        assert.equal(await checkMcpGateway(paths, dependencies), false);
+        assert.equal(await isMcpGatewayReady(paths, dependencies), false);
         privateWrite(manifestFile, originalManifest + "\n");
-        assert.equal(await checkMcpGateway(paths, dependencies), true);
+        assert.equal(await isMcpGatewayReady(paths, dependencies), true);
 
         await ensureMcpGateway(paths, environment, { workspace, grants: selection }, dependencies);
 
@@ -2075,9 +2078,9 @@ test(
                 readFileSync(path.join(directory, reprojected.generation, "autodev.yaml"), "utf8"),
                 /- channel: explorer\n\s+url: "http:\/\/127\.0\.0\.1:3312\/explorer\/mcp"/u
             );
-            assert.equal(await checkChatgptTunnel(paths, dependencies), true);
+            assert.equal(await isChatgptTunnelHealthy(paths, dependencies), true);
             assert.equal(
-                await checkChatgptTunnel(paths, {
+                await isChatgptTunnelHealthy(paths, {
                     ...dependencies,
                     launchValues: () => ({
                         ...dependencies.launchValues(paths),
@@ -2097,7 +2100,7 @@ test(
             assert.ok(!existsSync(plistFile));
             // Disabling the tunnel never touches the gateway.
             assert.ok(running.has(MCP_GATEWAY_LABEL));
-            assert.equal(await checkMcpGateway(paths, gatewayDeps), true);
+            assert.equal(await isMcpGatewayReady(paths, gatewayDeps), true);
             await ensureChatgptTunnel(paths, "reconcile", environment, undefined, dependencies);
             assert.ok(!running.has("com.codex.autodev-chatgpt-tunnel"));
             const disabled = await chatgptTunnelStatus(paths, dependencies);

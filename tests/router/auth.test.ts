@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { isLoopbackAddress, routerAuthorizationValid } from "@simulatorlife/autodev-runtime/router/auth";
+import { isLoopbackAddress, isRouterAuthorizationValid } from "@simulatorlife/autodev-runtime/router/auth";
 
 test("isLoopbackAddress identifies loopback IPv4, IPv6, and localhost", () => {
     assert.equal(isLoopbackAddress("127.0.0.1"), true);
@@ -18,17 +18,17 @@ test("isLoopbackAddress identifies loopback IPv4, IPv6, and localhost", () => {
     assert.equal(isLoopbackAddress(undefined), false);
 });
 
-test("routerAuthorizationValid admits only the exact bearer credential", () => {
+test("isRouterAuthorizationValid admits only the exact bearer credential", () => {
     const token = "bridge-secret-token";
-    assert.equal(routerAuthorizationValid({ headers: {} }, token), false);
-    assert.equal(routerAuthorizationValid({ headers: { authorization: `Bearer ${token}` } }, token), true);
-    assert.equal(routerAuthorizationValid({ headers: { authorization: [`Bearer ${token}`, "Bearer other"] } }, token), true);
+    assert.equal(isRouterAuthorizationValid({ headers: {} }, token), false);
+    assert.equal(isRouterAuthorizationValid({ headers: { authorization: `Bearer ${token}` } }, token), true);
+    assert.equal(isRouterAuthorizationValid({ headers: { authorization: [`Bearer ${token}`, "Bearer other"] } }, token), true);
     for (const authorization of ["Bearer wrong", token, `bearer ${token}`, `Bearer ${token} `]) {
-        assert.equal(routerAuthorizationValid({ headers: { authorization } }, token), false, authorization);
+        assert.equal(isRouterAuthorizationValid({ headers: { authorization } }, token), false, authorization);
     }
 });
 
-test("routerAuthorizationValid admits nothing without a configured credential", () => {
-    assert.equal(routerAuthorizationValid({ headers: {} }, ""), false);
-    assert.equal(routerAuthorizationValid({ headers: { authorization: "Bearer " } }, ""), false);
+test("isRouterAuthorizationValid admits nothing without a configured credential", () => {
+    assert.equal(isRouterAuthorizationValid({ headers: {} }, ""), false);
+    assert.equal(isRouterAuthorizationValid({ headers: { authorization: "Bearer " } }, ""), false);
 });

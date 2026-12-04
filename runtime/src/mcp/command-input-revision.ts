@@ -45,7 +45,7 @@ const MAX_GOAL_OBSERVATIONS = 2;
 const activeGoalObservations = new Set<symbol>();
 const capacitySensitiveFailures = new Set<CommandInputObservationFailure>(["entry_limit", "byte_limit", "observation_timeout"]);
 
-function privateDirectory(directory: string): boolean {
+function isPrivateDirectory(directory: string): boolean {
     const stat = statSync(directory);
     return (stat.mode & 0o077) === 0 && (!process.getuid || stat.uid === process.getuid());
 }
@@ -68,9 +68,9 @@ function revisionCache(roots: readonly string[]):
             realpathSync(runDirectory) !== path.resolve(runDirectory) ||
             realpathSync(parent) !== path.resolve(parent) ||
             realpathSync(directory) !== path.resolve(directory) ||
-            !privateDirectory(runDirectory) ||
-            !privateDirectory(parent) ||
-            !privateDirectory(directory)
+            !isPrivateDirectory(runDirectory) ||
+            !isPrivateDirectory(parent) ||
+            !isPrivateDirectory(directory)
         )
             return undefined;
         return { directory, file: path.join(directory, "revisions.json.gz") };

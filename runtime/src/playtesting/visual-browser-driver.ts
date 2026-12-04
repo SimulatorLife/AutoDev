@@ -26,10 +26,10 @@ import {
 } from "@simulatorlife/autodev-core";
 import { type Browser, type BrowserContext, chromium, type Page } from "playwright-core";
 
-import { rejectAfter, settledWithin } from "../shared/bounded-wait.ts";
+import { didSettleWithin, rejectAfter } from "../shared/bounded-wait.ts";
 import { PLAYESTS_ARTIFACT_MAX_WINDOW_STEPS, type PlaytestArtifactStore, PLAYTESTS_ARTIFACT_MAX_BYTES } from "./artifact-store.ts";
 import { withoutControlCharacters } from "./control-character-sanitization.ts";
-import { pageHasRenderedInBrowser, pageReadInBrowser, type PageReadInput, type RawControl, type RawPageReport } from "./visual-browser-page.ts";
+import { hasPageRenderedInBrowser, pageReadInBrowser, type PageReadInput, type RawControl, type RawPageReport } from "./visual-browser-page.ts";
 
 function resolveChromiumExecutablePath(browserType: Pick<typeof chromium, "executablePath">): string | null {
     try {
@@ -345,7 +345,7 @@ deadline, so a wedged browser costs the episode this much and no more.
 async function closeWithinDeadline(closeables: readonly ({ close(): Promise<unknown> } | null | undefined)[]): Promise<void> {
     const pending = closeables.filter((closeable): closeable is { close(): Promise<unknown> } => closeable != null);
     if (pending.length === 0) return;
-    await settledWithin(Promise.all(pending.map((closeable) => closeable.close().catch(() => undefined))), BROWSER_CLOSE_TIMEOUT_MS);
+    await didSettleWithin(Promise.all(pending.map((closeable) => closeable.close().catch(() => undefined))), BROWSER_CLOSE_TIMEOUT_MS);
 }
 
 /**
@@ -920,7 +920,7 @@ export class PlaytestVisualBrowserDriver implements PlaytestVisualEpisodeDriver 
                 let isRendered = true;
                 try {
                     // eslint-disable-next-line no-await-in-loop -- the page is polled until it shows the game
-                    isRendered = await this.page.evaluate(pageHasRenderedInBrowser);
+                    isRendered = await this.page.evaluate(hasPageRenderedInBrowser);
                 } catch {
                     break;
                 }

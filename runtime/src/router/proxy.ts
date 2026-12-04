@@ -13,9 +13,9 @@ import type { ProviderRoute } from "@simulatorlife/autodev-runtime/router/routin
 import { acpExecutorCommand, findAcpExecutor, resolveAcpProviderId } from "@simulatorlife/autodev-runtime/shared/acp-executors";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import {
-    providerRequestUnsupported,
-    providerSignInRequiredMessage,
-    providerToolChannelUnavailable
+    isProviderRequestUnsupported,
+    isProviderToolChannelUnavailable,
+    providerSignInRequiredMessage
 } from "@simulatorlife/autodev-runtime/shared/provider-http";
 import {
     LIMIT_SOURCE_REPORTED,
@@ -282,12 +282,12 @@ export function cooldownFor(failureClass: string, limit: ProviderLimit | null = 
     };
 }
 
-export function fallbackable(status: number, body: unknown): boolean {
+export function isFallbackable(status: number, body: unknown): boolean {
     if ([401, 408, 429, 500, 502, 503, 504].includes(status)) return true;
     if (status === 400 && INVALID_MODEL_PATTERN.test(String(body ?? ""))) {
         return true;
     }
-    if (providerRequestUnsupported(body) || providerToolChannelUnavailable(body)) return true;
+    if (isProviderRequestUnsupported(body) || isProviderToolChannelUnavailable(body)) return true;
     return FALLBACKABLE_BODY_REGEX.test(String(body ?? ""));
 }
 
@@ -297,12 +297,12 @@ export interface CandidateFailureDecision {
 }
 
 export function decideCandidateFailure(status: number, body: string | null): CandidateFailureDecision {
-    if (!fallbackable(status, body)) {
+    if (!isFallbackable(status, body)) {
         return { outcome: "terminal", coolDown: false };
     }
     return {
         outcome: "fallback",
-        coolDown: !providerRequestUnsupported(body)
+        coolDown: !isProviderRequestUnsupported(body)
     };
 }
 
@@ -405,7 +405,7 @@ export async function probeProvider(route: ProviderRoute, environment: NodeJS.Pr
     };
 }
 
-export async function providerAvailable(route: ProviderRoute): Promise<boolean> {
+export async function isProviderAvailable(route: ProviderRoute): Promise<boolean> {
     const probe = await probeProvider(route);
     return probe.ok;
 }

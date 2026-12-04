@@ -118,14 +118,14 @@ function sourceAuthorityLabel(authority: ToolCatalogItem["sourceAuthority"]): st
     }
 }
 
-function coverageBanner(coverage: ToolCatalogCoverage, validity: ToolCatalogValidity, executionContractObserved: boolean): string {
+function coverageBanner(coverage: ToolCatalogCoverage, validity: ToolCatalogValidity, isExecutionContractObserved: boolean): string {
     if (validity === "invalid") {
         return "The canonical RuleSync MCP source is invalid; the tool catalog is unavailable until the source is repaired.";
     }
     if (validity === NOT_OBSERVED_STATUS) {
         return "The canonical RuleSync MCP source was not observed; the tool catalog is not yet available.";
     }
-    if (!executionContractObserved) {
+    if (!isExecutionContractObserved) {
         // The catalogue's second half is the contract's role projection, and the
         // read that failed is the one that would have said which roles reach
         // which tools. The entries below are the ones the RuleSync source alone
@@ -151,13 +151,13 @@ function coverageBanner(coverage: ToolCatalogCoverage, validity: ToolCatalogVali
 function coverageBannerVariant(
     coverage: ToolCatalogCoverage,
     validity: ToolCatalogValidity,
-    executionContractObserved: boolean
+    isExecutionContractObserved: boolean
 ): "info" | "warning" | "error" {
     if (validity === "invalid") return "error";
     // A catalogue that was only partly read is a warning even when its coverage
     // says "complete": the coverage describes the entries that arrived, and the
     // contract's role projection is one of the two halves that did not arrive.
-    if (!executionContractObserved) return "warning";
+    if (!isExecutionContractObserved) return "warning";
     if (coverage === "complete") return "info";
     return "warning";
 }
@@ -244,8 +244,8 @@ that was only partly read has entries, and the number of them is exactly right
 for what arrived and incomplete for what the unread source would have
 contributed, so "of N" would name a catalogue size nobody established.
 */
-function toolsFilterSummary(filtered: number, total: number, catalogueObserved: boolean): string {
-    return catalogueObserved ? `Showing ${filtered} of ${total} tool entries` : `Showing ${filtered} tool entries`;
+function toolsFilterSummary(filtered: number, total: number, isCatalogueObserved: boolean): string {
+    return isCatalogueObserved ? `Showing ${filtered} of ${total} tool entries` : `Showing ${filtered} tool entries`;
 }
 
 /**
@@ -262,16 +262,16 @@ and there was no filter.
 function toolEmptyMessage(
     validity: ToolCatalogValidity,
     coverage: ToolCatalogCoverage,
-    narrowed: boolean,
-    executionContractObserved: boolean
+    isNarrowed: boolean,
+    isExecutionContractObserved: boolean
 ): string {
     if (validity !== "valid") {
         return "The Tools catalog source is not observed.";
     }
-    if (narrowed) {
+    if (isNarrowed) {
         return "No tool entries found matching the current criteria.";
     }
-    if (!executionContractObserved) {
+    if (!isExecutionContractObserved) {
         // The catalogue is empty over a scope that was only partly read: the
         // contract's half of it was never read, so it is not known to be empty.
         return "No tool entries were observed in the composite catalog.";

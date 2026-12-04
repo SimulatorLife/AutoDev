@@ -13,10 +13,10 @@ import {
     type DevelopmentBackendDependencies,
     type DevelopmentCommandOptions,
     type DevelopmentCommandResult,
+    didEnsureModelRouter,
     ensureBackends,
     ensureConsolePortAvailable,
     ensureConsoleSecrets,
-    ensureModelRouter,
     readDevelopmentOpenLITUsageConfig,
     repositoryRoot
 } from "@simulatorlife/autodev-runtime/cli/development";
@@ -772,10 +772,10 @@ test("successful startup waits for ClickHouse and HTTP readiness", async () => {
     assert.ok(commands.some((command) => command.command === "bash" && command.args.some((argument) => argument.includes("up.sh"))));
 });
 
-test("ensureModelRouter recognizes already-active router without restarting", async () => {
+test("didEnsureModelRouter recognizes already-active router without restarting", async () => {
     const commands: RecordedCommand[] = [];
     const loggedMessages: string[] = [];
-    const ready = await ensureModelRouter({
+    const ready = await didEnsureModelRouter({
         repoRoot: "/mock/repo",
         isPortListening: async (port) => port === 4100 || port === 4101,
         runCommand: (command, arguments_, options) => {
@@ -794,12 +794,12 @@ test("ensureModelRouter recognizes already-active router without restarting", as
     assert.ok(loggedMessages.some((message) => message.includes("AutoDev Model Router is active (ports 4100, 4101)")));
 });
 
-test("ensureModelRouter materializes runtime and kickstarts launchd service when ports are closed", async () => {
+test("didEnsureModelRouter materializes runtime and kickstarts launchd service when ports are closed", async () => {
     const commands: RecordedCommand[] = [];
     const loggedMessages: string[] = [];
     let pollCount = 0;
 
-    const ready = await ensureModelRouter({
+    const ready = await didEnsureModelRouter({
         repoRoot: "/mock/repo",
         isPortListening: async (port) => {
             return pollCount >= 2 && (port === 4100 || port === 4101);
@@ -832,11 +832,11 @@ test("ensureModelRouter materializes runtime and kickstarts launchd service when
     assert.ok(loggedMessages.some((message) => message.includes("AutoDev Model Router is ready (ports 4100, 4101)")));
 });
 
-test("ensureModelRouter restarts router when forceRestart is true even if ports are listening", async () => {
+test("didEnsureModelRouter restarts router when forceRestart is true even if ports are listening", async () => {
     const commands: RecordedCommand[] = [];
     const loggedMessages: string[] = [];
 
-    const ready = await ensureModelRouter({
+    const ready = await didEnsureModelRouter({
         repoRoot: "/mock/repo",
         forceRestart: true,
         isPortListening: async (port) => port === 4100 || port === 4101,

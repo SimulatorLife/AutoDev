@@ -6,13 +6,13 @@ import test from "node:test";
 
 import { delegatedTaskLookupSchema } from "@simulatorlife/autodev-core";
 
-import { handleControlApiDiagnosticsRequest } from "../src/control-api/diagnostics.ts";
+import { didHandleControlApiDiagnosticsRequest } from "../src/control-api/diagnostics.ts";
 import { didHandleControlApiRequest, setControlApiDiagnosticsHandler } from "../src/control-api/request-handler.ts";
 import { lookupCoordinatorTask, openXacpxCoordinatorJournal, xacpxCoordinatorJournalDirectory } from "../src/xacpx/coordinator-journal.ts";
 import { makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
 
 setControlApiDiagnosticsHandler((incoming, response, pathname, codexHome, repositoryRoot) =>
-    handleControlApiDiagnosticsRequest(incoming, response, pathname, {
+    didHandleControlApiDiagnosticsRequest(incoming, response, pathname, {
         ...(codexHome !== undefined && { codexHome }),
         ...(repositoryRoot !== undefined && { repositoryRoot })
     })

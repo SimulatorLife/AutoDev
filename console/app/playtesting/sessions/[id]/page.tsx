@@ -4,7 +4,7 @@ import React from "react";
 import { NavigationLink } from "../../../../src/components/navigation/NavigationLink.ts";
 import { LoadingSpinner } from "../../../../src/components/status/LoadingSpinner.ts";
 import { ACTION_LINK_CLASS, MUTED_BODY_CLASS } from "../../../../src/components/ui/text-classes.ts";
-import { activeRunOwnsEpisode } from "../../../../src/features/playtesting/active-runs/index.ts";
+import { doesActiveRunOwnEpisode } from "../../../../src/features/playtesting/active-runs/index.ts";
 import { defaultEpisodeInspectionStep, planEpisodeTraceWindow } from "../../../../src/features/playtesting/playtesting-episode-presentation.ts";
 import { playtestingSessionFailureHint, playtestingSessionFailureTitle } from "../../../../src/features/playtesting/playtesting-labels.ts";
 import { parsePlaytestingScope, playtestingInspectorBackHref, type PlaytestingScope } from "../../../../src/features/playtesting/playtesting-url.ts";
@@ -33,7 +33,7 @@ async function doesLiveRunOwnSession(workspaceId: string, episodeId: string, con
     const activeRuns = await fetchPlaytestingActiveRuns(workspaceId, config);
     if (activeRuns.kind !== "ok") return false;
     return activeRuns.data.runs.some((run) =>
-        activeRunOwnsEpisode(
+        doesActiveRunOwnEpisode(
             {
                 batchId: run.batchId,
                 assignmentCount: run.assignmentCount,

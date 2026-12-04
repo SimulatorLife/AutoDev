@@ -38,7 +38,6 @@ import {
 import { ERROR_TONE_CLASS, NEUTRAL_TONE_CLASS, SUCCESS_TONE_CLASS } from "../../components/ui/tones.ts";
 import {
     clampEvaluationsPage,
-    contradictoryWindow,
     DEFAULT_EVALUATIONS_TAB,
     evaluationResultHref,
     EVALUATIONS_DETAIL_ANCHOR_ID,
@@ -57,6 +56,7 @@ import {
     type EvaluationsTabId,
     evaluationTraceHref,
     hasActiveFilters,
+    hasContradictoryWindow,
     hasExplicitVerdict,
     OUTCOME_FILTER_LABELS,
     reportedPrompt,
@@ -423,7 +423,7 @@ function traceReference(evaluation: EvaluationResult, nav: EvaluationsNav): Reac
     return traceReferenceNode(evaluation, nav, "table");
 }
 
-function spanLink(spanId: string, nav: EvaluationsNav, selected: boolean): React.JSX.Element {
+function spanLink(spanId: string, nav: EvaluationsNav, isSelected: boolean): React.JSX.Element {
     const link = React.createElement(
         NavigationLink,
         {
@@ -432,7 +432,7 @@ function spanLink(spanId: string, nav: EvaluationsNav, selected: boolean): React
             // `aria-current` is what makes the row findable rather than merely
             // different: colour alone is not something a screen reader reports, and
             // the page is server-rendered with no script to scroll it into view.
-            "aria-label": selected ? `Open span ${spanId}, the selected span` : `Open span ${spanId}`,
+            "aria-label": isSelected ? `Open span ${spanId}, the selected span` : `Open span ${spanId}`,
             // The visible text is eight characters of a sixteen-character id, so this
             // is the recoverability the rest of this table already keeps: the start
             // time carries its full timestamp, the run detail its full run id, and the
@@ -447,15 +447,15 @@ function spanLink(spanId: string, nav: EvaluationsNav, selected: boolean): React
             // it certain. Measured against a fixture of counter-derived ids, 199 of 200
             // rows rendered as `00000000` with nothing to tell them apart on hover.
             title: spanId,
-            ...(selected && { "aria-current": "true" }),
+            ...(isSelected && { "aria-current": "true" }),
             dataAttributes: {
                 "data-trace-span-id": spanId,
-                ...(selected && { "data-trace-selected": "true" })
+                ...(isSelected && { "data-trace-selected": "true" })
             }
         },
         spanId.slice(0, 8)
     );
-    return selected
+    return isSelected
         ? React.createElement(
               "span",
               {
@@ -1134,10 +1134,10 @@ function renderPager(filters: EvaluationsFilters, tab: EvaluationsTabId, page: n
     const firstRow = (current - 1) * EVALUATIONS_PAGE_SIZE + 1;
     const lastRow = Math.min(current * EVALUATIONS_PAGE_SIZE, totalRows);
 
-    const step = (target: number, label: string, enabled: boolean): React.JSX.Element => {
+    const step = (target: number, label: string, isEnabled: boolean): React.JSX.Element => {
         const sharedProperties = { "aria-label": label };
         const stepAttributes = { "data-evaluations-page-step": String(target) };
-        return enabled
+        return isEnabled
             ? React.createElement(
                   NavigationLink,
                   {
@@ -1735,7 +1735,7 @@ export function EvaluationsView({
             runTimeBound("until", "To", filters.until, filters.from)
         ),
         renderViewCaveats({
-            contradictory: contradictoryWindow(filters) ? { from: filters.from, until: filters.until } : undefined,
+            contradictory: hasContradictoryWindow(filters) ? { from: filters.from, until: filters.until } : undefined,
             unplaceable,
             promptless,
             oldestReadAt,

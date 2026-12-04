@@ -60,7 +60,7 @@ function sendWorkspaceApprovalError(response: ServerResponse, status: number, co
     sendJson(response, status, errorBody(message, "autodev_workspace_playtesting_error", { code }), { "cache-control": "no-store" });
 }
 
-function onlyKeys(value: Readonly<Record<string, unknown>>, allowed: readonly string[]): boolean {
+function hasOnlyKeys(value: Readonly<Record<string, unknown>>, allowed: readonly string[]): boolean {
     return Object.keys(value).every((key) => allowed.includes(key));
 }
 
@@ -107,13 +107,13 @@ function report(
 
 function readApprovalResponse(
     workspaceId: string,
-    enabled: boolean,
+    isEnabled: boolean,
     approval: WorkspacePlaytestApproval | null
 ): ControlApiWorkspacePlaytestApprovalResponse {
     return {
         schema: "autodev-control-workspace-playtest-approval-v1",
         workspaceId,
-        workspaceEnabled: enabled,
+        workspaceEnabled: isEnabled,
         approval
     };
 }
@@ -123,7 +123,7 @@ async function approveWorkspace(
     response: ServerResponse,
     route: ApprovalRoute,
     actor: WorkspaceApprovalActor,
-    enabled: boolean,
+    isEnabled: boolean,
     options: WorkspacePlaytestApprovalControlApiOptions,
     repository: WorkspacePlaytestApprovalRepository
 ): Promise<void> {
@@ -133,7 +133,7 @@ async function approveWorkspace(
         sendWorkspaceApprovalError(response, 403, "autodev_workspace_playtesting_forbidden", "Operator approval is required.");
         return;
     }
-    if (!enabled) {
+    if (!isEnabled) {
         report(options, actor, action, route.workspaceId, "denied", null, "workspace_disabled");
         sendWorkspaceApprovalError(
             response,
@@ -149,7 +149,7 @@ async function approveWorkspace(
         sendWorkspaceApprovalError(response, parsed.status, parsed.code, parsed.message);
         return;
     }
-    if (!onlyKeys(parsed.body, APPROVAL_BODY_KEYS)) {
+    if (!hasOnlyKeys(parsed.body, APPROVAL_BODY_KEYS)) {
         report(options, actor, action, route.workspaceId, "denied", null, "unsupported_fields");
         sendWorkspaceApprovalError(response, 400, "autodev_workspace_playtesting_invalid_body", "Approval body contains unsupported fields.");
         return;
@@ -186,7 +186,7 @@ async function approveWorkspace(
             checkoutRoot: approved.checkoutRoot,
             adapterImageDigest: approved.adapterImageDigest
         });
-        sendJson(response, 200, readApprovalResponse(route.workspaceId, enabled, approved), { "cache-control": "no-store" });
+        sendJson(response, 200, readApprovalResponse(route.workspaceId, isEnabled, approved), { "cache-control": "no-store" });
     } catch (error) {
         if (error instanceof WorkspacePlaytestApprovalConflictError) {
             report(options, actor, action, route.workspaceId, "denied", null, "revision_conflict");
@@ -208,7 +208,7 @@ async function revokeWorkspace(
     response: ServerResponse,
     route: ApprovalRoute,
     actor: WorkspaceApprovalActor,
-    enabled: boolean,
+    isEnabled: boolean,
     options: WorkspacePlaytestApprovalControlApiOptions,
     repository: WorkspacePlaytestApprovalRepository
 ): Promise<void> {
@@ -224,7 +224,7 @@ async function revokeWorkspace(
         sendWorkspaceApprovalError(response, parsed.status, parsed.code, parsed.message);
         return;
     }
-    if (!onlyKeys(parsed.body, REVOCATION_BODY_KEYS)) {
+    if (!hasOnlyKeys(parsed.body, REVOCATION_BODY_KEYS)) {
         report(options, actor, action, route.workspaceId, "denied", null, "unsupported_fields");
         sendWorkspaceApprovalError(response, 400, "autodev_workspace_playtesting_invalid_body", "Revocation body contains unsupported fields.");
         return;
@@ -242,7 +242,7 @@ async function revokeWorkspace(
             revokedAt: revoked.revokedAt,
             reason
         });
-        sendJson(response, 200, readApprovalResponse(route.workspaceId, enabled, revoked), { "cache-control": "no-store" });
+        sendJson(response, 200, readApprovalResponse(route.workspaceId, isEnabled, revoked), { "cache-control": "no-store" });
     } catch (error) {
         if (error instanceof WorkspacePlaytestApprovalConflictError) {
             report(options, actor, action, route.workspaceId, "denied", null, "revision_conflict");
@@ -282,7 +282,7 @@ function stringArray(value: unknown, field: string): readonly string[] {
 /**
 Handle the Workspaces-owned exact approval and revocation routes.
 */
-export async function handleWorkspacePlaytestingApprovalRequest(
+export async function didHandleWorkspacePlaytestingApprovalRequest(
     request: IncomingMessage,
     response: ServerResponse,
     pathname: string,

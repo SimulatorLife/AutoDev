@@ -76,7 +76,7 @@ function graphResult(result: unknown, invalid: () => Error): Record<string, unkn
 /**
 Refuse graph access if the backend ignored the workspace namespace.
 */
-export function verifyCodeGraphWorkspaceListing(workspace: string, result: unknown): boolean {
+export function didVerifyCodeGraphWorkspaceListing(workspace: string, result: unknown): boolean {
     const invalid = () => new Error("CodeGraphContext workspace listing could not be verified.");
     const listing = graphResult(result, invalid);
     if (!Array.isArray(listing.repositories)) throw invalid();

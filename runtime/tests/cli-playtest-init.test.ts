@@ -22,8 +22,8 @@ import {
     writePlaytestHashes
 } from "../src/cli/playtest.ts";
 import {
+    doesObservationSchemaHashMatch,
     observationSchemaHash,
-    observationSchemaHashMatches,
     playtestBenchmarkContentHash,
     playtestFileHash,
     playtestManifestHash
@@ -129,7 +129,7 @@ test("init writes a digest the checker accepts", () => {
     const binding = read(root, PLAYTESTS_BINDING_FILE);
     const observationSchema = (binding.schemas as Record<string, unknown>).observation as Record<string, unknown>;
     assert.equal(contract.schemaHash, observationSchemaHash(observationSchema));
-    assert.ok(observationSchemaHashMatches(contract as never, observationSchema));
+    assert.ok(doesObservationSchemaHashMatch(contract as never, observationSchema));
     assert.equal(checkPlaytestIntegration(root).problems.filter((problem) => problem.severity === "error").length, 0);
 });
 

@@ -904,7 +904,7 @@ async function submitPlaytestLaunch(input: {
     readonly capabilities: ControlApiPlaytestingCapabilitiesResponse | null;
     readonly storageKey: string | null;
     readonly launchRequest: RecoverablePlaytestLaunchRequest;
-    readonly setPending: (pending: boolean) => void;
+    readonly setPending: (isPending: boolean) => void;
     readonly setNotice: (notice: string | null) => void;
     readonly setFailure: (failure: string | null) => void;
     readonly setPendingLaunch: (launch: RecoverablePlaytestLaunchRequest | null) => void;
@@ -1034,7 +1034,7 @@ async function beginPlaytestLaunch(input: {
 async function recoverPlaytestLaunch(input: {
     readonly pendingLaunch: RecoverablePlaytestLaunchRequest | null;
     readonly workspaceId: string | null;
-    readonly setPending: (pending: boolean) => void;
+    readonly setPending: (isPending: boolean) => void;
     readonly setFailure: (failure: string | null) => void;
     readonly setNotice: (notice: string | null) => void;
     readonly setRequestLookup: (lookup: ControlApiPlaytestingRunRequestLookupResponse | null) => void;

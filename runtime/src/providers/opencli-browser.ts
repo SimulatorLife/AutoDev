@@ -5,12 +5,12 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { isPathWithin } from "@simulatorlife/autodev-data/files";
+import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { type OpencliSite } from "@simulatorlife/autodev-runtime/shared/provider-model-ids";
 import PQueue from "p-queue";
 import { chromium } from "playwright-core";
 
-import { stopChild } from "../shared/bounded-wait.ts";
-import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
+import { didStopChild } from "../shared/bounded-wait.ts";
 
 const ACTIVE_PORT_LINE_BREAK = /\r?\n/u;
 
@@ -705,7 +705,7 @@ export class OpencliBrowser {
         const child = this.child;
         this.child = null;
         if (!child || child.exitCode !== null) return;
-        await stopChild(child, { termGraceMs: 1500, killGraceMs: 1000 });
+        await didStopChild(child, { termGraceMs: 1500, killGraceMs: 1000 });
     }
 
     private async version(): Promise<boolean> {

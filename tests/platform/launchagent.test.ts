@@ -4,7 +4,7 @@ import { join } from "node:path";
 import test from "node:test";
 
 import { LAUNCH_LABELS } from "@simulatorlife/autodev-runtime/platform/install-materializer";
-import { launchAgentMatches, renderLaunchAgent, resolveLaunchAgentValues } from "@simulatorlife/autodev-runtime/platform/launchagent";
+import { doesLaunchAgentMatch, renderLaunchAgent, resolveLaunchAgentValues } from "@simulatorlife/autodev-runtime/platform/launchagent";
 
 import {
     ROUTER_LAUNCHD_EXIT_TIMEOUT_SECONDS,
@@ -34,7 +34,7 @@ test("launchagent rendering replaces placeholders without replacement-string int
             readFileSync(target, "utf8"),
             "<string>/tmp/codex/$value</string>\n<string>/tmp/home&safe</string>\n<string>/tmp/repo\\path</string>\n<string>/tmp/node$&/bin/node</string>\n<string>/tmp/codex $value/bin/codex</string>\n<string>3300</string>\n"
         );
-        assert.equal(launchAgentMatches(template, target, values), true);
+        assert.equal(doesLaunchAgentMatch(template, target, values), true);
     }));
 
 test("router LaunchAgent carries an explicit Antigravity override with XML escaping", () =>
@@ -53,8 +53,8 @@ test("router LaunchAgent carries an explicit Antigravity override with XML escap
         };
         renderLaunchAgent(template, target, values);
         assert.equal(readFileSync(target, "utf8"), "<key>AGY_CLI_PATH</key><string>/custom/a&amp;b/agy</string>");
-        assert.equal(launchAgentMatches(template, target, values), true);
-        assert.equal(launchAgentMatches(template, target, { ...values, agyBin: "" }), false);
+        assert.equal(doesLaunchAgentMatch(template, target, values), true);
+        assert.equal(doesLaunchAgentMatch(template, target, { ...values, agyBin: "" }), false);
     }));
 
 test("launchagent drift check detects changed rendered output", () =>
@@ -72,7 +72,7 @@ test("launchagent drift check detects changed rendered output", () =>
         };
         renderLaunchAgent(template, target, values);
         writeFileSync(target, "drift");
-        assert.equal(launchAgentMatches(template, target, values), false);
+        assert.equal(doesLaunchAgentMatch(template, target, values), false);
     }));
 
 test("every service LaunchAgent pins the installer's Node for its launcher", () => {
@@ -135,7 +135,7 @@ test("every shipped LaunchAgent template renders with no unresolved placeholder"
             // drift assertion already proves the rendered file is launchd-ready.
             renderLaunchAgent(template, target, RENDERED_VALUES);
             assert.doesNotMatch(readFileSync(target, "utf8"), /__[A-Z0-9_]+__/u, `${label}: rendered plist must carry no unsubstituted placeholder`);
-            assert.equal(launchAgentMatches(template, target, RENDERED_VALUES), true);
+            assert.equal(doesLaunchAgentMatch(template, target, RENDERED_VALUES), true);
         }
     }));
 
@@ -153,7 +153,7 @@ test("the unresolved-placeholder guard fires and names the placeholder", () =>
         assert.equal(existsSync(target), false, "a refused render must not leave a partial plist for launchd to load");
         // The drift gate cannot certify a file it could not fully resolve, so it
         // reports drift and asks for a re-render instead of passing.
-        assert.equal(launchAgentMatches(template, target, RENDERED_VALUES), false);
+        assert.equal(doesLaunchAgentMatch(template, target, RENDERED_VALUES), false);
     }));
 
 test("resolveLaunchAgentValues derives the console port the installer renders", () =>

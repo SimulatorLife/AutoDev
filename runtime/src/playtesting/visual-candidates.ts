@@ -139,7 +139,7 @@ candidate offered has no explanation, and the helper says so instead of
 inventing one.
 */
 export function describeVisualCandidateChoice(candidates: readonly PlaytestVisualCandidate[], action: PlaytestVisualAction): string | null {
-    const candidate = candidates.find((option) => sameAction(option.action, action));
+    const candidate = candidates.find((option) => isSameAction(option.action, action));
     return candidate === undefined ? null : candidate.description;
 }
 
@@ -208,7 +208,7 @@ function activateControl(observation: PlaytestVisualObservation, controlId: stri
 /**
 Whether two actions are the same action on the same control or key.
 */
-function sameAction(left: PlaytestVisualAction, right: PlaytestVisualAction): boolean {
+function isSameAction(left: PlaytestVisualAction, right: PlaytestVisualAction): boolean {
     if (left.kind !== right.kind) return false;
     switch (left.kind) {
         case "activate-control": {

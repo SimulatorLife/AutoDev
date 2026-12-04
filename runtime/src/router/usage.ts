@@ -534,7 +534,7 @@ export function workspaceDimensionBuckets(
     ];
 }
 
-export function matchesProjectedAgent(agent: ProjectedAgent, dimension: string, key: string, extraFilter: Record<string, unknown> = {}): boolean {
+export function doesMatchProjectedAgent(agent: ProjectedAgent, dimension: string, key: string, extraFilter: Record<string, unknown> = {}): boolean {
     if (extraFilter.workspace !== undefined) {
         const wsTarget = extraFilter.workspace ?? UNATTRIBUTED_DIMENSION;
         const wsAgent = agent.workspace ?? UNATTRIBUTED_DIMENSION;
@@ -572,7 +572,7 @@ function populateUsageSnapshot(
 ): void {
     for (const [key, bucket] of Object.entries(collection ?? {})) {
         if (key === UNATTRIBUTED_DIMENSION && (dimension === "provider" || dimension === "model")) continue;
-        const active = projection.allLiveAgents.filter((agent) => matchesProjectedAgent(agent, dimension, key, extraFilter)).length;
+        const active = projection.allLiveAgents.filter((agent) => doesMatchProjectedAgent(agent, dimension, key, extraFilter)).length;
         result[key] = {
             ...bucket,
             active,
@@ -606,7 +606,7 @@ function addMissingLiveSnapshotKeys(
 ): void {
     for (const key of keys) {
         if (result[key]) continue;
-        const active = projection.allLiveAgents.filter((agent) => matchesProjectedAgent(agent, dimension, key, extraFilter)).length;
+        const active = projection.allLiveAgents.filter((agent) => doesMatchProjectedAgent(agent, dimension, key, extraFilter)).length;
         if (active > 0 || (dimension === "role" && key === "orchestrator")) {
             result[key] = { ...emptyUsageBucket(), active, averageDurationMs: 0 };
         }

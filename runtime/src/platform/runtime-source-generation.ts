@@ -162,7 +162,7 @@ generation directory only ever exists complete.
 */
 function publishGeneration(codexHome: string, generation: string, tree: RuntimeSourceTree): void {
     const target = path.join(codexHome, generation);
-    if (exists(target)) return;
+    if (doesFileExist(target)) return;
     const build = `${target}${BUILD_MARKER}${process.pid}`;
     rmSync(build, { recursive: true, force: true });
     for (const [relativePath, content] of tree.files) {
@@ -192,7 +192,7 @@ generation first; it ages out like any other.
 function swapCurrentGeneration(codexHome: string, generation: string, now: number): void {
     const link = path.join(codexHome, RUNTIME_SOURCE_LINK);
     const previous = currentRuntimeSourceGeneration(codexHome);
-    if (previous === null && exists(link)) {
+    if (previous === null && doesFileExist(link)) {
         const retired = `${RUNTIME_SOURCE_GENERATION_PREFIX}directory-${now}`;
         renameSync(link, path.join(codexHome, retired));
         markReplaced(path.join(codexHome, retired), now);
@@ -223,7 +223,8 @@ function collectGenerations(codexHome: string, current: string, now: number, pro
         const entry = path.join(codexHome, name);
         const abandoned = (name.startsWith(RUNTIME_SOURCE_GENERATION_PREFIX) && name.includes(BUILD_MARKER)) || name.startsWith(SWAP_PREFIX);
         if (abandoned) {
-            if (processAlive(Number(name.slice(name.lastIndexOf("-") + 1)))) continue;
+            const abandonedPid = Number(name.slice(name.lastIndexOf("-") + 1));
+            if (isProcessAlive(abandonedPid)) continue;
             rmSync(entry, { recursive: true, force: true });
         } else if (
             name === current ||
@@ -254,7 +255,7 @@ function didCollectExpiredGeneration(codexHome: string, name: string, now: numbe
     }
 }
 
-function processAlive(pid: number): boolean {
+function isProcessAlive(pid: number): boolean {
     if (!Number.isSafeInteger(pid) || pid <= 0) return false;
     try {
         process.kill(pid, 0);
@@ -264,7 +265,7 @@ function processAlive(pid: number): boolean {
     }
 }
 
-function exists(filePath: string): boolean {
+function doesFileExist(filePath: string): boolean {
     try {
         lstatSync(filePath);
         return true;

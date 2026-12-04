@@ -13,7 +13,7 @@ import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 
 import { chatgptPoolServerKey, localPoolServerKey, qualifiedToolNames, supergatewayConfigSchema } from "../config/render-chatgpt-supergateway.ts";
-import { stopChild, waitForProbe } from "../shared/bounded-wait.ts";
+import { didStopChild, didWaitForProbe } from "../shared/bounded-wait.ts";
 import { isEntryPoint } from "../shared/entry-point.ts";
 import { compareStrings } from "../shared/sorting.ts";
 import { MCP_SERVER_XACPX } from "../shared/tool-names.ts";
@@ -363,9 +363,8 @@ export async function probeSupergateway(
 ): Promise<void> {
     reportPhase("read staged gateway configuration");
     const config = supergatewayConfigSchema.parse(JSON.parse(readFileSync(configFile, "utf8")));
-    const poolConfig = chatgptBackendPoolConfigSchema.parse(
-        JSON.parse(readFileSync(path.join(path.dirname(configFile), "backend-pool.json"), "utf8"))
-    );
+    const poolConfigPath = path.join(path.dirname(configFile), "backend-pool.json");
+    const poolConfig = chatgptBackendPoolConfigSchema.parse(JSON.parse(readFileSync(poolConfigPath, "utf8")));
     const run = (xacpxCatalogueSocket?: string) =>
         probeConfiguredSupergateway(executable, configFile, config, poolConfig, environment, reportPhase, xacpxCatalogueSocket);
     if (Object.values(poolConfig.servers).some((spec) => spec.kind !== "remote" && spec.server === MCP_SERVER_XACPX)) {
@@ -427,7 +426,7 @@ async function probeConfiguredSupergateway(
         stdio: ["pipe", "ignore", "inherit"]
     });
     try {
-        const isReady = await waitForProbe(
+        const isReady = await didWaitForProbe(
             {
                 probe: async () => {
                     if (child.exitCode !== null || child.signalCode !== null) {
@@ -543,9 +542,10 @@ async function probeConfiguredSupergateway(
                 if (isFailed) return;
             }
         };
-        await Promise.all(Array.from({ length: Math.min(localSurfaces.length, availableParallelism()) }, probeNext));
+        const localWorkerCount = Math.min(localSurfaces.length, availableParallelism());
+        await Promise.all(Array.from({ length: localWorkerCount }, probeNext));
     } finally {
-        await stopChild(child, { termGraceMs: 3000, killGraceMs: 3000 });
+        await didStopChild(child, { termGraceMs: 3000, killGraceMs: 3000 });
         await pool.close().catch(() => {});
     }
 }

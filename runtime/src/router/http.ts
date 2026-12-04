@@ -61,7 +61,7 @@ import { isDirectory, parseTurnMetadataJson, WORKSPACE_KEYS } from "@simulatorli
 
 import { didHandleControlApiRequest, setControlApiLiveAgentCountsSource, setControlApiProviderHealthSource } from "../control-api/request-handler.ts";
 import { readLocalAdmission } from "../mcp/gateway-admission.ts";
-import { providerModelDiscoveryPersistenceSnapshot, restoreProviderModelDiscoveryPersistence } from "../providers/model-discovery.ts";
+import { didRestoreProviderModelDiscoveryPersistence, providerModelDiscoveryPersistenceSnapshot } from "../providers/model-discovery.ts";
 import { providerCapabilities } from "../shared/execution-contract.ts";
 import {
     NATIVE_SESSION_EVENT_LIMIT,
@@ -102,7 +102,7 @@ import {
 } from "./proxy.ts";
 import { mergeQuotaPollPersistence, QUOTA_POLL } from "./quota-poll.ts";
 import { SharedRouterStateClient, type SharedRouterStateSnapshot, sumCountsExcludingGeneration } from "./shared-state-ipc.ts";
-import { recordSkillReadTelemetry, withExtractedTraceContext } from "./telemetry.ts";
+import { didRecordSkillReadTelemetry, withExtractedTraceContext } from "./telemetry.ts";
 import {
     getDefaultUsageTracker,
     type RecordUsageEventParams as RecordUsageEventParameters,
@@ -309,8 +309,8 @@ const ROUTING_POLICY_PERSISTENCE_SECTIONS = new Set([
     "agentModels"
 ]);
 
-function warnDiscarded(restored: boolean, state: string): void {
-    if (!restored) writeErrorLine(`Warning: invalid persisted ${state} state was discarded.`);
+function warnDiscarded(isRestored: boolean, state: string): void {
+    if (!isRestored) writeErrorLine(`Warning: invalid persisted ${state} state was discarded.`);
 }
 
 /**
@@ -318,7 +318,7 @@ How each persisted section is restored; a section absent here is ignored.
 */
 const PERSISTED_SECTION_RESTORERS: Readonly<Record<string, (value: unknown, parsed: Record<string, unknown>) => void>> = {
     providerTelemetry: (value) => restoreProviderTelemetrySection(providerTelemetry, value),
-    providerModelDiscovery: (value) => warnDiscarded(restoreProviderModelDiscoveryPersistence(value), "provider model-discovery"),
+    providerModelDiscovery: (value) => warnDiscarded(didRestoreProviderModelDiscoveryPersistence(value), "provider model-discovery"),
     usage: (value) => getDefaultUsageTracker().restoreUsagePersistenceSnapshot(value),
     concurrency: (value) => {
         if (isRecord(value)) concurrencyManager.restorePersistence(value);
@@ -1221,7 +1221,7 @@ async function handleSkillReadObservation(request: IncomingMessage, response: Se
     }
     const accepted = getDefaultUsageTracker().recordSkillRead(observed);
     if (accepted) {
-        recordSkillReadTelemetry({
+        didRecordSkillReadTelemetry({
             skill: observed.skill,
             role: observed.role,
             workspace: observed.workspace && safePrivacyWorkspace(observed.workspace)
@@ -1292,7 +1292,7 @@ async function handleNativeSessionObservation(request: IncomingMessage, response
 
 export async function handleRequest(request: IncomingMessage, response: ServerResponse): Promise<void> {
     const pathname = new URL(request.url ?? "/", `http://${HOST}:${PORT}`).pathname;
-    if (await handlePreflightRoutes(pathname, request, response)) return;
+    if (await didHandlePreflightRoutes(pathname, request, response)) return;
     if (pathname === NATIVE_SESSION_EVENTS_PATH && request.method === "POST") {
         await handleNativeSessionObservation(request, response);
         return;
@@ -1306,7 +1306,7 @@ export async function handleRequest(request: IncomingMessage, response: ServerRe
     sendJson(response, 404, errorBody("not found"));
 }
 
-async function handlePreflightRoutes(pathname: string, request: IncomingMessage, response: ServerResponse): Promise<boolean> {
+async function didHandlePreflightRoutes(pathname: string, request: IncomingMessage, response: ServerResponse): Promise<boolean> {
     if (pathname === "/health" || pathname === "/health/liveliness") {
         sendJson(response, 200, { status: "ok", router: "codex-model-router" });
         return true;

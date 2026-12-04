@@ -2,12 +2,12 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, w
 import path from "node:path";
 
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
+import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
 import { runCheckedCommandSync } from "../shared/subprocess.ts";
 import { computeRepositoryPathsFingerprint as computeRepositoryPathsFingerprint } from "./runtime-files.ts";
-import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 
 export interface ConsoleBuildOptions {
     readonly repositoryRoot: string;
@@ -30,7 +30,7 @@ export interface ConsoleBuildDependencies {
     readonly run: (executable: string, arguments_: readonly string[], cwd: string, environment: NodeJS.ProcessEnv) => void;
 }
 
-function checkProcessAlive(pid: number): boolean {
+function isProcessAlive(pid: number): boolean {
     try {
         process.kill(pid, 0);
         return true;
@@ -39,7 +39,7 @@ function checkProcessAlive(pid: number): boolean {
     }
 }
 
-function tryCreateDirectorySync(directoryPath: string): boolean {
+function didCreateDirectory(directoryPath: string): boolean {
     try {
         mkdirSync(directoryPath);
         return true;
@@ -57,11 +57,11 @@ function defaultDependencies(): ConsoleBuildDependencies {
     return {
         fileExists: existsSync,
         mkdir: (directoryPath) => mkdirSync(directoryPath, { recursive: true }),
-        tryCreateDir: tryCreateDirectorySync,
+        tryCreateDir: didCreateDirectory,
         sleepSync: sleepSyncDefault,
         now: Date.now,
         readDir: (directoryPath) => readdirSync(directoryPath),
-        isProcessAlive: checkProcessAlive,
+        isProcessAlive: isProcessAlive,
         remove: (filePath) => rmSync(filePath, { recursive: true, force: true }),
         rename: renameSync,
         readFile: (filePath) => readFileSync(filePath, "utf8"),
@@ -130,7 +130,7 @@ function cleanStaleStagingDirectories(
     dependencies: ConsoleBuildDependencies
 ): void {
     const readDirectory = dependencies.readDir ?? ((directoryPath: string) => readdirSync(directoryPath));
-    const isAlive = dependencies.isProcessAlive ?? checkProcessAlive;
+    const isAlive = dependencies.isProcessAlive ?? isProcessAlive;
     let entries: readonly string[];
     try {
         entries = readDirectory(consoleRoot);
@@ -241,7 +241,7 @@ function readLockPid(pidFile: string, dependencies: ConsoleBuildDependencies): n
     return Number.isSafeInteger(pid) && pid > 0 ? pid : null;
 }
 
-function isStaleLock(
+function assessStaleLock(
     lockDirectory: string,
     pidFile: string,
     dependencies: ConsoleBuildDependencies,
@@ -250,7 +250,7 @@ function isStaleLock(
 ): { readonly stale: boolean; readonly missingPidSince: number | null } {
     const pid = readLockPid(pidFile, dependencies);
     if (pid !== null) {
-        const isAlive = dependencies.isProcessAlive ?? checkProcessAlive;
+        const isAlive = dependencies.isProcessAlive ?? isProcessAlive;
         return {
             stale: pid !== process.pid && !isAlive(pid),
             missingPidSince: null
@@ -267,7 +267,7 @@ function isStaleLock(
 }
 
 function acquireBuildLock(consoleRoot: string, dependencies: ConsoleBuildDependencies): () => void {
-    const tryCreate = dependencies.tryCreateDir ?? (existsSync(consoleRoot) ? tryCreateDirectorySync : undefined);
+    const tryCreate = dependencies.tryCreateDir ?? (existsSync(consoleRoot) ? didCreateDirectory : undefined);
     if (!tryCreate) return () => {};
 
     const lockDirectory = path.join(consoleRoot, BUILD_LOCK_DIR);
@@ -291,7 +291,7 @@ function acquireBuildLock(consoleRoot: string, dependencies: ConsoleBuildDepende
         }
 
         const nowMs = now();
-        const staleCheck = isStaleLock(lockDirectory, pidFile, dependencies, missingPidSince, nowMs);
+        const staleCheck = assessStaleLock(lockDirectory, pidFile, dependencies, missingPidSince, nowMs);
         missingPidSince = staleCheck.missingPidSince;
         if (staleCheck.stale) {
             dependencies.remove(lockDirectory);

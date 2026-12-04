@@ -93,7 +93,7 @@ import {
     runOpencliRoleTurn
 } from "../providers/opencli-role.ts";
 import { OpencliCommandError } from "../providers/opencli-turn.ts";
-import { rejectAfter, settledWithin } from "../shared/bounded-wait.ts";
+import { didSettleWithin, rejectAfter } from "../shared/bounded-wait.ts";
 import {
     ACP_EXECUTOR_FAILURE_REASONS,
     ACP_EXECUTOR_SETTLED,
@@ -1306,7 +1306,7 @@ async function closeLiveAcpSession(live: LiveAcpSessionHandle): Promise<void> {
     try {
         // Calling an already closed SDK connection can throw synchronously.
         // Regardless of its close acknowledgement, settle the owning executor.
-        await settledWithin(
+        await didSettleWithin(
             Promise.resolve().then(() =>
                 live.connection.agent.request(AGENT_METHODS.session_close, {
                     sessionId: live.acpSessionId

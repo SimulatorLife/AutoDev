@@ -59,7 +59,7 @@ every command behind the foreground would make the dedicated browser's tab
 pool meaningless and would let a read-only discovery command block a live
 turn, so the requirement is derived from the command itself.
 */
-export function opencliCommandRequiresForeground(arguments_: readonly string[]): boolean {
+export function doesOpencliCommandRequireForeground(arguments_: readonly string[]): boolean {
     // Only the ChatGPT adapter clicks natively, and only when it is asked to
     // change the conversation's model, its attached app or a site tool.
     if (arguments_[0] !== "chatgpt" || arguments_[1] !== "ask") return false;

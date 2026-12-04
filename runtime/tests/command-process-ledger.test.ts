@@ -6,12 +6,12 @@ import test from "node:test";
 import {
     CommandProcessLedger,
     CommandProcessTree,
+    didReleaseObservedExecutor,
     encodeExecutorLaunch,
     observedExecutorGate,
     observeExecutorGate,
     parseCommandProcessSnapshot,
-    type ProcessRecord,
-    releaseObservedExecutor
+    type ProcessRecord
 } from "../src/mcp/command-process-tree.ts";
 
 const BROKER = "10 1 10 S broker-start";
@@ -283,7 +283,7 @@ test(
                 env: { FIXTURE: "gate fixture" }
             });
             assert.equal(
-                releaseObservedExecutor(
+                didReleaseObservedExecutor(
                     child,
                     tree,
                     payload,
@@ -294,7 +294,7 @@ test(
             );
             let isReleased = false;
             assert.equal(
-                releaseObservedExecutor(
+                didReleaseObservedExecutor(
                     child,
                     tree,
                     payload,

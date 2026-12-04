@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { handleControlApiDiagnosticsRequest, setControlApiDiagnosticsRouterStatusSource } from "../src/control-api/diagnostics.ts";
+import { didHandleControlApiDiagnosticsRequest, setControlApiDiagnosticsRouterStatusSource } from "../src/control-api/diagnostics.ts";
 import { didHandleControlApiRequest, setControlApiDiagnosticsHandler } from "../src/control-api/request-handler.ts";
 import { createBrowserEnrollmentStore } from "../src/mcp/chatgpt-browser-enrollments.ts";
 import { mcpGatewayDirectory } from "../src/mcp/gateway-admission.ts";
@@ -22,7 +22,7 @@ it here so the dispatcher answers the routes it owns.
 */
 function registerDiagnostics(): void {
     setControlApiDiagnosticsHandler((incoming, response, pathname, codexHome, repositoryRoot) =>
-        handleControlApiDiagnosticsRequest(incoming, response, pathname, {
+        didHandleControlApiDiagnosticsRequest(incoming, response, pathname, {
             ...(codexHome !== undefined && { codexHome }),
             ...(repositoryRoot !== undefined && { repositoryRoot })
         })

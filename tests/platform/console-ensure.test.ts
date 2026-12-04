@@ -75,7 +75,7 @@ test("a healthy Console is left untouched", async () => {
 });
 
 test("the fallback launcher is awaited through the shared readiness wait", async () => {
-    // Console now shares waitForProbe, which takes a timeout rather than a
+    // Console now shares didWaitForProbe, which takes a timeout rather than a
     // pre-computed deadline. Passing a deadline where a timeout is expected would
     // place the deadline in the past and fail every Console start instantly, so
     // a launcher that becomes ready must still be observed.

@@ -9,11 +9,11 @@ import { spawn } from "node:child_process";
 import { isEntryPoint } from "../shared/entry-point.ts";
 import {
     CommandProcessTree,
+    didReleaseObservedExecutor,
     encodeExecutorLaunch,
     observedExecutorGate,
     observeExecutorGate,
     PROCESS_OBSERVATION_INTERVAL_MS,
-    releaseObservedExecutor,
     startProcessTreeObserver
 } from "./command-process-tree.ts";
 import { recordLeaseTransition, SUPERVISED_NOT_STARTED_KEY, SUPERVISED_SETTLED_KEY } from "./command-recovery-record.ts";
@@ -232,7 +232,7 @@ async function executePreparedCommand(
         if (!cleanup && child.pid !== undefined) {
             try {
                 await observeExecutorGate(tree, () => !cleanup && !signal.aborted && !isRootExited);
-                releaseObservedExecutor(
+                didReleaseObservedExecutor(
                     child,
                     tree,
                     payload,

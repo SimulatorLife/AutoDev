@@ -135,8 +135,8 @@ function EditSurfaceLink({ tool }: { readonly tool: ToolCatalogItem }): React.JS
     return React.createElement("span", { className: "text-sm" }, content);
 }
 
-function coverageBanner(coverage: ToolCatalogCoverage, validity: ToolCatalogValidity, executionContractObserved: boolean): React.JSX.Element {
-    const variant = validity === "invalid" ? "error" : coverage === "complete" && executionContractObserved ? "info" : "warning";
+function coverageBanner(coverage: ToolCatalogCoverage, validity: ToolCatalogValidity, isExecutionContractObserved: boolean): React.JSX.Element {
+    const variant = validity === "invalid" ? "error" : coverage === "complete" && isExecutionContractObserved ? "info" : "warning";
     const classes = variant === "error" ? CALLOUT_ERROR_CLASS : variant === "warning" ? CALLOUT_WARNING_CLASS : CALLOUT_ACCENT_CLASS;
     // The banner announces the coverage tier in words; it does not also publish
     // the tier as an attribute. The page body owns `data-tools-coverage` and
@@ -151,7 +151,7 @@ function coverageBanner(coverage: ToolCatalogCoverage, validity: ToolCatalogVali
             ? "The canonical RuleSync MCP source is invalid; this tool entry is rendered as Invalid until the source is repaired."
             : validity === NOT_OBSERVED_STATUS
               ? "The canonical RuleSync MCP source was not observed; tool entry metadata is partial."
-              : executionContractObserved
+              : isExecutionContractObserved
                 ? coverage === "complete"
                     ? "Composite catalog entry: source authority and role exposure are both observed."
                     : "Partial catalog entry: only the execution-contract role projection is observed for this tool."

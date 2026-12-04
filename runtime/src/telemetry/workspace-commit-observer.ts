@@ -20,7 +20,7 @@ The observer is deliberately narrow:
   share the workspace with subagents and therefore cannot know who
   made the commit;
 - the observer reports exact commit objects; cross-producer metric
-  deduplication is owned by `recordGitCommit`, which claims the SHA
+  deduplication is owned by `didRecordGitCommit`, which claims the SHA
   before emitting its counters;
 - failures are reported, not absorbed: a commit git cannot read is
   listed in the observation's `unmeasured` field and the baseline does
@@ -315,11 +315,11 @@ Build safe `RecordGitCommitOptions` from one measured change in an
 observation.
 
 This is the integration seam between the observer and the existing
-`recordGitCommit` emitter. The observer does not call
-`recordGitCommit` itself: no metric is emitted by this module.
+`didRecordGitCommit` emitter. The observer does not call
+`didRecordGitCommit` itself: no metric is emitted by this module.
 The parent calls this helper once per
 `observation.recordableCommits` entry and forwards the result to
-`recordGitCommit`.
+`didRecordGitCommit`.
 
 The helper throws on a change whose `actor` is `null`, so an
 operator commit (a human commit, a pre-AutoDev commit, a tool that
@@ -336,7 +336,7 @@ export function gitCommitObservationToRecordOptions(observation: WorkspaceCommit
         throw new TypeError(
             "gitCommitObservationToRecordOptions called with a non-AutoDev commit; " +
                 "iterate observation.recordableCommits instead of " +
-                "observation.observedButNotRecordable when forwarding to recordGitCommit"
+                "observation.observedButNotRecordable when forwarding to didRecordGitCommit"
         );
     }
     return {

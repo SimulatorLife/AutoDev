@@ -27,7 +27,7 @@ import {
 import { managedToolchainPath } from "@simulatorlife/autodev-runtime/shared/managed-toolchain";
 import { execa } from "execa";
 
-import { settledWithin } from "../shared/bounded-wait.ts";
+import { didSettleWithin } from "../shared/bounded-wait.ts";
 import { parseCliVersion } from "../shared/cli-version.ts";
 
 /**
@@ -410,7 +410,7 @@ export class ProviderCliVersionService {
     async settled(): Promise<void> {
         const inFlight = this.refreshInFlight;
         if (!inFlight) return;
-        await settledWithin(inFlight, CLI_VERSION_SETTLE_MS);
+        await didSettleWithin(inFlight, CLI_VERSION_SETTLE_MS);
     }
 
     /**

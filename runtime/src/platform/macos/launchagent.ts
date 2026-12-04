@@ -3,13 +3,13 @@ import path from "node:path";
 
 import { atomicWriteSync } from "@simulatorlife/autodev-data/files";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
+import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { findCodexBinary, resolveAgyBinary } from "@simulatorlife/autodev-runtime/shared/executables";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 
 import { ROUTER_LAUNCHD_EXIT_TIMEOUT_SECONDS } from "../../shared/router-shutdown-budget.ts";
 import { resolveConsolePort } from "../console-ensure.ts";
 import { resolveServiceNode } from "../host-arch.ts";
-import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 
 /**
 The install-wide paths every service LaunchAgent template is rendered against.
@@ -118,7 +118,7 @@ export function renderLaunchAgent(templatePath: string, targetPath: string, valu
     atomicWriteSync(targetPath, content, { mode: 0o644, skipUnchanged: true });
 }
 
-export function launchAgentMatches(templatePath: string, targetPath: string, values: LaunchAgentValues): boolean {
+export function doesLaunchAgentMatch(templatePath: string, targetPath: string, values: LaunchAgentValues): boolean {
     try {
         return (
             existsSync(targetPath) && readFileSync(targetPath, "utf8") === renderedTemplate(templatePath, readFileSync(templatePath, "utf8"), values)
@@ -151,7 +151,7 @@ function cli(argv: string[]): number {
     if (!template || !target || (command !== "render" && command !== "check")) throw new Error(USAGE);
     const replacement = parseLaunchAgentValues(rest);
     if (command === "render") renderLaunchAgent(template, target, replacement);
-    else if (!launchAgentMatches(template, target, replacement)) return 1;
+    else if (!doesLaunchAgentMatch(template, target, replacement)) return 1;
     return 0;
 }
 

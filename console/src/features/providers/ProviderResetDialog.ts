@@ -41,6 +41,51 @@ export function ProviderResetDialog({ returnTo }: { readonly returnTo: string })
         dialogReference.current?.close();
     };
 
+    const form = React.createElement(
+        "form",
+        {
+            action: "/api/providers/reset",
+            method: "post",
+            className: "flex flex-col gap-3",
+            "data-provider-reset-form": "true"
+        },
+        React.createElement("input", {
+            type: "hidden",
+            name: "returnTo",
+            value: returnTo
+        }),
+        React.createElement("input", {
+            type: "hidden",
+            name: "confirm",
+            value: "true"
+        }),
+        React.createElement("h2", { id: titleId, className: "text-base font-semibold" }, "Reset provider settings to defaults?"),
+        React.createElement("p", { id: descriptionId, className: "text-sm" }, "This clears " + PROVIDER_RESET_SCOPE),
+        React.createElement("p", { className: MUTED_BODY_CLASS }, PROVIDER_RESET_PRESERVES),
+        React.createElement(
+            "div",
+            { className: "flex justify-end gap-2" },
+            React.createElement(
+                Button,
+                {
+                    variant: "secondary",
+                    testId: "provider-reset-cancel",
+                    onClick: close
+                },
+                "Cancel"
+            ),
+            React.createElement(
+                Button,
+                {
+                    type: "submit",
+                    variant: "destructive",
+                    testId: "provider-reset-confirm"
+                },
+                "Reset provider settings"
+            )
+        )
+    );
+
     return React.createElement(
         React.Fragment,
         null,
@@ -70,50 +115,7 @@ export function ProviderResetDialog({ returnTo }: { readonly returnTo: string })
                     if (event.target === event.currentTarget) close();
                 }
             },
-            React.createElement(
-                "form",
-                {
-                    action: "/api/providers/reset",
-                    method: "post",
-                    className: "flex flex-col gap-3",
-                    "data-provider-reset-form": "true"
-                },
-                React.createElement("input", {
-                    type: "hidden",
-                    name: "returnTo",
-                    value: returnTo
-                }),
-                React.createElement("input", {
-                    type: "hidden",
-                    name: "confirm",
-                    value: "true"
-                }),
-                React.createElement("h2", { id: titleId, className: "text-base font-semibold" }, "Reset provider settings to defaults?"),
-                React.createElement("p", { id: descriptionId, className: "text-sm" }, "This clears " + PROVIDER_RESET_SCOPE),
-                React.createElement("p", { className: MUTED_BODY_CLASS }, PROVIDER_RESET_PRESERVES),
-                React.createElement(
-                    "div",
-                    { className: "flex justify-end gap-2" },
-                    React.createElement(
-                        Button,
-                        {
-                            variant: "secondary",
-                            testId: "provider-reset-cancel",
-                            onClick: close
-                        },
-                        "Cancel"
-                    ),
-                    React.createElement(
-                        Button,
-                        {
-                            type: "submit",
-                            variant: "destructive",
-                            testId: "provider-reset-confirm"
-                        },
-                        "Reset provider settings"
-                    )
-                )
-            )
+            form
         )
     );
 }

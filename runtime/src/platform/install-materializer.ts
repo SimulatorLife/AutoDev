@@ -29,6 +29,7 @@ import { CODEX_HOST_ARGUMENT } from "@simulatorlife/autodev-runtime/hooks/hook-p
 import { autodevHome as resolveAutodevHome } from "@simulatorlife/autodev-runtime/shared/autodev-home";
 import { listBundledPlugins } from "@simulatorlife/autodev-runtime/shared/bundled-plugins";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
+import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { findAgyBinary, findCopilotBinary, resolveCommandOnPath } from "@simulatorlife/autodev-runtime/shared/executables";
 import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
@@ -54,6 +55,7 @@ import {
 } from "./runtime-dependency-closure.ts";
 import {
     computeRepositoryPathsFingerprint as computeRepositoryPathsFingerprint,
+    doesSkillLinkMatch,
     linkRuntimeSource,
     linkSkillSource,
     materializeRuntimeContent,
@@ -64,7 +66,6 @@ import {
     runRulesyncGitignore,
     runRulesyncInstallFrozen,
     runtimeTarget,
-    skillLinkMatches,
     writeRepositoryInstallCache as writeRepositoryInstallCache
 } from "./runtime-files.ts";
 import { readRuntimePackageManifest, renderRuntimeMirrorPackage } from "./runtime-mirror-package.ts";
@@ -72,7 +73,6 @@ import { runtimeManifestGaps } from "./runtime-module-closure.ts";
 import { removeStalePaths } from "./runtime-reconciliation.ts";
 import { materializeRuntimeSourceGeneration } from "./runtime-source-generation.ts";
 import { userLevelSkills } from "./user-level-skills.ts";
-import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 
 const OBSOLETE_RUNTIME_PATH_REASON = "obsolete-runtime-path";
 
@@ -461,12 +461,12 @@ The trust entries for the hooks Codex is given at user level.
 */
 function codexUserHookTrustEntries(codexHome: string): CodexHookTrustEntry[] {
     const hooksPath = path.join(codexHome, HOOKS_JSON);
-    if (!exists(hooksPath)) return [];
+    if (!doesFileExist(hooksPath)) return [];
     return codexHookTrustEntries(JSON.parse(readFileSync(hooksPath, "utf8")));
 }
 
 export function syncHookTrust(configPath: string, codexHome: string, repositoryRoot: string): void {
-    if (!exists(configPath)) return;
+    if (!doesFileExist(configPath)) return;
     const config = parseTomlFile(configPath, "config", false);
     const hooksTable = config.hooks && typeof config.hooks === "object" && !Array.isArray(config.hooks) ? (config.hooks as TomlTable) : {};
     const stateTable =
@@ -496,8 +496,8 @@ export function syncHookTrust(configPath: string, codexHome: string, repositoryR
     });
 }
 
-export function checkHookTrust(configPath: string, codexHome: string, repositoryRoot: string): boolean {
-    if (!exists(configPath)) return false;
+export function isHookTrustValid(configPath: string, codexHome: string, repositoryRoot: string): boolean {
+    if (!doesFileExist(configPath)) return false;
     try {
         const config = parseTomlFile(configPath, "config", false);
         const hooksTable = config.hooks && typeof config.hooks === "object" && !Array.isArray(config.hooks) ? (config.hooks as TomlTable) : null;
@@ -540,7 +540,7 @@ interface MaterializeOptions {
     approvedCommandCatalogue?: string | undefined;
 }
 
-function commandAvailable(command: string): boolean {
+function isCommandAvailable(command: string): boolean {
     return resolveCommandOnPath(command) !== null;
 }
 
@@ -552,7 +552,7 @@ its configuration scope before adding a target.
 */
 export function installedGlobalMcpTargets(
     isInstalled: (command: string) => boolean = (command) =>
-        command === "copilot" ? findCopilotBinary() !== null : command === "agy" ? findAgyBinary() !== null : commandAvailable(command)
+        command === "copilot" ? findCopilotBinary() !== null : command === "agy" ? findAgyBinary() !== null : isCommandAvailable(command)
 ): string[] {
     return (
         [
@@ -601,17 +601,17 @@ const REPOMIX_CONFIG_CANDIDATES = [
     "repomix.config.cjs"
 ] as const;
 
-function repositoryNeedsBootstrapExclusionsRun(options: MaterializeOptions): boolean {
+function doesRepositoryNeedBootstrapExclusionsRun(options: MaterializeOptions): boolean {
     if (process.env.CGC_MODE === "per_repo") {
         return true;
     }
     for (const relative of [".codegraphcontext", ".cgcignore", ".repomixignore", ...REPOMIX_CONFIG_CANDIDATES]) {
-        if (exists(path.join(options.repositoryRoot, relative))) {
+        if (doesFileExist(path.join(options.repositoryRoot, relative))) {
             return true;
         }
     }
     const cgcConfigPath = path.join(options.home, ".codegraphcontext", "config.yaml");
-    if (exists(cgcConfigPath)) {
+    if (doesFileExist(cgcConfigPath)) {
         try {
             const content = readFileSync(cgcConfigPath, "utf8");
             if (PER_REPO_MODE_PATTERN.test(content) || content.includes(options.repositoryRoot)) {
@@ -631,7 +631,7 @@ function ensureBootstrapScript(options: MaterializeOptions): void {
     const scriptPath = path.join(options.repositoryRoot, "scripts", "bootstrap-repo-exclusions.sh");
     chmodSync(scriptPath, 0o755);
     linkRuntimeSource(scriptPath, target);
-    if (!repositoryNeedsBootstrapExclusionsRun(options)) {
+    if (!doesRepositoryNeedBootstrapExclusionsRun(options)) {
         return;
     }
     // Non-fatal: a bootstrap that fails during install is not reported.
@@ -775,7 +775,7 @@ function ensureGlobalGitExcludes(options: MaterializeOptions): void {
     }
 
     mkdirSync(path.dirname(excludesFile), { recursive: true });
-    const existing = exists(excludesFile) ? readFileSync(excludesFile, "utf8") : "";
+    const existing = doesFileExist(excludesFile) ? readFileSync(excludesFile, "utf8") : "";
     const existingLines = new Set(existing.split(LINE_SPLIT_PATTERN));
     const missing = UNIVERSAL_GIT_EXCLUDES.filter((p) => !existingLines.has(p));
     if (missing.length > 0) {
@@ -793,7 +793,7 @@ function ensureGlobalRepomixConfig(options: MaterializeOptions): void {
 
     let existingRaw = "";
     let parsed: Record<string, unknown> = {};
-    if (exists(configFile)) {
+    if (doesFileExist(configFile)) {
         try {
             existingRaw = readFileSync(configFile, "utf8");
             parsed = JSON.parse(existingRaw);
@@ -871,7 +871,7 @@ function insertAfterDefaultIgnorePatterns(content: string, addition: string): st
 
 function patchCodeGraphContextConstants(codeGraphContextDirectory: string): void {
     const constantsFile = path.join(codeGraphContextDirectory, "tools", "indexing", "constants.py");
-    if (!exists(constantsFile)) return;
+    if (!doesFileExist(constantsFile)) return;
     const original = readFileSync(constantsFile, "utf8");
     let content = original;
     if (!content.includes("repomix-output.*")) {
@@ -891,7 +891,7 @@ function patchCodeGraphContextConstants(codeGraphContextDirectory: string): void
 
 function patchCodeGraphContextIgnore(codeGraphContextDirectory: string): void {
     const cgcignoreFile = path.join(codeGraphContextDirectory, "core", "cgcignore.py");
-    if (!exists(cgcignoreFile)) return;
+    if (!doesFileExist(cgcignoreFile)) return;
     const cgcCode = readFileSync(cgcignoreFile, "utf8");
     if (cgcCode.includes("find_global_cgcignore")) return;
     const buildPos = cgcCode.indexOf("def build_ignore_spec(");
@@ -901,13 +901,13 @@ function patchCodeGraphContextIgnore(codeGraphContextDirectory: string): void {
 
 export function patchCodeGraphContextFalkorDatabase(codeGraphContextDirectory: string): void {
     const databaseFalkorFile = path.join(codeGraphContextDirectory, "core", "database_falkordb.py");
-    if (exists(databaseFalkorFile)) {
+    if (doesFileExist(databaseFalkorFile)) {
         const original = readFileSync(databaseFalkorFile, "utf8");
         const updated = original.replace("atexit.register(self.shutdown)", "atexit.register(self.close_driver)");
         if (updated !== original) atomicWriteSync(databaseFalkorFile, updated);
     }
     const workerFile = path.join(codeGraphContextDirectory, "core", "falkor_worker.py");
-    if (exists(workerFile)) {
+    if (doesFileExist(workerFile)) {
         const original = readFileSync(workerFile, "utf8");
         const upstreamTarget =
             '        except Exception as e:\n            logger.error(\n                f"Port {port} is already occupied by another service and cannot be reused by FalkorDB. "';
@@ -958,7 +958,7 @@ export function patchCodeGraphContextFalkorDatabase(codeGraphContextDirectory: s
     // `Parameter` edges. Keep `(name, path, line_number)` indexed and drop any
     // persisted `occurrence_index` range index on FalkorDB.
     const schemaFile = path.join(codeGraphContextDirectory, "tools", "indexing", "schema.py");
-    if (exists(schemaFile)) {
+    if (doesFileExist(schemaFile)) {
         const original = readFileSync(schemaFile, "utf8");
         const upstreamSchemaTarget = [
             "                for _label, _var in POSITIONAL_IDENTITY_LABELS.items():",
@@ -995,7 +995,7 @@ export function patchCodeGraphContextFalkorDatabase(codeGraphContextDirectory: s
 
 function ensureCodeGraphContextPackagePatches(home: string): void {
     const libraryDirectory = path.join(home, ".local", "pipx", "venvs", "codegraphcontext", "lib");
-    if (!exists(libraryDirectory)) return;
+    if (!doesFileExist(libraryDirectory)) return;
     let entries: string[];
     try {
         entries = readdirSync(libraryDirectory);
@@ -1005,7 +1005,7 @@ function ensureCodeGraphContextPackagePatches(home: string): void {
     for (const entry of entries) {
         if (!entry.startsWith("python")) continue;
         const codeGraphContextDirectory = path.join(libraryDirectory, entry, "site-packages", "codegraphcontext");
-        if (!exists(codeGraphContextDirectory)) continue;
+        if (!doesFileExist(codeGraphContextDirectory)) continue;
         try {
             patchCodeGraphContextConstants(codeGraphContextDirectory);
             patchCodeGraphContextIgnore(codeGraphContextDirectory);
@@ -1020,7 +1020,7 @@ function ensureGlobalCodeGraphContext(options: MaterializeOptions): void {
     const codeGraphContextDirectory = path.join(options.home, ".codegraphcontext");
     mkdirSync(codeGraphContextDirectory, { recursive: true });
     const environmentFile = path.join(codeGraphContextDirectory, ".env");
-    const existingEnvironment = exists(environmentFile) ? readFileSync(environmentFile, "utf8") : "";
+    const existingEnvironment = doesFileExist(environmentFile) ? readFileSync(environmentFile, "utf8") : "";
     const environmentLines = existingEnvironment.split(LINE_SPLIT_PATTERN);
     let isFound = false;
     const requiredDirectories = CGC_IGNORE_DIRS.split(",");
@@ -1047,7 +1047,7 @@ function ensureGlobalCodeGraphContext(options: MaterializeOptions): void {
     }
 
     const cgcIgnore = path.join(codeGraphContextDirectory, ".cgcignore");
-    const existingIgnore = exists(cgcIgnore) ? readFileSync(cgcIgnore, "utf8") : "";
+    const existingIgnore = doesFileExist(cgcIgnore) ? readFileSync(cgcIgnore, "utf8") : "";
     const ignoreLines = new Set(existingIgnore.split(LINE_SPLIT_PATTERN));
     const missing = CGC_GLOBAL_PATTERNS.filter((p) => !ignoreLines.has(p));
     if (missing.length > 0) {
@@ -1279,7 +1279,7 @@ function replaceSkillSymlinks(codexHome: string, skillsRoot: string, userSkills:
     for (const name of names) {
         for (const legacy of LEGACY_SKILL_DIRS) {
             const filePath = path.join(codexHome, legacy, name);
-            if (exists(filePath) && !isSymlink(filePath)) throw new Error(`refusing to replace obsolete non-symlink skill path: ${filePath}`);
+            if (doesFileExist(filePath) && !isSymlink(filePath)) throw new Error(`refusing to replace obsolete non-symlink skill path: ${filePath}`);
             if (isSymlink(filePath)) unlinkSync(filePath);
         }
         linkSkillSource(path.join(skillsRoot, name), path.join(userSkills, name));
@@ -1292,7 +1292,7 @@ at a skill that is no longer user-level (deleted, or now repository-only).
 A link to anything else is the user's own and is left alone.
 */
 export function staleUserSkillLinks(skillsRoot: string, userSkills: string, userLevel: readonly string[]): string[] {
-    if (!exists(userSkills)) return [];
+    if (!doesFileExist(userSkills)) return [];
     const keep = new Set(userLevel);
     return readdirSync(userSkills)
         .filter((name) => !keep.has(name))
@@ -1317,8 +1317,8 @@ installed at all.
 The layout of the user's skills directory is this module's to answer, so the
 Control API asks it rather than repeating the path.
 */
-export function installedSkillMatches(arguments_: { readonly repositoryRoot: string; readonly home: string; readonly name: string }): boolean {
-    return skillLinkMatches(
+export function doesInstalledSkillMatch(arguments_: { readonly repositoryRoot: string; readonly home: string; readonly name: string }): boolean {
+    return doesSkillLinkMatch(
         path.join(arguments_.repositoryRoot, ".rulesync", "skills", arguments_.name),
         path.join(arguments_.home, ".agents", "skills", arguments_.name)
     );
@@ -1580,7 +1580,7 @@ export function materializeCurrentMcpConfig(options: { readonly repositoryRoot: 
     }
 }
 
-function sameContent(source: string, target: string): boolean {
+function hasSameContent(source: string, target: string): boolean {
     try {
         return readFileSync(source).equals(readFileSync(target));
     } catch (error) {
@@ -1653,7 +1653,7 @@ export function materializeCommands(options: Pick<MaterializeOptions, "repositor
             if (!projectedNames.has(name)) throw new Error(`RuleSync command "${name}" produced no codexcli projection`);
             const projected = path.join(projectedDirectory, `${name}.md`);
             const target = path.join(promptsDirectory, `${name}.md`);
-            if (!sameContent(projected, target)) updated.push(name);
+            if (!hasSameContent(projected, target)) updated.push(name);
             materializeRuntimeFile(projected, target, 0o644);
         }
         const staleEntries = readdirSync(promptsDirectory).filter(
@@ -1721,9 +1721,9 @@ Upgrade known legacy degraded orchestrator entries in a persisted router
 state file so stale snapshots from older defaults cannot shadow updated
 `config/model-routing.json` priorities or reasoning efforts.
 */
-export function reconcileStaleOrchestratorState(codexHome: string): boolean {
+export function didReconcileStaleOrchestratorState(codexHome: string): boolean {
     const statePath = path.join(codexHome, "codex-router-state.json");
-    if (!exists(statePath)) return false;
+    if (!doesFileExist(statePath)) return false;
     let parsed: Record<string, unknown>;
     try {
         parsed = JSON.parse(readFileSync(statePath, "utf8")) as Record<string, unknown>;
@@ -1755,7 +1755,7 @@ function composeAndLinkConfigs(options: MaterializeOptions, source: FileTarget):
     if (isSymlink(path.join(options.codexHome, "config.toml")))
         throw new Error(`refusing-symlinked-user-config ${path.join(options.codexHome, "config.toml")}`);
     linkRuntimeSource(source("config/model-routing.json"), path.join(options.codexHome, "codex-model-routing.json"));
-    reconcileStaleOrchestratorState(options.codexHome);
+    didReconcileStaleOrchestratorState(options.codexHome);
     writeCodexUserHooks(options.repositoryRoot, options.codexHome);
     syncHookTrust(path.join(options.codexHome, CONFIG_TOML_FILE), options.codexHome, options.repositoryRoot);
 }
@@ -1812,7 +1812,7 @@ function prepareRunLogs(codexHome: string): void {
     ]) {
         const filePath = path.join(runDirectory, name);
         if (isSymlink(filePath)) throw new Error(`refusing symlinked router log path: ${filePath}`);
-        if (!exists(filePath)) atomicWriteSync(filePath, "", { mode: 0o600 });
+        if (!doesFileExist(filePath)) atomicWriteSync(filePath, "", { mode: 0o600 });
         chmodSync(filePath, 0o600);
     }
 }
@@ -2122,11 +2122,11 @@ Enable Claude Code's native OTel exporter in the operator's user settings,
 so standalone Claude Code sessions report to OpenLIT themselves.
 */
 function applyClaudeCodeTelemetryIfInstalled(options: MaterializeOptions, autodevHome: string): void {
-    if (options.materializeOnly || !commandAvailable("claude")) return;
+    if (options.materializeOnly || !isCommandAvailable("claude")) return;
     const conflicts = reconcileClaudeCodeTelemetry(path.join(options.home, ".claude", "settings.json"), claudeCodeHeadersHelperCommand(autodevHome));
     for (const conflict of conflicts) writeLine(`Claude Code native telemetry left as the operator configured it: ${conflict}`);
 }
-function exists(filePath: string): boolean {
+function doesFileExist(filePath: string): boolean {
     try {
         lstatSync(filePath);
         return true;

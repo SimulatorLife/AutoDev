@@ -14,7 +14,7 @@ export function isLoopbackAddress(address?: string | null): boolean {
 Whether a request carries exactly the bearer credential a Router bridge was
 given. A bridge without a credential admits nothing.
 */
-export function routerAuthorizationValid(request: RequestWithHeaders, configuredToken: string): boolean {
+export function isRouterAuthorizationValid(request: RequestWithHeaders, configuredToken: string): boolean {
     if (!configuredToken) return false;
     const raw = request.headers.authorization;
     const value = Array.isArray(raw) ? raw[0] : raw;

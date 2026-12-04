@@ -75,7 +75,8 @@ function checkout(entryModule: string | null): {
     readonly root: string;
     readonly cleanup: () => void;
 } {
-    const root = mkdtempSync(path.join(realpathSync(tmpdir()), "autodev-playtest-conformance-"));
+    const temporaryBase = realpathSync(tmpdir());
+    const root = mkdtempSync(path.join(temporaryBase, "autodev-playtest-conformance-"));
     assert.equal(initPlaytestIntegration(root), 0);
     if (entryModule !== null) {
         writeFileSync(path.join(root, ".autodev", "adapter.js"), entryModule, "utf8");
@@ -222,7 +223,8 @@ test("an entry that resolves to the checkout's own parent is refused", async () 
 });
 
 test("a checkout with no integration directory says so", async () => {
-    const root = mkdtempSync(path.join(realpathSync(tmpdir()), "autodev-playtest-empty-"));
+    const temporaryBase = realpathSync(tmpdir());
+    const root = mkdtempSync(path.join(temporaryBase, "autodev-playtest-empty-"));
     try {
         const report = await runPlaytestConformance(realpathSync(root));
         assert.equal(report.ok, false);

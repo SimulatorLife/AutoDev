@@ -10,7 +10,7 @@ import { setTimeout as delay } from "node:timers/promises";
 
 import { startRouterIngressProcess } from "../src/router/ingress-main.ts";
 import { SharedRouterStateClient, SharedRouterStateServer } from "../src/router/shared-state-ipc.ts";
-import { waitForProbe } from "../src/shared/bounded-wait.ts";
+import { didWaitForProbe } from "../src/shared/bounded-wait.ts";
 import { SHARED_ROUTER_STATE_CONTRACT_VERSION } from "../src/shared/router-ingress-client.ts";
 import { ROUTER_INGRESS_CONTRACT_VERSION } from "../src/shared/router-ingress-client.ts";
 import { publishRouterWorker } from "./support/router-worker-release.ts";
@@ -98,7 +98,7 @@ function watchFixtureTask(socketPath: string, coordinatorSession: string, starte
     );
     return {
         response,
-        started: () => waitForProbe({ sleep: delay, probe: async () => existsSync(startedFile) }, 2000),
+        started: () => didWaitForProbe({ sleep: delay, probe: async () => existsSync(startedFile) }, 2000),
         release: () => writeFile(startedFile + ".release", "")
     };
 }

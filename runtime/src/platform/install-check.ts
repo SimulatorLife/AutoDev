@@ -9,7 +9,7 @@ import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point"
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { findAgyBinary, resolveCommandOnPath } from "@simulatorlife/autodev-runtime/shared/executables";
 import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared/output";
-import { keychainAvailable } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
+import { isKeychainAvailable } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
 import { requireSupportedNodeRuntime } from "../config/node-runtime.ts";
@@ -32,10 +32,10 @@ import {
     resolveDependencyOptions
 } from "./dependencies.ts";
 import {
-    checkHookTrust,
     generateRepositoryRulesync,
     HOOKS,
     installedGlobalMcpTargets,
+    isHookTrustValid,
     LAUNCH_LABELS,
     loadCodexCommands,
     MCP_LAUNCHERS,
@@ -62,9 +62,9 @@ import {
     readIngressControlSecret,
     REQUIRED_INSTALL_KEYCHAIN_SECRETS
 } from "./install-state.ts";
-import { launchAgentMatches, resolveLaunchAgentValues } from "./macos/launchagent.ts";
+import { doesLaunchAgentMatch, resolveLaunchAgentValues } from "./macos/launchagent.ts";
 import { reconcileMcodeProfiles } from "./mcode-profile.ts";
-import { runRulesyncGenerate, runtimeFileMatches, runtimeLinkMatches, runtimeTarget, skillLinkMatches } from "./runtime-files.ts";
+import { doesRuntimeFileMatch, doesRuntimeLinkMatch, doesSkillLinkMatch, runRulesyncGenerate, runtimeTarget } from "./runtime-files.ts";
 import { stalePaths } from "./runtime-reconciliation.ts";
 import { currentRuntimeSourceGeneration, RUNTIME_SOURCE_LINK } from "./runtime-source-generation.ts";
 import { inspectManagedToolchain } from "./toolchain-preflight.ts";
@@ -83,7 +83,7 @@ const USER_CONFIG_FILE = "config.toml";
 const ENV_ASSIGNMENT_PATTERN = /^([A-Z0-9_]+)=([^\n]*)$/u;
 const GENERATED_SECRET_PATTERN = /^[0-9a-f]{64}$/u;
 
-function privateOpenlitSecretsReady(codexHome: string): boolean {
+function arePrivateOpenlitSecretsReady(codexHome: string): boolean {
     const secretPath = path.join(codexHome, "openlit-secrets.env");
     const producerKeyPath = path.join(codexHome, "openlit-otlp-api-key");
     try {
@@ -113,14 +113,14 @@ function privateOpenlitSecretsReady(codexHome: string): boolean {
     }
 }
 
-function commandAvailable(command: string): boolean {
+function isCommandAvailable(command: string): boolean {
     return resolveCommandOnPath(command) !== null;
 }
 
 function sourceRoot(options: InstallCheckOptions): string {
     return path.resolve(options.repositoryRoot ?? process.env.AUTODEV_REPO_ROOT ?? resolveRuntimeSourceRoot(import.meta.dirname));
 }
-function lstatSafe(filePath: string): boolean {
+function isLstatSafe(filePath: string): boolean {
     try {
         lstatSync(filePath);
         return true;
@@ -128,8 +128,8 @@ function lstatSafe(filePath: string): boolean {
         return false;
     }
 }
-function check(label: string, condition: boolean, failures: { value: number }): void {
-    if (condition) writeLine(`ok ${label}`);
+function check(label: string, isConditionMet: boolean, failures: { value: number }): void {
+    if (isConditionMet) writeLine(`ok ${label}`);
     else {
         writeLine(`missing-or-drifted ${label}`);
         failures.value = 1;
@@ -138,7 +138,7 @@ function check(label: string, condition: boolean, failures: { value: number }): 
 
 const trackedFilesCache = new Map<string, ReadonlySet<string>>();
 
-function tracked(repositoryRoot: string, filePath: string): boolean {
+function isTracked(repositoryRoot: string, filePath: string): boolean {
     let files = trackedFilesCache.get(repositoryRoot);
     if (files === undefined) {
         const result = runCommandSync("git", ["-C", repositoryRoot, "ls-files"]);
@@ -174,7 +174,7 @@ function staleCheck(options: { repositoryRoot: string; home: string; codexHome: 
 }
 function checkSecrets(options: { codexHome: string }, failures: { value: number }): void {
     const environmentFile = process.env.CODEX_ENV_FILE?.trim() || path.join(options.codexHome, ".env");
-    if (!keychainAvailable(process.env)) {
+    if (!isKeychainAvailable(process.env)) {
         return;
     }
 
@@ -223,13 +223,13 @@ function checkRulesAndSkills(
     failures: { value: number }
 ): void {
     for (const name of RULES)
-        check(`rule file ${name}`, runtimeFileMatches(permissionsProjection.rulesSource, path.join(paths.rules, name)), failures);
+        check(`rule file ${name}`, doesRuntimeFileMatch(permissionsProjection.rulesSource, path.join(paths.rules, name)), failures);
     const skillsRoot = path.join(paths.repositoryRoot, ".rulesync/skills");
     const userLevel = userLevelSkills(skillsRoot);
     for (const name of userLevel)
         check(
             `skill link ${path.join(paths.userSkills, name)}`,
-            skillLinkMatches(path.join(skillsRoot, name), path.join(paths.userSkills, name)),
+            doesSkillLinkMatch(path.join(skillsRoot, name), path.join(paths.userSkills, name)),
             failures
         );
     for (const stale of staleUserSkillLinks(skillsRoot, paths.userSkills, userLevel)) check(`no stale skill link ${stale}`, false, failures);
@@ -261,7 +261,7 @@ export function checkRuntimeSourceGeneration(
         }
     }
     const nodeModules =
-        runtimeLinkMatches(tree.nodeModules, path.join(codexHome, RUNTIME_SOURCE_LINK, "node_modules")) && existsSync(tree.nodeModules);
+        doesRuntimeLinkMatch(tree.nodeModules, path.join(codexHome, RUNTIME_SOURCE_LINK, "node_modules")) && existsSync(tree.nodeModules);
     return { generation: isGeneration, manifest: isManifest, nodeModules };
 }
 
@@ -275,11 +275,11 @@ function checkRuntimeAndOt(paths: RunInstallPaths, failures: { value: number }):
     for (const filePath of RUNTIME_MODULES) {
         check(
             `runtime ${filePath}`,
-            runtimeFileMatches(path.join(paths.repositoryRoot, filePath), runtimeTarget(filePath, paths.codexHome, paths.hooks)),
+            doesRuntimeFileMatch(path.join(paths.repositoryRoot, filePath), runtimeTarget(filePath, paths.codexHome, paths.hooks)),
             failures
         );
         if (!filePath.startsWith("node_modules/")) {
-            check(`tracked source ${filePath}`, tracked(paths.repositoryRoot, path.join(paths.repositoryRoot, filePath)), failures);
+            check(`tracked source ${filePath}`, isTracked(paths.repositoryRoot, path.join(paths.repositoryRoot, filePath)), failures);
         }
     }
     check(`runtime ${RUNTIME_SOURCE_LINK}/node_modules is the protected dependency closure`, sourceGeneration.nodeModules, failures);
@@ -288,7 +288,7 @@ function checkRuntimeAndOt(paths: RunInstallPaths, failures: { value: number }):
     for (const role of PROMPT_ROLES)
         check(
             `prompt role ${role}`,
-            runtimeFileMatches(
+            doesRuntimeFileMatch(
                 path.join(paths.repositoryRoot, `agents/prompts/roles/${role}.md`),
                 runtimeTarget(`agents/prompts/roles/${role}.md`, paths.codexHome, paths.hooks)
             ),
@@ -321,7 +321,7 @@ function checkRouterGenerations(paths: RunInstallPaths, failures: { value: numbe
     let retiring = "none";
     let rollback = "none";
     const stateFile = ingressGenerationsStateFile(paths.codexHome);
-    if (lstatSafe(stateFile)) {
+    if (isLstatSafe(stateFile)) {
         try {
             const state = JSON.parse(readFileSync(stateFile, "utf8")) as {
                 activeGenerationId?: unknown;
@@ -352,20 +352,20 @@ function checkRouterGenerations(paths: RunInstallPaths, failures: { value: numbe
     );
 }
 
-function projectedCommandFiles(projectedDirectory: string, allowEmptyCatalog: boolean): string[] {
+function projectedCommandFiles(projectedDirectory: string, isEmptyCatalogAllowed: boolean): string[] {
     try {
         return readdirSync(projectedDirectory)
             .filter((entry) => entry.endsWith(".md"))
             .sort(compareStrings);
     } catch (error) {
-        if (allowEmptyCatalog && (error as NodeJS.ErrnoException).code === "ENOENT") {
+        if (isEmptyCatalogAllowed && (error as NodeJS.ErrnoException).code === "ENOENT") {
             return [];
         }
         throw error;
     }
 }
 
-function installedPromptMatches(installedPath: string, projectedPath: string): boolean {
+function doesInstalledPromptMatch(installedPath: string, projectedPath: string): boolean {
     try {
         const stat = lstatSync(installedPath);
         return stat.isFile() && !stat.isSymbolicLink() && readFileSync(installedPath).equals(readFileSync(projectedPath));
@@ -407,7 +407,7 @@ function checkCommands(paths: RunInstallPaths, failures: { value: number }): voi
             const name = command.name;
             check(
                 `prompt ${name}`,
-                installedPromptMatches(path.join(paths.prompts, `${name}.md`), path.join(projectedDirectory, `${name}.md`)),
+                doesInstalledPromptMatch(path.join(paths.prompts, `${name}.md`), path.join(projectedDirectory, `${name}.md`)),
                 failures
             );
         }
@@ -435,22 +435,26 @@ function isSymlinkPath(filePath: string): boolean {
 
 function checkScripts(paths: RunInstallPaths, failures: { value: number }): void {
     for (const name of MCP_LAUNCHERS)
-        check(`MCP launcher ${name}`, runtimeFileMatches(path.join(paths.repositoryRoot, `scripts/${name}`), path.join(paths.hooks, name)), failures);
+        check(
+            `MCP launcher ${name}`,
+            doesRuntimeFileMatch(path.join(paths.repositoryRoot, `scripts/${name}`), path.join(paths.hooks, name)),
+            failures
+        );
     for (const name of HOOKS)
-        check(`hook ${name}`, runtimeFileMatches(path.join(paths.repositoryRoot, `scripts/${name}`), path.join(paths.hooks, name)), failures);
+        check(`hook ${name}`, doesRuntimeFileMatch(path.join(paths.repositoryRoot, `scripts/${name}`), path.join(paths.hooks, name)), failures);
 }
 
 function checkProfiles(paths: RunInstallPaths, failures: { value: number }): void {
     check(
         "model routing",
-        runtimeLinkMatches(path.join(paths.repositoryRoot, "config/model-routing.json"), path.join(paths.codexHome, "codex-model-routing.json")),
+        doesRuntimeLinkMatch(path.join(paths.repositoryRoot, "config/model-routing.json"), path.join(paths.codexHome, "codex-model-routing.json")),
         failures
     );
-    check("Codex hooks.json (user level only)", codexUserHooksCurrent(paths), failures);
+    check("Codex hooks.json (user level only)", areCodexUserHooksCurrent(paths), failures);
 }
 
 function checkPortableConfig(paths: RunInstallPaths, failures: { value: number }): void {
-    check("hook trust state", checkHookTrust(path.join(paths.codexHome, USER_CONFIG_FILE), paths.codexHome, paths.repositoryRoot), failures);
+    check("hook trust state", isHookTrustValid(path.join(paths.codexHome, USER_CONFIG_FILE), paths.codexHome, paths.repositoryRoot), failures);
 }
 
 function checkUserConfigAndAgents(
@@ -484,7 +488,7 @@ function checkUserConfigAndAgents(
             projection.source
         );
         for (const role of ROLES)
-            check(`agent ${role}`, runtimeFileMatches(path.join(rendered, `${role}.toml`), path.join(paths.agents, `${role}.toml`)), failures);
+            check(`agent ${role}`, doesRuntimeFileMatch(path.join(rendered, `${role}.toml`), path.join(paths.agents, `${role}.toml`)), failures);
     } finally {
         rmSync(rendered, { recursive: true, force: true });
     }
@@ -518,7 +522,7 @@ Codex loads `$CODEX_HOME/hooks.json` and the project's `.codex/hooks.json`;
 the user-level file must match a fresh render and the repository must not
 carry a second copy that would run every hook twice.
 */
-function codexUserHooksCurrent(paths: RunInstallPaths): boolean {
+function areCodexUserHooksCurrent(paths: RunInstallPaths): boolean {
     const installed = path.join(paths.codexHome, "hooks.json");
     try {
         return (
@@ -563,7 +567,7 @@ function checkRulesync(paths: RunInstallPaths, failures: { value: number }): voi
 }
 
 function checkOtelIngress(paths: RunInstallPaths, failures: { value: number }): void {
-    check("private OpenLIT secret and receiver key files", privateOpenlitSecretsReady(paths.codexHome), failures);
+    check("private OpenLIT secret and receiver key files", arePrivateOpenlitSecretsReady(paths.codexHome), failures);
     const configPath = path.join(paths.codexHome, USER_CONFIG_FILE);
     const config = existsSync(configPath) ? readFileSync(configPath, "utf8") : "";
     check(
@@ -579,7 +583,7 @@ managed keys are drift; an operator's own differing value is reported, not
 failed, because the installer deliberately leaves it in place.
 */
 function checkClaudeCodeTelemetry(paths: RunInstallPaths, failures: { value: number }): void {
-    if (!commandAvailable("claude")) return;
+    if (!isCommandAvailable("claude")) return;
     const settingsPath = path.join(paths.home, ".claude", "settings.json");
     let drift: ReturnType<typeof claudeCodeTelemetryDrift>;
     try {
@@ -602,7 +606,7 @@ function checkObsoleteSkillPaths(paths: RunInstallPaths, failures: { value: numb
     for (const skill of userLevelSkills(path.join(paths.repositoryRoot, ".rulesync/skills"))) {
         for (const legacy of ["skills", "agents/skills"]) {
             const filePath = path.join(paths.codexHome, legacy, skill);
-            check(`obsolete skill path ${filePath}`, !lstatSafe(filePath), failures);
+            check(`obsolete skill path ${filePath}`, !isLstatSafe(filePath), failures);
         }
     }
 }
@@ -713,7 +717,7 @@ function checkGlobalExcludes(paths: RunInstallPaths, failures: { value: number }
         } else if (globalExcludes.startsWith("~")) {
             globalExcludes = path.join(paths.home, globalExcludes.slice(1));
         }
-        if (lstatSafe(globalExcludes)) {
+        if (isLstatSafe(globalExcludes)) {
             const content = readFileSync(globalExcludes, "utf8");
             const lines = new Set(content.split(LINE_SPLIT_PATTERN));
             const required = [".codegraphcontext/", ".repomix/", "repomix-output.*", "CGC_REPORT.md", ".cocoindex_code/", ".agent-cache/"];
@@ -732,7 +736,7 @@ function checkGlobalExcludes(paths: RunInstallPaths, failures: { value: number }
     try {
         const xdgConfig = process.env.XDG_CONFIG_HOME || path.join(paths.home, ".config");
         const repomixConfig = path.join(xdgConfig, "repomix", "repomix.config.json");
-        if (lstatSafe(repomixConfig)) {
+        if (isLstatSafe(repomixConfig)) {
             const parsed = JSON.parse(readFileSync(repomixConfig, "utf8"));
             const ok =
                 parsed?.ignore?.useGitignore === true &&
@@ -751,9 +755,9 @@ function checkGlobalExcludes(paths: RunInstallPaths, failures: { value: number }
         const codeGraphContextDirectory = path.join(paths.home, ".codegraphcontext");
         const cgcEnvironment = path.join(codeGraphContextDirectory, ".env");
         const cgcIgnore = path.join(codeGraphContextDirectory, ".cgcignore");
-        const environmentOk = lstatSafe(cgcEnvironment) && readFileSync(cgcEnvironment, "utf8").includes("repomix");
+        const environmentOk = isLstatSafe(cgcEnvironment) && readFileSync(cgcEnvironment, "utf8").includes("repomix");
         const ignoreOk =
-            lstatSafe(cgcIgnore) &&
+            isLstatSafe(cgcIgnore) &&
             readFileSync(cgcIgnore, "utf8").includes("repomix-output.*") &&
             readFileSync(cgcIgnore, "utf8").includes("CGC_REPORT.md");
         check("global CodeGraphContext configuration", environmentOk && ignoreOk, failures);
@@ -763,7 +767,7 @@ function checkGlobalExcludes(paths: RunInstallPaths, failures: { value: number }
 
     try {
         const bootstrapBin = path.join(paths.home, ".local", "bin", "autodev-bootstrap");
-        check("autodev-bootstrap executable", lstatSafe(bootstrapBin), failures);
+        check("autodev-bootstrap executable", isLstatSafe(bootstrapBin), failures);
     } catch {
         check("autodev-bootstrap executable", false, failures);
     }
@@ -809,7 +813,7 @@ function checkLaunchAgents(paths: RunInstallPaths, failures: { value: number }):
     for (const label of LAUNCH_LABELS)
         check(
             `LaunchAgent ${label}`,
-            launchAgentMatches(
+            doesLaunchAgentMatch(
                 path.join(paths.repositoryRoot, `config/launchagents/${label}.plist`),
                 path.join(paths.home, "Library/LaunchAgents", `${label}.plist`),
                 values

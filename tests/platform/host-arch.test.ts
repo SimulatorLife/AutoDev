@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 
-import { executableArch, hostArch, resolveServiceNode, runsNatively } from "@simulatorlife/autodev-runtime/platform/host-arch";
+import { doesRunNatively, executableArch, hostArch, resolveServiceNode } from "@simulatorlife/autodev-runtime/platform/host-arch";
 
 import { withTemporaryDirectory } from "../support/test-helpers.ts";
 import { executableHeader } from "./executable-header.ts";
@@ -49,17 +49,18 @@ test("executable architecture is read from the Mach-O or ELF header", () =>
             const executable = writeExecutable(directory, arch, header);
             assert.equal(executableArch(executable), expected, arch);
         }
-        assert.equal(executableArch(writeExecutable(directory, "script", Buffer.from("#!/bin/sh\n"))), null);
+        const script = writeExecutable(directory, "script", Buffer.from("#!/bin/sh\n"));
+        assert.equal(executableArch(script), null);
         assert.equal(executableArch(join(directory, "missing")), null);
     }));
 
 test("a universal binary runs natively on either architecture", () =>
     withTemporaryDirectory((directory) => {
         const universal = writeExecutable(directory, "universal", executableHeader("universal"));
-        assert.equal(runsNatively(universal, "arm64"), true);
-        assert.equal(runsNatively(universal, "amd64"), true);
+        assert.equal(doesRunNatively(universal, "arm64"), true);
+        assert.equal(doesRunNatively(universal, "amd64"), true);
         const intel = writeExecutable(directory, "intel", executableHeader("amd64"));
-        assert.equal(runsNatively(intel, "arm64"), false);
+        assert.equal(doesRunNatively(intel, "arm64"), false);
     }));
 
 function writeNodeProbe(directory: string, name: string, executable: string, version: string): string {

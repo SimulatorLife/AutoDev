@@ -37,7 +37,7 @@ function isPng(bytes: Uint8Array): boolean {
     return bytes.length >= signature.length && signature.every((value, index) => bytes[index] === value);
 }
 
-function isoTimestamp(value: unknown): value is string {
+function isIsoTimestamp(value: unknown): value is string {
     return typeof value === "string" && !Number.isNaN(Date.parse(value)) && value.endsWith("Z");
 }
 
@@ -214,11 +214,11 @@ function readStepOutcome(row: TraceRow): StepOutcomeParts {
 When the input was received: the dispatch, then the receipt, then the frame.
 */
 function readReceivedAt(outcome: Record<string, unknown> | null, fallbackCapturedAt: unknown): string | null {
-    return outcome && isoTimestamp(outcome.dispatchedAt)
+    return outcome && isIsoTimestamp(outcome.dispatchedAt)
         ? outcome.dispatchedAt
-        : outcome && isoTimestamp(outcome.receiptAt)
+        : outcome && isIsoTimestamp(outcome.receiptAt)
           ? outcome.receiptAt
-          : isoTimestamp(fallbackCapturedAt)
+          : isIsoTimestamp(fallbackCapturedAt)
             ? fallbackCapturedAt
             : null;
 }
@@ -396,7 +396,7 @@ function readViewport(visibleObservation: Record<string, unknown> | null): Recor
 The capture timestamp the trace recorded for one step.
 */
 function readCapturedAt(visibleObservation: Record<string, unknown> | null): string | null {
-    return visibleObservation && isoTimestamp(visibleObservation.capturedAt) ? visibleObservation.capturedAt : null;
+    return visibleObservation && isIsoTimestamp(visibleObservation.capturedAt) ? visibleObservation.capturedAt : null;
 }
 
 /**

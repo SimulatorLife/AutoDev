@@ -70,14 +70,17 @@ or other verified scope dimension) directly from the gateway's source-owned
 or uncertain backend creation makes every slice count a lower bound (including
 zero).
 */
-export function mcpNativeTasksSummaryLabel(runtime: ControlApiMcpRuntimeResponse | null, matchesScope: (scope: NativeTaskScope) => boolean): string {
+export function mcpNativeTasksSummaryLabel(
+    runtime: ControlApiMcpRuntimeResponse | null,
+    doesMatchScope: (scope: NativeTaskScope) => boolean
+): string {
     const counts = runtime?.nativeTasks;
     const taskScopes = runtime?.nativeTaskScopes;
     if (!counts || !taskScopes) return NOT_OBSERVED_LABEL;
     let active = 0;
     let terminal = 0;
     for (const scope of taskScopes.scopes) {
-        if (!matchesScope(scope)) continue;
+        if (!doesMatchScope(scope)) continue;
         if (scope.status === "working" || scope.status === "input_required") {
             active += scope.count;
         } else {
@@ -445,6 +448,8 @@ export function McpRuntimeEvidence({
             )
         );
     }
+    const initAttempts = evidence.initAttempts === null ? NOT_OBSERVED_LABEL : String(evidence.initAttempts);
+    const toolDiscoveryAttempts = evidence.toolDiscoveryAttempts === null ? NOT_OBSERVED_LABEL : String(evidence.toolDiscoveryAttempts);
     return React.createElement(
         "div",
         { className: FLEX_COLUMN_DETAILS_CLASS },
@@ -457,16 +462,8 @@ export function McpRuntimeEvidence({
             { className: "grid grid-cols-1 gap-2 sm:grid-cols-2" },
             React.createElement(FieldBox, { label: "Last seen" }, evidence.lastSeenAt ?? NOT_OBSERVED_LABEL),
             React.createElement(FieldBox, { label: "Last status" }, evidence.lastStatus),
-            React.createElement(
-                FieldBox,
-                { label: "Initialization attempts" },
-                evidence.initAttempts === null ? NOT_OBSERVED_LABEL : String(evidence.initAttempts)
-            ),
-            React.createElement(
-                FieldBox,
-                { label: "Tool discovery attempts" },
-                evidence.toolDiscoveryAttempts === null ? NOT_OBSERVED_LABEL : String(evidence.toolDiscoveryAttempts)
-            )
+            React.createElement(FieldBox, { label: "Initialization attempts" }, initAttempts),
+            React.createElement(FieldBox, { label: "Tool discovery attempts" }, toolDiscoveryAttempts)
         )
     );
 }

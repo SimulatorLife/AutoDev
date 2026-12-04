@@ -352,7 +352,7 @@ function requestParameters(request: IncomingMessage, pathname: string): { readon
     return { pathname: url.pathname, params: url.searchParams };
 }
 
-function workspaceExists(workspaceId: string, catalog: ReturnType<ConfigRepository["readWorkspaceCatalog"]>): boolean {
+function doesWorkspaceExist(workspaceId: string, catalog: ReturnType<ConfigRepository["readWorkspaceCatalog"]>): boolean {
     return catalog.status === "valid" && catalog.workspaces.some((workspace) => workspace.id === workspaceId);
 }
 
@@ -562,7 +562,7 @@ async function readPage(
     }
 }
 
-function respondQueryFailure(response: ServerResponse, error: unknown): true {
+function didRespondQueryFailure(response: ServerResponse, error: unknown): true {
     sendPlaytestingError(
         response,
         400,
@@ -589,7 +589,7 @@ function parseQuery(route: ParsedRoute, parameters: URLSearchParams, response: S
             filters: {}
         };
     } catch (error) {
-        respondQueryFailure(response, error);
+        didRespondQueryFailure(response, error);
         return null;
     }
 }
@@ -757,7 +757,7 @@ async function readEpisodeWindow(
 const FRAME_MEDIA_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"] as const;
 const MAX_CONSOLE_FRAME_BYTES = 8 * 1024 * 1024;
 
-function matchesImageSignature(mediaType: string, bytes: Uint8Array): boolean {
+function doesMatchImageSignature(mediaType: string, bytes: Uint8Array): boolean {
     if (mediaType === "image/png") {
         return Buffer.from(bytes.subarray(0, 8)).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
     }
@@ -803,7 +803,7 @@ async function readEpisodeFrame(
     if (artifact.bytes.byteLength > MAX_CONSOLE_FRAME_BYTES) {
         throw new PlaytestArtifactOversizedError("blob", artifact.bytes.byteLength);
     }
-    if (!matchesImageSignature(reference.mediaType, artifact.bytes)) {
+    if (!doesMatchImageSignature(reference.mediaType, artifact.bytes)) {
         throw new PlaytestArtifactIntegrityError(mediaId, reference.sha256, "invalid-image-signature");
     }
     return { mediaType: reference.mediaType, bytes: artifact.bytes };
@@ -880,7 +880,7 @@ function isDataUnavailable(error: unknown): error is Error {
     return error instanceof DataUnavailableError;
 }
 
-function respondDataFailure(response: ServerResponse, error: unknown): boolean {
+function didRespondDataFailure(response: ServerResponse, error: unknown): boolean {
     if (error instanceof PlaytestInvalidCursorError) {
         sendPlaytestingError(response, 400, "autodev_control_playtesting_invalid_cursor", error.message);
         return true;
@@ -962,7 +962,7 @@ function readinessWorkspaceId(parameters: URLSearchParams, response: ServerRespo
         );
         return null;
     }
-    if (!workspaceExists(workspaceId, catalog)) {
+    if (!doesWorkspaceExist(workspaceId, catalog)) {
         sendPlaytestingError(response, 404, "autodev_control_playtesting_workspace_not_found", "The requested workspace was not found.");
         return null;
     }
@@ -985,7 +985,7 @@ function sendPlaytestingReadiness(response: ServerResponse, workspaceId: string,
     );
 }
 
-function handlePlaytestingReadinessRequest(
+function didHandlePlaytestingReadinessRequest(
     request: IncomingMessage,
     response: ServerResponse,
     parameters: URLSearchParams,
@@ -1026,7 +1026,7 @@ function handlePlaytestingReadinessRequest(
     return true;
 }
 
-function handlePlaytestingInitializationRequest(
+function didHandlePlaytestingInitializationRequest(
     request: IncomingMessage,
     response: ServerResponse,
     parameters: URLSearchParams,
@@ -1107,14 +1107,14 @@ function playtestingReadQuery(
         );
         return null;
     }
-    if (!workspaceExists(query.workspaceId, catalog)) {
+    if (!doesWorkspaceExist(query.workspaceId, catalog)) {
         sendPlaytestingError(response, 404, "autodev_control_playtesting_workspace_not_found", "The requested workspace was not found.");
         return null;
     }
     return query;
 }
 
-function defaultRepositoryReadyForRead(response: ServerResponse, options: PlaytestingControlApiOptions): boolean {
+function isDefaultRepositoryReadyForRead(response: ServerResponse, options: PlaytestingControlApiOptions): boolean {
     if (options.repository !== undefined) return true;
     if (defaultPlaytestingRepositorySchemaState === "idle") {
         startDefaultPlaytestingRepositoryWarmup();
@@ -1133,7 +1133,7 @@ function defaultRepositoryReadyForRead(response: ServerResponse, options: Playte
     return false;
 }
 
-async function servePlaytestingResourceRead(
+async function didServePlaytestingResourceRead(
     request: IncomingMessage,
     response: ServerResponse,
     pathname: string,
@@ -1157,7 +1157,7 @@ async function servePlaytestingResourceRead(
     }
     const parsed = requestParameters(request, pathname);
     const query = playtestingReadQuery(response, route, parsed.params, options);
-    if (query === null || !defaultRepositoryReadyForRead(response, options)) {
+    if (query === null || !isDefaultRepositoryReadyForRead(response, options)) {
         return true;
     }
 
@@ -1186,7 +1186,7 @@ async function servePlaytestingResourceRead(
         sendJson(response, 200, body, { "cache-control": "no-store" });
         return true;
     } catch (error) {
-        if (respondDataFailure(response, error)) return true;
+        if (didRespondDataFailure(response, error)) return true;
         throw error;
     }
 }
@@ -1194,7 +1194,7 @@ async function servePlaytestingResourceRead(
 /**
 Authenticated, workspace-scoped Playtesting read API.
 */
-export function handlePlaytestingControlApiRequest(
+export function didHandlePlaytestingControlApiRequest(
     request: IncomingMessage,
     response: ServerResponse,
     pathname: string,
@@ -1204,10 +1204,10 @@ export function handlePlaytestingControlApiRequest(
     const parsed = requestParameters(request, pathname);
     if (!parsed.pathname.startsWith(CONTROL_PATH)) return Promise.resolve(false);
     if (parsed.pathname === `${CONTROL_PATH}readiness`) {
-        return Promise.resolve(handlePlaytestingReadinessRequest(request, response, parsed.params, actor, options));
+        return Promise.resolve(didHandlePlaytestingReadinessRequest(request, response, parsed.params, actor, options));
     }
     if (parsed.pathname === `${CONTROL_PATH}initialize`) {
-        return Promise.resolve(handlePlaytestingInitializationRequest(request, response, parsed.params, actor, options));
+        return Promise.resolve(didHandlePlaytestingInitializationRequest(request, response, parsed.params, actor, options));
     }
-    return servePlaytestingResourceRead(request, response, parsed.pathname, actor, options);
+    return didServePlaytestingResourceRead(request, response, parsed.pathname, actor, options);
 }

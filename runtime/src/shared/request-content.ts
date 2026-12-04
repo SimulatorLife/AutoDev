@@ -122,6 +122,6 @@ Only message content is inspected. A tool *output* that carries an image
 travels the bridges' image-aware tool path, and must not refuse the turn
 that carries it.
 */
-export function requestCarriesImageContent(input: unknown): boolean {
+export function doesRequestCarryImageContent(input: unknown): boolean {
     return requestImages(input).length > 0;
 }

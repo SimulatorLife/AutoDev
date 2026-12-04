@@ -434,7 +434,7 @@ export function readMcpGatewayObservations(codexHome: string): GatewayObservatio
         if (!text) return null;
         const parsed = observationsSchema.safeParse(JSON.parse(text));
         if (!parsed.success) return null;
-        return mcpGatewayObservationsAreFresh(parsed.data)
+        return areMcpGatewayObservationsFresh(parsed.data)
             ? parsed.data
             : {
                   ...parsed.data,
@@ -463,7 +463,7 @@ A live observation requires a recent successful publication, a running
 publisher marker, and a live PID. The heartbeat is observer freshness,
 not a probe of every backend's current readiness.
 */
-function mcpGatewayObservationsAreFresh(
+function areMcpGatewayObservationsFresh(
     observations: GatewayObservations,
     isAlive: (pid: number) => boolean = isProcessAlive,
     now: number = Date.now()
@@ -489,7 +489,7 @@ export function mcpRuntimeServersFromGateway(
     isAlive: (pid: number) => boolean = isProcessAlive,
     now: number = Date.now()
 ): ControlApiMcpRuntimeServer[] | null {
-    const isLive = mcpGatewayObservationsAreFresh(observations, isAlive, now);
+    const isLive = areMcpGatewayObservationsFresh(observations, isAlive, now);
     if (!isLive && observations.servers.length === 0) return null;
     const verdict = (status: GatewayCallStatus) => (isLive ? (status === "ok" ? "ready" : "error") : "stale");
     return observations.servers.map((server) => ({

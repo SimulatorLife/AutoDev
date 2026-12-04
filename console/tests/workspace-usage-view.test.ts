@@ -14,8 +14,8 @@ import { WorkspacesView } from "../src/features/workspaces/WorkspacesView.ts";
 const WORKSPACE_ID = "SimulatorLife/FixtureGame";
 const OTHER_WORKSPACE_ID = "SimulatorLife/OtherGame";
 
-function breakdown(rows: UsageWorkspaceRequestBreakdown["rows"], partial = false): UsageWorkspaceRequestBreakdown {
-    return { rows, partial };
+function breakdown(rows: UsageWorkspaceRequestBreakdown["rows"], isPartial = false): UsageWorkspaceRequestBreakdown {
+    return { rows, partial: isPartial };
 }
 
 function lookup(
