@@ -73,7 +73,7 @@ a credential reference any more.
 | GitHub Copilot app | VS Code extension configuration | none | no | no | no | unsupported: AutoDev writes no IDE MCP projection, so the extension is not enrolled |
 | Antigravity CLI | `~/.gemini/config/mcp_config.json` → `mcpServers` | gateway adapter | yes | yes | outstanding | the Antigravity CLI is not installed on this machine, so only its configuration file was read — it carries the adapter for every canonical server |
 | Antigravity desktop app | Antigravity application settings | none | no | no | no | unsupported: no native MCP registration surface is written for the desktop shell |
-| MiniMax Code desktop and `mcode` CLI | `~/.minimax/mcp.json` → `mcpServers` | gateway adapter | yes | yes | native client view | the desktop app's own `mcp list` shows six servers, all stdio through the gateway adapter and no URL server; its own tools were not callable from the session that read the listing, so no tool call was made through it |
+| MiniMax Code desktop and `mcode` CLI | `~/.minimax/mcp.json` → `mcpServers` | gateway adapter | yes | yes | native client view | the desktop app's own `mcp list` shows six servers, all stdio through the gateway adapter and no URL server. Those six are exactly the orchestrator contract's server set (`filesystem`, `lsp`, `cocoindex-code`, `codegraphcontext`, `xacpx`, `commands`): the app's profile is derived from `roles.orchestrator.mcp`, so the four remote documentation servers are absent from it because the orchestrator does not hold them, not because the cut-over left them out. Its own tools were not callable from the session that read the listing, so no tool call was made through it |
 | Runtime-managed ACP sessions (Claude, Codex, MiniMax, Copilot, Antigravity) | native ACP `mcpServers` on `session/new` | gateway client under the session's own grant | yes | yes | outstanding | — |
 | Runtime-managed browser tester (Codex) | the base configuration's registration, enabled by the role | gateway client under the session's own grant | yes | outstanding | outstanding | the gateway provisions a browser backend per session, so one session never inherits another's browser state |
 | ChatGPT desktop app and chatgpt.com | no client configuration; the MCP app points at the role surface | authenticated gateway ingress | yes | optional tunnel only | ingress surface yes | the local ingress endpoint was exercised directly (authentication, combined role-scoped tools, a call refused without a conversation identity); the ChatGPT app itself and the tunnel were not exercised |
@@ -224,6 +224,20 @@ workspace, was asked to read the first workspace's file and refused it:
 `Access denied - path outside allowed directories` — the allowed roots were
 the second workspace and the skills and prompt directories, not the first
 workspace. Reading the second workspace's own file succeeded.
+
+**Two workspaces, one gateway, at the same time.** Two clients were launched
+concurrently from two different workspaces — the repository and a directory
+the gateway had never seen — and each asked the `filesystem` server for its
+allowed directories:
+
+- the repository's client was answered with `/Users/henrykirk/AutoDev` and the
+  shared skills and prompt roots;
+- the second client's was answered with its own temporary directory (plus the
+  shared roots) and not with the repository's.
+
+Each client saw its own workspace and neither saw the other's, and the second
+workspace needed no installation of any kind: the launch directory is
+admitted, and the gateway provisioned the server confined to it.
 
 **The published role surface behaves like a combined, authenticated MCP
 endpoint.** The gateway's own ingress (`http://127.0.0.1:3312/orchestrator/mcp`,
