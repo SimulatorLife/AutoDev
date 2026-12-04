@@ -34,6 +34,7 @@ import { isPathWithin } from "@simulatorlife/autodev-data/files";
 import { type CommandOptions, runCheckedCommandSync } from "../shared/subprocess.ts";
 import type { PlaytestAdapterExit, PlaytestAdapterStreams } from "./adapter-client.ts";
 import { type ApprovedPlaytestDefinition, loadApprovedPlaytestDefinition } from "./approved-config.ts";
+import { errorMessage } from "../shared/error-message.ts";
 
 const SHA_PATTERN = /^(?:[a-f\d]{40}|[a-f\d]{64})$/iu;
 const RUN_ID_PATTERN = /^[A-Za-z\d][A-Za-z\d._:-]{0,127}$/u;
@@ -334,9 +335,7 @@ function materializeCommitSnapshot(input: {
             rmSync(partial, { recursive: true, force: true });
             // Another prepare published the same commit first; its snapshot is identical.
             if (!existsSync(destination)) {
-                throw new PlaytestSandboxApprovalError(
-                    "The approved checkout's latest commit could not be snapshotted: " + (error instanceof Error ? error.message : String(error))
-                );
+                throw new PlaytestSandboxApprovalError("The approved checkout's latest commit could not be snapshotted: " + errorMessage(error));
             }
         }
     }
@@ -529,7 +528,7 @@ export function verifyLocalDockerImage(
         }
     } catch (error) {
         throw new PlaytestSandboxUnavailableError(
-            `Approved adapter image ${imageDigest} is not locally available without pulling: ${error instanceof Error ? error.message : String(error)}`
+            `Approved adapter image ${imageDigest} is not locally available without pulling: ${errorMessage(error)}`
         );
     }
 }
@@ -995,9 +994,7 @@ async function verifyApprovedImage(
         if (error instanceof PlaytestSandboxUnavailableError || error instanceof PlaytestSandboxApprovalError) {
             throw error;
         }
-        throw new PlaytestSandboxUnavailableError(
-            "Approved adapter image " + prepared.imageDigest + " check failed: " + (error instanceof Error ? error.message : String(error))
-        );
+        throw new PlaytestSandboxUnavailableError("Approved adapter image " + prepared.imageDigest + " check failed: " + errorMessage(error));
     }
 }
 
@@ -1042,7 +1039,7 @@ function spawnApprovedDocker(input: {
     } catch (error) {
         cleanupStagedInput(input.stagedInput);
         input.configCleanup();
-        throw new PlaytestSandboxExecutionError("Failed to spawn Docker process: " + (error instanceof Error ? error.message : String(error)), {
+        throw new PlaytestSandboxExecutionError("Failed to spawn Docker process: " + errorMessage(error), {
             category: "process-error"
         });
     }

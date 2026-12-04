@@ -156,7 +156,7 @@ test("an orchestrator request with only a non-delegating provider names the caus
                 })
             });
             assert.equal(acpResponse.status, 400);
-            const body = await acpResponse.json();
+            const body = (await acpResponse.json()) as { error: string };
             assert.match(body.error, /No eligible provider candidate found for role 'orchestrator'/u);
 
             // The cause is the provider's capability, not an enable switch: the

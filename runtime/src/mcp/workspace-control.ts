@@ -219,6 +219,49 @@ export const requestContinuationInputSchema = z.strictObject({
         .optional()
 });
 
+/**
+Capture only the goal incarnation identified by a control invocation at
+admission. Rejected stale revisions and foreign dispatch IDs remain
+session-scoped rather than contaminating a replacement goal's telemetry.
+This is an observation, not authorization or proof of a committed transition.
+*/
+export function goalControlCorrelationId(
+    current: {
+        readonly revision: number;
+        readonly goal: {
+            readonly id: string;
+            readonly inFlightDispatch: { readonly dispatchId: string } | null;
+            readonly recentDispatches: readonly { readonly dispatchId: string }[];
+        } | null;
+    },
+    tool: string,
+    arguments_: unknown
+): string | null {
+    const goal = current.goal;
+    if (!goal) return null;
+    const ownsDispatch = (dispatchId: string) =>
+        goal.inFlightDispatch?.dispatchId === dispatchId || goal.recentDispatches.some((attempt) => attempt.dispatchId === dispatchId);
+    switch (tool) {
+        case "get_goal": {
+            const input = chatgptGoalLookupInputSchema.safeParse(arguments_ === undefined ? {} : arguments_);
+            if (!input.success || input.data.enrollmentChallenge !== undefined) return null;
+            return input.data.dispatchId === undefined || ownsDispatch(input.data.dispatchId) ? goal.id : null;
+        }
+        case GOAL_CONTINUE_TOOL: {
+            const input = requestContinuationInputSchema.safeParse(arguments_);
+            return input.success && input.data.expectedRevision === current.revision ? goal.id : null;
+        }
+        case GOAL_CONTINUE_BRIDGE_TOOL: {
+            const input = continuationBridgeActionSchema.safeParse(arguments_);
+            if (!input.success || !ownsDispatch(input.data.dispatchId)) return null;
+            return input.data.action === "settle" || input.data.expectedRevision === current.revision ? goal.id : null;
+        }
+        default: {
+            return null;
+        }
+    }
+}
+
 export const requestContinuationOutputSchema = z.strictObject({
     continuationReady: z.boolean(),
     continuationTransport: z.enum(["unqualified", "user_confirmed_only", "qualified", "unavailable"]),

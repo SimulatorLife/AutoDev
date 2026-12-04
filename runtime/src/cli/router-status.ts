@@ -4,12 +4,13 @@ import { type RouterProviderRuntimeStatus, type RouterRuntimeStatus } from "@sim
 import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 
 import { fetchRouterStatus } from "./router-status-client.ts";
+import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 
 let body: RouterRuntimeStatus;
 try {
     body = await fetchRouterStatus();
 } catch (error) {
-    writeErrorLine(error instanceof Error ? error.message : String(error));
+    writeErrorLine(errorMessage(error));
     process.exit(1);
 }
 

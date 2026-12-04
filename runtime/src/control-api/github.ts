@@ -19,6 +19,7 @@ import {
 } from "@simulatorlife/autodev-data";
 
 import { resolveRuntimeSourceRoot } from "../shared/runtime-source-root.ts";
+import { errorMessage } from "../shared/error-message.ts";
 
 const GITHUB_WORKFLOW_YAML_SOURCE = ".github/workflows";
 const DEFAULT_REPO_ROOT = resolveRuntimeSourceRoot(import.meta.dirname, process.env.AUTODEV_REPO_ROOT);
@@ -295,7 +296,7 @@ export async function githubWorkflowsView(repositoryRoot?: string, options: Gith
             recentRuns: snapshot.runs
         } satisfies ControlApiGithubResponse;
     } catch (error: unknown) {
-        const rawMessage = error instanceof Error ? error.message : String(error);
+        const rawMessage = errorMessage(error);
         const isAuthFailure = error instanceof GithubActionsApiError && error.status === 401;
 
         return unavailableGithubResponse({

@@ -10,6 +10,7 @@ import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/
 
 import { compareStrings } from "../shared/sorting.ts";
 import { runRulesyncGenerate } from "./runtime-files.ts";
+import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 
 export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
 export type JsonObject = { [key: string]: JsonValue };
@@ -332,7 +333,7 @@ if (isEntryPoint(import.meta.url)) {
     try {
         process.exitCode = cli(process.argv.slice(2));
     } catch (error) {
-        writeErrorLine(`antigravity-settings: ${error instanceof Error ? error.message : String(error)}`);
+        writeErrorLine(`antigravity-settings: ${errorMessage(error)}`);
         process.exitCode = 1;
     }
 }

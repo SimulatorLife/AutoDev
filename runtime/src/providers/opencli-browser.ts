@@ -10,6 +10,7 @@ import PQueue from "p-queue";
 import { chromium } from "playwright-core";
 
 import { stopChild } from "../shared/bounded-wait.ts";
+import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 
 const ACTIVE_PORT_LINE_BREAK = /\r?\n/u;
 
@@ -276,7 +277,7 @@ export class OpencliBrowser {
         const recordAcquireError = (error: unknown): never => {
             // A probe observes; it neither raises nor clears the browser's fault.
             if (!shouldOpenPage || signal.aborted) throw error;
-            this.lastError = error instanceof Error ? error.message : String(error);
+            this.lastError = errorMessage(error);
             if (error instanceof OpencliBrowserUnavailableError) throw error;
             throw new OpencliBrowserUnavailableError(`Dedicated browser unavailable: ${this.lastError}`, { cause: error });
         };
@@ -668,7 +669,7 @@ export class OpencliBrowser {
         } catch (error) {
             this.resetState();
             await this.stopChild();
-            throw new OpencliBrowserUnavailableError(error instanceof Error ? error.message : String(error), { cause: error });
+            throw new OpencliBrowserUnavailableError(errorMessage(error), { cause: error });
         }
     }
 

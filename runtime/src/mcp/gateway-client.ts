@@ -31,6 +31,7 @@ import { writeErrorLine } from "../shared/output.ts";
 import { issueLaunchGrant, localSurfaceUrl, readLocalAdmission } from "./gateway-admission.ts";
 import { remoteTransportErrorMessage } from "./remote-transport.ts";
 import { SESSION_GRANT_META_KEY, SESSION_GRANT_TTL_MS, verifySessionGrant } from "./session-grant.ts";
+import { errorMessage } from "../shared/error-message.ts";
 
 /**
 A grant the launching Runtime issued for this session.
@@ -325,7 +326,7 @@ if (isEntryPoint(import.meta.url)) {
         env: process.env,
         cwd: process.cwd()
     }).catch((error: unknown) => {
-        writeErrorLine(`autodev mcp: ${error instanceof Error ? error.message : String(error)}`);
+        writeErrorLine(`autodev mcp: ${errorMessage(error)}`);
         process.exitCode = 2;
     });
 }

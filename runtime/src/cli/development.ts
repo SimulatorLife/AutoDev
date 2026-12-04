@@ -13,6 +13,7 @@ import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/
 import { runCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess";
 
 import { parseEnvironmentFileToken, readControlApiConfig, verifyControlApiCompatibility } from "./control-api-preflight.ts";
+import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 
 export const IS_MAIN = isEntryPoint(import.meta.url);
 
@@ -351,7 +352,7 @@ export async function startDevelopment(): Promise<void> {
                 retryDelayMs: 250
             });
         } catch (probeError) {
-            const probeMessage = probeError instanceof Error ? probeError.message : String(probeError);
+            const probeMessage = errorMessage(probeError);
             if (
                 probeMessage.includes("is not compatible with this Console checkout") ||
                 probeMessage.includes("Control API contract revision is missing or stale")
@@ -369,7 +370,7 @@ export async function startDevelopment(): Promise<void> {
         writeLine("[dev] ✔ AutoDev Control API matches the Console contracts.");
         await ensureConsolePortAvailable(consolePort);
     } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
+        const message = errorMessage(error);
         writeErrorLine(`[dev] Startup failed: ${message}`);
         setProcessExitCode(1);
         return;

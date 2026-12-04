@@ -120,9 +120,11 @@ test("Skills rows link to the canonical source detail, and the detail is read-on
         })
     );
     // The canonical source is shown, with the shared Rendered | Source selector
-    // over it, and the breadcrumb the operator came in by. The page opens on the
-    // rendered reading; the raw text is one click away in the same view.
-    assert.match(detail, /aria-label="Breadcrumb"/u);
+    // over it. The page opens on the rendered reading; the raw text is one click
+    // away in the same view. The breadcrumb the operator came in by belongs to
+    // the shared page header (app/skills/[name]/page.tsx hands it to
+    // ConsolePageShell), so the body must not render a second trail.
+    assert.doesNotMatch(detail, /aria-label="Breadcrumb"/u);
     assert.match(detail, /aria-label="Source representation"/u);
     assert.match(detail, /Canonical RuleSync source/u);
     assert.match(detail, /data-source-view="rendered"/u);

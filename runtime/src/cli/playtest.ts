@@ -40,6 +40,7 @@ import { PLAYTESTS_BUILTIN_POLICY_IDS } from "../playtesting/policies.ts";
 import { unsupportedChoice } from "./command-choice.ts";
 import { formatConformanceReport, runPlaytestConformance } from "./playtest-conformance.ts";
 import { PLAYTESTS_SCAFFOLD_BODY_COUNT, scaffoldAdapterModule, scaffoldBinding } from "./playtest-scaffold.ts";
+import { errorMessage } from "../shared/error-message.ts";
 
 export const PLAYTESTS_SUBCOMMANDS = ["init", "check", "conformance"] as const;
 export const PLAYTESTS_CONFIG_FILE = "playtest.config.json";
@@ -144,7 +145,7 @@ function readJsonFile(file: string): { readonly ok: true; readonly value: unknow
     } catch (error) {
         return {
             ok: false,
-            message: error instanceof Error ? error.message : String(error)
+            message: errorMessage(error)
         };
     }
 }
@@ -228,7 +229,7 @@ function checkObservationContract(value: unknown, binding: PlaytestAdapterBindin
             severity: "error",
             code: "invalid-contract",
             file: relative,
-            message: relative + " does not satisfy the observation contract: " + (error instanceof Error ? error.message : String(error))
+            message: relative + " does not satisfy the observation contract: " + errorMessage(error)
         });
         return;
     }
@@ -279,7 +280,7 @@ function checkMetricRegistry(value: unknown, problems: PlaytestCheckProblem[]): 
             severity: "error",
             code: "invalid-rubric",
             file: relative,
-            message: relative + " is not a valid v2 metric registry: " + (error instanceof Error ? error.message : String(error))
+            message: relative + " is not a valid v2 metric registry: " + errorMessage(error)
         });
     }
 }

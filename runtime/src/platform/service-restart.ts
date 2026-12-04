@@ -37,6 +37,7 @@ import { ingressRuntimeFingerprint } from "./runtime-module-closure.ts";
 import { RUNTIME_SOURCE_LINK } from "./runtime-source-generation.ts";
 import { sleep } from "./sleep.ts";
 import { ensureUsageStack } from "./usage-stack.ts";
+import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 
 const WHITESPACE_SPLIT_PATTERN = /\s+/u;
 const PID_NUMERIC_PATTERN = /^\d+$/u;
@@ -1052,7 +1053,7 @@ if (isEntryPoint(import.meta.url)) {
             return status;
         })
         .catch((error) => {
-            writeErrorLine(`service-restart: ${error instanceof Error ? error.message : String(error)}`);
+            writeErrorLine(`service-restart: ${errorMessage(error)}`);
             process.exitCode = 1;
             return 1;
         });

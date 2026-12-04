@@ -11,6 +11,7 @@ import { ProgressNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
 import { commandRequestTimeout, startChatgptBackendPool } from "../src/mcp/chatgpt-backend-pool.ts";
 import { createChatgptSessionObserver } from "../src/mcp/chatgpt-session-observation.ts";
 import type { NativeSessionObservation } from "../src/shared/native-session-observation.ts";
+import { readJsonRpcReply } from "./support/json-rpc-reply.ts";
 
 test("command result calls allow the approved execution and cleanup deadline, without changing other MCP timeouts", () => {
     assert.equal(commandRequestTimeout(60_000, undefined), 60_000);
@@ -117,7 +118,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
                 assert.equal(response.status, 200);
                 const id = response.headers.get("mcp-session-id");
                 assert.ok(id);
-                assert.ok((await response.json()).result);
+                assert.ok((await readJsonRpcReply(response)).result);
                 const stream = await fetch(url, {
                     headers: {
                         ...headers,
@@ -152,9 +153,9 @@ createInterface({ input: process.stdin }).on("line", (line) => {
                     }
                 });
             const [first, second] = await Promise.all([call(a.id, "first"), call(b.id, "second")]);
-            assert.equal((await first.json()).result.content[0].text, "first");
-            assert.equal((await second.json()).result.content[0].text, "second");
-            assert.equal((await (await call(a.id, "no-token", false)).json()).result.content[0].text, "no-token");
+            assert.equal((await readJsonRpcReply(first)).result.content[0].text, "first");
+            assert.equal((await readJsonRpcReply(second)).result.content[0].text, "second");
+            assert.equal((await readJsonRpcReply(await call(a.id, "no-token", false))).result.content[0].text, "no-token");
             for (const session of [a, b]) {
                 const closed = await fetch(url, {
                     method: "DELETE",
@@ -273,7 +274,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
             });
             const session = reply.headers.get("mcp-session-id");
             assert.ok(session);
-            assert.ok((await reply.json()).result);
+            assert.ok((await readJsonRpcReply(reply)).result);
             return session;
         };
         const [first, second] = await Promise.all([open(), open()]);
@@ -314,7 +315,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         disconnect.abort();
         await abandoned;
         const reply = await surviving;
-        assert.equal((await reply.json()).result.content[0].text, "survived");
+        assert.equal((await readJsonRpcReply(reply)).result.content[0].text, "survived");
         assert.equal(pool.stats().fixture?.activeCalls, 0);
         assert.equal(pool.stats().fixture?.spawns, 1);
         await reader.cancel();
@@ -433,7 +434,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
                     method: "initialize",
                     params: { protocolVersion: "2025-03-26", capabilities: {} }
                 });
-                assert.ok((await reply.json()).result);
+                assert.ok((await readJsonRpcReply(reply)).result);
                 return reply.headers.get("mcp-session-id")!;
             };
             const [session, otherSession] = await Promise.all([open(), open()]);
@@ -458,7 +459,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
                         _meta: { "openai/session": conversation, progressToken: id }
                     }
                 });
-                return response.json();
+                return readJsonRpcReply(response);
             };
             const cancelUnscoped = async (targetSession: string, requestId: number) => {
                 const response = await post(targetSession, {

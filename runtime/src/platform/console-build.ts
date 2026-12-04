@@ -7,6 +7,7 @@ import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/
 
 import { runCheckedCommandSync } from "../shared/subprocess.ts";
 import { computeRepositoryPathsFingerprint as computeRepositoryPathsFingerprint } from "./runtime-files.ts";
+import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 
 export interface ConsoleBuildOptions {
     readonly repositoryRoot: string;
@@ -388,7 +389,7 @@ if (isEntryPoint(import.meta.url)) {
     try {
         runConsoleBuildCli();
     } catch (error) {
-        writeErrorLine(`console-build: ${error instanceof Error ? error.message : String(error)}`);
+        writeErrorLine(`console-build: ${errorMessage(error)}`);
         process.exitCode = 1;
     }
 }

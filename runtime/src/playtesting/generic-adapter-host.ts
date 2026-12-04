@@ -25,6 +25,7 @@ import {
 
 import { createGenericAdapter, type GenericAdapter, GenericAdapterError, type GenericAdapterOptions } from "./generic-adapter.ts";
 import { JsonLineFramer } from "./jsonl-framer.ts";
+import { errorMessage } from "../shared/error-message.ts";
 
 const GAME_METHOD_PREFIX_PATTERN = /^game\./u;
 
@@ -177,7 +178,7 @@ export async function startGenericAdapterHost(options: GenericAdapterHostOptions
                 );
                 return;
             }
-            write(errorResponse(id, INTERNAL_ERROR, error instanceof Error ? error.message : String(error)));
+            write(errorResponse(id, INTERNAL_ERROR, errorMessage(error)));
         }
     };
 

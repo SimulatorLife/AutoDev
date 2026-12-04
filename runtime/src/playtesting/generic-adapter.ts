@@ -27,6 +27,7 @@ import {
 } from "@simulatorlife/autodev-core";
 
 import { playtestManifestHash } from "./hash-chain.ts";
+import { errorMessage } from "../shared/error-message.ts";
 
 const GAME_METHOD_PREFIX_PATTERN = /^game\./u;
 
@@ -173,10 +174,7 @@ export async function createGenericAdapter(options: GenericAdapterOptions): Prom
             factory: binding.factory
         });
     } catch (error) {
-        throw new GenericAdapterError(
-            "entry-error",
-            `The adapter entry ${binding.entry} could not be loaded: ${error instanceof Error ? error.message : String(error)}`
-        );
+        throw new GenericAdapterError("entry-error", `The adapter entry ${binding.entry} could not be loaded: ${errorMessage(error)}`);
     }
     const closeGame = entryClose(game);
 
@@ -219,10 +217,7 @@ export async function createGenericAdapter(options: GenericAdapterOptions): Prom
                     return await target(parameters);
                 } catch (error) {
                     if (error instanceof GenericAdapterError) throw error;
-                    throw new GenericAdapterError(
-                        "factory-error",
-                        `The bound ${protocolMethodFor(method)} failed: ${error instanceof Error ? error.message : String(error)}`
-                    );
+                    throw new GenericAdapterError("factory-error", `The bound ${protocolMethodFor(method)} failed: ${errorMessage(error)}`);
                 }
             }
         };

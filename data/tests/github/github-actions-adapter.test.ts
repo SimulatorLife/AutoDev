@@ -5,8 +5,8 @@ import { GithubActionsAdapter, GithubActionsApiError } from "../../src/github/gi
 
 test("GithubActionsAdapter uses fixed https://api.github.com origin and sends standard GitHub headers", async () => {
     let capturedUrl = "";
-    let capturedHeaders: HeadersInit | undefined;
-    let capturedRedirect: RequestRedirect | undefined;
+    let capturedHeaders: RequestInit["headers"] | undefined;
+    let capturedRedirect: RequestInit["redirect"] | undefined;
 
     const mockFetch: typeof fetch = async (input, init) => {
         capturedUrl = String(input);
@@ -176,7 +176,7 @@ test("GithubActionsAdapter rejects pagination links outside the fixed GitHub ori
 });
 
 test("GithubActionsAdapter omits authorization when reading a public repository without a token", async () => {
-    let capturedHeaders: HeadersInit | undefined;
+    let capturedHeaders: RequestInit["headers"] | undefined;
     const adapter = new GithubActionsAdapter({
         fetchFn: async (_input, init) => {
             capturedHeaders = init?.headers;

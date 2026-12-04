@@ -33,6 +33,7 @@ import { PlaytestAdapterClient } from "../playtesting/adapter-client.ts";
 import { resolveEntryModule } from "../playtesting/entry-module-boundary.ts";
 import { startGenericAdapterHost } from "../playtesting/generic-adapter-host.ts";
 import { readAdapterContext } from "../playtesting/generic-adapter-main.ts";
+import { errorMessage } from "../shared/error-message.ts";
 
 /**
 Bound so a game that never answers cannot hold the command open.
@@ -80,7 +81,7 @@ export interface ConformanceReport {
 function failure(stage: string, error: unknown): ConformanceFailure {
     return {
         stage,
-        message: error instanceof Error ? error.message : String(error)
+        message: errorMessage(error)
     };
 }
 

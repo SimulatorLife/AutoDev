@@ -26,6 +26,7 @@ import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point"
 
 import { resolveEntryModule } from "./entry-module-boundary.ts";
 import { type GenericAdapterHostOptions, startGenericAdapterHost } from "./generic-adapter-host.ts";
+import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 
 /**
 Bounded so a hostile or corrupt file cannot be read into memory whole.
@@ -168,7 +169,7 @@ export async function main(argv: readonly string[]): Promise<void> {
 // wait on a stdout that never opens rather than seeing an adapter failure.
 if (isEntryPoint(import.meta.url)) {
     main(process.argv.slice(2)).catch((error: unknown) => {
-        process.stderr.write(`autodev-playtest-adapter: ${error instanceof Error ? error.message : String(error)}\n`);
+        process.stderr.write(`autodev-playtest-adapter: ${errorMessage(error)}\n`);
         process.exitCode = 1;
     });
 }

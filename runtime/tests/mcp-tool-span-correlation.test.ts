@@ -4,6 +4,7 @@ import test from "node:test";
 import { MetricReader } from "@opentelemetry/sdk-metrics";
 import { InMemorySpanExporter } from "@opentelemetry/sdk-trace";
 
+import { GOAL_CONTINUE_BRIDGE_TOOL, GOAL_CONTINUE_TOOL } from "../src/mcp/chatgpt-goal-ui.ts";
 import {
     configureCommandExecutionTelemetry,
     getFinishedSpans,
@@ -16,6 +17,7 @@ import {
     setTestMetricReader,
     shutdownTelemetryForTest
 } from "../src/mcp/mcp-telemetry.ts";
+import { goalControlCorrelationId } from "../src/mcp/workspace-control.ts";
 
 class CollectingMetricReader extends MetricReader {
     protected async onForceFlush(): Promise<void> {}
@@ -105,6 +107,71 @@ test("goal mutation result links its exact incarnation without exposing argument
     assert.equal(registered?.attributes["autodev.goal.id"], goalId);
     assert.equal(diagnostic?.attributes["autodev.goal.id"], undefined);
     assert.doesNotMatch(JSON.stringify(getFinishedSpans().map((span) => span.attributes)), /private-objective|caller-supplied/u);
+});
+
+test("goal control spans do not attribute stale continuation calls to a replacement goal", async () => {
+    const oldGoalId = "45ea1579-ef8a-4706-a3d9-b251e65fccd3";
+    const goalId = "7ff4f08e-1336-4fac-87a3-f09e84f203b6";
+    const oldDispatch = "345ea157-ef8a-4706-a3d9-b251e65fccd3";
+    const dispatchId = "245ea157-ef8a-4706-a3d9-b251e65fccd3";
+    const settledDispatch = "145ea157-ef8a-4706-a3d9-b251e65fccd3";
+    const token = "345ea157-ef8a-4706-a3d9-b251e65fccd4";
+    const original = { revision: 1, goal: { id: oldGoalId, inFlightDispatch: { dispatchId: oldDispatch }, recentDispatches: [] } };
+    const replacement = {
+        revision: 4,
+        goal: { id: goalId, inFlightDispatch: { dispatchId }, recentDispatches: [{ dispatchId: settledDispatch }] }
+    };
+    const claim = (id: string, expectedRevision: number) => ({ action: "claim", dispatchId: id, permit: token, expectedRevision });
+    const settle = (id: string) => ({ action: "settle", dispatchId: id, settlementToken: token, outcome: "acknowledged" });
+    const cases = [
+        { tool: "get_goal", args: {}, expected: goalId },
+        { tool: "get_goal", args: { dispatchId }, expected: goalId },
+        { tool: "get_goal", args: { dispatchId: oldDispatch }, expected: null },
+        { tool: "get_goal", args: { dispatchId: "invalid" }, expected: null },
+        { tool: "get_goal", args: null, expected: null },
+        { tool: "get_goal", args: { enrollmentChallenge: "a".repeat(32) }, expected: null },
+        { tool: GOAL_CONTINUE_TOOL, args: { expectedRevision: 4 }, expected: goalId },
+        { tool: GOAL_CONTINUE_TOOL, args: { expectedRevision: 1 }, expected: null },
+        { tool: GOAL_CONTINUE_BRIDGE_TOOL, args: claim(dispatchId, 4), expected: goalId },
+        { tool: GOAL_CONTINUE_BRIDGE_TOOL, args: claim(oldDispatch, 4), expected: null },
+        { tool: GOAL_CONTINUE_BRIDGE_TOOL, args: claim(dispatchId, 1), expected: null },
+        { tool: GOAL_CONTINUE_BRIDGE_TOOL, args: settle(dispatchId), expected: goalId },
+        { tool: GOAL_CONTINUE_BRIDGE_TOOL, args: settle(settledDispatch), expected: goalId },
+        { tool: GOAL_CONTINUE_BRIDGE_TOOL, args: settle(oldDispatch), expected: null },
+        { tool: GOAL_CONTINUE_BRIDGE_TOOL, args: { action: "settle", dispatchId }, expected: null }
+    ];
+    assert.equal(goalControlCorrelationId(original, "get_goal", { dispatchId: oldDispatch }), oldGoalId);
+    assert.equal(goalControlCorrelationId({ revision: 5, goal: null }, "get_goal", {}), null);
+    for (const { tool, args, expected } of cases) {
+        const admitted = goalControlCorrelationId(replacement, tool, args);
+        assert.equal(admitted, expected, JSON.stringify({ tool, args }));
+        await recordToolCallSpan(tool, async () => ({ status: "error", errorType: "tool_error" }), undefined, {
+            server: "workspace",
+            sessionId: "native:chatgpt:1234567890abcdef12345678",
+            goalId: admitted
+        });
+    }
+    // The span retains the incarnation captured before a replacement; no
+    // result-time lookup can associate its delayed response with the new goal.
+    const admittedBeforeReplacement = goalControlCorrelationId(original, "get_goal", { dispatchId: oldDispatch });
+    await recordToolCallSpan(
+        "get_goal",
+        async () => {
+            assert.equal(goalControlCorrelationId(replacement, "get_goal", { dispatchId: oldDispatch }), null);
+            return { status: "ok" };
+        },
+        undefined,
+        { server: "workspace", sessionId: "native:chatgpt:1234567890abcdef12345678", goalId: admittedBeforeReplacement }
+    );
+    const spans = getFinishedSpans();
+    assert.equal(spans.length, cases.length + 1);
+    assert.equal(spans.at(-1)?.attributes["autodev.goal.id"], oldGoalId);
+    for (const [index, span] of spans.slice(0, cases.length).entries()) {
+        assert.equal(span.attributes["autodev.goal.id"], cases[index]?.expected ?? undefined);
+        assert.equal(span.attributes["autodev.session.id"], "native:chatgpt:1234567890abcdef12345678");
+        const attributes = JSON.stringify(span.attributes);
+        for (const privateValue of [oldDispatch, dispatchId, settledDispatch, token]) assert.ok(!attributes.includes(privateValue));
+    }
 });
 
 test("MCP and Commands metrics record bounded counts, duration, active work, denials and cleanup without high-cardinality labels", async () => {

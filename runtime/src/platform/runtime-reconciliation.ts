@@ -2,6 +2,7 @@ import { lstatSync, rmSync, unlinkSync } from "node:fs";
 
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared/output";
+import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 
 export type ReconciliationKind = "obsolete-launchagent" | "obsolete-runtime-path" | "obsolete-runtime-hook" | "obsolete-runtime-directory";
 const RECONCILIATION_KINDS: ReadonlySet<string> = new Set([
@@ -60,7 +61,7 @@ if (isEntryPoint(import.meta.url)) {
     try {
         process.exitCode = cli(process.argv.slice(2));
     } catch (error) {
-        writeErrorLine(`runtime-reconciliation: ${error instanceof Error ? error.message : String(error)}`);
+        writeErrorLine(`runtime-reconciliation: ${errorMessage(error)}`);
         process.exitCode = 1;
     }
 }

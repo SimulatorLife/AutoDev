@@ -20,6 +20,7 @@ import { gitCommitIdentityEnv } from "@simulatorlife/autodev-runtime/telemetry";
 import { SharedRouterStateClient } from "../router/shared-state-ipc.ts";
 import { ingressControlSocketPath, routerSharedStateSocketPath } from "../shared/router-ingress-client.ts";
 import { compareStrings } from "../shared/sorting.ts";
+import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 
 const repositoryRoot = path.resolve(resolveRuntimeSourceRoot(import.meta.dirname));
 const CODEX_CONFIG_FILE = "config.toml";
@@ -990,7 +991,7 @@ export async function allocateSpecializedRole(role: string, codexHome: string): 
         };
     } catch (error) {
         client.close();
-        throw new Error("Canonical Router allocation unavailable: " + (error instanceof Error ? error.message : String(error)), { cause: error });
+        throw new Error("Canonical Router allocation unavailable: " + errorMessage(error), { cause: error });
     }
 }
 
@@ -1044,7 +1045,7 @@ if (isEntryPoint(import.meta.url)) {
     try {
         process.exitCode = await runProviderAgent();
     } catch (error: unknown) {
-        writeErrorLine(`run-provider-agent: ${error instanceof Error ? error.message : String(error)}`);
+        writeErrorLine(`run-provider-agent: ${errorMessage(error)}`);
         process.exitCode = 2;
     }
 }

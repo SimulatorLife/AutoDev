@@ -13,6 +13,7 @@ import {
 } from "@simulatorlife/autodev-runtime/shared/executables";
 import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { runCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess";
+import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 
 export interface DependencyOptions {
     readonly cocoindexPackage: string;
@@ -367,7 +368,7 @@ export function checkGitHubMcpServer(options = resolveDependencyOptions(), envir
     try {
         binary = resolveGitHubMcpBinary(environment);
     } catch (error) {
-        writeLine(error instanceof Error ? error.message : String(error));
+        writeLine(errorMessage(error));
         return 1;
     }
     if (!binary) {
@@ -464,7 +465,7 @@ if (isEntryPoint(import.meta.url)) {
     try {
         process.exitCode = cli(process.argv.slice(2));
     } catch (error) {
-        writeErrorLine(`dependencies: ${error instanceof Error ? error.message : String(error)}`);
+        writeErrorLine(`dependencies: ${errorMessage(error)}`);
         process.exitCode = 1;
     }
 }

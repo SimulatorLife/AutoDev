@@ -15,6 +15,7 @@ import { configuredControlApiListener } from "./control-plane-config.ts";
 import { RouterIngress } from "./ingress.ts";
 import { RouterIngressSupervisor } from "./ingress-control.ts";
 import { recordRouterIngressEvent } from "./telemetry.ts";
+import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 
 export interface RouterIngressProcessHandle {
     ingress: RouterIngress;
@@ -135,7 +136,7 @@ export async function startRouterIngressProcess(environment: NodeJS.ProcessEnv =
 
 if (isEntryPoint(import.meta.url)) {
     void startRouterIngressProcess().catch((error: unknown) => {
-        process.stderr.write("Ingress startup failed: " + (error instanceof Error ? error.message : String(error)) + "\n");
+        process.stderr.write("Ingress startup failed: " + errorMessage(error) + "\n");
         process.exitCode = 1;
     });
 }

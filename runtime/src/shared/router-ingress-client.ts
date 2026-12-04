@@ -3,6 +3,7 @@ import { request as httpRequest } from "node:http";
 import path from "node:path";
 
 import type { XacpxOperatorRecoveryRequest } from "./xacpx-recovery-contract.ts";
+import { errorMessage } from "./error-message.ts";
 
 // Increment when the stable ingress must be replaced to support a new
 // required ownership, listener, shared-state RPC or lifecycle contract.
@@ -114,11 +115,7 @@ function controlRequest<T>(options: {
                         const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8")) as T;
                         resolve({ status: response.statusCode ?? 500, body: parsed });
                     } catch (error) {
-                        reject(
-                            new Error(
-                                `Invalid JSON response from ingress ${options.pathname}: ${error instanceof Error ? error.message : String(error)}`
-                            )
-                        );
+                        reject(new Error(`Invalid JSON response from ingress ${options.pathname}: ${errorMessage(error)}`));
                     }
                 });
                 response.once("error", reject);

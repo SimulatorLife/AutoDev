@@ -82,7 +82,7 @@ test("capture mode records the request, redacts credentials, and answers with a 
             })
         });
         assert.equal(response.status, 400);
-        assert.equal((await response.json()).error.code, "capture_only");
+        assert.equal(((await response.json()) as { error: { code: string } }).error.code, "capture_only");
         const [recorded] = await rows(record);
         assert.ok(recorded);
         assert.equal(recorded.url, "/v1/responses");

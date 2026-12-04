@@ -12,6 +12,7 @@ import { waitForProbe } from "../shared/bounded-wait.ts";
 import { httpHealthProbe } from "./health-probe.ts";
 import { LaunchdClient } from "./macos/launchd.ts";
 import { sleep } from "./sleep.ts";
+import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 
 export const OPENCLI_PROXY_LABEL = "com.codex.opencli-proxy";
 export const OPENCLI_PROXY_PORT = 4004;
@@ -120,7 +121,7 @@ if (isEntryPoint(import.meta.url)) {
             return ready ? 0 : 1;
         })
         .catch((error) => {
-            writeErrorLine(`opencli-ensure: ${error instanceof Error ? error.message : String(error)}`);
+            writeErrorLine(`opencli-ensure: ${errorMessage(error)}`);
             process.exitCode = 1;
             return 1;
         });

@@ -242,10 +242,12 @@ test("Usage carries the session scope in the top bar, not in a metric filter", (
     );
 
     // The session id is a view scope carried by the page's own filter form, so
-    // the scope is addressable and the page's answer is server-rendered.
+    // the scope is addressable and the page's answer is server-rendered. The
+    // same field is the Usage ID search, so it also names the task and goal IDs
+    // it accepts (target state: "Execution ID lookup").
     assert.match(markup, /data-text-field="usage-session-id"/u);
     assert.match(markup, /name="sessionId"/u);
-    assert.match(markup, /placeholder="Session or thread ID"/u);
+    assert.match(markup, /placeholder="Session, thread, task or goal ID"/u);
     assert.match(markup, /action="\/usage"/u);
     assert.doesNotMatch(markup, /data-feature="usage-session-lookup"/u);
     assert.doesNotMatch(markup, /action="\/api\/usage\/session"/u);

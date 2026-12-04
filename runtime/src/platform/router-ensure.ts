@@ -22,6 +22,7 @@ import { httpHealthProbe } from "./health-probe.ts";
 import { LaunchdClient, launchdJobPid } from "./macos/launchd.ts";
 import { ensureOpencliProxy } from "./opencli-ensure.ts";
 import { sleep } from "./sleep.ts";
+import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 
 export interface RouterEnsurePaths {
     readonly codexHome: string;
@@ -581,7 +582,7 @@ if (isEntryPoint(import.meta.url)) {
             return result.exitCode;
         })
         .catch((error) => {
-            writeErrorLine(`router-ensure: ${error instanceof Error ? error.message : String(error)}`);
+            writeErrorLine(`router-ensure: ${errorMessage(error)}`);
             process.exitCode = 1;
             return 1;
         });

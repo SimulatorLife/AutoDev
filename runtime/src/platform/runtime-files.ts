@@ -10,6 +10,7 @@ import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared
 
 import { compareStrings } from "../shared/sorting.ts";
 import { runCheckedCommandSync } from "../shared/subprocess.ts";
+import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 
 export type RuntimeFileMode = 0o644 | 0o755;
 
@@ -117,7 +118,7 @@ parentPort.on("message", async ({ rulesyncUrl, cwd, home, options, port, signal 
   } catch (error) {
     port.postMessage({
       ok: false,
-      message: error instanceof Error ? error.message : String(error)
+      message: errorMessage(error)
     });
   } finally {
     activeCwd = prevCwd;
@@ -587,7 +588,7 @@ if (isEntryPoint(import.meta.url)) {
     try {
         process.exitCode = cli(process.argv.slice(2));
     } catch (error) {
-        writeErrorLine(`runtime-files: ${error instanceof Error ? error.message : String(error)}`);
+        writeErrorLine(`runtime-files: ${errorMessage(error)}`);
         process.exitCode = 1;
     }
 }

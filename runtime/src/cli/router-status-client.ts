@@ -1,4 +1,5 @@
 import { parseRouterRuntimeStatus, type RouterRuntimeStatus } from "@simulatorlife/autodev-runtime/router/status";
+import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 
 export async function fetchRouterStatus(): Promise<RouterRuntimeStatus> {
     const host = process.env.CODEX_MODEL_ROUTER_HOST ?? "127.0.0.1";
@@ -9,7 +10,7 @@ export async function fetchRouterStatus(): Promise<RouterRuntimeStatus> {
     try {
         response = await fetch(endpoint);
     } catch (error) {
-        const detail = error instanceof Error ? error.message : String(error);
+        const detail = errorMessage(error);
         throw new Error(`Unable to reach router status endpoint ${endpoint}: ${detail}`);
     }
 
@@ -17,7 +18,7 @@ export async function fetchRouterStatus(): Promise<RouterRuntimeStatus> {
     try {
         body = parseRouterRuntimeStatus(await response.json());
     } catch (error) {
-        const detail = error instanceof Error ? error.message : String(error);
+        const detail = errorMessage(error);
         throw new Error(`Invalid router status response from ${endpoint}: ${detail}`);
     }
 

@@ -10,6 +10,7 @@ import { waitForProbe } from "../shared/bounded-wait.ts";
 import { httpHealthProbe } from "./health-probe.ts";
 import { LaunchdClient } from "./macos/launchd.ts";
 import { sleep } from "./sleep.ts";
+import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 
 export const LABEL_AUTODEV_CONSOLE = "com.codex.autodev-console";
 export const DEFAULT_CONSOLE_PORT = 3300;
@@ -149,7 +150,7 @@ if (isEntryPoint(import.meta.url)) {
             return status;
         })
         .catch((error) => {
-            writeErrorLine(`console-ensure: ${error instanceof Error ? error.message : String(error)}`);
+            writeErrorLine(`console-ensure: ${errorMessage(error)}`);
             process.exitCode = 1;
             return 1;
         });

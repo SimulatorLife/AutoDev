@@ -127,7 +127,7 @@ const VIEWS = [
         name: "the agents table",
         path: "../src/features/agents/AgentsView.ts",
         from: "const columns: ColumnDef<DataTableFeatures, AgentDefinition>[] = [",
-        to: "\n  ];"
+        to: "\n    ];"
     },
     {
         name: "the providers table",
@@ -139,13 +139,13 @@ const VIEWS = [
         name: "the MCPs table",
         path: "../src/features/mcps/McpsView.ts",
         from: "const columns: ColumnDef<DataTableFeatures, McpServerResource>[] = [",
-        to: "\n  ];"
+        to: "\n    ];"
     },
     {
         name: "the workspaces table",
         path: "../src/features/workspaces/WorkspacesView.ts",
         from: "const columns: ColumnDef<DataTableFeatures, ControlApiWorkspaceRecord>[] = [",
-        to: "\n  ];"
+        to: "\n    ];"
     }
 ] as const;
 

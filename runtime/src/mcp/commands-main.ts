@@ -41,6 +41,7 @@ import { type ApprovedCommandScope, commandWorkspaceKey, resolveTrustedExecutabl
 import { startRegistryProxy } from "./commands-registry-proxy.ts";
 import { type CommandWorkspaceLease, createCommandsMcpServer, effectiveCommands } from "./commands-server.ts";
 import { configureCommandExecutionTelemetry, shutdownTelemetry } from "./mcp-telemetry.ts";
+import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 
 /**
 The environment variable that names the role this server serves.
@@ -1191,7 +1192,7 @@ async function runCommandsMain(): Promise<void> {
         process.once("SIGTERM", shutdown);
         if (process.stdin.readableEnded) shutdown();
     } catch (error) {
-        process.stderr.write(`autodev commands mcp: ${error instanceof Error ? error.message : String(error)}\n`);
+        process.stderr.write(`autodev commands mcp: ${errorMessage(error)}\n`);
         process.exitCode = 2;
     }
 }

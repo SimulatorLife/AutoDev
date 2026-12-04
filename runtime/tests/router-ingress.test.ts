@@ -704,7 +704,7 @@ test("ACP, provider, and MCP session affinity survives cutover and refuses lost 
             headers: { "x-autodev-session-id": "sess-alpha" }
         });
         assert.equal(created.status, 200);
-        assert.equal((await created.json()).worker, "first");
+        assert.equal(((await created.json()) as { worker: string }).worker, "first");
 
         const pinnedFirst = await fetch(base + "/v1/responses", {
             headers: { "x-codex-session-id": "provider-pinned-1" }

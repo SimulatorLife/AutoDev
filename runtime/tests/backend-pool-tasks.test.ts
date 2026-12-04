@@ -11,6 +11,7 @@ import { startChatgptBackendPool } from "../src/mcp/chatgpt-backend-pool.ts";
 import { GatewayCallObservations } from "../src/mcp/gateway-observations.ts";
 import { issueSessionGrant, SESSION_GRANT_META_KEY } from "../src/mcp/session-grant.ts";
 import { probeNativeTaskListing } from "../src/platform/mcp-gateway-task-listing.ts";
+import { readJsonRpcReply } from "./support/json-rpc-reply.ts";
 
 const TTL_MS = 500;
 const IDLE_MS = 80;
@@ -237,7 +238,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
             assert.equal(response.status, 200);
             return {
                 session: response.headers.get("mcp-session-id"),
-                body: await response.json()
+                body: await readJsonRpcReply(response)
             };
         };
         const open = async () => {

@@ -20,6 +20,7 @@ import { ensurePrivateDirectory } from "../shared/private-service-files.ts";
 import { ingressControlSocketPath, ingressSocketDirectory, rotateIngressControlSecret } from "../shared/router-ingress-client.ts";
 import { controlTokenFileForSocket, readControlTokenFile, replaceControlTokenFile } from "../shared/router-ingress-secret.ts";
 import { checkRouterSocketInactive, tryLockRouterSocket } from "../shared/unix-socket-ownership.ts";
+import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 
 /**
 The private Router-to-bridge credentials, one per loopback bridge that
@@ -292,7 +293,7 @@ if (isEntryPoint(import.meta.url)) {
     try {
         process.exitCode = cli(process.argv.slice(2));
     } catch (error) {
-        writeErrorLine(`install-state: ${error instanceof Error ? error.message : String(error)}`);
+        writeErrorLine(`install-state: ${errorMessage(error)}`);
         process.exitCode = 1;
     }
 }

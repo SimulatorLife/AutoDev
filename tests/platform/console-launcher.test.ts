@@ -6,6 +6,7 @@ import test from "node:test";
 
 import { launchAgentMatches, renderLaunchAgent } from "@simulatorlife/autodev-runtime/platform/launchagent";
 
+import type { ConsoleHealthPayload } from "../../console/app/api/health/route.ts";
 import { withTemporaryDirectory } from "../support/test-helpers.ts";
 
 const repositoryRoot = new URL("../..", import.meta.url).pathname;
@@ -415,7 +416,7 @@ test("console /api/health route responds with process-liveness contract and no b
     assert.equal(response.headers.get("Cache-Control"), "no-store", "Must set Cache-Control: no-store");
     assert.match(response.headers.get("Content-Type") ?? "", /application\/json/i, "Must set Content-Type: application/json");
 
-    const payload = await response.json();
+    const payload = (await response.json()) as ConsoleHealthPayload;
 
     // Validate exact schema contract
     assert.equal(payload.schema, "autodev-console-health-v1");

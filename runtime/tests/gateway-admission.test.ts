@@ -19,6 +19,7 @@ import {
 import { withGrant } from "../src/mcp/gateway-client.ts";
 import { getFinishedSpans, resetTelemetryForTest, setTestExporter, shutdownTelemetryForTest } from "../src/mcp/mcp-telemetry.ts";
 import { admitWorkspace, issueSessionGrant, newGrantSession, SESSION_GRANT_META_KEY, verifySessionGrant } from "../src/mcp/session-grant.ts";
+import { readJsonRpcReply } from "./support/json-rpc-reply.ts";
 
 const SECRET = "test-admission-secret";
 
@@ -352,7 +353,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
                     method: "initialize",
                     params: { protocolVersion: "2025-03-26", capabilities: {} }
                 });
-                assert.ok((await response.json()).result);
+                assert.ok((await readJsonRpcReply(response)).result);
                 const id = response.headers.get("mcp-session-id");
                 assert.ok(id);
                 return id;
@@ -379,7 +380,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
                         _meta: { [SESSION_GRANT_META_KEY]: token }
                     }
                 });
-                return response.json();
+                return readJsonRpcReply(response);
             };
             const cancel = async (token: string | undefined, transport = session) => {
                 const response = await send(transport, {
@@ -510,7 +511,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
                 });
                 return {
                     session: response.headers.get("mcp-session-id"),
-                    body: await response.json()
+                    body: await readJsonRpcReply(response)
                 };
             };
             const opened = await post(null, "initialize", {
@@ -693,7 +694,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
                     })
                 });
                 const sessionId = initResponse.headers.get("mcp-session-id")!;
-                assert.ok((await initResponse.json()).result);
+                assert.ok((await readJsonRpcReply(initResponse)).result);
                 const listResponse = await fetch(url, {
                     method: "POST",
                     headers: { ...headers, "mcp-session-id": sessionId },
@@ -704,9 +705,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
                         params: {}
                     })
                 });
-                const payload = (await listResponse.json()) as {
-                    result: { tools: Array<{ name: string }> };
-                };
+                const payload = await readJsonRpcReply(listResponse);
                 return payload.result.tools.map((tool) => tool.name);
             };
 

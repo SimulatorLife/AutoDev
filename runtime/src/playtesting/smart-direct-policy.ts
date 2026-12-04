@@ -36,6 +36,7 @@ import {
     isCodexDecisionAvailable,
     runCodexDecision
 } from "./codex-decision.ts";
+import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 
 export const SMART_DIRECT_POLICY_VERSION = "1" as const;
 const CODEX_REASONING_EFFORTS: ReadonlySet<string> = new Set(["low", "medium", "high"]);
@@ -916,10 +917,7 @@ export class SmartDirectVisualPolicy implements PlaytestVisualPolicy {
             const subject = `smart-direct:${episodeId}`;
             release = await this.routingPolicy.reserveManagedTurn(candidate, subject, episodeId);
         } catch (error) {
-            throw new SmartDirectPolicyError(
-                "codex-unavailable",
-                `Smart-direct allocation rejected: ${error instanceof Error ? error.message : String(error)}`
-            );
+            throw new SmartDirectPolicyError("codex-unavailable", `Smart-direct allocation rejected: ${errorMessage(error)}`);
         }
         try {
             if (signal.aborted) throw CODEX_FAILURES.aborted();

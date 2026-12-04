@@ -9,6 +9,7 @@ import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { ROUTER_LAUNCHD_EXIT_TIMEOUT_SECONDS } from "../../shared/router-shutdown-budget.ts";
 import { resolveConsolePort } from "../console-ensure.ts";
 import { resolveServiceNode } from "../host-arch.ts";
+import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 
 /**
 The install-wide paths every service LaunchAgent template is rendered against.
@@ -158,7 +159,7 @@ if (isEntryPoint(import.meta.url)) {
     try {
         process.exitCode = cli(process.argv.slice(2));
     } catch (error) {
-        writeErrorLine(`launchagent: ${error instanceof Error ? error.message : String(error)}`);
+        writeErrorLine(`launchagent: ${errorMessage(error)}`);
         process.exitCode = 1;
     }
 }

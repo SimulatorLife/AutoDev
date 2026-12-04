@@ -14,6 +14,7 @@ import {
 import { listenOnOwnedUnixSocket } from "../shared/unix-socket-ownership.ts";
 import { mergeQuotaPollPersistence, QuotaPoll } from "./quota-poll.ts";
 import { type DiscoveredProviderModel, loadRoutingConfig, NO_EXCLUDED_CANDIDATES, type RoutingConfig, RoutingPolicy } from "./routing.ts";
+import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 
 const SUPPORTED_RPC_ACTION_SET: ReadonlySet<string> = new Set(SHARED_ROUTER_STATE_RPC_ACTIONS);
 
@@ -204,7 +205,7 @@ export class SharedRouterStateServer {
         try {
             config = loadRoutingConfig();
         } catch (error) {
-            throw new Error("Routing configuration is unavailable: " + (error instanceof Error ? error.message : String(error)), { cause: error });
+            throw new Error("Routing configuration is unavailable: " + errorMessage(error), { cause: error });
         }
         const cooldowns = new ProviderCooldowns();
         cooldowns.restoreSyncState(this.cooldowns);
@@ -794,7 +795,7 @@ export class SharedRouterStateServer {
                                 type: "rpc_result",
                                 id: message.id,
                                 ok: false,
-                                error: error instanceof Error ? error.message : String(error)
+                                error: errorMessage(error)
                             };
                             socket.write(`${JSON.stringify(response)}\n`);
                         });

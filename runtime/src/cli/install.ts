@@ -1,6 +1,7 @@
 import { runInstallCheck, runInstallCommand } from "@simulatorlife/autodev-runtime/platform";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
+import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 
 export interface InstallCommandBackend {
     install(arguments_?: readonly string[]): number | Promise<number>;
@@ -21,7 +22,7 @@ if (isEntryPoint(import.meta.url)) {
     try {
         process.exitCode = await dispatchInstallCommand(undefined, process.argv.slice(2));
     } catch (error) {
-        writeErrorLine(`autodev install: ${error instanceof Error ? error.message : String(error)}`);
+        writeErrorLine(`autodev install: ${errorMessage(error)}`);
         process.exitCode = 2;
     }
 }

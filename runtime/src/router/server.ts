@@ -43,6 +43,7 @@ import { isClientDisconnectError, ROUTER_INSTANCE_ID, transportErrorInfo } from 
 import { QUOTA_POLL, quotaAxiArgs as quotaAxiArguments } from "./quota-poll.ts";
 import { ROUTING_POLICY } from "./routing-state.ts";
 import type { SharedRouterStateClient } from "./shared-state-ipc.ts";
+import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 
 const IS_MAIN = isEntryPoint(import.meta.url);
 
@@ -232,7 +233,7 @@ export function startRouterServer(port = PORT, host = HOST): Server {
                 .catch((error: unknown) => {
                     // A read that failed leaves the poll without a report. Say so: the
                     // Console shows no quota, and only this line says why.
-                    writeErrorLine(`AutoDev quota-axi read failed: ${error instanceof Error ? error.message : String(error)}`);
+                    writeErrorLine(`AutoDev quota-axi read failed: ${errorMessage(error)}`);
                     reject(error);
                 });
         }).finally(() => {

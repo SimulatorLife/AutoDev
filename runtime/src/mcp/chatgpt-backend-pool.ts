@@ -114,6 +114,7 @@ import { SESSION_GRANT_META_KEY, type SessionGrantClaims, verifySessionGrant } f
 import {
     continuationBridgeOutputSchema,
     createWorkspaceControlServer,
+    goalControlCorrelationId,
     type InspectWorkspaceScopeActivity,
     nominatedWorkspacePaths,
     requestContinuationOutputSchema,
@@ -2077,7 +2078,10 @@ class PooledBackendController {
                             correlation = { ...correlation, workspace: path.basename(binding.workspace) };
                             const scope = { conversationKey: conversation, role: this.spec.role, ...binding };
                             if (GOAL_CONTROL_CONTEXT_TOOLS.has(toolName)) {
-                                correlation = { ...correlation, goalId: activeToolGoalId(this.workspaceControl.goals, scope, undefined) };
+                                correlation = {
+                                    ...correlation,
+                                    goalId: goalControlCorrelationId(this.workspaceControl.goals.get(scope), toolName, parameters?.arguments)
+                                };
                             } else if (isGoalMutation && toolName !== "set_goal") {
                                 // Failed current-revision mutations belong to the admitted goal;
                                 // never attach a stale mutation to a replacement incarnation.

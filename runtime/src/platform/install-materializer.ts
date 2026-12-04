@@ -72,6 +72,7 @@ import { runtimeManifestGaps } from "./runtime-module-closure.ts";
 import { removeStalePaths } from "./runtime-reconciliation.ts";
 import { materializeRuntimeSourceGeneration } from "./runtime-source-generation.ts";
 import { userLevelSkills } from "./user-level-skills.ts";
+import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 
 const OBSOLETE_RUNTIME_PATH_REASON = "obsolete-runtime-path";
 
@@ -1065,7 +1066,7 @@ function bootoutObsoleteLaunchLabels(launchd: LaunchdClient): void {
         try {
             launchd.bootout(label);
         } catch (error) {
-            writeErrorLine(`could not unload obsolete ${label}: ${error instanceof Error ? error.message : String(error)}`);
+            writeErrorLine(`could not unload obsolete ${label}: ${errorMessage(error)}`);
         }
     }
 }
@@ -2154,7 +2155,7 @@ if (isEntryPoint(import.meta.url)) {
             codexMcpSource: mcp
         });
     } catch (error) {
-        writeErrorLine(`install-materializer: ${error instanceof Error ? error.message : String(error)}`);
+        writeErrorLine(`install-materializer: ${errorMessage(error)}`);
         process.exitCode = 1;
     }
 }

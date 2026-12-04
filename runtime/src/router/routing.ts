@@ -45,6 +45,7 @@ import { compareStrings } from "../shared/sorting.ts";
 import { COOLDOWNS } from "./cooldown/index.ts";
 import { QUOTA_POLL } from "./quota-poll.ts";
 import { recordRouterAllocationDecision } from "./telemetry.ts";
+import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 
 const PROVIDER_ROLE_PRIORITIES: ReadonlySet<unknown> = new Set([1, 2, 3, "disabled"]);
 
@@ -166,7 +167,7 @@ export class AllocationAttemptRejected extends Error {
         cause: unknown,
         reason: Exclude<RouterAllocationReason, "selected"> = "already_attempted"
     ) {
-        super(cause instanceof Error ? cause.message : String(cause), { cause });
+        super(errorMessage(cause), { cause });
         this.name = "AllocationAttemptRejected";
         this.candidate = candidate;
         this.reason = reason;
