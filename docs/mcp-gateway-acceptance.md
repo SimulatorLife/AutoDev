@@ -190,6 +190,27 @@ servers, so the remote traffic is the gateway's traffic.
 | a remote server whose credential is missing (`googleDeveloperKnowledge`) | HTTP 404 — the server is omitted from the catalogue rather than served without its credential |
 | the role's own grant, own workspace | the call succeeds |
 
+**A remote backend's own denial paths, live, through the public local
+surface.** The gateway's own local surface for a remote server
+(`http://127.0.0.1:3312/local/docs-researcher/context7/mcp`, with the local
+admission key) was called directly, the way an adversarial client would, and
+each attempt was answered by the gateway's backend pool:
+
+| Attempt on `local.docs-researcher.context7` | Answer |
+|---|---|
+| no session grant | `context7 needs a valid AutoDev session grant (_meta "autodev/grant").` — refused before the vendor was contacted |
+| a grant for the `explorer` role | `This session's grant is for the explorer role, not docs-researcher.` — refused before the vendor was contacted |
+| a grant for the `docs-researcher` role | the call reached the vendor and returned the vendor's own library data (`/reactjs/react.dev`) |
+
+A remote backend has no workspace of its own — it is shared by the role that
+publishes it — so its authority is the caller's role, and the grant's
+workspace confines nothing for it. Workspace confinement is the local
+servers' boundary: the `commands` server refuses a home-directory grant,
+because the command catalogue resolves inside the authorized workspace only.
+The adapter never issues a home-directory grant in the first place: it admits
+the client's launch directory, and the home directory is not an admissible
+one.
+
 **A workspace the gateway has never seen needs no installation.** The
 adapter was launched from a directory that had never been a workspace
 (`/tmp/autodev-unknown-workspace-…`): the launch directory is admitted, the
@@ -207,9 +228,13 @@ workspace. Reading the second workspace's own file succeeded.
 **The published role surface behaves like a combined, authenticated MCP
 endpoint.** The gateway's own ingress (`http://127.0.0.1:3312/orchestrator/mcp`,
 the endpoint the ChatGPT MCP app and the tunnel point at) was exercised
-directly:
+directly, on the gateway generation that is running now:
 
 - No key → HTTP 401 `Unauthorized: a valid API key is required`.
+- The local admission key (`~/.codex/mcp-gateway/local.key`) → HTTP 401 as
+  well: the key that serves the local clients cannot be used on the published
+  surface, and only the surface's own key
+  (`~/.codex/mcp-gateway/supergateway.key`) opens it.
 - With the ingress key → `initialize` succeeds and reports the combined
   server (`supergateway`, title `orchestrator`), and `tools/list` returns the
   role's whole tool set with its namespaces intact —
@@ -219,6 +244,11 @@ directly:
 - A tool call with no conversation identity → refused before any backend:
   `orchestrator.commands requires a platform conversation identity (_meta
   "openai/session")`.
+
+The gateway's own backend pool is reachable only from the Supergateway process
+beside it: its bearer token is generated in the gateway's memory and passed to
+Supergateway through the environment, so it is in no file on this machine and
+in no key the operator holds.
 
 **The delegation surface runs through the gateway too.** The gateway's own
 observations record `xacpx` — the interface a Runtime-managed session
@@ -316,9 +346,12 @@ so the local clients' traffic cannot depend on the external ingress.
   `smart` hold them), so a root CLI session sees those four registrations
   refused. If a root client should hold them, that is a change to
   `config/execution-contract.json`, not to the gateway.
-- Exercise the browser tester's per-session browser backend, the ACP
-  sessions' own grants, and the ChatGPT role surface through the
-  authenticated ingress, live.
+- Exercise the browser tester's per-session browser backend and the ACP
+  sessions' own grants, live. The ChatGPT role surface through the
+  authenticated ingress has been exercised live, on the generation that is
+  running now: 401 without a key, the combined namespaced tool set with it,
+  and a call without a conversation identity refused before any backend. The
+  ChatGPT app itself and the tunnel were not exercised.
 - Enroll the desktop shells whose native configuration surface is still
   unknown, or record them as unsupported once their surface is established.
 - The installed adapter still carries the previous wording of the
