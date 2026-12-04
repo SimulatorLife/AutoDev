@@ -327,9 +327,7 @@ test("a published remote backend refuses a call with no conversation binding", {
         await assert.rejects(
             client.callTool({ name: "fixture", arguments: { mode: "success" } }),
             (error: unknown) =>
-                error instanceof McpError &&
-                error.message.includes("requires a platform conversation identity") &&
-                !error.message.includes(SECRET)
+                error instanceof McpError && error.message.includes("requires a platform conversation identity") && !error.message.includes(SECRET)
         );
         await assert.rejects(
             client.callTool({

@@ -14,7 +14,9 @@ export function canonicalSectionFromPath(pathname: string): CanonicalNavSection 
     return SECTION_BY_SLUG.get(slug) ?? null;
 }
 
-/** Link a live session to its default historical diagnostics window. */
+/**
+Link a live session to its default historical diagnostics window.
+*/
 export function usageSessionEntryHref(sessionId: string): string {
     return `/usage?range=24H&sessionId=${encodeURIComponent(sessionId)}`;
 }

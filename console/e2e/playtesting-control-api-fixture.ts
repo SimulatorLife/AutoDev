@@ -1153,9 +1153,7 @@ function hookReconciliation(): ReconciliationView {
             lastApplyAt: null,
             lastObservationAt: MCP_OBSERVED_AT,
             lastError: null,
-            explanation: declarationState.hooks.converged
-                ? FIXTURE_CONVERGED_EXPLANATION
-                : PENDING_NOT_APPLIED_EXPLANATION
+            explanation: declarationState.hooks.converged ? FIXTURE_CONVERGED_EXPLANATION : PENDING_NOT_APPLIED_EXPLANATION
         },
         history: []
     };
@@ -4318,9 +4316,7 @@ function didHandleCatalogResourceRead(url: URL, response: ServerResponse): boole
                     lastApplyAt: null,
                     lastObservationAt: MCP_OBSERVED_AT,
                     lastError: null,
-                    explanation: declarationState.mcp.converged
-                        ? FIXTURE_CONVERGED_EXPLANATION
-                        : PENDING_NOT_APPLIED_EXPLANATION
+                    explanation: declarationState.mcp.converged ? FIXTURE_CONVERGED_EXPLANATION : PENDING_NOT_APPLIED_EXPLANATION
                 },
                 history: []
             }

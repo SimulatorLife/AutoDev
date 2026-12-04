@@ -16,7 +16,7 @@ import { gitCommitIdentityEnv } from "@simulatorlife/autodev-runtime/shared/git-
 import { managedToolchainPath } from "@simulatorlife/autodev-runtime/shared/managed-toolchain";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { readRuntimeSecret } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
-import { resolveRuntimeSourcePath, resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
+import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 import { runCommand } from "@simulatorlife/autodev-runtime/shared/subprocess";
 
 import { SharedRouterStateClient } from "../router/shared-state-ipc.ts";

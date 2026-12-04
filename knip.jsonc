@@ -73,9 +73,6 @@
         // The MCP gateway service's process entry point: launchd starts it and
         // the installer reconciles it by path.
         "src/cli/mcp-gateway-service.ts!",
-        "src/platform/verify-deployed-usage.ts!",
-        // Manually run GitHub metrics benchmark (`pnpm run bench:github-metrics`).
-        "src/benchmarks/github-metrics.ts!",
         // Spawned as child processes by the playtesting tests.
         "tests/fixtures/**/*.mjs"
       ],
@@ -95,9 +92,6 @@
         "@playwright/mcp",
         "acpx",
         "lsp-mcp-server",
-        // The Router launches the quota-axi executable by name from the
-        // installed runtime bin directory; the Runtime never imports it.
-        "quota-axi",
         "supergateway",
         "typescript-language-server",
         // Target-state optional trajectory normalization
