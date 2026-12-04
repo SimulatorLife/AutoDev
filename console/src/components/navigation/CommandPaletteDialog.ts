@@ -279,7 +279,7 @@ export function CommandPaletteDialog({
 
     /**
   What the palette has selected, said out loud.
-  
+
   The selection is a visual accent bar, and a screen reader user cannot see
   an accent bar. The count says how many resources match; this says which
   one Enter would open, and it changes only when the selection does.
