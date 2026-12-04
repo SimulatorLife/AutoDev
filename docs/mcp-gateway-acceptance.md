@@ -106,6 +106,25 @@ is a call through the client's own registration path.
 | a server the role does not publish (`playwright` for `orchestrator`) | HTTP 404 — the surface does not exist; the adapter reports `The AutoDev MCP gateway does not publish 'playwright' for role 'orchestrator'` |
 | the role's own grant, own workspace | the call succeeds |
 
+**What the installer will publish.** The projection was generated for every
+managed CLI target (`claudecode`, `codexcli`, `copilot`, `antigravity-cli`)
+from the canonical declaration, into a scratch root:
+
+- `.mcp.json`, `.vscode/mcp.json`, `.agents/mcp_config.json` and
+  `.codex/config.toml` each register `context7`, `exa`,
+  `openaiDeveloperDocs` and `googleDeveloperKnowledge` as the gateway
+  adapter — `bash -lc 'exec "${AUTODEV_HOME:-$HOME/.autodev}/hooks/run-autodev-mcp.sh <server>"'`
+  — and nothing else.
+- No projected file contains a vendor URL (`mcp.context7.com`,
+  `mcp.exa.ai`, `developers.openai.com/mcp`,
+  `developerknowledge.googleapis.com`), a credential reference
+  (`CONTEXT7_API_KEY`, `GOOGLE_DEVELOPER_KNOWLEDGE_API_KEY`) or a
+  `bearer_token_env_var`.
+
+So the cut-over is a fact about the projection, not a hope about the
+installer. What is still missing is that nobody has run it: the machine's
+own files still carry the old entries.
+
 **A gateway outage has no direct-backend fallback.** The adapter's only
 upstream is the gateway surface: the URL comes from the installed gateway
 state, the credential is the local admission key, and there is no code path
