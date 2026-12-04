@@ -129,27 +129,42 @@ const pxiItemConstructMappingSchema = z
         items: z.array(constructMappingItemSchema).max(256)
     })
     .optional();
+/**
+Every column a manifest names is a bounded, non-empty header name.
+*/
+const columnNameSchema = z.string().min(1).max(256);
+
+/**
+The columns every human-study manifest names, whatever the study measures:
+the study, the response and the revision it supersedes, the participant and
+the consent that covers them, the workspace the episode ran in, and the
+ordering and submission stamps. Each manifest adds the columns its own
+measure needs on top of these.
+*/
+const sharedManifestColumns = {
+    studyIdColumn: columnNameSchema,
+    responseIdColumn: columnNameSchema,
+    revisionColumn: columnNameSchema,
+    supersedesColumn: columnNameSchema,
+    participantIdColumn: columnNameSchema,
+    consentVersionColumn: columnNameSchema,
+    consentScopeColumn: columnNameSchema,
+    workspaceIdColumn: columnNameSchema,
+    orderColumn: columnNameSchema,
+    submittedAtColumn: columnNameSchema
+};
 const exportManifestSchema = z.strictObject({
-    studyIdColumn: z.string().min(1).max(256),
-    responseIdColumn: z.string().min(1).max(256),
-    revisionColumn: z.string().min(1).max(256),
-    supersedesColumn: z.string().min(1).max(256),
-    participantIdColumn: z.string().min(1).max(256),
-    consentVersionColumn: z.string().min(1).max(256),
-    consentScopeColumn: z.string().min(1).max(256),
-    instrumentColumn: z.string().min(1).max(256),
-    instrumentVersionColumn: z.string().min(1).max(256),
-    instrumentHashColumn: z.string().min(1).max(256),
-    workspaceIdColumn: z.string().min(1).max(256),
-    buildIdColumn: z.string().min(1).max(256),
-    buildVersionColumn: z.string().min(1).max(256),
-    buildHashColumn: z.string().min(1).max(256),
-    episodeIdColumn: z.string().min(1).max(256),
-    exposureStartedAtColumn: z.string().min(1).max(256),
-    exposureEndedAtColumn: z.string().min(1).max(256),
-    orderColumn: z.string().min(1).max(256),
-    submittedAtColumn: z.string().min(1).max(256),
-    completionStatusColumn: z.string().min(1).max(256),
+    ...sharedManifestColumns,
+    instrumentColumn: columnNameSchema,
+    instrumentVersionColumn: columnNameSchema,
+    instrumentHashColumn: columnNameSchema,
+    buildIdColumn: columnNameSchema,
+    buildVersionColumn: columnNameSchema,
+    buildHashColumn: columnNameSchema,
+    episodeIdColumn: columnNameSchema,
+    exposureStartedAtColumn: columnNameSchema,
+    exposureEndedAtColumn: columnNameSchema,
+    completionStatusColumn: columnNameSchema,
     nativeScale: z
         .strictObject({
             minimum: z.number().finite(),
@@ -166,23 +181,14 @@ const importBodySchema = z.strictObject({
     exportText: z.string().max(2_000_000)
 });
 const preferenceExportManifestSchema = z.strictObject({
-    studyIdColumn: z.string().min(1).max(256),
-    responseIdColumn: z.string().min(1).max(256),
-    revisionColumn: z.string().min(1).max(256),
-    supersedesColumn: z.string().min(1).max(256),
-    participantIdColumn: z.string().min(1).max(256),
-    consentVersionColumn: z.string().min(1).max(256),
-    consentScopeColumn: z.string().min(1).max(256),
-    workspaceIdColumn: z.string().min(1).max(256),
-    episodeAColumn: z.string().min(1).max(256),
-    exposureAStartedAtColumn: z.string().min(1).max(256),
-    exposureAEndedAtColumn: z.string().min(1).max(256),
-    episodeBColumn: z.string().min(1).max(256),
-    exposureBStartedAtColumn: z.string().min(1).max(256),
-    exposureBEndedAtColumn: z.string().min(1).max(256),
-    orderColumn: z.string().min(1).max(256),
-    submittedAtColumn: z.string().min(1).max(256),
-    answerColumn: z.string().min(1).max(256)
+    ...sharedManifestColumns,
+    episodeAColumn: columnNameSchema,
+    exposureAStartedAtColumn: columnNameSchema,
+    exposureAEndedAtColumn: columnNameSchema,
+    episodeBColumn: columnNameSchema,
+    exposureBStartedAtColumn: columnNameSchema,
+    exposureBEndedAtColumn: columnNameSchema,
+    answerColumn: columnNameSchema
 });
 const preferenceImportBodySchema = z.strictObject({
     format: z.enum(["csv", "json"]),
