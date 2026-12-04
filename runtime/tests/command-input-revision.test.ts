@@ -14,7 +14,8 @@ import {
     observeWithRaceRecovery,
     workspaceDigestFromCommandInputs,
     workspaceDigestFromRevision,
-    type WorkspaceRevisionObservation} from "../src/mcp/command-input-revision.ts";
+    type WorkspaceRevisionObservation
+} from "../src/mcp/command-input-revision.ts";
 import type { CommandDefinition } from "../src/mcp/commands-catalogue.ts";
 import { type ApprovedCommandScope, commandSandboxProfile, runApprovedCommand } from "../src/mcp/commands-execution.ts";
 

@@ -74,7 +74,10 @@ test("preflight reports a pnpm that differs from packageManager with the exact f
 });
 
 test("a matching toolchain passes preflight", () => {
-    const required = (JSON.parse(readFileSync(path.join(REPO_ROOT, "package.json"), "utf8")) as { packageManager: string }).packageManager.replace(/^pnpm@/u, "");
+    const required = (JSON.parse(readFileSync(path.join(REPO_ROOT, "package.json"), "utf8")) as { packageManager: string }).packageManager.replace(
+        /^pnpm@/u,
+        ""
+    );
     const { home, pnpmHome, runHome, dispose } = fixture(required);
     try {
         const report = inspectManagedToolchain(REPO_ROOT, { HOME: home, PNPM_HOME: pnpmHome, AUTODEV_HOME: runHome });

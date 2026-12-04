@@ -82,7 +82,6 @@ function inertLease(onRelease: () => void = () => {}): CommandWorkspaceLease {
     };
 }
 
-
 /**
 A command prepared for its identity and launchability, as advertising and
 coalescing prepare it: against the scope's scratch root rather than a
@@ -1175,16 +1174,16 @@ test(
             const script = [
                 'const net = require("node:net"), path = require("node:path");',
                 "const probe = (address) => new Promise((resolve) => {",
-                "  const server = net.createServer((socket) => socket.end(\"pong\"));",
+                '  const server = net.createServer((socket) => socket.end("pong"));',
                 '  server.once("error", (error) => resolve(error.code));',
                 "  server.listen(address, () => {",
-                "    const client = net.connect(typeof address === \"string\" ? address : server.address().port, \"127.0.0.1\");",
+                '    const client = net.connect(typeof address === "string" ? address : server.address().port, "127.0.0.1");',
                 '    client.once("error", (error) => { server.close(); resolve("connect:" + error.code); });',
                 '    client.on("data", (data) => { server.close(); resolve(String(data)); });',
                 "  });",
                 "});",
                 "(async () => {",
-                "  const loopback = await probe({ host: \"127.0.0.1\", port: 0 });",
+                '  const loopback = await probe({ host: "127.0.0.1", port: 0 });',
                 '  const scratch = await probe(path.join(process.env.TMPDIR, "s.sock"));',
                 '  const workspace = await probe(path.join(process.cwd(), "w.sock"));',
                 "  process.stdout.write(JSON.stringify({ loopback, scratch, workspace }));",
@@ -1251,7 +1250,10 @@ test(
             const definition = {
                 ...fixture,
                 executable: "sh",
-                args: ["-c", 'printf "%s|" "$HOME" "$TMPDIR"; ls -A "$TMPDIR"; : > "$TMPDIR/written"; cat "$HOME/../leftover" 2>/dev/null || printf denied']
+                args: [
+                    "-c",
+                    'printf "%s|" "$HOME" "$TMPDIR"; ls -A "$TMPDIR"; : > "$TMPDIR/written"; cat "$HOME/../leftover" 2>/dev/null || printf denied'
+                ]
             } satisfies CommandDefinition;
             const runs = [];
             for (let index = 0; index < 2; index += 1) {
