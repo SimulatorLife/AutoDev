@@ -106,6 +106,20 @@ is a call through the client's own registration path.
 | a server the role does not publish (`playwright` for `orchestrator`) | HTTP 404 — the surface does not exist; the adapter reports `The AutoDev MCP gateway does not publish 'playwright' for role 'orchestrator'` |
 | the role's own grant, own workspace | the call succeeds |
 
+**A workspace the gateway has never seen needs no installation.** The
+adapter was launched from a directory that had never been a workspace
+(`/tmp/autodev-unknown-workspace-…`): the launch directory is admitted, the
+gateway provisioned the server confined to it, and `read_text_file` returned
+the file. `observations.json` records the call (`filesystem`, role
+`orchestrator`, `lastStatus: "ok"`, `lastCallAt: 2026-12-04T18:05:33.781Z`).
+Nothing was installed for that workspace.
+
+**A workspace escape is denied.** The same server, launched from a second
+workspace, was asked to read the first workspace's file and refused it:
+`Access denied - path outside allowed directories` — the allowed roots were
+the second workspace and the skills and prompt directories, not the first
+workspace. Reading the second workspace's own file succeeded.
+
 **What the installer will publish.** The projection was generated for every
 managed CLI target (`claudecode`, `codexcli`, `copilot`, `antigravity-cli`)
 from the canonical declaration, into a scratch root:
