@@ -111,7 +111,9 @@ export function McpsView({ servers, runtime, validationIssues, sourceValidity }:
                 align: "tokens",
                 // The longest role chip measures 120px and this header measures 135, so
                 // the header is the floor: 167 with the cell's own 32px of padding.
-                weight: 180
+                // 176 holds that with the nine pixels the Connection column needs
+                // for its pending-calls line, and the chips wrap rather than clip.
+                weight: 176
             }
         },
         {
@@ -231,9 +233,10 @@ export function McpsView({ servers, runtime, validationIssues, sourceValidity }:
             meta: {
                 // Carries the same "Not observed" badge as Default State, so it needs the
                 // same 128px of badge -- and the observed case is wider than that: the
-                // pill reads "Runtime health: stale", which measures 156px. 193 holds
-                // both with the cell's own 32px of padding.
-                weight: 193
+                // pill reads "Runtime health: stale", which measures 156px. The
+                // pending-calls line below it is the widest thing in the cell at
+                // 163px, and 197 holds it with the cell's own 32px of padding.
+                weight: 197
             }
         }
     ];

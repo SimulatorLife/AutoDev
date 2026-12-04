@@ -62,7 +62,14 @@ function actionForm(
 ): React.ReactElement {
     return React.createElement(
         "form",
-        { method: "POST", action: ACTION, key: action },
+        {
+            method: "POST",
+            action: ACTION,
+            key: action,
+            // A form is a landmark, and a landmark a reader cannot name is one
+            // they cannot jump to.
+            "aria-label": `${label} the goal`
+        },
         hiddenField("action", action),
         hiddenField("recordKey", goal.recordKey),
         hiddenField("expectedRevision", String(goal.revision)),
@@ -82,7 +89,14 @@ function actionForm(
 function reconcileForm(goal: ChatgptGoalOperatorView, dispatchId: string, outcome: "acknowledged" | "cancelled", label: string): React.ReactElement {
     return React.createElement(
         "form",
-        { method: "POST", action: ACTION, key: `reconcile-${outcome}` },
+        {
+            method: "POST",
+            action: ACTION,
+            key: `reconcile-${outcome}`,
+            // A form is a landmark, and a landmark a reader cannot name is one
+            // they cannot jump to.
+            "aria-label": `${label} the ambiguous dispatch`
+        },
         hiddenField("action", "reconcile_ambiguous"),
         hiddenField("recordKey", goal.recordKey),
         hiddenField("expectedRevision", String(goal.revision)),
@@ -301,7 +315,10 @@ function historySection(title: string, rows: readonly React.ReactElement[]): Rea
     return React.createElement(
         "section",
         { className: "space-y-2" },
-        React.createElement("h4", { className: "font-medium" }, title),
+        // The panel's own heading is an `h2`, so these sections are one level
+        // below it: a skip from `h2` to `h4` leaves the document's outline
+        // broken for anyone reading it by heading.
+        React.createElement("h3", { className: "font-medium" }, title),
         React.createElement("ul", { className: "space-y-2 break-words" }, rows)
     );
 }

@@ -92,7 +92,17 @@ export function Breadcrumbs({ items, ariaLabel, pageHeading = false }: Breadcrum
                     pageHeading && index === 0
                         ? React.createElement(
                               "h1",
-                              { className: "min-w-0 truncate text-base sm:text-lg font-bold", title: item.label, tabIndex: -1 },
+                              {
+                                  // The heading truncates, so it clips what it
+                                  // contains -- and the ring the link inside it
+                                  // draws sits outside that link. The heading
+                                  // leaves the ring its room at the top, the way
+                                  // the scrolling regions do, so the ring is
+                                  // drawn whole.
+                                  className: "min-w-0 truncate pt-1 text-base sm:text-lg font-bold",
+                                  title: item.label,
+                                  tabIndex: -1
+                              },
                               renderItem(item, isCurrent)
                           )
                         : renderItem(item, isCurrent),

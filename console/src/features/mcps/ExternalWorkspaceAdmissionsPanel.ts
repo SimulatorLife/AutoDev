@@ -64,7 +64,14 @@ function bindingCard(binding: ExternalWorkspaceBindingView, revision: string): R
         ),
         React.createElement(
             "form",
-            { method: "POST", action: ACTION, className: "flex justify-end" },
+            {
+                method: "POST",
+                action: ACTION,
+                className: "flex justify-end",
+                // A form is a landmark, and a landmark a reader cannot name is
+                // one they cannot jump to.
+                "aria-label": `Revoke the admission of ${binding.conversationKey}`
+            },
             React.createElement("input", {
                 type: "hidden",
                 name: "action",
@@ -113,7 +120,10 @@ function pendingApprovalForm(request: PendingExternalWorkspaceRequest, revision:
         {
             method: "POST",
             action: ACTION,
-            className: "flex flex-wrap items-end gap-3"
+            className: "flex flex-wrap items-end gap-3",
+            // A form is a landmark, and a landmark a reader cannot name is one
+            // they cannot jump to.
+            "aria-label": `Authorize the workspace requested by ${request.conversationKey}`
         },
         hiddenField("action", "admit"),
         hiddenField("expectedRevision", revision),
@@ -205,7 +215,10 @@ function admissionsBody(admissions: ExternalWorkspaceAdmissionsStatus, selectabl
         {
             method: "POST",
             action: ACTION,
-            className: "flex flex-col gap-3 rounded border border-border p-3"
+            className: "flex flex-col gap-3 rounded border border-border p-3",
+            // A form is a landmark, and a landmark a reader cannot name is one
+            // they cannot jump to.
+            "aria-label": "Admit conversation to workspace"
         },
         React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Admit conversation to workspace"),
         React.createElement("input", {

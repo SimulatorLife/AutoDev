@@ -101,7 +101,10 @@ function detailTabs(page: Page): Locator {
 async function assertConnectionIsUnobserved(page: Page, server: string): Promise<void> {
     const row = serverRow(page, server);
     const cell = await cellInRow(page, row, CONNECTION_COLUMN);
-    await expect(cell).toHaveText(NOT_OBSERVED);
+    // The connection badge is the claim the column is about. The cell also
+    // carries the server's pending calls and native tasks, so the badge is
+    // read rather than the whole cell.
+    await expect(cell.locator("[data-status]")).toHaveText(NOT_OBSERVED);
     await expect(cell.locator("[data-mcp-connection-observed]")).toHaveAttribute("data-mcp-connection-observed", "false");
 }
 
@@ -380,7 +383,10 @@ test("the MCP detail shows the applied configuration and the runtime's verdict o
     // to the declaration rather than in place of it.
     await page.goto(`/mcps/${DOCS_SERVER}?tab=configuration`);
     await expect(page.locator('[data-section="mcp-configuration"]')).toBeVisible();
-    await expect(page.getByText("Applied configuration")).toBeVisible();
+    // The section's own heading. The reconciliation panel below it explains
+    // the same words, so the heading is named as a heading rather than as any
+    // text that happens to carry them.
+    await expect(page.getByRole("heading", { name: "Applied configuration" })).toBeVisible();
     await expect(page.getByText(PUBLISHED_DOCS_URL)).toBeVisible();
     // The verdict on the comparison is the Runtime's, rendered by the shared
     // reconciliation panel, with both generations on it. The labels are matched

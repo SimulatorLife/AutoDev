@@ -36,6 +36,12 @@ export function LoadingSpinner({ label, size = 20, className, dataAttributes }: 
             role: "status",
             "aria-live": "polite",
             "aria-busy": true,
+            // A `status` region is not named by what it contains, so the label
+            // is given to the element itself. The name is how a reader finds
+            // the pending state; the text below is how a live region announces
+            // it, and the two say the same thing in the two ways a reader
+            // meets it.
+            "aria-label": label,
             "data-loading-spinner": "",
             className: `inline-flex items-center justify-center text-fg-secondary${className === undefined ? "" : ` ${className}`}`,
             ...dataAttributes

@@ -42,7 +42,10 @@ function tunnelForm(revision: string, operation: TunnelAction, label: string, fi
             method: "POST",
             action,
             className: "flex flex-col gap-2",
-            key: operation
+            key: operation,
+            // A form is a landmark, and a landmark a reader cannot name is one
+            // they cannot jump to.
+            "aria-label": label
         },
         React.createElement("input", {
             type: "hidden",
