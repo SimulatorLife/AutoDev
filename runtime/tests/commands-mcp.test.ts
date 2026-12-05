@@ -1129,8 +1129,45 @@ test("[host] approved catalogue reads are bounded and private state directories 
     }
 });
 
-const NOTIFYUTIL = "/usr/bin/notifyutil";
+test("[host] a scratch root whose run directory is gone is reclaimed", (t) => {
+    const root = mkdtempSync(path.join(tmpdir(), "autodev-command-state-"));
+    const scratchRoots: string[] = [];
+    t.after(() => {
+        for (const scratch of scratchRoots) rmSync(scratch, { recursive: true, force: true });
+        rmSync(root, { recursive: true, force: true });
+    });
 
+    // The root of a run directory that is gone is garbage: nothing can still
+    // be using it, because a command keeps its leases in that run directory.
+    const abandonedRun = path.join(root, "abandoned-run");
+    const abandoned = commandScratchRoot(abandonedRun);
+    scratchRoots.push(abandoned);
+    rmSync(abandonedRun, { recursive: true, force: true });
+
+    // The root of a run directory that is still there is kept.
+    const liveRun = path.join(root, "live-run");
+    const live = commandScratchRoot(liveRun);
+    scratchRoots.push(live);
+
+    // A root that still holds an execution's own files is kept even when its
+    // owner is gone: the command that owns them may still be running.
+    const busyRun = path.join(root, "busy-run");
+    const busy = commandScratchRoot(busyRun);
+    scratchRoots.push(busy);
+    mkdirSync(path.join(busy, "execution"), { mode: 0o700 });
+    rmSync(busyRun, { recursive: true, force: true });
+
+    // Provisioning a root is what reclaims the abandoned ones.
+    const keeperRun = path.join(root, "keeper-run");
+    const keeper = commandScratchRoot(keeperRun);
+    scratchRoots.push(keeper);
+
+    assert.equal(existsSync(abandoned), false);
+    assert.equal(existsSync(live), true);
+    assert.equal(existsSync(busy), true);
+});
+
+const NOTIFYUTIL = "/usr/bin/notifyutil";
 test(
     "[host] a confined command cannot reach a host IPC service",
     {

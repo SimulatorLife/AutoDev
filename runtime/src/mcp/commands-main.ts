@@ -9,18 +9,23 @@ the approved catalogue cannot be established, the server refuses to start.
 */
 import { createHash } from "node:crypto";
 import {
+    chmodSync,
     closeSync,
     constants,
+    existsSync,
     fstatSync,
     lstatSync,
     mkdirSync,
     openSync,
     readdirSync,
+    readFileSync,
     readSync,
     realpathSync,
     rmdirSync,
+    rmSync,
     statSync,
-    unlinkSync
+    unlinkSync,
+    writeFileSync
 } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -889,6 +894,7 @@ export function releaseCommandLease(
 
 const COMMAND_SCRATCH_PARENT = "/tmp";
 const COMMAND_SCRATCH_DIGEST_LENGTH = 12;
+const COMMAND_SCRATCH_OWNER_FILE = "owner";
 
 /**
 The private root every command execution's own scratch is created in.
@@ -907,10 +913,18 @@ of the run directory, rather than inside the Runtime's home:
 
 The directory must be owned by this user with no group or other access and
 must not redirect; a directory another user created first is refused.
+
+The root belongs to the run directory it is named by, and it records that
+owner. A run directory that is gone takes its root with it: the Runtime
+reclaims the roots whose owner has gone, so a host's temporary directory does
+not collect them.
 */
 export function commandScratchRoot(runDirectory: string): string {
     const run = ensureCommandRunDirectory(runDirectory);
-    return privateDirectory(commandScratchRootPath(run));
+    const root = privateDirectory(commandScratchRootPath(run));
+    writeScratchRootOwner(root, run);
+    reclaimAbandonedScratchRoots(root);
+    return root;
 }
 
 /**
@@ -925,6 +939,82 @@ directory finds the same root.
 export function commandScratchRootPath(runDirectory: string): string {
     const digest = createHash("sha256").update(commandRunDirectoryPath(runDirectory)).digest("hex").slice(0, COMMAND_SCRATCH_DIGEST_LENGTH);
     return path.join(realpathSync(COMMAND_SCRATCH_PARENT), `ad-${digest}`);
+}
+
+/**
+Record which run directory a scratch root belongs to.
+
+The record is what makes the root reclaimable: a root whose run directory is
+gone can no longer be serving a command, because the leases and task records
+a command needs to keep running live in that run directory.
+*/
+function writeScratchRootOwner(root: string, runDirectory: string): void {
+    const owner = path.join(root, COMMAND_SCRATCH_OWNER_FILE);
+    writeFileSync(owner, `${runDirectory}\n`, { mode: 0o600 });
+    chmodSync(owner, 0o600);
+    if (!lstatSync(owner).isFile()) {
+        throw new CommandsAdmissionError("Command state directory must be private and must not redirect.");
+    }
+}
+
+/**
+The run directory a scratch root belongs to, when the root records one.
+
+A root without a readable record keeps its contents: an unreadable record is
+no evidence that anything is finished with it.
+*/
+function readScratchRootOwner(root: string): string | null {
+    try {
+        const owner = path.join(root, COMMAND_SCRATCH_OWNER_FILE);
+        if (!lstatSync(owner).isFile()) return null;
+        const recorded = readFileSync(owner, "utf8").trim();
+        return path.isAbsolute(recorded) ? recorded : null;
+    } catch {
+        return null;
+    }
+}
+
+/**
+Whether a scratch root holds nothing but the record of its owner.
+
+A root that still holds an execution's private directory is left alone: the
+command that owns it may still be running, even when its run directory has
+already gone.
+*/
+function isEmptyScratchRoot(root: string): boolean {
+    try {
+        return readdirSync(root).every((entry) => entry === COMMAND_SCRATCH_OWNER_FILE);
+    } catch {
+        return false;
+    }
+}
+
+/**
+Remove the scratch roots whose run directory is gone.
+
+Only a root this user owns is removed, and only when its owner is gone and it
+holds no execution's files.
+*/
+function reclaimAbandonedScratchRoots(currentRoot: string): void {
+    let entries: string[];
+    try {
+        entries = readdirSync(COMMAND_SCRATCH_PARENT);
+    } catch {
+        return;
+    }
+    for (const entry of entries) {
+        if (!entry.startsWith("ad-")) continue;
+        const root = path.join(realpathSync(COMMAND_SCRATCH_PARENT), entry);
+        if (root === currentRoot) continue;
+        const owner = readScratchRootOwner(root);
+        if (!owner || existsSync(owner) || !isEmptyScratchRoot(root)) continue;
+        try {
+            commandDirectoryIdentity(root, true);
+            rmSync(root, { recursive: true, force: true });
+        } catch {
+            // Another user's root, or one that is already gone.
+        }
+    }
 }
 
 /**
