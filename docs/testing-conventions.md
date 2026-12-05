@@ -140,6 +140,8 @@ Every Runtime and root test process loads `runtime/tests/support/isolate-autodev
 
 That isolated state belongs to the process that created it, and the process removes it when it ends. Every suite run used to leave two directories behind in the operating system's temporary directory -- one `CODEX_HOME` and one router state directory -- and a machine that runs the suites repeatedly accumulated them until the temporary directory held hundreds of thousands of entries. A test run now leaves the temporary directory as it found it.
 
+The root suite reaches the network once: `tests/rulesync-skills.test.ts` installs the pinned skill sources from GitHub with `rulesync install --frozen`. An unauthenticated GitHub API allows 60 requests an hour per address, so a machine or a runner behind a shared address can exhaust that quota and the suite then fails on the quota rather than on the code. `GITHUB_TOKEN` (or `GH_TOKEN`) in the environment raises the limit, and the gates that run the suites pass the automatic read-only token.
+
 ## Changing the canonical source
 
 1. Edit the source under `.rulesync/`.
