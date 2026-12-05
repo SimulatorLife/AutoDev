@@ -6,20 +6,24 @@ read, and the result is still exactly what a whole-file read returns.
 */
 
 import assert from "node:assert/strict";
-import { appendFileSync, mkdirSync, openSync, renameSync, rmSync, writeFileSync, writeSync, closeSync } from "node:fs";
+import { appendFileSync, closeSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 
+import { compareStrings } from "@simulatorlife/autodev-core";
+
 import { readAppendedLines } from "../../src/diagnostics/appended-lines.ts";
 import { scanRecentSessions } from "../../src/diagnostics/fleet-scan.ts";
-import { readRouterEvents } from "../../src/diagnostics/router-events.ts";
 import { listRecentSessions, rolloutFiles, rolloutRoots } from "../../src/diagnostics/rollout-discovery.ts";
+import { readRouterEvents } from "../../src/diagnostics/router-events.ts";
 import { clearThreadTraceCache, traceThread } from "../../src/diagnostics/thread-tracer.ts";
-import { CHILD, fixture, OTHER, ROOT, rolloutLine, routerEvent } from "./fixture.ts";
+import { CHILD, fixture, OTHER, rolloutLine, ROOT, routerEvent } from "./fixture.ts";
 
 function readLines(file: string, cursor: Parameters<typeof readAppendedLines>[1]) {
     const lines: string[] = [];
-    const read = readAppendedLines(file, cursor, (line) => lines.push(line));
+    const read = readAppendedLines(file, cursor, (line) => {
+        lines.push(line);
+    });
     assert.ok(read);
     return { read, lines };
 }
@@ -178,9 +182,8 @@ test("a summary read of an unchanged rollout does not read its folded records ag
         const first = traceThread(file, { items: false });
         // Rewrite an already-folded record in place, well before the
         // fingerprint the cursor keeps: a re-read would see a different model.
-        overwriteInPlace(file, 0, "{");
         const marker = '"model":"autodev/worker"';
-        const contents = readFileText(file);
+        const contents = readFileSync(file, "utf8");
         overwriteInPlace(file, contents.indexOf(marker), '"model":"autodev/xxxxxx"');
         assert.deepEqual(traceThread(file, { items: false }), first);
         assert.equal(coldTrace(file).model, "autodev/xxxxxx");
@@ -246,7 +249,8 @@ test("router events appended or rotated since the last read are read exactly", (
         const before = readRouterEvents(routerLog, ...window);
         appendFileSync(
             routerLog,
-            `${routerEvent("2026-09-18T21:40:00.000Z", { requestId: "req-late", thread: CHILD, phase: "selected", provider: "kimi" })}\n`
+            // The fixture's log ends without a newline: the last event is a tail.
+            `\n${routerEvent("2026-09-18T21:40:00.000Z", { requestId: "req-late", thread: CHILD, phase: "selected", provider: "kimi" })}\n`
         );
         const appended = readRouterEvents(routerLog, ...window);
         assert.equal(appended.length, before.length + 1);
@@ -284,9 +288,9 @@ test("a rollout written into an already-listed day directory is discovered", () 
         mkdirSync(nextDay);
         const later = path.join(nextDay, `rollout-2026-09-20T00-00-00-${ROOT.replace("0001", "0010")}.jsonl`);
         writeFileSync(later, "");
-        assert.deepEqual(rolloutFiles(sessionsRoot), [...before, added, later].sort());
+        assert.deepEqual(rolloutFiles(sessionsRoot), [...before, added, later].sort(compareStrings));
         rmSync(added);
-        assert.deepEqual(rolloutFiles(sessionsRoot), [...before, later].sort());
+        assert.deepEqual(rolloutFiles(sessionsRoot), [...before, later].sort(compareStrings));
         assert.ok(listRecentSessions(rolloutRoots(home), 10).length > 0);
     } finally {
         cleanup();
@@ -300,7 +304,8 @@ test("a warm fleet scan answers what a cold scan of the grown files answers", ()
         appendFileSync(childRollout(home), `${CHILD_APPENDED.join("\n")}\n`);
         appendFileSync(
             routerLog,
-            `${routerEvent("2026-09-18T21:33:01.500Z", { requestId: "req-c", thread: CHILD, phase: "selected", provider: "kimi" })}\n`
+            // The fixture's log ends without a newline: the last event is a tail.
+            `\n${routerEvent("2026-09-18T21:33:01.500Z", { requestId: "req-c", thread: CHILD, phase: "selected", provider: "kimi" })}\n`
         );
         const warm = scanRecentSessions({ codexHome: home, routerLog, limit: 10 });
         clearThreadTraceCache();
@@ -310,13 +315,3 @@ test("a warm fleet scan answers what a cold scan of the grown files answers", ()
         cleanup();
     }
 });
-
-function readFileText(file: string): string {
-    return readFileSyncUtf8(file);
-}
-
-import { readFileSync as readFileSyncUtf8Raw } from "node:fs";
-
-function readFileSyncUtf8(file: string): string {
-    return readFileSyncUtf8Raw(file, "utf8");
-}

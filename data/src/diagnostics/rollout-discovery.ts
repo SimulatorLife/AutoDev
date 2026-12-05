@@ -125,7 +125,8 @@ function listDirectory(directory: string): DirectoryListing {
     if (cached?.modifiedNs === stats.mtimeNs && cached.inode === stats.ino) return cached;
     const rollouts: string[] = [];
     const directories: string[] = [];
-    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    const entries = readdirSync(directory, { withFileTypes: true });
+    for (const entry of entries) {
         const entryPath = path.join(directory, entry.name);
         if (entry.isDirectory()) directories.push(entryPath);
         else if (entry.name.startsWith("rollout-") && entry.name.endsWith(".jsonl")) rollouts.push(entryPath);
