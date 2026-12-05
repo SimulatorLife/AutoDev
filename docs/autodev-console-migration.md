@@ -2804,6 +2804,24 @@ Measured against the build before the change, averaged over the fourteen resourc
 
 Still slow, and outside this change: the first `/usage` read after the five-minute telemetry window holds the navigation for the whole OpenLIT fan-out (6 s to over 35 s measured). The page awaits that read server-side, while the provider, tool and workspace panels already read Usage in the browser through `use-usage-telemetry.ts`. The Runtime's `/control/diagnostics/sessions/scan` takes 1.0–1.5 s, which bounds the Overview signals panel and the Usage Sessions view. `/control/mcps` takes 160–260 ms.
 
+### 2026-12-05 — A cold Usage cache no longer holds the navigation to `/usage`
+
+The first `/usage` read after the five-minute telemetry window used to hold the navigation for the whole OpenLIT/ClickHouse fan-out: `app/usage/page.ts` awaited `readUsageTelemetryWithTimestamp(selection)` in the server render, so the address bar did not move until the store answered. The page no longer awaits it. `peekUsageTelemetry` (`console/src/lib/server/usage-telemetry.ts`) answers from the cache when the window holds a snapshot; otherwise it starts the read (or joins the one in flight) and the page commits at once with the read shown as **pending** -- its own state, distinct from unavailable, stale and observed-zero, with no metric card drawn. `UsageFreshnessControls` then reads `/api/usage?scope=dashboard-read` in the browser, which shares the read the page started and takes a cached answer; when it answers, the bar refreshes the page through the shared live-count refresh owner and the server renders the snapshot from the cache. The historical metrics, filter options and trace list stay server-rendered, so no dashboard code moves into the client bundle. A failed read is rendered by the bar from the payload, which now carries the whole unavailable state (`failureTitle`, `failureCode`, `failureMessage`, `failureHint`); `ResourceUnavailable` moved to `console/src/components/status/ResourceUnavailable.ts` so a client island can render it. Scheduled and manual refreshes of a rendered snapshot still use `dashboard-refresh` (cache-bypassing), so the 60-second visible refresh and the "up to five minutes stale" contract are unchanged. Control API reads (fleet view, MCP inventory, active sessions, task/goal/session scopes) stay server-owned; the MCP inventory is read only when a snapshot is rendered, because it renders inside the historical metrics.
+
+Measured on a production build (`next build` into `.next-staging-usage-timing`, `next start -p 3391`) against the live OpenLIT/ClickHouse store, freshly started so every selection was cold:
+
+| Cold-cache `/usage` | Before (navigation waited for the read) | After: commit | After: numbers filled |
+| --- | --- | --- | --- |
+| Client navigation, `24H` | ≈ read time | 85 ms (pending visible at 103 ms) | 3.5 s |
+| Client navigation, `7D` | ≈ read time | 85 ms (pending visible at 108 ms) | 5.3 s |
+| Full document load, `24H` + provider filter | ≈ read time | 58 ms to last byte | -- |
+| `1M` dashboard read (`/api/usage?scope=dashboard-read`) | 32.8 s | -- | -- |
+| `3M` dashboard read | 69.9 s | -- | -- |
+
+The "before" column is the cold read itself, which is exactly what the old render awaited (6 s to over 35 s measured on 2026-12-04; 32.8 s and 69.9 s for the 1M and 3M windows here). Coverage: `console/tests/usage-page.test.ts` renders a cold navigation as pending, reads `/api/usage` as the browser does, and renders the settled snapshot (one dashboard read in all); `console/tests/usage-telemetry.test.ts` covers the peek; `console/tests/usage-refresh.test.ts` covers the pending bar and the extended payload; `console/e2e/usage-dashboard-acceptance.spec.ts` holds a read in the OpenLIT fixture (`HELD_USAGE_WORKSPACE`), asserts the pending page, releases it and asserts the filled page. Console unit tests 1061/1061 and the Usage browser acceptance (usage dashboard, usage session, workspaces usage) 30/30 pass.
+
+Still slow, and outside this change: a warm `/usage` render of a 1M window took 0.5–1.6 s (once 5.1 s) for a ~600 kB document, so the server render of the full historical dashboard is itself the next cost on this page.
+
 ### 2026-12-04 — The gateway verification gates, as they actually stand
 
 A verifier re-read the MCP gateway evidence and found two claims that were wrong, so both are corrected here and in `docs/mcp-gateway-acceptance.md`.

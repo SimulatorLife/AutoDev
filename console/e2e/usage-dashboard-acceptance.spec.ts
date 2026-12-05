@@ -382,3 +382,35 @@ test("Usage freshness controls retain a stale snapshot on refresh failure and re
         await setUsageFixtureMode(request, "normal");
     }
 });
+
+test("a cold-cache navigation commits before the telemetry read answers and fills in when it does", async ({ page, request }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    // The fixture holds every read filtered to this workspace, so the read is
+    // as slow as the test wants it to be: until it is released, it has not
+    // answered. The filter value also keys a cache entry no other spec warms.
+    const address = `/usage?range=24H&workspace=${encodeURIComponent("fixture/held-read")}`;
+    try {
+        const started = Date.now();
+        await page.goto(address);
+        expect(Date.now() - started).toBeLessThan(5000);
+
+        const bar = page.locator("[data-usage-freshness]");
+        await expect(bar).toHaveAttribute("data-usage-freshness", "pending");
+        await expect(page.locator('[data-usage-telemetry="pending"]')).toBeVisible();
+        // Pending is not an empty answer: no metric is drawn, and nothing
+        // reads as unavailable or stale while the read is still running.
+        await expect(page.locator(STAT_GRID)).toHaveCount(0);
+        await expect(page.locator(FAILURE_PANEL)).toHaveCount(0);
+        await expect(page.locator("[data-usage-observed]")).toHaveAttribute("data-usage-observed", "false");
+        await expect(page.getByLabel(SCOPE_LABEL)).toBeVisible();
+    } finally {
+        const released = await request.post(`${USAGE_FIXTURE_BASE_URL}/fixture/usage/release`);
+        expect(released.ok()).toBe(true);
+    }
+
+    await expect(page.locator("[data-usage-observed]")).toHaveAttribute("data-usage-observed", "true");
+    await expect(page.locator("[data-usage-freshness]")).toHaveAttribute("data-usage-freshness", "current");
+    await expect(page.locator("[data-usage-telemetry]")).toHaveCount(0);
+    await expect(statValue(page, "Logical Routed Requests")).toHaveText(LOGICAL_REQUESTS);
+    await expect(page).toHaveURL(new RegExp(`${address.replaceAll("?", "\\?")}$`, "u"));
+});
