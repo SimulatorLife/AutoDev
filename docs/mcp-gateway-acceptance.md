@@ -76,23 +76,29 @@ a credential reference any more.
 | MiniMax Code desktop and `mcode` CLI | `~/.minimax/mcp.json` → `mcpServers` | gateway adapter | yes | yes | native client view | the desktop app's own `mcp list` shows six servers, all stdio through the gateway adapter and no URL server. Those six are exactly the orchestrator contract's server set (`filesystem`, `lsp`, `cocoindex-code`, `codegraphcontext`, `xacpx`, `commands`): the app's profile is derived from `roles.orchestrator.mcp`, so the four remote documentation servers are absent from it because the orchestrator does not hold them, not because the cut-over left them out. Its own tools were not callable from the session that read the listing, so no tool call was made through it |
 | Runtime-managed ACP sessions (Claude, Codex, MiniMax, Copilot, Antigravity) | native ACP `mcpServers` on `session/new` | gateway client under the session's own grant | yes | yes | outstanding | — |
 | Runtime-managed browser tester (Codex) | the base configuration's registration, enabled by the role | gateway client under the session's own grant | yes | outstanding | outstanding | the gateway provisions a browser backend per session, so one session never inherits another's browser state |
-| ChatGPT desktop app and chatgpt.com | no client configuration; the MCP app points at the role surface | authenticated gateway ingress | yes | yes | ingress surface yes | the local ingress endpoint was exercised directly (authentication, combined role-scoped tools, a call refused without a conversation identity), and the external ingress is live and carrying the platform's traffic (449 commands forwarded, 221 notifications acknowledged today); the ChatGPT app's own session was not driven by hand |
+| ChatGPT desktop app and chatgpt.com | no client configuration; the MCP app points at the role surface | authenticated gateway ingress | yes | yes | ingress surface yes | the local ingress endpoint was exercised directly (authentication, combined role-scoped tools, a call refused without a conversation identity), and the external ingress is live: it forwarded 449 commands and acknowledged 221 notifications for the platform on 2026-12-04, and it re-registered its channel on the current generation at 08:32 on 2026-12-05; the ChatGPT app's own session was not driven by hand |
 | IDE hosts (VS Code, JetBrains, Cursor, Zed, Windsurf) | none | none | no | no | no | unsupported: no IDE MCP registration is produced, and a shared CLI projection is not treated as enrollment |
 
 ## Live evidence
 
-Exercised on this machine on 2026-12-04, against the running gateway
-(`generation-lz0FZs`, health 3311, `mcpPort` 3312, Control API 4101), which was
-restarted at 15:51 local time by the cut-over install and has served every call
-below since. The adapter is the one every managed client launches, so a call
-through it is a call through the client's own registration path.
+Exercised on this machine, against the gateway generation that is running now
+(`generation-UsPxPj`, health 3311, `mcpPort` 3312, Control API 4101). The
+cut-over install of 2026-12-04 produced `generation-lz0FZs`; a later install
+on 2026-12-05 at 08:29 produced the generation that serves the calls below, and
+that install also published this repository's fixes to the installed runtime
+(`~/.codex/src/mcp/gateway-client.ts` carries the new refusal wording and
+`~/.codex/src/mcp/chatgpt-backend-pool.ts` the role attribution). The adapter
+is the one every managed client launches, so a call through it is a call
+through the client's own registration path.
 
 **The cut-over is installed in the clients' own configuration.** The machine's
 installation was refreshed today, and the gateway's own state records it: the
-generation directory `~/.codex/mcp-gateway/generation-lz0FZs` was written at
-15:51:03 local time with the new `backend-pool.json` and `supergateway.json`,
-the LaunchAgent was re-rendered at 15:51:06, and the gateway process started at
-15:51:07. The clients' configuration now carries the cut-over:
+generation directory `~/.codex/mcp-gateway/generation-UsPxPj` was written at
+08:29 local time with the new `backend-pool.json`, `supergateway.json` and the
+re-rendered LaunchAgent, and the gateway process (pid 54253) started at
+08:29:53. The earlier cut-over install of 2026-12-04 produced
+`generation-lz0FZs`; today's install carries this repository's fixes into the
+installed runtime. The clients' configuration now carries the cut-over:
 
 - `~/.codex/config.toml`, `~/.claude.json`, `~/.copilot/mcp-config.json` and
   `~/.gemini/config/mcp_config.json` each register `context7`, `exa`,
@@ -117,11 +123,9 @@ the LaunchAgent was re-rendered at 15:51:06, and the gateway process started at
   drift lines: the installed runtime source generation, its protected
   dependency closure, and every runtime module whose checkout contents differ
   from the installed copy. The drift is the checkout having moved past the
-  installed runtime — this revision's `runtime/src/mcp/chatgpt-backend-pool.ts`
-  and `runtime/src/mcp/gateway-client.ts`, plus the modules other sessions are
-  editing (`runtime/src/router/telemetry.ts`, `runtime/src/xacpx/manager.ts`,
-  `runtime/src/control-api/diagnostics.ts` and
-  `runtime/src/cli/diagnostics.ts` when this was written) — and the check
+  installed runtime — this revision's two fixed modules are installed now, and
+  what remains is the modules other sessions are editing (for example
+  `runtime/src/router/quota-poll.ts` when this was written) — and the check
   names exactly the modules that differ. It keeps exiting 1 until an install
   publishes the checkout; every other check it runs passes.
 
@@ -177,11 +181,15 @@ the client launches, in the role that holds the server:
 | `googleDeveloperKnowledge` | `docs-researcher` | refused: the server is not published, because the credential it needs is not configured (below). The refusal happens at the surface, before any vendor is contacted |
 
 Correlated gateway evidence, from the gateway's own ledger
-(`~/.codex/mcp-gateway/observations.json`, published `2026-12-04T21:16:43.357Z`):
-`context7` with `calls: 2` and `failures: 1` — the failure is the deliberate
-call with the wrong argument shape, which the vendor itself rejected — and
-`exa` with `calls: 1` and `failures: 0`. Both are recorded next to the local
-servers, so the remote traffic is the gateway's traffic.
+(`~/.codex/mcp-gateway/observations.json`): on the current generation
+`context7` is recorded with `calls: 2`, `failures: 0` and
+`roles: ["docs-researcher"]` — the role the caller's grant was verified
+against before the request reached the vendor. On the previous generation the
+same ledger held `context7: calls 2, failures 1` (the failure is the
+deliberate call with the wrong argument shape, which the vendor itself
+rejected) and `exa: calls 1, failures 0`, both without a role, which is the
+gap the fix below closed. The remote traffic is recorded next to the local
+servers either way, so it is the gateway's traffic.
 
 **Denial paths, each refused before any backend ran**
 
@@ -274,18 +282,22 @@ Supergateway through the environment, so it is in no file on this machine and
 in no key the operator holds.
 
 **The external ingress is live and carrying ChatGPT's traffic.** The tunnel
-client is enabled (`~/.codex/chatgpt-tunnel/gateway.json`, generation
-`generation-zxe8hO`, written at 15:51:23) and publishes the combined role
-surface — `http://127.0.0.1:3312/orchestrator/mcp` on the `main` channel — to
-OpenAI's control plane. Its own health answers `live` and `ready`, and its
-dispatcher's log records the traffic:
+client is enabled (`~/.codex/chatgpt-tunnel/gateway.json`) and publishes the
+combined role surface — `http://127.0.0.1:3312/orchestrator/mcp` on the `main`
+channel — to OpenAI's control plane. Its own health answers `live` and `ready`,
+and its dispatcher's log records the traffic it carried on 2026-12-04, the
+generation it was written for at 15:51:23:
 
 - 449 commands forwarded to the MCP server and 221 notifications acknowledged
-  with the control plane today, on the `main` channel, up to 16:25:55;
+  with the control plane that day, on the `main` channel, up to 16:25:55;
 - 6 refusals, every one of them the platform's own stateless discovery probe
   `server/discover`, answered with HTTP 400 `Bad Request: No valid session ID
   provided` and posted back to the control plane as an error rather than
   swallowed.
+
+The tunnel re-registered its channel on the generation that is running now at
+08:32 on 2026-12-05; no command had been forwarded through it yet at the time
+of writing, so the traffic figures above are the 2026-12-04 ones, not today's.
 
 That refusal is a protocol fact, not an outage: the published surface is a
 stateful MCP endpoint, so a request that arrives before the session exists
@@ -400,9 +412,6 @@ so the local clients' traffic cannot depend on the external ingress.
   app's own session was not driven by hand.
 - Enroll the desktop shells whose native configuration surface is still
   unknown, or record them as unsupported once their surface is established.
-- The installed adapter still carries the previous wording of the
-  unpublished-surface refusal; the improved wording below reaches the clients
-  with the next install.
 
 ## Changes in this revision
 
@@ -413,8 +422,8 @@ so the local clients' traffic cannot depend on the external ingress.
   while the local servers carried theirs. The pool now records the verified
   role for a remote call, pinned by `runtime/tests/remote-mcp-transport.test.ts`
   ("the gateway's ledger attributes a remote call to the backend's role"). The
-  running gateway still shows the remote servers without that attribution
-  until the next install installs this revision.
+  install of 2026-12-05 published it, and the running gateway now records
+  `context7` with `roles: ["docs-researcher"]`.
 - **The unpublished-surface refusal names both causes.** A server the role
   does not hold and a server the gateway cannot serve — a backend whose
   credential is missing — are both answered with HTTP 404, and the refusal
@@ -422,4 +431,5 @@ so the local clients' traffic cannot depend on the external ingress.
   either the contract does not grant it or the gateway cannot serve it, and
   points at `pnpm run install:autodev --check`, which is the check that
   reports which of the two it is. The refusal still never names a credential
-  value.
+  value. The install of 2026-12-05 published this wording to the installed
+  runtime, so a client launched now receives it.
