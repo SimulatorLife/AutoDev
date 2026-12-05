@@ -29,13 +29,25 @@ import {
     playtestManifestHash
 } from "../src/playtesting/hash-chain.ts";
 
+/**
+The temporary roots this file created, removed when the file's tests end.
+
+A fixture that makes a directory owns it: nothing outside this file reads it,
+and a test run leaves the temporary directory as it found it.
+*/
+const createdCheckouts: string[] = [];
+
+test.after(() => {
+    for (const root of createdCheckouts) rmSync(root, { recursive: true, force: true });
+});
+
 function checkout(): {
     readonly root: string;
-    readonly cleanup: () => void;
 } {
     const temporaryDirectory = realpathSync(tmpdir());
     const root = mkdtempSync(path.join(temporaryDirectory, "autodev-playtest-init-"));
-    return { root, cleanup: () => undefined };
+    createdCheckouts.push(root);
+    return { root };
 }
 
 function read(root: string, name: string): Record<string, unknown> {

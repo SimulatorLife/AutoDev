@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -46,11 +46,24 @@ The projection is generated from the declaration by RuleSync and applied to
 the Codex home, so the fixture carries the repository's own configuration
 and roles: they are what the projection is rendered against.
 */
+/**
+The temporary roots this file created, removed when the file's tests end.
+
+A fixture that makes a directory owns it: nothing outside this file reads it,
+and a test run leaves the temporary directory as it found it.
+*/
+const createdRoots: string[] = [];
+
+test.after(() => {
+    for (const root of createdRoots) rmSync(root, { recursive: true, force: true });
+});
+
 function fixture(declaration: string = DECLARATION): {
     readonly repositoryRoot: string;
     readonly codexHome: string;
 } {
     const root = mkdtempSync(path.join(tmpdir(), "autodev-mcp-mutation-"));
+    createdRoots.push(root);
     const repositoryRoot = path.join(root, "repo");
     const codexHome = path.join(root, "codex");
     mkdirSync(path.join(repositoryRoot, ".rulesync"), { recursive: true });

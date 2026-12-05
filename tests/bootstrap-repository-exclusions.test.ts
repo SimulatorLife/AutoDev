@@ -34,8 +34,21 @@ function runScript(cwd: string, options: RunOptions = {}) {
     });
 }
 
+/**
+The temporary roots this file created, removed when the file's tests end.
+
+A fixture that makes a directory owns it: nothing outside this file reads it,
+and a test run leaves the temporary directory as it found it.
+*/
+const createdRoots: string[] = [];
+
+test.after(() => {
+    for (const root of createdRoots) rmSync(root, { recursive: true, force: true });
+});
+
 function makeRepository(prefix: string): string {
     const directory = mkdtempSync(join(tmpdir(), prefix));
+    createdRoots.push(directory);
     const init = spawnSync("git", ["init", "-q"], { cwd: directory });
     assert.equal(init.status, 0, init.stderr?.toString());
     return directory;
@@ -59,6 +72,7 @@ function readExclude(repository: string): string {
 // machine state.
 function withEffectiveGlobalExcludes(repository: string): NodeJS.ProcessEnv {
     const globalDirectory = mkdtempSync(join(tmpdir(), "autodev-bootstrap-global-"));
+    createdRoots.push(globalDirectory);
     const globalExcludes = join(globalDirectory, "gitignore_global");
     writeFileSync(globalExcludes, "*~\n.DS_Store\n");
     spawnSync("git", ["config", "--local", "core.excludesFile", globalExcludes], {
@@ -69,6 +83,7 @@ function withEffectiveGlobalExcludes(repository: string): NodeJS.ProcessEnv {
 
 function withoutEffectiveGlobalExcludes(repository: string): NodeJS.ProcessEnv {
     const fakeHome = mkdtempSync(join(tmpdir(), "autodev-bootstrap-home-"));
+    createdRoots.push(fakeHome);
     spawnSync("git", ["config", "--local", "--unset", "core.excludesFile"], {
         cwd: repository
     });
