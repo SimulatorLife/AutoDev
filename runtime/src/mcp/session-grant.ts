@@ -12,12 +12,14 @@ request in backends confined to that workspace. A grant is an HMAC over its
 claims with the gateway's private admission secret, so a holder can neither
 widen its role nor move it to another workspace or session.
 */
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { realpathSync, statSync } from "node:fs";
 import path from "node:path";
 
 import { arePathsOverlapping, isPathWithin, resolvePathWithExistingAncestor } from "@simulatorlife/autodev-data/files";
 import { z } from "zod";
+
+import { issueSignedToken, verifySignedToken } from "../shared/signed-token.ts";
 
 /**
 The request metadata key that carries a grant to the gateway.
@@ -42,10 +44,6 @@ const claimsSchema = z
     .strict();
 export type SessionGrantClaims = z.infer<typeof claimsSchema>;
 
-function signature(secret: string, body: string): string {
-    return createHmac("sha256", secret).update(body).digest("base64url");
-}
-
 /**
 A fresh, unguessable session identity.
 */
@@ -59,26 +57,14 @@ export function issueSessionGrant(
     now: number = Date.now(),
     ttlMs: number = SESSION_GRANT_TTL_MS
 ): string {
-    const body = Buffer.from(JSON.stringify(claimsSchema.parse({ ...claims, expiresAt: now + ttlMs }))).toString("base64url");
-    return `${GRANT_VERSION}.${body}.${signature(secret, body)}`;
+    return issueSignedToken(secret, GRANT_VERSION, claimsSchema, { ...claims, expiresAt: now + ttlMs });
 }
 
 /**
 The grant's claims, or null for a forged, malformed or expired grant.
 */
 export function verifySessionGrant(secret: string, token: unknown, now: number = Date.now()): SessionGrantClaims | null {
-    if (typeof token !== "string" || token.length > 4096) return null;
-    const [version, body, mac, extra] = token.split(".", 4);
-    if (version !== GRANT_VERSION || !body || !mac || extra !== undefined) return null;
-    const expected = Buffer.from(signature(secret, body), "utf8");
-    const presented = Buffer.from(mac, "utf8");
-    if (presented.length !== expected.length || !timingSafeEqual(presented, expected)) return null;
-    try {
-        const claims = claimsSchema.parse(JSON.parse(Buffer.from(body, "base64url").toString("utf8")));
-        return claims.expiresAt > now ? claims : null;
-    } catch {
-        return null;
-    }
+    return verifySignedToken(secret, GRANT_VERSION, claimsSchema, token, now);
 }
 
 /**

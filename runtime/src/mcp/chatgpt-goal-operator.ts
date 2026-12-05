@@ -7,6 +7,7 @@ import path from "node:path";
 import type { ChatgptGoalOperatorView } from "@simulatorlife/autodev-core";
 
 import { autodevRunDirectory } from "../shared/autodev-home.ts";
+import { taskGoalAttribution } from "../shared/execution-context.ts";
 import { mcpGatewayDirectory } from "../shared/local-admission.ts";
 import { type XacpxCoordinatorCheckpoint, xacpxCoordinatorJournalDirectory } from "../xacpx/coordinator-journal.ts";
 import { TERMINAL_XACPX_TASK_STATES } from "../xacpx/orchestration-contracts.ts";
@@ -34,10 +35,12 @@ function goalDelegatedWork(
     checkpoint: XacpxCoordinatorCheckpoint | null
 ): ChatgptGoalOperatorView["delegatedWork"] {
     if (!checkpoint) return null;
-    // Only the gateway's admission-time attestation attributes a task. Tasks
-    // without one (legacy or unattested) are counted, never assigned by time.
-    const tasks = checkpoint.tasks.filter((task) => task.goalId === entry.goal.id && Number.isFinite(Date.parse(task.updatedAt)));
-    const unobservedTasks = checkpoint.tasks.filter((task) => task.goalId === undefined).length;
+    // Only provenance persisted at task admission attributes a task. Tasks
+    // without it (legacy or unattested) are counted, never assigned by time.
+    const tasks = checkpoint.tasks.filter(
+        (task) => taskGoalAttribution(task, entry.goal.id) === "associated" && Number.isFinite(Date.parse(task.updatedAt))
+    );
+    const unobservedTasks = checkpoint.tasks.filter((task) => taskGoalAttribution(task, entry.goal.id) === "unattributed").length;
     tasks.sort(
         (a, b) =>
             Number(TERMINAL_XACPX_TASK_STATES.has(a.status)) - Number(TERMINAL_XACPX_TASK_STATES.has(b.status)) ||

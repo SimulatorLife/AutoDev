@@ -65,6 +65,7 @@ import { didSettleWithin, didStopChild, signalChild } from "../shared/bounded-wa
 import { didVerifyCodeGraphWorkspaceListing, scopedCodeGraphArguments, verifyCodeGraphWorkspaceStats } from "../shared/code-graph-workspace.ts";
 import { chatgptConversationDigest } from "../shared/native-session-observation.ts";
 import { KEYCHAIN_SECRET_NAMES, readRuntimeSecret } from "../shared/runtime-secrets.ts";
+import { EXECUTION_CONTEXT_META_KEY, type GoalIncarnation, issueDelegationContext, taskGoalAttribution } from "../shared/execution-context.ts";
 import {
     MCP_SERVER_COCOINDEX,
     MCP_SERVER_CODEGRAPHCONTEXT,
@@ -73,7 +74,7 @@ import {
     MCP_SERVER_PLAYWRIGHT,
     MCP_SERVER_XACPX
 } from "../shared/tool-names.ts";
-import { XACPX_COORDINATOR_BIND_GOAL_METHOD, XACPX_WORKSPACE_RETIRE_METHOD } from "../shared/xacpx-coordinator-session.ts";
+import { XACPX_WORKSPACE_RETIRE_METHOD } from "../shared/xacpx-coordinator-session.ts";
 import { resolveXacpxOrchestrationSocketPath } from "../shared/xacpx-socket-path.ts";
 import {
     TERMINAL_XACPX_TASK_STATES,
@@ -91,7 +92,8 @@ import {
     CHATGPT_GOAL_VERIFICATION_COMMANDS,
     chatgptGoalMutationOutputSchema,
     type ChatgptGoalProviderBlocker,
-    type ChatgptGoalScope
+    type ChatgptGoalScope,
+    goalBindingDigests
 } from "./chatgpt-goals.ts";
 import type { ChatgptSessionObserver } from "./chatgpt-session-observation.ts";
 import { createCocoIndexDaemonSupervisor } from "./cocoindex-daemon.ts";
@@ -2646,10 +2648,32 @@ type ScopeResolution =
       */
           readonly goalScope?: ChatgptGoalScope;
           readonly delegatedGoalId?: string;
+          /**
+      Set for an admitted XACPX delegation call: the trusted facts its
+      signed execution context is issued from.
+      */
+          readonly delegation?: DelegationAdmission;
           readonly toolWorkspace?: string;
           readonly server?: string;
           readonly message: JsonRecord;
       };
+
+/**
+The authenticated conversation's digest for a delegation's context: null for
+a local client, which has no platform conversation.
+*/
+function conversationDigest(conversationKey: string | null, { role, workspace, session }: SessionGrantClaims): string | null {
+    return conversationKey ? goalBindingDigests({ conversationKey, role, workspace, session }).conversation : null;
+}
+
+interface DelegationAdmission {
+    readonly coordinatorSession: string;
+    readonly workspace: string;
+    readonly conversation: string | null;
+}
+
+// The XACPX calls that admit delegated tasks, task-augmented or not.
+const XACPX_DELEGATION_TOOLS = new Set(["delegate_request", "delegate_batch"]);
 
 const GOAL_VERIFICATION_COMMANDS = new Set<string>(CHATGPT_GOAL_VERIFICATION_COMMANDS);
 // Successful mutation results own their incarnation (including replays).
@@ -2925,16 +2949,16 @@ function recordGoalCommandResult(
     return command;
 }
 
-function latestTaskAllocationBlocker(tasks: readonly unknown[], workspace: string): ChatgptGoalProviderBlocker | null {
+/**
+The goal's latest provider-allocation failure, from tasks whose admission
+provenance names this goal incarnation; other goals' and unattributed tasks
+never block it.
+*/
+function latestTaskAllocationBlocker(tasks: readonly unknown[], workspace: string, goalId: string): ChatgptGoalProviderBlocker | null {
     const latestByRole = new Map<string, XacpxTaskRecord>();
-    for (const entry of tasks) {
-        const parsed = xacpxTaskRecordSchema.safeParse(entry);
-        if (!parsed.success || parsed.data.workspace !== workspace) continue;
-        const task = parsed.data;
-        const updatedAt = Date.parse(task.updatedAt);
-        if (!Number.isFinite(updatedAt)) continue;
+    for (const task of goalTasks(tasks, workspace, goalId)) {
         const prior = latestByRole.get(task.role);
-        if (!prior || updatedAt > Date.parse(prior.updatedAt)) {
+        if (!prior || Date.parse(task.updatedAt) > Date.parse(prior.updatedAt)) {
             latestByRole.set(task.role, task);
         }
     }
@@ -2947,6 +2971,7 @@ function latestTaskAllocationBlocker(tasks: readonly unknown[], workspace: strin
     }
     return latestBlocker
         ? {
+              goalId,
               startedAt: latestBlocker.createdAt,
               observedAt: latestBlocker.updatedAt,
               ...(latestBlocker.allocationLimited && { limitReached: true as const })
@@ -2954,23 +2979,15 @@ function latestTaskAllocationBlocker(tasks: readonly unknown[], workspace: strin
         : null;
 }
 
-function latestFailedValidatorTask(entries: readonly unknown[], workspace: string, goalCreatedAt: string): XacpxTaskRecord | null {
+function latestFailedValidatorTask(entries: readonly unknown[], workspace: string, goalId: string): XacpxTaskRecord | null {
     let latest: XacpxTaskRecord | null = null;
-    const goalStartedAt = Date.parse(goalCreatedAt);
-    for (const entry of entries) {
-        const parsed = xacpxTaskRecordSchema.safeParse(entry);
-        if (!parsed.success) continue;
-        const task = parsed.data;
-        const updatedAt = Date.parse(task.updatedAt);
-        const startedAt = Date.parse(task.createdAt);
+    for (const task of goalTasks(entries, workspace, goalId)) {
         if (
             task.role === "validator" &&
             task.status === "failed" &&
             !task.allocationUnavailable &&
-            task.workspace === workspace &&
-            startedAt >= goalStartedAt &&
-            updatedAt >= startedAt &&
-            (!latest || updatedAt > Date.parse(latest.updatedAt))
+            Date.parse(task.updatedAt) >= Date.parse(task.createdAt) &&
+            (!latest || Date.parse(task.updatedAt) > Date.parse(latest.updatedAt))
         ) {
             latest = task;
         }
@@ -2978,8 +2995,28 @@ function latestFailedValidatorTask(entries: readonly unknown[], workspace: strin
     return latest;
 }
 
+/**
+The well-formed task records of one workspace admitted under one goal incarnation.
+*/
+function goalTasks(entries: readonly unknown[], workspace: string, goalId: string): XacpxTaskRecord[] {
+    return entries.flatMap((entry) => {
+        const parsed = xacpxTaskRecordSchema.safeParse(entry);
+        if (!parsed.success) return [];
+        const task = parsed.data;
+        return task.workspace === workspace &&
+            taskGoalAttribution(task, goalId) === "associated" &&
+            Number.isFinite(Date.parse(task.createdAt)) &&
+            Number.isFinite(Date.parse(task.updatedAt))
+            ? [task]
+            : [];
+    });
+}
+
 function recordGoalValidatorFailure(goals: WorkspaceControl["goals"], scope: ChatgptGoalScope, expectedGoalId: string, task: XacpxTaskRecord): void {
+    // A validator admitted under another goal, or without provenance, never
+    // fails this one, however recently it ran.
     if (
+        taskGoalAttribution(task, expectedGoalId) !== "associated" ||
         task.workspace !== scope.workspace ||
         task.role !== "validator" ||
         task.status !== "failed" ||
@@ -3099,6 +3136,43 @@ async function observeGoalToolOutcome(
     }
 }
 
+/**
+Sign an admitted delegation's execution context and attach it as request
+`_meta` (`shared/execution-context.ts`). The goal incarnation is read here, at
+admission, from the goal store: the caller's own goal for a ChatGPT
+conversation, the delegating task's goal for a worker. An unreadable goal
+store refuses the delegation rather than admitting it unattributed.
+*/
+function attributeDelegation(
+    secret: string | undefined,
+    resolution: AdmittedScope,
+    delegation: DelegationAdmission,
+    workspaceControl: WorkspaceControl | undefined
+): JsonRecord | string {
+    const unavailable = "Goal attribution for this delegation could not be established; retry.";
+    if (!secret) return unavailable;
+    let goal: GoalIncarnation | null = null;
+    if (workspaceControl && resolution.goalScope) {
+        try {
+            const { goal: current, revision } = workspaceControl.goals.get(resolution.goalScope);
+            const isActive = current && current.status !== "completed" && current.status !== "cancelled";
+            if (isActive && (!resolution.delegatedGoalId || resolution.delegatedGoalId === current.id)) goal = { id: current.id, revision };
+        } catch {
+            return unavailable;
+        }
+    }
+    const token = issueDelegationContext(secret, {
+        operationId: randomUUID(),
+        coordinatorSession: delegation.coordinatorSession,
+        workspace: delegation.workspace,
+        conversation: delegation.conversation,
+        goal
+    });
+    const parameters = isRecord(resolution.message.params) ? resolution.message.params : {};
+    const meta = isRecord(parameters._meta) ? parameters._meta : {};
+    return { ...resolution.message, params: { ...parameters, _meta: { ...meta, [EXECUTION_CONTEXT_META_KEY]: token } } };
+}
+
 function trackActiveCall(calls: Map<string, number>, key: string | undefined): () => void {
     if (key === undefined) return () => {};
     calls.set(key, (calls.get(key) ?? 0) + 1);
@@ -3124,8 +3198,6 @@ class ScopedController {
     private readonly catalogue: PooledBackendController;
     private readonly scopes = new Map<string, PooledBackendController>();
     private readonly activeOwners = new Map<string, number>();
-    // Delegation calls between attestation and settlement, per coordinator.
-    private readonly delegationsInFlight = new Map<string, { readonly goalId: string | null; count: number }>();
     private readonly filesystemMutations = new Map<string, number>();
     private readonly allowUnscopedSessionCancellation: boolean;
     private readonly resolve: (message: JsonRecord, isSettlementProbe?: boolean) => ScopeResolution;
@@ -3234,9 +3306,10 @@ class ScopedController {
         const rawId = message.id;
         const id = typeof rawId === "string" || typeof rawId === "number" ? rawId : null;
         if (signal?.aborted) return id === null ? null : errorResponse(id, EXTERNAL_MCP_REQUEST_CANCELLED_MESSAGE);
-        const resolution = this.resolve(message, isSettlementProbe);
-        if (typeof resolution === "string") return id === null ? null : errorResponse(id, resolution);
-        if ("refusal" in resolution) return id === null ? null : errorResponse(id, resolution.refusal, resolution.code);
+        const resolved = this.resolve(message, isSettlementProbe);
+        if (typeof resolved === "string") return id === null ? null : errorResponse(id, resolved);
+        if ("refusal" in resolved) return id === null ? null : errorResponse(id, resolved.refusal, resolved.code);
+        let resolution = resolved;
         const controller = this.scope(resolution.key, resolution.spec);
         if (!controller)
             return id === null ? null : errorResponse(id, `${this.name} is busy in ${this.maxScopes} other scopes; retry when one finishes.`);
@@ -3244,7 +3317,6 @@ class ScopedController {
         const mutationWorkspace = resolution.server === MCP_SERVER_FILESYSTEM ? resolution.toolWorkspace : undefined;
         const finishMutation = trackActiveCall(this.filesystemMutations, mutationWorkspace);
         const finishOwner = trackActiveCall(this.activeOwners, owner);
-        let releaseDelegation: (() => Promise<void>) | undefined;
         try {
             const workspaceControl = this.options.admission?.workspaceControl;
             const goalId =
@@ -3253,19 +3325,10 @@ class ScopedController {
                     : null;
             const parameters = isRecord(resolution.message.params) ? resolution.message.params : null;
             const toolName = typeof parameters?.name === "string" ? parameters.name : null;
-            if (
-                workspaceControl &&
-                resolution.goalScope &&
-                !resolution.delegatedGoalId &&
-                resolution.server === MCP_SERVER_XACPX &&
-                toolName === "delegate_request"
-            ) {
-                // Task admission: the Router stamps the task record with this
-                // attested incarnation before any worker turn can start. Without
-                // the attestation the delegation is refused, never guessed.
-                const attested = await this.attestDelegation(resolution.goalScope, goalId);
-                if (typeof attested === "string") return id === null ? null : errorResponse(id, attested);
-                releaseDelegation = attested;
+            if (resolution.delegation) {
+                const attributed = attributeDelegation(this.options.admission?.secret, resolution, resolution.delegation, workspaceControl);
+                if (typeof attributed === "string") return id === null ? null : errorResponse(id, attributed);
+                resolution = { ...resolution, message: attributed };
             }
             const attempt = await goalToolAttempt(workspaceControl, resolution, goalId, signal);
             const goalCommand =
@@ -3313,69 +3376,7 @@ class ScopedController {
         } finally {
             finishMutation();
             finishOwner();
-            await releaseDelegation?.();
         }
-    }
-
-    /**
-    Attest, to the Router that owns the admitted coordinator, which goal
-    incarnation this delegation call was admitted under. Returns a refusal
-    message, or the release that clears the attestation once the last
-    concurrent call settles. Calls admitted under different incarnations never
-    overlap: the later one is refused so a delayed call cannot be stamped with a
-    replacement goal.
-    */
-    private async attestDelegation(scope: ChatgptGoalScope, goalId: string | null): Promise<string | (() => Promise<void>)> {
-        const unavailable = "Goal attribution for this delegation could not be established; retry.";
-        const admission = this.options.admission;
-        if (!admission) return unavailable;
-        let coordinator: string | undefined;
-        let socketPath: string;
-        try {
-            const provision = admission.provision(MCP_SERVER_XACPX, scope.role, scope.workspace, scope.session, "external");
-            const environment = { ...this.options.gatewayEnv, ...provision.env };
-            coordinator = environment.AUTODEV_XACPX_COORDINATOR_SESSION;
-            socketPath = resolveXacpxOrchestrationSocketPath(undefined, environment);
-        } catch {
-            return unavailable;
-        }
-        if (!coordinator) return unavailable;
-        const flight = this.delegationsInFlight.get(coordinator);
-        if (flight && flight.goalId !== goalId) {
-            return "A delegation admitted under a different goal is still being admitted; retry shortly.";
-        }
-        const entry = flight ?? { goalId, count: 0 };
-        entry.count++;
-        this.delegationsInFlight.set(coordinator, entry);
-        const release = async () => {
-            if (--entry.count > 0) return;
-            this.delegationsInFlight.delete(coordinator);
-            // Best effort: an unreachable Router leaves the binding to expire.
-            await requestWorkspaceCoordinator(
-                socketPath,
-                { method: XACPX_COORDINATOR_BIND_GOAL_METHOD, params: { coordinatorSession: coordinator } },
-                5000
-            );
-        };
-        // Registration is idempotent for the same workspace and is required
-        // before the Router accepts an attestation for a new coordinator.
-        const registered = await requestWorkspaceCoordinator(
-            socketPath,
-            { method: "coordinator.register_external", params: { coordinatorSession: coordinator, workspace: scope.workspace } },
-            10_000
-        );
-        const bound = isRecord(registered)
-            ? await requestWorkspaceCoordinator(
-                  socketPath,
-                  { method: XACPX_COORDINATOR_BIND_GOAL_METHOD, params: { coordinatorSession: coordinator, goalId } },
-                  10_000
-              )
-            : null;
-        if (!isRecord(bound) || bound.bound !== true) {
-            await release();
-            return unavailable;
-        }
-        return release;
     }
 
     busyForOwner(owner: string, canIgnoreSettledGoalResults = false): boolean {
@@ -3515,7 +3516,9 @@ function admitted(
             if (claims.role !== spec.role) return refuse(`This session's grant is for the ${claims.role} role, not ${spec.role}.`);
             // Neither a local signed grant nor any caller-supplied grant on an
             // external route is forwarded to the backend.
-            const { [SESSION_GRANT_META_KEY]: _grant, ...forwardedMeta } = meta;
+            // Nor is a caller-supplied execution context: only the gateway
+            // issues one, below, for an admitted delegation.
+            const { [SESSION_GRANT_META_KEY]: _grant, [EXECUTION_CONTEXT_META_KEY]: _context, ...forwardedMeta } = meta;
             const { workspace, session, role, runtimeSession } = claims;
             // A backend that holds mutable state of its own -- a browser, an
             // agent coordinator -- is provisioned per session, so one session
@@ -3526,6 +3529,11 @@ function admitted(
             const isAdmittedToolCall = message.method === TOOL_CALL_METHOD && typeof tool === "string" && spec.tools.includes(tool);
             const isMutation = typeof tool === "string" && isGoalWorkspaceMutation(spec.server, tool);
             const delegatedGoal = !isExternal && isAdmittedToolCall ? admission.resolveDelegatedGoal?.(claims) : null;
+            const coordinatorSession =
+                isAdmittedToolCall && spec.server === MCP_SERVER_XACPX && XACPX_DELEGATION_TOOLS.has(tool)
+                    ? admission.provision(spec.server, spec.role, workspace, scopeSession, isExternal ? "external" : "local").env
+                          ?.AUTODEV_XACPX_COORDINATOR_SESSION
+                    : undefined;
             return {
                 key: JSON.stringify([workspace, scopeSession ?? null]),
                 spec: () => provisioned(workspace, scopeSession),
@@ -3552,6 +3560,9 @@ function admitted(
                 ...(delegatedGoal && {
                     goalScope: delegatedGoal.scope,
                     delegatedGoalId: delegatedGoal.goalId
+                }),
+                ...(coordinatorSession && {
+                    delegation: { coordinatorSession, workspace, conversation: conversationDigest(conversationKey, claims) }
                 }),
                 message: { ...message, params: { ...parameters, _meta: forwardedMeta } }
             };
@@ -3586,8 +3597,7 @@ The result must match this specific private socket request.
 function requestWorkspaceCoordinator(
     socketPath: string,
     request: {
-        readonly method:
-            typeof XACPX_WORKSPACE_RETIRE_METHOD | typeof XACPX_COORDINATOR_BIND_GOAL_METHOD | "coordinator.register_external" | "task.list";
+        readonly method: typeof XACPX_WORKSPACE_RETIRE_METHOD | "task.list";
         readonly params: JsonRecord;
     },
     timeoutMs: number
@@ -3892,10 +3902,10 @@ export async function startChatgptBackendPool(
             const commandsAfterDelegation = await inspectGoalWorkspaceActivity(scope, isReadOnly);
             if (commandsAfterDelegation) return commandsAfterDelegation;
             if (!isReadOnly && goals && goal) {
-                const latestFailure = latestFailedValidatorTask(structured.tasks, scope.workspace, goal.createdAt);
+                const latestFailure = latestFailedValidatorTask(structured.tasks, scope.workspace, goal.id);
                 if (latestFailure) recordGoalValidatorFailure(goals, scope, goal.id, latestFailure);
             }
-            const providerBlocker = latestTaskAllocationBlocker(structured.tasks, scope.workspace);
+            const providerBlocker = goal ? latestTaskAllocationBlocker(structured.tasks, scope.workspace, goal.id) : null;
             return providerBlocker ? { busy: false, providerBlocker } : { busy: false };
         } catch {
             return unavailable;

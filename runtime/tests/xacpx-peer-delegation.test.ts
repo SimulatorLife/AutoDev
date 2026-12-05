@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { appendFileSync, closeSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeSync } from "node:fs";
 import { createServer as createHttpServer, type Server as HttpServer } from "node:http";
-import { type AddressInfo, createConnection } from "node:net";
+import type { AddressInfo } from "node:net";
 import path from "node:path";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
@@ -45,50 +45,10 @@ import { ExecutorCleanupFailure } from "../src/xacpx/executor-supervisor.ts";
 import { XacpxSessionManager } from "../src/xacpx/manager.ts";
 import { startXacpxOrchestrationIpcServer, type XacpxPeerRequestRecord, type XacpxPeerWatchResult } from "../src/xacpx/orchestration-ipc.ts";
 import { boundPeerResult, sanitizePeerCompletionError } from "../src/xacpx/peer-delegation.ts";
+import { createScriptedAcpManager, rpcOk, sendIpc } from "./support/xacpx-ipc.ts";
 
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 ensureLocalAdmission(process.env.CODEX_HOME!);
-
-interface RpcReply {
-    readonly id: string;
-    readonly ok: boolean;
-    readonly result?: unknown;
-    readonly error?: { readonly code: string; readonly message: string };
-}
-
-async function sendIpc(socketPath: string, method: string, parameters: Record<string, unknown>): Promise<RpcReply> {
-    const socket = createConnection(socketPath);
-    try {
-        await once(socket, "connect");
-        const response = new Promise<RpcReply>((resolve, reject) => {
-            let buffer = "";
-            socket.setEncoding("utf8");
-            socket.on("data", (chunk: string) => {
-                buffer += chunk;
-                const newline = buffer.indexOf("\n");
-                if (newline === -1) return;
-                try {
-                    resolve(JSON.parse(buffer.slice(0, newline)) as RpcReply);
-                } catch (error) {
-                    reject(error);
-                }
-            });
-            socket.once("error", reject);
-            socket.once("end", () => reject(new Error("IPC socket closed before reply")));
-            socket.setTimeout(10_000, () => reject(new Error(`IPC timed out: ${method}`)));
-        });
-        socket.write(`${JSON.stringify({ id: `${method}-${Date.now()}`, method, params: parameters })}\n`);
-        return await response;
-    } finally {
-        socket.destroy();
-    }
-}
-
-async function rpcOk<T>(socketPath: string, method: string, parameters: Record<string, unknown>): Promise<T> {
-    const reply = await sendIpc(socketPath, method, parameters);
-    assert.equal(reply.ok, true, `${method} failed: ${reply.error?.message}`);
-    return reply.result as T;
-}
 
 async function waitForCoordinatorRecovery(inspect: () => { readonly quarantined: boolean }, timeoutMs: number): Promise<void> {
     const deadline = performance.now() + timeoutMs;
@@ -98,57 +58,17 @@ async function waitForCoordinatorRecovery(inspect: () => { readonly quarantined:
     assert.equal(inspect().quarantined, false, "automatic receipt recovery did not complete");
 }
 
-function createScriptedAcpManager(
-    onPrompt: (prompt: string, sessionId: string) => Promise<string>,
-    options: {
-        stopReason?: "end_turn" | "refusal";
-        onClose?: (sessionId: string) => Promise<void>;
-    } = {}
-): XacpxSessionManager {
-    let counter = 0;
-    return new XacpxSessionManager({
-        acpTransportFactory: () => ({
-            target: new AgentApp({ name: "peer-fixture-acp" })
-                .onRequest(AGENT_METHODS.initialize, async () => ({
-                    protocolVersion: PROTOCOL_VERSION,
-                    agentCapabilities: { loadSession: false }
-                }))
-                .onRequest(AGENT_METHODS.session_new, async () => {
-                    counter += 1;
-                    return { sessionId: `acp-peer-${counter}` };
-                })
-                .onRequest(AGENT_METHODS.session_prompt, async ({ params, client }) => {
-                    const text = params.prompt.map((block) => (block.type === "text" ? block.text : "")).join("");
-                    const reply = await onPrompt(text, params.sessionId);
-                    await client.notify("session/update", {
-                        sessionId: params.sessionId,
-                        update: {
-                            sessionUpdate: "agent_message_chunk",
-                            content: { type: "text", text: reply }
-                        }
-                    });
-                    return { stopReason: options.stopReason ?? "end_turn" };
-                })
-                .onRequest(AGENT_METHODS.session_close, async ({ params }) => {
-                    await options.onClose?.(params.sessionId);
-                    return {};
-                })
-        })
-    });
-}
-
 async function spawnWorker(
     socketPath: string,
     coordinatorSession: string,
     role: string,
-    cwd: string,
-    task = "init worker"
+    cwd: string
 ): Promise<{ taskId: string; workerSession: string }> {
     const created = await rpcOk<{ taskId: string; workerSession: string }>(socketPath, "delegate.request", {
         sourceHandle: coordinatorSession,
         targetAgent: role,
         cwd,
-        task
+        task: "init worker"
     });
     const watched = await rpcOk<{ status: string; task: { status: string } }>(socketPath, "task.watch", {
         coordinatorSession,
@@ -2083,9 +2003,9 @@ test("workspace switch requires owner-acknowledged idle close even when MCP task
     const meta = { "openai/session": raw };
     // Deliberately insufficient frontend evidence: no visible active tasks.
     // The real Router, not this MCP list fixture, owns the recovery decision.
-    const backend = `
+    const backend = String.raw`
     const readline = require("node:readline");
-    const send = (id, result) => process.stdout.write(JSON.stringify({jsonrpc:"2.0",id,result})+"\\n");
+    const send = (id, result) => process.stdout.write(JSON.stringify({jsonrpc:"2.0",id,result})+"\n");
     readline.createInterface({input:process.stdin}).on("line", line => {
       const req = JSON.parse(line);
       if (req.method === "initialize") send(req.id,{protocolVersion:req.params.protocolVersion,serverInfo:{name:"fixture",version:"1"},capabilities:{tools:{}}});
@@ -2232,65 +2152,14 @@ test("workspace switch requires owner-acknowledged idle close even when MCP task
             retired.close();
         }
     } finally {
-        await client.close().catch(() => undefined);
+        try {
+            await client.close();
+        } catch {
+            // The client may already be disconnected.
+        }
         await pool?.close();
         await proxy.close();
         await ipc?.close();
-        rmSync(root, { recursive: true, force: true });
-    }
-});
-
-test("gateway goal attestation stamps task records at admission and persists across restart", async () => {
-    const root = realpathSync(createShortTemporaryDirectory("adxg-", DAEMON_SOCKET_RESERVED_BYTES));
-    const workspace = path.join(root, "workspace");
-    const journal = path.join(root, "journal");
-    const socketPath = path.join(root, "ipc.sock");
-    mkdirSync(workspace);
-    const coordinatorSession = "goal-attestation-fixture";
-    const goalA = "11111111-1111-4111-8111-111111111111";
-    const goalB = "22222222-2222-4222-8222-222222222222";
-    const start = () =>
-        startXacpxOrchestrationIpcServer({
-            socketPath,
-            manager: createScriptedAcpManager(async () => "DONE"),
-            repositoryRoot: REPO_ROOT,
-            coordinatorJournalDirectory: journal
-        });
-    let ipc = await start();
-    try {
-        // Attestation requires a registered coordinator and a valid goal ID.
-        assert.equal((await sendIpc(socketPath, "coordinator.bind_goal", { coordinatorSession, goalId: goalA })).ok, false);
-        await rpcOk(socketPath, "coordinator.register_external", { coordinatorSession, workspace });
-        assert.equal((await sendIpc(socketPath, "coordinator.bind_goal", { coordinatorSession, goalId: "not-a-uuid" })).ok, false);
-
-        const delegate = async () => (await spawnWorker(socketPath, coordinatorSession, "explorer", workspace)).taskId;
-        const taskGoal = async (taskId: string) =>
-            (await rpcOk<{ goalId?: string | null }>(socketPath, "task.get", { coordinatorSession, taskId })).goalId;
-
-        const unattested = await delegate();
-        await rpcOk(socketPath, "coordinator.bind_goal", { coordinatorSession, goalId: goalA });
-        const underA = await delegate();
-        await rpcOk(socketPath, "coordinator.bind_goal", { coordinatorSession, goalId: goalB });
-        const underB = await delegate();
-        await rpcOk(socketPath, "coordinator.bind_goal", { coordinatorSession, goalId: null });
-        const nonGoal = await delegate();
-        await rpcOk(socketPath, "coordinator.bind_goal", { coordinatorSession });
-        const cleared = await delegate();
-
-        assert.equal(await taskGoal(unattested), undefined);
-        assert.equal(await taskGoal(underA), goalA);
-        assert.equal(await taskGoal(underB), goalB);
-        assert.equal(await taskGoal(nonGoal), null);
-        assert.equal(await taskGoal(cleared), undefined);
-
-        await ipc.close();
-        ipc = await start();
-        await rpcOk(socketPath, "coordinator.register_external", { coordinatorSession, workspace });
-        assert.equal(await taskGoal(underA), goalA);
-        assert.equal(await taskGoal(nonGoal), null);
-        assert.equal(await taskGoal(unattested), undefined);
-    } finally {
-        await ipc.close();
         rmSync(root, { recursive: true, force: true });
     }
 });

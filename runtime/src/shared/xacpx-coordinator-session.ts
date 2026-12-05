@@ -5,18 +5,6 @@ Private gateway-to-Router retirement RPC; older workers must reject it.
 */
 export const XACPX_WORKSPACE_RETIRE_METHOD = "coordinator.retire_workspace";
 
-/**
-Private gateway-to-Router attestation of the goal incarnation a delegation was
-admitted under; the next `delegate.request` stamps its task record with it.
-*/
-export const XACPX_COORDINATOR_BIND_GOAL_METHOD = "coordinator.bind_goal";
-/**
-A binding outlives its in-flight delegation call only by this bound; the
-gateway clears it as soon as the last call settles.
-*/
-export const GOAL_BINDING_TTL_MS = 60_000;
-export const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
-
 const RESET_SUFFIX_PATTERN = /:reset-\d+$/u;
 const READ_ONLY_XACPX_METHODS = new Set(["task.get", "task.list", "task.watch", "agent.list", "peer.list", "peer.get", "peer.watch"]);
 
@@ -77,7 +65,6 @@ export function orchestrationCoordinatorSession(method: string | undefined, para
             return sessionId(filter.coordinatorSession);
         }
         case XACPX_WORKSPACE_RETIRE_METHOD:
-        case XACPX_COORDINATOR_BIND_GOAL_METHOD:
         case "coordinator.close":
         case "coordinator.unregister_external": {
             return sessionId(parameters.coordinatorSession ?? parameters.sourceHandle);

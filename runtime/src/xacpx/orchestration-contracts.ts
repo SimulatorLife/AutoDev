@@ -15,6 +15,8 @@ boundary instead of silently writing an unreadable journal.
 
 import { z } from "zod";
 
+import { xacpxTaskProvenanceSchema } from "../shared/execution-context.ts";
+
 export const xacpxTaskStatusSchema = z.enum([
     "needs_confirmation",
     "queued",
@@ -67,10 +69,10 @@ export const xacpxTaskRecordSchema = z
         cancelRequestedAt: z.string().optional(),
         cancelCompletedAt: z.string().optional(),
         groupId: z.string().optional(),
-        // Goal incarnation attested by the gateway when the delegation was
-        // admitted. `null`: admitted with no active goal. Absent: never
-        // observed (legacy record or a delegation without live attestation).
-        goalId: z.string().uuid().nullable().optional(),
+        // Gateway-attested admission context (`shared/execution-context.ts`).
+        // Absent: never attested -- a legacy record or a caller without a
+        // gateway context -- and reported as unattributed, never inferred.
+        provenance: xacpxTaskProvenanceSchema.optional(),
         ephemeralWorkerSession: z.boolean().optional(),
         eventSeq: z.number().int().positive(),
         events: z.array(xacpxTaskEventSchema)

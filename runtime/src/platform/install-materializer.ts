@@ -158,6 +158,8 @@ export const RUNTIME_MODULES = [
     "runtime/src/shared/runtime-secrets.ts",
     "runtime/src/shared/private-service-files.ts",
     "runtime/src/shared/local-admission.ts",
+    "runtime/src/shared/signed-token.ts",
+    "runtime/src/shared/execution-context.ts",
     "runtime/src/shared/runtime-source-root.ts",
     "runtime/src/shared/installed-skills.ts",
     "runtime/src/shared/mcp-headers.ts",

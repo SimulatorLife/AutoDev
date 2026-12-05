@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { appendFileSync, mkdirSync, mkdtempDisposableSync, realpathSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
@@ -317,6 +317,13 @@ test("goal delegation exposes exact-session task metadata from the Router journa
         eventSeq: 1,
         events: []
     };
+    const admittedUnder = (goalId: string | null) => ({
+        operationId: randomUUID(),
+        operationIndex: 0,
+        admittedAt: goal.createdAt,
+        conversation: null,
+        goal: goalId ? { id: goalId, revision: 0 } : null
+    });
     const beforeGoal = new Date(Date.parse(goal.createdAt) - 1).toISOString();
     const nextUpdate = new Date(Date.parse(goal.createdAt) + 1).toISOString();
     const journal = openXacpxCoordinatorJournal(journalRoot, coordinator, workspace);
@@ -338,10 +345,10 @@ test("goal delegation exposes exact-session task metadata from the Router journa
                 // Same timestamp and workspace as the goal, but no attestation,
                 // an observed non-goal delegation, or a replacement incarnation.
                 { ...task, taskId: "unattested-same-time-task" },
-                { ...task, taskId: "observed-non-goal-task", goalId: null },
-                { ...task, taskId: "replacement-goal-task", goalId: "00000000-0000-4000-8000-000000000000" },
-                { ...task, taskId: "goal-task-2", goalId: goal.id, status: "completed", updatedAt: nextUpdate, cwd: nested },
-                { ...task, goalId: goal.id }
+                { ...task, taskId: "observed-non-goal-task", provenance: admittedUnder(null) },
+                { ...task, taskId: "replacement-goal-task", provenance: admittedUnder(randomUUID()) },
+                { ...task, taskId: "goal-task-2", provenance: admittedUnder(goal.id), status: "completed", updatedAt: nextUpdate, cwd: nested },
+                { ...task, provenance: admittedUnder(goal.id) }
             ]
         });
         otherJournal.save({

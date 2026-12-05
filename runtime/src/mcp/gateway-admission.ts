@@ -19,6 +19,7 @@ import path from "node:path";
 import { isPathWithin } from "@simulatorlife/autodev-data/files";
 
 import { autodevHome } from "../shared/autodev-home.ts";
+import { taskGoalAttribution } from "../shared/execution-context.ts";
 import { roleContract } from "../shared/execution-contract.ts";
 import { localAdmissionPaths, mcpGatewayDirectory, readLocalAdmission, readLocalAdmissionKey } from "../shared/local-admission.ts";
 import { assertPrivateDirectory, ensurePrivateDirectory, privateRead } from "../shared/private-service-files.ts";
@@ -200,7 +201,7 @@ export function createGatewayAdmission(context: GatewayAdmissionContext): Gatewa
                     task.workerSession === claims.session &&
                     task.role === claims.role &&
                     task.cwd === claims.workspace &&
-                    task.goalId === goal.id
+                    taskGoalAttribution(task, goal.id) === "associated"
             );
             return ownsRunningTask ? { scope, goalId: goal.id } : null;
         } catch {

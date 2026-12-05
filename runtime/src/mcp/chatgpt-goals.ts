@@ -676,6 +676,10 @@ export function workspaceExclusionKey(exclusions: readonly ExcludedInput[] | und
 }
 
 export interface ChatgptGoalProviderBlocker {
+    /**
+  The goal incarnation the failed task was admitted under (its provenance).
+  */
+    readonly goalId: string;
     readonly startedAt: string;
     readonly observedAt: string;
     readonly limitReached?: true;
@@ -1469,7 +1473,7 @@ function newProviderBlocker(goal: ChatgptGoal, blocker: ChatgptGoalProviderBlock
     const started = Date.parse(blocker.startedAt);
     const observed = Date.parse(blocker.observedAt);
     const previous = goal.lastProviderBlockerAt ? Date.parse(goal.lastProviderBlockerAt) : -Infinity;
-    return started >= Date.parse(goal.createdAt) && observed >= started && observed <= now && observed > previous ? blocker : null;
+    return blocker.goalId === goal.id && observed >= started && observed <= now && observed > previous ? blocker : null;
 }
 
 function stopGoalBeforeDispatch(

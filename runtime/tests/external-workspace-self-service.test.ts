@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdirSync, mkdtempDisposableSync, readFileSync, realpathSync, symlinkSync, truncateSync, unlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
@@ -1660,11 +1660,12 @@ test("SDK goal continuation fails closed when delegated work is active or unobse
             resultText: "No independently observed check results",
             createdAt: (await getGoal()).createdAt,
             updatedAt: new Date().toISOString(),
+            provenance: admittedUnder((await getGoal()).id),
             eventSeq: 1,
             events: []
         };
-        const observeValidator = async (status: "completed" | "failed") => {
-            writeFileSync(validatorResult, JSON.stringify({ task: { ...validator, status } }));
+        const observeValidator = async (status: "completed" | "failed", task: Record<string, unknown> = validator) => {
+            writeFileSync(validatorResult, JSON.stringify({ task: { ...task, status } }));
             await delegationClient.callTool({
                 name: "task_get",
                 arguments: { taskId: validator.taskId },
@@ -1673,6 +1674,14 @@ test("SDK goal continuation fails closed when delegated work is active or unobse
             return (await getGoal()).verifiedChecks.filter((check: { source: string }) => check.source === "gateway_xacpx_validator");
         };
         assert.deepEqual(await observeValidator("completed"), []);
+        // A failed validator admitted under another goal incarnation, or with
+        // no admission provenance at all, never fails this goal -- even with
+        // the same workspace and the goal's own creation timestamp.
+        const { provenance: _admitted, ...unattributedValidator } = validator;
+        const otherGoalAdmission = admittedUnder(randomUUID());
+        assert.deepEqual(await observeValidator("failed", { ...validator, taskId: "other-goal", provenance: otherGoalAdmission }), []);
+        assert.deepEqual(await observeValidator("failed", { ...validator, taskId: "no-goal", provenance: admittedUnder(null) }), []);
+        assert.deepEqual(await observeValidator("failed", { ...unattributedValidator, taskId: "unattributed" }), []);
         assert.partialDeepStrictEqual(await observeValidator("failed"), [{ outcome: "failed" }]);
         assert.equal((await observeValidator("failed")).length, 1);
         const reserve = (expectedRevision = 1) => call("request_goal_continuation", { expectedRevision });
@@ -1852,6 +1861,10 @@ test("SDK goal continuation fails closed when delegated work is active or unobse
             JSON.stringify({
                 tasks: [
                     { ...allocationFailure, workspace: f.projectB },
+                    // Another goal's (or an unattributed) allocation failure
+                    // never blocks this goal.
+                    { ...allocationFailure, taskId: "other-goal-allocation", provenance: otherGoalAdmission },
+                    { ...allocationFailure, taskId: "unattributed-allocation", provenance: undefined },
                     {
                         ...allocationFailure,
                         taskId: "prose-only-validator",
@@ -1952,17 +1965,21 @@ test("SDK goal continuation fails closed when delegated work is active or unobse
             taskId: "unpolled-validator",
             status: "failed",
             createdAt: approvalGoal.createdAt,
-            updatedAt: approvalGoal.createdAt
+            updatedAt: approvalGoal.createdAt,
+            provenance: admittedUnder(approvalGoal.id)
         };
         const approvalStart = Date.parse(approvalGoal.createdAt);
         writeFileSync(
             taskResults,
             JSON.stringify({
                 tasks: [
+                    // Created at the same instant as the replacement goal and
+                    // observed later, but admitted under the replaced one: its
+                    // provenance, not its timestamps, decides it is not this goal's.
                     {
                         ...currentValidatorFailure,
                         taskId: "validator-from-prior-goal",
-                        createdAt: new Date(approvalStart - 1).toISOString(),
+                        provenance: validator.provenance,
                         updatedAt: new Date(approvalStart + 1).toISOString()
                     },
                     currentValidatorFailure
@@ -2206,7 +2223,8 @@ test("[host] only a signed ACP worker running for the goal can contribute scoped
     seedPass(unrelated);
     seedPass(independent);
     const startedAt = store.get(parent).goal!.createdAt;
-    const task = (workerSession: string, cwd: string, role = "validator") => ({
+    const parentGoalId = store.get(parent).goal!.id;
+    const task = (workerSession: string, cwd: string, role = "validator", goalId: string | null = parentGoalId) => ({
         taskId: workerSession,
         workerSession,
         coordinatorSession: coordinator,
@@ -2222,6 +2240,7 @@ test("[host] only a signed ACP worker running for the goal can contribute scoped
         resultText: "",
         createdAt: startedAt,
         updatedAt: startedAt,
+        provenance: admittedUnder(goalId),
         eventSeq: 1,
         events: []
     });
@@ -2235,7 +2254,15 @@ test("[host] only a signed ACP worker running for the goal can contribute scoped
             mayHaveExecuted: false,
             groups: [],
             peers: [],
-            tasks: [task("root-validator", f.projectA), task("nested-validator", nested), task("nested-worker", nested, "worker")]
+            tasks: [
+                task("root-validator", f.projectA),
+                task("nested-validator", nested),
+                task("nested-worker", nested, "worker"),
+                // Running under this coordinator at the goal's own instant, but
+                // admitted under another incarnation or under none.
+                task("other-goal-validator", f.projectA, "validator", store.get(unrelated).goal!.id),
+                task("no-goal-validator", f.projectA, "validator", null)
+            ]
         });
         const pool = await startChatgptBackendPool(
             {
@@ -2287,6 +2314,8 @@ test("[host] only a signed ACP worker running for the goal can contribute scoped
             await verify("root-validator", f.projectA, coordinatorFor(unrelated));
             await verify("unlisted-validator", f.projectA, coordinator);
             await verify("nested-validator", nested, coordinator);
+            await verify("other-goal-validator", f.projectA, coordinator);
+            await verify("no-goal-validator", f.projectA, coordinator);
             assert.deepEqual(store.get(parent).goal?.verifiedChecks, []);
             await verify("root-validator", f.projectA, coordinator);
             assert.partialDeepStrictEqual(store.get(parent).goal?.verifiedChecks, [
@@ -2403,6 +2432,16 @@ test("[host] only a signed ACP worker running for the goal can contribute scoped
         journal.close();
     }
 });
+
+function admittedUnder(goalId: string | null) {
+    return {
+        operationId: randomUUID(),
+        operationIndex: 0,
+        admittedAt: new Date().toISOString(),
+        conversation: null,
+        goal: goalId ? { id: goalId, revision: 1 } : null
+    };
+}
 
 const GOAL_EVIDENCE_BACKEND = String.raw`
 const fs = require("node:fs");

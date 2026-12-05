@@ -599,7 +599,14 @@ Why an attempt was rejected, as a bounded category; the refusal's own
 message never reaches telemetry.
 */
 export type AgentLaunchRejection =
-    "invalid_request" | "invalid_role" | "workspace_denied" | "unknown_group" | "concurrency_limit" | "dispatch_refused";
+    | "invalid_request"
+    | "invalid_role"
+    | "workspace_denied"
+    | "unknown_group"
+    | "concurrency_limit"
+    | "dispatch_refused"
+    | "invalid_execution_context"
+    | "duplicate_operation";
 
 export interface RecordAgentLaunchStageOptions {
     /**

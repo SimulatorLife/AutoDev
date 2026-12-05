@@ -32,16 +32,16 @@ import { roleSystemPrompt } from "@simulatorlife/autodev-runtime/shared/role-sub
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
 import { AllocationUnavailableError } from "../router/routing.ts";
+import { operatorCodexHome } from "../shared/codex-login.ts";
+import { MAX_DELEGATION_OPERATION_TASKS, verifyDelegationContext, type XacpxTaskProvenance } from "../shared/execution-context.ts";
 import { hasRoleContract, roleContract } from "../shared/execution-contract.ts";
+import { readLocalAdmission } from "../shared/local-admission.ts";
 import {
-    GOAL_BINDING_TTL_MS,
     isReadOnlyXacpxRpc,
     isSameXacpxCoordinatorSession,
     orchestrationCoordinatorSession,
     orchestrationPeerRequestId,
     stableXacpxCoordinatorSession,
-    UUID_PATTERN,
-    XACPX_COORDINATOR_BIND_GOAL_METHOD,
     XACPX_WORKSPACE_RETIRE_METHOD
 } from "../shared/xacpx-coordinator-session.ts";
 import type { XacpxOperatorRecoveryRequest } from "../shared/xacpx-recovery-contract.ts";
@@ -124,6 +124,12 @@ export interface XacpxOrchestrationIpcOptions {
   Router worker forwards it so its generation is not retired under them.
   */
     readonly onActiveOperationsChanged?: (count: number) => void;
+    /**
+  The gateway admission secret delegation execution contexts are verified
+  with; defaults to the installation's local admission secret, read per
+  delegation so a gateway installed after the Router started is honoured.
+  */
+    readonly executionContextSecret?: () => string | null;
 }
 
 export interface XacpxOrchestrationIpcHandle {
@@ -195,12 +201,10 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
     const maxConcurrent = options.maxConcurrentChildrenPerCoordinator ?? DEFAULT_MAX_CONCURRENT_CHILDREN;
     const repositoryRoot = options.repositoryRoot ?? resolveRuntimeSourceRoot(import.meta.dirname, options.env?.AUTODEV_REPO_ROOT);
     const environment = options.env ?? process.env;
+    const executionContextSecret = options.executionContextSecret ?? (() => readLocalAdmission(operatorCodexHome(environment))?.secret ?? null);
     const globalWorkspaceRoot = options.authorizedWorkspaceRoot?.trim() || null;
 
     const coordinators = new Map<string, RegisteredCoordinator>();
-    // Gateway-attested goal incarnation per coordinator, valid only while the
-    // gateway keeps an admitted delegation call in flight.
-    const goalBindings = new Map<string, { readonly goalId: string | null; readonly expiresAt: number }>();
     const tasks = new Map<string, XacpxTaskRecord>();
     const latestTaskByWorker = new Map<string, XacpxTaskRecord>();
     const groups = new Map<string, XacpxGroupRecord>();
@@ -1153,24 +1157,6 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
                 };
             }
 
-            case XACPX_COORDINATOR_BIND_GOAL_METHOD: {
-                // Private gateway RPC: the gateway alone attests which goal
-                // incarnation a delegation was admitted under. Tool-visible
-                // delegate parameters are never consulted for it.
-                if (!coordinatorSession || !coordinators.has(coordinatorSession)) {
-                    throw new OrchestrationRpcError("ORCHESTRATION_INVALID_REQUEST", "Managed XACPX coordinator is not registered.");
-                }
-                const goalId = parameters.goalId;
-                if (goalId === undefined) {
-                    goalBindings.delete(coordinatorSession);
-                } else if (goalId === null || (typeof goalId === "string" && UUID_PATTERN.test(goalId))) {
-                    goalBindings.set(coordinatorSession, { goalId, expiresAt: Date.now() + GOAL_BINDING_TTL_MS });
-                } else {
-                    throw new OrchestrationRpcError("ORCHESTRATION_INVALID_REQUEST", "goalId must be a UUID, null or absent.");
-                }
-                return { coordinatorSession, bound: goalId !== undefined };
-            }
-
             case XACPX_WORKSPACE_RETIRE_METHOD:
             case "coordinator.close":
             case "coordinator.unregister_external": {
@@ -1253,7 +1239,6 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
                     mayHaveExecuted.delete(coordinatorSession);
                 }
                 const isExisted = coordinators.delete(coordinatorSession);
-                goalBindings.delete(coordinatorSession);
                 return {
                     coordinatorSession,
                     closed: isExisted
@@ -1333,6 +1318,47 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
                     }
                 }
 
+                // Trusted admission context: verified here, persisted with the
+                // task record below, before any worker turn is dispatched.
+                let provenance: XacpxTaskProvenance | undefined;
+                if (parameters.executionContext !== undefined) {
+                    const secret = executionContextSecret();
+                    const claims = secret ? verifyDelegationContext(secret, parameters.executionContext) : null;
+                    const operationIndex = parameters.operationIndex ?? 0;
+                    const isOperationIndex =
+                        typeof operationIndex === "number" &&
+                        Number.isSafeInteger(operationIndex) &&
+                        operationIndex >= 0 &&
+                        operationIndex < MAX_DELEGATION_OPERATION_TASKS;
+                    if (
+                        !isOperationIndex ||
+                        !claims ||
+                        stableXacpxCoordinatorSession(claims.coordinatorSession) !== coordinatorSession ||
+                        !isPathWithin(claims.workspace, validatedCwd)
+                    ) {
+                        throw refuse(
+                            "invalid_execution_context",
+                            "The delegation's execution context is missing, expired or not valid for this coordinator and workspace."
+                        );
+                    }
+                    const isReplayed = tasks
+                        .values()
+                        .some((task) => task.provenance?.operationId === claims.operationId && task.provenance.operationIndex === operationIndex);
+                    if (isReplayed) {
+                        throw refuse(
+                            "duplicate_operation",
+                            "This delegation operation already admitted a task; a repeated request cannot start another."
+                        );
+                    }
+                    provenance = {
+                        operationId: claims.operationId,
+                        operationIndex,
+                        admittedAt: new Date().toISOString(),
+                        conversation: claims.conversation,
+                        goal: claims.goal
+                    };
+                }
+
                 if (activeChildCount(coordinatorSession) >= maxConcurrent) {
                     throw refuse(
                         "concurrency_limit",
@@ -1374,12 +1400,6 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
                 assertRecoveryScopeAllowed(coordinatorSession, delegateScope);
                 const now = new Date().toISOString();
                 const workspaceLabel = coordinators.get(coordinatorSession)?.workspace ?? path.basename(validatedCwd);
-                // Stamp the gateway-attested incarnation in the same synchronous
-                // step that creates the record, before any worker turn exists.
-                // No live attestation leaves the task unobserved (absent), never
-                // inferred.
-                const goalBinding = goalBindings.get(coordinatorSession);
-                const attestedGoalId = goalBinding && goalBinding.expiresAt > Date.now() ? goalBinding.goalId : undefined;
 
                 const taskRecord: XacpxTaskRecord = {
                     taskId,
@@ -1397,7 +1417,7 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
                     resultText: "",
                     createdAt: now,
                     updatedAt: now,
-                    ...(attestedGoalId !== undefined && { goalId: attestedGoalId }),
+                    ...(provenance && { provenance }),
                     ...(groupId && { groupId }),
                     ...(isParallel && { ephemeralWorkerSession: true }),
                     eventSeq: 1,
