@@ -9,8 +9,12 @@ workspace approvals, playtest targets, or router policy.
 Loaded with `--import` by every test script, before any test module, so
 each test process gets an isolated AutoDev state home and router state file
 unless the test explicitly supplies its own.
+
+The state this module creates belongs to the process that created it, so it
+is removed when that process ends. A test run leaves the operating system's
+temporary directory as it found it.
 */
-import { mkdtempSync, realpathSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -33,9 +37,34 @@ const liveCodexHome = join(liveHome, ".codex");
 const liveAutodevHome = join(liveHome, ".autodev");
 const isPreserveLiveEnvironment = process.env.AUTODEV_TEST_PRESERVE_STATE === "1";
 
+const isolatedDirectories: string[] = [];
+
+/**
+Create a private temporary directory that this process owns and removes.
+
+The directory is the process's own state: nothing outside it may read it, and
+nothing outlives the process that made it.
+*/
+function isolatedDirectory(prefix: string): string {
+    const template = join(tmpdir(), prefix);
+    const directory = realpathSync(mkdtempSync(template));
+    isolatedDirectories.push(directory);
+    return directory;
+}
+
+process.once("exit", () => {
+    for (const directory of [...isolatedDirectories].reverse()) {
+        try {
+            rmSync(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
+        } catch {
+            // A directory a child process still holds open cannot be removed
+            // here; it is left for the operating system to reclaim.
+        }
+    }
+});
+
 if (!isPreserveLiveEnvironment && (!process.env.CODEX_HOME?.trim() || isWithinOrEqual(liveCodexHome, process.env.CODEX_HOME))) {
-    const codexHomePrefix = join(tmpdir(), "autodev-test-codex-home-");
-    process.env.CODEX_HOME = realpathSync(mkdtempSync(codexHomePrefix));
+    process.env.CODEX_HOME = isolatedDirectory("autodev-test-codex-home-");
 }
 
 if (
@@ -50,7 +79,7 @@ if (
     !isPreserveLiveEnvironment &&
     (process.env.CODEX_ROUTER_STATE_FILE === undefined || isWithinOrEqual(liveCodexHome, process.env.CODEX_ROUTER_STATE_FILE))
 ) {
-    const routerStateDirectory = mkdtempSync(join(tmpdir(), "autodev-test-router-state-"));
+    const routerStateDirectory = isolatedDirectory("autodev-test-router-state-");
     process.env.CODEX_ROUTER_STATE_FILE = join(routerStateDirectory, "codex-router-state.json");
 }
 

@@ -138,6 +138,8 @@ be derived.
 
 Every Runtime and root test process loads `runtime/tests/support/isolate-autodev-state.ts` first (the `test` scripts pass it with `--import`). It gives the process its own `CODEX_HOME` and router state file, drops the live router bearer token, keeps Keychain access off, and removes every inherited `OTEL_EXPORTER_OTLP_*` variable. The last one matters because an agent session that runs the suite inherits the live OpenLIT receiver's endpoint and credential: a test that drives a real telemetry producer would otherwise export its fixtures into the operator's Usage history, where they read as agent output. A test that exercises export names its own endpoint or installs an in-memory exporter; none removes these variables itself. Run single files through the same preload (`node --import ./runtime/tests/support/isolate-autodev-state.ts --test <file>`).
 
+That isolated state belongs to the process that created it, and the process removes it when it ends. Every suite run used to leave two directories behind in the operating system's temporary directory -- one `CODEX_HOME` and one router state directory -- and a machine that runs the suites repeatedly accumulated them until the temporary directory held hundreds of thousands of entries. A test run now leaves the temporary directory as it found it.
+
 ## Changing the canonical source
 
 1. Edit the source under `.rulesync/`.
