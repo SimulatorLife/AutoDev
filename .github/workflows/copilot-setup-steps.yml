@@ -93,6 +93,13 @@ jobs:
           pnpm run lint:ci
 
       - name: Validate AutoDev tests
+        # The root suite's Rulesync check installs the pinned skill sources from
+        # GitHub, and an unauthenticated GitHub API allows 60 requests an hour
+        # per address. The automatic token raises the limit; the permissions
+        # here are read-only.
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           pnpm run typecheck
           pnpm test

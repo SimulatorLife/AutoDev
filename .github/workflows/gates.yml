@@ -87,8 +87,17 @@ jobs:
       # The root suite and every workspace suite. `--workspace-concurrency=1`
       # is the repository's own choice: the suites share temporary roots, and
       # running them at once has them collide.
+      #
+      # The root suite's Rulesync check installs the pinned skill sources from
+      # GitHub. An unauthenticated GitHub API allows 60 requests an hour per
+      # address, so a runner behind a shared address reaches that limit and the
+      # gate fails on the quota rather than on the code. The automatic token
+      # raises the limit, and the permissions here are read-only.
       - name: Test
         if: always()
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: pnpm test
 
       # Tests named `[host] ...` need what a confined command cannot have: a
@@ -97,6 +106,9 @@ jobs:
       # the Commands sandbox; this lane runs exactly those, unconfined.
       - name: Host integration tests
         if: always()
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: pnpm run test:host
 
   sandbox:
