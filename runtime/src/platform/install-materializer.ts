@@ -1801,6 +1801,9 @@ function applyClaudeDesktopMcpIfInstalled(options: MaterializeOptions): void {
     const result = writeClaudeDesktopMcpServers(configPath, servers);
     for (const name of result.preserved) writeLine(`Claude desktop MCP server left as the operator configured it: ${name}`);
     writeLine(`Claude desktop MCP servers projected onto the gateway adapter: ${result.written.join(", ")}`);
+    // The app reads its MCP configuration when it starts, so an install that
+    // changed it while the app was open is not loaded until the app restarts.
+    writeLine("restart the Claude app to load its MCP registrations (it reads them when it starts)");
 }
 
 function applyAntigravityIfInstalled(options: MaterializeOptions, skillsRoot: string): void {
