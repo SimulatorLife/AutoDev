@@ -76,7 +76,7 @@ a credential reference any more.
 | MiniMax Code desktop and `mcode` CLI | `~/.minimax/mcp.json` → `mcpServers` | gateway adapter | yes | yes | native client view | the desktop app's own `mcp list` shows six servers, all stdio through the gateway adapter and no URL server. Those six are exactly the orchestrator contract's server set (`filesystem`, `lsp`, `cocoindex-code`, `codegraphcontext`, `xacpx`, `commands`): the app's profile is derived from `roles.orchestrator.mcp`, so the four remote documentation servers are absent from it because the orchestrator does not hold them, not because the cut-over left them out. Its own tools were not callable from the session that read the listing, so no tool call was made through it |
 | Runtime-managed ACP sessions (Claude, Codex, MiniMax, Copilot, Antigravity) | native ACP `mcpServers` on `session/new` | gateway client under the session's own grant | yes | yes | outstanding | — |
 | Runtime-managed browser tester (Codex) | the base configuration's registration, enabled by the role | gateway client under the session's own grant | yes | outstanding | outstanding | the gateway provisions a browser backend per session, so one session never inherits another's browser state |
-| ChatGPT desktop app and chatgpt.com | no client configuration; the MCP app points at the role surface | authenticated gateway ingress | yes | yes | ingress surface yes | the local ingress endpoint was exercised directly (authentication, combined role-scoped tools, a call refused without a conversation identity), and the external ingress is live: it forwarded 449 commands and acknowledged 221 notifications for the platform on 2026-12-04, and it re-registered its channel on the current generation at 08:32 on 2026-12-05; the ChatGPT app's own session was not driven by hand |
+| ChatGPT desktop app and chatgpt.com | no client configuration; the MCP app points at the role surface | authenticated gateway ingress | yes | yes | ingress surface yes | the local ingress endpoint was exercised directly (authentication, combined role-scoped tools, a call refused without a conversation identity), and the external ingress is live: `GET /control/chatgpt-tunnel` reports it configured, enabled and ready for the `orchestrator` role on the current generation; it forwarded 449 commands and acknowledged 221 notifications for the platform on 2026-12-04, and it re-registered its channel on the current generation at 08:32 on 2026-12-05; the ChatGPT app's own session was not driven by hand |
 | IDE hosts (VS Code, JetBrains, Cursor, Zed, Windsurf) | none | none | no | no | no | unsupported: no IDE MCP registration is produced, and a shared CLI projection is not treated as enrollment |
 
 ## Live evidence
@@ -95,8 +95,9 @@ through the client's own registration path.
 installation was refreshed today, and the gateway's own state records it: the
 generation directory `~/.codex/mcp-gateway/generation-UsPxPj` was written at
 08:29 local time with the new `backend-pool.json`, `supergateway.json` and the
-re-rendered LaunchAgent, and the gateway process (pid 54253) started at
-08:29:53. The earlier cut-over install of 2026-12-04 produced
+re-rendered LaunchAgent, and the gateway process (pid 54253,
+`cli/mcp-gateway-service.ts run`) started at 08:29:53. The earlier cut-over
+install of 2026-12-04 produced
 `generation-lz0FZs`; today's install carries this repository's fixes into the
 installed runtime. The clients' configuration now carries the cut-over:
 
@@ -138,7 +139,8 @@ readings of their effective configuration, not fixtures:
   `openaiDeveloperDocs`, `playtest`, `playwright`, `xacpx` — with no URL
   server and no bearer-token column. The operator's own `cua_repl` and
   `node_repl` entries are present and untouched. The projection is role-aware:
-  the seven servers the `orchestrator` contract holds are written
+  the six servers the `orchestrator` contract holds (`filesystem`, `commands`,
+  `lsp`, `cocoindex-code`, `codegraphcontext`, `xacpx`) are written
   `enabled = true`, and the ones it does not hold — the four remote
   documentation servers, `github`, `playwright` and `playtest` — are written
   `enabled = false`, so Codex does not even attempt them, while the roles that
@@ -152,9 +154,11 @@ readings of their effective configuration, not fixtures:
   `-32603: The AutoDev MCP gateway does not publish '…' for role
   'orchestrator'. Either the role's contract does not grant this server, or the
   gateway cannot serve it (for example because a backend credential is
-  missing). Run 'pnpm run install:autodev --check' to see which.` That is the
-  installed adapter's own wording, read back from the client's session: the
-  refusal now names both causes and points at the check that tells them apart.
+  missing). Run 'pnpm run install:autodev --check' to see which.` (the client
+  redacts the server name and the tail of the sentence in its own output, but
+  the two-cause wording is the installed adapter's, read back from a live
+  client session: the refusal names both causes and points at the check that
+  tells them apart).
   The root `orchestrator` role's contract does not hold those
   servers, and the gateway refuses them rather than serving a server the role
   does not hold. The four remote documentation servers are refused for the
@@ -295,8 +299,10 @@ in no key the operator holds.
 client is enabled (`~/.codex/chatgpt-tunnel/gateway.json`) and publishes the
 combined role surface — `http://127.0.0.1:3312/orchestrator/mcp` on the `main`
 channel — to OpenAI's control plane. Its own health answers `live` and `ready`,
-and its dispatcher's log records the traffic it carried on 2026-12-04, the
-generation it was written for at 15:51:23:
+and the Control API agrees on the current generation: `GET /control/chatgpt-tunnel`
+answers `configured: true`, `enabled: true`, `ready: true`, `roles:
+["orchestrator"]`. Its dispatcher's log records the traffic it carried on
+2026-12-04, the generation it was written for at 15:51:23:
 
 - 449 commands forwarded to the MCP server and 221 notifications acknowledged
   with the control plane that day, on the `main` channel, up to 16:25:55;
@@ -305,9 +311,10 @@ generation it was written for at 15:51:23:
   provided` and posted back to the control plane as an error rather than
   swallowed.
 
-The tunnel re-registered its channel on the generation that is running now at
-08:32 on 2026-12-05; no command had been forwarded through it yet at the time
-of writing, so the traffic figures above are the 2026-12-04 ones, not today's.
+Those figures are 2026-12-04's, and they are dated as such rather than
+presented as the current generation's traffic: the tunnel re-registered its
+channel on the generation that is running now at 08:32 on 2026-12-05, and its
+own traffic counters were not re-read afterwards.
 
 That refusal is a protocol fact, not an outage: the published surface is a
 stateful MCP endpoint, so a request that arrives before the session exists
@@ -402,10 +409,11 @@ so the local clients' traffic cannot depend on the external ingress.
   adapter.** The calls above are the client's own registration path, but they
   were issued directly rather than from a client's own session. A tool call
   made *inside* Claude Code, the Codex CLI or the MiniMax desktop app is
-  still outstanding, and this machine's account state is what blocks it:
-  `claude -p` answers `Failed to authenticate: OAuth session expired and
-  could not be refreshed`, and `codex exec` answers `You've hit your usage
-  limit. Upgrade to Pro … try again at Dec 10th, 2026 2:37 AM`. Both are the
+  still outstanding, and this machine's account state is what blocks it.
+  Re-checked on 2026-12-05: `claude -p` answers `Failed to authenticate: OAuth
+  session expired and could not be refreshed`, and `codex exec` answers
+  `You've hit your usage limit. Upgrade to Pro … try again at Dec 10th, 2026
+  2:37 AM` after the session and its hooks have started. Both are the
   operator's to restore — a re-login and a plan with headroom — not something
   the gateway or the installer can supply.
 - The **root `orchestrator` role holds no remote server**. That is the
