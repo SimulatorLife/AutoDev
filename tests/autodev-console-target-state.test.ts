@@ -9,6 +9,27 @@ const repositoryRoot = new URL("../", import.meta.url);
 const targetStatePath = new URL("docs/autodev-console-target-state.md", repositoryRoot);
 const migrationPath = new URL("docs/autodev-console-migration.md", repositoryRoot);
 
+/**
+The quote a markdown code span is written with.
+
+The tracker's sentences carry code spans, and the guard reads them as text
+rather than as a pattern, so the quote is a character here rather than an
+escape inside one.
+*/
+const QUOTE = "`";
+
+/**
+The number of tests a suite file declares.
+
+The tracker records how many of a suite's tests passed, so the count comes
+from the suite itself rather than from a number written beside it: a suite
+that grows has to be recorded as it grew, and the guard does not go stale.
+*/
+function suiteSize(relativePath: string): number {
+    const source = readFileSync(new URL(relativePath, repositoryRoot), "utf8");
+    return source.split("\n").filter((line) => line.startsWith("test(")).length;
+}
+
 // Structural helper: every canonical nav resource must be presented in the
 // target doc's resource surface. Resources may appear in tree (├── / └──)
 // form or as a bolded table heading; both count as canonical presentation.
@@ -538,11 +559,22 @@ test("canonical migration tracker records the current repository quality-gate ev
         /`TMPDIR=\/tmp pnpm test:root` reports [\s\S]{0,160}?\d+ failed \/ \d+ skipped/u,
         "the tracker must record the root suite result under the isolated-temp collision reproduction"
     );
-    assert.match(
-        migration,
-        /MCP launcher fixture selects a temp root outside any initialized CocoIndex project and passes 10\/10 under `TMPDIR=\/tmp`/u
+    // The tracker records how many of a suite's tests passed. That number is
+    // the suite's own size, so it is read from the suite: a suite that grows
+    // has to be recorded as it grew, and the guard stays true without anyone
+    // editing it.
+    const launcherSuite = suiteSize("tests/config/mcp-launcher.test.ts");
+    assert.ok(
+        migration.includes(
+            `MCP launcher fixture selects a temp root outside any initialized CocoIndex project and passes ${launcherSuite}/${launcherSuite} under ${QUOTE}TMPDIR=/tmp${QUOTE}`
+        ),
+        "the tracker must record the MCP launcher fixture result under the isolated-temp collision reproduction"
     );
-    assert.match(migration, /runtime manifest closure passes 30\/30/u);
+    const manifestSuite = suiteSize("tests/platform/runtime-manifest.test.ts");
+    assert.ok(
+        migration.includes(`runtime manifest closure passes ${manifestSuite}/${manifestSuite}`),
+        "the tracker must record the runtime manifest closure result"
+    );
 
     // p25 acceptance must record concrete OpenLIT patch-level evidence, not a
     // bare "p25" mention: the patch-application suite result, the patched
