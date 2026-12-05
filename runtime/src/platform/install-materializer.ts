@@ -1,6 +1,7 @@
 import {
     chmodSync,
     closeSync,
+    existsSync,
     lstatSync,
     mkdirSync,
     mkdtempSync,
@@ -15,7 +16,7 @@ import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 
 import { RuleSyncRepository } from "@simulatorlife/autodev-data";
-import { atomicWriteSync } from "@simulatorlife/autodev-data/files";
+import { atomicWriteSync, parseJsoncObject } from "@simulatorlife/autodev-data/files";
 import {
     parseTomlFile,
     renderAgentDirectory,
@@ -1788,6 +1789,20 @@ function renderGlobalMcpIfNeeded(options: MaterializeOptions): void {
         );
 }
 
+function applyClaudeDesktopMcpIfInstalled(options: MaterializeOptions): void {
+    // The Claude desktop app reads its own configuration file, not Claude
+    // Code's, and it is not a RuleSync target. Its MCP registrations are
+    // projected here from the same canonical declaration every other client
+    // is projected from, so the desktop app reaches its backends through the
+    // shared gateway as well.
+    if (!isClaudeDesktopInstalled(options.home)) return;
+    const configPath = claudeDesktopConfigPath(options.home);
+    const servers = renderClaudeDesktopMcpServers(options.repositoryRoot);
+    const result = writeClaudeDesktopMcpServers(configPath, servers);
+    for (const name of result.preserved) writeLine(`Claude desktop MCP server left as the operator configured it: ${name}`);
+    writeLine(`Claude desktop MCP servers projected onto the gateway adapter: ${result.written.join(", ")}`);
+}
+
 function applyAntigravityIfInstalled(options: MaterializeOptions, skillsRoot: string): void {
     if (options.materializeOnly || !findAgyBinary({ ...process.env, HOME: options.home }) || process.env.AUTODEV_SKIP_AGY_MCP === "1") return;
     updateAntigravityPermissions(
@@ -2049,6 +2064,240 @@ function approveCommandCatalogue(options: MaterializeOptions, runtimeHomes: read
     for (const approval of pending) writeErrorLine(pendingCommandCatalogueMessage(approval));
 }
 
+/*
+The Claude desktop app's own MCP configuration.
+*/
+/**
+The Claude desktop app's own MCP configuration. It does not read Claude
+Code's `~/.claude.json`: the app owns
+`$HOME/Library/Application Support/Claude/claude_desktop_config.json` and
+reads the `mcpServers` map from it. The app only starts servers it launches
+itself, so an entry with a URL and no command is skipped by the app.
+*/
+export const CLAUDE_DESKTOP_CONFIG_RELATIVE = path.join("Library", "Application Support", "Claude", "claude_desktop_config.json");
+
+/**
+The canonical declaration section that describes the desktop app's
+projection. RuleSync has no target for the desktop app, so the installer
+renders this section itself from the same `.rulesync/mcp.jsonc` source the
+other clients are projected from.
+*/
+export const CLAUDE_DESKTOP_MCP_TARGET = "claudedesktop";
+
+const MCP_SOURCE_RELATIVE = path.join(".rulesync", "mcp.jsonc");
+
+export interface ClaudeDesktopMcpServer {
+    readonly command: string;
+    readonly args: readonly string[];
+    readonly env?: Readonly<Record<string, string>>;
+}
+
+export type ClaudeDesktopMcpServers = Readonly<Record<string, ClaudeDesktopMcpServer>>;
+
+type JsonObject = Record<string, unknown>;
+
+function isJsonObject(value: unknown): value is JsonObject {
+    return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/**
+The desktop app's configuration file inside the given home directory.
+*/
+export function claudeDesktopConfigPath(home: string): string {
+    return path.join(home, CLAUDE_DESKTOP_CONFIG_RELATIVE);
+}
+
+/**
+Whether the Claude desktop app is installed on this machine. The app bundle
+is the authority; a configuration file without the bundle is left alone,
+because writing to it would only prepare a client that cannot run.
+*/
+export function isClaudeDesktopInstalled(home: string, appRoots: readonly string[] = ["/Applications", path.join(home, "Applications")]): boolean {
+    return appRoots.some((root) => existsSync(path.join(root, "Claude.app")));
+}
+
+function serverEntry(value: unknown): ClaudeDesktopMcpServer | null {
+    if (!isJsonObject(value)) return null;
+    const command = value.command;
+    if (typeof command !== "string" || command.length === 0) return null;
+    const arguments_ = Array.isArray(value.args) ? value.args.filter((entry): entry is string => typeof entry === "string") : [];
+    const environment = isJsonObject(value.env)
+        ? (Object.fromEntries(Object.entries(value.env).filter(([, entry]) => typeof entry === "string")) as Record<string, string>)
+        : undefined;
+    return environment === undefined ? { command, args: arguments_ } : { command, args: arguments_, env: environment };
+}
+
+/**
+The gateway-facing registrations the desktop app is enrolled with, rendered
+from the canonical declaration: the shared `mcpServers` map with this
+target's overrides applied (a `null` override removes a server). Only
+servers the app can launch itself are projected, because the app skips a
+server that has a URL and no command.
+*/
+export function renderClaudeDesktopMcpServers(repositoryRoot: string): ClaudeDesktopMcpServers {
+    const sourcePath = path.join(repositoryRoot, MCP_SOURCE_RELATIVE);
+    if (!existsSync(sourcePath)) throw new Error(`Missing canonical MCP declaration: ${sourcePath}`);
+    const parsed = parseJsoncObject(readFileSync(sourcePath, "utf8"), sourcePath);
+    const shared = isJsonObject(parsed.mcpServers) ? parsed.mcpServers : {};
+    const target = isJsonObject(parsed[CLAUDE_DESKTOP_MCP_TARGET]) ? parsed[CLAUDE_DESKTOP_MCP_TARGET] : undefined;
+    const overrides = target && isJsonObject(target.mcpServers) ? target.mcpServers : {};
+    const merged: Record<string, unknown> = { ...shared };
+    for (const [name, override] of Object.entries(overrides)) {
+        if (override === null) delete merged[name];
+        else merged[name] = override;
+    }
+    const servers: Record<string, ClaudeDesktopMcpServer> = {};
+    for (const name of Object.keys(merged).sort(compareStrings)) {
+        const entry = serverEntry(merged[name]);
+        if (entry) servers[name] = entry;
+    }
+    return servers;
+}
+
+function readConfigObject(configPath: string): JsonObject {
+    if (!existsSync(configPath)) return {};
+    let parsed: unknown;
+    try {
+        parsed = JSON.parse(readFileSync(configPath, "utf8"));
+    } catch {
+        throw new Error(`Claude desktop configuration is not readable JSON: ${configPath}`);
+    }
+    if (!isJsonObject(parsed)) throw new Error(`Claude desktop configuration is not a JSON object: ${configPath}`);
+    return parsed;
+}
+
+function isSameEntry(actual: unknown, expected: ClaudeDesktopMcpServer): boolean {
+    const entry = serverEntry(actual);
+    if (
+        !entry ||
+        entry.command !== expected.command ||
+        entry.args.length !== expected.args.length ||
+        entry.args.some((value, index) => value !== expected.args[index])
+    )
+        return false;
+    const actualEnvironment = entry.env ?? {};
+    const expectedEnvironment = expected.env ?? {};
+    const actualKeys = Object.keys(actualEnvironment).sort(compareStrings);
+    const expectedKeys = Object.keys(expectedEnvironment).sort(compareStrings);
+    if (actualKeys.length !== expectedKeys.length) return false;
+    return actualKeys.every((key, index) => key === expectedKeys[index] && actualEnvironment[key] === expectedEnvironment[key]);
+}
+
+export interface ClaudeDesktopMcpDrift {
+    /**
+    Managed servers that are absent from the file or differ from the projection.
+    */
+    readonly missing: readonly string[];
+    /**
+    Servers the operator configured themselves, left in place.
+    */
+    readonly foreign: readonly string[];
+}
+
+/**
+The drift between the desktop app's configuration file and the projection.
+*/
+export function claudeDesktopMcpDrift(configPath: string, expected: ClaudeDesktopMcpServers): ClaudeDesktopMcpDrift {
+    const config = readConfigObject(configPath);
+    const servers = isJsonObject(config.mcpServers) ? config.mcpServers : {};
+    const missing = Object.keys(expected)
+        .sort(compareStrings)
+        .filter((name) => {
+            const expectedServer = expected[name];
+            return !expectedServer || !isSameEntry(servers[name], expectedServer);
+        });
+    const foreign = Object.keys(servers)
+        .sort(compareStrings)
+        .filter((name) => !Object.hasOwn(expected, name));
+    return { missing, foreign };
+}
+
+export interface ClaudeDesktopMcpWriteResult {
+    /**
+    The managed servers written into the file.
+    */
+    readonly written: readonly string[];
+    /**
+    The operator's own servers, left untouched.
+    */
+    readonly preserved: readonly string[];
+}
+
+/**
+Project the gateway-facing registrations into the desktop app's own
+configuration file. Every other key in the file -- the app's preferences,
+its workspace paths -- is preserved, and so is any MCP server the operator
+configured themselves.
+*/
+export function writeClaudeDesktopMcpServers(configPath: string, servers: ClaudeDesktopMcpServers): ClaudeDesktopMcpWriteResult {
+    const config = readConfigObject(configPath);
+    const existing = isJsonObject(config.mcpServers) ? config.mcpServers : {};
+    const projected: JsonObject = {};
+    const preserved: string[] = [];
+    for (const [name, value] of Object.entries(existing)) {
+        if (Object.hasOwn(servers, name)) projected[name] = servers[name];
+        else {
+            projected[name] = value;
+            preserved.push(name);
+        }
+    }
+    for (const name of Object.keys(servers).sort(compareStrings)) {
+        if (!Object.hasOwn(projected, name)) projected[name] = servers[name];
+    }
+    config.mcpServers = projected;
+    atomicWriteSync(configPath, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
+    return { written: Object.keys(servers).sort(compareStrings), preserved: preserved.sort(compareStrings) };
+}
+
+export interface ClaudeDesktopMcpCheck {
+    /**
+    Whether the desktop app is installed on this machine, and therefore
+    enrolled at all.
+    */
+    readonly checked: boolean;
+    /**
+    Whether the app's configuration carries the projection.
+    */
+    readonly ok: boolean;
+    /**
+    The lines the installer reports: a managed server that is absent or
+    differs is drift, and a server the operator configured themselves is
+    reported and left in place.
+    */
+    readonly lines: readonly string[];
+}
+
+/**
+The read-only drift check for the desktop app's MCP registrations.
+*/
+export function claudeDesktopMcpCheck(options: {
+    readonly home: string;
+    readonly repositoryRoot: string;
+    readonly appRoots?: readonly string[];
+}): ClaudeDesktopMcpCheck {
+    if (!isClaudeDesktopInstalled(options.home, options.appRoots)) return { checked: false, ok: true, lines: [] };
+    const configPath = claudeDesktopConfigPath(options.home);
+    let expected: ClaudeDesktopMcpServers;
+    try {
+        expected = renderClaudeDesktopMcpServers(options.repositoryRoot);
+    } catch (error) {
+        return { checked: true, ok: false, lines: [`unreadable Claude desktop MCP projection: ${errorMessage(error)}`] };
+    }
+    let drift: ClaudeDesktopMcpDrift;
+    try {
+        drift = claudeDesktopMcpDrift(configPath, expected);
+    } catch (error) {
+        return { checked: true, ok: false, lines: [`unreadable Claude desktop configuration ${configPath}: ${errorMessage(error)}`] };
+    }
+    const lines: string[] = drift.foreign.map((name) => `Claude desktop MCP server left as the operator configured it: ${name}`);
+    if (drift.missing.length > 0) {
+        lines.push(`missing-or-drifted Claude desktop MCP servers: ${drift.missing.join(", ")}`);
+        return { checked: true, ok: false, lines };
+    }
+    lines.push(`ok Claude desktop MCP servers (${configPath})`);
+    return { checked: true, ok: true, lines };
+}
+
 export function materializeInstallation(options: MaterializeOptions): void {
     const hooks = path.join(options.codexHome, "hooks"),
         rules = path.join(options.codexHome, "rules"),
@@ -2094,6 +2343,7 @@ export function materializeInstallation(options: MaterializeOptions): void {
     ensureCodexAppMcpServerEnabled(options.codexHome);
     renderAndMaterializeContract(options.repositoryRoot, target);
     renderGlobalMcpIfNeeded(options);
+    applyClaudeDesktopMcpIfInstalled(options);
     applyAntigravityIfInstalled(options, skillsRoot);
     renderLaunchAgentsFor({
         repositoryRoot: options.repositoryRoot,

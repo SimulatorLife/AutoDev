@@ -301,6 +301,56 @@ function exhaustedProvider(
     });
 }
 
+test("omitted lanes remain scheduled across selective reads, restart and generation merge", () => {
+    const entry = exhaustedProvider("agy", "gemini", "gemini_weekly");
+    const candidate = { provider: "antigravity-gemini", model: "gemini-3-pro-high" };
+    const intervals = { agy: 2 * MINUTE, claude: CLAUDE_INTERVAL };
+    const poll = pollAfterRead([entry, RATE_LIMITED_CLAUDE, provider("codex")], NOW, intervals);
+    const original = poll.persistenceSnapshot();
+    assert.ok(poll.exclusion(candidate, NOW));
+
+    const omittedAt = NOW + 2 * MINUTE;
+    const omitted = poll.beginRead(omittedAt)!;
+    assert.deepEqual(omitted.plan.providers, ["agy", "codex"]);
+    omitted.accept(report([provider("codex")], new Date(omittedAt).toISOString()), omittedAt);
+    assert.equal(poll.exclusion(candidate, omittedAt), null);
+    assert.equal(poll.report?.providers.some((row) => row.provider === "agy"), false);
+
+    const restarted = fixturePoll(intervals);
+    assert.ok(restarted.restore(mergeQuotaPollPersistence(original, poll.persistenceSnapshot())));
+    assert.equal(restarted.exclusion(candidate, omittedAt), null);
+    const waitingAt = omittedAt + MINUTE;
+    const waiting = restarted.beginRead(waitingAt)!;
+    assert.deepEqual(waiting.plan.providers, ["codex"]);
+    assert.ok(waiting.plan.deferred.has("agy"));
+    waiting.accept(report([provider("codex")], new Date(waitingAt).toISOString()), waitingAt);
+    assert.equal(restarted.persistenceSnapshot().readAt.agy, omittedAt);
+
+    const retryAt = omittedAt + 2 * MINUTE;
+    const retry = restarted.beginRead(retryAt)!;
+    assert.ok(retry.plan.providers?.includes("agy"));
+    retry.accept(report([provider("codex")], new Date(retryAt).toISOString()), retryAt);
+    assert.equal(restarted.persistenceSnapshot().readAt.agy, retryAt);
+    assert.deepEqual(planAt(restarted, retryAt + MINUTE)?.providers, ["codex"]);
+
+    const recoveredAt = retryAt + 2 * MINUTE;
+    const recovered = restarted.beginRead(recoveredAt)!;
+    assert.ok(recovered.plan.providers?.includes("agy"));
+    recovered.accept(report([entry, provider("codex")], new Date(recoveredAt).toISOString()), recoveredAt);
+    assert.ok(restarted.exclusion(candidate, recoveredAt));
+});
+
+test("an empty report does not bypass the last attempted read interval", () => {
+    const poll = pollAfterRead([provider("claude")]);
+    const omittedAt = NOW + CLAUDE_INTERVAL;
+    poll.beginRead(omittedAt)!.accept(report([], new Date(omittedAt).toISOString()), omittedAt);
+    assert.deepEqual(poll.report?.providers, []);
+    const restarted = fixturePoll();
+    assert.ok(restarted.restore(poll.persistenceSnapshot()));
+    assert.equal(planAt(restarted, omittedAt + MINUTE), null);
+    assert.deepEqual(planAt(restarted, omittedAt + CLAUDE_INTERVAL), FULL_READ);
+});
+
 test("authoritative exhaustion excludes only the matching route and expires at the vendor deadline", () => {
     const reset = new Date(NOW + 88 * 60 * MINUTE).toISOString();
     const poll = pollAfterRead([exhaustedProvider("agy", "gemini", "gemini_weekly", reset)]);

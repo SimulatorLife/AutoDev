@@ -259,5 +259,15 @@
     "mcpServers": {
       "playtest": null
     }
+  },
+  // The Claude desktop app reads its own configuration file
+  // (`~/Library/Application Support/Claude/claude_desktop_config.json`) and
+  // does not read Claude Code's. RuleSync has no target for it, so the
+  // installer projects this section itself, from the same registrations every
+  // other client is projected from.
+  "claudedesktop": {
+    "mcpServers": {
+      "playtest": null
+    }
   }
 }

@@ -1,0 +1,134 @@
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import test from "node:test";
+
+import {
+    claudeDesktopConfigPath,
+    claudeDesktopMcpCheck,
+    claudeDesktopMcpDrift,
+    isClaudeDesktopInstalled,
+    renderClaudeDesktopMcpServers,
+    writeClaudeDesktopMcpServers
+} from "../src/platform/install-materializer.ts";
+import { compareStrings } from "../src/shared/sorting.ts";
+
+const repositoryRoot = path.resolve(import.meta.dirname, "../..");
+
+function withTemporaryHome(body: (home: string) => void): void {
+    const root = mkdtempSync(path.join(tmpdir(), "autodev-claude-desktop-"));
+    try {
+        body(root);
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
+}
+
+test("the desktop app's registrations are rendered from the canonical declaration", () => {
+    const servers = renderClaudeDesktopMcpServers(repositoryRoot);
+    assert.ok(Object.keys(servers).length > 0);
+    // The run-scoped server never reaches a global registration.
+    assert.equal(Object.hasOwn(servers, "playtest"), false);
+    for (const [name, server] of Object.entries(servers)) {
+        assert.equal(server.command, "bash", name);
+        assert.deepEqual(server.args, ["-lc", `exec "\${AUTODEV_HOME:-$HOME/.autodev}/hooks/run-autodev-mcp.sh" ${name}`], name);
+        // A registration names the gateway-facing adapter, never a backend.
+        assert.equal(Object.hasOwn(server, "url"), false, name);
+    }
+});
+
+test("the projection writes the adapter registrations and preserves the app's own keys", () => {
+    withTemporaryHome((home) => {
+        const configPath = claudeDesktopConfigPath(home);
+        mkdirSync(path.dirname(configPath), { recursive: true });
+        writeFileSync(
+            configPath,
+            JSON.stringify(
+                {
+                    preferences: { theme: "dark" },
+                    coworkUserFilesPath: "/Users/operator/Files",
+                    mcpServers: { "operator-server": { command: "node", args: ["/tmp/server.mjs"] } }
+                },
+                null,
+                2
+            )
+        );
+        const servers = renderClaudeDesktopMcpServers(repositoryRoot);
+        const result = writeClaudeDesktopMcpServers(configPath, servers);
+        assert.deepEqual(result.preserved, ["operator-server"]);
+        assert.deepEqual(result.written, Object.keys(servers).sort(compareStrings));
+        const written = JSON.parse(readFileSync(configPath, "utf8")) as Record<string, unknown>;
+        assert.deepEqual(written.preferences, { theme: "dark" });
+        assert.equal(written.coworkUserFilesPath, "/Users/operator/Files");
+        const projected = written.mcpServers as Record<string, { command: string; args: string[] }>;
+        assert.deepEqual(projected["operator-server"], { command: "node", args: ["/tmp/server.mjs"] });
+        for (const [name, server] of Object.entries(servers)) {
+            assert.equal(projected[name]?.command, server.command, name);
+            assert.deepEqual(projected[name]?.args, server.args, name);
+        }
+    });
+});
+
+test("a configuration file that is not readable JSON is reported rather than overwritten", () => {
+    withTemporaryHome((home) => {
+        const configPath = claudeDesktopConfigPath(home);
+        mkdirSync(path.dirname(configPath), { recursive: true });
+        writeFileSync(configPath, "{ not json");
+        assert.throws(() => writeClaudeDesktopMcpServers(configPath, renderClaudeDesktopMcpServers(repositoryRoot)), /not readable JSON/u);
+        assert.equal(readFileSync(configPath, "utf8"), "{ not json");
+    });
+});
+
+test("drift names the managed servers that are absent or differ", () => {
+    withTemporaryHome((home) => {
+        const configPath = claudeDesktopConfigPath(home);
+        const servers = renderClaudeDesktopMcpServers(repositoryRoot);
+        const names = Object.keys(servers).sort(compareStrings);
+        assert.deepEqual(claudeDesktopMcpDrift(configPath, servers).missing, names);
+        writeClaudeDesktopMcpServers(configPath, servers);
+        const drift = claudeDesktopMcpDrift(configPath, servers);
+        assert.deepEqual(drift.missing, []);
+        assert.deepEqual(drift.foreign, []);
+        // A server the operator added is left in place and reported.
+        const config = JSON.parse(readFileSync(configPath, "utf8")) as Record<string, unknown>;
+        const projected = config.mcpServers as Record<string, unknown>;
+        projected["operator-server"] = { command: "node", args: [] };
+        writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`);
+        const after = claudeDesktopMcpDrift(configPath, servers);
+        assert.deepEqual(after.missing, []);
+        assert.deepEqual(after.foreign, ["operator-server"]);
+    });
+});
+
+test("the desktop app is enrolled only when its application bundle is installed", () => {
+    withTemporaryHome((home) => {
+        const apps = path.join(home, "Applications");
+        assert.equal(isClaudeDesktopInstalled(home, [apps]), false);
+        mkdirSync(path.join(apps, "Claude.app"), { recursive: true });
+        assert.equal(isClaudeDesktopInstalled(home, [apps]), true);
+    });
+});
+
+test("the installer check reports the desktop app's registration drift", () => {
+    withTemporaryHome((home) => {
+        const applications = path.join(home, "Applications");
+        mkdirSync(path.join(applications, "Claude.app"), { recursive: true });
+        // The app is not enrolled until the installer has published it.
+        const before = claudeDesktopMcpCheck({ home, repositoryRoot, appRoots: [applications] });
+        assert.equal(before.checked, true);
+        assert.equal(before.ok, false);
+        assert.match(before.lines.join("\n"), /missing-or-drifted Claude desktop MCP servers/u);
+        writeClaudeDesktopMcpServers(claudeDesktopConfigPath(home), renderClaudeDesktopMcpServers(repositoryRoot));
+        const after = claudeDesktopMcpCheck({ home, repositoryRoot, appRoots: [applications] });
+        assert.equal(after.ok, true);
+        assert.match(after.lines.join("\n"), /ok Claude desktop MCP servers/u);
+    });
+    // A machine without the desktop app is not enrolled and not reported.
+    withTemporaryHome((home) => {
+        const result = claudeDesktopMcpCheck({ home, repositoryRoot, appRoots: [path.join(home, "Applications")] });
+        assert.equal(result.checked, false);
+        assert.equal(result.ok, true);
+        assert.deepEqual(result.lines, []);
+    });
+});

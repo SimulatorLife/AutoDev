@@ -40,6 +40,7 @@ import {
     resolveDependencyOptions
 } from "./dependencies.ts";
 import {
+    claudeDesktopMcpCheck,
     generateRepositoryRulesync,
     HOOKS,
     installedGlobalMcpTargets,
@@ -656,6 +657,19 @@ function checkObsoleteSkillPaths(paths: RunInstallPaths, failures: { value: numb
     }
 }
 
+/**
+The Claude desktop app's own MCP configuration. The app does not read Claude
+Code's file, so its registrations are projected by the installer and checked
+here: a managed server that is absent or differs is drift, while a server the
+operator configured themselves is reported and left in place.
+*/
+function checkClaudeDesktopMcp(paths: RunInstallPaths, failures: { value: number }): void {
+    const result = claudeDesktopMcpCheck({ home: paths.home, repositoryRoot: paths.repositoryRoot });
+    if (!result.checked) return;
+    for (const line of result.lines) writeLine(line);
+    if (!result.ok) failures.value = 1;
+}
+
 function checkAntigravityCli(paths: RunInstallPaths, failures: { value: number }): void {
     if (!findAgyBinary({ ...process.env, HOME: paths.home }) || process.env.AUTODEV_SKIP_AGY_MCP === "1") return;
     const home = paths.home;
@@ -894,6 +908,7 @@ export function runInstallCheck(overrides: InstallCheckOptions = {}): number {
         checkRulesync(paths, failures);
         checkOtelIngress(paths, failures);
         checkClaudeCodeTelemetry(paths, failures);
+        checkClaudeDesktopMcp(paths, failures);
         checkObsoleteSkillPaths(paths, failures);
         checkAntigravityCli(paths, failures);
         checkMcodeProfile(paths, failures);

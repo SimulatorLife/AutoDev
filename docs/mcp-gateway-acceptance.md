@@ -58,24 +58,25 @@ and a call on any other role is refused before a vendor is contacted.
 
 "installed" means the machine's own configuration already carries the
 gateway-mediated registration for that client, read back from the file that
-client reads. Since the cut-over (below) every managed client's configuration
-carries the adapter for **all** canonical servers, the four remote
-documentation servers included: no client configuration holds a vendor URL or
-a credential reference any more.
+client reads. Every managed client the installer has published to carries the
+adapter for **all** canonical servers, the four remote documentation servers
+included: no client configuration holds a vendor URL or a credential reference
+any more. The one client the installer has not published to yet is the Claude
+desktop app, whose projection is implemented but awaits an install (below).
 
 | Client | Registration the client reads | Mechanism | implemented | installed | live-verified | unsupported / outstanding |
 |---|---|---|---|---|---|---|
 | Codex CLI | `$CODEX_HOME/config.toml` → `[mcp_servers.*]` | gateway adapter | yes | yes | native client view + adapter call | `codex mcp list` shows every canonical server — the four remote documentation servers included — on the adapter, with no vendor URL and no bearer token; the projection writes the servers the `orchestrator` contract holds as `enabled = true` and the ones it does not hold as `enabled = false`; the operator's own `cua_repl` and `node_repl` are untouched; a real call through the adapter was served by the gateway (`commands` / `git_status`, `context7` / `resolve-library-id`, `exa` / `web_search_exa`) |
-| Codex desktop app | same `config.toml`, plus the bundled plugin's own `.mcp.json` | gateway adapter | yes | yes | outstanding | the desktop shell reads the same `$CODEX_HOME/config.toml` the installer writes, and the installer re-asserts the bundled plugin's own gates in its cache, so its registration surface is known from this repository; the shell itself was not exercised live. `codex_app` is a Codex-owned bundled plugin whose cache Codex rewrites; it is not an AutoDev backend and is outside the gateway's ownership |
+| Codex desktop app | same `config.toml`, plus the bundled plugin's own `.mcp.json` | gateway adapter | yes | yes | outstanding | the desktop shell reads the same `$CODEX_HOME/config.toml` the installer writes, and the installer re-asserts the bundled plugin's own gates in its cache, so its registration surface is known from this repository; the shell itself was not exercised live, and it cannot be on this machine while the Codex account is at its usage limit — the same limit that answers `codex exec`. `codex_app` is a Codex-owned bundled plugin whose cache Codex rewrites; it is not an AutoDev backend and is outside the gateway's ownership |
 | Claude Code | `~/.claude.json` → `mcpServers` | gateway adapter | yes | yes | native client yes | `claude mcp list` connects `filesystem`, `commands`, `lsp`, `cocoindex-code`, `codegraphcontext` and `xacpx` through the gateway (`✔ Connected`); the four remote documentation servers are now adapter registrations too, and the root `orchestrator` role is refused them because the orchestrator's contract does not hold them — the roles that do hold them served real calls (below) |
-| Claude desktop app | reads `~/.claude.json` | gateway adapter | yes | outstanding | outstanding | the desktop shell's own configuration read is not established in this repository — unlike the Codex desktop app, nothing here states which file it reads — so enrollment is not inferred from the CLI |
-| GitHub Copilot CLI | `~/.copilot/mcp-config.json` → `mcpServers` | gateway adapter | yes | yes | outstanding | the Copilot CLI is not installed on this machine, so only its configuration file was read — it carries the adapter for every canonical server |
+| Claude desktop app | `~/Library/Application Support/Claude/claude_desktop_config.json` → `mcpServers` | gateway adapter, projected by the installer | yes | no | outstanding | the desktop app does not read Claude Code's file: it owns `~/Library/Application Support/Claude/claude_desktop_config.json` and reads the `mcpServers` map from it — its own bundle names that file and refuses a server that has a URL and no command. RuleSync has no target for it, so the installer projects the canonical `claudedesktop` section into that file itself, preserving the app's other keys and any server the operator configured themselves; the projection is implemented (`runtime/src/platform/install-materializer.ts`, pinned by `runtime/tests/claude-desktop-mcp.test.ts`), and the read-only check reports the twelve managed servers as missing on this machine because the file still carries an empty `mcpServers` map — publishing it takes an install, which needs the operator's approval. The shell's own MCP view was not driven |
+| GitHub Copilot CLI | `~/.copilot/mcp-config.json` → `mcpServers` | gateway adapter | yes | yes | outstanding | the Copilot CLI is not on this machine — `command -v copilot` finds nothing — so only its configuration file was read; it carries the adapter for every canonical server |
 | GitHub Copilot app | VS Code extension configuration | none | no | no | no | unsupported: AutoDev writes no IDE MCP projection, so the extension is not enrolled |
-| Antigravity CLI | `~/.gemini/config/mcp_config.json` → `mcpServers` | gateway adapter | yes | yes | outstanding | the Antigravity CLI is not installed on this machine, so only its configuration file was read — it carries the adapter for every canonical server |
+| Antigravity CLI | `~/.gemini/config/mcp_config.json` → `mcpServers` | gateway adapter | yes | yes | native client view | `agy mcp list` (Antigravity CLI 1.5.25, `~/.local/bin/agy`) lists twelve stdio servers — `cocoindex-code`, `codegraphcontext`, `commands`, `context7`, `exa`, `filesystem`, `github`, `googleDeveloperKnowledge`, `lsp`, `openaiDeveloperDocs`, `playwright`, `xacpx` — every one of them launched through the gateway adapter, with no URL server. The run-scoped `playtest` server is absent, by design |
 | Antigravity desktop app | Antigravity application settings | none | no | no | no | unsupported: no native MCP registration surface is written for the desktop shell |
 | MiniMax Code desktop and `mcode` CLI | `~/.minimax/mcp.json` → `mcpServers` | gateway adapter | yes | yes | native client view | the desktop app's own `mcp list` shows six servers, all stdio through the gateway adapter and no URL server. Those six are exactly the orchestrator contract's server set (`filesystem`, `lsp`, `cocoindex-code`, `codegraphcontext`, `xacpx`, `commands`): the app's profile is derived from `roles.orchestrator.mcp`, so the four remote documentation servers are absent from it because the orchestrator does not hold them, not because the cut-over left them out. Its own tools were not callable from the session that read the listing, so no tool call was made through it |
-| Runtime-managed ACP sessions (Claude, Codex, MiniMax, Copilot, Antigravity) | native ACP `mcpServers` on `session/new` | gateway client under the session's own grant | yes | yes | outstanding | — |
-| Runtime-managed browser tester (Codex) | the base configuration's registration, enabled by the role | gateway client under the session's own grant | yes | outstanding | outstanding | the gateway provisions a browser backend per session, so one session never inherits another's browser state |
+| Runtime-managed ACP sessions (Claude, Codex, MiniMax, Copilot, Antigravity) | native ACP `mcpServers` on `session/new` | gateway client under the session's own grant | yes | yes | outstanding | the sessions are enrolled with the gateway client under their own grant, but their grants were not exercised live: driving one needs a provider session, and this machine's accounts are exhausted (`codex exec` answers `You've hit your usage limit … try again at Dec 10th, 2026 2:37 AM`; `claude -p` answers `Failed to authenticate: OAuth session expired and could not be refreshed`) |
+| Runtime-managed browser tester (Codex) | the base configuration's registration, enabled by the role | gateway client under the session's own grant | yes | outstanding | outstanding | the gateway provisions a browser backend per session, so one session never inherits another's browser state; the tester's own session is blocked by the same provider account state as the ACP sessions |
 | ChatGPT desktop app and chatgpt.com | no client configuration; the MCP app points at the role surface | authenticated gateway ingress | yes | yes | ingress surface yes | the local ingress endpoint was exercised directly (authentication, combined role-scoped tools, a call refused without a conversation identity), and the external ingress is live: `GET /control/chatgpt-tunnel` reports it configured, enabled and ready for the `orchestrator` role on the current generation; it forwarded 449 commands and acknowledged 221 notifications for the platform on 2026-12-04, and it re-registered its channel on the current generation at 08:32 on 2026-12-05; the ChatGPT app's own session was not driven by hand |
 | IDE hosts (VS Code, JetBrains, Cursor, Zed, Windsurf) | none | none | no | no | no | unsupported: no IDE MCP registration is produced, and a shared CLI projection is not treated as enrollment |
 
@@ -106,6 +107,11 @@ installed runtime. The clients' configuration now carries the cut-over:
   `openaiDeveloperDocs` and `googleDeveloperKnowledge` as the gateway adapter
   — `bash -lc 'exec "${AUTODEV_HOME:-$HOME/.autodev}/hooks/run-autodev-mcp.sh
   <server>"'` — and hold no vendor URL and no credential reference.
+  `~/.minimax/mcp.json` carries the orchestrator's six servers on the same
+  adapter. The Claude desktop app's own file
+  (`~/Library/Application Support/Claude/claude_desktop_config.json`) still
+  carries an empty `mcpServers` map, because the installer has not published
+  to it yet (below).
 - The gateway's own applied catalogue
   (`~/.codex/provider-runtime/mcp-servers.json`) is the gateway's *backend*
   view by design: it names the remote URL and the credential reference the
@@ -168,6 +174,20 @@ readings of their effective configuration, not fixtures:
   `cocoindex-code`, `codegraphcontext`, `commands`, `filesystem`, `lsp`,
   `xacpx` — every one of them stdio, every one of them launched through the
   gateway adapter, and no URL server at all.
+- The Antigravity CLI's own MCP view (`agy mcp list`, Antigravity CLI 1.5.25)
+  lists twelve stdio servers — `cocoindex-code`, `codegraphcontext`,
+  `commands`, `context7`, `exa`, `filesystem`, `github`,
+  `googleDeveloperKnowledge`, `lsp`, `openaiDeveloperDocs`, `playwright`,
+  `xacpx` — every one of them launched through the gateway adapter, with no
+  URL server. The run-scoped `playtest` server is not among them.
+- Scanning every client configuration this machine carries —
+  `~/.codex/config.toml`, `~/.claude.json`, `~/.copilot/mcp-config.json`,
+  `~/.gemini/config/mcp_config.json`, `~/.minimax/mcp.json` and
+  `~/Library/Application Support/Claude/claude_desktop_config.json` — for the
+  four vendor URLs the gateway owns (`mcp.context7.com`, `mcp.exa.ai`,
+  `developers.openai.com/mcp`, `developerknowledge.googleapis.com`) finds
+  **0 hits**. The only place those addresses exist is the gateway's own
+  backend catalogue.
 
 **A real MCP call, served by the gateway**
 
@@ -191,19 +211,23 @@ the client launches, in the role that holds the server:
 | --- | --- | --- |
 | `context7` | `docs-researcher` | `tools/list` returned `resolve-library-id`, `query-docs`; a real `tools/call resolve-library-id` returned the vendor's own data — `/reactjs/react.dev`, "React.dev is the official documentation website for React…", 5030 code snippets |
 | `exa` | `docs-researcher` | `tools/list` returned `web_search_exa`, `web_fetch_exa`; a real `tools/call web_search_exa` returned the MCP specification at `https://modelcontextprotocol.io/specification/2026-07-28` |
-| `openaiDeveloperDocs` | `docs-researcher` | `tools/list` returned `search_openai_docs`, `list_openai_docs`, `fetch_openai_doc`, `list_api_endpoints`, `get_openapi_spec` |
+| `openaiDeveloperDocs` | `docs-researcher` | `tools/list` returned `search_openai_docs`, `list_openai_docs`, `fetch_openai_doc`, `list_api_endpoints`, `get_openapi_spec`; a real `tools/call search_openai_docs` returned the vendor's own hit `https://developers.openai.com/api/docs/guides/streaming-responses` |
 | `googleDeveloperKnowledge` | `docs-researcher` | refused: the server is not published, because the credential it needs is not configured (below). The refusal happens at the surface, before any vendor is contacted |
 
 Correlated gateway evidence, from the gateway's own ledger
 (`~/.codex/mcp-gateway/observations.json`): on the current generation
-`context7` is recorded with `calls: 2`, `failures: 0` and
-`roles: ["docs-researcher"]` — the role the caller's grant was verified
-against before the request reached the vendor. On the previous generation the
-same ledger held `context7: calls 2, failures 1` (the failure is the
-deliberate call with the wrong argument shape, which the vendor itself
-rejected) and `exa: calls 1, failures 0`, both without a role, which is the
-gap the fix below closed. The remote traffic is recorded next to the local
-servers either way, so it is the gateway's traffic.
+`context7` is recorded with `calls: 2`, `failures: 0` and a role attribution
+of `{"role": "docs-researcher", "lastCallAt": "2026-12-05T13:37:50.696Z",
+"lastStatus": "ok"}` — the role the caller's grant was verified against before
+the request reached the vendor. `exa` is recorded next to it with `calls: 1`,
+`failures: 0`, `tools: [{"name": "web_search_exa", "calls": 1, "failures":
+0}]` and the same role attribution, from the call made on this generation at
+14:05 UTC; `openaiDeveloperDocs` is recorded the same way from the call made
+after it. On the previous generation the same ledger held `context7: calls 2,
+failures: 1` (the failure is the deliberate call with the wrong argument shape,
+which the vendor itself rejected) and `exa: calls 1, failures 0`, both without
+a role, which is the gap the fix below closed. The remote traffic is recorded
+next to the local servers either way, so it is the gateway's traffic.
 
 **Denial paths, each refused before any backend ran**
 
@@ -430,8 +454,38 @@ so the local clients' traffic cannot depend on the external ingress.
   app's own session was not driven by hand.
 - Enroll the desktop shells whose native configuration surface is still
   unknown, or record them as unsupported once their surface is established.
+- **Publish the Claude desktop app's projection.** The installer writes it
+  (below), and the read-only check reports the twelve managed servers as
+  missing on this machine, because the file still carries an empty
+  `mcpServers` map. Publishing it takes an install, and an install restarts
+  the gateway, model-router and console services, so it waits for the
+  operator's explicit approval.
 
 ## Changes in this revision
+
+- **The Claude desktop app is enrolled, from its own configuration file.** The
+  app does not read Claude Code's `~/.claude.json`: it owns
+  `~/Library/Application Support/Claude/claude_desktop_config.json` and reads
+  the `mcpServers` map from it — the app's own bundle names that file and
+  skips a server that has a URL and no command. Nothing wrote to it, so the
+  desktop app was the one supported client that reached no gateway at all.
+  RuleSync has no target for it, so the installer now projects the canonical
+  `claudedesktop` section into that file itself
+  (`runtime/src/platform/install-materializer.ts`), from the same
+  `.rulesync/mcp.jsonc` source every other client is projected from, and the
+  read-only check reports the drift
+  (`runtime/tests/claude-desktop-mcp.test.ts`). The app's other keys — its
+  preferences, its workspace paths — are preserved, and so is any MCP server
+  the operator configured themselves; those are reported, not overwritten.
+- **The Antigravity CLI is installed, and its own view confirms the cut-over.**
+  The matrix said it was not installed; `agy` 1.5.25 is at
+  `~/.local/bin/agy`, and `agy mcp list` lists twelve stdio servers, every one
+  of them launched through the gateway adapter and none of them a URL server.
+- **The remote servers were re-exercised on the generation that is running.**
+  `exa` / `web_search_exa` returned the MCP specification and
+  `openaiDeveloperDocs` / `search_openai_docs` returned the vendor's own
+  streaming-responses page, both through the client's adapter, and the
+  gateway's ledger records both with their role attribution.
 
 - **A remote call is attributed to its role in the gateway's ledger.** The
   remote path verified the caller's grant against the backend's role before
@@ -441,7 +495,7 @@ so the local clients' traffic cannot depend on the external ingress.
   role for a remote call, pinned by `runtime/tests/remote-mcp-transport.test.ts`
   ("the gateway's ledger attributes a remote call to the backend's role"). The
   install of 2026-12-05 published it, and the running gateway now records
-  `context7` with `roles: ["docs-researcher"]`.
+  `context7` with the role attribution `{"role": "docs-researcher", …}`.
 - **The unpublished-surface refusal names both causes.** A server the role
   does not hold and a server the gateway cannot serve — a backend whose
   credential is missing — are both answered with HTTP 404, and the refusal

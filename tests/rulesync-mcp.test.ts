@@ -118,7 +118,7 @@ test("source declares each launch definition consistently", () => {
     const shared = serverMap(document.mcpServers);
     assert.deepEqual(
         Object.keys(document).sort(compareStrings),
-        ["$schema", "antigravity-cli", "claudecode", "codexcli", "copilotcli", "gatewayBackends", "mcpServers"].sort(compareStrings)
+        ["$schema", "antigravity-cli", "claudecode", "claudedesktop", "codexcli", "copilotcli", "gatewayBackends", "mcpServers"].sort(compareStrings)
     );
     assert.deepEqual(Object.keys(shared).sort(compareStrings), [
         "cocoindex-code",
@@ -147,7 +147,7 @@ test("source declares each launch definition consistently", () => {
     });
     assert.equal(backends.exa?.url, "https://mcp.exa.ai/mcp");
     assert.equal(backends.openaiDeveloperDocs?.url, "https://developers.openai.com/mcp");
-    for (const target of ["codexcli", "claudecode", "copilotcli", "antigravity-cli"]) {
+    for (const target of ["codexcli", "claudecode", "copilotcli", "antigravity-cli", "claudedesktop"]) {
         const targetServers = declared(target);
         assert.deepEqual(
             [...forbiddenServers].filter((name) => Object.hasOwn(targetServers, name)),

@@ -303,10 +303,10 @@ export class QuotaPoll {
   Why a provider is not asked on this tick: its vendor named a retry moment
   that has not arrived, or its last read is younger than its interval.
   */
-    private isWaiting(entry: QuotaAxiEntry, nowMs: number): boolean {
-        if (isRetryPending(entry, nowMs)) return true;
-        const interval = this.intervals[entry.provider] ?? 0;
-        const lastRead = this.readAt.get(entry.provider);
+    private isWaiting(provider: string, nowMs: number): boolean {
+        if (this.current?.providers.some((entry) => entry.provider === provider && isRetryPending(entry, nowMs))) return true;
+        const interval = this.intervals[provider] ?? 0;
+        const lastRead = this.readAt.get(provider);
         return lastRead !== undefined && nowMs - lastRead < interval;
     }
 
@@ -314,17 +314,19 @@ export class QuotaPoll {
   The read this tick should make, or `null` when every provider is waiting
   and there is nothing to ask.
 
-  The first read asks every provider. After that the set is closed over the
-  providers the report already carries, which is quota-axi's own provider
-  list for a pinned version.
+  The first read asks every provider. Later reads retain known lanes via
+  their read times even when quota-axi omits their entries. An omitted lane
+  has no routing evidence but must still be polled when its interval allows.
   */
     private plan(nowMs: number): QuotaPollPlan | null {
-        if (this.current === null || this.current.providers.length === 0) return { providers: null, deferred: new Set() };
+        if (this.current === null) return { providers: null, deferred: new Set() };
+        const known = new Set([...this.current.providers.map((entry) => entry.provider), ...this.readAt.keys()]);
+        if (known.size === 0) return { providers: null, deferred: new Set() };
         const deferred = new Set<string>();
         const due: string[] = [];
-        for (const entry of this.current.providers) {
-            if (this.isWaiting(entry, nowMs)) deferred.add(entry.provider);
-            else due.push(entry.provider);
+        for (const provider of known) {
+            if (this.isWaiting(provider, nowMs)) deferred.add(provider);
+            else due.push(provider);
         }
         if (due.length === 0) return null;
         return { providers: deferred.size === 0 ? null : due, deferred };
@@ -424,7 +426,11 @@ export class QuotaPoll {
         };
         // A non-deferred lane omitted by the collector is no longer evidence.
         const updated = new Set(next.providers.map((entry) => entry.provider));
-        const previouslyKnown = new Set([...(previous?.providers.map((entry) => entry.provider) ?? []), ...this.routingEvidence.keys()]);
+        const previouslyKnown = new Set([
+            ...(previous?.providers.map((entry) => entry.provider) ?? []),
+            ...this.routingEvidence.keys(),
+            ...this.readAt.keys()
+        ]);
         for (const provider of previouslyKnown) {
             if (updated.has(provider) || plan.deferred.has(provider)) {
                 continue;
