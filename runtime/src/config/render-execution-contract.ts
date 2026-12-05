@@ -181,12 +181,15 @@ export function renderExecutionContract(subagentsDir: string, rootConfigPath: st
         if (!roles[roleName]?.mcp.includes("exa"))
             throw new ConfigError(`role '${roleName}' must enable the 'exa' MCP server for web search and fetch`);
     }
-    if (roles.orchestrator?.kind !== "orchestrator") throw new ConfigError("role subagents must include the orchestrator declaration with kind orchestrator");
+    if (roles.orchestrator?.kind !== "orchestrator")
+        throw new ConfigError("role subagents must include the orchestrator declaration with kind orchestrator");
 
     const declaredMcp = readDeclaredMcpServers(rootConfigPath);
     const missingRootMcp = roles.orchestrator.mcp.filter((name) => !declaredMcp.has(name));
     if (missingRootMcp.length > 0)
-        throw new ConfigError(`orchestrator subagent grants MCP servers the root config does not declare: ${missingRootMcp.sort(compareStrings).join(", ")}`);
+        throw new ConfigError(
+            `orchestrator subagent grants MCP servers the root config does not declare: ${missingRootMcp.sort(compareStrings).join(", ")}`
+        );
 
     return {
         version: typeof template.version === "number" ? template.version : 1,

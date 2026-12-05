@@ -221,7 +221,11 @@ function delegatedWorkDetails(work: ChatgptGoalOperatorView["delegatedWork"]): R
     if (!work) return "No coordinator checkpoint available";
     const unobserved =
         work.unobservedTasks > 0
-            ? React.createElement("li", { key: "unobserved" }, `${String(work.unobservedTasks)} coordinator task(s) have no observed goal association`)
+            ? React.createElement(
+                  "li",
+                  { key: "unobserved" },
+                  `${String(work.unobservedTasks)} coordinator task(s) have no observed goal association`
+              )
             : null;
     if (work.totalTasks === 0 && !unobserved) return "No tasks attributed to this goal";
     const remaining = work.totalTasks - work.tasks.length;

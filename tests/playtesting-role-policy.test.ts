@@ -92,7 +92,11 @@ test("playtest-analyst is granted none of smart's capabilities", () => {
     assert.deepEqual(Object.keys(analyst.mcp), ["playtest"]);
 
     const environmentVariables = analyst.mcp.playtest?.envVars ?? [];
-    assert.equal(new Set(environmentVariables).size, environmentVariables.length, "analyst MCP environment allowlist must not contain duplicate variables");
+    assert.equal(
+        new Set(environmentVariables).size,
+        environmentVariables.length,
+        "analyst MCP environment allowlist must not contain duplicate variables"
+    );
     for (const variable of [
         "AUTODEV_CONTROL_API_BASE_URL",
         "AUTODEV_PLAYTEST_CONTROL_API_TOKEN",

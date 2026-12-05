@@ -2,12 +2,7 @@ import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, readlink
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 
-import {
-    renderBridgeMcpCatalogue,
-    renderExecutionContract,
-    runBridgeMcpCatalogue,
-    runCompose
-} from "@simulatorlife/autodev-runtime/config";
+import { renderBridgeMcpCatalogue, renderExecutionContract, runBridgeMcpCatalogue, runCompose } from "@simulatorlife/autodev-runtime/config";
 import { SUBAGENTS_SOURCE } from "@simulatorlife/autodev-data/rulesync-subagents";
 import { renderUserInstructions, userInstructionTarget } from "./user-instructions.ts";
 import { MCODE_MANAGED_REGION } from "@simulatorlife/autodev-runtime/shared/acp-executors";

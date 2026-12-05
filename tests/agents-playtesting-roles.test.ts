@@ -52,7 +52,14 @@ test("the playtester role is read-only, leaf-only, and run/read-scoped", () => {
     );
     // Run-only/result-read authority: never evidence-review, compare, or
     // findings/issue-write commands reserved for playtest-analyst/root.
-    for (const forbidden of ["playtest.metrics", "playtest.compare", "playtest.prepareReview", "playtest.submitReview", "playtest.branch", "playtest.findings"]) {
+    for (const forbidden of [
+        "playtest.metrics",
+        "playtest.compare",
+        "playtest.prepareReview",
+        "playtest.submitReview",
+        "playtest.branch",
+        "playtest.findings"
+    ]) {
         assert.equal(tools.includes(forbidden), false, forbidden);
     }
     assert.deepEqual(playtester.skills, ["game-playtesting"]);

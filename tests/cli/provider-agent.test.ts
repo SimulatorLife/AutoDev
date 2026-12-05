@@ -658,7 +658,9 @@ test("playtest analysis restricts Codex to packet tools and an isolated executio
         assert.equal(readFileSync(join(isolatedCodexHome, "AGENTS.md"), "utf8"), "# AutoDev agent baseline\n");
         assert.ok(call.args.includes("mcp_servers.playtest.enabled=true"));
         assert.ok(
-            call.args.includes(`mcp_servers.playtest.enabled_tools=${JSON.stringify(roleSubagent("playtest-analyst", repositoryRoot).mcp.playtest?.tools)}`)
+            call.args.includes(
+                `mcp_servers.playtest.enabled_tools=${JSON.stringify(roleSubagent("playtest-analyst", repositoryRoot).mcp.playtest?.tools)}`
+            )
         );
         assert.ok(
             call.args.some(
@@ -769,7 +771,9 @@ test("analyst provider run enforces its role tool, skill, MCP, and environment p
         assert.ok(call.args.includes("mcp_servers.unexpected.enabled=false"));
         assert.ok(call.args.includes("mcp_servers.playtest.enabled=true"));
         assert.ok(
-            call.args.includes(`mcp_servers.playtest.enabled_tools=${JSON.stringify(roleSubagent("playtest-analyst", repositoryRoot).mcp.playtest?.tools)}`)
+            call.args.includes(
+                `mcp_servers.playtest.enabled_tools=${JSON.stringify(roleSubagent("playtest-analyst", repositoryRoot).mcp.playtest?.tools)}`
+            )
         );
         // The playtest server must keep the launch keys the Runtime installed for
         // it. That launcher binds the trusted Playtesting session context to the

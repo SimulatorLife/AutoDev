@@ -152,7 +152,8 @@ export function parseRuleSyncSubagent(name: string, content: string): RuleSyncSu
         assertKnownKeys(name, "autodev.skillsPolicy", autodev.skillsPolicy, ["includeInstructions", "bundledEnabled"]);
         const policy: { includeInstructions?: boolean; bundledEnabled?: boolean } = {};
         const { includeInstructions, bundledEnabled } = autodev.skillsPolicy;
-        if (includeInstructions !== undefined) policy.includeInstructions = optionalBoolean(name, "autodev.skillsPolicy.includeInstructions", includeInstructions, true);
+        if (includeInstructions !== undefined)
+            policy.includeInstructions = optionalBoolean(name, "autodev.skillsPolicy.includeInstructions", includeInstructions, true);
         if (bundledEnabled !== undefined) policy.bundledEnabled = optionalBoolean(name, "autodev.skillsPolicy.bundledEnabled", bundledEnabled, true);
         subagent.skillsPolicy = policy;
     }
@@ -160,13 +161,17 @@ export function parseRuleSyncSubagent(name: string, content: string): RuleSyncSu
         if (!isRecord(autodev.reasoning)) fail(name, "autodev.reasoning must be a mapping.");
         assertKnownKeys(name, "autodev.reasoning", autodev.reasoning, ["summary"]);
         const { summary } = autodev.reasoning;
-        if (summary !== undefined && (typeof summary !== "string" || summary.trim().length === 0)) fail(name, "autodev.reasoning.summary must be a string.");
+        if (summary !== undefined && (typeof summary !== "string" || summary.trim().length === 0))
+            fail(name, "autodev.reasoning.summary must be a string.");
         subagent.reasoning = summary === undefined ? {} : { summary: summary.trim() };
     }
     if (autodev.webResearch !== undefined) {
         if (!isRecord(autodev.webResearch)) fail(name, "autodev.webResearch must be a mapping.");
         assertKnownKeys(name, "autodev.webResearch", autodev.webResearch, ["optionalMcp"]);
-        const optionalMcp = autodev.webResearch.optionalMcp === undefined ? [] : uniqueStrings(name, "autodev.webResearch.optionalMcp", autodev.webResearch.optionalMcp);
+        const optionalMcp =
+            autodev.webResearch.optionalMcp === undefined
+                ? []
+                : uniqueStrings(name, "autodev.webResearch.optionalMcp", autodev.webResearch.optionalMcp);
         const missing = optionalMcp.filter((server) => !(server in subagent.mcp));
         if (missing.length > 0) fail(name, `autodev.webResearch.optionalMcp names servers the role is not granted: ${missing.join(", ")}.`);
         subagent.webResearch = { optionalMcp };

@@ -61,9 +61,7 @@ test("modules converted to the shared owner do not re-inline the ternary", () =>
         "runtime/src/router/proxy.ts",
         "runtime/src/platform/install-check.ts",
         "runtime/src/platform/install-command.ts",
-        ...["render-bridge-mcp-catalogue", "render-execution-contract", "compose-user-config"].map(
-            (name) => `runtime/src/config/${name}.ts`
-        )
+        ...["render-bridge-mcp-catalogue", "render-execution-contract", "compose-user-config"].map((name) => `runtime/src/config/${name}.ts`)
     ];
     for (const file of converted) {
         assert.doesNotMatch(

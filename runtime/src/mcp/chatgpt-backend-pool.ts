@@ -3586,7 +3586,8 @@ The result must match this specific private socket request.
 function requestWorkspaceCoordinator(
     socketPath: string,
     request: {
-        readonly method: typeof XACPX_WORKSPACE_RETIRE_METHOD | typeof XACPX_COORDINATOR_BIND_GOAL_METHOD | "coordinator.register_external" | "task.list";
+        readonly method:
+            typeof XACPX_WORKSPACE_RETIRE_METHOD | typeof XACPX_COORDINATOR_BIND_GOAL_METHOD | "coordinator.register_external" | "task.list";
         readonly params: JsonRecord;
     },
     timeoutMs: number
