@@ -70,10 +70,10 @@ desktop app, whose projection is implemented but awaits an install (below).
 | Codex desktop app | same `config.toml`, plus the bundled plugin's own `.mcp.json` | gateway adapter | yes | yes | outstanding | the desktop shell reads the same `$CODEX_HOME/config.toml` the installer writes, and the installer re-asserts the bundled plugin's own gates in its cache, so its registration surface is known from this repository; the shell itself was not exercised live, and it cannot be on this machine while the Codex account is at its usage limit — the same limit that answers `codex exec`. `codex_app` is a Codex-owned bundled plugin whose cache Codex rewrites; it is not an AutoDev backend and is outside the gateway's ownership |
 | Claude Code | `~/.claude.json` → `mcpServers` | gateway adapter | yes | yes | native client yes | `claude mcp list` connects `filesystem`, `commands`, `lsp`, `cocoindex-code`, `codegraphcontext` and `xacpx` through the gateway (`✔ Connected`); the four remote documentation servers are now adapter registrations too, and the root `orchestrator` role is refused them because the orchestrator's contract does not hold them — the roles that do hold them served real calls (below) |
 | Claude desktop app | `~/Library/Application Support/Claude/claude_desktop_config.json` → `mcpServers` | gateway adapter, projected by the installer | yes | no | outstanding | the desktop app does not read Claude Code's file: it owns `~/Library/Application Support/Claude/claude_desktop_config.json` and reads the `mcpServers` map from it — its own bundle names that file and refuses a server that has a URL and no command. RuleSync has no target for it, so the installer projects the canonical `claudedesktop` section into that file itself, preserving the app's other keys and any server the operator configured themselves; the projection is implemented (`runtime/src/platform/install-materializer.ts`, pinned by `runtime/tests/claude-desktop-mcp.test.ts`), and the read-only check reports the twelve managed servers as missing on this machine because the file still carries an empty `mcpServers` map — publishing it takes an install, which needs the operator's approval. The shell's own MCP view was not driven |
-| GitHub Copilot CLI | `~/.copilot/mcp-config.json` → `mcpServers` | gateway adapter | yes | yes | outstanding | the Copilot CLI is not on this machine — `command -v copilot` finds nothing — so only its configuration file was read; it carries the adapter for every canonical server |
+| GitHub Copilot CLI | `~/.copilot/mcp-config.json` → `mcpServers` | gateway adapter | yes | yes | native client view | the Copilot CLI is installed as this repository's dev dependency, and the installer's own resolver finds it (`findCopilotBinary`), so the installer projects the `copilotcli` target for it. `copilot mcp list` reads the file the CLI reads and lists the twelve AutoDev servers, every one of them `(local)` and launched through the gateway adapter. The CLI's own built-ins — `computer-use` and the `github-mcp-server` HTTP server — are Copilot's, not AutoDev registrations, and are left alone |
 | GitHub Copilot app | VS Code extension configuration | none | no | no | no | unsupported: AutoDev writes no IDE MCP projection, so the extension is not enrolled |
 | Antigravity CLI | `~/.gemini/config/mcp_config.json` → `mcpServers` | gateway adapter | yes | yes | native client view | `agy mcp list` (Antigravity CLI 1.5.25, `~/.local/bin/agy`) lists twelve stdio servers — `cocoindex-code`, `codegraphcontext`, `commands`, `context7`, `exa`, `filesystem`, `github`, `googleDeveloperKnowledge`, `lsp`, `openaiDeveloperDocs`, `playwright`, `xacpx` — every one of them launched through the gateway adapter, with no URL server. The run-scoped `playtest` server is absent, by design |
-| Antigravity desktop app | Antigravity application settings | none | no | no | no | unsupported: no native MCP registration surface is written for the desktop shell |
+| Antigravity desktop app | Antigravity application settings | none | no | no | no | unsupported: the desktop shell has no native MCP registration surface of its own — its bundle names no `mcpServers`, no `mcp.json` and no `.gemini/config`, so it does not read the CLI's `~/.gemini/config/mcp_config.json` either; the CLI (`agy`) is the Antigravity surface, and it is enrolled |
 | MiniMax Code desktop and `mcode` CLI | `~/.minimax/mcp.json` → `mcpServers` | gateway adapter | yes | yes | native client view | the desktop app's own `mcp list` shows six servers, all stdio through the gateway adapter and no URL server. Those six are exactly the orchestrator contract's server set (`filesystem`, `lsp`, `cocoindex-code`, `codegraphcontext`, `xacpx`, `commands`): the app's profile is derived from `roles.orchestrator.mcp`, so the four remote documentation servers are absent from it because the orchestrator does not hold them, not because the cut-over left them out. Its own tools were not callable from the session that read the listing, so no tool call was made through it |
 | Runtime-managed ACP sessions (Claude, Codex, MiniMax, Copilot, Antigravity) | native ACP `mcpServers` on `session/new` | gateway client under the session's own grant | yes | yes | outstanding | the sessions are enrolled with the gateway client under their own grant, but their grants were not exercised live: driving one needs a provider session, and this machine's accounts are exhausted (`codex exec` answers `You've hit your usage limit … try again at Dec 10th, 2026 2:37 AM`; `claude -p` answers `Failed to authenticate: OAuth session expired and could not be refreshed`) |
 | Runtime-managed browser tester (Codex) | the base configuration's registration, enabled by the role | gateway client under the session's own grant | yes | outstanding | outstanding | the gateway provisions a browser backend per session, so one session never inherits another's browser state; the tester's own session is blocked by the same provider account state as the ACP sessions |
@@ -179,6 +179,14 @@ readings of their effective configuration, not fixtures:
   `cocoindex-code`, `codegraphcontext`, `commands`, `filesystem`, `lsp`,
   `xacpx` — every one of them stdio, every one of them launched through the
   gateway adapter, and no URL server at all.
+- The Copilot CLI's own MCP view (`copilot mcp list`) lists the twelve
+  AutoDev user servers — `filesystem`, `commands`, `github`, `lsp`,
+  `cocoindex-code`, `codegraphcontext`, `xacpx`, `playwright`,
+  `openaiDeveloperDocs`, `context7`, `googleDeveloperKnowledge`, `exa` —
+  every one of them `(local)`, launched through the gateway adapter, and
+  none of them a URL server. Its own built-ins (`computer-use`, and the
+  `github-mcp-server` HTTP server) are Copilot's and are not AutoDev
+  registrations.
 - The Antigravity CLI's own MCP view (`agy mcp list`, Antigravity CLI 1.5.25)
   lists twelve stdio servers — `cocoindex-code`, `codegraphcontext`,
   `commands`, `context7`, `exa`, `filesystem`, `github`,
@@ -479,9 +487,11 @@ so the local clients' traffic cannot depend on the external ingress.
   (`runtime/src/platform/install-materializer.ts`), from the same
   `.rulesync/mcp.jsonc` source every other client is projected from, and the
   read-only check reports the drift
-  (`runtime/tests/claude-desktop-mcp.test.ts`). The app's other keys — its
-  preferences, its workspace paths — are preserved, and so is any MCP server
-  the operator configured themselves; those are reported, not overwritten.
+  (`runtime/tests/claude-desktop-mcp.test.ts`, which also drives the
+  installer's own projection entry point against a temporary home). The app's
+  other keys — its preferences, its workspace paths — are preserved, and so is
+  any MCP server the operator configured themselves; those are reported, not
+  overwritten.
 - **The Antigravity CLI is installed, and its own view confirms the cut-over.**
   The matrix said it was not installed; `agy` 1.5.25 is at
   `~/.local/bin/agy`, and `agy mcp list` lists twelve stdio servers, every one

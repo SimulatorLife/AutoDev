@@ -1789,7 +1789,7 @@ function renderGlobalMcpIfNeeded(options: MaterializeOptions): void {
         );
 }
 
-function applyClaudeDesktopMcpIfInstalled(options: MaterializeOptions): void {
+export function applyClaudeDesktopMcpIfInstalled(options: { readonly home: string; readonly repositoryRoot: string }): void {
     // The Claude desktop app reads its own configuration file, not Claude
     // Code's, and it is not a RuleSync target. Its MCP registrations are
     // projected here from the same canonical declaration every other client
@@ -2346,7 +2346,7 @@ export function materializeInstallation(options: MaterializeOptions): void {
     ensureCodexAppMcpServerEnabled(options.codexHome);
     renderAndMaterializeContract(options.repositoryRoot, target);
     renderGlobalMcpIfNeeded(options);
-    applyClaudeDesktopMcpIfInstalled(options);
+    applyClaudeDesktopMcpIfInstalled({ home: options.home, repositoryRoot: options.repositoryRoot });
     applyAntigravityIfInstalled(options, skillsRoot);
     renderLaunchAgentsFor({
         repositoryRoot: options.repositoryRoot,

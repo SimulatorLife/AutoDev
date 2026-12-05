@@ -5,6 +5,7 @@ import path from "node:path";
 import test from "node:test";
 
 import {
+    applyClaudeDesktopMcpIfInstalled,
     claudeDesktopConfigPath,
     claudeDesktopMcpCheck,
     claudeDesktopMcpDrift,
@@ -112,15 +113,15 @@ test("the desktop app is enrolled only when its application bundle is installed"
 
 test("the installer check reports the desktop app's registration drift", () => {
     withTemporaryHome((home) => {
-        const applications = path.join(home, "Applications");
-        mkdirSync(path.join(applications, "Claude.app"), { recursive: true });
+        const apps = path.join(home, "Applications");
+        mkdirSync(path.join(apps, "Claude.app"), { recursive: true });
         // The app is not enrolled until the installer has published it.
-        const before = claudeDesktopMcpCheck({ home, repositoryRoot, appRoots: [applications] });
+        const before = claudeDesktopMcpCheck({ home, repositoryRoot, appRoots: [apps] });
         assert.equal(before.checked, true);
         assert.equal(before.ok, false);
         assert.match(before.lines.join("\n"), /missing-or-drifted Claude desktop MCP servers/u);
         writeClaudeDesktopMcpServers(claudeDesktopConfigPath(home), renderClaudeDesktopMcpServers(repositoryRoot));
-        const after = claudeDesktopMcpCheck({ home, repositoryRoot, appRoots: [applications] });
+        const after = claudeDesktopMcpCheck({ home, repositoryRoot, appRoots: [apps] });
         assert.equal(after.ok, true);
         assert.match(after.lines.join("\n"), /ok Claude desktop MCP servers/u);
     });
@@ -130,5 +131,24 @@ test("the installer check reports the desktop app's registration drift", () => {
         assert.equal(result.checked, false);
         assert.equal(result.ok, true);
         assert.deepEqual(result.lines, []);
+    });
+});
+
+test("the installer projects the registrations into the desktop app's own file", () => {
+    withTemporaryHome((home) => {
+        mkdirSync(path.join(home, "Applications", "Claude.app"), { recursive: true });
+        const configPath = claudeDesktopConfigPath(home);
+        mkdirSync(path.dirname(configPath), { recursive: true });
+        writeFileSync(configPath, JSON.stringify({ preferences: { theme: "dark" }, mcpServers: {} }, null, 2));
+        applyClaudeDesktopMcpIfInstalled({ home, repositoryRoot });
+        const written = JSON.parse(readFileSync(configPath, "utf8")) as Record<string, unknown>;
+        assert.deepEqual(written.preferences, { theme: "dark" });
+        const servers = written.mcpServers as Record<string, { command: string; args: string[] }>;
+        const expected = renderClaudeDesktopMcpServers(repositoryRoot);
+        assert.deepEqual(Object.keys(servers).sort(compareStrings), Object.keys(expected).sort(compareStrings));
+        for (const [name, server] of Object.entries(expected)) {
+            assert.equal(servers[name]?.command, server.command, name);
+            assert.deepEqual(servers[name]?.args, server.args, name);
+        }
     });
 });
