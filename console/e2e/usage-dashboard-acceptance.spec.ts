@@ -412,5 +412,5 @@ test("a cold-cache navigation commits before the telemetry read answers and fill
     await expect(page.locator("[data-usage-freshness]")).toHaveAttribute("data-usage-freshness", "current");
     await expect(page.locator("[data-usage-telemetry]")).toHaveCount(0);
     await expect(statValue(page, "Logical Routed Requests")).toHaveText(LOGICAL_REQUESTS);
-    await expect(page).toHaveURL(new RegExp(`${address.replaceAll("?", "\\?")}$`, "u"));
+    await expect(page).toHaveURL(new RegExp(`${address.replaceAll("?", String.raw`\?`)}$`, "u"));
 });
