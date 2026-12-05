@@ -65,7 +65,7 @@ a credential reference any more.
 
 | Client | Registration the client reads | Mechanism | implemented | installed | live-verified | unsupported / outstanding |
 |---|---|---|---|---|---|---|
-| Codex CLI | `$CODEX_HOME/config.toml` → `[mcp_servers.*]` | gateway adapter | yes | yes | native client view + adapter call | `codex mcp list` shows every canonical server — the four remote documentation servers included — on the adapter, with no vendor URL and no bearer token; the operator's own `cua_repl` and `node_repl` are untouched; a real call through the adapter was served by the gateway (`commands` / `git_status`, `context7` / `resolve-library-id`, `exa` / `web_search_exa`) |
+| Codex CLI | `$CODEX_HOME/config.toml` → `[mcp_servers.*]` | gateway adapter | yes | yes | native client view + adapter call | `codex mcp list` shows every canonical server — the four remote documentation servers included — on the adapter, with no vendor URL and no bearer token; the projection writes the servers the `orchestrator` contract holds as `enabled = true` and the ones it does not hold as `enabled = false`; the operator's own `cua_repl` and `node_repl` are untouched; a real call through the adapter was served by the gateway (`commands` / `git_status`, `context7` / `resolve-library-id`, `exa` / `web_search_exa`) |
 | Codex desktop app | same `config.toml`, plus the bundled plugin's own `.mcp.json` | gateway adapter | yes | yes | outstanding | the desktop shell reads the same `$CODEX_HOME/config.toml` the installer writes, and the installer re-asserts the bundled plugin's own gates in its cache, so its registration surface is known from this repository; the shell itself was not exercised live. `codex_app` is a Codex-owned bundled plugin whose cache Codex rewrites; it is not an AutoDev backend and is outside the gateway's ownership |
 | Claude Code | `~/.claude.json` → `mcpServers` | gateway adapter | yes | yes | native client yes | `claude mcp list` connects `filesystem`, `commands`, `lsp`, `cocoindex-code`, `codegraphcontext` and `xacpx` through the gateway (`✔ Connected`); the four remote documentation servers are now adapter registrations too, and the root `orchestrator` role is refused them because the orchestrator's contract does not hold them — the roles that do hold them served real calls (below) |
 | Claude desktop app | reads `~/.claude.json` | gateway adapter | yes | outstanding | outstanding | the desktop shell's own configuration read is not established in this repository — unlike the Codex desktop app, nothing here states which file it reads — so enrollment is not inferred from the CLI |
@@ -137,7 +137,12 @@ readings of their effective configuration, not fixtures:
   `context7`, `exa`, `filesystem`, `github`, `googleDeveloperKnowledge`, `lsp`,
   `openaiDeveloperDocs`, `playtest`, `playwright`, `xacpx` — with no URL
   server and no bearer-token column. The operator's own `cua_repl` and
-  `node_repl` entries are present and untouched.
+  `node_repl` entries are present and untouched. The projection is role-aware:
+  the seven servers the `orchestrator` contract holds are written
+  `enabled = true`, and the ones it does not hold — the four remote
+  documentation servers, `github`, `playwright` and `playtest` — are written
+  `enabled = false`, so Codex does not even attempt them, while the roles that
+  do hold them connect the same adapter registration.
 - `claude mcp list` (Claude Code 2.1.280) connects six servers through the
   gateway — `filesystem`, `commands`, `lsp`, `cocoindex-code`,
   `codegraphcontext`, `xacpx` — each reported `✔ Connected`, each launched as
@@ -145,7 +150,12 @@ readings of their effective configuration, not fixtures:
 - The same listing reports `github`, `playwright`, `openaiDeveloperDocs`,
   `context7`, `googleDeveloperKnowledge` and `exa` as refused with
   `-32603: The AutoDev MCP gateway does not publish '…' for role
-  'orchestrator'`. The root `orchestrator` role's contract does not hold those
+  'orchestrator'. Either the role's contract does not grant this server, or the
+  gateway cannot serve it (for example because a backend credential is
+  missing). Run 'pnpm run install:autodev --check' to see which.` That is the
+  installed adapter's own wording, read back from the client's session: the
+  refusal now names both causes and points at the check that tells them apart.
+  The root `orchestrator` role's contract does not hold those
   servers, and the gateway refuses them rather than serving a server the role
   does not hold. The four remote documentation servers are refused for the
   same reason the local `github` server is, not because they are remote: the
