@@ -27,6 +27,7 @@ import { type NextRequest, NextResponse } from "next/server.js";
 
 import {
     ACTIVE_SESSIONS_REFRESH_SCOPE,
+    DASHBOARD_READ_SCOPE,
     DASHBOARD_REFRESH_SCOPE,
     isUsageProviderId,
     USAGE_API_SCHEMA,
@@ -158,16 +159,28 @@ function usageSearchParameters(searchParameters: URLSearchParams): UsageSearchPa
     return collected;
 }
 
-async function dashboardRefreshResponse(searchParameters: URLSearchParams): Promise<NextResponse> {
+/**
+The dashboard's historical telemetry read.
+
+The answer is the read's outcome, not the telemetry itself: on success the
+browser refreshes the page, whose render then finds the answer in the cache
+and renders it on the server. A pending page's read (`dashboard-read`)
+shares the read the page started and takes a cached answer; a refresh of a
+rendered snapshot (`dashboard-refresh`) bypasses the cache.
+*/
+async function dashboardResponse(
+    scope: typeof DASHBOARD_READ_SCOPE | typeof DASHBOARD_REFRESH_SCOPE,
+    searchParameters: URLSearchParams
+): Promise<NextResponse> {
     const selection = usageSelectionFromSearchParameters(usageSearchParameters(searchParameters));
     if (!isHistoricalUsageSelection(selection)) {
-        return refuse("Dashboard refresh requires a historical Usage selection.");
+        return refuse("The Usage dashboard read requires a historical Usage selection.");
     }
-    const { result, observedAt } = await readUsageTelemetryWithTimestamp(selection, { forceRefresh: true });
+    const { result, observedAt } = await readUsageTelemetryWithTimestamp(selection, { forceRefresh: scope === DASHBOARD_REFRESH_SCOPE });
     if (result.kind === "ok") {
         return ok({
             schema: USAGE_API_SCHEMA,
-            scope: DASHBOARD_REFRESH_SCOPE,
+            scope,
             status: "ok",
             observedAt
         });
@@ -175,11 +188,13 @@ async function dashboardRefreshResponse(searchParameters: URLSearchParams): Prom
     const failure = describeUsageEndpointFailure(result);
     return ok({
         schema: USAGE_API_SCHEMA,
-        scope: DASHBOARD_REFRESH_SCOPE,
+        scope,
         status: "error",
         observedAt,
+        failureTitle: failure.title,
         failureCode: failure.code,
         failureMessage: failure.message,
+        failureHint: failure.hint,
         httpStatus: failure.httpStatus
     });
 }
@@ -200,11 +215,13 @@ async function activeSessionsRefreshResponse(): Promise<NextResponse> {
         scope: ACTIVE_SESSIONS_REFRESH_SCOPE,
         status: "error",
         observedAt,
+        failureTitle: live.kind === NOT_CONFIGURED.kind ? "Control API credential is not configured" : "Live session state could not be read",
         failureCode: live.code,
         failureMessage:
             live.kind === NOT_CONFIGURED.kind
                 ? "Set AUTODEV_CONTROL_API_TOKEN in the Next.js server environment to read live session state."
                 : live.message,
+        failureHint: null,
         httpStatus: null
     });
 }
@@ -213,8 +230,8 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     const parameters = request.nextUrl.searchParams;
     const scope = parameters.get("scope");
 
-    if (scope === DASHBOARD_REFRESH_SCOPE) {
-        return dashboardRefreshResponse(parameters);
+    if (scope === DASHBOARD_READ_SCOPE || scope === DASHBOARD_REFRESH_SCOPE) {
+        return dashboardResponse(scope, parameters);
     }
 
     if (scope === ACTIVE_SESSIONS_REFRESH_SCOPE) {

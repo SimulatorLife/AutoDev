@@ -10,9 +10,8 @@ are worth investigating.
 This module reads the rotated series and summarizes it per thread.
 */
 
-import { createReadStream, existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import path from "node:path";
-import { createInterface } from "node:readline";
 
 import {
     type AcpPinRecord,
@@ -27,6 +26,7 @@ import {
     type SessionThreadTrace
 } from "@simulatorlife/autodev-core";
 
+import { type AppendedLinesCursor, fileIdentity, readAppendedLines } from "./appended-lines.ts";
 import type { MutableProviderStats } from "./mutable-session-types.ts";
 
 const COLLATOR = new Intl.Collator();
@@ -122,11 +122,12 @@ function numberOrNull(value: unknown): number | null {
 }
 
 /**
-Every router event in a time window, read from one log line.
+The router event one log line carries, if it carries one.
 */
-function routerEventFromLine(line: string, start: string, end: string): SessionRouterEventRow | null {
+function routerEventFromLine(line: string): SessionRouterEventRow | null {
+    if (!line.includes("autodev-router-event-v1")) return null;
     const stamp = TIMESTAMP_REGEX.exec(line)?.[1];
-    if (!stamp || stamp < start || stamp > end || !line.includes("autodev-router-event-v1")) return null;
+    if (!stamp) return null;
     let parsed: unknown;
     try {
         parsed = JSON.parse(line);
@@ -180,24 +181,87 @@ export function routerLogFiles(logFile: string): string[] {
     return files;
 }
 
+interface CachedRouterLog {
+    cursor: AppendedLinesCursor;
+    rows: readonly SessionRouterEventRow[];
+}
+
 /**
-Every router event in a time window, read in one pass over the logs.
+The events already read from each router log series, by the live log's path
+and then by each log's identity.
+
+Keyed by identity rather than path, so when launchd rotates the live log to
+`.err.log.1` the events read from it are kept rather than read again.
 */
-export async function readRouterEvents(logFile: string, start: string, end: string): Promise<SessionRouterEventRow[]> {
+const routerLogCache = new Map<string, Map<string, CachedRouterLog>>();
+
+/**
+The most router log series kept; a process reads one, tests read many.
+*/
+const ROUTER_LOG_SERIES_LIMIT = 8;
+
+/**
+Forget every cached router log.
+*/
+export function clearRouterEventCache(): void {
+    routerLogCache.clear();
+}
+
+function collectRouterEvent(line: string, rows: SessionRouterEventRow[]): void {
+    const event = routerEventFromLine(line);
+    if (event) rows.push(event);
+}
+
+/**
+Every event one log holds, reading only the lines appended since the last
+read of the same file.
+*/
+function routerLogEvents(
+    file: string,
+    previous: ReadonlyMap<string, CachedRouterLog>,
+    next: Map<string, CachedRouterLog>
+): readonly SessionRouterEventRow[] {
+    let cached: CachedRouterLog | undefined;
+    try {
+        cached = previous.get(fileIdentity(statSync(file)));
+    } catch {
+        return [];
+    }
+    const appended: SessionRouterEventRow[] = [];
+    const read = readAppendedLines(file, cached?.cursor ?? null, (line) => collectRouterEvent(line, appended));
+    if (!read) return [];
+    const rows = cached && read.wasResumed ? (appended.length > 0 ? [...cached.rows, ...appended] : cached.rows) : appended;
+    next.set(read.cursor.identity, { cursor: read.cursor, rows });
+    if (read.tail === null) return rows;
+    // A line the router may still be writing is read, but not cached.
+    const tail = routerEventFromLine(read.tail);
+    return tail ? [...rows, tail] : rows;
+}
+
+/**
+Every router event in a time window, across the live and rotated logs.
+
+Each log's events are cached by the log's identity and extended with only
+the lines appended since, so a read costs the new lines rather than the
+whole rotated series. A log that has left the series is dropped from the
+cache, so a long-lived process holds only the logs launchd still keeps.
+*/
+export function readRouterEvents(logFile: string, start: string, end: string): SessionRouterEventRow[] {
+    const previous = routerLogCache.get(logFile) ?? new Map<string, CachedRouterLog>();
+    const next = new Map<string, CachedRouterLog>();
     const rows: SessionRouterEventRow[] = [];
-    const files = routerLogFiles(logFile);
-    /* eslint-disable no-await-in-loop -- The logs are read one after the other: a rotated log holds the earlier events, and the files are read in order so the rows come out in the order they happened. */
-    for (const file of files) {
-        const lines = createInterface({
-            input: createReadStream(file, "utf8"),
-            crlfDelay: Infinity
-        });
-        for await (const line of lines) {
-            const event = routerEventFromLine(line, start, end);
-            if (event) rows.push(event);
+    for (const file of routerLogFiles(logFile)) {
+        for (const row of routerLogEvents(file, previous, next)) {
+            if (row.at >= start && row.at <= end) rows.push(row);
         }
     }
-    /* eslint-enable no-await-in-loop */
+    routerLogCache.delete(logFile);
+    routerLogCache.set(logFile, next);
+    while (routerLogCache.size > ROUTER_LOG_SERIES_LIMIT) {
+        const oldest = routerLogCache.keys().next();
+        if (oldest.done) break;
+        routerLogCache.delete(oldest.value);
+    }
     rows.sort((a, b) => COLLATOR.compare(a.at, b.at));
     return rows;
 }

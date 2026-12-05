@@ -2,11 +2,12 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import React from "react";
 
+import { ResourceUnavailable } from "../../../../../src/components/status/ResourceUnavailable.ts";
 import { ModelDetailView } from "../../../../../src/features/providers/ModelDetailView.ts";
 import { isControlFailure } from "../../../../../src/lib/control-failure.ts";
 import { providerPath } from "../../../../../src/lib/provider-paths.ts";
 import { controlApiFailureCode } from "../../../../../src/lib/server/control-api.ts";
-import { ConsolePageShell, controlApiCredentialUnavailable, readNodeContext, ResourceUnavailable } from "../../../../_console.ts";
+import { ConsolePageShell, controlApiCredentialUnavailable, readNodeContext } from "../../../../_console.ts";
 import { readProvidersSurface } from "../../../providers-reads.ts";
 
 export const dynamic = "force-dynamic";

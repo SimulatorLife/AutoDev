@@ -14,7 +14,7 @@ a report.
 */
 
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
@@ -29,6 +29,7 @@ import {
 } from "@simulatorlife/autodev-core";
 
 import { isPathWithin } from "../files/path-containment.ts";
+import { type AppendedLinesCursor, fileIdentity, readAppendedLines } from "./appended-lines.ts";
 import type { MutableFailure, MutableGap, MutableInvestigation, MutableItem, MutableTurn } from "./mutable-session-types.ts";
 import { parseSessionMetaPayload, type SessionMetaPayload } from "./rollout-discovery.ts";
 
@@ -345,19 +346,15 @@ function parseRolloutPayload(raw: unknown): RolloutPayload | null {
     }
 }
 
-function readJsonl(file: string): RolloutPayload[] {
-    return readFileSync(file, "utf8")
-        .split("\n")
-        .filter(Boolean)
-        .flatMap((line) => {
-            try {
-                const parsed: unknown = JSON.parse(line);
-                const validated = parseRolloutPayload(parsed);
-                return validated ? [validated] : [];
-            } catch {
-                return [];
-            }
-        });
+/**
+One rollout line as a record, or null when it is malformed.
+*/
+function parseRolloutLine(line: string): RolloutPayload | null {
+    try {
+        return parseRolloutPayload(JSON.parse(line));
+    } catch {
+        return null;
+    }
 }
 
 function itemDetail(payload: ResponseItemPayload | Record<string, unknown>): string {
@@ -891,14 +888,6 @@ function recordTurnEvent(
     recordCompletedTurn(at, payload, accumulator);
 }
 
-function traceMetadata(records: RolloutPayload[]): {
-    meta: SessionMetaPayload;
-    context: TurnContextPayload;
-} {
-    const meta = records.find((record): record is Extract<RolloutPayload, { type: "session_meta" }> => record.type === "session_meta")?.payload;
-    const context = records.find((record): record is Extract<RolloutPayload, { type: "turn_context" }> => record.type === "turn_context")?.payload;
-    return { meta: meta ?? {}, context: context ?? {} };
-}
 
 function finiteNonNegative(record: unknown, key: string): number {
     if (!isRecord(record)) return 0;
@@ -1053,26 +1042,8 @@ function buildThreadEfficiency(accumulator: ThreadTraceAccumulator): SessionThre
     };
 }
 
-function timestampBounds(records: RolloutPayload[]): {
-    start: string | null;
-    end: string | null;
-} {
-    const stamps = records
-        .map((record) => record.timestamp)
-        .filter((value): value is string => typeof value === "string")
-        .sort(compareStrings);
-    return { start: stamps[0] ?? null, end: stamps.at(-1) ?? null };
-}
-
-function buildThreadTrace(
-    file: string,
-    records: RolloutPayload[],
-    meta: SessionMetaPayload,
-    context: TurnContextPayload,
-    accumulator: ThreadTraceAccumulator,
-    options: { withItems: boolean }
-): SessionThreadTrace {
-    const { start, end } = timestampBounds(records);
+function buildThreadTrace(file: string, state: ThreadTraceState, options: { shouldIncludeItems: boolean }): SessionThreadTrace {
+    const { meta, context, accumulator } = state;
     const id = typeof meta.id === "string" ? meta.id : file;
     const sessionId = typeof meta.session_id === "string" ? meta.session_id : null;
     return {
@@ -1088,8 +1059,8 @@ function buildThreadTrace(
         clientSurface: clientSurfaceFromOriginator(typeof meta.originator === "string" ? meta.originator : null),
         cwd: typeof meta.cwd === "string" ? meta.cwd : null,
         file,
-        start,
-        end,
+        start: state.start,
+        end: state.end,
         counts: accumulator.counts,
         turns: accumulator.turns,
         gaps: [...accumulator.gaps].sort((a, b) => b.seconds - a.seconds).slice(0, 5),
@@ -1103,10 +1074,73 @@ function buildThreadTrace(
         }),
         efficiency: buildThreadEfficiency(accumulator),
         investigation: accumulator.investigation,
-        ...(options.withItems && {
+        ...(options.shouldIncludeItems && {
             items: accumulator.items.map((item) => ({ ...item, threadId: id }))
         })
     };
+}
+
+/**
+Everything one rollout's records have added up to so far.
+
+The trace is a fold over the records in file order, so a rollout that has
+grown since the last read only needs its new records folded in. The
+thread's metadata is the first `session_meta` and the first `turn_context`
+record anywhere in the file, and the accumulator is seeded from the
+`session_meta` (its `cwd` resolves the paths the thread read), so the
+metadata is fixed before any record is folded.
+*/
+interface ThreadTraceState {
+    meta: SessionMetaPayload;
+    /**
+    Whether a `session_meta` record has been seen, which fixes `meta`.
+    */
+    metaSeen: boolean;
+    context: TurnContextPayload;
+    contextSeen: boolean;
+    start: string | null;
+    end: string | null;
+    accumulator: ThreadTraceAccumulator;
+}
+
+function foldTraceRecord(state: ThreadTraceState, record: RolloutPayload, shouldIncludeItems: boolean): void {
+    if (!state.contextSeen && record.type === "turn_context") {
+        state.contextSeen = true;
+        state.context = (record.payload as TurnContextPayload | undefined) ?? {};
+    }
+    const at = record.timestamp;
+    if (typeof at === "string") {
+        if (state.start === null || compareStrings(at, state.start) < 0) state.start = at;
+        if (state.end === null || compareStrings(at, state.end) > 0) state.end = at;
+    }
+    accumulateTraceRecord(record, shouldIncludeItems, state.accumulator);
+}
+
+/**
+Fold a whole rollout's records, with the metadata found first.
+*/
+function traceStateOf(records: readonly RolloutPayload[], shouldIncludeItems: boolean): ThreadTraceState {
+    const metaRecord = records.find((record) => record.type === "session_meta");
+    const meta = (metaRecord?.payload as SessionMetaPayload | undefined) ?? {};
+    const state: ThreadTraceState = {
+        meta,
+        metaSeen: metaRecord !== undefined,
+        context: {},
+        contextSeen: false,
+        start: null,
+        end: null,
+        accumulator: createTraceAccumulator(meta)
+    };
+    for (const record of records) foldTraceRecord(state, record, shouldIncludeItems);
+    return state;
+}
+
+/**
+Whether a record could change a state's metadata, which the records already
+folded were read against.
+*/
+function doesChangeMetadata(state: ThreadTraceState, record: RolloutPayload): boolean {
+    return !state.metaSeen && record.type === "session_meta";
 }
 
 /**
@@ -1119,20 +1153,109 @@ export interface TraceThreadOptions {
     readonly items: boolean;
 }
 
+interface CachedThreadTrace {
+    cursor: AppendedLinesCursor;
+    state: ThreadTraceState;
+}
+
+/**
+The most rollouts whose summary state is kept between reads.
+
+A fleet scan reads every thread of up to `SESSION_FLEET_SCAN_LIMIT` sessions;
+the bound only stops a long-lived process from keeping every rollout it was
+ever asked about.
+*/
+export const THREAD_TRACE_CACHE_LIMIT = 1024;
+
+const summaryTraceCache = new Map<string, CachedThreadTrace>();
+
+function rememberTrace(identity: string, entry: CachedThreadTrace): void {
+    summaryTraceCache.delete(identity);
+    summaryTraceCache.set(identity, entry);
+    while (summaryTraceCache.size > THREAD_TRACE_CACHE_LIMIT) {
+        const oldest = summaryTraceCache.keys().next();
+        if (oldest.done) break;
+        summaryTraceCache.delete(oldest.value);
+    }
+}
+
+/**
+Forget every cached rollout summary.
+
+The cache only ever saves work: a dropped entry is rebuilt from the file on
+the next read.
+*/
+export function clearThreadTraceCache(): void {
+    summaryTraceCache.clear();
+}
+
+function readRolloutRecords(file: string, cursor: AppendedLinesCursor | null) {
+    const records: RolloutPayload[] = [];
+    const read = readAppendedLines(file, cursor, (line) => {
+        const record = parseRolloutLine(line);
+        if (record) records.push(record);
+    });
+    if (!read) return null;
+    return { read, records, tail: read.tail === null ? null : parseRolloutLine(read.tail) };
+}
+
+/**
+A whole-file trace, read without the cache.
+*/
+function traceWholeRollout(file: string, shouldIncludeItems: boolean): SessionThreadTrace {
+    const whole = readRolloutRecords(file, null);
+    const records = whole ? [...whole.records, ...(whole.tail ? [whole.tail] : [])] : [];
+    return buildThreadTrace(file, traceStateOf(records, shouldIncludeItems), { shouldIncludeItems });
+}
+
+/**
+The summary trace of a rollout, folding in only the records appended since
+the last read of the same file.
+
+The state is cached by the file's identity, so a rollout the Codex app
+moved into `archived_sessions/` keeps its state. A file that was replaced
+or rewritten, or that gains the `session_meta` its folded records were read
+without, is folded again from its first record. The unterminated last line
+a writer may still be writing is folded into a copy, never into the cache,
+so the result is exactly what a whole-file read returns.
+*/
+function traceSummary(file: string): SessionThreadTrace {
+    let cached: CachedThreadTrace | undefined;
+    try {
+        cached = summaryTraceCache.get(fileIdentity(statSync(file)));
+    } catch {
+        return traceWholeRollout(file, false);
+    }
+    let next = readRolloutRecords(file, cached?.cursor ?? null);
+    if (!next) return traceWholeRollout(file, false);
+    let state: ThreadTraceState;
+    if (cached && next.read.wasResumed && next.records.every((record) => !doesChangeMetadata(cached.state, record))) {
+        state = cached.state;
+        for (const record of next.records) foldTraceRecord(state, record, false);
+    } else {
+        if (cached && next.read.wasResumed) next = readRolloutRecords(file, null) ?? next;
+        state = traceStateOf(next.records, false);
+    }
+    rememberTrace(next.read.cursor.identity, { cursor: next.read.cursor, state });
+    const tail = next.tail;
+    if (!tail) return structuredClone(buildThreadTrace(file, state, { shouldIncludeItems: false }));
+    if (doesChangeMetadata(state, tail)) return traceWholeRollout(file, false);
+    const withTail = structuredClone(state);
+    foldTraceRecord(withTail, tail, false);
+    return buildThreadTrace(file, withTail, { shouldIncludeItems: false });
+}
+
 /**
 Read one rollout into the thread's facts.
 
 The rollout is untrusted JSON: every record is parsed defensively and a
-malformed line is skipped rather than aborting the read.
+malformed line is skipped rather than aborting the read. A summary read
+(`items: false`) reuses the records already folded from earlier reads of
+the same file; an items read always reads the whole file, because the items
+are a page of the transcript rather than a running total.
 */
 export function traceThread(file: string, options: TraceThreadOptions): SessionThreadTrace {
-    const records = readJsonl(file);
-    const { meta, context } = traceMetadata(records);
-    const accumulator = createTraceAccumulator(meta);
-    for (const record of records) accumulateTraceRecord(record, options.items, accumulator);
-    return buildThreadTrace(file, records, meta, context, accumulator, {
-        withItems: options.items
-    });
+    return options.items ? traceWholeRollout(file, true) : traceSummary(file);
 }
 
 /**

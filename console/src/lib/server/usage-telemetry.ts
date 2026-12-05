@@ -75,9 +75,22 @@ export const USAGE_TELEMETRY_TTL_MS = 300_000;
 A cached read and the instant it stops being served.
 */
 interface CachedUsageTelemetry {
-    readonly result: ConsoleUsageResult;
+    readonly result: ObservedUsageTelemetry;
     readonly observedAt: string;
     readonly expiresAt: number;
+}
+
+/**
+A read that produced telemetry: the only kind the cache keeps.
+*/
+type ObservedUsageTelemetry = Extract<ConsoleUsageResult, { readonly kind: "ok" }>;
+
+/**
+A cached answer: the telemetry and the UTC instant when OpenLIT answered.
+*/
+export interface ObservedUsageTelemetrySnapshot {
+    readonly data: ObservedUsageTelemetry["data"];
+    readonly observedAt: string;
 }
 
 /**
@@ -230,6 +243,45 @@ export function readUsageTelemetryWithTimestamp(
     );
     USAGE_TELEMETRY_IN_FLIGHT.set(key, read);
     return read;
+}
+
+/**
+The cached snapshot for a selection, or `null` after starting its read.
+
+This is the page's read. A page render must not wait for the telemetry
+store: a cold read costs the whole fan-out, six seconds to over two
+minutes, and a navigation that awaited it would hold the address bar for
+all of that. So the page takes the answer only when the cache already has
+it. Otherwise it starts the read -- or joins the one already running -- and
+renders the pending state; the browser then asks `/api/usage` for the same
+selection, shares this read, and refreshes the page when it has answered,
+which finds the answer in the cache.
+
+Starting the read here rather than waiting for the browser to ask saves the
+round trip between the page arriving and the browser's request.
+*/
+export function peekUsageTelemetry(selection: UsageFilterSelection, options: UsageTelemetryOptions = {}): ObservedUsageTelemetrySnapshot | null {
+    const cached = USAGE_TELEMETRY_CACHE.get(usageTelemetryCacheKey(selection));
+    if (cached !== undefined && cached.expiresAt > (options.now ?? Date.now)()) {
+        return { data: cached.result.data, observedAt: cached.observedAt };
+    }
+    void startUsageTelemetryRead(selection, options);
+    return null;
+}
+
+/**
+Start a read nobody here waits for.
+
+The caller that consumes the answer is the browser's `/api/usage` read,
+which joins this one. A read that throws is reported there; here it only
+must not become an unhandled rejection.
+*/
+async function startUsageTelemetryRead(selection: UsageFilterSelection, options: UsageTelemetryOptions): Promise<void> {
+    try {
+        await readUsageTelemetryWithTimestamp(selection, options);
+    } catch {
+        // Reported to the caller that shares the read.
+    }
 }
 
 /**

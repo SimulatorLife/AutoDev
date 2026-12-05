@@ -2,12 +2,13 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import React from "react";
 
+import { ResourceUnavailable } from "../../../src/components/status/ResourceUnavailable.ts";
 import { type PromptHistoryState, promptHistoryState } from "../../../src/features/prompts/history-state.ts";
 import { PromptDetailView } from "../../../src/features/prompts/PromptDetailView.ts";
 import { controlApiFailureCode, fetchPromptDetail, fetchPromptVersion, fetchPromptVersions } from "../../../src/lib/server/control-api.ts";
 import { historyOffsetFromQuery, promptVersionSelection } from "../../../src/lib/server/prompt-history.ts";
 import { promptDocumentFromControlApi } from "../../../src/lib/server/views.ts";
-import { ConsolePageShell, controlApiCredentialUnavailable, readNodeContext, ResourceUnavailable } from "../../_console.ts";
+import { ConsolePageShell, controlApiCredentialUnavailable, readNodeContext } from "../../_console.ts";
 
 export const dynamic = "force-dynamic";
 

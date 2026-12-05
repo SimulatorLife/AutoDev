@@ -1,11 +1,12 @@
 import type { Metadata } from "next";
 import React from "react";
 
+import { ResourceUnavailable } from "../../src/components/status/ResourceUnavailable.ts";
 import { workspaceSaveOutcomeFromQuery } from "../../src/features/workspaces/config.ts";
 import { type WorkspaceApprovalLookup, WorkspacesView } from "../../src/features/workspaces/WorkspacesView.ts";
 import { editorBaseRevisionFromQuery } from "../../src/lib/server/canonical-source.ts";
 import { type ControlApiConfig, controlApiFailureCode, fetchWorkspacePlaytestApproval, fetchWorkspaces } from "../../src/lib/server/control-api.ts";
-import { ConsolePageShell, controlApiCredentialUnavailable, readNodeContext, ResourceUnavailable } from "../_console.ts";
+import { ConsolePageShell, controlApiCredentialUnavailable, readNodeContext } from "../_console.ts";
 
 export const dynamic = "force-dynamic";
 

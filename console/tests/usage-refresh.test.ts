@@ -6,7 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 
 import type { VisibilitySource } from "../src/components/navigation/visibility.ts";
 import {
-    ACTIVE_SESSIONS_REFRESH_SCOPE,
+    DASHBOARD_READ_SCOPE,
     DASHBOARD_REFRESH_SCOPE,
     parseUsageRefreshPayload,
     USAGE_API_SCHEMA,
@@ -164,6 +164,7 @@ test("startUsageRefreshLoop honors pause state and supports manual refresh", asy
 
 test("usageRefreshUrl and parseUsageRefreshPayload enforce the typed refresh contract", () => {
     assert.equal(usageRefreshUrl(DASHBOARD_REFRESH_SCOPE, "range=7D&workspace=a%2Fb"), "/api/usage?range=7D&workspace=a%2Fb&scope=dashboard-refresh");
+    assert.equal(usageRefreshUrl(DASHBOARD_READ_SCOPE, "range=24H"), "/api/usage?range=24H&scope=dashboard-read");
 
     assert.deepEqual(
         parseUsageRefreshPayload({
@@ -183,20 +184,24 @@ test("usageRefreshUrl and parseUsageRefreshPayload enforce the typed refresh con
     assert.deepEqual(
         parseUsageRefreshPayload({
             schema: USAGE_API_SCHEMA,
-            scope: ACTIVE_SESSIONS_REFRESH_SCOPE,
+            scope: DASHBOARD_READ_SCOPE,
             status: "error",
             observedAt: "2026-11-27T12:00:00.000Z",
+            failureTitle: "Usage query failed",
             failureCode: "autodev_openlit_usage_http_503",
             failureMessage: "Service unavailable",
+            failureHint: "Check the OpenLIT Usage endpoint status.",
             httpStatus: 503
         }),
         {
             schema: USAGE_API_SCHEMA,
-            scope: ACTIVE_SESSIONS_REFRESH_SCOPE,
+            scope: DASHBOARD_READ_SCOPE,
             status: "error",
             observedAt: "2026-11-27T12:00:00.000Z",
+            failureTitle: "Usage query failed",
             failureCode: "autodev_openlit_usage_http_503",
             failureMessage: "Service unavailable",
+            failureHint: "Check the OpenLIT Usage endpoint status.",
             httpStatus: 503
         }
     );
@@ -226,9 +231,22 @@ test("usageRefreshUrl and parseUsageRefreshPayload enforce the typed refresh con
             scope: DASHBOARD_REFRESH_SCOPE,
             status: "error",
             observedAt: "2026-11-27T12:00:00.000Z",
+            failureTitle: "Usage query failed",
             failureCode: "",
             failureMessage: "bad",
+            failureHint: null,
             httpStatus: null
+        },
+        {
+            // A failure without its title cannot render the unavailable state.
+            schema: USAGE_API_SCHEMA,
+            scope: DASHBOARD_READ_SCOPE,
+            status: "error",
+            observedAt: "2026-11-27T12:00:00.000Z",
+            failureCode: "autodev_openlit_usage_http_503",
+            failureMessage: "Service unavailable",
+            failureHint: null,
+            httpStatus: 503
         }
     ]) {
         assert.equal(parseUsageRefreshPayload(invalid), null);
@@ -243,7 +261,7 @@ test("UsageFreshnessControls renders observation timestamps and accessible contr
             queryString: "range=24H",
             initialObservedAt: observed,
             initialLastSuccessAt: observed,
-            hasSnapshot: true
+            snapshot: "observed"
         })
     );
 
@@ -254,4 +272,22 @@ test("UsageFreshnessControls renders observation timestamps and accessible contr
     assert.match(markup, /data-button="usage-refresh-now"/u);
     assert.match(markup, /data-button="usage-refresh-toggle"/u);
     assert.match(markup, /Pause auto-refresh/u);
+});
+
+test("UsageFreshnessControls renders a pending read as its own state, never as an empty answer", () => {
+    const markup = renderToStaticMarkup(
+        React.createElement(UsageFreshnessControls, {
+            scope: DASHBOARD_REFRESH_SCOPE,
+            queryString: "range=24H",
+            initialObservedAt: "2026-12-04T12:00:00.000Z",
+            initialLastSuccessAt: null,
+            snapshot: "pending"
+        })
+    );
+
+    assert.match(markup, /data-usage-freshness="pending"/u);
+    assert.match(markup, />Reading</u);
+    assert.match(markup, /data-usage-telemetry="pending"/u);
+    assert.match(markup, /The historical metrics appear when the read answers/u);
+    assert.doesNotMatch(markup, /Unavailable|Stale|data-usage-freshness-error/u);
 });

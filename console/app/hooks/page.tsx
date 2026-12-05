@@ -1,10 +1,11 @@
 import type { Metadata } from "next";
 import React from "react";
 
+import { ResourceUnavailable } from "../../src/components/status/ResourceUnavailable.ts";
 import { HooksView } from "../../src/features/hooks/HooksView.ts";
 import { controlApiFailureCode, fetchHooks, fetchHooksApplied } from "../../src/lib/server/control-api.ts";
 import { hooksFromControlApi } from "../../src/lib/server/views.ts";
-import { ConsolePageShell, controlApiCredentialUnavailable, readNodeContext, ResourceUnavailable } from "../_console.ts";
+import { ConsolePageShell, controlApiCredentialUnavailable, readNodeContext } from "../_console.ts";
 
 export const dynamic = "force-dynamic";
 

@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { NextRequest } from "next/server.js";
 import { renderToStaticMarkup } from "react-dom/server";
 
+import { GET as getUsageApi } from "../app/api/usage/route.ts";
 import UsagePage from "../app/usage/page.ts";
 import { sessionDiagnosticsReport } from "../e2e/session-diagnostics-fixture.ts";
+import { parseUsageRefreshPayload } from "../src/features/usage/usage-api.ts";
 import { clearUsageTelemetryCacheForTests } from "../src/lib/server/usage-telemetry.ts";
 
 const usageToken = "usage-page-test-token";
@@ -140,7 +143,38 @@ function withUsageConfig(): () => void {
     };
 }
 
-test("UsagePage renders a validated v5 snapshot and selected trace using server-side OpenLIT calls", async () => {
+type UsagePageParameters = Awaited<Parameters<typeof UsagePage>[0]["searchParams"]>;
+
+async function renderUsagePage(parameters: UsagePageParameters): Promise<string> {
+    return renderToStaticMarkup(await UsagePage({ searchParams: Promise.resolve(parameters) }));
+}
+
+/**
+The browser's read of a pending page's telemetry, as the freshness bar makes it.
+*/
+async function readDashboard(parameters: Record<string, string>) {
+    const search = new URLSearchParams({ ...parameters, scope: "dashboard-read" });
+    const response = await getUsageApi(new NextRequest(`http://console.test/api/usage?${search.toString()}`));
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    const payload = parseUsageRefreshPayload(await response.json());
+    assert.ok(payload, "the dashboard read answers with a valid payload");
+    return payload;
+}
+
+/**
+A cold-cache navigation followed by the browser's read and the page refresh
+it triggers: the first render is pending, the second renders the answer.
+*/
+async function renderSettledUsagePage(parameters: Record<string, string>): Promise<{ readonly pending: string; readonly settled: string }> {
+    const pending = await renderUsagePage(parameters);
+    assert.match(pending, /data-usage-freshness="pending"/u);
+    const payload = await readDashboard(parameters);
+    assert.equal(payload.status, "ok");
+    return { pending, settled: await renderUsagePage(parameters) };
+}
+
+test("UsagePage commits a cold-cache navigation as pending and renders the snapshot once the browser's read answers", async () => {
     const restore = withUsageConfig();
     try {
         const requests: { url: string; init: RequestInit | undefined }[] = [];
@@ -156,20 +190,30 @@ test("UsagePage renders a validated v5 snapshot and selected trace using server-
             throw new Error(`Unexpected Usage request: ${url}`);
         };
 
-        const markup = renderToStaticMarkup(
-            await UsagePage({
-                searchParams: Promise.resolve({
-                    range: "7D",
-                    provider: "openai",
-                    spanId: traceSpanId
-                })
-            })
-        );
+        const parameters = { range: "7D", provider: "openai", spanId: traceSpanId };
+        const { pending, settled: markup } = await renderSettledUsagePage(parameters);
 
+        // The pending page is not an empty dashboard: no metric panel, no
+        // zero, and the read is named as in progress. The selected trace and
+        // the filters do not wait for the telemetry.
+        assert.match(pending, /data-usage-telemetry="pending"/u);
+        assert.match(pending, /data-usage-observed="false"/u);
+        assert.doesNotMatch(pending, /Requests &amp; model usage|Recent provider attempts/u);
+        assert.match(pending, /gen_ai\.client_operation/u);
+        assert.match(pending, /Selected: openai/u);
+
+        // The page started the read, and the browser's read shared it: one
+        // dashboard read in all, and one trace read per render.
         assert.deepEqual(
             requests.map(({ url }) => url),
-            ["http://openlit.test/api/autodev/usage", `http://openlit.test/api/autodev/usage/span/${traceSpanId}`]
+            [
+                "http://openlit.test/api/autodev/usage",
+                `http://openlit.test/api/autodev/usage/span/${traceSpanId}`,
+                `http://openlit.test/api/autodev/usage/span/${traceSpanId}`
+            ]
         );
+        assert.match(markup, /data-usage-freshness="current"/u);
+        assert.doesNotMatch(markup, /data-usage-telemetry=/u);
         for (const request of requests) {
             assert.equal((request.init?.headers as Record<string, string>).Authorization, `Bearer ${usageToken}`);
         }
@@ -189,20 +233,26 @@ test("UsagePage fails closed on a stale response schema while retaining its filt
     const restore = withUsageConfig();
     try {
         globalThis.fetch = async () => Response.json({ ...usageResponse, schema: "autodev-openlit-usage-v2" });
+        const parameters = { range: "7D", provider: "openai" };
 
-        const markup = renderToStaticMarkup(
-            await UsagePage({
-                searchParams: Promise.resolve({ range: "7D", provider: "openai" })
-            })
-        );
+        const markup = await renderUsagePage(parameters);
+        assert.match(markup, /data-usage-freshness="pending"/u);
+        assert.match(markup, /data-usage-observed="false"/u);
+        assert.match(markup, /Selected: openai/u);
+        assert.match(markup, /name="provider" value="openai"/u);
+        assert.doesNotMatch(markup, /Requests &amp; model usage/u);
 
-        assert.match(markup, /Usage telemetry response was invalid/);
-        assert.match(markup, /required AutoDev Usage v5 contract/);
-        assert.match(markup, /restart the managed Console/);
-        assert.match(markup, /data-usage-observed="false"/);
-        assert.match(markup, /Selected: openai/);
-        assert.match(markup, /name="provider" value="openai"/);
-        assert.doesNotMatch(markup, /Requests &amp; model usage/);
+        // The browser's read carries the whole unavailable state, which the
+        // freshness bar renders in place of the pending notice.
+        const payload = await readDashboard(parameters);
+        assert.equal(payload.status, "error");
+        assert.equal(payload.status === "error" && payload.failureTitle, "Usage telemetry response was invalid");
+        assert.match(JSON.stringify(payload), /required AutoDev Usage v5 contract/u);
+        assert.match(JSON.stringify(payload), /restart the managed Console/u);
+
+        // A failure is not cached, so the next navigation is pending again
+        // rather than rendering a failure that may have ended.
+        assert.match(await renderUsagePage(parameters), /data-usage-freshness="pending"/u);
     } finally {
         restore();
     }
@@ -214,18 +264,17 @@ test("UsagePage maps an unreachable OpenLIT source to the actionable unavailable
         globalThis.fetch = async () => {
             throw new TypeError("connection refused");
         };
+        const parameters = { range: "24H", provider: "openai" };
 
-        const markup = renderToStaticMarkup(
-            await UsagePage({
-                searchParams: Promise.resolve({ range: "24H", provider: "openai" })
-            })
-        );
+        const markup = await renderUsagePage(parameters);
+        assert.match(markup, /Selected: openai/u);
+        assert.match(markup, /data-usage-observed="false"/u);
+        assert.doesNotMatch(markup, /Requests &amp; model usage/u);
 
-        assert.match(markup, /autodev_openlit_usage_unreachable/);
-        assert.match(markup, /Check that OpenLIT is running/);
-        assert.match(markup, /Selected: openai/);
-        assert.match(markup, /data-usage-observed="false"/);
-        assert.doesNotMatch(markup, /Requests &amp; model usage/);
+        const payload = await readDashboard(parameters);
+        assert.ok(payload.status === "error");
+        assert.equal(payload.failureCode, "autodev_openlit_usage_unreachable");
+        assert.match(payload.failureHint ?? "", /Check that OpenLIT is running/u);
     } finally {
         restore();
     }
@@ -590,12 +639,11 @@ test("UsagePage loads Control API MCP inventory and runtime observations server-
             throw new Error(`Unexpected UsagePage request: ${url}`);
         };
 
-        const markup = renderToStaticMarkup(
-            await UsagePage({
-                searchParams: Promise.resolve({ range: "7D" })
-            })
-        );
+        const { pending, settled: markup } = await renderSettledUsagePage({ range: "7D" });
 
+        // The inventory renders inside the historical metrics, so the pending
+        // page does not read it.
+        assert.doesNotMatch(pending, /data-mcp-inventory-status/u);
         assert.ok(requests.includes("http://control.test/control/mcps"));
         assert.ok(requests.includes("http://control.test/control/mcp-runtime"));
         assert.match(markup, /data-mcp-inventory-status="observed"/u);
@@ -624,11 +672,7 @@ test("UsagePage renders explicit unavailable MCP inventory when Control API retu
             throw new Error(`Unexpected UsagePage request: ${url}`);
         };
 
-        const markup = renderToStaticMarkup(
-            await UsagePage({
-                searchParams: Promise.resolve({ range: "7D" })
-            })
-        );
+        const { settled: markup } = await renderSettledUsagePage({ range: "7D" });
 
         assert.match(markup, /data-mcp-inventory-status="unavailable"/u);
         assert.match(markup, /MCP server inventory is unavailable/u);

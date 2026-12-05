@@ -3,6 +3,7 @@ import React from "react";
 
 import { NavigationLink } from "../../../../src/components/navigation/NavigationLink.ts";
 import { LoadingSpinner } from "../../../../src/components/status/LoadingSpinner.ts";
+import { ResourceUnavailable } from "../../../../src/components/status/ResourceUnavailable.ts";
 import { ACTION_LINK_CLASS, MUTED_BODY_CLASS } from "../../../../src/components/ui/text-classes.ts";
 import { doesActiveRunOwnEpisode } from "../../../../src/features/playtesting/active-runs/index.ts";
 import { defaultEpisodeInspectionStep, planEpisodeTraceWindow } from "../../../../src/features/playtesting/playtesting-episode-presentation.ts";
@@ -12,7 +13,7 @@ import { PlaytestingReadiness } from "../../../../src/features/playtesting/Playt
 import { PlaytestingSessionLiveWatch } from "../../../../src/features/playtesting/PlaytestingSessionLiveWatch.ts";
 import { PlaytestingSessionView } from "../../../../src/features/playtesting/PlaytestingSessionView.ts";
 import { type ControlApiConfig, controlApiFailureCode, type ControlApiResult, fetchWorkspaces } from "../../../../src/lib/server/control-api.ts";
-import { ConsolePageShell, controlApiCredentialUnavailable, readNodeContext, ResourceUnavailable } from "../../../_console.ts";
+import { ConsolePageShell, controlApiCredentialUnavailable, readNodeContext } from "../../../_console.ts";
 import {
     fetchPlaytestingActiveRuns,
     fetchPlaytestingEpisode,

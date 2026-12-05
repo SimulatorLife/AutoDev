@@ -90,7 +90,7 @@ test("the hook denial response carries the contract's schema", () => {
 test("the fleet scan aggregates the newest sessions into one row each", async () => {
     const { home, routerLog, cleanup } = fixture();
     try {
-        const scan = await scanRecentSessions({
+        const scan = scanRecentSessions({
             codexHome: home,
             routerLog,
             limit: 10
@@ -115,7 +115,7 @@ test("the fleet scan aggregates the newest sessions into one row each", async ()
 test("the fleet scan's totals are the sum of its rows", async () => {
     const { home, routerLog, cleanup } = fixture();
     try {
-        const scan = await scanRecentSessions({
+        const scan = scanRecentSessions({
             codexHome: home,
             routerLog,
             limit: 10

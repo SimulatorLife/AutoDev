@@ -4,7 +4,7 @@ import test from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
-import { ResourceUnavailable } from "../app/_console.ts";
+import { ResourceUnavailable } from "../src/components/status/ResourceUnavailable.ts";
 import { catalogueDetailOutcome } from "../src/lib/server/catalogue-detail.ts";
 
 /**

@@ -48,7 +48,7 @@ test("native history joins existing diagnostics without pretending there are rol
     ]);
     const recent = listRecentSessionsResponse(rolloutRoots(root.path), 10, log);
     assert.equal(recent.sessions[0]?.id, id);
-    const scan = await scanRecentSessions({
+    const scan = scanRecentSessions({
         codexHome: root.path,
         routerLog: log,
         limit: 10

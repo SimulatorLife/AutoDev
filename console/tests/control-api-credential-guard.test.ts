@@ -7,7 +7,8 @@ import { fileURLToPath } from "node:url";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
-import { controlApiCredentialUnavailable, ResourceUnavailable } from "../app/_console.ts";
+import { controlApiCredentialUnavailable } from "../app/_console.ts";
+import { ResourceUnavailable } from "../src/components/status/ResourceUnavailable.ts";
 
 const APP = resolve(dirname(fileURLToPath(import.meta.url)), "../app");
 

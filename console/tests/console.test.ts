@@ -37,7 +37,6 @@ import { NextRequest } from "next/server.js";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
-import { ResourceUnavailable } from "../app/_console.ts";
 import * as chatgptTunnelRoute from "../app/api/chatgpt-tunnel/route.ts";
 import * as mcpServerRoute from "../app/api/mcps/[name]/route.ts";
 import * as modelRoute from "../app/api/models/[provider]/[model]/route.ts";
@@ -66,6 +65,7 @@ import {
 } from "../src/components/navigation/FormNavigationOwner.ts";
 import { currentPageNumber, pageCount, pageRangeLabel, pageStrip, Pagination } from "../src/components/navigation/Pagination.ts";
 import { ControlFailureNotice } from "../src/components/status/ControlFailureNotice.ts";
+import { ResourceUnavailable } from "../src/components/status/ResourceUnavailable.ts";
 import {
     MONO_ID_CLASS,
     MONO_META_CLASS,

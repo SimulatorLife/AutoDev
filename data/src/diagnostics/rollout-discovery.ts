@@ -84,18 +84,71 @@ export function rolloutRoots(codexHome: string): string[] {
     return [path.join(codexHome, "sessions"), path.join(codexHome, "archived_sessions")];
 }
 
+interface DirectoryListing {
+    readonly modifiedNs: bigint;
+    readonly inode: bigint;
+    readonly rollouts: readonly string[];
+    readonly directories: readonly string[];
+}
+
+/**
+The most directory listings kept between walks.
+
+The rollout roots hold one directory per day, so a long-lived process keeps
+a listing per day it has seen; the bound only stops unrelated roots, such as
+the temporary homes tests create, from accumulating without end.
+*/
+const DIRECTORY_LISTING_LIMIT = 8192;
+
+const directoryListings = new Map<string, DirectoryListing>();
+
+/**
+Forget every cached directory listing.
+*/
+export function clearRolloutDirectoryCache(): void {
+    directoryListings.clear();
+}
+
+/**
+One directory's rollouts and subdirectories, read again only when the
+directory changed.
+
+A directory's modification time moves whenever an entry is added, removed
+or renamed, so a listing taken at the same modification time (to the
+nanosecond) and inode is still the directory's listing. The rollout roots
+hold one directory per day and only today's changes, so a walk costs one
+`stat` per directory rather than one `readdir`.
+*/
+function listDirectory(directory: string): DirectoryListing {
+    const stats = statSync(directory, { bigint: true });
+    const cached = directoryListings.get(directory);
+    if (cached?.modifiedNs === stats.mtimeNs && cached.inode === stats.ino) return cached;
+    const rollouts: string[] = [];
+    const directories: string[] = [];
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+        const entryPath = path.join(directory, entry.name);
+        if (entry.isDirectory()) directories.push(entryPath);
+        else if (entry.name.startsWith("rollout-") && entry.name.endsWith(".jsonl")) rollouts.push(entryPath);
+    }
+    const listing: DirectoryListing = { modifiedNs: stats.mtimeNs, inode: stats.ino, rollouts, directories };
+    directoryListings.delete(directory);
+    directoryListings.set(directory, listing);
+    if (directoryListings.size > DIRECTORY_LISTING_LIMIT) {
+        const oldest = directoryListings.keys().next();
+        if (!oldest.done) directoryListings.delete(oldest.value);
+    }
+    return listing;
+}
+
 /**
 Every rollout file under one root, sorted by path.
 */
 export function rolloutFiles(root: string): string[] {
     const files: string[] = [];
     const visit = (directory: string): void => {
-        const entries = readdirSync(directory, { withFileTypes: true });
-        for (const entry of entries) {
-            const filePath = path.join(directory, entry.name);
-            if (entry.isDirectory()) visit(filePath);
-            else if (entry.name.startsWith("rollout-") && entry.name.endsWith(".jsonl")) files.push(filePath);
-        }
+        const listing = listDirectory(directory);
+        files.push(...listing.rollouts);
+        for (const child of listing.directories) visit(child);
     };
     try {
         visit(root);

@@ -382,7 +382,7 @@ export async function buildSessionDiagnosticsReport(options: SessionDiagnosticsO
         .flatMap((thread) => [thread.start, thread.end])
         .filter((value): value is string => typeof value === "string")
         .sort(compareStrings);
-    const rows = stamps.length > 0 ? await readRouterEvents(options.routerLog, shift(stamps[0]!, -5), shift(stamps.at(-1)!, 60)) : [];
+    const rows = stamps.length > 0 ? readRouterEvents(options.routerLog, shift(stamps[0]!, -5), shift(stamps.at(-1)!, 60)) : [];
     const router = threads.map((thread) => summarizeRouter(thread, rows, options.includeEvents, matchThreadAcpPin(thread, acpPins)));
     const bridgeAlerts = readBridgeLogAlerts(options.codexHome);
     const liveResult = await collectLiveDiagnostics({

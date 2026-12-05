@@ -46,7 +46,7 @@ test("router events are read in order and array records are skipped", async () =
         });
         appendFileSync(routerLog, `\n[${nestedEvent}]\n`);
 
-        const rows = await readRouterEvents(routerLog, "2026-09-18T00:00:00.000Z", "2026-09-19T00:00:00.000Z");
+        const rows = readRouterEvents(routerLog, "2026-09-18T00:00:00.000Z", "2026-09-19T00:00:00.000Z");
         assert.equal(rows.length, 4);
         assert.deepEqual(
             rows.map((row) => row.requestId),
@@ -60,7 +60,7 @@ test("router events are read in order and array records are skipped", async () =
 test("an event outside the window is not read", async () => {
     const { routerLog, cleanup } = fixture();
     try {
-        const rows = await readRouterEvents(routerLog, "2026-09-18T21:20:30.000Z", "2026-09-18T21:26:00.000Z");
+        const rows = readRouterEvents(routerLog, "2026-09-18T21:20:30.000Z", "2026-09-18T21:26:00.000Z");
         assert.equal(rows.length, 2);
         assert.deepEqual(
             rows.map((row) => row.requestId),
@@ -74,7 +74,7 @@ test("an event outside the window is not read", async () => {
 test("a thread's requests are summarized by provider, with the failures named", async () => {
     const { home, routerLog, cleanup } = fixture();
     try {
-        const rows = await readRouterEvents(routerLog, "2026-09-18T00:00:00.000Z", "2026-09-19T00:00:00.000Z");
+        const rows = readRouterEvents(routerLog, "2026-09-18T00:00:00.000Z", "2026-09-19T00:00:00.000Z");
         const summary = summarizeRouter(childTrace(home), rows, false);
         assert.equal(summary.requests, 2);
         assert.equal(summary.matchedBy, "model-window");
@@ -91,7 +91,7 @@ test("a thread's requests are summarized by provider, with the failures named", 
 test("an event that names its thread matches exactly and never by window", async () => {
     const { home, routerLog, cleanup } = fixture();
     try {
-        const rows = await readRouterEvents(routerLog, "2026-09-18T00:00:00.000Z", "2026-09-19T00:00:00.000Z");
+        const rows = readRouterEvents(routerLog, "2026-09-18T00:00:00.000Z", "2026-09-19T00:00:00.000Z");
         const trace = childTrace(home);
         const named = rows.map((row) => ({ ...row, thread: trace.id }));
         const summary = summarizeRouter({ ...trace, start: null, end: null }, named, false);
@@ -151,7 +151,7 @@ test("skips, retries, exhaustion waits and transport errors are counted", async 
                 })
             ].join("\n")
         );
-        const rows = await readRouterEvents(log, "2026-09-18T00:00:00.000Z", "2026-09-19T00:00:00.000Z");
+        const rows = readRouterEvents(log, "2026-09-18T00:00:00.000Z", "2026-09-19T00:00:00.000Z");
         const summary = summarizeRouter(childTrace(home), rows, false);
         assert.equal(summary.skipped?.length, 1);
         assert.equal(summary.skipped?.[0]?.reason, "probe_unavailable");
@@ -191,7 +191,7 @@ test("a router event carries the allocation verdict of its request", async () =>
                 ]
             })}\n`
         );
-        const rows = await readRouterEvents(routerLog, "2026-09-18T00:00:00.000Z", "2026-09-19T00:00:00.000Z");
+        const rows = readRouterEvents(routerLog, "2026-09-18T00:00:00.000Z", "2026-09-19T00:00:00.000Z");
         const row = rows.find((entry) => entry.requestId === "req-allocation");
         assert.ok(row, "the allocation event is read");
         // The event is the request's own record, so it carries the decision that
@@ -230,7 +230,7 @@ test("an allocation the reader cannot understand is dropped, not guessed", async
                 allocation: [{ provider: "codex", status: "excluded", reason: "a_reason_this_build_does_not_know" }, { status: "selected" }]
             })}\n`
         );
-        const rows = await readRouterEvents(routerLog, "2026-09-18T00:00:00.000Z", "2026-09-19T00:00:00.000Z");
+        const rows = readRouterEvents(routerLog, "2026-09-18T00:00:00.000Z", "2026-09-19T00:00:00.000Z");
         const row = rows.find((entry) => entry.requestId === "req-unknown-allocation");
         assert.ok(row, "the event is still read");
         // A reason this build does not know is not one it may publish, and a

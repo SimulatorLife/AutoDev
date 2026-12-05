@@ -2,10 +2,11 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import React from "react";
 
+import { ResourceUnavailable } from "../../../src/components/status/ResourceUnavailable.ts";
 import { SkillDetailView } from "../../../src/features/skills/SkillDetailView.ts";
 import { controlApiFailureCode, fetchSkillContent, fetchSkills } from "../../../src/lib/server/control-api.ts";
 import { skillsFromControlApi } from "../../../src/lib/server/views.ts";
-import { ConsolePageShell, controlApiCredentialUnavailable, readNodeContext, ResourceUnavailable } from "../../_console.ts";
+import { ConsolePageShell, controlApiCredentialUnavailable, readNodeContext } from "../../_console.ts";
 
 export const dynamic = "force-dynamic";
 

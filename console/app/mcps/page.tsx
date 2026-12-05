@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import React from "react";
 
+import { ResourceUnavailable } from "../../src/components/status/ResourceUnavailable.ts";
 import { ChatgptGoalsPanel } from "../../src/features/mcps/ChatgptGoalsPanel.ts";
 import { ChatgptTunnelPanel } from "../../src/features/mcps/ChatgptTunnelPanel.ts";
 import { ExternalWorkspaceAdmissionsPanel } from "../../src/features/mcps/ExternalWorkspaceAdmissionsPanel.ts";
@@ -14,7 +15,7 @@ import {
     fetchMcpRuntime,
     fetchMcps
 } from "../../src/lib/server/control-api.ts";
-import { ConsolePageShell, controlApiCredentialUnavailable, readNodeContext, ResourceUnavailable } from "../_console.ts";
+import { ConsolePageShell, controlApiCredentialUnavailable, readNodeContext } from "../_console.ts";
 
 export const dynamic = "force-dynamic";
 

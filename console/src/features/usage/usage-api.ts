@@ -203,10 +203,23 @@ function isBreakdown(value: unknown): value is UsageWorkspaceRequestBreakdown {
     );
 }
 
+/**
+The dashboard's two reads of its historical telemetry.
+
+`dashboard-read` is the read a pending page makes: the page rendered
+without telemetry because the cache had none, so there is no rendered
+snapshot to bypass and the read takes the cached answer when one has
+arrived since. `dashboard-refresh` is the scheduled and explicit refresh of
+a page that already shows a snapshot, and it bypasses the cache so the
+refresh is a new observation rather than the one already on screen.
+*/
+export const DASHBOARD_READ_SCOPE = "dashboard-read";
 export const DASHBOARD_REFRESH_SCOPE = "dashboard-refresh";
 export const ACTIVE_SESSIONS_REFRESH_SCOPE = "active-sessions-refresh";
 
-export type UsageRefreshScope = typeof DASHBOARD_REFRESH_SCOPE | typeof ACTIVE_SESSIONS_REFRESH_SCOPE;
+export type UsageRefreshScope = typeof DASHBOARD_READ_SCOPE | typeof DASHBOARD_REFRESH_SCOPE | typeof ACTIVE_SESSIONS_REFRESH_SCOPE;
+
+const USAGE_REFRESH_SCOPES: ReadonlySet<unknown> = new Set([DASHBOARD_READ_SCOPE, DASHBOARD_REFRESH_SCOPE, ACTIVE_SESSIONS_REFRESH_SCOPE]);
 
 export type UsageRefreshPayload =
     | {
@@ -220,13 +233,16 @@ export type UsageRefreshPayload =
           readonly scope: UsageRefreshScope;
           readonly status: "error";
           readonly observedAt: string;
+          readonly failureTitle: string;
           readonly failureCode: string;
           readonly failureMessage: string;
+          readonly failureHint: string | null;
           readonly httpStatus: number | null;
       };
 
 /**
-The address of one live refresh probe for the Usage dashboard or live scope.
+The address of one read of the Usage dashboard's telemetry or one live refresh
+probe of the Active Sessions scope.
 */
 export function usageRefreshUrl(scope: UsageRefreshScope, queryString = ""): string {
     const parameters = new URLSearchParams(queryString);
@@ -235,39 +251,46 @@ export function usageRefreshUrl(scope: UsageRefreshScope, queryString = ""): str
 }
 
 /**
-Validate a Usage refresh probe payload returned by `/api/usage`.
+Validate a dashboard read or refresh probe payload returned by `/api/usage`.
+
+A failure carries the whole unavailable state -- title, code, reason and
+what to do -- because a pending page renders it from this payload alone:
+the page's own render never saw the failure.
 */
 export function parseUsageRefreshPayload(json: unknown): UsageRefreshPayload | null {
-    if (!isRecord(json) || json.schema !== USAGE_API_SCHEMA) return null;
-    if (json.scope !== DASHBOARD_REFRESH_SCOPE && json.scope !== ACTIVE_SESSIONS_REFRESH_SCOPE) {
-        return null;
-    }
+    if (!isRecord(json) || json.schema !== USAGE_API_SCHEMA || !USAGE_REFRESH_SCOPES.has(json.scope)) return null;
+    const scope = json.scope as UsageRefreshScope;
     if (typeof json.observedAt !== "string" || json.observedAt.trim() === "") {
         return null;
     }
     if (json.status === "ok") {
         return {
             schema: USAGE_API_SCHEMA,
-            scope: json.scope,
+            scope,
             status: "ok",
             observedAt: json.observedAt
         };
     }
     if (
         json.status === "error" &&
+        typeof json.failureTitle === "string" &&
+        json.failureTitle.length > 0 &&
         typeof json.failureCode === "string" &&
         json.failureCode.length > 0 &&
         typeof json.failureMessage === "string" &&
         json.failureMessage.length > 0 &&
+        (json.failureHint === null || (typeof json.failureHint === "string" && json.failureHint.length > 0)) &&
         (json.httpStatus === null || isNonNegativeSafeInteger(json.httpStatus))
     ) {
         return {
             schema: USAGE_API_SCHEMA,
-            scope: json.scope,
+            scope,
             status: "error",
             observedAt: json.observedAt,
+            failureTitle: json.failureTitle,
             failureCode: json.failureCode,
             failureMessage: json.failureMessage,
+            failureHint: json.failureHint,
             httpStatus: json.httpStatus
         };
     }

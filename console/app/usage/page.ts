@@ -14,6 +14,7 @@ import React from "react";
 import type { BreadcrumbsProperties } from "../../src/components/navigation/Breadcrumbs.ts";
 import { NavigationLink } from "../../src/components/navigation/NavigationLink.ts";
 import { DetailGrid, DetailValue } from "../../src/components/panels/DetailGrid.ts";
+import { ResourceUnavailable } from "../../src/components/status/ResourceUnavailable.ts";
 import { ACTION_LINK_CLASS } from "../../src/components/ui/text-classes.ts";
 import { ChatgptGoalDetail } from "../../src/features/mcps/ChatgptGoalsPanel.ts";
 import {
@@ -40,15 +41,14 @@ import {
 } from "../../src/lib/server/control-api.ts";
 import {
     type ConsoleSessionUsageResult,
-    describeUsageEndpointFailure,
     loadOpenLITSessionUsage,
     loadOpenLITTrace,
     type UsageSearchParameters,
     usageViewStateFromSearchParameters
 } from "../../src/lib/server/openlit-usage.ts";
 import { loadUsageActiveSessions } from "../../src/lib/server/usage-active-sessions.ts";
-import { readUsageTelemetryWithTimestamp } from "../../src/lib/server/usage-telemetry.ts";
-import { ConsolePageShell, readNodeContext, ResourceUnavailable } from "../_console.ts";
+import { peekUsageTelemetry } from "../../src/lib/server/usage-telemetry.ts";
+import { ConsolePageShell, readNodeContext } from "../_console.ts";
 
 export const dynamic = "force-dynamic";
 const NOT_CONFIGURED = "not-configured";
@@ -429,7 +429,7 @@ export default async function UsagePage({ searchParams }: UsagePageProperties): 
                         queryString,
                         initialObservedAt: liveObservedAt,
                         initialLastSuccessAt: null,
-                        hasSnapshot: false
+                        snapshot: "unavailable"
                     }
                 })
             );
@@ -451,7 +451,7 @@ export default async function UsagePage({ searchParams }: UsagePageProperties): 
                         queryString,
                         initialObservedAt: liveObservedAt,
                         initialLastSuccessAt: null,
-                        hasSnapshot: false
+                        snapshot: "unavailable"
                     }
                 })
             );
@@ -470,7 +470,7 @@ export default async function UsagePage({ searchParams }: UsagePageProperties): 
                     queryString,
                     initialObservedAt: liveObservedAt,
                     initialLastSuccessAt: liveObservedAt,
-                    hasSnapshot: true
+                    snapshot: "observed"
                 }
             })
         );
@@ -478,38 +478,22 @@ export default async function UsagePage({ searchParams }: UsagePageProperties): 
 
     const selectedSpanId = selectedUsageSpanId(parameters);
     const breadcrumbs = usageDetailBreadcrumbs(null, state, selectedSpanId);
-    const hasTraceSelection = parameters.spanId !== undefined;
-    // The fleet and MCP inventory reads are cheap Control API reads, so they
-    // start alongside the telemetry read rather than after it: the page's
-    // answer then costs the slowest read, not the sum of them.
-    const companionReads = Promise.all([renderFleetView(state, config ?? null), loadUsageMcpInventory(config ?? null)]);
-    const [snapshot, traceResult] = await Promise.all([
-        readUsageTelemetryWithTimestamp(selection),
-        hasTraceSelection ? loadOpenLITTrace(selectedSpanId ?? "") : Promise.resolve(undefined)
+    // The historical telemetry is never awaited here. A cold read costs the
+    // telemetry store's whole fan-out -- six seconds to over two minutes --
+    // and a navigation that waited for it would hold the address bar for all
+    // of it. The page renders the cached answer when there is one; otherwise
+    // it starts the read and renders the pending state, and the freshness bar
+    // reads `/api/usage` in the browser and refreshes the page when the read
+    // answers, which then finds it in the cache.
+    const snapshot = peekUsageTelemetry(selection);
+    const [traceResult, fleetView, mcpInventory] = await Promise.all([
+        selectedSpanId === undefined ? Promise.resolve(undefined) : loadOpenLITTrace(selectedSpanId),
+        renderFleetView(state, config ?? null),
+        // The MCP inventory renders inside the historical metrics, so a pending
+        // page has nowhere to show it.
+        snapshot === null ? Promise.resolve(undefined) : loadUsageMcpInventory(config ?? null)
     ]);
-    const { result, observedAt } = snapshot;
-    const traceLookup = traceResult === undefined || (result.kind !== "ok" && traceResult.kind !== "ok") ? undefined : usageTraceLookup(traceResult);
-
-    if (result.kind !== "ok") {
-        return React.createElement(
-            ConsolePageShell,
-            { section, breadcrumbs },
-            React.createElement(ResourceUnavailable, describeUsageEndpointFailure(result)),
-            React.createElement(UsageView, {
-                selection,
-                freshness: {
-                    scope: DASHBOARD_REFRESH_SCOPE,
-                    queryString,
-                    initialObservedAt: observedAt,
-                    initialLastSuccessAt: null,
-                    hasSnapshot: false
-                },
-                ...(traceLookup !== undefined && { traceLookup })
-            })
-        );
-    }
-
-    const [fleetView, mcpInventory] = await companionReads;
+    const traceLookup = traceResult === undefined ? undefined : usageTraceLookup(traceResult);
 
     return React.createElement(
         ConsolePageShell,
@@ -518,18 +502,20 @@ export default async function UsagePage({ searchParams }: UsagePageProperties): 
             breadcrumbs
         },
         React.createElement(UsageView, {
-            metrics: result.data.metrics,
-            filterOptions: result.data.filterOptions,
-            traceList: result.data.traceList,
+            ...(snapshot !== null && {
+                metrics: snapshot.data.metrics,
+                filterOptions: snapshot.data.filterOptions,
+                traceList: snapshot.data.traceList,
+                mcpInventory
+            }),
             selection,
             fleetView,
-            mcpInventory,
             freshness: {
                 scope: DASHBOARD_REFRESH_SCOPE,
                 queryString,
-                initialObservedAt: observedAt,
-                initialLastSuccessAt: observedAt,
-                hasSnapshot: true
+                initialObservedAt: snapshot?.observedAt ?? new Date().toISOString(),
+                initialLastSuccessAt: snapshot?.observedAt ?? null,
+                snapshot: snapshot === null ? "pending" : "observed"
             },
             ...(traceLookup !== undefined && { traceLookup })
         })

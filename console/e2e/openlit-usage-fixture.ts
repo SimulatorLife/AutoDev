@@ -47,6 +47,18 @@ const UNAUTHORIZED_SCOPE = "CUSTOM";
 const fixtureState: { mode: "normal" | "http_503" } = { mode: "normal" };
 
 /**
+The workspace filter whose reads the fixture holds until it is told to answer.
+
+A cold Usage read costs the telemetry store's whole fan-out, and the page
+must commit without waiting for it. A read the fixture holds is that read:
+the page has to render without it, and fill in when it answers. The hold is
+keyed to one filter value rather than being a mode, so the acceptance specs
+that run beside it keep reading normally.
+*/
+export const HELD_USAGE_WORKSPACE = "fixture/held-read";
+const heldReads: ServerResponse[] = [];
+
+/**
 The span id the telemetry source never retained.
 
 The Control fixture's evaluation rows point at it, so the trace lookup has
@@ -433,17 +445,25 @@ The scope the Console asked for.
 The request body carries the whole selection, and the scope is the part of
 it that says which failure this read should meet.
 */
-function requestedScope(body: string): string | null {
+function requestedSelection(body: string): { readonly range?: unknown; readonly values?: { readonly workspace?: unknown } } | null {
     try {
         const parsed: unknown = JSON.parse(body);
         if (parsed === null || typeof parsed !== "object") return null;
         const selection = (parsed as { readonly selection?: unknown }).selection;
-        if (selection === null || typeof selection !== "object") return null;
-        const range = (selection as { readonly range?: unknown }).range;
-        return typeof range === "string" ? range : null;
+        return selection === null || typeof selection !== "object" ? null : selection;
     } catch {
         return null;
     }
+}
+
+function requestedScope(body: string): string | null {
+    const range = requestedSelection(body)?.range;
+    return typeof range === "string" ? range : null;
+}
+
+function isHeldRead(body: string): boolean {
+    const workspace = requestedSelection(body)?.values?.workspace;
+    return Array.isArray(workspace) && workspace.includes(HELD_USAGE_WORKSPACE);
 }
 
 /**
@@ -636,6 +656,16 @@ const server = createServer((request, response) => {
         response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ mode: fixtureState.mode }));
         return;
     }
+    if (url.pathname === "/fixture/usage/release") {
+        if (request.method !== "POST") {
+            response.writeHead(405).end();
+            return;
+        }
+        const released = heldReads.splice(0);
+        for (const held of released) respond(null, held);
+        response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ released: released.length }));
+        return;
+    }
     // The exact-session page is its own route: the Console posts the session id
     // and the page it wants, and the source answers with that page.
     if (url.pathname === "/api/autodev/usage/session") {
@@ -679,7 +709,12 @@ const server = createServer((request, response) => {
         chunks.push(chunk);
     });
     request.on("end", () => {
-        respond(requestedScope(Buffer.concat(chunks).toString("utf8")), response);
+        const body = Buffer.concat(chunks).toString("utf8");
+        if (isHeldRead(body)) {
+            heldReads.push(response);
+            return;
+        }
+        respond(requestedScope(body), response);
     });
 });
 server.listen(PORT, "127.0.0.1");

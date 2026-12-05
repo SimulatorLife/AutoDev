@@ -2,11 +2,12 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import React from "react";
 
+import { ResourceUnavailable } from "../../../src/components/status/ResourceUnavailable.ts";
 import { type McpDeclarationSaveOutcome, McpDetailView } from "../../../src/features/mcps/McpDetailView.ts";
 import { editorBaseRevisionFromQuery } from "../../../src/lib/server/canonical-source.ts";
 import { catalogueDetailOutcome, catalogueObservation } from "../../../src/lib/server/catalogue-detail.ts";
 import { controlApiFailureCode, fetchMcpApplied, fetchMcpRuntime, fetchMcps, fetchTools } from "../../../src/lib/server/control-api.ts";
-import { ConsolePageShell, controlApiCredentialUnavailable, readNodeContext, ResourceUnavailable } from "../../_console.ts";
+import { ConsolePageShell, controlApiCredentialUnavailable, readNodeContext } from "../../_console.ts";
 
 export const dynamic = "force-dynamic";
 

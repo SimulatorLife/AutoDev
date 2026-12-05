@@ -166,7 +166,7 @@ export interface FleetScanOptions {
 Summarize efficiency, failures, `PreToolUse` blocks, and router skips across
 the newest sessions.
 */
-export async function scanRecentSessions(options: FleetScanOptions): Promise<SessionFleetScanResponse> {
+export function scanRecentSessions(options: FleetScanOptions): SessionFleetScanResponse {
     const recent = listRecentSessions(rolloutRoots(options.codexHome), options.limit);
     const ledgerPins = readAcpPinLedger(options.codexHome);
     const bySession = rolloutsForSelectedSessions(options.codexHome, new Set(recent.map((session) => session.id)));
@@ -186,7 +186,7 @@ export async function scanRecentSessions(options: FleetScanOptions): Promise<Ses
     // The stamps are fixed-width ISO instants, so code-unit order is
     // chronological order.
     stamps.sort(compareStrings);
-    const rows = stamps.length > 0 ? await readRouterEvents(options.routerLog, shift(stamps[0]!, -5), shift(stamps.at(-1)!, 60)) : [];
+    const rows = stamps.length > 0 ? readRouterEvents(options.routerLog, shift(stamps[0]!, -5), shift(stamps.at(-1)!, 60)) : [];
 
     const totals: MutableFleetTotals = {
         sessions: recent.length,

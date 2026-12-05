@@ -6,6 +6,7 @@ import type { UsageFilterSelection } from "@simulatorlife/autodev-core";
 import type { ConsoleUsageResult } from "../src/lib/server/openlit-usage.ts";
 import {
     clearUsageTelemetryCacheForTests,
+    peekUsageTelemetry,
     readUsageTelemetry,
     readUsageTelemetryWithTimestamp,
     USAGE_TELEMETRY_TTL_MS,
@@ -199,4 +200,50 @@ test("readUsageTelemetryWithTimestamp records observedAt and supports forceRefre
     });
     assert.equal(forced.observedAt, "2026-11-27T12:00:30.000Z");
     assert.equal(calls.count, 2);
+});
+
+test("a peek never waits: it answers from the cache or starts the read the next caller shares", async () => {
+    clearUsageTelemetryCacheForTests();
+    const calls = { count: 0 };
+    const { promise: gate, resolve: release } = Promise.withResolvers<void>();
+    const load = async (_selection: UsageFilterSelection): Promise<ConsoleUsageResult> => {
+        calls.count += 1;
+        await gate;
+        return { kind: "ok", data: { marker: calls.count } as never };
+    };
+    let clock = 1000;
+    const now = (): number => clock;
+
+    assert.equal(peekUsageTelemetry(SELECTION, { load, now }), null, "a cold cache is pending, not an answer");
+    assert.equal(calls.count, 1, "the peek started the read");
+    assert.equal(peekUsageTelemetry(SELECTION, { load, now }), null, "a running read is still pending");
+    const shared = readUsageTelemetryWithTimestamp(SELECTION, { load, now });
+    release();
+    const snapshot = await shared;
+    assert.equal(calls.count, 1, "the browser's read shared the read the peek started");
+
+    assert.deepEqual(peekUsageTelemetry(SELECTION, { load, now }), {
+        data: { marker: 1 },
+        observedAt: snapshot.observedAt
+    });
+    clock += 300_000;
+    assert.equal(peekUsageTelemetry(SELECTION, { load, now }), null, "an expired entry is pending again");
+    assert.equal(calls.count, 2);
+});
+
+test("a peek whose read fails reports nothing and leaves no unhandled rejection", async () => {
+    clearUsageTelemetryCacheForTests();
+    const calls = { count: 0 };
+    const load = countingLoader(calls, "unreachable");
+
+    assert.equal(peekUsageTelemetry(SELECTION, { load }), null);
+    await readUsageTelemetry(SELECTION, { load });
+    assert.equal(peekUsageTelemetry(SELECTION, { load }), null, "a failure is not cached, so the next peek reads again");
+    assert.equal(calls.count, 2);
+
+    const throwing = async (): Promise<ConsoleUsageResult> => {
+        throw new Error("store fell over");
+    };
+    assert.equal(peekUsageTelemetry({ range: "7D", values: {} }, { load: throwing }), null);
+    await new Promise((resolve) => setImmediate(resolve));
 });

@@ -271,7 +271,7 @@ export async function didHandleControlApiDiagnosticsRequest(
             rejectUnknownParameters(parameters, SCAN_PARAMS);
             const format = formatParameter(parameters);
             const limit = limitParameter(parameters, SESSION_FLEET_SCAN_LIMIT);
-            const body = await scanRecentSessions({
+            const body = scanRecentSessions({
                 codexHome,
                 routerLog: diagnosticsRouterLog(codexHome),
                 limit

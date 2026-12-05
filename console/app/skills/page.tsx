@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import React from "react";
 
+import { ResourceUnavailable } from "../../src/components/status/ResourceUnavailable.ts";
 import { readSkillsFilters } from "../../src/features/skills/skills-list-url.ts";
 import { SkillsView } from "../../src/features/skills/SkillsView.ts";
 import { controlApiFailureCode, fetchSkills } from "../../src/lib/server/control-api.ts";
@@ -10,7 +11,7 @@ import {
     skillTelemetryFromControlApi,
     unresolvedSkillAssignmentsFromControlApi
 } from "../../src/lib/server/views.ts";
-import { ConsolePageShell, controlApiCredentialUnavailable, readNodeContext, ResourceUnavailable } from "../_console.ts";
+import { ConsolePageShell, controlApiCredentialUnavailable, readNodeContext } from "../_console.ts";
 
 export const dynamic = "force-dynamic";
 

@@ -1,11 +1,12 @@
 import type { Metadata } from "next";
 import React from "react";
 
+import { ResourceUnavailable } from "../../src/components/status/ResourceUnavailable.ts";
 import { readPromptsQuery } from "../../src/features/prompts/prompts-list-url.ts";
 import { PromptsView } from "../../src/features/prompts/PromptsView.ts";
 import { controlApiFailureCode, fetchPrompts } from "../../src/lib/server/control-api.ts";
 import { promptsFromControlApi } from "../../src/lib/server/views.ts";
-import { ConsolePageShell, controlApiCredentialUnavailable, readNodeContext, ResourceUnavailable } from "../_console.ts";
+import { ConsolePageShell, controlApiCredentialUnavailable, readNodeContext } from "../_console.ts";
 
 export const dynamic = "force-dynamic";
 

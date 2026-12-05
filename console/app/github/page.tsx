@@ -1,10 +1,11 @@
 import type { Metadata } from "next";
 import React from "react";
 
+import { ResourceUnavailable } from "../../src/components/status/ResourceUnavailable.ts";
 import { readGithubFilters } from "../../src/features/github/github-list-url.ts";
 import { GithubView } from "../../src/features/github/GithubView.ts";
 import { controlApiFailureCode, fetchGithubWorkflows } from "../../src/lib/server/control-api.ts";
-import { ConsolePageShell, controlApiCredentialUnavailable, readNodeContext, ResourceUnavailable } from "../_console.ts";
+import { ConsolePageShell, controlApiCredentialUnavailable, readNodeContext } from "../_console.ts";
 
 export const dynamic = "force-dynamic";
 

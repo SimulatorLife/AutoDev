@@ -2,6 +2,7 @@ import type { ControlApiPlaytestingResource, PlaytestComparison, WorkspaceEntry 
 import type { Metadata } from "next";
 import React from "react";
 
+import { ResourceUnavailable } from "../../src/components/status/ResourceUnavailable.ts";
 import {
     parsePlaytestingScope,
     PLAYTESTING_FILTERS_BY_RESOURCE,
@@ -26,7 +27,7 @@ import {
     fetchWorkspaces,
     PLAYTESTING_CONTROL_API_TIMEOUT_MS
 } from "../../src/lib/server/control-api.ts";
-import { ConsolePageShell, controlApiCredentialUnavailable, readNodeContext, ResourceUnavailable } from "../_console.ts";
+import { ConsolePageShell, controlApiCredentialUnavailable, readNodeContext } from "../_console.ts";
 import {
     fetchPlaytestingFinding,
     fetchPlaytestingHumanValidation,

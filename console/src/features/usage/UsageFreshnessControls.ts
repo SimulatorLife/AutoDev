@@ -7,25 +7,48 @@ import { Icon } from "../../components/icons/Icon.ts";
 import { CALLOUT_WARNING_CLASS } from "../../components/layout/Callout.ts";
 import { FILTER_PANEL_CLASS } from "../../components/layout/Panel.ts";
 import { LIVE_COUNT_REFRESH_EVENT, shouldRefreshLiveCounts } from "../../components/navigation/live-count-refresh.ts";
+import { ResourceUnavailable } from "../../components/status/ResourceUnavailable.ts";
 import { NOT_OBSERVED_STATUS, StatusBadge, type StatusBadgeVariant } from "../../components/status/StatusBadge.ts";
 import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
 import { MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
-import { ACTIVE_SESSIONS_REFRESH_SCOPE, parseUsageRefreshPayload, type UsageRefreshScope, usageRefreshUrl } from "./usage-api.ts";
+import {
+    ACTIVE_SESSIONS_REFRESH_SCOPE,
+    DASHBOARD_READ_SCOPE,
+    parseUsageRefreshPayload,
+    type UsageRefreshScope,
+    usageRefreshUrl
+} from "./usage-api.ts";
 import { ACTIVE_SESSIONS_REFRESH_INTERVAL_MS, HISTORICAL_USAGE_REFRESH_INTERVAL_MS, startUsageRefreshLoop } from "./usage-refresh.ts";
+
+/**
+What the page rendered for the scope this bar refreshes.
+
+- `observed`: the page rendered a snapshot, which a failed refresh marks stale
+  rather than clearing.
+- `pending`: the page rendered without telemetry because the read had not
+  answered yet. The bar reads it at once, and refreshes the page when it
+  answers so the page renders the answer. Pending is never an empty answer.
+- `unavailable`: the page's own read failed, and said so.
+*/
+export type UsageFreshnessSnapshot = "observed" | "pending" | "unavailable";
 
 export interface UsageFreshnessProperties {
     readonly scope: UsageRefreshScope;
     readonly queryString: string;
     readonly initialObservedAt: string;
     readonly initialLastSuccessAt: string | null;
-    readonly hasSnapshot: boolean;
+    readonly snapshot: UsageFreshnessSnapshot;
     readonly intervalMs?: number | undefined;
 }
 
 interface RefreshFailure {
+    readonly title: string;
     readonly code: string;
     readonly message: string;
+    readonly hint: string | null;
 }
+
+const UNREADABLE_TITLE = "Usage telemetry could not be read";
 
 function cadenceText(scope: UsageRefreshScope, isPaused: boolean, intervalMs: number, scheduledDelayMs: number): string {
     if (isPaused) return "Auto-refresh paused";
@@ -36,14 +59,15 @@ function cadenceText(scope: UsageRefreshScope, isPaused: boolean, intervalMs: nu
 }
 
 function freshnessBadge(
-    hasSnapshot: boolean,
+    state: "pending" | "unavailable" | "observed",
     isStale: boolean,
     isPaused: boolean
 ): {
     readonly status: StatusBadgeVariant;
     readonly label: string;
 } {
-    if (!hasSnapshot) return { status: "unavailable", label: "Unavailable" };
+    if (state === "pending") return { status: "pending", label: "Reading" };
+    if (state === "unavailable") return { status: "unavailable", label: "Unavailable" };
     if (isStale) return { status: "unavailable", label: "Stale" };
     if (isPaused) return { status: NOT_OBSERVED_STATUS, label: "Paused" };
     return { status: "ready", label: "Current" };
@@ -130,6 +154,30 @@ function renderRefreshFailureBanner(hasSnapshot: boolean, failure: RefreshFailur
     );
 }
 
+/**
+What a pending bar shows below itself: the read in progress, or the reason it
+failed with what to do about it.
+*/
+function renderPendingRead(failure: RefreshFailure | null): React.JSX.Element {
+    if (failure !== null) {
+        return React.createElement(
+            "div",
+            { "data-usage-telemetry": "unavailable" },
+            React.createElement(ResourceUnavailable, {
+                title: failure.title,
+                code: failure.code,
+                message: failure.message,
+                ...(failure.hint !== null && { hint: failure.hint })
+            })
+        );
+    }
+    return React.createElement(
+        "p",
+        { className: MUTED_META_CLASS, role: "status", "data-usage-telemetry": "pending" },
+        "Reading Usage telemetry. The historical metrics appear when the read answers."
+    );
+}
+
 function requestPageRefresh(): void {
     if (globalThis.window === undefined) return;
     globalThis.window.dispatchEvent(new Event(LIVE_COUNT_REFRESH_EVENT));
@@ -142,15 +190,25 @@ Displays the observation and last-success timestamps, provides manual refresh
 and pause/resume controls, backs off on failures, and labels a retained
 last-known snapshot as stale when a subsequent refresh fails instead of
 clearing or zeroing rendered metrics.
+
+A pending page -- one rendered before its telemetry read answered -- is read
+from here at once, and the page is refreshed when the read answers so the
+server renders the answer from its cache. A failed read is rendered here as
+the unavailable state, because the page's render never saw it.
 */
 export function UsageFreshnessControls({
     scope,
     queryString,
     initialObservedAt,
     initialLastSuccessAt,
-    hasSnapshot,
+    snapshot,
     intervalMs
 }: UsageFreshnessProperties): React.JSX.Element {
+    const hasSnapshot = snapshot === "observed";
+    const isPending = snapshot === "pending";
+    // A pending page has no rendered snapshot to bypass, so its read takes a
+    // cached answer -- the read the page started may already have landed.
+    const readScope = isPending ? DASHBOARD_READ_SCOPE : scope;
     const baseIntervalMs =
         intervalMs ?? (scope === ACTIVE_SESSIONS_REFRESH_SCOPE ? ACTIVE_SESSIONS_REFRESH_INTERVAL_MS : HISTORICAL_USAGE_REFRESH_INTERVAL_MS);
     const scopeKey = `${scope}:${queryString}`;
@@ -178,16 +236,16 @@ export function UsageFreshnessControls({
         if (hasScopeChanged || initialLastSuccessAt !== null) {
             setLastSuccessAt(initialLastSuccessAt);
         }
-        if (!hasScopeChanged && hasSnapshot) return;
+        if (!hasScopeChanged && snapshot !== "unavailable") return;
         setIsStale(false);
         setFailure(null);
         setScheduledDelayMs(baseIntervalMs);
-    }, [baseIntervalMs, hasSnapshot, initialLastSuccessAt, initialObservedAt, scopeKey]);
+    }, [baseIntervalMs, initialLastSuccessAt, initialObservedAt, scopeKey, snapshot]);
 
     const performRefresh = React.useCallback(async (): Promise<boolean> => {
         setIsRefreshing(true);
         try {
-            const response = await fetch(usageRefreshUrl(scope, queryString), {
+            const response = await fetch(usageRefreshUrl(readScope, queryString), {
                 headers: { accept: "application/json" },
                 cache: "no-store"
             });
@@ -201,8 +259,10 @@ export function UsageFreshnessControls({
             if (parsed === null) {
                 setObservedAt(new Date().toISOString());
                 setFailure({
+                    title: UNREADABLE_TITLE,
                     code: response.ok ? "autodev_usage_refresh_invalid_response" : `autodev_usage_refresh_http_${response.status}`,
-                    message: response.ok ? "Usage refresh returned an unreadable response." : `Usage refresh returned HTTP ${response.status}.`
+                    message: response.ok ? "Usage refresh returned an unreadable response." : `Usage refresh returned HTTP ${response.status}.`,
+                    hint: null
                 });
                 if (hasSnapshot) setIsStale(true);
                 return false;
@@ -219,23 +279,27 @@ export function UsageFreshnessControls({
             }
 
             setFailure({
+                title: parsed.failureTitle,
                 code: parsed.failureCode,
-                message: parsed.failureMessage
+                message: parsed.failureMessage,
+                hint: parsed.failureHint
             });
             if (hasSnapshot) setIsStale(true);
             return false;
         } catch {
             setObservedAt(new Date().toISOString());
             setFailure({
+                title: UNREADABLE_TITLE,
                 code: "autodev_usage_refresh_unreachable",
-                message: "The Console could not complete the Usage refresh request."
+                message: "The Console could not complete the Usage refresh request.",
+                hint: null
             });
             if (hasSnapshot) setIsStale(true);
             return false;
         } finally {
             setIsRefreshing(false);
         }
-    }, [baseIntervalMs, hasSnapshot, queryString, scope]);
+    }, [baseIntervalMs, hasSnapshot, queryString, readScope]);
 
     React.useEffect(() => {
         const loop = startUsageRefreshLoop({
@@ -251,8 +315,16 @@ export function UsageFreshnessControls({
         };
     }, [baseIntervalMs, isPaused, performRefresh, scopeKey]);
 
-    const freshnessState = hasSnapshot ? (isStale ? "stale" : isPaused ? "paused" : "current") : "unavailable";
-    const badge = freshnessBadge(hasSnapshot, isStale, isPaused);
+    // A pending page is read now, not one interval from now: the page is
+    // waiting on this read for its numbers. A page that is re-rendered still
+    // pending -- a new `initialObservedAt` -- is read again.
+    React.useEffect(() => {
+        if (isPending) loopReference.current?.triggerNow();
+    }, [initialObservedAt, isPending, scopeKey]);
+
+    const readState = hasSnapshot ? "observed" : isPending && failure === null ? "pending" : "unavailable";
+    const freshnessState = readState === "observed" ? (isStale ? "stale" : isPaused ? "paused" : "current") : readState;
+    const badge = freshnessBadge(readState, isStale, isPaused);
     const cadence = cadenceText(scope, isPaused, baseIntervalMs, scheduledDelayMs);
 
     const summary = React.createElement(
@@ -287,6 +359,6 @@ export function UsageFreshnessControls({
             "data-usage-refresh-paused": isPaused ? "true" : "false"
         },
         bar,
-        renderRefreshFailureBanner(hasSnapshot, failure)
+        isPending ? renderPendingRead(failure) : renderRefreshFailureBanner(hasSnapshot, failure)
     );
 }

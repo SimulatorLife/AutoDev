@@ -2,6 +2,7 @@ import { isOpenTelemetrySpanId } from "@simulatorlife/autodev-core";
 import type { Metadata } from "next";
 import React from "react";
 
+import { ResourceUnavailable } from "../../src/components/status/ResourceUnavailable.ts";
 import {
     EVALUATION_RESULT_PARAM,
     EVALUATION_SPAN_PARAM,
@@ -17,7 +18,7 @@ import {
 import { EvaluationsView, type EvaluationTraceLookup } from "../../src/features/evaluations/EvaluationsView.ts";
 import { controlApiFailureCode, fetchEvaluations } from "../../src/lib/server/control-api.ts";
 import { loadOpenLITTrace } from "../../src/lib/server/openlit-usage.ts";
-import { ConsolePageShell, controlApiCredentialUnavailable, readNodeContext, ResourceUnavailable } from "../_console.ts";
+import { ConsolePageShell, controlApiCredentialUnavailable, readNodeContext } from "../_console.ts";
 
 export const dynamic = "force-dynamic";
 

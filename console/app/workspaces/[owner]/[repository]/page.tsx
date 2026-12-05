@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import React from "react";
 
+import { ResourceUnavailable } from "../../../../src/components/status/ResourceUnavailable.ts";
 import { workspaceSaveOutcomeFromQuery } from "../../../../src/features/workspaces/config.ts";
 import { WorkspaceDetailView } from "../../../../src/features/workspaces/WorkspaceDetailView.ts";
 import { isControlFailure, readControlRefusal } from "../../../../src/lib/control-failure.ts";
@@ -13,7 +14,7 @@ import {
     fetchWorkspaceVisualPlaytestTargets
 } from "../../../../src/lib/server/control-api.ts";
 import { isWorkspaceId } from "../../../../src/lib/workspace-paths.ts";
-import { ConsolePageShell, controlApiCredentialUnavailable, readNodeContext, ResourceUnavailable } from "../../../_console.ts";
+import { ConsolePageShell, controlApiCredentialUnavailable, readNodeContext } from "../../../_console.ts";
 
 export const dynamic = "force-dynamic";
 

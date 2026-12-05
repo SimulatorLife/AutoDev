@@ -267,7 +267,7 @@ async function runLocalEngine(options: DiagnosticsCliOptions): Promise<string> {
         return options.json ? JSON.stringify(body, null, 2) : renderHookDenialsReport(body.summary);
     }
     if (options.scanRecent !== null) {
-        const body = await scanRecentSessions({
+        const body = scanRecentSessions({
             codexHome: options.codexHome,
             routerLog: options.routerLog,
             limit: options.scanRecent
