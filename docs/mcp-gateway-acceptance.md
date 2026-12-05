@@ -126,7 +126,12 @@ installed runtime. The clients' configuration now carries the cut-over:
   role attribution.
 - The read-only install check (`bash scripts/install.sh --check`) exits **1**.
   It reports one credential fact — `unavailable-mcp-backend
-  googleDeveloperKnowledge needs GOOGLE_DEVELOPER_KNOWLEDGE_API_KEY` — and
+  googleDeveloperKnowledge needs GOOGLE_DEVELOPER_KNOWLEDGE_API_KEY` — the
+  Claude desktop app's own drift (`missing-or-drifted Claude desktop MCP
+  servers: cocoindex-code, codegraphcontext, commands, context7, exa,
+  filesystem, github, googleDeveloperKnowledge, lsp, openaiDeveloperDocs,
+  playwright, xacpx`, because the app's file still carries an empty
+  `mcpServers` map) and
   drift lines: the installed runtime source generation, its protected
   dependency closure, and every runtime module whose checkout contents differ
   from the installed copy. The drift is the checkout having moved past the
