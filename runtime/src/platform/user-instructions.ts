@@ -6,13 +6,16 @@ import { runRulesyncGenerate } from "./runtime-files.ts";
 
 /**
 The providers whose user-level instructions carry AutoDev's agent baseline
-(`.rulesync/rules/agent-baseline.md`): the instructions every AutoDev agent
-shares, on every provider and in every workspace. A role's own subagent prompt
+(`.rulesync/global/rules/agent-baseline.md`): the instructions every AutoDev
+agent shares, on every provider and in every workspace. They have their own
+RuleSync input root, read only by this user-level render, so the repository's
+project-level projection never carries a second copy. A role's own subagent prompt
 adds only what is specific to that role, so the baseline must reach each
 provider natively rather than through the role prompt.
 */
 const USER_INSTRUCTION_TARGETS = ["codexcli", "claudecode", "antigravity-cli", "copilotcli"] as const;
 const PROJECTED_CODEX_HOME = ".codex";
+const USER_INSTRUCTIONS_SOURCE = path.join(".rulesync", "global");
 
 /**
 Render the user-level instruction files, keyed by their path relative to the
@@ -26,7 +29,7 @@ export function renderUserInstructions(repositoryRoot: string): Map<string, stri
             repositoryRoot,
             {
                 global: true,
-                inputRoots: [path.join(repositoryRoot, ".rulesync")],
+                inputRoots: [path.join(repositoryRoot, USER_INSTRUCTIONS_SOURCE)],
                 targets: [...USER_INSTRUCTION_TARGETS],
                 features: ["rules"],
                 silent: true
@@ -34,7 +37,8 @@ export function renderUserInstructions(repositoryRoot: string): Map<string, stri
             projectedHome
         );
         const files = new Map<string, string>();
-        for (const relative of readdirSync(projectedHome, { recursive: true, encoding: "utf8" }).sort(compareStrings)) {
+        const relatives = readdirSync(projectedHome, { recursive: true, encoding: "utf8" }).sort(compareStrings);
+        for (const relative of relatives) {
             const projected = path.join(projectedHome, relative);
             if (lstatSync(projected).isFile()) files.set(relative, readFileSync(projected, "utf8"));
         }

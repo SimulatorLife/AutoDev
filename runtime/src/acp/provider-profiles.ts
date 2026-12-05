@@ -268,6 +268,10 @@ export function buildAcpProviderLaunchSpec(options: AcpProfileOptions): AcpProvi
             return {
                 ...sharedFields,
                 provider: "antigravity",
+                // agy still loads user-level rules from ~/.gemini/config/rules/
+                // under --include-default-customizations=false and an isolated
+                // --app-data-dir (verified live on agy 1.5.25), so the shared
+                // AutoDev agent baseline reaches the role.
                 args: ["acp", "--stdio", "--agent", agyAgent, "--include-default-customizations=false", "--app-data-dir", isolatedAppDirectory],
                 env: baseEnvironment,
                 isolation: {
@@ -286,7 +290,9 @@ export function buildAcpProviderLaunchSpec(options: AcpProfileOptions): AcpProvi
             const cliArguments = [
                 "--acp",
                 "--stdio",
-                "--no-custom-instructions",
+                // Custom instructions stay enabled: the shared AutoDev agent
+                // baseline reaches Copilot as a user-level instruction file
+                // (~/.copilot/instructions/agent-baseline.instructions.md).
                 "--disable-builtin-mcps",
                 "--excluded-tools",
                 COPILOT_EXCLUDED_NATIVE_TOOLS.join(",")
@@ -312,7 +318,8 @@ export function buildAcpProviderLaunchSpec(options: AcpProfileOptions): AcpProvi
                     nativeMcps: "enforced",
                     systemPromptInjection: "initial_turn",
                     gaps: [
-                        "copilot --excluded-tools covers a fixed list of native file/task tools and lacks a --disable-bundled-skills or --system-prompt CLI flag; AutoDev enforces full role boundaries at ACP session/request_permission and initial turn"
+                        "copilot --excluded-tools covers a fixed list of native file/task tools and lacks a --disable-bundled-skills or --system-prompt CLI flag; AutoDev enforces full role boundaries at ACP session/request_permission and initial turn",
+                        "copilot loads custom instructions so the shared AutoDev agent baseline reaches the role; the workspace's AGENTS.md, CLAUDE.md and .github instruction files and any operator-written ~/.copilot instructions load too"
                     ]
                 }
             };

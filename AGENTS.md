@@ -1,8 +1,3 @@
-Please also reference the following rules as needed. The list below is provided in TOON format, and `@` stands for the project root directory.
-
-rules[1]{path,description}:
-  @.agents/memories/agent-baseline.md,"Instructions shared by every AutoDev agent, projected to each provider's user-level instructions"
-
 # Additional Conventions Beyond the Built-in Functions
 
 As this project's AI coding tool, you must follow the additional conventions below, in addition to the built-in functions.

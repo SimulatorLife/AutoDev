@@ -295,7 +295,10 @@ test("ACP provider profiles project canonical role capabilities, native mcpServe
         if (provider === "claude") {
             assert.equal(spec.isolation.nativeTools, "enforced");
             assert.equal(spec.isolation.systemPromptInjection, "cli_flag");
-            assert.equal(spec.isolation.gaps.length, 0);
+            // User-level settings load so the shared agent baseline reaches the role.
+            assert.ok(spec.args.includes("--setting-sources") && spec.args[spec.args.indexOf("--setting-sources") + 1] === "user");
+            assert.equal(spec.isolation.nativeSkills, "unverified_gap");
+            assert.equal(spec.isolation.gaps.length, 1);
         } else {
             assert.equal(spec.isolation.systemPromptInjection, "initial_turn");
             assert.ok(spec.isolation.gaps.length > 0);

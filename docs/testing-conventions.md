@@ -2,8 +2,8 @@
 
 AutoDev keeps one canonical source for every editable definition: the
 `.rulesync/` tree holds the skills, commands, rules, hooks, MCP declarations,
-and permissions, and `agents/prompts/`, `agents/roles/`, and `docs/` hold the
-role prompts, role configuration, and the human-facing contracts. Everything
+permissions, and the role subagents (each role's static prompt and capability
+declaration), and `docs/` holds the human-facing contracts. Everything
 else is a projection or a test.
 
 These conventions exist so that an ordinary content edit -- a reworded skill,

@@ -8,6 +8,10 @@ AutoDev's generic prompt/command catalog under `.rulesync/commands/*.md` is the 
 
 The **Prompts** Console resource is read-only: browse, inspect rendered Markdown and actual source/frontmatter, compare committed revisions and link usage/evaluation history. Changes to AutoDev-owned prompts are made in the canonical repository and applied through the existing RuleSync generation/installation workflow. There is no Console editor, unsaved preview or Control API write. See [read-only RuleSync configuration views](autodev-console-target-state.md#read-only-rulesync-configuration-views).
 
+## Role prompts and the shared agent baseline
+
+Each AutoDev role's system prompt is the static body of its RuleSync subagent, `.rulesync/subagents/<role>.md`, and holds only what is specific to that role. Instructions every AutoDev agent shares live once in `.rulesync/global/rules/agent-baseline.md` and reach agents through each provider's user-level instruction surface. See [role declarations and shared agent instructions](autodev-console-target-state.md#role-declarations-and-shared-agent-instructions).
+
 ## Repository-owned prompts
 
 AutoDev has one prompt-agnostic execution path: `.github/workflows/run-prompt.yml`. It accepts a target repository and reads one Markdown prompt from either:

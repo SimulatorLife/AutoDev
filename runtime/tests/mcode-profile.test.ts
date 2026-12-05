@@ -71,13 +71,11 @@ function readHooksDocument(profileDirectory: string): McodeHooksDocument {
 }
 
 /**
-The body of the canonical rule source, with its frontmatter removed.
-
-RuleSync projects the body verbatim and prepends a preamble of its own, so
-the body is what the profile has to carry.
+The body of the user-level agent baseline every AutoDev agent shares, with
+its frontmatter removed: what the profile's user-level instructions carry.
 */
-function canonicalRuleBody(): string {
-    const source = readFileSync(path.join(CANONICAL_ROOT, "rules", "overview.md"), "utf8");
+function agentBaselineBody(): string {
+    const source = readFileSync(path.join(CANONICAL_ROOT, "global", "rules", "agent-baseline.md"), "utf8");
     const frontmatterEnd = source.indexOf("\n---\n", 4);
     assert.notEqual(frontmatterEnd, -1, "the canonical rule source has no closing frontmatter");
     return source.slice(frontmatterEnd + 5).trim();
@@ -139,16 +137,15 @@ test("failed RuleSync profile generation disposes its temporary output", () => {
     }
 });
 
-test("the MiniMax Code profile instructions carry the canonical rules", () => {
+test("the MiniMax Code profile instructions carry the user-level agent baseline", () => {
     const artifacts = renderMcodeProfileArtifacts({
         repositoryRoot: REPO_ROOT,
         home: "/Users/example"
     });
-    const body = canonicalRuleBody();
-    assert.ok(body, "the canonical rule body is present");
-    // RuleSync prepends a preamble of its own and projects the canonical body
-    // verbatim, so the body has to be the tail of the generated instructions.
-    assert.ok(artifacts.agentsMd.trimEnd().endsWith(body), "the profile instructions do not end with the canonical rule body");
+    const body = agentBaselineBody();
+    assert.ok(body, "the agent baseline body is present");
+    // RuleSync's user-level projection carries the baseline body verbatim.
+    assert.ok(artifacts.agentsMd.trimEnd().endsWith(body), "the profile instructions do not end with the agent baseline body");
     assert.match(artifacts.agentsMd, /^# /u);
 });
 

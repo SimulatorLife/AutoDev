@@ -221,9 +221,9 @@ launchd services and the live provider surfaces still carry the previous state.
 - Integration: `runtime/src/mcp/launcher.ts` serves the backend,
   `runtime/src/mcp/chatgpt-filesystem-sandbox.ts` gives it its own gateway
   confinement, `.rulesync/mcp.jsonc` declares it once for both the portable
-  and the Codex projection, and `agents/roles/{orchestrator,worker,validator}.toml`
-  grant it. `config/execution-contract.json` is regenerated from those role
-  files by the canonical renderer. The orchestrator and worker hold
+  and the Codex projection, and the `orchestrator`, `worker` and `validator`
+  role subagents (`.rulesync/subagents/`) grant it. `config/execution-contract.json`
+  is regenerated from those role subagents by the canonical renderer. The orchestrator and worker hold
   `install_dependencies`, `typecheck`, `test`, `lint_fix`, `git_status`,
   `git_diff`, `git_stage`, `git_commit` and the expanded Git catalogue:
   `git_add` (one literal path), `git_diff_staged`, `git_diff_path`, `git_log`,
@@ -864,7 +864,7 @@ Paths below are source-navigation starting points, not a mandate to create addit
 | runtime/src/mcp/launcher.ts | Launch backend through existing managed path |
 | runtime/src/shared/tool-names.ts | Canonical commands server identity |
 | .rulesync/mcp.jsonc | One canonical backend declaration |
-| .rulesync/permissions.jsonc and agents/roles/*.toml | Portable and role-specific grants |
+| .rulesync/permissions.jsonc and .rulesync/subagents/*.md | Portable and role-specific grants |
 | config/execution-contract.json | Regenerate from canonical source, never hand-edit |
 | runtime/src/shared/execution-contract.ts | Reuse effective role/workspace contract |
 | runtime/src/mcp/chatgpt-backend-pool.ts | Discovery, invocation, task operation authorization; task lifetime, ownership, timeouts, isolation |

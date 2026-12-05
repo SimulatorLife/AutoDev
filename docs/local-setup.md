@@ -23,7 +23,7 @@ check (`ok managed toolchain ...`) and the MCP gateway's startup preflight
 report a Node outside `engines.node`, a missing pnpm, an unpublishable
 directory or a pnpm that differs from `packageManager`, each with its fix.
 
-Where this file describes native role TOMLs or other transitional inputs, do not treat them as a competing long-term source of truth; RuleSync is the target canonical source for every agent-facing configuration surface it natively supports.
+Where this file describes transitional inputs, do not treat them as a competing long-term source of truth; RuleSync is the target canonical source for every agent-facing configuration surface it natively supports. Roles are RuleSync subagent files under `.rulesync/subagents/`.
 
 The `scripts/` tree is the tracked home for the local-PC setup previously kept in RacingGame. It includes provider proxies/routers, Codex role and model configuration, launch agents, installation/ensure scripts, and provider health checks.
 
@@ -187,17 +187,15 @@ Commands:
 Render target arguments (after `render`; bracketed options are optional):
 
 ```text
-    agents --mcp-source <toml> --output-dir <dir>
-      [--source-dir <dir>] [--prompt-dir <dir>] [--check]
     contract --output <file>
-      [--source-dir <dir>] [--root-config <file>] [--contract <file>] [--check]
+      [--subagents-dir <dir>] [--root-config <file>] [--contract <file>] [--check]
     mcp --mcp-source <toml> --output <file>
       [--check]
 ```
 
-The checkout-relative defaults are `agents/roles` for `--source-dir`,
-`agents/prompts` for `--prompt-dir`, `config/config.autodev.toml` for
-`--root-config`, and `config/execution-contract.json` for `--contract`.
+The checkout-relative defaults are `.rulesync/subagents` for `--subagents-dir`,
+`.rulesync/mcp.jsonc` for `--root-config`, and `config/execution-contract.json`
+for `--contract`.
 `--mcp-source` must point to a Codex TOML MCP projection; `.rulesync/mcp.jsonc`
 is its source, not a directly accepted input. Output paths and catalog inputs
 remain required where shown. For example, generate the projection and render to
@@ -207,7 +205,7 @@ a temporary working directory without changing tracked configuration:
 tmpdir="$(mktemp -d)"
 trap 'rm -rf "$tmpdir"' EXIT
 pnpm exec rulesync generate --input-roots .rulesync --targets codexcli --features mcp --output-roots "$tmpdir" --silent
-pnpm autodev -- render agents --mcp-source "$tmpdir/.codex/config.toml" --output-dir "$tmpdir/agents"
+pnpm autodev -- render mcp --mcp-source "$tmpdir/.codex/config.toml" --output "$tmpdir/mcp.toml"
 ```
 
 Every rejection names the values it would have accepted, so a typo does not
@@ -351,29 +349,46 @@ Codex user-level configuration is managed via a composed model rather than a dir
 
 - **Portable runtime/provider source (`config/config.autodev.toml`):** Contains AutoDev-owned model/provider, telemetry, feature, and shell/runtime settings that are not canonical RuleSync agent-facing configuration. Agent/skill/MCP/hook/permission definitions belong in RuleSync where supported; `.rulesync/mcp.jsonc` is canonical for MCP declarations and `.rulesync/permissions.jsonc` is canonical for Codex and Antigravity permissions and command rules (`default_permissions = ":danger-full-access"`, `approval_policy`, `approvals_reviewer`, `tools.web_search`, and `$CODEX_HOME/rules/rulesync.rules`).
 - **Composer (`runtime/src/config/compose-user-config.ts`):** Deterministically merges the portable source, the Rulesync-generated Codex MCP projection, and the Rulesync-generated Codex permissions projection (`codexcli`) with existing machine-local state at `$CODEX_HOME/config.toml`. AutoDev-owned settings win conflicts, while operator-specific keys (such as `notify`, `projects`, `marketplaces`, desktop/TUI preferences, custom non-AutoDev MCP servers, and user-added skills) are preserved. Legacy `[permissions.*]`, `sandbox_mode`, and `[sandbox_workspace_write]` keys from older installations are stripped so stale sandboxes cannot linger.
-- **Root role settings:** The root turn is the orchestrator, so the composer overlays `agents/roles/orchestrator.toml`'s per-server settings (`enabled`, `enabled_tools`, `default_tools_approval_mode`) onto each server the MCP projection declares, the same keys a child role's TOML owns for that child. Launch keys stay with the projection. Orchestrator entries the projection does not declare (the plugin-owned `codex_app`) add nothing to `mcp_servers`. This is what gives native and Claude-served root turns the orchestrator's scoped CodeGraphContext tools rather than CGC's full surface.
+- **Root role settings:** The root turn is the orchestrator, so the composer applies the `autodev.mcp` grants of `.rulesync/subagents/orchestrator.md` to each server the MCP projection declares: a granted server is enabled with its `tools` allowlist (`enabled_tools`) and `approval` (`default_tools_approval_mode`); a server the orchestrator is not granted is disabled. Launch keys stay with the projection. This is what gives native and Claude-served root turns the orchestrator's scoped CodeGraphContext tools rather than CGC's full surface.
 - **Hook and state handling:** `.rulesync/hooks.jsonc` is the sole hook declaration source, and it declares one shared block with no per-target override. The installer generates provider projections alongside repository skills. Codex hooks are written only to `$CODEX_HOME/hooks.json` (a regular file rendered by Rulesync's user-level projection): Codex loads that file and the working project's `.codex/hooks.json`, so a repository copy ran every hook twice in AutoDev sessions; the installer removes it and trusts only the user-level path. `--check` validates those outputs, including that the repository carries no `.codex/hooks.json`. The composer removes legacy Codex hook event arrays while preserving `hooks.state` and unrelated machine-local state. Codex runs a hook only when `[hooks.state]` in `$CODEX_HOME/config.toml` holds the hash it computes for that hook's definition, and it skips a hook whose stored hash is missing or stale without saying so; the installer therefore computes those hashes from the hooks file it just wrote (`runtime/src/platform/hook-trust.ts`), the way Codex computes them, instead of keeping a table of them, so a declaration change cannot leave a hook untrusted. Rulesync projections are lossy where documented: Codex cannot retain `prevent_idle_sleep`; Copilot projects `PreToolUse` but not `SessionStart`; Antigravity projects `SessionStart` and `PreToolUse` but not `SubagentStart` or `UserPromptSubmitted`. Validate the actual provider projection and hook behavior against the current Rulesync sources.
-- **Orchestration policy lives in the skill, not in a hook:** The root's delegation policy is carried by the always-enabled `orchestration` skill, which Rulesync projects to every target, and enforced by the `role-sandbox` `PreToolUse` hook, which refuses the git-history subcommands for a root model (and by the same list as Copilot's `--deny-tool` arguments). No hook injects policy into a prompt: the injection the root-delegation hook used to perform was removed, and the hook itself is gone. `agents/prompts/roles/orchestrator.md` names the orchestration layer as the root's delegation surface; it is the only orchestrator prompt, and the runtime installs it read-only.
+- **Orchestration policy lives in the skill, not in a hook:** The root's delegation policy is carried by the always-enabled `orchestration` skill, which Rulesync projects to every target, and enforced by the `role-sandbox` `PreToolUse` hook, which refuses the git-history subcommands for a root model (and by the same list as Copilot's `--deny-tool` arguments). No hook injects policy into a prompt: the injection the root-delegation hook used to perform was removed, and the hook itself is gone. The body of `.rulesync/subagents/orchestrator.md` names the orchestration layer as the root's delegation surface; it is the only orchestrator prompt, and the runtime installs it read-only.
 - **Regular file output:** Writes an atomic regular file to `$CODEX_HOME/config.toml` (never a symlink). Codex resolves configuration at startup, and symlinking would cause local overrides to be overwritten or lost.
 - **Legacy seed retirement:** `config/config.toml` is no longer tracked or authoritative. An older installation with a valid symlink target is migrated once into a regular composed file at `$CODEX_HOME/config.toml`; a broken legacy symlink fails closed rather than discarding machine-local state.
 - **Drift detection:** `bash scripts/install.sh --check` invokes the composer in `--check` mode to detect any drift between the installed configuration and the composed portable source without writing changes.
 
-The tracked Codex role files under `agents/roles/` contain role-specific
-configuration plus shared-prompt composition markers. The installer renders
-`base.md`, `leaf.md`, and the optional `code-search.md` piece into regular files
-under `$CODEX_HOME/agents/` before Codex loads them. The renderer composes prompts and merges MCP launch metadata in parsed TOML, then uses `smol-toml` to serialize the projection. Markdown examples, literal escape sequences and quotes are prompt content, not TOML syntax. Generated formatting need not match the source; semantic role-access markers are preserved. Provider identity remains configured in the provider
-profiles/catalogs, while role names stay stable and codebase-agnostic. Agent
-configurations do not hardcode `model_reasoning_effort` so child
-agents inherit their configured model reasoning effort; this ensures compatibility
-with MiniMax-M3, which supports `none` or `high`, and MiniMax-M3.1-Flash-Preview,
-which supports `low` through `max` but rejects `none`. A
-role's `[mcp_servers.<name>]` tables declare only per-role settings (`enabled`,
-`default_tools_approval_mode`, `enabled_tools`). The renderer copies each
-server's launch keys from the Codex projection of `.rulesync/mcp.jsonc`:
-`command` and `args`, or `url` plus `transport = "streamable_http"`. Every
-rendered entry is therefore a complete server even when disabled, and a role
-naming a server `.rulesync/mcp.jsonc` does not declare fails to render. Codex App connectors are native app tools rather than role MCP
-servers and must not be represented as enabled-only role tables.
+Each AutoDev role is one RuleSync subagent file, `.rulesync/subagents/<role>.md`.
+Its body is the role's complete, static system prompt and holds only what is
+specific to that role. Its frontmatter carries RuleSync's own `name`,
+`description` and `targets: []` (roles run only through XACPX, so RuleSync never
+projects them into a provider's native subagent directory) plus an `autodev`
+section: `kind`, `readOnly`, `shell`, `hooks`, `reasoning.summary`,
+`webResearch`, `skills`, `skillsPolicy`, and `mcp`, whose keys are the granted
+servers, each with an optional `tools` allowlist, `approval` mode and `envVars`
+allowlist. `data/src/rulesync/subagent-parser.ts` is the single parser, and
+nothing is rendered into `$CODEX_HOME/agents/`; the installer removes role files
+an older installation left there. Provider identity remains configured in the
+provider profiles/catalogs, while role names stay stable and codebase-agnostic.
+Roles do not pin a reasoning effort; the Router's allocation supplies it, which
+keeps MiniMax-M3 (`none` or `high`) and MiniMax-M3.1-Flash-Preview (`low`
+through `max`) compatible. A role names servers by their `.rulesync/mcp.jsonc`
+names, and the root orchestrator may only be granted servers that file declares.
+
+Instructions every AutoDev agent shares (repository instructions, safety,
+reporting, codebase navigation and the delegated-role rules) are not repeated in
+any role. They live once in `.rulesync/global/rules/agent-baseline.md`, a separate RuleSync
+input root that only the installer's user-level (`--global`) render reads, so the
+repository's project-level projection never carries a second copy. That render
+writes each provider's user instruction surface: `$CODEX_HOME/AGENTS.md`,
+`~/.claude/rules/agent-baseline.md`, `~/.gemini/config/rules/agent-baseline.md`,
+`~/.copilot/instructions/agent-baseline.instructions.md`, and the managed MiniMax
+Code profile's `AGENTS.md`. These are regular files; an older symlink at
+`$CODEX_HOME/AGENTS.md` is replaced. Claude ACP children load user settings
+(`--setting-sources user`) so the rule reaches them. Copilot children
+load custom instructions, so the rule reaches them (together with the
+workspace's own instruction files); Antigravity children load `~/.gemini/config/rules/` even with
+`--include-default-customizations=false` and an isolated `--app-data-dir`
+(verified live on agy 1.5.25). `opencli` web-chat roles have no instruction file,
+so they do not yet receive the baseline.
 
 `.rulesync/mcp.jsonc` declares the `codegraphcontext`, `lsp`, `cocoindex-code`,
 and `playwright` MCP servers through the installed `run-autodev-mcp.sh` launcher,
@@ -392,7 +407,7 @@ Keychain Access), or exported as
 an explicit environment override — and AutoDev injects it only into role
 processes that enable `context7`, where Codex's `bearer_token_env_var` plumbing
 forwards it as the bearer token. The
-`context7` entry is registered at user-level but the role TOMLs explicitly
+`context7` entry is registered at user-level but the role subagents explicitly
 gate it: `docs-researcher` and `explorer` enable it (their bounded work
 frequently needs to answer "how do I call method X on library Y" or "what's the
 current signature for API Z"); `orchestrator` and `browser-tester` explicitly
@@ -414,7 +429,7 @@ applied MCP state) keeps the `${VAR}` reference, so no tracked file and no
 catalogue holds the key. The operator supplies
 `GOOGLE_DEVELOPER_KNOWLEDGE_API_KEY` the same way as `CONTEXT7_API_KEY` — in
 macOS Keychain (`install-state keychain set GOOGLE_DEVELOPER_KNOWLEDGE_API_KEY`),
-in the environment AutoDev runs in, or in `$CODEX_HOME/.env`. The role TOMLs
+in the environment AutoDev runs in, or in `$CODEX_HOME/.env`. The role subagents
 gate it the way they gate `context7`: `docs-researcher` and `smart` enable it,
 `orchestrator` explicitly disables it so documentation research is delegated
 rather than done by the root turn, and every other role omits it. Without a key
@@ -481,11 +496,9 @@ the installer also installs `python-lsp-server==1.15.0` with pipx so Python
 files have a working `pylsp` backend. The launcher adds both AutoDev's
 `node_modules/.bin` and the pipx user bin directory to `PATH` before starting
 the LSP MCP server. The `browser-tester` and `smart`
-role files explicitly enable the `playwright` server and pin its tool approval
-mode to `approve`; this explicit role-level enablement is required because the
-role block overrides the user-level MCP entry. The `browser-tester` and
-`docs-researcher` roles explicitly disable `lsp` because their bounded work does
-not require code navigation. AutoDev declares the MCP bridge, browser
+role subagents grant the `playwright` server with tool approval `approve`. The
+`browser-tester` and `docs-researcher` roles are not granted `lsp` because their
+bounded work does not require code navigation. AutoDev declares the MCP bridge, browser
 automation, and TypeScript language-server dependencies so this repository can
 launch and use them with `pnpm exec`. Other active repositories need to expose
 the same `lsp-mcp-server` and `playwright-mcp` commands through their package
@@ -524,7 +537,7 @@ code; do not use `reset --all`, remove the settings, or reset other projects.
 Agents continue using the authorized MCP interface; these are operator
 maintenance commands, not new agent shell permissions.
 
-The CodeGraphContext allowlist, in every code-capable role TOML and (through
+The CodeGraphContext allowlist, in every code-capable role subagent and (through
 the orchestrator role) the root config, exposes only `list_indexed_repositories`,
 `find_code`, `analyze_code_relationships`, and `get_repository_stats`; indexing
 belongs to session start, and raw Cypher, deletion, remote indexing, and
@@ -616,8 +629,8 @@ applies adversarial verification before a meaningful change hardens, including
 ownership, coupling, and assumption checks. `writing-agent-skills` guides the
 design, revision, and validation of new `SKILL.md` content.
 
-Each agent role in `agents/roles/*.toml` declares which of these skills it
-enables through `[[skills.config]]` entries. The execution contract
+Each role subagent in `.rulesync/subagents/` lists the skills it is granted in
+`autodev.skills`. The execution contract
 (`config/execution-contract.json`) projects that mapping for runtime
 consumers. Per-role enablement is intentionally narrow so a role does not
 inherit capabilities it does not need:
@@ -704,8 +717,8 @@ that works for each:
   cannot reproduce this, because it has no account-installed plugins. Check
   the next live rollout's `### Available skills` to confirm.
 - `[skills.bundled] enabled = false` is **not** used at user level
-  because it would also suppress `openai-docs`. `agents/roles/browser-tester.toml`
-  keeps that key because that role legitimately does not need
+  because it would also suppress `openai-docs`. The `browser-tester` role
+  (`autodev.skillsPolicy.bundledEnabled: false`) keeps that key because that role legitimately does not need
   `openai-docs`; it is a valid key in 0.154.0 and removes the bundled
   `.system/` skills for that role.
 
@@ -1030,25 +1043,17 @@ active repository.
 ### Execution contract
 
 The versioned execution contract is `config/execution-contract.json`.
-It is generated by `runtime/src/config/render-execution-contract.ts` from the current
-role TOMLs plus the root orchestrator configuration. Runtime consumes it for role kind, the sandbox a role
-declares, expected MCP/skill capabilities, and adapter spawn-tool metadata. Canonical role prose lives in
-`agents/prompts/roles/*.md`; the execution integration and role renderer share those fragments instead of duplicating them. A provider integration must report missing capabilities rather than silently substituting a different workflow. Native role
-TOMLs remain the **current transitional capability input** until the RuleSync subagent/agent-role migration reaches parity; they are not the long-term canonical source. The installer fails when the generated contract drifts from the current input. The root orchestrator uses the
-capability-only `agents/roles/orchestrator.toml` declaration but is not
-installed as a child role. A child must be resolved through the canonical role and workspace contract, with exact effective MCP/skill grants. The XACPX-only delegation target does not depend on native Codex child inheritance. Skill paths and grants are derived by Runtime, not trusted from agent-supplied spawn prose.
-
-Workspace-local `.codex/agents/*.toml` roles are allowed when they use names
-outside AutoDev's managed flat roles. A project-local role that reuses a managed
-name is rejected as an explicit conflict rather than silently choosing precedence;
-this keeps user-level provider routing deterministic while allowing repository-
-specific agents, MCPs, and skills to coexist under distinct names.
+It is generated by `runtime/src/config/render-execution-contract.ts` from the role
+subagents' `autodev` sections plus the root MCP declaration. Runtime consumes it for role kind, the sandbox a role
+declares, expected MCP/skill capabilities, and adapter spawn-tool metadata. Canonical role prose is each
+role subagent's body, delivered verbatim as the role's system prompt. A provider integration must report missing capabilities rather than silently substituting a different workflow. The installer fails when the generated contract drifts from the role subagents. The root orchestrator's declaration is `.rulesync/subagents/orchestrator.md` (`kind: orchestrator`); it is never
+delegated to as a child role. A child must be resolved through the canonical role and workspace contract, with exact effective MCP/skill grants. The XACPX-only delegation target does not depend on native Codex child inheritance. Skill paths and grants are derived by Runtime, not trusted from agent-supplied spawn prose.
 
 ### Role capabilities and read-only isolation
 
 AutoDev runs Codex without OS-level `sandbox_mode` (`default_permissions = ":danger-full-access"` in `.rulesync/permissions.jsonc`) and enforces per-role access directly at the tool, MCP, and hook boundaries:
 
-- Read-only role TOMLs declare `# role-access: read-only`, and shell-free roles (`browser-tester`, `playtester`, `playtest-analyst`) set `[features] shell_tool = false` and restrict MCP tools via `enabled_tools`.
+- Read-only roles declare `autodev.readOnly: true`, and shell-free roles (`browser-tester`, `playtester`, `playtest-analyst`) declare `autodev.shell: false` and restrict MCP tools through each grant's `tools` allowlist.
 - Read-only roles with file access (`explorer`, `docs-researcher`) pass `AUTODEV_MCP_READ_ONLY` to `filesystem` MCP (`--read-only`), which removes file-mutation tools from the server schema, while `runtime/src/hooks/role-sandbox.ts` + `runtime/src/agents/read-only-policy.ts` enforce the read-only shell allowlist in `PreToolUse`.
 - ACP Runtime evaluates `session/request_permission` against the effective role/read-only contract; the gateway target requires matching server-side tool and workspace enforcement for all callers. Do not rely on a provider-specific header or direct launch path as the only security boundary.
 
@@ -1127,7 +1132,7 @@ The existing launcher accepts `AUTODEV_MCP_WORKSPACE` and `AUTODEV_MCP_READ_ONLY
 
 ### Rulesync shared configuration
 
-`.rulesync/` is the only tracked Rulesync input, and nothing Rulesync generates is tracked as a test fixture. The repository projections use `codexcli`, `claudecode`, `copilot`, and `antigravity-cli`; the separate `copilotcli` target is used for user-level MCP generation. `rulesync.jsonc` is the only RuleSync configuration, and it declares the features **per target** rather than one list for all of them, because a shared output tree needs a single writer. `.agents/skills/` is read by Codex CLI and Antigravity CLI alike: two targets writing it would have to produce byte-identical files, and a skill whose frontmatter one client reads and the other ignores -- `user-invocable` in the `quota-axi` skill, which Antigravity turns into `disable-slash-command` and Codex ignores -- makes that impossible, so the check reports the tree as drifted on every run. The `codexcli` target therefore owns `.agents/skills/` and the `antigravity-cli` target owns the commands projected into the same directory; the `codexcli` target owns no `hooks`, because Codex hooks are written only at user level. A Rulesync run that names its features or targets replaces this per-target map with a flat selection, and a flat selection cannot express "this target owns that feature", so the Runtime runs the whole configuration and lets Rulesync resolve the owners from the map. `rulesync.jsonc` also declares the output root per target, so each target's projections are named in the configuration instead of being implied by a single shared root. A hook in the shared `hooks` section reaches every target, and a per-target section **replaces** the shared section for the event it names rather than adding to it: a `codexcli.hooks.preToolUse` entry leaves Codex without the shared `PreToolUse` hooks, so a hook that belongs to one host only has to be listed there together with the shared ones it needs. **Current state:** its project-mode generation covers repository projections that have reached parity. The pinned RuleSync version supports native subagent generation for the four configured targets, but native role TOMLs/execution-contract code remain transitional because those projections do not encode AutoDev's complete shared role contract losslessly; the `subagents` and `permissions` features are not currently enabled. **Target:** move every losslessly representable agent-facing definition into canonical RuleSync sources, then delete the duplicate native authority only after field-level and runtime parity is proven. Do not add another AutoDev-specific declarative schema during that migration.
+`.rulesync/` is the only tracked Rulesync input, and nothing Rulesync generates is tracked as a test fixture. The repository projections use `codexcli`, `claudecode`, `copilot`, and `antigravity-cli`; the separate `copilotcli` target is used for user-level MCP generation. `rulesync.jsonc` is the only RuleSync configuration, and it declares the features **per target** rather than one list for all of them, because a shared output tree needs a single writer. `.agents/skills/` is read by Codex CLI and Antigravity CLI alike: two targets writing it would have to produce byte-identical files, and a skill whose frontmatter one client reads and the other ignores -- `user-invocable` in the `quota-axi` skill, which Antigravity turns into `disable-slash-command` and Codex ignores -- makes that impossible, so the check reports the tree as drifted on every run. The `codexcli` target therefore owns `.agents/skills/` and the `antigravity-cli` target owns the commands projected into the same directory; the `codexcli` target owns no `hooks`, because Codex hooks are written only at user level. A Rulesync run that names its features or targets replaces this per-target map with a flat selection, and a flat selection cannot express "this target owns that feature", so the Runtime runs the whole configuration and lets Rulesync resolve the owners from the map. `rulesync.jsonc` also declares the output root per target, so each target's projections are named in the configuration instead of being implied by a single shared root. A hook in the shared `hooks` section reaches every target, and a per-target section **replaces** the shared section for the event it names rather than adding to it: a `codexcli.hooks.preToolUse` entry leaves Codex without the shared `PreToolUse` hooks, so a hook that belongs to one host only has to be listed there together with the shared ones it needs. **Current state:** its project-mode generation covers repository projections that have reached parity. AutoDev's roles are canonical RuleSync subagent sources (`.rulesync/subagents/*.md`), but each declares `targets: []` and the `subagents` feature stays disabled: roles run only through XACPX, never as provider-native subagents, and the execution contract is rendered from their `autodev` section. The `permissions` feature is not currently enabled. **Target:** move every losslessly representable agent-facing definition into canonical RuleSync sources, then delete the duplicate native authority only after field-level and runtime parity is proven. Do not add another AutoDev-specific declarative schema during that migration.
 
 **Drift gate.** RuleSync's own `--check` mode decides whether a tracked
 projection is current, and `tests/rulesync-config.test.ts` runs it and fails
@@ -1330,7 +1335,7 @@ Tunnel](chatgpt-secure-mcp-tunnel.md)), and `install --check` verifies its
 readiness.
 
 For a live Desktop session, use `--materialize-only` to synchronize hooks,
-role files, MCP launchers, and rendered LaunchAgents without cycling any running
+role subagents, MCP launchers, and rendered LaunchAgents without cycling any running
 service:
 
 ```bash
@@ -1412,7 +1417,7 @@ API credentials. Console dispatch still uses the existing `run-provider-agent`
 role path and Runtime-owned task lifecycle.
 The dispatched role runs in a private empty directory and isolated Codex home
 (not the game checkout or the user's normal Codex profile), copies only the
-`playtest-analyst` role file, and uses only the `playtest-analysis` skill and
+Codex configuration, the user-level agent baseline and the login link, and uses only the `playtest-analysis` skill and
 that current read-only role, keeps the local-router credential, and removes
 unrelated API/MCP credentials. Its `CODEX_PROJECT_ROOT` is explicitly pinned to
 the same private empty directory so Code Mode follow-up requests can resolve a

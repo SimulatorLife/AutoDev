@@ -105,7 +105,8 @@ test("Copilot ACP launch specs enforce canonical role MCP grants, isolation flag
         assert.ok(spec.args.includes("--acp"));
         assert.ok(spec.args.includes("--stdio"));
         assert.equal(spec.args[spec.args.indexOf("--model") + 1], COPILOT_MODEL);
-        assert.ok(spec.args.includes("--no-custom-instructions"));
+        // Custom instructions load so the user-level agent baseline reaches the role.
+        assert.equal(spec.args.includes("--no-custom-instructions"), false);
         assert.ok(spec.args.includes("--disable-builtin-mcps"));
         assert.ok(spec.args.includes("--excluded-tools"));
         assert.ok(spec.args.includes("--reasoning-effort"));

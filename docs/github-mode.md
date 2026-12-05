@@ -85,7 +85,7 @@ Constraint: the CI agent workflows (`agent-invoke.yml` `@agent` comments, `targe
   - args: `stdio --toolsets pull_requests,actions`. The `actions` toolset is only for reading failed job logs; the hook denies its write tools (rerun, dispatch, cancel);
   - read `AUTODEV_GITHUB_TOKEN` via `readRuntimeSecret`. If it is missing, exit 2 with a clear message (fail closed, no `gh auth` fallback) (done);
   - pass the token only as `GITHUB_PERSONAL_ACCESS_TOKEN` in the child env, and strip any inherited `GITHUB_TOOLSETS` (done, together with `GITHUB_TOOLS` and `GITHUB_READ_ONLY`).
-- `enabled_tools` per role in `agents/roles/*.toml`:
+- the `tools` allowlist of each role's `github` grant in `.rulesync/subagents/*.md`:
 
   | Role             | `enabled_tools`                                                                                               |
   | ---------------- | ------------------------------------------------------------------------------------------------------------- |
@@ -172,7 +172,7 @@ Codex `default.rules` prefix patterns cannot glob `autodev/*`, so the work is sp
 - **New leaf skill `.rulesync/skills/github-pr-delivery/SKILL.md`:** the child contract (refspec, commit rules, reply format, verdict grammar, COMMENT-only reviews). Enable it for the worker, validator and orchestrator, and set it explicitly disabled elsewhere. Add it to `SKILL_ORDER`.
 - **Orchestration references:** add a row to the `SKILL.md` reference table; update `runtime-contract.md` §Commits (the root never commits in github-pr mode, plus the new allowed commands), point `development-lifecycle.md` §8 to the new lifecycle, and update `validation.md`: in github-pr mode, CI is the test and validation evidence, the validator's report is the submitted review, and validators don't duplicate CI locally.
 - **Prompts:**
-  - `agents/prompts/roles/worker.md` and `validator.md`: keep the no-push/no-PR default, except "when the parent assigns github-pr delivery, follow the `github-pr-delivery` skill";
+  - the `worker` and `validator` role subagents (`.rulesync/subagents/`): keep the no-push/no-PR default, except "when the parent assigns github-pr delivery, follow the `github-pr-delivery` skill";
   - `explorer.md`: may read PRs.
 - Test: a test that the marker examples in the docs parse with the core parsers.
 

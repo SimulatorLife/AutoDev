@@ -74,7 +74,7 @@ test("semantic and language-aware skills do not require a structural graph provi
 });
 
 test("shared navigation selects available capabilities rather than mandating a provider", () => {
-    const prompt = read(".rulesync/rules/agent-baseline.md");
+    const prompt = read(".rulesync/global/rules/agent-baseline.md");
     assert.doesNotMatch(prompt, /CodeGraphContext|CocoIndex|list_indexed_repositories|\bCGC\b/);
     assert.match(prompt, /semantic code discovery/i);
     assert.match(prompt, /structural analysis/i);
