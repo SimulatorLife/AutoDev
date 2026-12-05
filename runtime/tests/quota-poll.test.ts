@@ -314,7 +314,10 @@ test("omitted lanes remain scheduled across selective reads, restart and generat
     assert.deepEqual(omitted.plan.providers, ["agy", "codex"]);
     omitted.accept(report([provider("codex")], new Date(omittedAt).toISOString()), omittedAt);
     assert.equal(poll.exclusion(candidate, omittedAt), null);
-    assert.equal(poll.report?.providers.some((row) => row.provider === "agy"), false);
+    assert.equal(
+        poll.report?.providers.some((row) => row.provider === "agy"),
+        false
+    );
 
     const restarted = fixturePoll(intervals);
     assert.ok(restarted.restore(mergeQuotaPollPersistence(original, poll.persistenceSnapshot())));
