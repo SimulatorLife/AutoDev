@@ -43,8 +43,10 @@ function request(method: string, url: string, body?: unknown): IncomingMessage {
 A repository root and a Codex home.
 
 The projection is generated from the declaration by RuleSync and applied to
-the Codex home, so the fixture carries the repository's own configuration
-and roles: they are what the projection is rendered against.
+the Codex home, so the fixture carries the repository's own declaration,
+permission policy, role declarations and configuration: they are what the
+projection is read from. The role declarations live in `.rulesync/subagents`,
+because the permission policy is rendered against the roles.
 */
 /**
 The temporary roots this file created, removed when the file's tests end.
@@ -69,8 +71,8 @@ function fixture(declaration: string = DECLARATION): {
     mkdirSync(path.join(repositoryRoot, ".rulesync"), { recursive: true });
     writeFileSync(path.join(repositoryRoot, ".rulesync", "mcp.jsonc"), declaration, "utf8");
     cpSync(path.join(REPOSITORY_ROOT, ".rulesync", "permissions.jsonc"), path.join(repositoryRoot, ".rulesync", "permissions.jsonc"));
+    cpSync(path.join(REPOSITORY_ROOT, ".rulesync", "subagents"), path.join(repositoryRoot, ".rulesync", "subagents"), { recursive: true });
     cpSync(path.join(REPOSITORY_ROOT, "config"), path.join(repositoryRoot, "config"), { recursive: true });
-    cpSync(path.join(REPOSITORY_ROOT, "agents"), path.join(repositoryRoot, "agents"), { recursive: true });
     // RuleSync is a repository dependency, so the projection is generated with
     // the repository's own copy of it.
     symlinkSync(path.join(REPOSITORY_ROOT, "node_modules"), path.join(repositoryRoot, "node_modules"), "dir");

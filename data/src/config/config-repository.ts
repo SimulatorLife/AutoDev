@@ -62,17 +62,6 @@ export class ConfigRepository {
         return path.join(this.repositoryRoot, ".rulesync", "permissions.jsonc");
     }
 
-    /**
-  Where the role declarations live under this repository root.
-  
-  A role's own sandbox mode is declared in its declaration and nowhere else,
-  so the matrix is read from here rather than from the projection that keeps
-  only a boolean of it.
-  */
-    agentRolesPath(): string {
-        return path.join(this.repositoryRoot, "agents", "roles");
-    }
-
     readWorkspaceCatalog(): WorkspaceCatalogRead {
         const catalogPath = this.workspaceCatalogPath();
         // The catalog's schema is decided once, in the module that owns it. The
