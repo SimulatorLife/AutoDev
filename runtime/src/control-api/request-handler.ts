@@ -132,6 +132,7 @@ import {
     WorkspacePlaytestApprovalRepository,
     type WorkspaceVisualPlaytestTargetRepository
 } from "@simulatorlife/autodev-data";
+import { parseRuleSyncSubagent, SUBAGENTS_SOURCE } from "@simulatorlife/autodev-data/rulesync-subagents";
 import {
     chatgptTunnelStatus,
     commandCatalogueHomes,
@@ -2378,7 +2379,7 @@ function agentsView(repositoryRoot: string = DEFAULT_REPO_ROOT): Record<string, 
             const skills = Array.isArray(raw?.skills) ? raw.skills : [];
             const roleType = isOrchestrator ? "orchestrator" : "subagent";
             const allowedProviders = ROUTING_POLICY.providerIds().filter((provider) => ROUTING_POLICY.canProviderServeRole(provider, roleType));
-            const promptPath = path.join(repositoryRoot, "agents", "prompts", "roles", `${role}.md`);
+            const promptPath = path.join(repositoryRoot, SUBAGENTS_SOURCE, `${role}.md`);
             const hasPrompt = existsSync(promptPath);
             const status = agentStatus(role, hasPrompt, allowedProviders);
             const convergence = agentConvergence(role, hasPrompt);
@@ -2441,7 +2442,11 @@ interface RolePromptRead {
     readonly revision: string | null;
 }
 
-function readRolePrompt(promptPath: string): RolePromptRead {
+/**
+Read a role's system prompt: the body of its RuleSync subagent declaration.
+A declaration that does not parse is there and has no readable prompt.
+*/
+function readRolePrompt(role: string, promptPath: string): RolePromptRead {
     if (!existsSync(promptPath)) {
         // A role with no prompt file has an empty prompt. That was observed.
         return { present: false, content: "", revision: null };
@@ -2460,14 +2465,14 @@ function readRolePrompt(promptPath: string): RolePromptRead {
         return { present: true, content: null, revision: null };
     }
     try {
-        const content = readFileSync(promptPath, "utf8").trim();
+        const content = parseRuleSyncSubagent(role, readFileSync(promptPath, "utf8")).prompt;
         return {
             present: true,
             content,
             revision: createHash("sha256").update(content, "utf8").digest("hex")
         };
     } catch {
-        // The file is there and could not be read.
+        // The file is there and could not be read or is not a valid declaration.
         return { present: true, content: null, revision: null };
     }
 }
@@ -2501,11 +2506,11 @@ function agentDetailView(role: string, repositoryRoot: string = DEFAULT_REPO_ROO
     const isReadOnly = raw?.readOnly === true;
     const mcps = Array.isArray(raw?.mcp) ? raw.mcp : [];
     const skills = Array.isArray(raw?.skills) ? raw.skills : [];
-    const promptPath = path.join(repositoryRoot, "agents", "prompts", "roles", `${role}.md`);
+    const promptPath = path.join(repositoryRoot, SUBAGENTS_SOURCE, `${role}.md`);
     // The prompt is read as an observation, not as a string: a prompt that is
     // there and cannot be read is not an empty prompt, and an empty prompt would
     // also give the reconciliation a digest of nothing to compare against.
-    const rolePrompt = readRolePrompt(promptPath);
+    const rolePrompt = readRolePrompt(role, promptPath);
     const roleType = isOrchestrator ? "orchestrator" : "subagent";
     const allowedProviders = ROUTING_POLICY.providerIds().filter((provider) => ROUTING_POLICY.canProviderServeRole(provider, roleType));
 
@@ -2531,7 +2536,7 @@ function agentDetailView(role: string, repositoryRoot: string = DEFAULT_REPO_ROO
             allowedProviders,
             mcps,
             skills,
-            promptPath: rolePrompt.present ? `agents/prompts/roles/${role}.md` : null,
+            promptPath: rolePrompt.present ? `${SUBAGENTS_SOURCE}/${role}.md` : null,
             systemPrompt: rolePrompt.content,
             reconciliation: promptReconciliationView({
                 name: role,
@@ -3116,7 +3121,7 @@ function readRolePrompts(rolePromptsDirectory: string): Array<{ role: string; pa
             .sort(CONTROL_API_COLLATOR.compare)
             .map((file) => ({
                 role: file.replace(MD_EXTENSION_PATTERN, ""),
-                path: `agents/prompts/roles/${file}`
+                path: `${SUBAGENTS_SOURCE}/${file}`
             }));
     } catch (error) {
         return (error as NodeJS.ErrnoException).code === "ENOENT" ? [] : null;
@@ -3135,7 +3140,7 @@ function promptsView(repositoryRoot: string = DEFAULT_REPO_ROOT): Record<string,
                   })
               }))
             : [];
-    const rolePromptsDirectory = path.join(repositoryRoot, "agents", "prompts", "roles");
+    const rolePromptsDirectory = path.join(repositoryRoot, SUBAGENTS_SOURCE);
     const rolePrompts = readRolePrompts(rolePromptsDirectory);
     return {
         schema: "autodev-control-prompts-v2",
@@ -3377,10 +3382,11 @@ function promptDetailView(name: string, repositoryRoot: string = DEFAULT_REPO_RO
             } satisfies ControlApiPromptDetailResponse
         };
     }
-    const rolePath = path.join(repositoryRoot, "agents", "prompts", "roles", `${name}.md`);
+    const rolePath = path.join(repositoryRoot, SUBAGENTS_SOURCE, `${name}.md`);
     if (existsSync(rolePath)) {
         try {
             const content = readFileSync(rolePath, "utf8");
+            const { prompt } = parseRuleSyncSubagent(name, content);
             const revision = createHash("sha256").update(content, "utf8").digest("hex");
             return {
                 status: "found",
@@ -3388,12 +3394,12 @@ function promptDetailView(name: string, repositoryRoot: string = DEFAULT_REPO_RO
                     schema: "autodev-control-prompt-detail-v4",
                     name,
                     type: "role",
-                    source: `agents/prompts/roles/${name}.md`,
+                    source: `${SUBAGENTS_SOURCE}/${name}.md`,
                     content,
-                    preview: content,
+                    preview: prompt,
                     revision,
                     diff: reconcileDiffSummary({
-                        summary: "Role prompt is read-only; canonical source lives under agents/prompts/roles/."
+                        summary: `Role prompt is read-only; its canonical source is the role subagent under ${SUBAGENTS_SOURCE}/.`
                     }),
                     reconciliation: promptReconciliationView({
                         name,

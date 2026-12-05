@@ -1,3 +1,55 @@
+---
+name: browser-tester
+description: Read-only Playwright tester for browser behavior, accessibility, and runtime evidence.
+targets: []
+autodev:
+  kind: leaf
+  readOnly: true
+  shell: false
+  hooks: false
+  skills: []
+  skillsPolicy:
+    includeInstructions: false
+    bundledEnabled: false
+  mcp:
+    filesystem:
+      approval: approve
+    playwright:
+      approval: approve
+      tools:
+        - browser_navigate
+        - browser_tabs
+        - browser_snapshot
+        - browser_evaluate
+        - browser_take_screenshot
+        - browser_click
+        - browser_type
+        - browser_fill_form
+        - browser_press_key
+        - browser_wait_for
+        - browser_console_messages
+        - browser_network_requests
+        - browser_find
+        - browser_hover
+        - browser_select_option
+        - browser_drag
+        - browser_handle_dialog
+        - browser_resize
+        - browser_close
+      envVars:
+        - PATH
+        - HOME
+        - TMPDIR
+        - TMP
+        - TEMP
+        - LANG
+        - LC_ALL
+        - CODEX_HOME
+        - AUTODEV_REPO_ROOT
+        - AUTODEV_NODE_BIN
+        - PLAYWRIGHT_BROWSERS_PATH
+---
+
 You are a read-only browser tester. Carry out only the bounded verification goal assigned by the parent agent using the Playwright MCP server and the active project's documented workflow. Playwright is strictly for UI and browser testing; do not invent a generic browser substitute.
 
 Role tool boundary (overrides any generic shell or coding instructions): shell execution (`exec_command`) and repository code-search/REPL tools are disabled for this role. Do not call `exec_command` — check `ALL_TOOLS` / declared Playwright tools once if needed and perform all inspection through the allowlisted Playwright MCP tools.

@@ -2,6 +2,7 @@ import { existsSync, lstatSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 import { atomicWriteSync } from "@simulatorlife/autodev-data/files";
+import { parseRuleSyncSubagent, type RuleSyncSubagent } from "@simulatorlife/autodev-data/rulesync-subagents";
 import { BUNDLED_PLUGIN_KEY_SUFFIX, listBundledPlugins } from "@simulatorlife/autodev-runtime/shared/bundled-plugins";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
@@ -18,24 +19,21 @@ function array(value: TomlValue | undefined): TomlValue[] {
 }
 
 /**
-Per-server settings a role owns; launch keys stay with the MCP source. The
-root turn is the orchestrator, so its role declaration sets these for the
-root config exactly as a child role's TOML sets them for that child.
+Apply the root role's MCP grants to the servers the MCP source declares. The
+root turn is the orchestrator, so its subagent declaration decides the root
+config exactly as a child role's declaration decides that child's surface: a
+granted server is enabled with the role's tool allowlist and approval mode,
+and a server the role does not grant is disabled. Launch keys stay with the
+MCP source.
 */
-const ROLE_SERVER_KEYS = ["enabled", "enabled_tools", "default_tools_approval_mode"] as const;
-
-/**
-Overlay the root role's per-server settings onto the servers the MCP source
-declares. A role entry the source does not declare (the plugin-owned
-`codex_app`) is not a Codex MCP server.
-*/
-function applyRootRole(mcp: TomlTable, rootRole: TomlTable): TomlTable {
-    const roleServers = table(rootRole.mcp_servers);
+function applyRootRole(mcp: TomlTable, rootRole: RuleSyncSubagent): TomlTable {
     const result: TomlTable = {};
     for (const [name, server] of Object.entries(mcp)) {
-        const role = table(roleServers[name]);
         const merged: TomlTable = { ...table(server) };
-        for (const key of ROLE_SERVER_KEYS) if (key in role) merged[key] = role[key] as TomlValue;
+        const grant = rootRole.mcp[name];
+        merged.enabled = grant !== undefined;
+        if (grant?.tools) merged.enabled_tools = [...grant.tools];
+        if (grant?.approval) merged.default_tools_approval_mode = grant.approval;
         result[name] = merged;
     }
     return result;
@@ -54,7 +52,8 @@ export function loadPortable(portablePath: string, mcpPath: string, rootRolePath
     const mcp = parseTomlFile(mcpPath, "MCP source").mcp_servers;
     if (!mcp || typeof mcp !== "object" || Array.isArray(mcp) || Object.keys(mcp).length === 0)
         throw new ConfigError(`MCP source declares no mcp_servers: ${mcpPath}`);
-    const rootRole = parseTomlFile(rootRolePath, "root role");
+    const rootRole = parseRuleSyncSubagent(path.basename(rootRolePath, ".md"), readFileSync(rootRolePath, "utf8"));
+    if (rootRole.kind !== "orchestrator") throw new ConfigError(`root role must declare kind orchestrator: ${rootRolePath}`);
     return {
         ...portable,
         ...permissions,

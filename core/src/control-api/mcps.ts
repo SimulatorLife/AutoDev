@@ -547,6 +547,8 @@ const delegatedWorkTaskViewSchema = z
 const delegatedWorkViewSchema = z
     .object({
         totalTasks: z.number().int().nonnegative(),
+        // Coordinator tasks whose goal association was never observed.
+        unobservedTasks: z.number().int().nonnegative(),
         tasks: z.array(delegatedWorkTaskViewSchema).readonly()
     })
     .readonly();

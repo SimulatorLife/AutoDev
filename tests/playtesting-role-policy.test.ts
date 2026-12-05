@@ -1,21 +1,21 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import test from "node:test";
 
-import { parse } from "smol-toml";
+import { readRuleSyncSubagent, SUBAGENTS_SOURCE } from "@simulatorlife/autodev-data/rulesync-subagents";
 
 import { assertReportSections } from "./support/playtesting-sections.ts";
 
 const repositoryRoot = new URL("../", import.meta.url);
-const collator = new Intl.Collator();
-
-function readToml(relativePath: string): Record<string, unknown> {
-    const text = readFileSync(new URL(relativePath, repositoryRoot), "utf8");
-    return parse(text) as Record<string, unknown>;
-}
+const subagentsDirectory = fileURLToPath(new URL(`${SUBAGENTS_SOURCE}/`, repositoryRoot));
 
 function readText(relativePath: string): string {
     return readFileSync(new URL(relativePath, repositoryRoot), "utf8");
+}
+
+function rolePrompt(name: string): string {
+    return readRuleSyncSubagent(subagentsDirectory, name).prompt;
 }
 
 /**
@@ -33,88 +33,10 @@ function toolInvocationSection(document: string): string {
     return next ? rest.slice(0, next.index) : rest;
 }
 
-function getMcpServers(role: Record<string, unknown>): Record<string, unknown> {
-    const servers = role.mcp_servers;
-    assert.ok(servers && typeof servers === "object" && !Array.isArray(servers), "role must declare [mcp_servers.*]");
-    return servers as Record<string, unknown>;
-}
-
-function isServerEnabled(servers: Record<string, unknown>, name: string): boolean {
-    const server = servers[name];
-    if (!server || typeof server !== "object") return false;
-    return (server as Record<string, unknown>).enabled === true;
-}
-
-function getEnabledTools(servers: Record<string, unknown>): string[] {
-    const name = "playtest";
-    const server = servers[name];
-    assert.ok(server && typeof server === "object", `[mcp_servers.${name}] must be present`);
-    const tools = (server as Record<string, unknown>).enabled_tools;
-    assert.ok(Array.isArray(tools), `[mcp_servers.${name}].enabled_tools must be an array`);
-    return tools as string[];
-}
-
-function isSkillEnabled(role: Record<string, unknown>, skillName: string): boolean | undefined {
-    const skills = role.skills as { config?: Array<Record<string, unknown>> } | undefined;
-    const entry = skills?.config?.find((config) => config.name === skillName);
-    return entry?.enabled as boolean | undefined;
-}
-
-const CODE_WRITE_OR_DELEGATION_SERVERS = ["lsp", "cocoindex-code", "codegraphcontext", "playwright", "context7", "codex_app"];
-
-test("playtester role enforces read-only access and approved run/read tool subset", () => {
-    const role = readToml("agents/roles/playtester.toml");
-    const raw = readText("agents/roles/playtester.toml");
-    assert.equal(role.name, "playtester");
-    assert.equal(role.sandbox_mode, undefined);
-    assert.match(raw, /^# role-access: read-only$/mu);
-
-    const servers = getMcpServers(role);
-    for (const serverName of CODE_WRITE_OR_DELEGATION_SERVERS) {
-        assert.equal(isServerEnabled(servers, serverName), false, `playtester must disable [mcp_servers.${serverName}]`);
-    }
-
-    assert.equal(isServerEnabled(servers, "playtest"), true);
-    const playtestServer = servers.playtest as Record<string, unknown>;
-    const playtestEnvironmentVariables = playtestServer.env_vars;
-    assert.ok(Array.isArray(playtestEnvironmentVariables));
-    assert.equal(
-        playtestEnvironmentVariables.includes("AUTODEV_PLAYTEST_CONTROL_API_TOKEN"),
-        false,
-        "the Playtest MCP resolves its runner token from protected CODEX_HOME secrets, not child env"
-    );
-    const playtestTools = getEnabledTools(servers);
-    assert.deepEqual(
-        [...playtestTools].sort((left, right) => collator.compare(left, right)),
-        [
-            "playtest.activeRuns",
-            "playtest.cancel",
-            "playtest.capabilities",
-            "playtest.listEpisodes",
-            "playtest.lookupRequest",
-            "playtest.readEpisode",
-            "playtest.readWindow",
-            "playtest.run",
-            "playtest.wait"
-        ].sort((left, right) => collator.compare(left, right))
-    );
-
-    // Forbidden tools for playtester:
-    for (const forbidden of [
-        "playtest.metrics",
-        "playtest.compare",
-        "playtest.prepareReview",
-        "playtest.submitReview",
-        "playtest.branch",
-        "playtest.findings"
-    ]) {
-        assert.equal(playtestTools.includes(forbidden), false, `playtester must not have tool: ${forbidden}`);
-    }
-
-    const tools = role.tools as Record<string, unknown> | undefined;
-    assert.equal(tools?.web_search, false);
-    assert.equal(isSkillEnabled(role, "orchestration"), false);
-    assert.equal(isSkillEnabled(role, "game-playtesting"), true);
+test("the playtester's playtest MCP grant resolves its runner token from protected secrets, not the child environment", () => {
+    const playtester = readRuleSyncSubagent(subagentsDirectory, "playtester");
+    const environmentVariables = playtester.mcp.playtest?.envVars ?? [];
+    assert.equal(environmentVariables.includes("AUTODEV_PLAYTEST_CONTROL_API_TOKEN"), false);
 });
 
 test("orchestration skill keeps playtest execution, analysis, validation, and publication separate", () => {
@@ -132,7 +54,7 @@ test("orchestration skill keeps playtest execution, analysis, validation, and pu
 });
 
 test("Playtester instructions use the role-scoped provider MCP surface instead of the parent's tool list", () => {
-    const prompt = readText("agents/prompts/roles/playtester.md");
+    const prompt = rolePrompt("playtester");
     const skill = readText(".rulesync/skills/game-playtesting/SKILL.md");
     for (const [source, label] of [
         [prompt, "Playtester role prompt"],
@@ -154,108 +76,36 @@ test("Playtester instructions use the role-scoped provider MCP surface instead o
     }
 });
 
-test("playtest-analyst runs on Codex's own models without inheriting smart permissions", () => {
-    const analystRole = readToml("agents/roles/playtest-analyst.toml");
-    const smartRole = readToml("agents/roles/smart.toml");
+test("playtest-analyst is granted none of smart's capabilities", () => {
+    const analyst = readRuleSyncSubagent(subagentsDirectory, "playtest-analyst");
+    const smart = readRuleSyncSubagent(subagentsDirectory, "smart");
 
-    // Neither pins a provider or model: both run on Codex's own account.
-    for (const role of [analystRole, smartRole]) {
-        assert.equal(role.model, undefined);
-        assert.equal(role.model_provider, undefined);
-    }
+    // smart writes, runs a shell and researches the web; the analyst does none of it.
+    assert.equal(smart.readOnly, false);
+    assert.equal(smart.shell, true);
+    assert.ok("exa" in smart.mcp);
+    for (const server of ["lsp", "playwright", "cocoindex-code", "codegraphcontext"]) assert.ok(server in smart.mcp, server);
+    assert.equal(analyst.readOnly, true);
+    assert.equal(analyst.shell, false);
+    assert.equal(analyst.hooks, false);
+    assert.equal(analyst.webResearch, undefined);
+    assert.deepEqual(Object.keys(analyst.mcp), ["playtest"]);
 
-    // smart role has write/shell access; analyst MUST be read-only without sandbox_mode:
-    const smartRaw = readText("agents/roles/smart.toml");
-    const analystRaw = readText("agents/roles/playtest-analyst.toml");
-    assert.equal(smartRole.sandbox_mode, undefined);
-    assert.equal(analystRole.sandbox_mode, undefined);
-    assert.doesNotMatch(smartRaw, /^# role-access: read-only$/mu);
-    assert.match(analystRaw, /^# role-access: read-only$/mu);
-
-    // Native web_search is disabled on both roles (smart uses the Exa MCP;
-    // analyst must not enable either native web_search or the Exa MCP):
-    const smartTools = smartRole.tools as Record<string, unknown> | undefined;
-    const analystTools = analystRole.tools as Record<string, unknown> | undefined;
-    assert.equal(smartTools?.web_search, false);
-    assert.equal(analystTools?.web_search, false);
-    const smartMcps = smartRole.mcp_servers as Record<string, { enabled?: boolean }> | undefined;
-    const analystMcps = analystRole.mcp_servers as Record<string, { enabled?: boolean }> | undefined;
-    assert.equal(smartMcps?.exa?.enabled, true);
-    assert.notEqual(analystMcps?.exa?.enabled, true);
-    assert.equal(analystTools?.view_image, undefined, "the installed Codex schema has no tools.view_image setting");
-    const analystFeatures = analystRole.features as Record<string, unknown>;
-    assert.equal(analystFeatures.shell_tool, false);
-    assert.equal(analystFeatures.multi_agent, false);
-    assert.equal(analystFeatures.multi_agent_v2, false);
-    const analystShellPolicy = analystRole.shell_environment_policy as Record<string, unknown> | undefined;
-    assert.equal(analystShellPolicy?.inherit, "none");
-    assert.equal(analystShellPolicy?.ignore_default_excludes, false);
-
-    // smart role has lsp, playwright, cocoindex, codegraphcontext enabled:
-    const smartServers = getMcpServers(smartRole);
-    assert.equal(isServerEnabled(smartServers, "lsp"), true);
-    assert.equal(isServerEnabled(smartServers, "playwright"), true);
-    assert.equal(isServerEnabled(smartServers, "cocoindex-code"), true);
-    assert.equal(isServerEnabled(smartServers, "codegraphcontext"), true);
-
-    // analyst role MUST disable all code-editing, browser, and search servers:
-    const analystServers = getMcpServers(analystRole);
-    for (const serverName of CODE_WRITE_OR_DELEGATION_SERVERS) {
-        assert.equal(isServerEnabled(analystServers, serverName), false, `playtest-analyst must disable [mcp_servers.${serverName}]`);
-    }
-
-    // analyst has only evidence reading, bounded packet preparation,
-    // metrics/compare, per-session reviews, and cited batch synthesis:
-    assert.equal(isServerEnabled(analystServers, "playtest"), true);
-    const analystPlaytestServer = analystServers.playtest as Record<string, unknown>;
-    const analystEnvironmentVariables = analystPlaytestServer.env_vars;
-    assert.ok(Array.isArray(analystEnvironmentVariables));
-    assert.equal(
-        new Set(analystEnvironmentVariables).size,
-        analystEnvironmentVariables.length,
-        "analyst MCP environment allowlist must not contain duplicate variables"
-    );
-    for (const controlApiVariable of [
+    const environmentVariables = analyst.mcp.playtest?.envVars ?? [];
+    assert.equal(new Set(environmentVariables).size, environmentVariables.length, "analyst MCP environment allowlist must not contain duplicate variables");
+    for (const variable of [
         "AUTODEV_CONTROL_API_BASE_URL",
         "AUTODEV_PLAYTEST_CONTROL_API_TOKEN",
         "AUTODEV_PLAYTEST_CONTROL_API_ACTOR",
-        "AUTODEV_PLAYTEST_CONTROL_API_ROLE"
+        "AUTODEV_PLAYTEST_CONTROL_API_ROLE",
+        "AUTODEV_OPENLIT_USAGE_TOKEN"
     ]) {
-        assert.ok(!analystEnvironmentVariables.includes(controlApiVariable), `analyst MCP must not receive ${controlApiVariable}`);
+        assert.ok(!environmentVariables.includes(variable), `analyst MCP must not receive ${variable}`);
     }
-    assert.ok(!analystEnvironmentVariables.includes("AUTODEV_OPENLIT_USAGE_TOKEN"));
-    const analystPlugins = analystRole.plugins as Record<string, unknown>;
-    assert.equal((analystPlugins["codex-app-tools@openai-bundled"] as Record<string, unknown>).enabled, false);
-    const analystPlaytestTools = getEnabledTools(analystServers);
-    assert.deepEqual(
-        [...analystPlaytestTools].sort((left, right) => collator.compare(left, right)),
-        [
-            "playtest.compare",
-            "playtest.listEpisodes",
-            "playtest.metrics",
-            "playtest.prepareReview",
-            "playtest.readEpisode",
-            "playtest.readWindow",
-            "playtest.submitReview",
-            "playtest.submitDiscoveryReview",
-            "playtest.submitCrossSessionSynthesis"
-        ].sort((left, right) => collator.compare(left, right))
-    );
-    // The playtest MCP server refuses to start without the analysis kind, so the
-    // analyst allowlist has to carry it into the child process.
-    assert.ok(analystEnvironmentVariables.includes("AUTODEV_PLAYTEST_ANALYSIS_KIND"), "analyst MCP must receive AUTODEV_PLAYTEST_ANALYSIS_KIND");
-
-    // Forbidden tools for playtest-analyst:
-    for (const forbidden of ["playtest.run", "playtest.branch", "playtest.capabilities", "playtest.findings"]) {
-        assert.equal(analystPlaytestTools.includes(forbidden), false, `playtest-analyst must not have tool: ${forbidden}`);
-    }
-
-    assert.equal(isSkillEnabled(analystRole, "orchestration"), false);
-    assert.equal(isSkillEnabled(analystRole, "playtest-analysis"), true);
 });
 
 test("playtester prompt requires exact authorized workspace/build gate and explicit report format", () => {
-    const prompt = readText("agents/prompts/roles/playtester.md");
+    const prompt = rolePrompt("playtester");
 
     // Workspace and build gate:
     assert.match(prompt, /authorized workspace and build gate/i, "playtester prompt must mention authorized workspace and build gate");
@@ -288,7 +138,7 @@ test("playtester prompt requires exact authorized workspace/build gate and expli
 });
 
 test("playtest-analyst prompt requires smart tier isolation, workspace gate, and 10 report sections", () => {
-    const prompt = readText("agents/prompts/roles/playtest-analyst.md");
+    const prompt = rolePrompt("playtest-analyst");
 
     // Tool calls must use the role's actual code-mode surface, not assume
     // dotted MCP operation labels are top-level provider functions.
@@ -392,7 +242,7 @@ test("playtest-analysis skill enforces workspace gate, negative triggers, and nu
 });
 
 test("playtester prompt separates autonomous-visual and adapter-accelerated identity, preflight, and DTO", () => {
-    const prompt = readText("agents/prompts/roles/playtester.md");
+    const prompt = rolePrompt("playtester");
 
     // The prompt must declare both modes by canonical name and forbid silent fallback.
     assert.match(prompt, /`autonomous-visual`/u);
@@ -473,7 +323,7 @@ test("playtester prompt separates autonomous-visual and adapter-accelerated iden
 });
 
 test("playtester prompt never leaks an adapter build-SHA requirement into URL-only visual", () => {
-    const prompt = readText("agents/prompts/roles/playtester.md");
+    const prompt = rolePrompt("playtester");
 
     // The adapter-accelerated gate and the autonomous-visual gate must be
     // articulated as two separate gates; only one of them uses a build SHA.
@@ -605,7 +455,7 @@ test("game-playtesting skill never leaks an adapter build-SHA requirement into U
 });
 
 test("playtester visual mode is not blocked by stale adapter-only or pre-driver wording", () => {
-    const prompt = readText("agents/prompts/roles/playtester.md");
+    const prompt = rolePrompt("playtester");
     const skillText = readText(".rulesync/skills/game-playtesting/SKILL.md");
 
     for (const text of [prompt, skillText]) {

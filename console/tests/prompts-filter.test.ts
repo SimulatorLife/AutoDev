@@ -37,7 +37,7 @@ const CATALOG = [
     },
     {
         name: "orchestrator",
-        path: "agents/prompts/roles/orchestrator.md",
+        path: ".rulesync/subagents/orchestrator.md",
         kind: "role" as const,
         description: "The system prompt for the orchestrator role."
     }
@@ -47,7 +47,7 @@ test("a query narrows the catalog by name, by description and by path", () => {
     assert.equal(filterPrompts(CATALOG, "code-review").length, 1);
     assert.equal(filterPrompts(CATALOG, "release notes").length, 1);
     assert.equal(filterPrompts(CATALOG, "orchestrator").length, 1);
-    assert.equal(filterPrompts(CATALOG, "agents/prompts").length, 1);
+    assert.equal(filterPrompts(CATALOG, ".rulesync/subagents").length, 1);
     assert.equal(filterPrompts(CATALOG, "nothing here").length, 0);
 });
 

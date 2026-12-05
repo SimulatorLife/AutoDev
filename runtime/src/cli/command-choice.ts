@@ -24,11 +24,12 @@ a message cannot drift from what the command actually accepts.
 */
 
 /**
-Joins accepted values the way a sentence reads: "a, b, or c".
+Joins accepted values the way a sentence reads: "a or b", "a, b, or c".
 */
+const CHOICE_LIST = new Intl.ListFormat("en", { style: "long", type: "disjunction" });
+
 function formatChoices(choices: readonly string[]): string {
-    if (choices.length < 2) return choices.at(0) ?? "";
-    return `${choices.slice(0, -1).join(", ")}, or ${choices.at(-1) ?? ""}`;
+    return CHOICE_LIST.format(choices);
 }
 
 /**

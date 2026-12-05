@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -12,6 +12,18 @@ import type { ControlApiMcpGateway, ControlApiMcpsResponse } from "@simulatorlif
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { MCP_GATEWAY_LABEL } from "../src/platform/mcp-gateway-service.ts";
 import { responseBody, responseRecorder } from "./support/control-api-harness.ts";
+
+/**
+The temporary roots this file created, removed when the file's tests end.
+
+A fixture that makes a directory owns it: nothing outside this file reads it,
+and a test run leaves the temporary directory as it found it.
+*/
+const createdRoots: string[] = [];
+
+test.after(() => {
+    for (const root of createdRoots) rmSync(root, { recursive: true, force: true });
+});
 
 const REPOSITORY_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const SERVICE_TOKEN = "g".repeat(64);
@@ -55,7 +67,9 @@ async function readGateway(codexHome: string): Promise<ControlApiMcpGateway> {
 }
 
 function emptyCodexHome(): string {
-    return mkdtempSync(path.join(tmpdir(), "autodev-mcp-gateway-view-"));
+    const root = mkdtempSync(path.join(tmpdir(), "autodev-mcp-gateway-view-"));
+    createdRoots.push(root);
+    return root;
 }
 
 // Writes the gateway state the installer projects, as a private file.

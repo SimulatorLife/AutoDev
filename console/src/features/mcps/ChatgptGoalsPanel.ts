@@ -219,11 +219,16 @@ function goalCardHeader(goal: ChatgptGoalOperatorView): React.ReactElement {
 
 function delegatedWorkDetails(work: ChatgptGoalOperatorView["delegatedWork"]): React.ReactNode {
     if (!work) return "No coordinator checkpoint available";
-    if (work.totalTasks === 0) return "No tasks recorded during this goal";
+    const unobserved =
+        work.unobservedTasks > 0
+            ? React.createElement("li", { key: "unobserved" }, `${String(work.unobservedTasks)} coordinator task(s) have no observed goal association`)
+            : null;
+    if (work.totalTasks === 0 && !unobserved) return "No tasks attributed to this goal";
     const remaining = work.totalTasks - work.tasks.length;
     return React.createElement(
         "ul",
         { className: "space-y-1 break-words" },
+        unobserved,
         ...work.tasks.map((task) => {
             const agent = task.agent === task.role ? task.agent : `${task.agent} (${task.role})`;
             return React.createElement(

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -12,6 +12,7 @@ import {
     readRoleExecutionSettings,
     runProviderAgent as runProviderAgentImpl
 } from "@simulatorlife/autodev-runtime/cli/provider-agent";
+import { roleSubagent } from "@simulatorlife/autodev-runtime/shared/role-subagents";
 import { writeKeychainSecret } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
 import { parse as parseRawToml } from "smol-toml";
 
@@ -73,33 +74,6 @@ const BROWSER_TESTER_MCP_ENV_ALLOWLIST = [
     "PLAYWRIGHT_BROWSERS_PATH"
 ] as const;
 
-function browserTesterRoleToml(): string {
-    return (
-        [
-            "# role-access: read-only",
-            'name = "browser-tester"',
-            'developer_instructions = "Test only the authorized rendered UI."',
-            "[features]",
-            "shell_tool = false",
-            "multi_agent = false",
-            "multi_agent_v2 = false",
-            "hooks = false",
-            "memories = false",
-            "[tools]",
-            "web_search = false",
-            "[shell_environment_policy]",
-            'inherit = "none"',
-            "[mcp_servers.playwright]",
-            "enabled = true",
-            'default_tools_approval_mode = "approve"',
-            `enabled_tools = ${JSON.stringify(BROWSER_TESTER_TOOL_ALLOWLIST)}`,
-            `env_vars = ${JSON.stringify(BROWSER_TESTER_MCP_ENV_ALLOWLIST)}`,
-            '[plugins."codex-app-tools@openai-bundled"]',
-            "enabled = false"
-        ].join("\n") + "\n"
-    );
-}
-
 const PLAYTESTER_TOOL_ALLOWLIST = [
     "playtest.capabilities",
     "playtest.run",
@@ -139,65 +113,22 @@ const PLAYTESTER_MCP_ENV_ALLOWLIST = [
     "AUTODEV_PLAYTEST_CONTROL_API_ROLE"
 ] as const;
 
-function playtesterRoleToml(
-    options: {
-        readonly tools?: readonly string[];
-        readonly envVars?: readonly string[];
-    } = {}
-): string {
-    return (
-        [
-            "# role-access: read-only",
-            'name = "playtester"',
-            'developer_instructions = "Play only within the approved bounds."',
-            "[features]",
-            "shell_tool = false",
-            "multi_agent = false",
-            "multi_agent_v2 = false",
-            "hooks = false",
-            "memories = false",
-            "[tools]",
-            "web_search = false",
-            "[shell_environment_policy]",
-            'inherit = "none"',
-            "[mcp_servers.playtest]",
-            "enabled = true",
-            'default_tools_approval_mode = "approve"',
-            `enabled_tools = ${JSON.stringify(options.tools ?? PLAYTESTER_TOOL_ALLOWLIST)}`,
-            `env_vars = ${JSON.stringify(options.envVars ?? PLAYTESTER_MCP_ENV_ALLOWLIST)}`,
-            '[plugins."codex-app-tools@openai-bundled"]',
-            "enabled = false",
-            "[skills]",
-            "include_instructions = false",
-            "[skills.bundled]",
-            "enabled = false",
-            "[[skills.config]]",
-            'name = "game-playtesting"',
-            "enabled = true"
-        ].join("\n") + "\n"
-    );
-}
-
 function fixture(): {
     root: string;
     env: NodeJS.ProcessEnv;
-    roleFile: string;
     codex: string;
 } {
     const root = createRouterIngressTemporaryDirectory("pa-", ".codex");
     const codexHome = join(root, ".codex");
     const workspace = join(root, "workspace");
-    mkdirSync(join(codexHome, "agents"), { recursive: true });
+    mkdirSync(codexHome, { recursive: true });
     mkdirSync(workspace);
+    // The user-level agent baseline every AutoDev agent reads.
+    writeFileSync(join(codexHome, "AGENTS.md"), "# AutoDev agent baseline\n");
     // The operator's Codex login, which an isolated analyst home links to.
     writeFileSync(join(codexHome, "auth.json"), '{"tokens":{}}\n', {
         mode: 0o600
     });
-    const roleFile = join(codexHome, "agents", "smart.toml");
-    writeFileSync(
-        roleFile,
-        '# role-access: read-only\nname = "smart"\ndeveloper_instructions = "Use the typed path."\nmodel_reasoning_effort = "high"\nmodel_reasoning_summary = "concise"\n'
-    );
     const codex = join(root, "codex");
     writeFileSync(codex, "#!/bin/sh\nexit 0\n");
     chmodSync(codex, 0o700);
@@ -220,7 +151,6 @@ function fixture(): {
             AUTODEV_MEMORY_READ_TASK_HISTORY: "1",
             CODEX_BIN: codex
         },
-        roleFile,
         codex
     };
 }
@@ -250,18 +180,14 @@ function playtesterEnvironment(f: ReturnType<typeof fixture>): NodeJS.ProcessEnv
     };
 }
 
-test("role settings are read from typed TOML without Python or shell parsing", () => {
-    const f = fixture();
-    try {
-        assert.deepEqual(readRoleExecutionSettings(f.roleFile), {
-            developerInstructions: "Use the typed path.",
-            reasoningEffort: "high",
-            reasoningSummary: "concise",
-            readOnly: true
-        });
-    } finally {
-        rmSync(f.root, { recursive: true, force: true });
-    }
+test("role settings are the role subagent's static prompt and declaration", () => {
+    const smart = roleSubagent("smart", repositoryRoot);
+    assert.deepEqual(readRoleExecutionSettings("smart", repositoryRoot), {
+        developerInstructions: smart.prompt,
+        reasoningSummary: "none",
+        readOnly: false
+    });
+    assert.equal(readRoleExecutionSettings("playtest-analyst", repositoryRoot).readOnly, true);
 });
 
 test("argument parsing resolves role, workspace, prompt file, and executable", () => {
@@ -320,8 +246,8 @@ test("provider agent builds the bounded prompt and role-specific Codex flags", a
                 return 0;
             }
         };
-        const prompt = buildProviderPrompt("do the task", readRoleExecutionSettings(f.roleFile));
-        assert.match(prompt, /Provider-neutral role instructions:\nUse the typed path\.\n/u);
+        const prompt = buildProviderPrompt("do the task", readRoleExecutionSettings("smart", repositoryRoot));
+        assert.ok(prompt.includes(`Provider-neutral role instructions:\n${roleSubagent("smart", repositoryRoot).prompt}\n`));
         assert.match(prompt, /AutoDev Code Mode/u);
         assert.match(prompt, /`exec` JavaScript tool/u);
         assert.match(prompt, /tools\.mcp__<server>__<tool>/u);
@@ -352,7 +278,7 @@ test("provider agent builds the bounded prompt and role-specific Codex flags", a
             "-c",
             'model_reasoning_effort="high"',
             "-c",
-            "model_reasoning_summary=concise"
+            "model_reasoning_summary=none"
         ]);
         assert.equal(
             calls[0]?.args.some((argument) => argument.startsWith("sandbox_mode=")),
@@ -458,14 +384,11 @@ test("provider agent check mode validates the role without requiring a prompt", 
 test("playtest-analyst runs through the provider-neutral role path", () => {
     const f = fixture();
     try {
-        const roleFile = join(f.root, ".codex", "agents", "playtest-analyst.toml");
-        writeFileSync(roleFile, '# role-access: read-only\nname = "playtest-analyst"\n');
         const options = parseProviderAgentArguments(
             ["--role", "playtest-analyst", "--cwd", join(f.root, "workspace"), "--prompt", "review only the selected evidence"],
             f.env
         );
         assert.equal(options.role, "playtest-analyst");
-        assert.equal(readRoleExecutionSettings(roleFile).readOnly, true);
     } finally {
         rmSync(f.root, { recursive: true, force: true });
     }
@@ -477,17 +400,6 @@ function analystDispatchFixture(f: ReturnType<typeof fixture>): {
     readonly arguments_: string[];
 } {
     const sourceCodexHome = join(f.root, ".codex");
-    writeFileSync(
-        join(sourceCodexHome, "agents", "playtest-analyst.toml"),
-        [
-            "# role-access: read-only",
-            'name = "playtest-analyst"',
-            "[mcp_servers.playtest]",
-            "enabled = true",
-            'enabled_tools = ["playtest.prepareReview", "playtest.submitReview"]',
-            'env_vars = ["AUTODEV_PLAYTEST_ROLE", "AUTODEV_PLAYTEST_ANALYSIS_ID"]'
-        ].join("\n") + "\n"
-    );
     writeFileSync(join(sourceCodexHome, "config.toml"), "[model]\n");
     const isolatedHome = join(f.root, "analyst-home");
     return {
@@ -556,22 +468,6 @@ test("playtest analyst refuses to dispatch without the operator's Codex login", 
 test("playtest analyst process excludes every Control API credential", async () => {
     const f = fixture();
     try {
-        writeFileSync(
-            join(f.root, ".codex", "agents", "playtest-analyst.toml"),
-            [
-                "# role-access: read-only",
-                'name = "playtest-analyst"',
-                "[features]",
-                "shell_tool = false",
-                "multi_agent = false",
-                "[tools]",
-                "web_search = false",
-                "[mcp_servers.playtest]",
-                "enabled = true",
-                'enabled_tools = ["playtest.prepareReview", "playtest.submitReview", "playtest.submitCrossSessionSynthesis"]',
-                'env_vars = ["AUTODEV_PLAYTEST_ROLE", "AUTODEV_PLAYTEST_WORKSPACE_ID", "AUTODEV_PLAYTEST_ACTOR_ID", "AUTODEV_PLAYTEST_TASK_ID", "AUTODEV_PLAYTEST_RUN_ID", "AUTODEV_PLAYTEST_ANALYSIS_ID", "AUTODEV_PLAYTEST_SELECTED_EPISODE_IDS", "AUTODEV_PLAYTEST_ANALYSIS_KIND", "AUTODEV_PLAYTEST_ANALYSIS_METRIC_AGGREGATION", "AUTODEV_PLAYTEST_REPOSITORY_ROOT", "AUTODEV_REPO_ROOT", "CODEX_HOME"]'
-            ].join("\n") + "\n"
-        );
         writeFileSync(join(f.root, ".codex", "config.toml"), 'model_reasoning_effort = "high"\n');
         const credentialFile = join(f.root, "analyst-provider.env");
         writeFileSync(
@@ -661,44 +557,10 @@ test("playtest analyst process excludes every Control API credential", async () 
 test("playtest analysis restricts Codex to packet tools and an isolated execution context", async () => {
     const f = fixture();
     try {
-        const analystRole = join(f.root, ".codex", "agents", "playtest-analyst.toml");
         const baseConfig = join(f.root, ".codex", "config.toml");
         const environmentFile = join(f.root, ".codex", ".env");
         const isolatedHome = join(f.root, "analyst-home");
         const isolatedCodexHome = join(isolatedHome, ".codex");
-        writeFileSync(join(f.root, ".codex", "agents", "worker.toml"), 'name = "worker"\ndeveloper_instructions = "unrelated private role"\n');
-        writeFileSync(
-            analystRole,
-            [
-                "# role-access: read-only",
-                'name = "playtest-analyst"',
-                "[features]",
-                "shell_tool = false",
-                "multi_agent = false",
-                "[tools]",
-                "web_search = false",
-                "[mcp_servers.lsp]",
-                "enabled = false",
-                "[mcp_servers.playtest]",
-                "enabled = true",
-                'enabled_tools = ["playtest.prepareReview", "playtest.submitReview", "playtest.submitCrossSessionSynthesis"]',
-                'env_vars = ["AUTODEV_PLAYTEST_ROLE", "AUTODEV_PLAYTEST_WORKSPACE_ID", "AUTODEV_PLAYTEST_ACTOR_ID", "AUTODEV_PLAYTEST_TASK_ID", "AUTODEV_PLAYTEST_RUN_ID", "AUTODEV_PLAYTEST_ANALYSIS_ID", "AUTODEV_PLAYTEST_SELECTED_EPISODE_IDS", "AUTODEV_PLAYTEST_ANALYSIS_KIND", "AUTODEV_PLAYTEST_ANALYSIS_METRIC_AGGREGATION", "AUTODEV_PLAYTEST_REPOSITORY_ROOT", "AUTODEV_REPO_ROOT"]',
-                "[mcp_servers.codex_app]",
-                "enabled = false",
-                '[plugins."codex-app-tools@openai-bundled"]',
-                "enabled = false",
-                "[skills]",
-                "include_instructions = false",
-                "[skills.bundled]",
-                "enabled = false",
-                "[[skills.config]]",
-                'name = "playtest-analysis"',
-                "enabled = true",
-                "[[skills.config]]",
-                'name = "orchestration"',
-                "enabled = false"
-            ].join("\n") + "\n"
-        );
         writeFileSync(
             baseConfig,
             [
@@ -786,24 +648,17 @@ test("playtest analysis restricts Codex to packet tools and an isolated executio
         assert.ok(call.args.includes("skills.bundled.enabled=false"));
         const skillsOverride = call.args.find((argument) => argument.startsWith("skills.config="));
         assert.ok(skillsOverride);
-        assert.deepEqual(parseToml(skillsOverride), {
-            skills: {
-                config: [
-                    { name: "playtest-analysis", enabled: true },
-                    { name: "orchestration", enabled: false }
-                ]
-            }
-        });
+        const skills = (parseToml(skillsOverride) as { skills: { config: Array<{ name: string; enabled: boolean }> } }).skills.config;
         assert.deepEqual(
-            readdirSync(join(isolatedCodexHome, "agents")),
-            ["playtest-analyst.toml"],
-            "the isolated profile contains no unrelated private role instructions"
+            skills.filter((skill) => skill.enabled).map((skill) => skill.name),
+            ["playtest-analysis"]
         );
+        assert.ok(skills.some((skill) => skill.name === "orchestration" && !skill.enabled));
+        assert.equal(existsSync(join(isolatedCodexHome, "agents")), false, "the isolated profile carries no role files");
+        assert.equal(readFileSync(join(isolatedCodexHome, "AGENTS.md"), "utf8"), "# AutoDev agent baseline\n");
         assert.ok(call.args.includes("mcp_servers.playtest.enabled=true"));
         assert.ok(
-            call.args.includes(
-                'mcp_servers.playtest.enabled_tools=["playtest.prepareReview","playtest.submitReview","playtest.submitCrossSessionSynthesis"]'
-            )
+            call.args.includes(`mcp_servers.playtest.enabled_tools=${JSON.stringify(roleSubagent("playtest-analyst", repositoryRoot).mcp.playtest?.tools)}`)
         );
         assert.ok(
             call.args.some(
@@ -836,34 +691,6 @@ test("playtest analysis restricts Codex to packet tools and an isolated executio
 test("analyst provider run enforces its role tool, skill, MCP, and environment policy", async () => {
     const f = fixture();
     try {
-        const roleFile = join(f.root, ".codex", "agents", "playtest-analyst.toml");
-        writeFileSync(
-            roleFile,
-            [
-                "# role-access: read-only",
-                'name = "playtest-analyst"',
-                "[features]",
-                "shell_tool = false",
-                "multi_agent = false",
-                "[tools]",
-                "web_search = false",
-                "[mcp_servers.lsp]",
-                "enabled = false",
-                "[mcp_servers.playtest]",
-                "enabled = true",
-                'enabled_tools = ["playtest.prepareReview", "playtest.submitReview", "playtest.submitCrossSessionSynthesis"]',
-                'env_vars = ["AUTODEV_PLAYTEST_ROLE", "AUTODEV_PLAYTEST_WORKSPACE_ID", "AUTODEV_PLAYTEST_ACTOR_ID", "AUTODEV_PLAYTEST_TASK_ID", "AUTODEV_PLAYTEST_RUN_ID", "AUTODEV_PLAYTEST_ANALYSIS_ID", "AUTODEV_PLAYTEST_SELECTED_EPISODE_IDS", "AUTODEV_PLAYTEST_ANALYSIS_KIND", "AUTODEV_PLAYTEST_ANALYSIS_METRIC_AGGREGATION", "AUTODEV_PLAYTEST_REPOSITORY_ROOT", "AUTODEV_REPO_ROOT"]',
-                "[mcp_servers.codex_app]",
-                "enabled = false",
-                "[skills]",
-                "include_instructions = false",
-                "[skills.bundled]",
-                "enabled = false",
-                "[[skills.config]]",
-                'name = "playtest-analysis"',
-                "enabled = true"
-            ].join("\n") + "\n"
-        );
         writeFileSync(
             join(f.root, ".codex", "config.toml"),
             [
@@ -942,9 +769,7 @@ test("analyst provider run enforces its role tool, skill, MCP, and environment p
         assert.ok(call.args.includes("mcp_servers.unexpected.enabled=false"));
         assert.ok(call.args.includes("mcp_servers.playtest.enabled=true"));
         assert.ok(
-            call.args.includes(
-                'mcp_servers.playtest.enabled_tools=["playtest.prepareReview","playtest.submitReview","playtest.submitCrossSessionSynthesis"]'
-            )
+            call.args.includes(`mcp_servers.playtest.enabled_tools=${JSON.stringify(roleSubagent("playtest-analyst", repositoryRoot).mcp.playtest?.tools)}`)
         );
         // The playtest server must keep the launch keys the Runtime installed for
         // it. That launcher binds the trusted Playtesting session context to the
@@ -975,57 +800,30 @@ test("analyst provider run enforces its role tool, skill, MCP, and environment p
 test("argument parsing accepts the bounded playtester role", () => {
     const f = fixture();
     try {
-        const playtesterRoleFile = join(f.root, ".codex", "agents", "playtester.toml");
-        writeFileSync(playtesterRoleFile, playtesterRoleToml());
         const options = parseProviderAgentArguments(
             ["--role", "playtester", "--cwd", join(f.root, "workspace"), "--prompt", "Run the approved session.", "--check"],
             f.env
         );
         assert.equal(options.role, "playtester");
-        assert.equal(options.roleFile, playtesterRoleFile);
     } finally {
         rmSync(f.root, { recursive: true, force: true });
     }
 });
 
-test("the installed browser-tester role file matches its exact read-only MCP contract", () => {
-    const roleText = readFileSync(join(repositoryRoot, "agents", "roles", "browser-tester.toml"), "utf8");
-    const role = parseToml(roleText) as unknown as {
-        readonly name: string;
-        readonly sandbox_mode?: string;
-        readonly features: Record<string, unknown>;
-        readonly tools: Record<string, unknown>;
-        readonly shell_environment_policy: Record<string, unknown>;
-        readonly mcp_servers: {
-            readonly playwright: {
-                readonly enabled: boolean;
-                readonly enabled_tools: readonly string[];
-                readonly env_vars: readonly string[];
-            };
-        };
-    };
-    assert.equal(role.name, "browser-tester");
-    assert.equal(role.sandbox_mode, undefined);
-    assert.match(roleText, /^# role-access: read-only$/mu);
-    assert.deepEqual(role.features, {
-        shell_tool: false,
-        multi_agent: false,
-        multi_agent_v2: false,
-        hooks: false,
-        memories: false
-    });
-    assert.equal(role.tools.web_search, false);
-    assert.equal(role.shell_environment_policy.inherit, "none");
-    assert.equal(role.mcp_servers.playwright.enabled, true);
-    assert.deepEqual(role.mcp_servers.playwright.enabled_tools, BROWSER_TESTER_TOOL_ALLOWLIST);
-    assert.deepEqual(role.mcp_servers.playwright.env_vars, BROWSER_TESTER_MCP_ENV_ALLOWLIST);
+test("the browser-tester role subagent declares its exact read-only MCP contract", () => {
+    const role = roleSubagent("browser-tester", repositoryRoot);
+    assert.equal(role.readOnly, true);
+    assert.equal(role.shell, false);
+    assert.equal(role.hooks, false);
+    assert.equal(role.webResearch, undefined);
+    assert.equal(role.mcp.playwright?.approval, "approve");
+    assert.deepEqual(role.mcp.playwright?.tools, BROWSER_TESTER_TOOL_ALLOWLIST);
+    assert.deepEqual(role.mcp.playwright?.envVars, BROWSER_TESTER_MCP_ENV_ALLOWLIST);
 });
 
 test("browser-tester provider run injects only its bounded Playwright MCP and strips unrelated credentials", async () => {
     const f = fixture();
     try {
-        const roleFile = join(f.root, ".codex", "agents", "browser-tester.toml");
-        writeFileSync(roleFile, browserTesterRoleToml());
         writeFileSync(
             join(f.root, ".codex", "config.toml"),
             [
@@ -1113,38 +911,17 @@ test("browser-tester provider run injects only its bounded Playwright MCP and st
     }
 });
 
-test("the installed playtester role file matches its exact read-only MCP contract", () => {
-    const roleText = readFileSync(join(repositoryRoot, "agents", "roles", "playtester.toml"), "utf8");
-    const role = parseToml(roleText) as unknown as {
-        readonly name: string;
-        readonly sandbox_mode?: string;
-        readonly features: Record<string, unknown>;
-        readonly tools: Record<string, unknown>;
-        readonly shell_environment_policy: Record<string, unknown>;
-        readonly mcp_servers: {
-            readonly playtest: {
-                readonly enabled: boolean;
-                readonly enabled_tools: readonly string[];
-                readonly env_vars: readonly string[];
-            };
-        };
-    };
-    assert.equal(role.name, "playtester");
-    assert.equal(role.sandbox_mode, undefined);
-    assert.match(roleText, /^# role-access: read-only$/mu);
-    assert.deepEqual(role.features, {
-        shell_tool: false,
-        multi_agent: false,
-        multi_agent_v2: false,
-        hooks: false,
-        memories: false
-    });
-    assert.equal(role.tools.web_search, false);
-    assert.equal(role.shell_environment_policy.inherit, "none");
-    assert.equal(role.mcp_servers.playtest.enabled, true);
-    assert.deepEqual(role.mcp_servers.playtest.enabled_tools, PLAYTESTER_TOOL_ALLOWLIST);
-    assert.deepEqual(role.mcp_servers.playtest.env_vars, PLAYTESTER_MCP_ENV_ALLOWLIST);
-    const runnerEnvironment = new Set<string>(role.mcp_servers.playtest.env_vars);
+test("the playtester role subagent declares its exact read-only MCP contract", () => {
+    const role = roleSubagent("playtester", repositoryRoot);
+    assert.equal(role.readOnly, true);
+    assert.equal(role.shell, false);
+    assert.equal(role.hooks, false);
+    assert.equal(role.webResearch, undefined);
+    assert.deepEqual(Object.keys(role.mcp), ["playtest"]);
+    assert.equal(role.mcp.playtest?.approval, "approve");
+    assert.deepEqual(role.mcp.playtest?.tools, PLAYTESTER_TOOL_ALLOWLIST);
+    assert.deepEqual(role.mcp.playtest?.envVars, PLAYTESTER_MCP_ENV_ALLOWLIST);
+    const runnerEnvironment = new Set<string>(role.mcp.playtest?.envVars);
     assert.equal(runnerEnvironment.has("AUTODEV_CONTROL_API_TOKEN"), false);
     assert.equal(runnerEnvironment.has("OPENAI_API_KEY"), false);
 });
@@ -1152,8 +929,6 @@ test("the installed playtester role file matches its exact read-only MCP contrac
 test("playtester provider run enables only the exact read-only runner Playtesting MCP override and disables unrelated servers", async () => {
     const f = fixture();
     try {
-        const playtesterRoleFile = join(f.root, ".codex", "agents", "playtester.toml");
-        writeFileSync(playtesterRoleFile, playtesterRoleToml());
         writeFileSync(
             join(f.root, ".codex", "config.toml"),
             [
@@ -1277,8 +1052,6 @@ test("playtester provider run enables only the exact read-only runner Playtestin
 test("playtester dispatch fails closed when trusted session credentials are absent", async () => {
     const f = fixture();
     try {
-        const playtesterRoleFile = join(f.root, ".codex", "agents", "playtester.toml");
-        writeFileSync(playtesterRoleFile, playtesterRoleToml());
         writeFileSync(join(f.root, ".codex", "config.toml"), "");
         const calls: unknown[] = [];
         await assert.rejects(
@@ -1297,23 +1070,25 @@ test("playtester dispatch fails closed when trusted session credentials are abse
     }
 });
 
-test("playtester dispatch fails closed when the materialized role drifts from the exact approved tool allowlist", async () => {
+test("bounded role dispatch fails closed when the role subagent is not bounded", async () => {
     const f = fixture();
     try {
-        const playtesterRoleFile = join(f.root, ".codex", "agents", "playtester.toml");
-        writeFileSync(
-            playtesterRoleFile,
-            playtesterRoleToml({
-                tools: [...PLAYTESTER_TOOL_ALLOWLIST, "playtest.submitReview"]
-            })
-        );
+        // A checkout whose playtester declaration grants a shell.
+        const checkout = join(f.root, "checkout");
+        const subagents = join(checkout, ".rulesync", "subagents");
+        mkdirSync(join(checkout, "runtime"), { recursive: true });
+        mkdirSync(subagents, { recursive: true });
+        writeFileSync(join(checkout, "runtime", "package.json"), "{}\n");
+        const declaration = readFileSync(join(repositoryRoot, ".rulesync", "subagents", "playtester.md"), "utf8");
+        assert.match(declaration, /^  shell: false$/mu);
+        writeFileSync(join(subagents, "playtester.md"), declaration.replace(/^  shell: false$/mu, "  shell: true"));
         writeFileSync(join(f.root, ".codex", "config.toml"), "");
         const calls: unknown[] = [];
         await assert.rejects(
             () =>
                 runProviderAgent(
                     ["--role", "playtester", "--cwd", join(f.root, "workspace"), "--prompt", "Run only the approved session."],
-                    playtesterEnvironment(f),
+                    { ...playtesterEnvironment(f), AUTODEV_REPO_ROOT: checkout },
                     {
                         runCodex: (_binary, arguments_, environment) => {
                             calls.push({ args: arguments_, environment });
@@ -1321,39 +1096,7 @@ test("playtester dispatch fails closed when the materialized role drifts from th
                         }
                     }
                 ),
-            /exact approved runner Playtesting tools/
-        );
-        assert.equal(calls.length, 0);
-    } finally {
-        rmSync(f.root, { recursive: true, force: true });
-    }
-});
-
-test("playtester dispatch fails closed when the materialized role is missing the exact trusted environment allowlist", async () => {
-    const f = fixture();
-    try {
-        const playtesterRoleFile = join(f.root, ".codex", "agents", "playtester.toml");
-        writeFileSync(
-            playtesterRoleFile,
-            playtesterRoleToml({
-                envVars: ["AUTODEV_PLAYTEST_WORKSPACE_ID", "AUTODEV_PLAYTEST_ROLE"]
-            })
-        );
-        writeFileSync(join(f.root, ".codex", "config.toml"), "");
-        const calls: unknown[] = [];
-        await assert.rejects(
-            () =>
-                runProviderAgent(
-                    ["--role", "playtester", "--cwd", join(f.root, "workspace"), "--prompt", "Run only the approved session."],
-                    playtesterEnvironment(f),
-                    {
-                        runCodex: (_binary, arguments_, environment) => {
-                            calls.push({ args: arguments_, environment });
-                            return 0;
-                        }
-                    }
-                ),
-            /exact trusted Playtesting MCP environment allowlist/
+            /The playtester role must be read-only, shell- and hook-disabled/u
         );
         assert.equal(calls.length, 0);
     } finally {
@@ -1395,11 +1138,6 @@ test("provider-agent help is a successful typed CLI path", () => {
 test("[host] the provider agent never carries a remote MCP credential into the model process", async () => {
     const f = fixture();
     try {
-        const documentationRoleFile = join(f.env.CODEX_HOME!, "agents", "docs-researcher.toml");
-        writeFileSync(
-            documentationRoleFile,
-            '# role-access: read-only\nname = "docs-researcher"\ndeveloper_instructions = "Research external docs."\n'
-        );
         const promptFile = join(f.root, "prompt.txt");
         writeFileSync(promptFile, "check library docs");
         const credentialFile = join(f.root, "provider.env");

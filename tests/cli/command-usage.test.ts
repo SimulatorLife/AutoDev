@@ -116,13 +116,13 @@ test("a command invoked without its subcommand names the values it accepts", () 
     // named, because `--help` listed them all -- then told the caller to "complete
     // the owning subsystem migration", which is not something a caller can do.
     for (const [command, label, expected] of [
-        ["render", "render target", "agents, contract, or mcp"],
+        ["render", "render target", "contract or mcp"],
         ["router", "router command", "run, ensure, status, or rollback"],
         ["provider", "provider", "claude, mcode, copilot, or antigravity"],
-        ["hook", "hook", "session-start, or skill-read"],
+        ["hook", "hook", "session-start or skill-read"],
         ["repo", "repo subcommand", "bootstrap"],
         ["playtest", "playtest subcommand", "init, check, or conformance"],
-        ["lease", "lease subcommand", "list, or release"],
+        ["lease", "lease subcommand", "list or release"],
         ["gateway", "gateway command", "check-tasks, check-tools, check-xacpx, external, goals, or goal-tabs"],
         ["xacpx", "xacpx recovery command", "list, inspect, reconcile, inspect-live, reconcile-live, inspect-offline, or reconcile-offline"]
     ] as const) {
@@ -171,7 +171,7 @@ The values each command family accepts, spelled the way the CLI prints them.
 function acceptedList(command: string): string {
     switch (command) {
         case "render": {
-            return "agents, contract, or mcp";
+            return "contract or mcp";
         }
         case "router": {
             return "run, ensure, status, or rollback";
@@ -180,7 +180,7 @@ function acceptedList(command: string): string {
             return "claude, mcode, copilot, or antigravity";
         }
         case "hook": {
-            return "session-start, or skill-read";
+            return "session-start or skill-read";
         }
         case "repo": {
             return "bootstrap";
@@ -189,7 +189,7 @@ function acceptedList(command: string): string {
             return "init, check, or conformance";
         }
         case "lease": {
-            return "list, or release";
+            return "list or release";
         }
         case "gateway": {
             return "check-tasks, check-tools, check-xacpx, external, goals, or goal-tabs";
@@ -277,13 +277,12 @@ test("help advertises exactly what each command accepts", async () => {
 test("help shows required and optional arguments for every render target", async () => {
     const help = await capture(["--", "--help"]);
     for (const [target, required, optional] of [
-        ["agents", "--mcp-source <toml> --output-dir <dir>", "[--source-dir <dir>] [--prompt-dir <dir>] [--check]"],
-        ["contract", "--output <file>", "[--source-dir <dir>] [--root-config <file>] [--contract <file>] [--check]"],
+        ["contract", "--output <file>", "[--subagents-dir <dir>] [--root-config <file>] [--contract <file>] [--check]"],
         ["mcp", "--mcp-source <toml> --output <file>", "[--check]"]
     ] as const) {
         assert.ok(help.includes(`    ${target} ${required}\n      ${optional}`), `help omits ${target} arguments`);
     }
-    assert.match(help, /Defaults \(checkout-relative\): --source-dir agents\/roles,[\s\S]*--contract config\/execution-contract\.json\./u);
+    assert.match(help, /Defaults \(checkout-relative\): --subagents-dir \.rulesync\/subagents,[\s\S]*--contract config\/execution-contract\.json\./u);
     assert.match(help, /--mcp-source expects Codex TOML generated from the RuleSync MCP catalog/u);
 });
 

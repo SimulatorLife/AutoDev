@@ -34,9 +34,9 @@ test("the canonical target state declares every target's features", () => {
             assert.ok(RULE_SYNC_FEATURES.has(feature), `${target} declares an unknown feature: ${feature}`);
         }
     }
-    // The permissions and subagents projections stay with the Runtime's own
-    // materializers, which write the provider-specific shapes RuleSync has no
-    // target for.
+    // Permissions stay with the Runtime's own materializers, which write the
+    // provider-specific shapes RuleSync has no target for. Role subagents are
+    // never projected: roles run only through XACPX delegation.
     const features = configuredFeatures(config);
     assert.equal(features.has("permissions"), false);
     assert.equal(features.has("subagents"), false);

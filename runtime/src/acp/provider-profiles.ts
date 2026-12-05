@@ -221,8 +221,10 @@ export function buildAcpProviderLaunchSpec(options: AcpProfileOptions): AcpProvi
                 "--tools",
                 "",
                 "--strict-mcp-config",
+                // User-level settings carry AutoDev's agent baseline
+                // (`~/.claude/rules/`), the instructions every role shares.
                 "--setting-sources",
-                "",
+                "user",
                 "--disable-slash-commands",
                 "--system-prompt",
                 options.systemPrompt,
@@ -245,10 +247,12 @@ export function buildAcpProviderLaunchSpec(options: AcpProfileOptions): AcpProvi
                 isolation: {
                     nativeTools: "enforced",
                     nativePrompts: "enforced",
-                    nativeSkills: "enforced",
+                    nativeSkills: "unverified_gap",
                     nativeMcps: "enforced",
                     systemPromptInjection: "cli_flag",
-                    gaps: []
+                    gaps: [
+                        "claude loads user-level settings (--setting-sources user) so the shared AutoDev agent baseline reaches the role; skills or hooks the operator enables in ~/.claude/settings.json load too, and AutoDev enforces role boundaries at ACP session/request_permission"
+                    ]
                 }
             };
         }

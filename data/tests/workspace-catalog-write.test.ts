@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -13,6 +13,18 @@ import {
     WorkspaceCatalogUnknownWorkspaceError,
     WorkspaceCatalogValidationError
 } from "../src/config/workspace-catalog.ts";
+
+/**
+The temporary roots this file created, removed when the file's tests end.
+
+A fixture that makes a directory owns it: nothing outside this file reads it,
+and a test run leaves the temporary directory as it found it.
+*/
+const createdRoots: string[] = [];
+
+test.after(() => {
+    for (const root of createdRoots) rmSync(root, { recursive: true, force: true });
+});
 
 const CATALOG = `{
   "schema": "autodev-workspaces-v1",
@@ -35,6 +47,7 @@ const CATALOG = `{
 
 function fixture(): string {
     const root = mkdtempSync(path.join(tmpdir(), "autodev-workspace-catalog-"));
+    createdRoots.push(root);
     mkdirSync(path.join(root, "config"), { recursive: true });
     const catalogPath = path.join(root, "config", "workspaces.json");
     writeFileSync(catalogPath, CATALOG, "utf8");

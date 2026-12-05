@@ -48,7 +48,7 @@ function fixture(): Fixture {
     const repositoryRoot = path.join(root, "repo");
     mkdirSync(path.join(repositoryRoot, ".rulesync"), { recursive: true });
     mkdirSync(path.join(repositoryRoot, "config"), { recursive: true });
-    mkdirSync(path.join(repositoryRoot, "agents", "roles"), { recursive: true });
+    mkdirSync(path.join(repositoryRoot, ".rulesync", "subagents"), { recursive: true });
     const policyPath = path.join(repositoryRoot, ".rulesync", "permissions.jsonc");
     writeFileSync(policyPath, POLICY_SOURCE, "utf8");
     const codexHome = path.join(root, "codex");

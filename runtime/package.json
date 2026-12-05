@@ -107,7 +107,7 @@
     "./shared/provider-model-ids": "./src/shared/provider-model-ids.ts",
     "./shared/request-content": "./src/shared/request-content.ts",
     "./shared/resolve-workspace": "./src/shared/resolve-workspace.ts",
-    "./shared/role-prompts": "./src/shared/role-prompts.ts",
+    "./shared/role-subagents": "./src/shared/role-subagents.ts",
     "./shared/router-ingress-client": "./src/shared/router-ingress-client.ts",
     "./shared/runtime-source-root": "./src/shared/runtime-source-root.ts",
     "./shared/runtime-secrets": "./src/shared/runtime-secrets.ts",

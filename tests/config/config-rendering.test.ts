@@ -9,11 +9,11 @@ import {
     compose,
     loadPortable,
     renderBridgeMcpCatalogue,
-    renderRole,
     serializeToml,
     type TomlTable,
     validateProviderContracts
 } from "@simulatorlife/autodev-runtime/config";
+import { readRuleSyncSubagent, readRuleSyncSubagents, SUBAGENTS_SOURCE } from "@simulatorlife/autodev-data/rulesync-subagents";
 import { userLevelSkills } from "@simulatorlife/autodev-runtime/platform/user-level-skills";
 import { listBundledPlugins } from "@simulatorlife/autodev-runtime/shared/bundled-plugins";
 import { parse } from "smol-toml";
@@ -26,85 +26,6 @@ test("TOML serialization is parseable and ends with one newline", () => {
     // smol-toml returns null-prototype objects; structuredClone restores normal prototypes.
     const parsed = structuredClone(parse(output));
     assert.deepEqual(parsed, input);
-});
-
-test("native role rendering round-trips literal prompts and structured MCP configuration", async () => {
-    const root = await mkdtemp(join(tmpdir(), "autodev-role-render-"));
-    try {
-        const source = join(root, "fixture.toml");
-        const output = join(root, "rendered.toml");
-        const prompts = join(root, "roles");
-        mkdirSync(prompts);
-        const base = [
-            String.raw`Preserve """ and $& and $$ and \n literally.`,
-            "[mcp_servers.not-a-real-server]",
-            "# role-access: read-only",
-            "{{AUTODEV_LEAF_PROMPT}}"
-        ].join("\n");
-        const rolePrompt = "Literal role prompt.";
-        await writeFile(join(prompts, "fixture.md"), rolePrompt);
-        const template = ["{{AUTODEV_BASE_PROMPT}}", "{{AUTODEV_LEAF_PROMPT}}", "{{AUTODEV_ROLE_PROMPT}}"].join("\n\n");
-        const config: TomlTable = {
-            name: "fixture",
-            developer_instructions: template,
-            mcp_servers: {
-                "server.with.dot": {
-                    enabled: true,
-                    enabled_tools: ["one"],
-                    env: { ROLE: "fixture" }
-                },
-                stdio: { enabled: true, args: ["role-override"] }
-            },
-            skills: { config: [{ name: "example", enabled: false }] }
-        };
-        await writeFile(source, "# role-access: read-only\n" + serializeToml(config));
-        const servers: TomlTable = {
-            "server.with.dot": {
-                url: "https://example.invalid/mcp",
-                http_headers: { "X-Api-Key": "${TOKEN}" },
-                env_http_headers: { "X-Other": "OTHER_TOKEN" }
-            },
-            stdio: { command: "fixture-bin", args: ["canonical"] }
-        };
-        renderRole(source, output, root, base, "Leaf.", "Unused.", servers);
-        const rendered = readFileSync(output, "utf8");
-        assert.ok(rendered.startsWith("# role-access: read-only\n"));
-        assert.equal(rendered.split("\n").filter((line) => line === "# role-access: read-only").length, 1);
-        assert.deepEqual(structuredClone(parse(rendered)), {
-            ...config,
-            developer_instructions: [base, "Leaf.", rolePrompt].join("\n\n"),
-            mcp_servers: {
-                "server.with.dot": {
-                    enabled: true,
-                    enabled_tools: ["one"],
-                    env: { ROLE: "fixture" },
-                    ...(servers["server.with.dot"] as TomlTable),
-                    transport: "streamable_http"
-                },
-                stdio: {
-                    enabled: true,
-                    command: "fixture-bin",
-                    args: ["role-override"]
-                }
-            }
-        });
-        // A second projection of the same sources must be deterministic.
-        renderRole(source, output, root, base, "Leaf.", "Unused.", servers);
-        assert.equal(readFileSync(output, "utf8"), rendered);
-        assert.throws(() => renderRole(source, output, root, base, "Leaf.", "", {}), /not declared in .rulesync/u);
-        // Markers in other fields do not satisfy the developer prompt contract.
-        await writeFile(
-            source,
-            serializeToml({
-                ...config,
-                description: template,
-                developer_instructions: "{{AUTODEV_ROLE_PROMPT}}"
-            })
-        );
-        assert.throws(() => renderRole(source, output, root, base, "Leaf.", "", servers), /invalid prompt markers/u);
-    } finally {
-        await rm(root, { recursive: true, force: true });
-    }
 });
 
 test("composition preserves local state while AutoDev-owned keys win", () => {
@@ -286,12 +207,12 @@ test("composition retires the Router's Codex routing and keeps the operator's ow
     assert.deepEqual(chosen, { model: "gpt-6-luna", model_provider: "azure" });
 });
 
-test("the root config takes the orchestrator role's per-server MCP settings", async () => {
+test("the root config enables exactly the servers the orchestrator subagent grants", async () => {
     const directory = await mkdtemp(join(tmpdir(), "autodev-root-role-"));
     try {
         const portable = join(directory, "portable.toml");
         const mcp = join(directory, "mcp.toml");
-        const role = join(directory, "orchestrator.toml");
+        const role = join(directory, "orchestrator.md");
         await writeFile(portable, 'owner = "autodev"\n');
         await writeFile(
             mcp,
@@ -312,18 +233,22 @@ test("the root config takes the orchestrator role's per-server MCP settings", as
         await writeFile(
             role,
             [
-                "[mcp_servers.lsp]",
-                "enabled = true",
-                "[mcp_servers.codegraphcontext]",
-                "enabled = true",
-                'default_tools_approval_mode = "approve"',
-                'enabled_tools = ["list_indexed_repositories", "find_code"]',
-                'command = "role-must-not-own-launch-keys"',
-                "[mcp_servers.playwright]",
-                "enabled = false",
-                "[mcp_servers.codex_app]",
-                "enabled = true",
-                'enabled_tools = ["request_user_input"]',
+                "---",
+                "name: orchestrator",
+                "description: Root orchestrator.",
+                "targets: []",
+                "autodev:",
+                "  kind: orchestrator",
+                "  mcp:",
+                "    lsp: {}",
+                "    codegraphcontext:",
+                "      approval: approve",
+                "      tools: [list_indexed_repositories, find_code]",
+                "    codex_app:",
+                "      tools: [request_user_input]",
+                "---",
+                "",
+                "You are the root orchestrator.",
                 ""
             ].join("\n")
         );
@@ -350,15 +275,9 @@ test("the root config takes the orchestrator role's per-server MCP settings", as
     }
 });
 
-test("no role TOML declares a spawn MCP server; every provider spawns through Codex exec", () => {
-    const roleDirectory = join(import.meta.dirname, "../../agents/roles");
-    for (const roleName of readdirSync(roleDirectory)) {
-        if (!roleName.endsWith(".toml")) continue;
-        const role = parse(readFileSync(join(roleDirectory, roleName), "utf8")) as {
-            mcp_servers?: Record<string, unknown>;
-        };
-        assert.equal(role.mcp_servers?.autodev_spawn, undefined, `${roleName} must not declare a separate spawn MCP server`);
-    }
+test("no role subagent grants a separate spawn MCP server", () => {
+    for (const role of readRuleSyncSubagents(join(import.meta.dirname, "../..", SUBAGENTS_SOURCE)))
+        assert.equal(role.mcp.autodev_spawn, undefined, `${role.name} must not grant a separate spawn MCP server`);
 });
 
 test("the portable Codex configuration exports its telemetry to OpenLIT without storing secrets", () => {
@@ -533,10 +452,7 @@ test("execution-contract provider delegation is explicit and rejects legacy fiel
 The Commands tools the canonical orchestrator role source enables.
 */
 function orchestratorRoleCommands(): string[] {
-    const role = parse(readFileSync("agents/roles/orchestrator.toml", "utf8")) as {
-        mcp_servers?: { commands?: { enabled_tools?: unknown } };
-    };
-    const tools = role.mcp_servers?.commands?.enabled_tools;
+    const tools = readRuleSyncSubagent(SUBAGENTS_SOURCE, "orchestrator").mcp.commands?.tools;
     assert.ok(
         Array.isArray(tools) && tools.every((tool) => typeof tool === "string"),
         "the orchestrator role must enable an explicit Commands tool list"
@@ -808,7 +724,7 @@ test("Playtester and Browser Tester project role tool/env/shell boundaries witho
     assert.equal(contract.providers["opencli-gemini"]?.mcpIngress, "site-native");
 });
 
-test("every AutoDev user-level skill is explicitly gated on root config and every role", () => {
+test("every AutoDev user-level skill is explicitly gated on the root config", () => {
     const userSkills = userLevelSkills(join(import.meta.dirname, "../../.rulesync/skills"));
     const checkSurface = (tomlPath: string) => {
         const parsed = parse(readFileSync(tomlPath, "utf8")) as {
@@ -829,9 +745,4 @@ test("every AutoDev user-level skill is explicitly gated on root config and ever
     };
 
     checkSurface(join(import.meta.dirname, "../../config/config.autodev.toml"));
-    const rolesDirectory = join(import.meta.dirname, "../../agents/roles");
-    for (const file of readdirSync(rolesDirectory)) {
-        if (!file.endsWith(".toml")) continue;
-        checkSurface(join(rolesDirectory, file));
-    }
 });

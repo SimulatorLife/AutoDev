@@ -6,6 +6,7 @@ import path from "node:path";
 
 import { isRecord } from "@simulatorlife/autodev-core";
 import { isPathWithin } from "@simulatorlife/autodev-data/files";
+import type { RoleMcpGrant, RuleSyncSubagent } from "@simulatorlife/autodev-data/rulesync-subagents";
 import { parseTomlFile, type TomlTable, type TomlValue } from "@simulatorlife/autodev-runtime/config";
 import { linkCodexLogin } from "@simulatorlife/autodev-runtime/shared/codex-login";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
@@ -16,6 +17,7 @@ import { gitCommitIdentityEnv } from "@simulatorlife/autodev-runtime/shared/git-
 import { managedToolchainPath } from "@simulatorlife/autodev-runtime/shared/managed-toolchain";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { readRuntimeSecret } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
+import { roleSubagent, roleSubagents } from "@simulatorlife/autodev-runtime/shared/role-subagents";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 import { runCommand } from "@simulatorlife/autodev-runtime/shared/subprocess";
 
@@ -25,6 +27,7 @@ import { compareStrings } from "../shared/sorting.ts";
 
 const repositoryRoot = path.resolve(resolveRuntimeSourceRoot(import.meta.dirname));
 const CODEX_CONFIG_FILE = "config.toml";
+const CODEX_INSTRUCTIONS_FILE = "AGENTS.md";
 const BROWSER_TESTER_ROLE = "browser-tester";
 const PLAYTESTER_ROLE = "playtester";
 const PLAYTEST_ANALYST_ROLE = "playtest-analyst";
@@ -41,12 +44,10 @@ export interface ProviderAgentOptions {
     readonly repositoryRoot: string;
     readonly codexHome: string;
     readonly codexBinary: string;
-    readonly roleFile: string;
 }
 
 export interface RoleExecutionSettings {
     readonly developerInstructions: string;
-    readonly reasoningEffort: string;
     readonly reasoningSummary: string;
     readonly readOnly: boolean;
 }
@@ -87,29 +88,12 @@ function isRole(value: string): value is ProviderAgentRole {
     return hasRoleContract(value) && SUPPORTED_ROLES.has(value);
 }
 
-function stringValue(value: TomlValue | undefined): string {
-    return typeof value === "string" ? value : "";
-}
-
-function isReadOnlyRoleDeclaration(roleFile: string, role: TomlTable): boolean {
-    const text = readFileSync(roleFile, "utf8");
-    if (text.split("\n").some((line) => line.trim() === "# role-access: read-only")) {
-        return true;
-    }
-    const filesystem = tomlRecord(tomlRecord(role.mcp_servers).filesystem);
-    if (tomlRecord(filesystem.env).AUTODEV_MCP_READ_ONLY === "1") {
-        return true;
-    }
-    return stringArray(filesystem.env_vars).includes("AUTODEV_MCP_READ_ONLY");
-}
-
-export function readRoleExecutionSettings(roleFile: string): RoleExecutionSettings {
-    const config = parseTomlFile(roleFile, "role configuration");
+export function readRoleExecutionSettings(role: string, root: string): RoleExecutionSettings {
+    const subagent = roleSubagent(role, root);
     return {
-        developerInstructions: stringValue(config.developer_instructions),
-        reasoningEffort: stringValue(config.model_reasoning_effort),
-        reasoningSummary: stringValue(config.model_reasoning_summary),
-        readOnly: isReadOnlyRoleDeclaration(roleFile, config)
+        developerInstructions: subagent.prompt,
+        reasoningSummary: subagent.reasoning?.summary ?? "",
+        readOnly: subagent.readOnly
     };
 }
 
@@ -155,17 +139,6 @@ function copyRegularFileIfPresent(source: string, destination: string, descripti
     copyFileSync(source, destination);
 }
 
-function copyAnalystRole(homes: AnalystCodexHomes): void {
-    const sourceAgents = path.join(homes.sourceCodexHome, "agents");
-    const requiredRole = path.join(sourceAgents, "playtest-analyst.toml");
-    copyRegularFileIfPresent(
-        requiredRole,
-        path.join(homes.codexHome, "agents", "playtest-analyst.toml"),
-        "The materialized playtest-analyst role",
-        true
-    );
-}
-
 function copyAnalystSkill(environment: NodeJS.ProcessEnv, homes: AnalystCodexHomes, trustedRepositoryRoot: string): void {
     const skillCandidates = [
         path.join(trustedRepositoryRoot, ".rulesync", "skills", "playtest-analysis"),
@@ -191,17 +164,21 @@ function prepareAnalystCodexHome(environment: NodeJS.ProcessEnv): NodeJS.Process
         environment.AUTODEV_CONFIGURATION_ROOT?.trim() || environment.AUTODEV_REPO_ROOT
     );
     const homes = resolveAnalystCodexHomes(environment);
-    mkdirSync(path.join(homes.codexHome, "agents"), {
-        recursive: true,
-        mode: 0o700
-    });
+    mkdirSync(homes.codexHome, { recursive: true, mode: 0o700 });
     chmodSync(homes.home, 0o700);
     chmodSync(homes.codexHome, 0o700);
-    copyAnalystRole(homes);
     copyRegularFileIfPresent(
         path.join(homes.sourceCodexHome, CODEX_CONFIG_FILE),
         path.join(homes.codexHome, CODEX_CONFIG_FILE),
         "The source Codex configuration",
+        true
+    );
+    // The analyst's isolated home still receives the user-level agent baseline
+    // every AutoDev agent reads.
+    copyRegularFileIfPresent(
+        path.join(homes.sourceCodexHome, CODEX_INSTRUCTIONS_FILE),
+        path.join(homes.codexHome, CODEX_INSTRUCTIONS_FILE),
+        "The user-level agent instructions",
         true
     );
     linkCodexLogin(homes.sourceCodexHome, homes.codexHome);
@@ -271,8 +248,6 @@ export function parseProviderAgentArguments(argv: readonly string[], environment
     if (isAnalystDispatch && (!path.isAbsolute(home) || !path.isAbsolute(codexHome))) {
         throw new Error("Playtest analyst dispatch requires isolated absolute HOME and CODEX_HOME paths.");
     }
-    const roleFile = path.join(codexHome, "agents", `${role}.toml`);
-    if (!existsSync(roleFile)) throw new Error(`Missing materialized role: ${roleFile}`);
     return {
         role,
         workspace: normalizedWorkspace,
@@ -280,8 +255,7 @@ export function parseProviderAgentArguments(argv: readonly string[], environment
         checkOnly: isCheckOnly,
         repositoryRoot: environment.AUTODEV_REPO_ROOT?.trim() || repositoryRoot,
         codexHome,
-        codexBinary: resolveCodexBinary(environment),
-        roleFile
+        codexBinary: resolveCodexBinary(environment)
     };
 }
 
@@ -314,38 +288,84 @@ function stringArray(value: TomlValue | undefined): string[] {
     return Array.isArray(value) && value.every((item) => typeof item === "string") ? value : [];
 }
 
-function analystMcpEnvironmentVariables(roleFile: string): string[] {
-    const role = parseTomlFile(roleFile, "playtest analyst role");
-    const playtest = tomlRecord(tomlRecord(role.mcp_servers).playtest);
-    const variables = stringArray(playtest.env_vars);
-    if (variables.length === 0 || new Set(variables).size !== variables.length) {
-        throw new Error("The playtest analyst role must declare a unique MCP environment allowlist.");
-    }
-    return variables;
+/**
+Codex lockdown every bounded role carries. A bounded role runs as one
+`codex exec` with a single MCP server; Codex's strict-config command-line
+overrides re-assert the role's declaration over whatever the operator's base
+configuration enables.
+*/
+const BOUNDED_ROLE_LOCKDOWN = [
+    "features.shell_tool=false",
+    "features.multi_agent=false",
+    "features.multi_agent_v2=false",
+    "features.hooks=false",
+    "features.memories=false",
+    'web_search="disabled"',
+    'shell_environment_policy.inherit="none"'
+] as const;
+
+function configKey(name: string): string {
+    return TOML_BARE_KEY_PATTERN.test(name) ? name : JSON.stringify(name);
 }
 
-function roleSkillsConfigOverride(value: TomlValue, roleName: string): string {
-    if (!Array.isArray(value)) {
-        throw new TypeError(`The ${roleName} skills.config must be an array.`);
+/**
+The single MCP grant of a bounded role, refused unless the role's declaration
+is bounded: read-only, without shell, hooks or web research, and with a tool
+and environment allowlist for that server.
+*/
+function boundedRoleGrant(subagent: RuleSyncSubagent, server: string): Required<RoleMcpGrant> {
+    const grant = subagent.mcp[server];
+    if (
+        !subagent.readOnly ||
+        subagent.shell ||
+        subagent.hooks ||
+        subagent.webResearch !== undefined ||
+        !grant?.tools?.length ||
+        !grant.envVars?.length ||
+        !grant.approval
+    ) {
+        throw new Error(
+            `The ${subagent.name} role must be read-only, shell- and hook-disabled, without web research, and allowlist its ${server} tools and environment.`
+        );
     }
-    const names = new Set<string>();
-    const entries = value.map((item) => {
-        const skill = tomlRecord(item);
-        const name = skill.name;
-        const enabled = skill.enabled;
-        if (
-            typeof name !== "string" ||
-            typeof enabled !== "boolean" ||
-            Object.keys(skill).some((key) => key !== "name" && key !== "enabled") ||
-            name.trim().length === 0 ||
-            names.has(name)
-        ) {
-            throw new Error(`The ${roleName} skills.config must contain unique name/enabled entries.`);
-        }
-        names.add(name);
-        return `{name=${JSON.stringify(name)},enabled=${String(enabled)}}`;
-    });
-    return `skills.config=[${entries.join(",")}]`;
+    return { tools: grant.tools, envVars: grant.envVars, approval: grant.approval };
+}
+
+/**
+Skill overrides for a bounded role: every skill any declared role or the base
+configuration names is listed, enabled only when this role is granted it.
+*/
+function roleSkillsOverrides(subagent: RuleSyncSubagent, baseConfig: TomlTable, root: string): string[] {
+    const arguments_: string[] = [];
+    const policy = subagent.skillsPolicy;
+    if (policy?.includeInstructions !== undefined) arguments_.push(`skills.include_instructions=${policy.includeInstructions}`);
+    if (policy?.bundledEnabled !== undefined) arguments_.push(`skills.bundled.enabled=${policy.bundledEnabled}`);
+    const baseSkills = tomlRecord(baseConfig.skills).config;
+    const baseSkillNames = Array.isArray(baseSkills) ? baseSkills.map((entry) => tomlRecord(entry).name) : [];
+    const names = new Set<string>([
+        ...roleSubagents(root).flatMap((role) => role.skills),
+        ...baseSkillNames.filter((name): name is string => typeof name === "string"),
+        ...subagent.skills
+    ]);
+    const granted = new Set(subagent.skills);
+    const entries = [...names].sort(compareStrings).map((name) => `{name=${JSON.stringify(name)},enabled=${String(granted.has(name))}}`);
+    arguments_.push(`skills.config=[${entries.join(",")}]`);
+    return arguments_;
+}
+
+/**
+The lockdown, server, plugin and skill overrides shared by every bounded role:
+every configured MCP server except the role's own is disabled, and so is every
+configured plugin.
+*/
+function boundedRoleOverrides(subagent: RuleSyncSubagent, baseConfig: TomlTable, server: string, root: string): string[] {
+    const arguments_: string[] = [...BOUNDED_ROLE_LOCKDOWN];
+    const configuredServers = new Set([...Object.keys(tomlRecord(baseConfig.mcp_servers)), ...Object.keys(subagent.mcp)]);
+    configuredServers.delete(server);
+    for (const name of configuredServers) arguments_.push(`mcp_servers.${configKey(name)}.enabled=false`);
+    for (const plugin of Object.keys(tomlRecord(baseConfig.plugins)).sort(compareStrings)) arguments_.push(`plugins.${configKey(plugin)}.enabled=false`);
+    arguments_.push(...roleSkillsOverrides(subagent, baseConfig, root));
+    return arguments_;
 }
 
 /**
@@ -368,65 +388,24 @@ function playtestMcpLaunchOverrides(baseConfig: TomlTable): readonly string[] {
     ];
 }
 
-function analystCodexOverrides(roleFile: string, sourceCodexHome: string): readonly string[] {
-    const role = parseTomlFile(roleFile, "playtest analyst role");
-    const roleMcpServers = tomlRecord(role.mcp_servers);
-    const playtestServer = tomlRecord(roleMcpServers.playtest);
-    const enabledTools = stringArray(playtestServer.enabled_tools);
-    if (
-        !isReadOnlyRoleDeclaration(roleFile, role) ||
-        enabledTools.length === 0 ||
-        new Set(enabledTools).size !== enabledTools.length ||
-        enabledTools.some((tool) => !tool.startsWith("playtest."))
-    ) {
-        throw new Error("The playtest analyst role must be read-only and allowlist only Playtesting tools.");
+function analystCodexOverrides(options: ProviderAgentOptions, sourceCodexHome: string): readonly string[] {
+    const subagent = roleSubagent(PLAYTEST_ANALYST_ROLE, options.repositoryRoot);
+    const grant = boundedRoleGrant(subagent, "playtest");
+    if (grant.tools.some((tool) => !tool.startsWith("playtest."))) {
+        throw new Error("The playtest analyst role must allowlist only Playtesting tools.");
     }
     const baseConfig = parseTomlFile(path.join(sourceCodexHome, CODEX_CONFIG_FILE), "base Codex configuration", false);
-    const configuredServers = new Set([...Object.keys(tomlRecord(baseConfig.mcp_servers)), ...Object.keys(roleMcpServers)]);
-    configuredServers.delete("playtest");
-    const configKey = (name: string): string => (TOML_BARE_KEY_PATTERN.test(name) ? name : JSON.stringify(name));
-    const arguments_ = [
-        "features.shell_tool=false",
-        "features.multi_agent=false",
-        "features.multi_agent_v2=false",
-        "features.hooks=false",
-        'web_search="disabled"',
-        'shell_environment_policy.inherit="none"'
-    ];
-    for (const name of configuredServers) {
-        arguments_.push(`mcp_servers.${configKey(name)}.enabled=false`);
-    }
-    arguments_.push(
+    return [
+        ...boundedRoleOverrides(subagent, baseConfig, "playtest", options.repositoryRoot),
         ...playtestMcpLaunchOverrides(baseConfig),
-        `mcp_servers.playtest.enabled_tools=${JSON.stringify(enabledTools)}`,
+        `mcp_servers.playtest.enabled_tools=${JSON.stringify(grant.tools)}`,
         // Codex itself runs in the isolated home, but the trusted Playtesting MCP
         // must read the Runtime's real approval, artifact and OpenLIT stores, which
         // all root at the source CODEX_HOME. Bind it explicitly instead of letting
         // the isolated (and possibly symlinked, e.g. macOS /tmp) home pass through.
-        `mcp_servers.playtest.env_vars=${JSON.stringify(analystMcpEnvironmentVariables(roleFile).filter((name) => name !== "CODEX_HOME"))}`,
+        `mcp_servers.playtest.env_vars=${JSON.stringify(grant.envVars.filter((name) => name !== "CODEX_HOME"))}`,
         `mcp_servers.playtest.env={CODEX_HOME=${JSON.stringify(sourceCodexHome)}}`
-    );
-    const rolePlugins = tomlRecord(role.plugins);
-    if (Object.keys(rolePlugins).length > 0) {
-        const configuredPlugins = tomlRecord(baseConfig.plugins);
-        const pluginNames = new Set([...Object.keys(configuredPlugins), ...Object.keys(rolePlugins)]);
-        for (const plugin of [...pluginNames].sort(compareStrings)) {
-            const rolePlugin = tomlRecord(rolePlugins[plugin]);
-            arguments_.push(`plugins.${configKey(plugin)}.enabled=${rolePlugin?.enabled === true}`);
-        }
-    }
-    const roleSkills = tomlRecord(role.skills);
-    if (typeof roleSkills.include_instructions === "boolean") {
-        arguments_.push(`skills.include_instructions=${roleSkills.include_instructions}`);
-    }
-    const bundledSkills = tomlRecord(roleSkills.bundled);
-    if (typeof bundledSkills.enabled === "boolean") {
-        arguments_.push(`skills.bundled.enabled=${bundledSkills.enabled}`);
-    }
-    if (roleSkills.config !== undefined) {
-        arguments_.push(roleSkillsConfigOverride(roleSkills.config, "playtest analyst"));
-    }
-    return arguments_;
+    ];
 }
 
 const PLAYTEST_ANALYST_ENVIRONMENT_KEYS = [
@@ -582,10 +561,6 @@ function providerCodexEnvironment(
     };
 }
 
-const BROWSER_TESTER_ENABLED_TOOLS: readonly string[] = roleContract(BROWSER_TESTER_ROLE).mcpTools?.playwright ?? [];
-
-const BROWSER_TESTER_MCP_ENVIRONMENT_VARIABLES: readonly string[] = roleContract(BROWSER_TESTER_ROLE).mcpEnvVars?.playwright ?? [];
-
 const BROWSER_TESTER_PROCESS_ENVIRONMENT_VARIABLES = [
     "PATH",
     "HOME",
@@ -600,178 +575,41 @@ const BROWSER_TESTER_PROCESS_ENVIRONMENT_VARIABLES = [
     "PLAYWRIGHT_BROWSERS_PATH"
 ] as const;
 
-const PLAYTESTER_ENABLED_TOOLS: readonly string[] = roleContract(PLAYTESTER_ROLE).mcpTools?.playtest ?? [];
-
-const PLAYTESTER_MCP_ENVIRONMENT_VARIABLES: readonly string[] = roleContract(PLAYTESTER_ROLE).mcpEnvVars?.playtest ?? [];
-
 /**
-The bounded playtester role gets the local, trusted Playtesting MCP
-transport only. This mirrors the analyst's defense-in-depth re-assertion:
-the role file (playtester.toml) already declares the exact bounded runner
-tool set, read-only sandbox, disabled shell, and the trusted
-session/credential environment allowlist, but Codex's own strict-config
-command-line overrides win regardless of file drift, and every other
-configured MCP server is explicitly disabled rather than assumed off.
-Playtest MCP enablement never happens globally; it is only ever injected
-for this one role's own Codex invocation.
+The browser tester reaches only Playwright. Playwright reaches its backend
+through the shared gateway, like every other managed server: the registration
+the base configuration carries is the gateway-facing adapter, and the gateway
+provisions the browser confined to this session's workspace.
 */
 function browserTesterCodexOverrides(options: ProviderAgentOptions): readonly string[] {
-    const role = parseTomlFile(options.roleFile, "browser-tester role");
-    const roleMcpServers = tomlRecord(role.mcp_servers);
-    const playwrightServer = tomlRecord(roleMcpServers.playwright);
-    const enabledTools = stringArray(playwrightServer.enabled_tools);
-    const expectedTools = new Set<string>(BROWSER_TESTER_ENABLED_TOOLS);
-    const environmentVariables = stringArray(playwrightServer.env_vars);
-    const expectedEnvironmentVariables = new Set<string>(BROWSER_TESTER_MCP_ENVIRONMENT_VARIABLES);
-    const features = tomlRecord(role.features);
-    const tools = tomlRecord(role.tools);
-    const shellEnvironmentPolicy = tomlRecord(role.shell_environment_policy);
-    const rolePlugins = tomlRecord(role.plugins);
-    if (
-        role.name !== BROWSER_TESTER_ROLE ||
-        playwrightServer.enabled !== true ||
-        !isReadOnlyRoleDeclaration(options.roleFile, role) ||
-        features.shell_tool !== false ||
-        features.multi_agent !== false ||
-        features.multi_agent_v2 !== false ||
-        features.hooks !== false ||
-        features.memories !== false ||
-        tools.web_search !== false ||
-        shellEnvironmentPolicy.inherit !== "none" ||
-        Object.values(rolePlugins).some((plugin) => tomlRecord(plugin).enabled !== false) ||
-        enabledTools.length !== expectedTools.size ||
-        new Set(enabledTools).size !== enabledTools.length ||
-        enabledTools.some((tool) => !expectedTools.has(tool)) ||
-        environmentVariables.length !== expectedEnvironmentVariables.size ||
-        new Set(environmentVariables).size !== environmentVariables.length ||
-        environmentVariables.some((name) => !expectedEnvironmentVariables.has(name))
-    ) {
-        throw new Error("The browser-tester role must be read-only, shell-disabled, and allowlist only its exact Playwright tools and environment.");
-    }
-
+    const subagent = roleSubagent(BROWSER_TESTER_ROLE, options.repositoryRoot);
+    const grant = boundedRoleGrant(subagent, "playwright");
     const baseConfig = parseTomlFile(path.join(options.codexHome, CODEX_CONFIG_FILE), "base Codex configuration", false);
-    const configuredServers = new Set([...Object.keys(tomlRecord(baseConfig.mcp_servers)), ...Object.keys(roleMcpServers)]);
-    configuredServers.delete("playwright");
-    const configKey = (name: string): string => (TOML_BARE_KEY_PATTERN.test(name) ? name : JSON.stringify(name));
-    const arguments_ = [
-        "features.shell_tool=false",
-        "features.multi_agent=false",
-        "features.multi_agent_v2=false",
-        "features.hooks=false",
-        "features.memories=false",
-        'web_search="disabled"',
-        'shell_environment_policy.inherit="none"'
-    ];
-    for (const name of configuredServers) {
-        arguments_.push(`mcp_servers.${configKey(name)}.enabled=false`);
-    }
-    // Playwright reaches its backend through the shared gateway, like every
-    // other managed server: the registration the base configuration carries is
-    // the gateway-facing adapter, and the gateway provisions the browser
-    // confined to this session's workspace. The role's own launch is not
-    // replaced here.
-    arguments_.push(
+    return [
+        ...boundedRoleOverrides(subagent, baseConfig, "playwright", options.repositoryRoot),
         "mcp_servers.playwright.enabled=true",
-        'mcp_servers.playwright.default_tools_approval_mode="approve"',
-        `mcp_servers.playwright.enabled_tools=${JSON.stringify(BROWSER_TESTER_ENABLED_TOOLS)}`,
-        `mcp_servers.playwright.env_vars=${JSON.stringify(BROWSER_TESTER_MCP_ENVIRONMENT_VARIABLES)}`,
+        `mcp_servers.playwright.default_tools_approval_mode=${JSON.stringify(grant.approval)}`,
+        `mcp_servers.playwright.enabled_tools=${JSON.stringify(grant.tools)}`,
+        `mcp_servers.playwright.env_vars=${JSON.stringify(grant.envVars)}`,
         `mcp_servers.playwright.env={CODEX_HOME=${JSON.stringify(options.codexHome)},AUTODEV_REPO_ROOT=${JSON.stringify(options.repositoryRoot)},AUTODEV_NODE_BIN=${JSON.stringify(process.execPath)}}`
-    );
-
-    const configuredPlugins = new Set([...Object.keys(tomlRecord(baseConfig.plugins)), ...Object.keys(rolePlugins)]);
-    for (const name of [...configuredPlugins].sort(compareStrings)) {
-        const rolePlugin = tomlRecord(rolePlugins[name]);
-        arguments_.push(`plugins.${configKey(name)}.enabled=${rolePlugin?.enabled === true}`);
-    }
-    const roleSkills = tomlRecord(role.skills);
-    if (typeof roleSkills.include_instructions === "boolean") {
-        arguments_.push(`skills.include_instructions=${roleSkills.include_instructions}`);
-    }
-    const bundledSkills = tomlRecord(roleSkills.bundled);
-    if (typeof bundledSkills.enabled === "boolean") {
-        arguments_.push(`skills.bundled.enabled=${bundledSkills.enabled}`);
-    }
-    if (roleSkills.config !== undefined) {
-        arguments_.push(roleSkillsConfigOverride(roleSkills.config, BROWSER_TESTER_ROLE));
-    }
-    return arguments_;
+    ];
 }
 
+/**
+The playtester reaches only the local, trusted Playtesting MCP transport.
+Playtest MCP enablement never happens globally; it is only ever injected for
+this one role's own Codex invocation.
+*/
 function playtesterCodexOverrides(options: ProviderAgentOptions): readonly string[] {
-    const role = parseTomlFile(options.roleFile, "playtester role");
-    const roleMcpServers = tomlRecord(role.mcp_servers);
-    const playtestServer = tomlRecord(roleMcpServers.playtest);
-    const enabledTools = stringArray(playtestServer.enabled_tools);
-    const expectedTools = new Set<string>(PLAYTESTER_ENABLED_TOOLS);
-    const features = tomlRecord(role.features);
-    const tools = tomlRecord(role.tools);
-    const shellEnvironmentPolicy = tomlRecord(role.shell_environment_policy);
-    const rolePlugins = tomlRecord(role.plugins);
-    if (
-        role.name !== PLAYTESTER_ROLE ||
-        playtestServer.enabled !== true ||
-        !isReadOnlyRoleDeclaration(options.roleFile, role) ||
-        features.shell_tool !== false ||
-        features.multi_agent !== false ||
-        features.multi_agent_v2 !== false ||
-        features.hooks !== false ||
-        features.memories !== false ||
-        tools.web_search !== false ||
-        shellEnvironmentPolicy.inherit !== "none" ||
-        Object.values(tomlRecord(role.plugins)).some((plugin) => tomlRecord(plugin).enabled !== false) ||
-        enabledTools.length !== expectedTools.size ||
-        new Set(enabledTools).size !== enabledTools.length ||
-        enabledTools.some((tool) => !expectedTools.has(tool))
-    ) {
-        throw new Error("The playtester role must be read-only, shell-disabled, and allowlist only the exact approved runner Playtesting tools.");
-    }
-    const environmentVariables = stringArray(playtestServer.env_vars);
-    const expectedEnvironmentVariables = new Set<string>(PLAYTESTER_MCP_ENVIRONMENT_VARIABLES);
-    if (
-        environmentVariables.length !== expectedEnvironmentVariables.size ||
-        new Set(environmentVariables).size !== environmentVariables.length ||
-        environmentVariables.some((name) => !expectedEnvironmentVariables.has(name))
-    ) {
-        throw new Error("The playtester role must declare the exact trusted Playtesting MCP environment allowlist.");
-    }
+    const subagent = roleSubagent(PLAYTESTER_ROLE, options.repositoryRoot);
+    const grant = boundedRoleGrant(subagent, "playtest");
     const baseConfig = parseTomlFile(path.join(options.codexHome, CODEX_CONFIG_FILE), "base Codex configuration", false);
-    const configuredServers = new Set([...Object.keys(tomlRecord(baseConfig.mcp_servers)), ...Object.keys(roleMcpServers)]);
-    configuredServers.delete("playtest");
-    const configKey = (name: string): string => (TOML_BARE_KEY_PATTERN.test(name) ? name : JSON.stringify(name));
-    const arguments_ = [
-        "features.shell_tool=false",
-        "features.multi_agent=false",
-        "features.multi_agent_v2=false",
-        "features.hooks=false",
-        "features.memories=false",
-        'web_search="disabled"',
-        'shell_environment_policy.inherit="none"'
-    ];
-    for (const name of configuredServers) {
-        arguments_.push(`mcp_servers.${configKey(name)}.enabled=false`);
-    }
-    arguments_.push(
+    return [
+        ...boundedRoleOverrides(subagent, baseConfig, "playtest", options.repositoryRoot),
         ...playtestMcpLaunchOverrides(baseConfig),
-        `mcp_servers.playtest.enabled_tools=${JSON.stringify(PLAYTESTER_ENABLED_TOOLS)}`,
-        `mcp_servers.playtest.env_vars=${JSON.stringify(PLAYTESTER_MCP_ENVIRONMENT_VARIABLES)}`
-    );
-    const configuredPlugins = new Set([...Object.keys(tomlRecord(baseConfig.plugins)), ...Object.keys(rolePlugins)]);
-    for (const name of [...configuredPlugins].sort(compareStrings)) {
-        const rolePlugin = tomlRecord(rolePlugins[name]);
-        arguments_.push(`plugins.${configKey(name)}.enabled=${rolePlugin?.enabled === true}`);
-    }
-    const roleSkills = tomlRecord(role.skills);
-    if (typeof roleSkills.include_instructions === "boolean") {
-        arguments_.push(`skills.include_instructions=${roleSkills.include_instructions}`);
-    }
-    const bundledSkills = tomlRecord(roleSkills.bundled);
-    if (typeof bundledSkills.enabled === "boolean") {
-        arguments_.push(`skills.bundled.enabled=${bundledSkills.enabled}`);
-    }
-    if (roleSkills.config !== undefined) {
-        arguments_.push(roleSkillsConfigOverride(roleSkills.config, PLAYTESTER_ROLE));
-    }
-    return arguments_;
+        `mcp_servers.playtest.enabled_tools=${JSON.stringify(grant.tools)}`,
+        `mcp_servers.playtest.env_vars=${JSON.stringify(grant.envVars)}`
+    ];
 }
 
 function providerCodexArguments(
@@ -796,7 +634,7 @@ function providerCodexArguments(
             executionEnvironment.AUTODEV_PLAYTEST_ANALYST_SOURCE_CODEX_HOME?.trim() ||
             executionEnvironment.CODEX_HOME?.trim() ||
             path.join(executionEnvironment.AUTODEV_PLAYTEST_ANALYST_SOURCE_HOME?.trim() || homedir(), ".codex");
-        arguments_.push(...analystCodexOverrides(options.roleFile, sourceCodexHome).flatMap((override) => ["-c", override]));
+        arguments_.push(...analystCodexOverrides(options, sourceCodexHome).flatMap((override) => ["-c", override]));
     }
     if (options.role === BROWSER_TESTER_ROLE) {
         arguments_.push(...browserTesterCodexOverrides(options).flatMap((override) => ["-c", override]));
@@ -1014,7 +852,7 @@ export async function runProviderAgent(
     if (!options.prompt) {
         throw new Error("Provide --prompt or --prompt-file (use --prompt-file - for stdin).");
     }
-    const settings = readRoleExecutionSettings(options.roleFile);
+    const settings = readRoleExecutionSettings(options.role, options.repositoryRoot);
     if (runtimeEnvironment.analystDispatch && !settings.readOnly) {
         throw new Error("Playtest analyst dispatch requires a read-only role.");
     }

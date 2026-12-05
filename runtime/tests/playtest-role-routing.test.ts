@@ -4,17 +4,14 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { PROMPT_ROLES, ROLES } from "../src/platform/install-materializer.ts";
+import { roleSubagent } from "../src/shared/role-subagents.ts";
 import { ROLE_NAMES } from "../src/router/routing.ts";
 import { ROUTING_POLICY } from "../src/router/routing-state.ts";
 
 const repositoryRoot = fileURLToPath(new URL("../../", import.meta.url));
 
-test("playtester and playtest-analyst are registered in install/materialization roles", () => {
-    assert.ok(ROLES.includes("playtester"), "ROLES must include playtester");
-    assert.ok(ROLES.includes("playtest-analyst"), "ROLES must include playtest-analyst");
-    assert.ok(PROMPT_ROLES.includes("playtester"), "PROMPT_ROLES must include playtester");
-    assert.ok(PROMPT_ROLES.includes("playtest-analyst"), "PROMPT_ROLES must include playtest-analyst");
+test("playtester and playtest-analyst are declared as role subagents", () => {
+    for (const role of ["playtester", "playtest-analyst"]) assert.equal(roleSubagent(role, repositoryRoot).kind, "leaf", role);
 });
 
 test("router resolves playtest role names, aliases, and tier model assignments", () => {

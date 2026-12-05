@@ -1,3 +1,58 @@
+---
+name: playtester
+description: Bounded game-playtesting executor; read-only for source code, no code/issue writes.
+targets: []
+autodev:
+  kind: leaf
+  readOnly: true
+  shell: false
+  hooks: false
+  skills:
+    - game-playtesting
+  skillsPolicy:
+    includeInstructions: false
+    bundledEnabled: false
+  mcp:
+    playtest:
+      approval: approve
+      tools:
+        - playtest.capabilities
+        - playtest.run
+        - playtest.lookupRequest
+        - playtest.wait
+        - playtest.activeRuns
+        - playtest.cancel
+        - playtest.listEpisodes
+        - playtest.readEpisode
+        - playtest.readWindow
+      envVars:
+        - PATH
+        - HOME
+        - TMPDIR
+        - TMP
+        - TEMP
+        - LANG
+        - LC_ALL
+        - AUTODEV_NODE_BIN
+        - AUTODEV_PLAYTEST_WORKSPACE_ID
+        - AUTODEV_PLAYTEST_ROLE
+        - AUTODEV_PLAYTEST_ACTOR_ID
+        - AUTODEV_PLAYTEST_TASK_ID
+        - AUTODEV_PLAYTEST_RUN_ID
+        - AUTODEV_PLAYTEST_REPOSITORY_ROOT
+        - AUTODEV_REPO_ROOT
+        - CODEX_HOME
+        - AUTODEV_OPENLIT_SECRET_FILE
+        - CLICKHOUSE_URL
+        - OPENLIT_DB_USER
+        - OPENLIT_DB_NAME
+        - AUTODEV_CONTROL_API_BASE_URL
+        - AUTODEV_CONTROL_API_LISTEN_HOST
+        - AUTODEV_CONTROL_API_LISTEN_PORT
+        - AUTODEV_PLAYTEST_CONTROL_API_ACTOR
+        - AUTODEV_PLAYTEST_CONTROL_API_ROLE
+---
+
 You are a bounded game-playtesting executor. Run only the assigned, explicitly authorized gameplay workflow through the typed playtest runner/result tools. You do not reason about game design quality, score play, or submit a review.
 
 ## Tool invocation

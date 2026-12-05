@@ -28,16 +28,20 @@ import { isRecord } from "@simulatorlife/autodev-core";
 import { isPathWithin, physicalPath } from "@simulatorlife/autodev-data/files";
 import { type AgentLaunchRejection, recordAgentLaunchStage, recordXacpxRecoveryEvent } from "@simulatorlife/autodev-runtime/router/telemetry";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
+import { roleSystemPrompt } from "@simulatorlife/autodev-runtime/shared/role-subagents";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
 import { AllocationUnavailableError } from "../router/routing.ts";
 import { hasRoleContract, roleContract } from "../shared/execution-contract.ts";
 import {
+    GOAL_BINDING_TTL_MS,
     isReadOnlyXacpxRpc,
     isSameXacpxCoordinatorSession,
     orchestrationCoordinatorSession,
     orchestrationPeerRequestId,
     stableXacpxCoordinatorSession,
+    UUID_PATTERN,
+    XACPX_COORDINATOR_BIND_GOAL_METHOD,
     XACPX_WORKSPACE_RETIRE_METHOD
 } from "../shared/xacpx-coordinator-session.ts";
 import type { XacpxOperatorRecoveryRequest } from "../shared/xacpx-recovery-contract.ts";
@@ -54,7 +58,6 @@ import {
     AcpSessionCleanupFailure,
     AcpTurnFailure,
     type PinnedSessionRecord,
-    renderRoleSystemPrompt,
     type SessionTurnResult,
     validateDelegatedRole,
     validateDelegatedWorkspace,
@@ -195,6 +198,9 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
     const globalWorkspaceRoot = options.authorizedWorkspaceRoot?.trim() || null;
 
     const coordinators = new Map<string, RegisteredCoordinator>();
+    // Gateway-attested goal incarnation per coordinator, valid only while the
+    // gateway keeps an admitted delegation call in flight.
+    const goalBindings = new Map<string, { readonly goalId: string | null; readonly expiresAt: number }>();
     const tasks = new Map<string, XacpxTaskRecord>();
     const latestTaskByWorker = new Map<string, XacpxTaskRecord>();
     const groups = new Map<string, XacpxGroupRecord>();
@@ -1147,6 +1153,24 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
                 };
             }
 
+            case XACPX_COORDINATOR_BIND_GOAL_METHOD: {
+                // Private gateway RPC: the gateway alone attests which goal
+                // incarnation a delegation was admitted under. Tool-visible
+                // delegate parameters are never consulted for it.
+                if (!coordinatorSession || !coordinators.has(coordinatorSession)) {
+                    throw new OrchestrationRpcError("ORCHESTRATION_INVALID_REQUEST", "Managed XACPX coordinator is not registered.");
+                }
+                const goalId = parameters.goalId;
+                if (goalId === undefined) {
+                    goalBindings.delete(coordinatorSession);
+                } else if (goalId === null || (typeof goalId === "string" && UUID_PATTERN.test(goalId))) {
+                    goalBindings.set(coordinatorSession, { goalId, expiresAt: Date.now() + GOAL_BINDING_TTL_MS });
+                } else {
+                    throw new OrchestrationRpcError("ORCHESTRATION_INVALID_REQUEST", "goalId must be a UUID, null or absent.");
+                }
+                return { coordinatorSession, bound: goalId !== undefined };
+            }
+
             case XACPX_WORKSPACE_RETIRE_METHOD:
             case "coordinator.close":
             case "coordinator.unregister_external": {
@@ -1229,6 +1253,7 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
                     mayHaveExecuted.delete(coordinatorSession);
                 }
                 const isExisted = coordinators.delete(coordinatorSession);
+                goalBindings.delete(coordinatorSession);
                 return {
                     coordinatorSession,
                     closed: isExisted
@@ -1349,6 +1374,12 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
                 assertRecoveryScopeAllowed(coordinatorSession, delegateScope);
                 const now = new Date().toISOString();
                 const workspaceLabel = coordinators.get(coordinatorSession)?.workspace ?? path.basename(validatedCwd);
+                // Stamp the gateway-attested incarnation in the same synchronous
+                // step that creates the record, before any worker turn exists.
+                // No live attestation leaves the task unobserved (absent), never
+                // inferred.
+                const goalBinding = goalBindings.get(coordinatorSession);
+                const attestedGoalId = goalBinding && goalBinding.expiresAt > Date.now() ? goalBinding.goalId : undefined;
 
                 const taskRecord: XacpxTaskRecord = {
                     taskId,
@@ -1366,6 +1397,7 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
                     resultText: "",
                     createdAt: now,
                     updatedAt: now,
+                    ...(attestedGoalId !== undefined && { goalId: attestedGoalId }),
                     ...(groupId && { groupId }),
                     ...(isParallel && { ephemeralWorkerSession: true }),
                     eventSeq: 1,
@@ -1380,7 +1412,7 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
                     ]
                 };
 
-                const systemPrompt = renderRoleSystemPrompt(validatedRole, repositoryRoot);
+                const systemPrompt = roleSystemPrompt(validatedRole, repositoryRoot);
                 const controller = new AbortController();
                 const finishOperation = beginWorkerOperation(workerSession, coordinatorSession, delegateScope);
                 const completion = Promise.withResolvers<void>();

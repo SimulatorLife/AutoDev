@@ -335,8 +335,13 @@ test("goal delegation exposes exact-session task metadata from the Router journa
             coordinatorSession: coordinator,
             tasks: [
                 { ...task, taskId: "old-task", createdAt: beforeGoal },
-                { ...task, taskId: "goal-task-2", status: "completed", updatedAt: nextUpdate, cwd: nested },
-                task
+                // Same timestamp and workspace as the goal, but no attestation,
+                // an observed non-goal delegation, or a replacement incarnation.
+                { ...task, taskId: "unattested-same-time-task" },
+                { ...task, taskId: "observed-non-goal-task", goalId: null },
+                { ...task, taskId: "replacement-goal-task", goalId: "00000000-0000-4000-8000-000000000000" },
+                { ...task, taskId: "goal-task-2", goalId: goal.id, status: "completed", updatedAt: nextUpdate, cwd: nested },
+                { ...task, goalId: goal.id }
             ]
         });
         otherJournal.save({
@@ -367,6 +372,7 @@ test("goal delegation exposes exact-session task metadata from the Router journa
             const observed = await read();
             assert.deepEqual(observed?.delegatedWork, {
                 totalTasks: 2,
+                unobservedTasks: 2,
                 tasks: [
                     {
                         taskId: "goal-task-1",

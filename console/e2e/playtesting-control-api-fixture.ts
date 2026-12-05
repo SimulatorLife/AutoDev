@@ -4557,7 +4557,7 @@ function didHandleCatalogDetailRead(url: URL, response: ServerResponse): boolean
             mcps: ["lsp"],
             skills: [],
             hasPrompt: true,
-            promptPath: "agents/prompts/default.md",
+            promptPath: ".rulesync/subagents/default.md",
             systemPrompt: "You are the AutoDev orchestrator.",
             reconciliation: {
                 status: {

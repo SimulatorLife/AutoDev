@@ -144,10 +144,10 @@ every event and looked like "the router logged nothing".
   descriptions).
 - **Clean up after your own probes**: a server killed through its shell wrapper
   left its language server orphaned; the bundled probe kills the whole group.
-- **`playwright` is disabled at user level on purpose.** `.rulesync/mcp.jsonc`
-  ships it `disabled: true` and only `agents/roles/browser-tester.toml` and
-  `agents/roles/smart.toml` set `enabled = true`, because a role block would
-  otherwise inherit the user-level `false`. So no `playwright` server in
+- **`playwright` is granted to few roles on purpose.** Only the
+  `browser-tester` and `smart` role subagents (`.rulesync/subagents/`) grant it,
+  and the root orchestrator's config disables every server its subagent does
+  not grant. So no `playwright` server in
   `/control/mcp-runtime` is the expected steady state, not a telemetry
   gap, and probing `playwright` directly bypasses that gating -- a working probe
   there proves only that a browser can start, not that any role can use it.

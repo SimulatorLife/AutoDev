@@ -1896,7 +1896,7 @@ test("PromptsView distinguishes an unavailable command source from a valid empty
     const commands = [
         {
             name: "orchestrator",
-            path: "agents/prompts/roles/orchestrator.md",
+            path: ".rulesync/subagents/orchestrator.md",
             kind: "role" as const
         }
     ];
@@ -2255,7 +2255,7 @@ test("Prompt detail renders canonical text and reports an actually empty source"
             prompt: {
                 name: "orchestrator",
                 kind: "role",
-                path: "agents/prompts/roles/orchestrator.md",
+                path: ".rulesync/subagents/orchestrator.md",
                 content: "# Role prompt",
                 preview: "# Role prompt",
                 revision: "d".repeat(64)
@@ -2289,7 +2289,7 @@ test("PromptsView and PromptDetailView render prompt types, linkage, and Git aut
                 },
                 {
                     name: "orchestrator",
-                    path: "agents/prompts/roles/orchestrator.md",
+                    path: ".rulesync/subagents/orchestrator.md",
                     kind: "role",
                     description: "Agent role prompt for orchestrator"
                 }
@@ -2311,7 +2311,7 @@ test("PromptsView and PromptDetailView render prompt types, linkage, and Git aut
             prompt: {
                 name: "orchestrator",
                 kind: "role",
-                path: "agents/prompts/roles/orchestrator.md",
+                path: ".rulesync/subagents/orchestrator.md",
                 content: "# Orchestrator System Prompt\nYou are an orchestrator.",
                 preview: "# Orchestrator System Prompt\nYou are an orchestrator.",
                 revision: "c".repeat(64)
@@ -11210,7 +11210,7 @@ test("View adapters translate Control API responses without inventing data", () 
         rolePrompts: [
             {
                 role: "orchestrator",
-                path: "agents/prompts/roles/orchestrator.md"
+                path: ".rulesync/subagents/orchestrator.md"
             }
         ]
     });
@@ -11593,7 +11593,7 @@ test("Agents responses fail closed rather than render an empty Configure surface
     const detail = {
         ...agent,
         schema: "autodev-control-agent-detail-v3",
-        promptPath: "agents/prompts/roles/orchestrator.md",
+        promptPath: ".rulesync/subagents/orchestrator.md",
         systemPrompt: "You are the orchestrator.",
         reconciliation: {
             status: {
@@ -11646,7 +11646,7 @@ test("an agent detail whose prompt could not be read says the prompt is unavaila
         mcps: [],
         skills: [],
         hasPrompt: true,
-        promptPath: "agents/prompts/roles/orchestrator.md",
+        promptPath: ".rulesync/subagents/orchestrator.md",
         systemPrompt: null,
         reconciliation: AGENT_RECONCILIATION
     } as unknown as ControlApiAgentDetailResponse;

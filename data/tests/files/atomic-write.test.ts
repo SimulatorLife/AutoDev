@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -10,8 +10,22 @@ import { compareStrings } from "@simulatorlife/autodev-core";
 
 import { atomicWrite, AtomicWriteDirectoryError, atomicWriteSync } from "../../src/files/atomic-write.ts";
 
+/**
+The temporary roots this file created, removed when the file's tests end.
+
+A fixture that makes a directory owns it: nothing outside this file reads it,
+and a test run leaves the temporary directory as it found it.
+*/
+const createdRoots: string[] = [];
+
+test.after(() => {
+    for (const root of createdRoots) rmSync(root, { recursive: true, force: true });
+});
+
 function scratch(): string {
-    return mkdtempSync(path.join(tmpdir(), "autodev-atomic-write-"));
+    const root = mkdtempSync(path.join(tmpdir(), "autodev-atomic-write-"));
+    createdRoots.push(root);
+    return root;
 }
 
 test("atomicWriteSync creates parents and applies the requested mode", () => {

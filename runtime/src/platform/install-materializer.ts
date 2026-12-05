@@ -17,9 +17,9 @@ import path from "node:path";
 
 import { RuleSyncRepository } from "@simulatorlife/autodev-data";
 import { atomicWriteSync, parseJsoncObject } from "@simulatorlife/autodev-data/files";
+import { SUBAGENTS_SOURCE } from "@simulatorlife/autodev-data/rulesync-subagents";
 import {
     parseTomlFile,
-    renderAgentDirectory,
     runBridgeMcpCatalogue,
     runCompose,
     runExecutionContract,
@@ -73,6 +73,7 @@ import { readRuntimePackageManifest, renderRuntimeMirrorPackage } from "./runtim
 import { runtimeManifestGaps } from "./runtime-module-closure.ts";
 import { removeStalePaths } from "./runtime-reconciliation.ts";
 import { materializeRuntimeSourceGeneration } from "./runtime-source-generation.ts";
+import { renderUserInstructions, userInstructionTarget } from "./user-instructions.ts";
 import { userLevelSkills } from "./user-level-skills.ts";
 
 const OBSOLETE_RUNTIME_PATH_REASON = "obsolete-runtime-path";
@@ -222,7 +223,6 @@ export const RUNTIME_MODULES = [
     "runtime/src/config/cli-args.ts",
     "runtime/src/config/compose-user-config.ts",
     "runtime/src/config/config-files.ts",
-    "runtime/src/config/render-agent-configs.ts",
     "runtime/src/config/render-bridge-mcp-catalogue.ts",
     "runtime/src/config/render-chatgpt-supergateway.ts",
     "runtime/src/config/render-execution-contract.ts",
@@ -276,15 +276,12 @@ export const RUNTIME_MODULES = [
     "runtime/src/mcp/gateway-client.ts",
     "runtime/src/mcp/session-grant.ts",
     "runtime/src/mcp/chatgpt-filesystem-sandbox.ts",
-    "runtime/src/shared/role-prompts.ts",
+    "runtime/src/shared/role-subagents.ts",
     "runtime/src/cli/diagnostics.ts",
     "runtime/src/cli/router-status.ts",
     "runtime/src/cli/router-status-client.ts",
     "runtime/src/cli/provider-agent.ts",
     "runtime/src/cli/mcp-gateway-service.ts",
-    "agents/prompts/base.md",
-    "agents/prompts/leaf.md",
-    "agents/prompts/code-search.md",
     "runtime/src/hooks/hook-log.ts",
     "runtime/src/hooks/hook-payload.ts",
     "runtime/src/hooks/hook-roots.ts",
@@ -349,7 +346,8 @@ export const RUNTIME_MODULES = [
     "runtime/src/xacpx/orchestration-ipc.ts",
     "runtime/src/xacpx/peer-delegation.ts",
     "runtime/src/xacpx/pin-ledger.ts",
-    "runtime/src/platform/mcode-profile.ts"
+    "runtime/src/platform/mcode-profile.ts",
+    "runtime/src/platform/user-instructions.ts"
 ] as const;
 export const OBSOLETE_RUNTIME_DATA_FILES = [
     path.join("run", "claude-rate-limit.json"),
@@ -378,7 +376,12 @@ export const HOOKS = [
 ] as const;
 export const MCP_LAUNCHERS = ["run-autodev-mcp.sh"] as const;
 export const PROFILES = [] as const;
-export const ROLES = [
+/**
+The Codex role files and composed prompt fragments the installer used to
+materialize. Roles are now read from the RuleSync subagents the Runtime source
+tree carries, so these have no reader.
+*/
+const OBSOLETE_ROLE_FILES = [
     "browser-tester",
     "default",
     "docs-researcher",
@@ -389,8 +392,7 @@ export const ROLES = [
     "smart",
     "validator",
     "worker"
-] as const;
-export const PROMPT_ROLES = [...ROLES, "orchestrator"] as const;
+].map((role) => path.join("agents", `${role}.toml`));
 /**
 Codex custom prompts (slash commands) are materialized at
 `$CODEX_HOME/prompts/<name>.md` from the canonical `.rulesync/commands/`
@@ -1122,6 +1124,11 @@ function removeObsoleteRuntimeArtifacts(codexHome: string, home: string, hooks: 
     // SKILL.md without the references it names; skills are read only from their
     // installed link under `$HOME/.agents/skills`.
     removeStalePaths([path.join(codexHome, ".rulesync")], OBSOLETE_RUNTIME_DIRECTORY);
+    removeStalePaths(
+        OBSOLETE_ROLE_FILES.map((filePath) => path.join(codexHome, filePath)),
+        OBSOLETE_RUNTIME_PATH_REASON
+    );
+    removeStalePaths([path.join(codexHome, "agents", "prompts")], OBSOLETE_RUNTIME_DIRECTORY);
     removeStalePaths([path.join(codexHome, OBSOLETE_CLAUDE_SKILL_VIEWS)], OBSOLETE_RUNTIME_DIRECTORY);
 }
 
@@ -1174,6 +1181,11 @@ export function runtimeSourceTree(
         if (filePath.startsWith(RUNTIME_SOURCE_PREFIX))
             files.set(filePath.slice(RUNTIME_SOURCE_PREFIX.length), readFileSync(path.join(repositoryRoot, filePath)));
     files.set(RUNTIME_PERMISSIONS_SOURCE, readFileSync(path.join(repositoryRoot, RUNTIME_PERMISSIONS_SOURCE)));
+    for (const entry of readdirSync(path.join(repositoryRoot, SUBAGENTS_SOURCE), { withFileTypes: true }))
+        if (entry.isFile() && entry.name.endsWith(".md")) {
+            const filePath = path.join(SUBAGENTS_SOURCE, entry.name);
+            files.set(filePath, readFileSync(path.join(repositoryRoot, filePath)));
+        }
     files.set(
         "package.json",
         renderRuntimeMirrorPackage({
@@ -1202,10 +1214,7 @@ function materializeRuntimeTree(
     target: FileTarget,
     seedClosureFromHome?: string
 ): void {
-    const files = [
-        ...RUNTIME_MODULES.filter((filePath) => !filePath.startsWith(RUNTIME_SOURCE_PREFIX)),
-        ...PROMPT_ROLES.map((role) => `agents/prompts/roles/${role}.md`)
-    ];
+    const files = RUNTIME_MODULES.filter((filePath) => !filePath.startsWith(RUNTIME_SOURCE_PREFIX));
     for (const filePath of files) materializeRuntimeFile(source(filePath), target(filePath), 0o644);
     // Another installer must not collect the closure before this publication
     // creates its source generation and links the two together.
@@ -1337,17 +1346,6 @@ export function doesInstalledSkillMatch(arguments_: { readonly repositoryRoot: s
     );
 }
 
-function materializeRenderedAgents(repositoryRoot: string, agents: string, codexMcpSource: string): void {
-    mkdirSync(agents, { recursive: true, mode: 0o700 });
-    const rendered = mkdtempSync(path.join(repositoryRoot, ".autodev-rendered-agents-"));
-    try {
-        renderAgentDirectory(path.join(repositoryRoot, "agents/roles"), path.join(repositoryRoot, "agents/prompts"), rendered, codexMcpSource);
-        for (const role of ROLES) materializeRuntimeFile(path.join(rendered, `${role}.toml`), path.join(agents, `${role}.toml`), 0o644);
-    } finally {
-        rmSync(rendered, { recursive: true, force: true });
-    }
-}
-
 /**
 Apply the canonical MCP declaration to the runtime's applied state.
 
@@ -1366,7 +1364,6 @@ export function materializeMcpConfig(options: {
     readonly codexMcpSource: string;
     readonly codexPermissionsSource?: string;
 }): void {
-    materializeRenderedAgents(options.repositoryRoot, path.join(options.codexHome, "agents"), options.codexMcpSource);
     runBridgeMcpCatalogue(
         path.join(options.repositoryRoot, ".rulesync", "mcp.jsonc"),
         path.join(options.codexHome, "provider-runtime", "mcp-servers.json")
@@ -1379,7 +1376,7 @@ export function materializeMcpConfig(options: {
         runCompose(
             path.join(options.repositoryRoot, "config/config.autodev.toml"),
             options.codexMcpSource,
-            path.join(options.repositoryRoot, "agents/roles/orchestrator.toml"),
+            path.join(options.repositoryRoot, SUBAGENTS_SOURCE, "orchestrator.md"),
             configPath,
             configPath,
             false,
@@ -1557,6 +1554,15 @@ an earlier install left, which Codex would otherwise load a second time.
 export function writeCodexUserHooks(repositoryRoot: string, codexHome: string): void {
     materializeRuntimeContent(renderCodexUserHooks(repositoryRoot), path.join(codexHome, HOOKS_JSON), 0o644);
     rmSync(path.join(repositoryRoot, ".codex", HOOKS_JSON), { force: true });
+}
+
+/**
+Install the user-level instruction files. A symlink at a target is replaced
+by the file rather than written through.
+*/
+export function writeUserInstructions(options: { readonly repositoryRoot: string; readonly home: string; readonly codexHome: string }): void {
+    for (const [relative, content] of renderUserInstructions(options.repositoryRoot))
+        materializeRuntimeContent(content, userInstructionTarget(relative, options.home, options.codexHome), 0o644);
 }
 
 export function materializeCurrentHookProjections(options: { readonly repositoryRoot: string; readonly codexHome: string }): void {
@@ -1770,6 +1776,7 @@ function composeAndLinkConfigs(options: MaterializeOptions, source: FileTarget):
     linkRuntimeSource(source("config/model-routing.json"), path.join(options.codexHome, "codex-model-routing.json"));
     didReconcileStaleOrchestratorState(options.codexHome);
     writeCodexUserHooks(options.repositoryRoot, options.codexHome);
+    writeUserInstructions(options);
     syncHookTrust(path.join(options.codexHome, CONFIG_TOML_FILE), options.codexHome, options.repositoryRoot);
 }
 
@@ -1848,14 +1855,14 @@ function prepareRunLogs(codexHome: string): void {
 }
 
 /**
-Re-render the execution contract from `agents/roles/*.toml` against the
-freshly-generated rulesync projection. The result is written in place to
+Re-render the execution contract from the role subagents
+(`.rulesync/subagents/*.md`) against the canonical MCP declaration. The result is written in place to
 the repo's `config/execution-contract.json` and to its installed copy under
 `$CODEX_HOME/config`. Idempotent: same inputs produce the same output.
 */
 function renderAndMaterializeContract(repositoryRoot: string, target: FileTarget): void {
     const exitCode = runExecutionContract(
-        path.join(repositoryRoot, "agents/roles"),
+        path.join(repositoryRoot, SUBAGENTS_SOURCE),
         path.join(repositoryRoot, ".rulesync", "mcp.jsonc"),
         path.join(repositoryRoot, "config/execution-contract.json"),
         target("config/execution-contract.json")

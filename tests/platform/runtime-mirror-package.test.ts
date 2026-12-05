@@ -1,11 +1,23 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
 
 import { renderRuntimeMirrorPackage } from "@simulatorlife/autodev-runtime/platform/runtime-mirror-package";
+
+/**
+The temporary roots this file created, removed when the file's tests end.
+
+A fixture that makes a directory owns it: nothing outside this file reads it,
+and a test run leaves the temporary directory as it found it.
+*/
+const createdRoots: string[] = [];
+
+test.after(() => {
+    for (const root of createdRoots) rmSync(root, { recursive: true, force: true });
+});
 
 const RUNTIME_PACKAGE = {
     name: "@simulatorlife/autodev-runtime",
@@ -78,6 +90,7 @@ two copies of the module, and module-scoped state split across them.
 */
 test("a module imported by package name and by path is one module in the installed tree", async () => {
     const root = mkdtempSync(path.join(tmpdir(), "autodev-mirror-"));
+    createdRoots.push(root);
     const installed = path.join(root, "src");
     mkdirSync(path.join(installed, "router"), { recursive: true });
     writeFileSync(path.join(installed, "router", "routing.ts"), "export const state = { loaded: 0 };\n");

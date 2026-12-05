@@ -2239,3 +2239,58 @@ test("workspace switch requires owner-acknowledged idle close even when MCP task
         rmSync(root, { recursive: true, force: true });
     }
 });
+
+test("gateway goal attestation stamps task records at admission and persists across restart", async () => {
+    const root = realpathSync(createShortTemporaryDirectory("adxg-", DAEMON_SOCKET_RESERVED_BYTES));
+    const workspace = path.join(root, "workspace");
+    const journal = path.join(root, "journal");
+    const socketPath = path.join(root, "ipc.sock");
+    mkdirSync(workspace);
+    const coordinatorSession = "goal-attestation-fixture";
+    const goalA = "11111111-1111-4111-8111-111111111111";
+    const goalB = "22222222-2222-4222-8222-222222222222";
+    const start = () =>
+        startXacpxOrchestrationIpcServer({
+            socketPath,
+            manager: createScriptedAcpManager(async () => "DONE"),
+            repositoryRoot: REPO_ROOT,
+            coordinatorJournalDirectory: journal
+        });
+    let ipc = await start();
+    try {
+        // Attestation requires a registered coordinator and a valid goal ID.
+        assert.equal((await sendIpc(socketPath, "coordinator.bind_goal", { coordinatorSession, goalId: goalA })).ok, false);
+        await rpcOk(socketPath, "coordinator.register_external", { coordinatorSession, workspace });
+        assert.equal((await sendIpc(socketPath, "coordinator.bind_goal", { coordinatorSession, goalId: "not-a-uuid" })).ok, false);
+
+        const delegate = async () => (await spawnWorker(socketPath, coordinatorSession, "explorer", workspace)).taskId;
+        const taskGoal = async (taskId: string) =>
+            (await rpcOk<{ goalId?: string | null }>(socketPath, "task.get", { coordinatorSession, taskId })).goalId;
+
+        const unattested = await delegate();
+        await rpcOk(socketPath, "coordinator.bind_goal", { coordinatorSession, goalId: goalA });
+        const underA = await delegate();
+        await rpcOk(socketPath, "coordinator.bind_goal", { coordinatorSession, goalId: goalB });
+        const underB = await delegate();
+        await rpcOk(socketPath, "coordinator.bind_goal", { coordinatorSession, goalId: null });
+        const nonGoal = await delegate();
+        await rpcOk(socketPath, "coordinator.bind_goal", { coordinatorSession });
+        const cleared = await delegate();
+
+        assert.equal(await taskGoal(unattested), undefined);
+        assert.equal(await taskGoal(underA), goalA);
+        assert.equal(await taskGoal(underB), goalB);
+        assert.equal(await taskGoal(nonGoal), null);
+        assert.equal(await taskGoal(cleared), undefined);
+
+        await ipc.close();
+        ipc = await start();
+        await rpcOk(socketPath, "coordinator.register_external", { coordinatorSession, workspace });
+        assert.equal(await taskGoal(underA), goalA);
+        assert.equal(await taskGoal(nonGoal), null);
+        assert.equal(await taskGoal(unattested), undefined);
+    } finally {
+        await ipc.close();
+        rmSync(root, { recursive: true, force: true });
+    }
+});

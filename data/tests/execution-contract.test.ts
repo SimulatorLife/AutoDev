@@ -1,10 +1,22 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
 import { contractSkillRoles, executionContractRevision } from "@simulatorlife/autodev-data";
+
+/**
+The temporary roots this file created, removed when the file's tests end.
+
+A fixture that makes a directory owns it: nothing outside this file reads it,
+and a test run leaves the temporary directory as it found it.
+*/
+const createdRoots: string[] = [];
+
+test.after(() => {
+    for (const root of createdRoots) rmSync(root, { recursive: true, force: true });
+});
 
 /**
 The execution contract is read, never written.
@@ -17,6 +29,7 @@ and a contract that cannot be read says so rather than reporting no roles.
 
 function contractFile(contract: unknown): { path: string; revision: string } {
     const directory = mkdtempSync(join(tmpdir(), "autodev-contract-"));
+    createdRoots.push(directory);
     const path = join(directory, "execution-contract.json");
     const content = `${JSON.stringify(contract, null, 2)}\n`;
     writeFileSync(path, content, "utf8");

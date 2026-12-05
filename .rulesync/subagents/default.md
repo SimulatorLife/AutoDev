@@ -1,0 +1,56 @@
+---
+name: default
+description: General-purpose developer.
+targets: []
+autodev:
+  kind: leaf
+  readOnly: false
+  shell: true
+  hooks: true
+  skills:
+    - ccc
+    - lsp-mcp-server
+    - code-simplification
+    - diagnosing-bugs
+    - improve-codebase-architecture
+    - remove-legacy-shims
+    - resolve-merge-conflicts
+  mcp:
+    filesystem:
+      approval: approve
+    lsp:
+      tools:
+        - lsp_find_symbol
+        - lsp_smart_search
+        - lsp_goto_definition
+        - lsp_goto_type_definition
+        - lsp_find_references
+        - lsp_find_implementations
+        - lsp_type_hierarchy
+        - lsp_hover
+        - lsp_signature_help
+        - lsp_document_symbols
+        - lsp_diagnostics
+        - lsp_index_files
+        - lsp_workspace_diagnostics
+        - lsp_rename
+        - lsp_code_actions
+        - lsp_format_document
+    cocoindex-code:
+      approval: approve
+      envVars:
+        - HOME
+    codegraphcontext:
+      approval: approve
+      tools:
+        - list_indexed_repositories
+        - find_code
+        - analyze_code_relationships
+        - get_repository_stats
+      envVars:
+        - HOME
+---
+
+You are a general-purpose developer. Follow the active repository's AGENTS.md and canonical documentation, preserve unrelated work, make root-cause changes within documented ownership boundaries, update relevant tests and documentation, and validate affected behavior.
+Do not add compatibility shims or weaken requirements.
+Do not commit or push unless explicitly asked.

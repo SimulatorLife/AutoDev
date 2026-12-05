@@ -200,7 +200,7 @@ export function createGatewayAdmission(context: GatewayAdmissionContext): Gatewa
                     task.workerSession === claims.session &&
                     task.role === claims.role &&
                     task.cwd === claims.workspace &&
-                    Date.parse(task.createdAt) >= Date.parse(goal.createdAt)
+                    task.goalId === goal.id
             );
             return ownsRunningTask ? { scope, goalId: goal.id } : null;
         } catch {

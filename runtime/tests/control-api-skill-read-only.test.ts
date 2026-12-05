@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,6 +11,18 @@ import { executionContractRevision } from "@simulatorlife/autodev-data";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { reloadExecutionContract } from "../src/shared/execution-contract.ts";
 import { responseRecorder } from "./support/control-api-harness.ts";
+
+/**
+The temporary roots this file created, removed when the file's tests end.
+
+A fixture that makes a directory owns it: nothing outside this file reads it,
+and a test run leaves the temporary directory as it found it.
+*/
+const createdRoots: string[] = [];
+
+test.after(() => {
+    for (const root of createdRoots) rmSync(root, { recursive: true, force: true });
+});
 
 /**
 The skill catalogue is repository-owned, so the Control API reads it and
@@ -66,6 +78,7 @@ against stubs of them.
 */
 function harness(): Harness {
     const root = mkdtempSync(join(tmpdir(), "autodev-skill-readonly-"));
+    createdRoots.push(root);
     const repositoryRoot = join(root, "repo");
     const skillDirectory = join(repositoryRoot, ".rulesync", "skills", "release-checklist");
     mkdirSync(skillDirectory, { recursive: true });

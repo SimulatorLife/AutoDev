@@ -87,6 +87,7 @@ export const GOALS_FIXTURE: ChatgptGoalsStatus = {
             clearBlockedReason: "Commands workspace cleanup could not be verified.",
             delegatedWork: {
                 totalTasks: 1,
+                unobservedTasks: 0,
                 tasks: [{ taskId: "task-9", agent: "explorer", role: "explorer", status: "waiting_for_human", updatedAt: "2026-12-02T20:55:00.000Z" }]
             },
             budget: {

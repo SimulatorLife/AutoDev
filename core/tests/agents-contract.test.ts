@@ -75,7 +75,7 @@ test("agents catalog and detail schemas enforce enablement and convergence invar
         controlApiAgentDetailResponseSchema.safeParse({
             ...AGENT_ROW,
             schema: CONTROL_API_AGENT_DETAIL_SCHEMA_ID,
-            promptPath: "agents/prompts/roles/coder.md",
+            promptPath: ".rulesync/subagents/coder.md",
             systemPrompt: "# Coder",
             reconciliation: RECONCILIATION
         }).success,

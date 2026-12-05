@@ -1,7 +1,7 @@
-import { readdirSync, readFileSync } from "node:fs";
-import path from "node:path";
+import { readFileSync } from "node:fs";
 
 import { atomicWriteSync, parseJsoncObject } from "@simulatorlife/autodev-data/files";
+import { readRuleSyncSubagents, type RuleSyncSubagent } from "@simulatorlife/autodev-data/rulesync-subagents";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared/output";
@@ -41,7 +41,6 @@ const SKILL_ORDER: Record<string, number> = {
     "autodev-request-capture": 11,
     "autodev-session-diagnostics": 12
 };
-const ROLE_FILE_EXTENSION = /\.toml$/u;
 const collator = new Intl.Collator();
 const WEB_RESEARCH_MCP_ROLES = new Set(["docs-researcher", "smart"]);
 const DELEGATION_MODES = new Set(["xacpx", "none"]);
@@ -114,103 +113,42 @@ function record(value: unknown): UnknownRecord {
     return value && typeof value === "object" && !Array.isArray(value) ? (value as UnknownRecord) : {};
 }
 
-function stringArray(value: unknown): string[] {
-    return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : [];
-}
-
 function sortedByOrder(values: string[], order: Record<string, number>): string[] {
     return [...values].sort((a, b) => (order[a] ?? 99) - (order[b] ?? 99) || collator.compare(a, b));
 }
 
-function readRole(source: string): RoleProjection {
-    const text = readFileSync(source, "utf8");
-    const config = record(parseToml(text));
-    const servers = record(config.mcp_servers);
-    const enabledServers = Object.entries(servers).filter(([, value]) => record(value).enabled === true);
-    const mcp = sortedByOrder(
-        enabledServers.map(([name]) => name),
-        MCP_ORDER
-    );
+/**
+Project a role's RuleSync subagent declaration onto its execution-contract
+entry. The contract keeps flat per-server maps because every Runtime reader
+indexes them by server name.
+*/
+function projectRole(subagent: RuleSyncSubagent): RoleProjection {
+    const servers = Object.entries(subagent.mcp);
     const mcpTools: Record<string, string[]> = {};
     const mcpApprovalMode: Record<string, string> = {};
     const mcpEnvironmentVariables: Record<string, string[]> = {};
-    for (const [name, value] of enabledServers) {
-        const serverConfig = record(value);
-        const tools = stringArray(serverConfig.enabled_tools);
-        if (tools.length > 0) mcpTools[name] = tools;
-        if (typeof serverConfig.default_tools_approval_mode === "string" && serverConfig.default_tools_approval_mode.trim().length > 0) {
-            mcpApprovalMode[name] = serverConfig.default_tools_approval_mode.trim();
-        }
-        const environmentVariables = stringArray(serverConfig.env_vars);
-        if (environmentVariables.length > 0) mcpEnvironmentVariables[name] = environmentVariables;
+    for (const [name, grant] of servers) {
+        if (grant.tools && grant.tools.length > 0) mcpTools[name] = [...grant.tools];
+        if (grant.approval) mcpApprovalMode[name] = grant.approval;
+        if (grant.envVars && grant.envVars.length > 0) mcpEnvironmentVariables[name] = [...grant.envVars];
     }
-
-    const skillsTable = record(config.skills);
-    const skills = Array.isArray(skillsTable.config)
-        ? skillsTable.config
-              .map((entry) => record(entry))
-              .filter((entry) => entry.enabled === true && typeof entry.name === "string")
-              .map((entry) => entry.name as string)
-        : [];
-    const skillsPolicy: NonNullable<RoleProjection["skillsPolicy"]> = {};
-    if (typeof skillsTable.include_instructions === "boolean") {
-        skillsPolicy.includeInstructions = skillsTable.include_instructions;
-    }
-    const bundledSkills = record(skillsTable.bundled);
-    if (typeof bundledSkills.enabled === "boolean") {
-        skillsPolicy.bundledEnabled = bundledSkills.enabled;
-    }
-
-    const features = record(config.features);
-    const isShell = features.shell_tool !== false;
-    const isHooks = features.hooks !== false;
-
-    const reasoning: NonNullable<RoleProjection["reasoning"]> = {};
-    if (typeof config.model_reasoning_effort === "string" && config.model_reasoning_effort.trim().length > 0) {
-        reasoning.effort = config.model_reasoning_effort.trim();
-    }
-    if (typeof config.model_reasoning_summary === "string" && config.model_reasoning_summary.trim().length > 0) {
-        reasoning.summary = config.model_reasoning_summary.trim();
-    }
-
-    const tools = config.tools;
-    let webResearch: RoleProjection["webResearch"];
-    if (tools !== undefined) {
-        const toolConfig = record(tools);
-        if (tools === null || typeof tools !== "object" || Array.isArray(tools)) throw new ConfigError(`${source}: tools must be a table`);
-        if (toolConfig.web_search !== undefined && typeof toolConfig.web_search !== "boolean")
-            throw new ConfigError(`${source}: tools.web_search must be boolean`);
-        if (toolConfig.web_search === true) webResearch = { search: true, fetch: true, optionalMcp: [] };
-    }
-
-    const roleName = source.split("/").pop()?.replace(ROLE_FILE_EXTENSION, "") ?? "";
-    const lines = text.split("\n");
-    const kind = lines.some((line) => line.trim() === "# role-kind: orchestrator") ? "orchestrator" : "leaf";
-    const readOnly =
-        lines.some((line) => line.trim() === "# role-access: read-only") ||
-        record(record(servers.filesystem).env).AUTODEV_MCP_READ_ONLY === "1" ||
-        mcpEnvironmentVariables.filesystem?.includes("AUTODEV_MCP_READ_ONLY") === true;
     const projection: RoleProjection = {
-        kind,
-        readOnly,
-        shell: isShell,
-        hooks: isHooks,
-        mcp,
-        skills: sortedByOrder(skills, SKILL_ORDER)
+        kind: subagent.kind,
+        readOnly: subagent.readOnly,
+        shell: subagent.shell,
+        hooks: subagent.hooks,
+        mcp: sortedByOrder(
+            servers.map(([name]) => name),
+            MCP_ORDER
+        ),
+        skills: sortedByOrder([...subagent.skills], SKILL_ORDER)
     };
     if (Object.keys(mcpTools).length > 0) projection.mcpTools = mcpTools;
-    if (Object.keys(mcpApprovalMode).length > 0) {
-        projection.mcpApprovalMode = mcpApprovalMode;
-    }
+    if (Object.keys(mcpApprovalMode).length > 0) projection.mcpApprovalMode = mcpApprovalMode;
     if (Object.keys(mcpEnvironmentVariables).length > 0) projection.mcpEnvVars = mcpEnvironmentVariables;
-    if (Object.keys(skillsPolicy).length > 0) {
-        projection.skillsPolicy = skillsPolicy;
-    }
-    if (Object.keys(reasoning).length > 0) projection.reasoning = reasoning;
-    if (webResearch) {
-        if (roleName === "smart") webResearch.optionalMcp = ["playwright"];
-        projection.webResearch = webResearch;
-    }
+    if (subagent.skillsPolicy && Object.keys(subagent.skillsPolicy).length > 0) projection.skillsPolicy = { ...subagent.skillsPolicy };
+    if (subagent.reasoning?.summary) projection.reasoning = { summary: subagent.reasoning.summary };
+    if (subagent.webResearch) projection.webResearch = { search: true, fetch: true, optionalMcp: [...subagent.webResearch.optionalMcp] };
     return projection;
 }
 
@@ -234,25 +172,21 @@ function readDeclaredMcpServers(mcpSourcePath: string): Set<string> {
     );
 }
 
-export function renderExecutionContract(sourceDir: string, rootConfigPath: string, contractPath: string): ExecutionContract {
+export function renderExecutionContract(subagentsDir: string, rootConfigPath: string, contractPath: string): ExecutionContract {
     const template = readJsonFile(contractPath, "execution contract");
     const roles: Record<string, RoleProjection> = {};
-    for (const entry of readdirSync(sourceDir, { withFileTypes: true })
-        .filter((item) => item.isFile() && item.name.endsWith(".toml"))
-        .sort((a, b) => collator.compare(a.name, b.name))) {
-        roles[entry.name.slice(0, -".toml".length)] = readRole(path.join(sourceDir, entry.name));
-    }
+    for (const subagent of readRuleSyncSubagents(subagentsDir)) roles[subagent.name] = projectRole(subagent);
 
     for (const roleName of WEB_RESEARCH_MCP_ROLES) {
         if (!roles[roleName]?.mcp.includes("exa"))
             throw new ConfigError(`role '${roleName}' must enable the 'exa' MCP server for web search and fetch`);
     }
-    if (!roles.orchestrator) throw new ConfigError("role TOMLs must include the orchestrator capability declaration");
+    if (roles.orchestrator?.kind !== "orchestrator") throw new ConfigError("role subagents must include the orchestrator declaration with kind orchestrator");
 
     const declaredMcp = readDeclaredMcpServers(rootConfigPath);
     const missingRootMcp = roles.orchestrator.mcp.filter((name) => !declaredMcp.has(name));
     if (missingRootMcp.length > 0)
-        throw new ConfigError(`orchestrator capability TOML is not enabled in root config: ${missingRootMcp.sort(compareStrings).join(", ")}`);
+        throw new ConfigError(`orchestrator subagent grants MCP servers the root config does not declare: ${missingRootMcp.sort(compareStrings).join(", ")}`);
 
     return {
         version: typeof template.version === "number" ? template.version : 1,
@@ -261,8 +195,8 @@ export function renderExecutionContract(sourceDir: string, rootConfigPath: strin
     };
 }
 
-export function runExecutionContract(sourceDir: string, rootConfigPath: string, contractPath: string, output: string): number {
-    atomicWriteSync(output, JSON.stringify(renderExecutionContract(sourceDir, rootConfigPath, contractPath), null, 2) + "\n", {
+export function runExecutionContract(subagentsDir: string, rootConfigPath: string, contractPath: string, output: string): number {
+    atomicWriteSync(output, JSON.stringify(renderExecutionContract(subagentsDir, rootConfigPath, contractPath), null, 2) + "\n", {
         mode: 0o644,
         skipUnchanged: true
     });
@@ -274,7 +208,7 @@ if (isEntryPoint(import.meta.url)) {
     try {
         const { values } = parseArguments(process.argv.slice(2));
         process.exitCode = runExecutionContract(
-            requiredArgument(values, "source-dir"),
+            requiredArgument(values, "subagents-dir"),
             requiredArgument(values, "root-config"),
             requiredArgument(values, "contract"),
             requiredArgument(values, "output")

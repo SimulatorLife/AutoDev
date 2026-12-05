@@ -34,13 +34,10 @@ function goalDelegatedWork(
     checkpoint: XacpxCoordinatorCheckpoint | null
 ): ChatgptGoalOperatorView["delegatedWork"] {
     if (!checkpoint) return null;
-    const openedAt = Date.parse(entry.goal.createdAt);
-    const isClosed = entry.goal.status === "completed" || entry.goal.status === "cancelled";
-    const closedAt = isClosed ? Date.parse(entry.goal.updatedAt) : Infinity;
-    const tasks = checkpoint.tasks.filter((task) => {
-        const createdAt = Date.parse(task.createdAt);
-        return createdAt >= openedAt && createdAt <= closedAt && Number.isFinite(Date.parse(task.updatedAt));
-    });
+    // Only the gateway's admission-time attestation attributes a task. Tasks
+    // without one (legacy or unattested) are counted, never assigned by time.
+    const tasks = checkpoint.tasks.filter((task) => task.goalId === entry.goal.id && Number.isFinite(Date.parse(task.updatedAt)));
+    const unobservedTasks = checkpoint.tasks.filter((task) => task.goalId === undefined).length;
     tasks.sort(
         (a, b) =>
             Number(TERMINAL_XACPX_TASK_STATES.has(a.status)) - Number(TERMINAL_XACPX_TASK_STATES.has(b.status)) ||
@@ -48,6 +45,7 @@ function goalDelegatedWork(
     );
     return {
         totalTasks: tasks.length,
+        unobservedTasks,
         tasks: tasks.slice(0, 12).map((task) => ({
             taskId: task.taskId,
             agent: task.targetAgent,

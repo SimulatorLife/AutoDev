@@ -36,7 +36,7 @@ test("prompts catalog schema requires readOnly: true and separates null vs obser
         issues: [],
         totalCommands: 1,
         commands: [{ name: "dry", path: ".rulesync/commands/dry.md" }],
-        rolePrompts: [{ role: "coder", path: "agents/prompts/roles/coder.md" }]
+        rolePrompts: [{ role: "coder", path: ".rulesync/subagents/coder.md" }]
     };
     assert.equal(controlApiPromptsResponseSchema.safeParse(valid).success, true);
     assert.equal(

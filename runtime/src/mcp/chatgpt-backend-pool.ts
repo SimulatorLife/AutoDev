@@ -73,7 +73,7 @@ import {
     MCP_SERVER_PLAYWRIGHT,
     MCP_SERVER_XACPX
 } from "../shared/tool-names.ts";
-import { XACPX_WORKSPACE_RETIRE_METHOD } from "../shared/xacpx-coordinator-session.ts";
+import { XACPX_COORDINATOR_BIND_GOAL_METHOD, XACPX_WORKSPACE_RETIRE_METHOD } from "../shared/xacpx-coordinator-session.ts";
 import { resolveXacpxOrchestrationSocketPath } from "../shared/xacpx-socket-path.ts";
 import {
     TERMINAL_XACPX_TASK_STATES,
@@ -3124,6 +3124,8 @@ class ScopedController {
     private readonly catalogue: PooledBackendController;
     private readonly scopes = new Map<string, PooledBackendController>();
     private readonly activeOwners = new Map<string, number>();
+    // Delegation calls between attestation and settlement, per coordinator.
+    private readonly delegationsInFlight = new Map<string, { readonly goalId: string | null; count: number }>();
     private readonly filesystemMutations = new Map<string, number>();
     private readonly allowUnscopedSessionCancellation: boolean;
     private readonly resolve: (message: JsonRecord, isSettlementProbe?: boolean) => ScopeResolution;
@@ -3242,15 +3244,30 @@ class ScopedController {
         const mutationWorkspace = resolution.server === MCP_SERVER_FILESYSTEM ? resolution.toolWorkspace : undefined;
         const finishMutation = trackActiveCall(this.filesystemMutations, mutationWorkspace);
         const finishOwner = trackActiveCall(this.activeOwners, owner);
+        let releaseDelegation: (() => Promise<void>) | undefined;
         try {
             const workspaceControl = this.options.admission?.workspaceControl;
             const goalId =
                 workspaceControl && resolution.message.method === TOOL_CALL_METHOD
                     ? activeToolGoalId(workspaceControl.goals, resolution.goalScope, resolution.delegatedGoalId)
                     : null;
-            const attempt = await goalToolAttempt(workspaceControl, resolution, goalId, signal);
             const parameters = isRecord(resolution.message.params) ? resolution.message.params : null;
             const toolName = typeof parameters?.name === "string" ? parameters.name : null;
+            if (
+                workspaceControl &&
+                resolution.goalScope &&
+                !resolution.delegatedGoalId &&
+                resolution.server === MCP_SERVER_XACPX &&
+                toolName === "delegate_request"
+            ) {
+                // Task admission: the Router stamps the task record with this
+                // attested incarnation before any worker turn can start. Without
+                // the attestation the delegation is refused, never guessed.
+                const attested = await this.attestDelegation(resolution.goalScope, goalId);
+                if (typeof attested === "string") return id === null ? null : errorResponse(id, attested);
+                releaseDelegation = attested;
+            }
+            const attempt = await goalToolAttempt(workspaceControl, resolution, goalId, signal);
             const goalCommand =
                 parameters?.task !== undefined &&
                 attempt?.expectedGoalId &&
@@ -3296,7 +3313,69 @@ class ScopedController {
         } finally {
             finishMutation();
             finishOwner();
+            await releaseDelegation?.();
         }
+    }
+
+    /**
+    Attest, to the Router that owns the admitted coordinator, which goal
+    incarnation this delegation call was admitted under. Returns a refusal
+    message, or the release that clears the attestation once the last
+    concurrent call settles. Calls admitted under different incarnations never
+    overlap: the later one is refused so a delayed call cannot be stamped with a
+    replacement goal.
+    */
+    private async attestDelegation(scope: ChatgptGoalScope, goalId: string | null): Promise<string | (() => Promise<void>)> {
+        const unavailable = "Goal attribution for this delegation could not be established; retry.";
+        const admission = this.options.admission;
+        if (!admission) return unavailable;
+        let coordinator: string | undefined;
+        let socketPath: string;
+        try {
+            const provision = admission.provision(MCP_SERVER_XACPX, scope.role, scope.workspace, scope.session, "external");
+            const environment = { ...this.options.gatewayEnv, ...provision.env };
+            coordinator = environment.AUTODEV_XACPX_COORDINATOR_SESSION;
+            socketPath = resolveXacpxOrchestrationSocketPath(undefined, environment);
+        } catch {
+            return unavailable;
+        }
+        if (!coordinator) return unavailable;
+        const flight = this.delegationsInFlight.get(coordinator);
+        if (flight && flight.goalId !== goalId) {
+            return "A delegation admitted under a different goal is still being admitted; retry shortly.";
+        }
+        const entry = flight ?? { goalId, count: 0 };
+        entry.count++;
+        this.delegationsInFlight.set(coordinator, entry);
+        const release = async () => {
+            if (--entry.count > 0) return;
+            this.delegationsInFlight.delete(coordinator);
+            // Best effort: an unreachable Router leaves the binding to expire.
+            await requestWorkspaceCoordinator(
+                socketPath,
+                { method: XACPX_COORDINATOR_BIND_GOAL_METHOD, params: { coordinatorSession: coordinator } },
+                5000
+            );
+        };
+        // Registration is idempotent for the same workspace and is required
+        // before the Router accepts an attestation for a new coordinator.
+        const registered = await requestWorkspaceCoordinator(
+            socketPath,
+            { method: "coordinator.register_external", params: { coordinatorSession: coordinator, workspace: scope.workspace } },
+            10_000
+        );
+        const bound = isRecord(registered)
+            ? await requestWorkspaceCoordinator(
+                  socketPath,
+                  { method: XACPX_COORDINATOR_BIND_GOAL_METHOD, params: { coordinatorSession: coordinator, goalId } },
+                  10_000
+              )
+            : null;
+        if (!isRecord(bound) || bound.bound !== true) {
+            await release();
+            return unavailable;
+        }
+        return release;
     }
 
     busyForOwner(owner: string, canIgnoreSettledGoalResults = false): boolean {
@@ -3507,7 +3586,7 @@ The result must match this specific private socket request.
 function requestWorkspaceCoordinator(
     socketPath: string,
     request: {
-        readonly method: typeof XACPX_WORKSPACE_RETIRE_METHOD | "task.list";
+        readonly method: typeof XACPX_WORKSPACE_RETIRE_METHOD | typeof XACPX_COORDINATOR_BIND_GOAL_METHOD | "coordinator.register_external" | "task.list";
         readonly params: JsonRecord;
     },
     timeoutMs: number

@@ -9,6 +9,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { parseJsoncObject } from "@simulatorlife/autodev-data/files";
+import { readRuleSyncSubagent, SUBAGENTS_SOURCE } from "@simulatorlife/autodev-data/rulesync-subagents";
 
 const root = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
 /**
@@ -393,15 +394,8 @@ test("local provider tooling resolves the playwright MCP from a pinned Runtime d
     const manifest = JSON.parse(await readFile(path.join(root, "runtime", "package.json"), "utf8"));
     assert.equal(manifest.dependencies["@playwright/mcp"], "^0.0.86");
 
-    for (const role of ["browser-tester", "smart"]) {
-        const roleSource = await readFile(path.join(root, "agents", "roles", `${role}.toml`), "utf8");
-        const playwrightIndex = roleSource.indexOf("[mcp_servers.playwright]");
-        const section = playwrightIndex === -1 ? roleSource : roleSource.slice(playwrightIndex);
-        const splitIndex = section.indexOf("\n\n");
-        const roleSettings = splitIndex === -1 ? section : section.slice(0, splitIndex);
-        assert.match(roleSettings, /enabled = true/, role);
-        assert.match(roleSettings, /default_tools_approval_mode = "approve"/, role);
-    }
+    for (const role of ["browser-tester", "smart"])
+        assert.equal(readRuleSyncSubagent(path.join(root, SUBAGENTS_SOURCE), role).mcp.playwright?.approval, "approve", role);
 });
 
 test("the user-level MCP servers are self-sufficient, so no repository needs to redeclare them", async () => {
@@ -433,12 +427,9 @@ test("root website research uses native search while Playwright stays role-scope
     assert.equal(Boolean(codexMcpServers(mcp).playwright?.disabled), true);
     assert.equal(Boolean(codexMcpServers(mcp).exa?.disabled), true);
     for (const role of ["docs-researcher", "smart", "orchestrator"]) {
-        const source = await readFile(path.join(root, "agents", "roles", `${role}.toml`), "utf8");
-        assert.match(source, /web_search = false/, role);
-    }
-    for (const role of ["docs-researcher", "smart"]) {
-        const source = await readFile(path.join(root, "agents", "roles", `${role}.toml`), "utf8");
-        assert.match(source, /\[mcp_servers\.exa\]\nenabled = true/, role);
+        const declaration = readRuleSyncSubagent(path.join(root, SUBAGENTS_SOURCE), role);
+        assert.equal(declaration.mcp.exa !== undefined, role !== "orchestrator", role);
+        assert.equal(declaration.webResearch, undefined, role);
     }
 });
 

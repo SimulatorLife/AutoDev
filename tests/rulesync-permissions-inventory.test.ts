@@ -6,6 +6,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { parseJsoncObject } from "@simulatorlife/autodev-data/files";
+import { readRuleSyncSubagents, SUBAGENTS_SOURCE } from "@simulatorlife/autodev-data/rulesync-subagents";
 import { updateAntigravityPermissions } from "@simulatorlife/autodev-runtime/platform/antigravity-settings";
 import { parse } from "smol-toml";
 
@@ -156,7 +157,7 @@ test("the Antigravity permissions file is written for its owner only", () => {
     }
 });
 
-test("Codex Rulesync permissions are consolidated while subagent generation remains deferred", () => {
+test("Codex Rulesync permissions are consolidated and role subagents are never projected", () => {
     assert.equal(read("rulesync.jsonc").includes('"permissions"'), false);
     const rulesyncConfig = readJson("rulesync.jsonc");
     const configuredTargets = rulesyncConfig.targets as Record<string, readonly string[]>;
@@ -166,7 +167,9 @@ test("Codex Rulesync permissions are consolidated while subagent generation rema
     const permissionsDocument = readJson(".rulesync/permissions.jsonc");
     assert.equal(asObject(permissionsDocument.codexcli).base_permission_profile, ":danger-full-access");
     assert.equal(features.has("subagents"), false);
-    assert.equal(existsSync(join(repositoryRoot, ".rulesync", "subagents")), false);
+    const roles = readRuleSyncSubagents(join(repositoryRoot, SUBAGENTS_SOURCE));
+    assert.ok(roles.length > 0, "roles are declared as RuleSync subagents");
+    for (const role of roles) assert.match(read(role.path), /^targets: \[\]$/mu, `${role.name} must not be projected`);
 
     const contract = readJson("config/execution-contract.json");
     const providers = asObject(contract.providers);

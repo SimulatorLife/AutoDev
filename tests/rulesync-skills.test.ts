@@ -18,6 +18,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { parseJsoncObject } from "@simulatorlife/autodev-data/files";
+import { readRuleSyncSubagents, SUBAGENTS_SOURCE } from "@simulatorlife/autodev-data/rulesync-subagents";
 import { staleUserSkillLinks } from "@simulatorlife/autodev-runtime/platform/install-materializer";
 import { userLevelSkills } from "@simulatorlife/autodev-runtime/platform/user-level-skills";
 
@@ -461,13 +462,9 @@ test("every skill a role enables is installed at user level", () => {
     // them got no skill. The user-level set now comes from each skill's
     // frontmatter; this pins that every enabled skill is in it.
     const userLevel = new Set(userLevelSkills(sourceRoot));
-    const rolesRoot = join(repositoryRoot, "agents", "roles");
     const enabled = new Map<string, string[]>();
-    const roleFiles = readdirSync(rolesRoot).filter((file) => file.endsWith(".toml"));
-    for (const file of roleFiles) {
-        const matches = readFileSync(join(rolesRoot, file), "utf8").matchAll(/name = "([^"]+)"\s*\nenabled = true/gu);
-        for (const match of matches) enabled.set(match[1]!, [...(enabled.get(match[1]!) ?? []), file]);
-    }
+    for (const role of readRuleSyncSubagents(join(repositoryRoot, SUBAGENTS_SOURCE)))
+        for (const skill of role.skills) enabled.set(skill, [...(enabled.get(skill) ?? []), role.name]);
     assert.ok(enabled.size > 0, "roles enable skills");
     for (const [skill, roles] of enabled) assert.ok(userLevel.has(skill), `${skill} (enabled by ${roles.join(", ")}) is not installed at user level`);
 });

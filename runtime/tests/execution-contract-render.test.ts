@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -7,94 +7,124 @@ import test from "node:test";
 import { renderExecutionContract } from "../src/config/render-execution-contract.ts";
 
 /**
+The temporary roots this file created, removed when the file's tests end.
+
+A fixture that makes a directory owns it: nothing outside this file reads it,
+and a test run leaves the temporary directory as it found it.
+*/
+const createdRoots: string[] = [];
+
+test.after(() => {
+    for (const root of createdRoots) rmSync(root, { recursive: true, force: true });
+});
+
+/**
 The execution contract's own tests.
 
-The contract is the projection of the role declarations, and the sandbox a
-role declares is one of the things it projects. It used to project a
-boolean, which could say only "read-only" or "not read-only" and so
-reported every unrestricted role as a workspace-write one.
+The contract is the projection of the role declarations: the `autodev`
+section of each role's RuleSync subagent under `.rulesync/subagents/`.
 */
 
 interface Fixture {
-    readonly rolesDirectory: string;
+    readonly subagentsDirectory: string;
     readonly contractPath: string;
     readonly rootConfigPath: string;
 }
 
-/**
-A contract template with the shape the renderer reads.
+const CONTRACT_TEMPLATE = { version: 1, roles: {}, providers: {} };
 
-The renderer reads the roles from the role files and the template for the
-rest, so the template carries the per-role facts the role files do not:
-the role-scoped MCP grants and the web-research declaration.
+/**
+One role subagent: standard RuleSync frontmatter, the AutoDev section, and
+the role's static prompt.
 */
-const CONTRACT_TEMPLATE = {
-    version: 1,
-    roles: {
-        orchestrator: {
-            roleScopedMcp: [],
-            webResearch: { search: true, fetch: true }
-        },
-        smart: {
-            roleScopedMcp: [],
-            webResearch: { search: true, fetch: true }
-        },
-        "docs-researcher": {
-            roleScopedMcp: [],
-            webResearch: { search: true, fetch: true }
-        },
-        explorer: { roleScopedMcp: [] },
-        default: { roleScopedMcp: [] }
-    },
-    providers: {}
-};
+function subagent(name: string, autodev: string): string {
+    return `---\nname: ${name}\ndescription: The ${name} role.\ntargets: []\nautodev:\n${autodev}---\n\nYou are the ${name} role.\n`;
+}
 
 /**
-The role files every contract needs.
-
-The renderer requires an orchestrator and the three research roles, and it
-derives `readOnly` from `# role-access: read-only` or `AUTODEV_MCP_READ_ONLY`.
+The roles every contract needs: an orchestrator and the two web-research
+roles, which must be granted `exa`.
 */
 function roleFiles(): Record<string, string> {
     return {
-        orchestrator: '# role-kind: orchestrator\nname = "orchestrator"\n\n[tools]\nweb_search = false\n',
-        smart: 'name = "smart"\n\n[mcp_servers.exa]\nenabled = true\n\n[tools]\nweb_search = false\n',
-        "docs-researcher": '# role-access: read-only\nname = "docs-researcher"\n\n[mcp_servers.exa]\nenabled = true\n\n[tools]\nweb_search = false\n',
-        explorer: '# role-access: read-only\nname = "explorer"\n',
-        default: 'name = "default"\n'
+        orchestrator: subagent("orchestrator", "  kind: orchestrator\n  mcp:\n    lsp: {}\n"),
+        smart: subagent("smart", "  webResearch:\n    optionalMcp: [playwright]\n  mcp:\n    exa: {}\n    playwright: {}\n"),
+        "docs-researcher": subagent("docs-researcher", "  readOnly: true\n  webResearch: {}\n  mcp:\n    exa: {}\n"),
+        explorer: subagent(
+            "explorer",
+            "  readOnly: true\n  skills: [lsp-mcp-server, ccc]\n  reasoning:\n    summary: none\n  mcp:\n    codegraphcontext:\n      approval: approve\n      tools: [find_code]\n      envVars: [HOME]\n    filesystem:\n      approval: approve\n"
+        ),
+        default: subagent("default", "  mcp: {}\n")
     };
 }
 
 function fixture(roles: Record<string, string>): Fixture {
     const root = mkdtempSync(path.join(tmpdir(), "autodev-contract-roles-"));
-    const rolesDirectory = path.join(root, "agents", "roles");
-    mkdirSync(rolesDirectory, { recursive: true });
+    createdRoots.push(root);
+    const subagentsDirectory = path.join(root, ".rulesync", "subagents");
+    mkdirSync(subagentsDirectory, { recursive: true });
     for (const [role, source] of Object.entries(roles)) {
-        writeFileSync(path.join(rolesDirectory, `${role}.toml`), source, "utf8");
+        writeFileSync(path.join(subagentsDirectory, `${role}.md`), source, "utf8");
     }
     const contractPath = path.join(root, "config", "execution-contract.json");
     mkdirSync(path.dirname(contractPath), { recursive: true });
     writeFileSync(contractPath, JSON.stringify(CONTRACT_TEMPLATE), "utf8");
-    // The root config is the portable source: the renderer's second argument.
     const rootConfigPath = path.join(root, "config", "config.autodev.toml");
     writeFileSync(rootConfigPath, '[mcp_servers.lsp]\ncommand = "lsp"\n', "utf8");
-    return { rolesDirectory, contractPath, rootConfigPath };
+    return { subagentsDirectory, contractPath, rootConfigPath };
 }
 
-test("a role's readOnly capability flag is projected from role access declarations", () => {
-    const options = fixture(roleFiles());
-    const contract = renderExecutionContract(options.rolesDirectory, options.rootConfigPath, options.contractPath);
-    assert.equal(contract.roles.orchestrator?.readOnly, false);
+function render(options: Fixture): ReturnType<typeof renderExecutionContract> {
+    return renderExecutionContract(options.subagentsDirectory, options.rootConfigPath, options.contractPath);
+}
+
+test("a role's kind and capability flags are projected from its subagent declaration", () => {
+    const contract = render(fixture(roleFiles()));
+    assert.equal(contract.roles.orchestrator?.kind, "orchestrator");
+    assert.equal(contract.roles.explorer?.kind, "leaf");
     assert.equal(contract.roles.explorer?.readOnly, true);
     assert.equal(contract.roles["docs-researcher"]?.readOnly, true);
     assert.equal(contract.roles.default?.readOnly, false);
+    assert.equal(contract.roles.default?.shell, true);
+    assert.equal(contract.roles.default?.hooks, true);
 });
 
-test("a role carrying AUTODEV_MCP_READ_ONLY in filesystem env_vars projects readOnly = true", () => {
+test("MCP grants are flattened into the contract's per-server maps in canonical order", () => {
+    const explorer = render(fixture(roleFiles())).roles.explorer;
+    assert.deepEqual(explorer?.mcp, ["filesystem", "codegraphcontext"]);
+    assert.deepEqual(explorer?.mcpTools, { codegraphcontext: ["find_code"] });
+    assert.deepEqual(explorer?.mcpApprovalMode, { codegraphcontext: "approve", filesystem: "approve" });
+    assert.deepEqual(explorer?.mcpEnvVars, { codegraphcontext: ["HOME"] });
+    assert.deepEqual(explorer?.skills, ["ccc", "lsp-mcp-server"]);
+    assert.deepEqual(explorer?.reasoning, { summary: "none" });
+});
+
+test("web research is projected with the role's optional MCP servers", () => {
+    const contract = render(fixture(roleFiles()));
+    assert.deepEqual(contract.roles.smart?.webResearch, { search: true, fetch: true, optionalMcp: ["playwright"] });
+    assert.deepEqual(contract.roles["docs-researcher"]?.webResearch, { search: true, fetch: true, optionalMcp: [] });
+    assert.equal(contract.roles.explorer?.webResearch, undefined);
+});
+
+test("a web-research role without exa is refused", () => {
+    const options = fixture({ ...roleFiles(), smart: subagent("smart", "  mcp:\n    lsp: {}\n") });
+    assert.throws(() => render(options), /role 'smart' must enable the 'exa' MCP server/u);
+});
+
+test("the orchestrator must be declared with kind orchestrator", () => {
+    const options = fixture({ ...roleFiles(), orchestrator: subagent("orchestrator", "  mcp:\n    lsp: {}\n") });
+    assert.throws(() => render(options), /orchestrator declaration with kind orchestrator/u);
+});
+
+test("an orchestrator grant the root config does not declare is refused", () => {
+    const options = fixture({ ...roleFiles(), orchestrator: subagent("orchestrator", "  kind: orchestrator\n  mcp:\n    github: {}\n") });
+    assert.throws(() => render(options), /root config does not declare: github/u);
+});
+
+test("a role projected to a native provider subagent surface is refused", () => {
     const options = fixture({
         ...roleFiles(),
-        explorer: 'name = "explorer"\n\n[mcp_servers.filesystem]\nenabled = true\nenv_vars = ["AUTODEV_MCP_READ_ONLY"]\n'
+        explorer: subagent("explorer", "  readOnly: true\n").replace("targets: []", "targets: [claudecode]")
     });
-    const contract = renderExecutionContract(options.rolesDirectory, options.rootConfigPath, options.contractPath);
-    assert.equal(contract.roles.explorer?.readOnly, true);
+    assert.throws(() => render(options), /must declare `targets: \[\]`/u);
 });

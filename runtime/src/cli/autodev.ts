@@ -1,15 +1,15 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 import {
     ConfigError,
     parseArgs,
-    renderAgentDirectory,
     renderExecutionContract,
     requiredArg,
     runBridgeMcpCatalogue,
     runExecutionContract
 } from "@simulatorlife/autodev-runtime/config";
+import { SUBAGENTS_SOURCE } from "@simulatorlife/autodev-data/rulesync-subagents";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
@@ -43,12 +43,11 @@ The render vocabulary, owned here and consumed by validation, help, and
 errors. The dispatch is a `switch` over these values rather than a narrowing
 guard, so this list is what `default` rejects against.
 */
-export const RENDER_TARGETS = ["agents", "contract", "mcp"] as const;
+export const RENDER_TARGETS = ["contract", "mcp"] as const;
 
 const repositoryRoot = path.resolve(resolveRuntimeSourceRoot(import.meta.dirname));
 const defaults = {
-    agents: path.join(repositoryRoot, "agents/roles"),
-    prompts: path.join(repositoryRoot, "agents/prompts"),
+    subagents: path.join(repositoryRoot, SUBAGENTS_SOURCE),
     mcp: path.join(repositoryRoot, ".rulesync/mcp.jsonc"),
     rootConfig: path.join(repositoryRoot, ".rulesync/mcp.jsonc"),
     contract: path.join(repositoryRoot, "config/execution-contract.json")
@@ -61,8 +60,7 @@ function assertPath(target: string, label: string): void {
 function checkRepository(): number {
     requireSupportedNodeRuntime(repositoryRoot);
     for (const [label, target] of [
-        ["agent sources", defaults.agents],
-        ["prompt sources", defaults.prompts],
+        ["role subagents", defaults.subagents],
         ["execution contract", defaults.contract],
         ["portable configuration", defaults.rootConfig]
     ] as const)
@@ -76,28 +74,6 @@ function checkRepository(): number {
     }
     writeLine(`AutoDev check passed on Node ${process.versions.node}`);
     return 0;
-}
-
-function checkRenderedFiles(sourceDirectory: string, promptDirectory: string, outputDirectory: string, mcpSource: string): number {
-    if (!existsSync(outputDirectory)) {
-        writeErrorLine(`agent render output is missing: ${outputDirectory}`);
-        return 1;
-    }
-    const temporary = mkdtempSync(path.join(outputDirectory, ".autodev-render-check-"));
-    try {
-        const expected = renderAgentDirectory(sourceDirectory, promptDirectory, temporary, mcpSource);
-        for (const source of expected) {
-            const target = path.join(outputDirectory, source.slice(temporary.length + 1));
-            if (!existsSync(target) || readFileSync(source, "utf8") !== readFileSync(target, "utf8")) {
-                writeErrorLine(`agent render drift detected: ${target}`);
-                return 1;
-            }
-        }
-        writeLine(`agent render check passed for ${expected.length} role files`);
-        return 0;
-    } finally {
-        rmSync(temporary, { recursive: true, force: true });
-    }
 }
 
 /**
@@ -117,22 +93,13 @@ fails the suite instead of silently falling through to `default`.
 function renderCommand(kind: string, argv: string[]): number {
     const { values, flags } = parseArgs(argv);
     switch (kind) {
-        case "agents": {
-            const sourceDirectory = values["source-dir"] ?? defaults.agents;
-            const promptDirectory = values["prompt-dir"] ?? defaults.prompts;
-            const mcpSource = requiredArg(values, "mcp-source");
-            const outputDirectory = requiredArg(values, "output-dir");
-            return flags.has("check")
-                ? checkRenderedFiles(sourceDirectory, promptDirectory, outputDirectory, mcpSource)
-                : (renderAgentDirectory(sourceDirectory, promptDirectory, outputDirectory, mcpSource), 0);
-        }
         case "contract": {
-            const sourceDirectory = values["source-dir"] ?? defaults.agents;
+            const subagentsDirectory = values["subagents-dir"] ?? defaults.subagents;
             const rootConfig = values["root-config"] ?? defaults.rootConfig;
             const contract = values.contract ?? defaults.contract;
             const output = requiredArg(values, "output");
             if (flags.has("check")) {
-                const expected = `${JSON.stringify(renderExecutionContract(sourceDirectory, rootConfig, contract), null, 2)}\n`;
+                const expected = `${JSON.stringify(renderExecutionContract(subagentsDirectory, rootConfig, contract), null, 2)}\n`;
                 if (!existsSync(output) || readFileSync(output, "utf8") !== expected) {
                     writeErrorLine(`execution contract drift detected: ${output}`);
                     return 1;
@@ -140,7 +107,7 @@ function renderCommand(kind: string, argv: string[]): number {
                 writeLine(`execution contract check passed: ${output}`);
                 return 0;
             }
-            return runExecutionContract(sourceDirectory, rootConfig, contract, output);
+            return runExecutionContract(subagentsDirectory, rootConfig, contract, output);
         }
         case "mcp": {
             const source = requiredArg(values, "mcp-source");
@@ -183,13 +150,9 @@ const COMMAND_ROWS: readonly (readonly [string, string])[] = [
 ];
 
 const RENDER_ARGUMENTS: Record<(typeof RENDER_TARGETS)[number], { readonly required: string; readonly optional: string }> = {
-    agents: {
-        required: "--mcp-source <toml> --output-dir <dir>",
-        optional: "[--source-dir <dir>] [--prompt-dir <dir>] [--check]"
-    },
     contract: {
         required: "--output <file>",
-        optional: "[--source-dir <dir>] [--root-config <file>] [--contract <file>] [--check]"
+        optional: "[--subagents-dir <dir>] [--root-config <file>] [--contract <file>] [--check]"
     },
     mcp: {
         required: "--mcp-source <toml> --output <file>",
@@ -212,9 +175,8 @@ function usage(): void {
                 const { required, optional } = RENDER_ARGUMENTS[target];
                 return [`    ${target} ${required}`, `      ${optional}`];
             }),
-            "    Defaults (checkout-relative): --source-dir agents/roles,",
-            "      --prompt-dir agents/prompts, --root-config config/config.autodev.toml,",
-            "      --contract config/execution-contract.json.",
+            `    Defaults (checkout-relative): --subagents-dir ${SUBAGENTS_SOURCE},`,
+            "      --root-config .rulesync/mcp.jsonc, --contract config/execution-contract.json.",
             "",
             'Lease arguments (after "lease"):',
             "    list",

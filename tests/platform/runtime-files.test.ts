@@ -24,7 +24,7 @@ const repositoryRoot = fileURLToPath(new URL("../../", import.meta.url));
 
 test("runtime targets preserve relative depth for scripts and source files", () => {
     assert.equal(runtimeTarget("scripts/openlit/apply-patches.sh", "/runtime"), "/runtime/hooks/openlit/apply-patches.sh");
-    assert.equal(runtimeTarget("agents/prompts/base.md", "/runtime"), "/runtime/agents/prompts/base.md");
+    assert.equal(runtimeTarget("config/execution-contract.json", "/runtime"), "/runtime/config/execution-contract.json");
     for (const platformSource of [
         "runtime/src/platform/host-arch.ts",
         "runtime/src/platform/macos/launchagent.ts",

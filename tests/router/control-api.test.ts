@@ -21,6 +21,7 @@ import {
     type ProviderRoleAssignment
 } from "@simulatorlife/autodev-core";
 import { GithubActionsAdapter, RuleSyncRepository } from "@simulatorlife/autodev-data";
+import { parseRuleSyncSubagent } from "@simulatorlife/autodev-data/rulesync-subagents";
 import {
     CONTROL_API_PATHS,
     type ControlApiRequestOptions,
@@ -2228,14 +2229,14 @@ test("an agent detail whose role prompt could not be read does not publish an em
         // The role's prompt is there and is not a regular file, so it cannot be
         // read as a prompt. The detail used to publish an empty string for it,
         // which claimed the prompt was read and held nothing.
-        mkdirSync(join(repositoryRoot, "agents", "prompts", "roles", "reviewer.md"), {
+        mkdirSync(join(repositoryRoot, ".rulesync", "subagents", "reviewer.md"), {
             recursive: true
         });
         const detail = await call("GET", `${CONTROL_API_PATHS.agents}/reviewer`, { actor: "viewer-a" }, { repositoryRoot });
         assert.equal(detail.response.statusCode, 200);
         assert.equal(detail.body.systemPrompt, null);
         // The path is still published: the prompt is there, nobody could read it.
-        assert.equal(detail.body.promptPath, "agents/prompts/roles/reviewer.md");
+        assert.equal(detail.body.promptPath, ".rulesync/subagents/reviewer.md");
         // The canonical revision of a prompt nobody could read is not known, and a
         // digest of nothing is an identity that names no prompt.
         assert.equal(detail.body.reconciliation.status.desiredGeneration, null);
@@ -3042,8 +3043,8 @@ test("the prompts catalogue says when its role prompts were not read", async () 
         // prompts is not known. It used to be published as an empty list, which
         // claimed the repository holds no role prompt -- a claim about the read
         // rather than about the repository.
-        const rolesPath = join(repositoryRoot, "agents", "prompts", "roles");
-        mkdirSync(join(repositoryRoot, "agents", "prompts"), { recursive: true });
+        const rolesPath = join(repositoryRoot, ".rulesync", "subagents");
+        mkdirSync(join(repositoryRoot, ".rulesync"), { recursive: true });
         await writeFileSync(rolesPath, "not a directory\n");
         const unreadable = await call("GET", CONTROL_API_PATHS.prompts, { actor: "viewer-a" }, options);
         assert.equal(unreadable.response.statusCode, 200);
@@ -3298,7 +3299,8 @@ test("Control API prompt detail serves an unshadowed role prompt from its canoni
         const rolePromptPath = join(process.cwd(), rolePrompt.path);
         const rolePromptContent = readFileSync(rolePromptPath, "utf8");
         assert.equal(detail.body.content, rolePromptContent);
-        assert.equal(detail.body.preview, detail.body.content);
+        // The preview is the role's prompt: the declaration's body, without its frontmatter.
+        assert.equal(detail.body.preview, parseRuleSyncSubagent(rolePrompt.role, rolePromptContent).prompt);
     } finally {
         restoreEnvironment(saved);
     }

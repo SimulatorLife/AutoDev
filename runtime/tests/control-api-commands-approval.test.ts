@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,6 +8,18 @@ import test from "node:test";
 
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { responseRecorder } from "./support/control-api-harness.ts";
+
+/**
+The temporary roots this file created, removed when the file's tests end.
+
+A fixture that makes a directory owns it: nothing outside this file reads it,
+and a test run leaves the temporary directory as it found it.
+*/
+const createdRoots: string[] = [];
+
+test.after(() => {
+    for (const root of createdRoots) rmSync(root, { recursive: true, force: true });
+});
 
 /**
 The Commands backend serves an operator-approved catalogue, and the approval
@@ -74,6 +86,7 @@ function harness(
     } = {}
 ): Harness {
     const root = mkdtempSync(join(tmpdir(), "autodev-commands-approval-"));
+    createdRoots.push(root);
     const repositoryRoot = join(root, "repo");
     const autodevHome = join(root, "autodev");
     const codexHome = join(root, "codex");
@@ -97,7 +110,8 @@ function harness(
         "utf8"
     );
     writeFileSync(join(repositoryRoot, "config", "commands.json"), `${JSON.stringify(options.proposal ?? CATALOGUE, null, 2)}\n`, "utf8");
-    for (const home of options.approvedHomes ?? []) {
+    const approvedHomes = options.approvedHomes ?? [];
+    for (const home of approvedHomes) {
         const homePath = home === "autodev" ? autodevHome : codexHome;
         mkdirSync(join(homePath, "config"), { recursive: true });
         writeFileSync(join(homePath, "config", "commands.json"), options.approvedContent ?? `${JSON.stringify(CATALOGUE, null, 2)}\n`, "utf8");

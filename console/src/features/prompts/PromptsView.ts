@@ -336,7 +336,7 @@ export function PromptsView({
             React.createElement(StatCard, {
                 title: "Agent Role Prompts",
                 value: counts.rolePrompts,
-                subtitle: "agents/prompts/roles"
+                subtitle: ".rulesync/subagents"
             }),
             React.createElement(StatCard, {
                 title: "Authority",

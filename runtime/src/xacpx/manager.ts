@@ -70,8 +70,7 @@ import { resolveChatgptMcpApp } from "@simulatorlife/autodev-runtime/shared/open
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { classifyCliLimit, LIMIT_SOURCE_REPORTED, type ProviderLimit } from "@simulatorlife/autodev-runtime/shared/provider-limits";
 import { COPILOT_DEFAULT_MODEL } from "@simulatorlife/autodev-runtime/shared/provider-model-ids";
-import { composeRoleSystemPrompt } from "@simulatorlife/autodev-runtime/shared/role-prompts";
-import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
+import { roleSystemPrompt } from "@simulatorlife/autodev-runtime/shared/role-subagents";
 import {
     isDisabledNativeDelegationTool,
     isDisabledNativeWebTool,
@@ -729,17 +728,6 @@ export function validateDelegatedWorkspace(cwd: string, authorizedWorkspaceRoot?
         }
     }
     return resolvedCwd;
-}
-
-/**
-Compose the canonical leaf and role-specific system prompt for a delegated role
-from `agents/prompts/`, delegating to the single shared prompt composer.
-*/
-export function renderRoleSystemPrompt(
-    role: string,
-    repositoryRoot: string = resolveRuntimeSourceRoot(import.meta.dirname, process.env.AUTODEV_REPO_ROOT)
-): string {
-    return composeRoleSystemPrompt(role, repositoryRoot);
 }
 
 /**
@@ -1592,7 +1580,7 @@ export class XacpxSessionManager {
             throw new Error(`Unknown agent role '${request.role}'.`);
         }
         const cwd = request.authorizedWorkspaceRoot ? validateDelegatedWorkspace(request.cwd, request.authorizedWorkspaceRoot) : request.cwd;
-        const systemPrompt = request.systemPrompt.trim() || renderRoleSystemPrompt(role);
+        const systemPrompt = request.systemPrompt.trim() || roleSystemPrompt(role);
         const existing = this.pins.get(request.sessionId);
         if (existing && (existing.cwd !== cwd || existing.parentSessionId !== (request.parentSessionId ?? null))) {
             throw new Error("Pinned session workspace or parent identity cannot change.");

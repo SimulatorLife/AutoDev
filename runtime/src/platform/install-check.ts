@@ -3,12 +3,13 @@ import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 
 import {
-    renderAgentDirectory,
     renderBridgeMcpCatalogue,
     renderExecutionContract,
     runBridgeMcpCatalogue,
     runCompose
 } from "@simulatorlife/autodev-runtime/config";
+import { SUBAGENTS_SOURCE } from "@simulatorlife/autodev-data/rulesync-subagents";
+import { renderUserInstructions, userInstructionTarget } from "./user-instructions.ts";
 import { MCODE_MANAGED_REGION } from "@simulatorlife/autodev-runtime/shared/acp-executors";
 import { autodevHome } from "@simulatorlife/autodev-runtime/shared/autodev-home";
 import { listBundledPlugins } from "@simulatorlife/autodev-runtime/shared/bundled-plugins";
@@ -54,9 +55,7 @@ import {
     OBSOLETE_HOOKS,
     OBSOLETE_LAUNCH,
     OBSOLETE_PATHS,
-    PROMPT_ROLES,
     renderCodexUserHooks,
-    ROLES,
     RULES,
     RUNTIME_MODULES,
     runtimeSourceTree,
@@ -243,7 +242,6 @@ interface RunInstallPaths {
     hooks: string;
     userSkills: string;
     rules: string;
-    agents: string;
     prompts: string;
 }
 
@@ -258,7 +256,6 @@ function resolveRunInstallPaths(overrides: InstallCheckOptions): RunInstallPaths
         hooks: path.join(codexHome, "hooks"),
         userSkills: path.join(home, ".agents", "skills"),
         rules: path.join(codexHome, "rules"),
-        agents: path.join(codexHome, "agents"),
         prompts: path.join(codexHome, "prompts")
     };
 }
@@ -331,15 +328,6 @@ function checkRuntimeAndOt(paths: RunInstallPaths, failures: { value: number }):
     check(`runtime ${RUNTIME_SOURCE_LINK}/node_modules is the protected dependency closure`, sourceGeneration.nodeModules, failures);
     check("no checkout node_modules link under the Runtime home", !isSymlinkPath(path.join(paths.codexHome, "node_modules")), failures);
     checkRouterGenerations(paths, failures);
-    for (const role of PROMPT_ROLES)
-        check(
-            `prompt role ${role}`,
-            doesRuntimeFileMatch(
-                path.join(paths.repositoryRoot, `agents/prompts/roles/${role}.md`),
-                runtimeTarget(`agents/prompts/roles/${role}.md`, paths.codexHome, paths.hooks)
-            ),
-            failures
-        );
 }
 
 function checkRouterGenerations(paths: RunInstallPaths, failures: { value: number }): void {
@@ -497,13 +485,17 @@ function checkProfiles(paths: RunInstallPaths, failures: { value: number }): voi
         failures
     );
     check("Codex hooks.json (user level only)", areCodexUserHooksCurrent(paths), failures);
+    for (const [relative, content] of renderUserInstructions(paths.repositoryRoot)) {
+        const installed = userInstructionTarget(relative, paths.home, paths.codexHome);
+        check(`user-level agent instructions ${installed}`, isRegularFileWithContent(installed, content), failures);
+    }
 }
 
 function checkPortableConfig(paths: RunInstallPaths, failures: { value: number }): void {
     check("hook trust state", isHookTrustValid(path.join(paths.codexHome, USER_CONFIG_FILE), paths.codexHome, paths.repositoryRoot), failures);
 }
 
-function checkUserConfigAndAgents(
+function checkUserConfigAndContract(
     paths: RunInstallPaths,
     projection: ReturnType<typeof createCodexMcpSource>,
     permissionsProjection: ReturnType<typeof createCodexPermissionsSource>,
@@ -514,7 +506,7 @@ function checkUserConfigAndAgents(
         runCompose(
             path.join(paths.repositoryRoot, "config/config.autodev.toml"),
             projection.source,
-            path.join(paths.repositoryRoot, "agents/roles/orchestrator.toml"),
+            path.join(paths.repositoryRoot, SUBAGENTS_SOURCE, "orchestrator.md"),
             path.join(paths.codexHome, USER_CONFIG_FILE),
             path.join(paths.codexHome, USER_CONFIG_FILE),
             true,
@@ -525,21 +517,8 @@ function checkUserConfigAndAgents(
         ) === 0,
         failures
     );
-    const rendered = mkdtempSync(path.join(tmpdir(), "autodev-check-agents-"));
-    try {
-        renderAgentDirectory(
-            path.join(paths.repositoryRoot, "agents/roles"),
-            path.join(paths.repositoryRoot, "agents/prompts"),
-            rendered,
-            projection.source
-        );
-        for (const role of ROLES)
-            check(`agent ${role}`, doesRuntimeFileMatch(path.join(rendered, `${role}.toml`), path.join(paths.agents, `${role}.toml`)), failures);
-    } finally {
-        rmSync(rendered, { recursive: true, force: true });
-    }
     const canonicalMcpSource = path.join(paths.repositoryRoot, ".rulesync", "mcp.jsonc");
-    const expectedContract = `${JSON.stringify(renderExecutionContract(path.join(paths.repositoryRoot, "agents/roles"), canonicalMcpSource, path.join(paths.repositoryRoot, "config/execution-contract.json")), null, 2)}\n`;
+    const expectedContract = `${JSON.stringify(renderExecutionContract(path.join(paths.repositoryRoot, SUBAGENTS_SOURCE), canonicalMcpSource, path.join(paths.repositoryRoot, "config/execution-contract.json")), null, 2)}\n`;
     check(
         "execution contract",
         existsSync(path.join(paths.repositoryRoot, "config/execution-contract.json")) &&
@@ -568,6 +547,14 @@ Codex loads `$CODEX_HOME/hooks.json` and the project's `.codex/hooks.json`;
 the user-level file must match a fresh render and the repository must not
 carry a second copy that would run every hook twice.
 */
+function isRegularFileWithContent(filePath: string, content: string): boolean {
+    try {
+        return lstatSync(filePath).isFile() && readFileSync(filePath, "utf8") === content;
+    } catch {
+        return false;
+    }
+}
+
 function areCodexUserHooksCurrent(paths: RunInstallPaths): boolean {
     const installed = path.join(paths.codexHome, "hooks.json");
     try {
@@ -904,7 +891,7 @@ export function runInstallCheck(overrides: InstallCheckOptions = {}): number {
         checkScripts(paths, failures);
         checkProfiles(paths, failures);
         checkPortableConfig(paths, failures);
-        checkUserConfigAndAgents(paths, projection, permissionsProjection, failures);
+        checkUserConfigAndContract(paths, projection, permissionsProjection, failures);
         checkRulesync(paths, failures);
         checkOtelIngress(paths, failures);
         checkClaudeCodeTelemetry(paths, failures);

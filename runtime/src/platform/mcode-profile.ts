@@ -11,7 +11,8 @@ profile. Every artifact is produced by stock RuleSync targets reading the
 canonical `.rulesync/` sources; nothing here renders provider syntax by
 hand:
 
-- `AGENTS.md` -- the canonical rule projection (`agentsmd`).
+- `AGENTS.md` -- the user-level agent instructions every provider receives
+  (`user-instructions.ts`).
 - `hooks.json` -- the canonical hook projection (`claudecode`), in the
   Claude hook envelope MiniMax Code parses for user hooks. The document
   carries `enabled: true`, because MiniMax Code keeps user hooks off
@@ -67,6 +68,7 @@ import { CANONICAL_TO_MCODE_TOOL_NAMES } from "@simulatorlife/autodev-runtime/sh
 
 import { isRecord } from "../shared/core-contract.ts";
 import { runRulesyncGenerate } from "./runtime-files.ts";
+import { renderUserAgentsMd } from "./user-instructions.ts";
 
 const PROFILE_INSTRUCTIONS_FILE = "AGENTS.md";
 const PROFILE_HOOKS_FILE = "hooks.json";
@@ -361,14 +363,8 @@ export function renderMcodeProfileArtifacts(options: { readonly repositoryRoot: 
     const home = options.home ?? process.env.HOME?.trim() ?? homedir();
     const temporary = mkdtempDisposableSync(path.join(tmpdir(), "autodev-mcode-rulesync-"));
     try {
-        const rulesRoot = path.join(temporary.path, "rules");
         const claudeRoot = path.join(temporary.path, "claude");
-        generateInto(repositoryRoot, rulesRoot, ["agentsmd"], ["rules"]);
         generateInto(repositoryRoot, claudeRoot, ["claudecode"], ["hooks", "permissions"]);
-        const agentsMdPath = path.join(rulesRoot, PROFILE_INSTRUCTIONS_FILE);
-        if (!existsSync(agentsMdPath)) {
-            throw new Error(`RuleSync did not generate the MiniMax Code instructions: ${agentsMdPath}`);
-        }
         const settingsPath = path.join(claudeRoot, CLAUDE_SETTINGS_RELATIVE);
         if (!existsSync(settingsPath)) {
             throw new Error(`RuleSync did not generate the MiniMax Code hook projection: ${settingsPath}`);
@@ -383,7 +379,7 @@ export function renderMcodeProfileArtifacts(options: { readonly repositoryRoot: 
         const deny = renderMcodeDenyEntries(permissions, home);
         const mcpServers = renderOperatorGatewayMcpServers(repositoryRoot);
         return {
-            agentsMd: readFileSync(agentsMdPath, "utf8"),
+            agentsMd: renderUserAgentsMd(repositoryRoot),
             hooks: mcodeHooks,
             deny,
             mcpServers,

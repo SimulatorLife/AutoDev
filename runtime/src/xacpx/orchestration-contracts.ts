@@ -67,6 +67,10 @@ export const xacpxTaskRecordSchema = z
         cancelRequestedAt: z.string().optional(),
         cancelCompletedAt: z.string().optional(),
         groupId: z.string().optional(),
+        // Goal incarnation attested by the gateway when the delegation was
+        // admitted. `null`: admitted with no active goal. Absent: never
+        // observed (legacy record or a delegation without live attestation).
+        goalId: z.string().uuid().nullable().optional(),
         ephemeralWorkerSession: z.boolean().optional(),
         eventSeq: z.number().int().positive(),
         events: z.array(xacpxTaskEventSchema)

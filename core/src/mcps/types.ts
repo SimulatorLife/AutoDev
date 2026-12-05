@@ -397,6 +397,8 @@ export interface ChatgptGoalOperatorView {
     readonly clearBlockedReason: string | null;
     readonly delegatedWork: {
         readonly totalTasks: number;
+        /** Coordinator tasks whose goal association was never observed (legacy or unattested). */
+        readonly unobservedTasks: number;
         readonly tasks: readonly {
             readonly taskId: string;
             readonly agent: string;

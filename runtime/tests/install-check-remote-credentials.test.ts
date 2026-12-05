@@ -1,10 +1,22 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
 import { checkRemoteBackendCredentials } from "../src/platform/install-check.ts";
+
+/**
+The temporary roots this file created, removed when the file's tests end.
+
+A fixture that makes a directory owns it: nothing outside this file reads it,
+and a test run leaves the temporary directory as it found it.
+*/
+const createdRoots: string[] = [];
+
+test.after(() => {
+    for (const root of createdRoots) rmSync(root, { recursive: true, force: true });
+});
 
 /**
 A canonical declaration that names one remote backend whose credential is
@@ -32,6 +44,7 @@ const DECLARATION = `{
 
 function repositoryFixture(): string {
     const temporary = mkdtempSync(path.join(tmpdir(), "autodev-install-check-credentials-"));
+    createdRoots.push(temporary);
     const root = realpathSync(temporary);
     mkdirSync(path.join(root, ".rulesync"), { recursive: true });
     writeFileSync(path.join(root, ".rulesync", "mcp.jsonc"), DECLARATION, "utf8");

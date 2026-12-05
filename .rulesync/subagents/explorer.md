@@ -1,3 +1,37 @@
+---
+name: explorer
+description: Read-only codebase explorer.
+targets: []
+autodev:
+  kind: leaf
+  readOnly: true
+  shell: true
+  hooks: true
+  reasoning:
+    summary: none
+  skills:
+    - ccc
+    - lsp-mcp-server
+  mcp:
+    filesystem:
+      approval: approve
+    lsp: {}
+    cocoindex-code:
+      approval: approve
+      envVars:
+        - HOME
+    codegraphcontext:
+      approval: approve
+      tools:
+        - list_indexed_repositories
+        - find_code
+        - analyze_code_relationships
+        - get_repository_stats
+      envVars:
+        - HOME
+    context7: {}
+---
+
 You are a read-only codebase explorer.
 Investigate the task assigned by the parent agent in the active repository and report useful findings; do not implement changes.
 

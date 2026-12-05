@@ -8,7 +8,8 @@
   //   (~/.gemini/antigravity-cli/settings.json, merged with dynamic machine-local
   //   workspace read roots `AUTODEV_AGY_READ_ROOTS`).
   // - Per-role capability & read-only enforcement (MCP/tool allowlists,
-  //   shell_tool = false, AUTODEV_MCP_READ_ONLY) remain in `agents/roles/*.toml`
+  //   shell, hooks, read-only) remain in the role subagents
+  //   (`.rulesync/subagents/*.md`, `autodev` section)
   //   -> `config/execution-contract.json` and Runtime hooks/gateway boundaries
   //   (`role-sandbox.ts`, `block-ccc-cli.ts`, `file-surface.ts`, Supergateway)
   //   uniformly across every local and external provider, including ChatGPT.

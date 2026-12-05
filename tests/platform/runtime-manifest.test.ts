@@ -336,7 +336,6 @@ test("configuration tools are Runtime-owned behind a workspace export", () => {
         "cli-args.ts",
         "compose-user-config.ts",
         "config-files.ts",
-        "render-agent-configs.ts",
         "render-bridge-mcp-catalogue.ts",
         "render-execution-contract.ts"
     ];
@@ -608,7 +607,7 @@ test("dead MCP process-registry module is removed", () => {
     assert.equal(existsSync(join(repositoryRoot, "runtime/src/mcp/process-registry.ts")), false);
     assert.equal(existsSync(join(repositoryRoot, "src/router/mcp-process-registry.ts")), false);
     assert.equal(modules.includes("runtime/src/mcp/process-registry.ts"), false);
-    assert.equal(modules.includes("runtime/src/shared/role-prompts.ts"), true);
+    assert.equal(modules.includes("runtime/src/shared/role-subagents.ts"), true);
 });
 
 test("CLI implementations are Runtime-owned behind workspace subpaths", () => {
