@@ -888,7 +888,6 @@ function recordTurnEvent(
     recordCompletedTurn(at, payload, accumulator);
 }
 
-
 function finiteNonNegative(record: unknown, key: string): number {
     if (!isRecord(record)) return 0;
     const value = record[key];

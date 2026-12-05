@@ -30,7 +30,7 @@ What the page rendered for the scope this bar refreshes.
   answers so the page renders the answer. Pending is never an empty answer.
 - `unavailable`: the page's own read failed, and said so.
 */
-export type UsageFreshnessSnapshot = "observed" | "pending" | "unavailable";
+type UsageFreshnessSnapshot = "observed" | "pending" | "unavailable";
 
 export interface UsageFreshnessProperties {
     readonly scope: UsageRefreshScope;

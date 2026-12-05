@@ -230,10 +230,7 @@ test("a session_meta that arrives after other records refolds the rollout with i
         );
         clearThreadTraceCache();
         traceThread(file, { items: false });
-        appendFileSync(
-            file,
-            `${rolloutLine("2026-09-18T22:00:02.000Z", "session_meta", { id: OTHER, session_id: OTHER, cwd: "/tmp/late" })}\n`
-        );
+        appendFileSync(file, `${rolloutLine("2026-09-18T22:00:02.000Z", "session_meta", { id: OTHER, session_id: OTHER, cwd: "/tmp/late" })}\n`);
         const incremental = traceThread(file, { items: false });
         assert.equal(incremental.cwd, "/tmp/late");
         assert.deepEqual(incremental, coldTrace(file));
@@ -269,9 +266,10 @@ test("router events appended or rotated since the last read are read exactly", (
             ["req-late", "req-new", "req-tail"]
         );
         assert.equal(rotated.length, appended.length + 2);
-        assert.deepEqual(readRouterEvents(routerLog, "2026-09-18T21:41:30.000Z", "2026-09-18T21:43:00.000Z").map((row) => row.requestId), [
-            "req-tail"
-        ]);
+        assert.deepEqual(
+            readRouterEvents(routerLog, "2026-09-18T21:41:30.000Z", "2026-09-18T21:43:00.000Z").map((row) => row.requestId),
+            ["req-tail"]
+        );
     } finally {
         cleanup();
     }

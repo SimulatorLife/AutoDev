@@ -94,11 +94,7 @@ from the first byte is visited and `wasResumed` is false. Returns null when
 the file cannot be opened. Lines are split on `\n` only, as `JSON.parse`
 already tolerates a trailing `\r`.
 */
-export function readAppendedLines(
-    file: string,
-    cursor: AppendedLinesCursor | null,
-    visit: (line: string) => void
-): AppendedLinesRead | null {
+export function readAppendedLines(file: string, cursor: AppendedLinesCursor | null, visit: (line: string) => void): AppendedLinesRead | null {
     let fd: number;
     try {
         fd = openSync(file, "r");
