@@ -1,4 +1,5 @@
 import { lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { compareStrings } from "../shared/sorting.ts";
@@ -23,7 +24,7 @@ user's home. RuleSync's global mode writes into whatever home it is given, so
 it renders into a private one and the caller places the files.
 */
 export function renderUserInstructions(repositoryRoot: string): Map<string, string> {
-    const projectedHome = mkdtempSync(path.join(repositoryRoot, ".autodev-instructions-home-"));
+    const projectedHome = mkdtempSync(path.join(tmpdir(), "autodev-instructions-home-"));
     try {
         runRulesyncGenerate(
             repositoryRoot,

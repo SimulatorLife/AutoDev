@@ -405,203 +405,210 @@ test("legacy task records without provenance stay unattributed after recovery", 
     }
 });
 
-test("the gateway signs every admitted delegation and the real XACPX frontend carries it to Router admission", { timeout: 60_000 }, async () => {
-    const home = realpathSync(createShortTemporaryDirectory("adxg-", DAEMON_SOCKET_RESERVED_BYTES));
-    const codexHome = path.join(home, ".codex");
-    const project = path.join(home, "AutoDev");
-    mkdirSync(path.join(project, ".git"), { recursive: true });
-    ensureLocalAdmission(codexHome);
-    const socketPath = path.join(home, "ipc.sock");
-    const journalRoot = xacpxCoordinatorJournalDirectory(codexHome);
-    const ipc = await startXacpxOrchestrationIpcServer({
-        socketPath,
-        repositoryRoot: REPO_ROOT,
-        coordinatorJournalDirectory: journalRoot,
-        // The Router verifies with the installation's own admission secret.
-        env: { ...process.env, HOME: home, CODEX_HOME: codexHome },
-        manager: createScriptedAcpManager(async () => "DONE")
-    });
-    const admission = createGatewayAdmission({
-        repositoryRoot: project,
-        home,
-        codexHome,
-        node: process.execPath,
-        catalogueWorkspace: project,
-        runtimeSource: path.resolve(import.meta.dirname, "../src"),
-        backend: (server) => ({ command: process.execPath, args: [path.join(REPO_ROOT, "runtime/src/mcp/launcher.ts"), server] })
-    });
-    const pool = await startChatgptBackendPool(
-        {
-            version: 1,
-            servers: {
-                "orchestrator.workspace": {
-                    kind: "workspace-control",
-                    server: "workspace",
-                    role: "orchestrator",
-                    tools: [...WORKSPACE_CONTROL_TOOLS]
-                },
-                "orchestrator.xacpx": {
-                    kind: "external-admitted",
-                    server: "xacpx",
-                    role: "orchestrator",
-                    tools: ["delegate_request", "delegate_batch", "peer_delegate", "task_watch", "task_list", "task_get"]
-                }
-            }
-        },
-        {
-            gatewayEnv: {
-                HOME: home,
-                CODEX_HOME: codexHome,
-                PATH: process.env.PATH ?? "/usr/bin:/bin",
-                AUTODEV_REPO_ROOT: REPO_ROOT,
-                XACPX_ORCHESTRATION_SOCKET: socketPath
-            },
-            admission
-        }
-    );
-    const connect = async (name: string) => {
-        const client = new Client({ name: `execution-context-${name}`, version: "1.0.0" });
-        await client.connect(
-            new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${pool.port}/mcp/orchestrator.${name}`), {
-                requestInit: { headers: { Authorization: `Bearer ${pool.token}` } }
-            })
-        );
-        return client;
-    };
-    const workspace = await connect("workspace");
-    const xacpx = await connect("xacpx");
-    const meta = { "openai/session": "execution-context-conversation" };
-    try {
-        const call = async (name: string, arguments_: Record<string, unknown>) => {
-            const result = await workspace.callTool({ name, arguments: arguments_, _meta: meta });
-            assert.notEqual(result.isError, true, JSON.stringify(result));
-            return result.structuredContent as Record<string, any>;
-        };
-        const goal = async () => (await call("get_goal", {})) as { revision: number; goal: { id: string } | null };
-        await call("set_workspace", { workspace: project });
-        const binding = readExternalWorkspaceState(codexHome).bindings[0];
-        assert.ok(binding);
-        const coordinator = { coordinatorSession: "" };
-        const tasks = () => {
-            const checkpoint = readGatewayGoalCoordinatorCheckpoint(journalRoot, binding);
-            assert.ok(checkpoint && checkpoint !== "unavailable");
-            coordinator.coordinatorSession = checkpoint.coordinatorSession;
-            return new Map(checkpoint.tasks.map((task) => [task.taskId, task.provenance]));
-        };
-        const settle = async (taskId: string) => {
-            const watched = await xacpx.callTool({ name: "task_watch", arguments: { taskId, timeoutMs: 5000 }, _meta: meta });
-            assert.notEqual(watched.isError, true, JSON.stringify(watched));
-        };
-        const delegateThroughGateway = async (task: string, extraMeta: Record<string, unknown> = {}) => {
-            const result = await xacpx.callTool({
-                name: "delegate_request",
-                arguments: { targetAgent: "explorer", task, workingDirectory: project },
-                _meta: { ...meta, ...extraMeta }
-            });
-            assert.notEqual(result.isError, true, JSON.stringify(result));
-            const { taskId } = result.structuredContent as { taskId: string };
-            await settle(taskId);
-            return taskId;
-        };
-
-        // No goal: confirmed absence, and a caller-supplied context is
-        // replaced by the gateway's own, never forwarded.
-        const beforeGoal = await delegateThroughGateway("BEFORE_GOAL", { [EXECUTION_CONTEXT_META_KEY]: "ctx1.forged.forged" });
-        const conversation = goalBindingDigests(binding).conversation;
-        assert.partialDeepStrictEqual(tasks().get(beforeGoal), { goal: null, conversation, operationIndex: 0 });
-
-        await call("set_goal", {
-            title: "Attribute delegated work",
-            rawCommand: "/goal Attribute delegated work",
-            expectedRevision: 0,
-            idempotencyKey: "execution-context-set",
-            acceptanceCriteria: ["Delegations carry provenance"],
-            requiredChecks: ["test"]
+test(
+    "[host] the gateway signs every admitted delegation and the real XACPX frontend carries it to Router admission",
+    { timeout: 60_000 },
+    async (t) => {
+        const home = realpathSync(createShortTemporaryDirectory("adxg-", DAEMON_SOCKET_RESERVED_BYTES));
+        t.after(() => rmSync(home, { recursive: true, force: true }));
+        const codexHome = path.join(home, ".codex");
+        const project = path.join(home, "AutoDev");
+        mkdirSync(path.join(project, ".git"), { recursive: true });
+        ensureLocalAdmission(codexHome);
+        const socketPath = path.join(home, "ipc.sock");
+        const journalRoot = xacpxCoordinatorJournalDirectory(codexHome);
+        const ipc = await startXacpxOrchestrationIpcServer({
+            socketPath,
+            repositoryRoot: REPO_ROOT,
+            coordinatorJournalDirectory: journalRoot,
+            // The Router verifies with the installation's own admission secret.
+            env: { ...process.env, HOME: home, CODEX_HOME: codexHome },
+            manager: createScriptedAcpManager(async () => "DONE")
         });
-        const first = await goal();
-        assert.ok(first.goal);
-        const underFirst = await delegateThroughGateway("UNDER_FIRST_GOAL");
-        const batch = await xacpx.callTool({
-            name: "delegate_batch",
-            arguments: {
-                tasks: [
-                    { targetAgent: "explorer", task: "BATCH_ONE", workingDirectory: project, parallel: true },
-                    { targetAgent: "explorer", task: "BATCH_TWO", workingDirectory: project, parallel: true }
-                ]
-            },
-            _meta: meta
+        t.after(() => ipc.close());
+        const admission = createGatewayAdmission({
+            repositoryRoot: project,
+            home,
+            codexHome,
+            node: process.execPath,
+            catalogueWorkspace: project,
+            runtimeSource: path.resolve(import.meta.dirname, "../src"),
+            backend: (server) => ({ command: process.execPath, args: [path.join(REPO_ROOT, "runtime/src/mcp/launcher.ts"), server] })
         });
-        assert.notEqual(batch.isError, true, JSON.stringify(batch));
-        const batchIds = (batch.structuredContent as { tasks: { taskId: string }[] }).tasks.map((entry) => entry.taskId);
-        await Promise.all(batchIds.map(settle));
-        // A native MCP Tasks creation is admitted through the same context.
-        const native = await xacpx.request(
+        const pool = await startChatgptBackendPool(
             {
-                method: "tools/call",
-                params: {
-                    name: "delegate_request",
-                    arguments: { targetAgent: "explorer", task: "NATIVE_TASK", workingDirectory: project },
-                    task: { ttl: 60_000 },
-                    _meta: meta
+                version: 1,
+                servers: {
+                    "orchestrator.workspace": {
+                        kind: "workspace-control",
+                        server: "workspace",
+                        role: "orchestrator",
+                        tools: [...WORKSPACE_CONTROL_TOOLS]
+                    },
+                    "orchestrator.xacpx": {
+                        kind: "external-admitted",
+                        server: "xacpx",
+                        role: "orchestrator",
+                        tools: ["delegate_request", "delegate_batch", "peer_delegate", "task_watch", "task_list", "task_get"]
+                    }
                 }
             },
-            CreateTaskResultSchema
+            {
+                gatewayEnv: {
+                    HOME: home,
+                    CODEX_HOME: codexHome,
+                    PATH: process.env.PATH ?? "/usr/bin:/bin",
+                    AUTODEV_REPO_ROOT: REPO_ROOT,
+                    XACPX_ORCHESTRATION_SOCKET: socketPath
+                },
+                admission
+            }
         );
-        await settle(native.task.taskId);
+        t.after(() => pool.close());
+        const connect = async (name: string) => {
+            const client = new Client({ name: `execution-context-${name}`, version: "1.0.0" });
+            await client.connect(
+                new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${pool.port}/mcp/orchestrator.${name}`), {
+                    requestInit: { headers: { Authorization: `Bearer ${pool.token}` } }
+                })
+            );
+            return client;
+        };
+        const workspace = await connect("workspace");
+        const xacpx = await connect("xacpx");
+        const meta = { "openai/session": "execution-context-conversation" };
+        try {
+            const call = async (name: string, arguments_: Record<string, unknown>) => {
+                const result = await workspace.callTool({ name, arguments: arguments_, _meta: meta });
+                assert.notEqual(result.isError, true, JSON.stringify(result));
+                return result.structuredContent as Record<string, any>;
+            };
+            const goal = async () => (await call("get_goal", {})) as { revision: number; goal: { id: string } | null };
+            await call("set_workspace", { workspace: project });
+            const binding = readExternalWorkspaceState(codexHome).bindings[0];
+            assert.ok(binding);
+            const coordinator = { coordinatorSession: "" };
+            const tasks = () => {
+                const checkpoint = readGatewayGoalCoordinatorCheckpoint(journalRoot, binding);
+                assert.ok(checkpoint && checkpoint !== "unavailable");
+                coordinator.coordinatorSession = checkpoint.coordinatorSession;
+                return new Map(checkpoint.tasks.map((task) => [task.taskId, task.provenance]));
+            };
+            const settle = async (taskId: string) => {
+                const watched = await xacpx.callTool({ name: "task_watch", arguments: { taskId, timeoutMs: 5000 }, _meta: meta });
+                assert.notEqual(watched.isError, true, JSON.stringify(watched));
+            };
+            const delegateThroughGateway = async (task: string, extraMeta: Record<string, unknown> = {}) => {
+                const result = await xacpx.callTool({
+                    name: "delegate_request",
+                    arguments: { targetAgent: "explorer", task, workingDirectory: project },
+                    _meta: { ...meta, ...extraMeta }
+                });
+                assert.notEqual(result.isError, true, JSON.stringify(result));
+                const { taskId } = result.structuredContent as { taskId: string };
+                await settle(taskId);
+                return taskId;
+            };
 
-        const afterFirst = tasks();
-        const firstIncarnation = { id: first.goal.id, revision: first.revision };
-        for (const taskId of [underFirst, ...batchIds, native.task.taskId]) {
-            assert.deepEqual(afterFirst.get(taskId)?.goal, firstIncarnation, taskId);
+            // No goal: confirmed absence, and a caller-supplied context is
+            // replaced by the gateway's own, never forwarded.
+            const beforeGoal = await delegateThroughGateway("BEFORE_GOAL", { [EXECUTION_CONTEXT_META_KEY]: "ctx1.forged.forged" });
+            const conversation = goalBindingDigests(binding).conversation;
+            assert.partialDeepStrictEqual(tasks().get(beforeGoal), { goal: null, conversation, operationIndex: 0 });
+
+            await call("set_goal", {
+                title: "Attribute delegated work",
+                rawCommand: "/goal Attribute delegated work",
+                expectedRevision: 0,
+                idempotencyKey: "execution-context-set",
+                acceptanceCriteria: ["Delegations carry provenance"],
+                requiredChecks: ["test"]
+            });
+            const first = await goal();
+            assert.ok(first.goal);
+            const underFirst = await delegateThroughGateway("UNDER_FIRST_GOAL");
+            const batch = await xacpx.callTool({
+                name: "delegate_batch",
+                arguments: {
+                    tasks: [
+                        { targetAgent: "explorer", task: "BATCH_ONE", workingDirectory: project, parallel: true },
+                        { targetAgent: "explorer", task: "BATCH_TWO", workingDirectory: project, parallel: true }
+                    ]
+                },
+                _meta: meta
+            });
+            assert.notEqual(batch.isError, true, JSON.stringify(batch));
+            const batchIds = (batch.structuredContent as { tasks: { taskId: string }[] }).tasks.map((entry) => entry.taskId);
+            await Promise.all(batchIds.map(settle));
+            // A native MCP Tasks creation is admitted through the same context.
+            const native = await xacpx.request(
+                {
+                    method: "tools/call",
+                    params: {
+                        name: "delegate_request",
+                        arguments: { targetAgent: "explorer", task: "NATIVE_TASK", workingDirectory: project },
+                        task: { ttl: 60_000 },
+                        _meta: meta
+                    }
+                },
+                CreateTaskResultSchema
+            );
+            await settle(native.task.taskId);
+
+            const afterFirst = tasks();
+            const firstIncarnation = { id: first.goal.id, revision: first.revision };
+            for (const taskId of [underFirst, ...batchIds, native.task.taskId]) {
+                assert.deepEqual(afterFirst.get(taskId)?.goal, firstIncarnation, taskId);
+            }
+            const [one, two] = batchIds.map((taskId) => afterFirst.get(taskId));
+            assert.equal(one?.operationId, two?.operationId);
+            assert.deepEqual([one?.operationIndex, two?.operationIndex], [0, 1]);
+            assert.notEqual(afterFirst.get(underFirst)?.operationId, afterFirst.get(native.task.taskId)?.operationId);
+
+            // Replacing the goal never moves work admitted under the old one.
+            await call("clear_goal", { expectedRevision: first.revision, idempotencyKey: "execution-context-clear", rawCommand: "/goal clear" });
+            await call("set_goal", {
+                title: "Replacement goal",
+                rawCommand: "/goal Replacement goal",
+                expectedRevision: (await goal()).revision,
+                idempotencyKey: "execution-context-replace",
+                acceptanceCriteria: ["Replacement"],
+                requiredChecks: ["test"]
+            });
+            const second = await goal();
+            assert.ok(second.goal && second.goal.id !== first.goal.id);
+            const underSecond = await delegateThroughGateway("UNDER_SECOND_GOAL");
+            const final = tasks();
+            // A peer request is signed like any other admitted delegation, and is
+            // attributed from its own context, not from its reused target worker.
+            const peerCheckpoint = readGatewayGoalCoordinatorCheckpoint(journalRoot, binding);
+            assert.ok(peerCheckpoint && peerCheckpoint !== "unavailable");
+            const targetWorker = peerCheckpoint.tasks.find((task) => task.taskId === underFirst)?.workerSession;
+            assert.ok(targetWorker);
+            const peer = await xacpx.callTool({
+                name: "peer_delegate",
+                arguments: { targetAlias: targetWorker, task: "PEER_UNDER_SECOND_GOAL", requestId: "peer-under-second" },
+                _meta: { ...meta, [EXECUTION_CONTEXT_META_KEY]: "ctx1.forged.forged" }
+            });
+            assert.notEqual(peer.isError, true, JSON.stringify(peer));
+            const peerCheckpointAfter = readGatewayGoalCoordinatorCheckpoint(journalRoot, binding);
+            assert.ok(peerCheckpointAfter && peerCheckpointAfter !== "unavailable");
+            const peerRecord = peerCheckpointAfter.peers.find((record) => record.requestId === "peer-under-second");
+            assert.partialDeepStrictEqual(peerRecord?.provenance, {
+                goal: { id: second.goal.id, revision: second.revision },
+                conversation,
+                operationIndex: 0
+            });
+            assert.equal(final.get(underSecond)?.goal?.id, second.goal.id);
+            assert.deepEqual(final.get(underFirst)?.goal, firstIncarnation);
+            assert.equal(final.get(beforeGoal)?.goal, null);
+            assert.match(coordinator.coordinatorSession, /^chatgpt:orchestrator:AutoDev:/u);
+        } finally {
+            await workspace.close();
+            await xacpx.close();
+            await pool.close();
+            await ipc.close();
+            rmSync(home, { recursive: true, force: true });
         }
-        const [one, two] = batchIds.map((taskId) => afterFirst.get(taskId));
-        assert.equal(one?.operationId, two?.operationId);
-        assert.deepEqual([one?.operationIndex, two?.operationIndex], [0, 1]);
-        assert.notEqual(afterFirst.get(underFirst)?.operationId, afterFirst.get(native.task.taskId)?.operationId);
-
-        // Replacing the goal never moves work admitted under the old one.
-        await call("clear_goal", { expectedRevision: first.revision, idempotencyKey: "execution-context-clear", rawCommand: "/goal clear" });
-        await call("set_goal", {
-            title: "Replacement goal",
-            rawCommand: "/goal Replacement goal",
-            expectedRevision: (await goal()).revision,
-            idempotencyKey: "execution-context-replace",
-            acceptanceCriteria: ["Replacement"],
-            requiredChecks: ["test"]
-        });
-        const second = await goal();
-        assert.ok(second.goal && second.goal.id !== first.goal.id);
-        const underSecond = await delegateThroughGateway("UNDER_SECOND_GOAL");
-        const final = tasks();
-        // A peer request is signed like any other admitted delegation, and is
-        // attributed from its own context, not from its reused target worker.
-        const peerCheckpoint = readGatewayGoalCoordinatorCheckpoint(journalRoot, binding);
-        assert.ok(peerCheckpoint && peerCheckpoint !== "unavailable");
-        const targetWorker = peerCheckpoint.tasks.find((task) => task.taskId === underFirst)?.workerSession;
-        assert.ok(targetWorker);
-        const peer = await xacpx.callTool({
-            name: "peer_delegate",
-            arguments: { targetAlias: targetWorker, task: "PEER_UNDER_SECOND_GOAL", requestId: "peer-under-second" },
-            _meta: { ...meta, [EXECUTION_CONTEXT_META_KEY]: "ctx1.forged.forged" }
-        });
-        assert.notEqual(peer.isError, true, JSON.stringify(peer));
-        const peerCheckpointAfter = readGatewayGoalCoordinatorCheckpoint(journalRoot, binding);
-        assert.ok(peerCheckpointAfter && peerCheckpointAfter !== "unavailable");
-        const peerRecord = peerCheckpointAfter.peers.find((record) => record.requestId === "peer-under-second");
-        assert.partialDeepStrictEqual(peerRecord?.provenance, {
-            goal: { id: second.goal.id, revision: second.revision },
-            conversation,
-            operationIndex: 0
-        });
-        assert.equal(final.get(underSecond)?.goal?.id, second.goal.id);
-        assert.deepEqual(final.get(underFirst)?.goal, firstIncarnation);
-        assert.equal(final.get(beforeGoal)?.goal, null);
-        assert.match(coordinator.coordinatorSession, /^chatgpt:orchestrator:AutoDev:/u);
-    } finally {
-        await workspace.close();
-        await xacpx.close();
-        await pool.close();
-        await ipc.close();
-        rmSync(home, { recursive: true, force: true });
     }
-});
+);

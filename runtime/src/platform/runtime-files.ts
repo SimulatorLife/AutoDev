@@ -118,7 +118,7 @@ parentPort.on("message", async ({ rulesyncUrl, cwd, home, options, port, signal 
   } catch (error) {
     port.postMessage({
       ok: false,
-      message: errorMessage(error)
+      message: error && typeof error === "object" && "message" in error ? String(error.message) : String(error)
     });
   } finally {
     activeCwd = prevCwd;
@@ -139,7 +139,7 @@ let sharedRulesyncWorker: Worker | null = null;
 
 function getRulesyncWorker(): Worker {
     if (sharedRulesyncWorker === null) {
-        const worker = new Worker(RULESYNC_WORKER_SCRIPT, { eval: true });
+        const worker = new Worker(RULESYNC_WORKER_SCRIPT, { eval: true, execArgv: [] });
         worker.unref();
         worker.on("exit", () => {
             if (sharedRulesyncWorker === worker) sharedRulesyncWorker = null;
@@ -429,11 +429,16 @@ export function runRulesyncGenerate(repositoryRoot: string, options: RulesyncGen
         },
         [port2]
     );
-    Atomics.wait(signal, 0, 0);
+    const waitStatus = Atomics.wait(signal, 0, 0, 60_000);
     const response = receiveMessageOnPort(port1)?.message as { ok: boolean; message?: string } | undefined;
     port1.close();
-    if (!response?.ok) {
-        throw new Error(response?.message ?? "rulesync generate failed");
+    if (waitStatus === "timed-out" || !response) {
+        if (sharedRulesyncWorker === worker) sharedRulesyncWorker = null;
+        void worker.terminate();
+        throw new Error(waitStatus === "timed-out" ? "rulesync generate worker timed out" : "rulesync generate worker exited unexpectedly");
+    }
+    if (!response.ok) {
+        throw new Error(response.message ?? "rulesync generate failed");
     }
 }
 

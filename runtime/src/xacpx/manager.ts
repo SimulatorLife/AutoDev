@@ -48,6 +48,7 @@ import { evaluateOrchestratorToolCall } from "@simulatorlife/autodev-runtime/age
 import { evaluateReadOnlyToolCall, isShellToolName } from "@simulatorlife/autodev-runtime/agents/read-only-policy";
 import { isDisabledNativeFileTool } from "@simulatorlife/autodev-runtime/hooks/file-surface";
 import { COOLDOWNS } from "@simulatorlife/autodev-runtime/router/cooldown";
+import { resolveCommandOnPath } from "../shared/executables.ts";
 import { classifyProviderFailure } from "@simulatorlife/autodev-runtime/router/events";
 import {
     AllocationAttemptRejected,
@@ -819,7 +820,12 @@ Start the executor and wait until it is running. A child that cannot start
 turn instead of an unhandled event that would take the Runtime down.
 */
 async function defaultAcpTransportFactory(launch: AcpProviderLaunchSpec, receipt?: number, diagnostics?: number): Promise<AcpTransportConnection> {
-    if (!path.isAbsolute(launch.command) || !existsSync(launch.command)) {
+    const resolvedExecutable = path.isAbsolute(launch.command)
+        ? existsSync(launch.command)
+            ? launch.command
+            : null
+        : resolveCommandOnPath(launch.command, launch.env ?? process.env);
+    if (!resolvedExecutable) {
         throw new ExecutorStartFailure(`ACP executor '${launch.command}' for provider '${launch.provider}' is not installed.`);
     }
     if (receipt === undefined) {
