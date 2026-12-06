@@ -9,7 +9,6 @@ test("getAutoDevelopmentProviders returns all canonical AutoDev providers", () =
 
     assert.ok(providerIds.has("claude"));
     assert.ok(providerIds.has("antigravity-gemini"));
-    assert.ok(providerIds.has("antigravity-argon"));
     assert.ok(providerIds.has("antigravity-claude-gpt"));
     assert.ok(providerIds.has("minimax"));
     assert.ok(providerIds.has("copilot"));

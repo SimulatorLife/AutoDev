@@ -709,17 +709,7 @@ test("Playtester and Browser Tester project role tool/env/shell boundaries witho
         assert.equal("roleMcpInjection" in provider, false, `${providerName} must not carry legacy roleMcpInjection`);
         assert.equal("spawnTools" in provider, false, `${providerName} must not carry legacy spawnTools`);
     }
-    for (const provider of [
-        "claude",
-        "codex",
-        "copilot",
-        "mcode",
-        "minimax",
-        "opencli-chatgpt",
-        "antigravity-gemini",
-        "antigravity-argon",
-        "antigravity-claude-gpt"
-    ]) {
+    for (const provider of ["claude", "codex", "copilot", "mcode", "minimax", "opencli-chatgpt", "antigravity-gemini", "antigravity-claude-gpt"]) {
         assert.equal(contract.providers[provider]?.delegation, "xacpx");
     }
     assert.equal(contract.providers["opencli-gemini"]?.delegation, "none");

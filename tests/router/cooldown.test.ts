@@ -39,18 +39,18 @@ test("an inferred hard-limit class with a stated future reset holds a hard coold
     const cooldowns = new ProviderCooldowns();
     const resetMs = 24 * 60_000 + 43_000;
     const reset = new Date(NOW + resetMs).toISOString();
-    const inferred = cooldowns.cooldownProvider("antigravity-argon", {
+    const inferred = cooldowns.cooldownProvider("antigravity-claude-gpt", {
         now: NOW,
         failureClass: "quota_exhausted",
         resetsAt: reset,
         structured: false,
-        model: "gemini-3-argon-high"
+        model: "claude-opus-5-5-high"
     });
     assert.equal(inferred.kind, "hard");
     assert.equal(inferred.durationMs, resetMs);
     assert.equal(inferred.cooldownUntil, NOW + resetMs);
     assert.equal(inferred.resetsAt, reset);
-    assert.equal(cooldowns.get("antigravity-argon", NOW + 1)?.resetsAt, reset);
+    assert.equal(cooldowns.get("antigravity-claude-gpt", NOW + 1)?.resetsAt, reset);
     assert.equal(cooldowns.persistedHardEntries().length, 1);
 
     // Far-future inferred reset is bounded by hardCooldownMaxMs, while reported stays unbounded.
@@ -79,7 +79,7 @@ test("an inferred hard-limit class with a stated future reset holds a hard coold
 
 test("an inferred hard-limit class without a future reset stays on the transient ladder", () => {
     const cooldowns = new ProviderCooldowns();
-    const noReset = cooldowns.cooldownProvider("antigravity-argon", {
+    const noReset = cooldowns.cooldownProvider("minimax", {
         now: NOW,
         failureClass: "quota_exhausted",
         resetsAt: null,
@@ -238,9 +238,8 @@ test("Antigravity model-family routes keep independent cooldown state", () => {
     // A response on the Claude/GPT-OSS route cools that route...
     assert.equal(cooldowns.get("antigravity-claude-gpt", NOW)?.kind, "hard");
     assert.equal(cooldowns.get("antigravity-claude-gpt", NOW, "gpt-oss-120b-medium")?.kind, "hard");
-    // ...while the Gemini and Argon routes keep serving.
+    // ...while the Gemini route keeps serving.
     assert.equal(cooldowns.get("antigravity-gemini", NOW), null);
-    assert.equal(cooldowns.get("antigravity-argon", NOW), null);
 
     // A hard limit persists and restores against its own provider.
     const restored = new ProviderCooldowns();

@@ -16,7 +16,7 @@ const emptyDiscovery: ProviderModelDiscoveryState = {
     message: "No provider model discovery was observed."
 };
 
-const ANTIGRAVITY_ROW_IDS = ["antigravity-gemini", "antigravity-argon", "antigravity-claude-gpt"] as const;
+const ANTIGRAVITY_ROW_IDS = ["antigravity-gemini", "antigravity-claude-gpt"] as const;
 
 type QuotaAxiProvider = NonNullable<ControlApiProvidersResponse["quotaAxi"]>["providers"][number];
 
@@ -461,10 +461,7 @@ test("an exhausted agy quota scope changes only the route named by its known lim
                             scope: "claude_gpt",
                             status: "known",
                             boundedBy: ["claude_gpt_5h"],
-                            runway: {
-                                status: "exhausted_now",
-                                limitingWindowId: "claude_gpt_5h"
-                            }
+                            runway: { status: "through_reset" }
                         },
                         {
                             scope: "unknown_scope",
@@ -484,9 +481,8 @@ test("an exhausted agy quota scope changes only the route named by its known lim
     );
 
     assert.match(rowFor(markup, "antigravity-gemini"), /data-status="unavailable"/u);
-    assert.match(rowFor(markup, "antigravity-claude-gpt"), /data-status="unavailable"/u);
-    assert.match(rowFor(markup, "antigravity-argon"), /data-status="ready"/u);
-    assert.doesNotMatch(rowFor(markup, "antigravity-argon"), /Quota exhausted/u);
+    assert.match(rowFor(markup, "antigravity-claude-gpt"), /data-status="ready"/u);
+    assert.doesNotMatch(rowFor(markup, "antigravity-claude-gpt"), /Quota exhausted/u);
 });
 
 /**
@@ -865,20 +861,6 @@ test("agy quota windows map only to their matching Antigravity route rows", () =
                             resetsAt: futureIso(6 * 24 * 60 * 60 * 1000)
                         },
                         {
-                            id: "gemini_argon_5h",
-                            label: "Gemini Argon 5-hour",
-                            kind: "session",
-                            percentRemaining: 50,
-                            resetsAt: futureIso(4 * 60 * 60 * 1000)
-                        },
-                        {
-                            id: "gemini_argon_weekly",
-                            label: "Gemini Argon weekly",
-                            kind: "weekly",
-                            percentRemaining: 66,
-                            resetsAt: futureIso(5 * 24 * 60 * 60 * 1000)
-                        },
-                        {
                             id: "claude_gpt_5h",
                             label: "Claude/GPT 5-hour",
                             kind: "session",
@@ -911,7 +893,7 @@ test("agy quota windows map only to their matching Antigravity route rows", () =
                             kind: "unknown"
                         }
                     ],
-                    // quota-axi interprets the shared service as three quota scopes and
+                    // quota-axi interprets the shared service as two quota scopes and
                     // names the windows that bound each one, so the route a window
                     // belongs to is read from the report rather than from its id.
                     quotaSemantics: {
@@ -926,11 +908,6 @@ test("agy quota windows map only to their matching Antigravity route rows", () =
                                 scope: "claude_gpt",
                                 status: "known",
                                 boundedBy: ["claude_gpt_5h", "claude_gpt_weekly"]
-                            },
-                            {
-                                scope: "gemini_argon",
-                                status: "known",
-                                boundedBy: ["gemini_argon_5h", "gemini_argon_weekly"]
                             }
                         ],
                         unresolvedWindowIds: ["model:gemini-pro:5h", "model:claude-opus:weekly", "gemini_unmeasured"]
@@ -946,13 +923,7 @@ test("agy quota windows map only to their matching Antigravity route rows", () =
     assert.equal(progressBarsIn(geminiQuota).length, 2);
     assert.match(geminiQuota, />5h 4% used</u);
     assert.match(geminiQuota, />7d 2% used</u);
-    assert.doesNotMatch(geminiQuota, /50%|66%|\b3%|\b0%|90%|60%|unmeasured/u);
-
-    const argonQuota = quotaBlockFor(rowFor(markup, "antigravity-argon"), "antigravity-argon");
-    assert.equal(progressBarsIn(argonQuota).length, 2);
-    assert.match(argonQuota, />5h 50% used</u);
-    assert.match(argonQuota, />7d 34% used</u);
-    assert.doesNotMatch(argonQuota, /96%|98%|\b3%|\b0%/u);
+    assert.doesNotMatch(geminiQuota, /\b3%|\b0%|90%|60%|unmeasured/u);
 
     const claudeGptQuota = quotaBlockFor(rowFor(markup, "antigravity-claude-gpt"), "antigravity-claude-gpt");
     assert.equal(progressBarsIn(claudeGptQuota).length, 2);
@@ -960,7 +931,7 @@ test("agy quota windows map only to their matching Antigravity route rows", () =
     assert.match(claudeGptQuota, />7d 100% used</u);
     assert.match(claudeGptQuota, /bg-warning/u);
     assert.match(claudeGptQuota, /bg-error/u);
-    assert.doesNotMatch(claudeGptQuota, /96%|98%|50%|66%|60%/u);
+    assert.doesNotMatch(claudeGptQuota, /96%|98%|60%/u);
 });
 
 test("provider rows omit verbose quota debug metadata and raw ISO timestamps", () => {
@@ -991,16 +962,9 @@ test("provider rows omit verbose quota debug metadata and raw ISO timestamps", (
                             kind: "session",
                             percentRemaining: 80,
                             resetsAt
-                        },
-                        {
-                            id: "gemini_argon_5h",
-                            label: "Gemini Argon 5-hour",
-                            kind: "session",
-                            percentRemaining: 80,
-                            resetsAt
                         }
                     ],
-                    // The shared service is read as three quota scopes, each bound to
+                    // The shared service is read as two quota scopes, each bound to
                     // its own windows, so every route row shows that scope's usage.
                     quotaSemantics: {
                         status: "unknown",
@@ -1014,11 +978,6 @@ test("provider rows omit verbose quota debug metadata and raw ISO timestamps", (
                                 scope: "claude_gpt",
                                 status: "unknown",
                                 boundedBy: ["claude_gpt_5h"]
-                            },
-                            {
-                                scope: "gemini_argon",
-                                status: "unknown",
-                                boundedBy: ["gemini_argon_5h"]
                             }
                         ]
                     },

@@ -15,7 +15,6 @@ the span, and the panel reads as if that provider had cost nothing.
 */
 const PROVIDER_CATALOGUES = {
     "antigravity-gemini": "config/catalogs/antigravity-gemini-model-catalog.json",
-    "antigravity-argon": "config/catalogs/antigravity-argon-model-catalog.json",
     "antigravity-claude-gpt": "config/catalogs/antigravity-claude-gpt-model-catalog.json",
     claude: "config/catalogs/claude-model-catalog.json",
     minimax: "config/catalogs/minimax-model-catalog.json",

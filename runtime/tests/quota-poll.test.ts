@@ -358,9 +358,9 @@ test("authoritative exhaustion excludes only the matching route and expires at t
     const reset = new Date(NOW + 88 * 60 * MINUTE).toISOString();
     const poll = pollAfterRead([exhaustedProvider("agy", "gemini", "gemini_weekly", reset)]);
     const gemini = { provider: "antigravity-gemini", model: "gemini-3-pro-high" };
-    const argon = { provider: "antigravity-argon", model: "gemini-3-argon-high" };
+    const claudeGpt = { provider: "antigravity-claude-gpt", model: "claude-opus-5-5-high" };
     assert.equal(poll.exclusion(gemini, NOW)?.resetsAt, reset);
-    assert.equal(poll.exclusion(argon, NOW), null);
+    assert.equal(poll.exclusion(claudeGpt, NOW), null);
     assert.equal(poll.exclusion(gemini, Date.parse(reset) - 1)?.source, "quota-axi");
     assert.equal(poll.exclusion(gemini, Date.parse(reset)), null);
 });
@@ -454,7 +454,7 @@ test("an older generation cannot overwrite newer per-provider quota evidence", (
     assert.equal(merged.persistenceSnapshot().readAt.codex, laterAt);
 });
 
-test("installed quota-axi interprets Argon independently and Router consumes its verdict", async () => {
+test("installed quota-axi interprets each Antigravity pool independently and Router consumes its verdict", async () => {
     // Exercise the installed, patched interpreter rather than a hand-written
     // effectiveAvailability fixture: the regression was in the vendor adapter.
     const interpreterUrl = new URL("interpretation.js", import.meta.resolve("quota-axi"));
@@ -478,14 +478,6 @@ test("installed quota-axi interprets Argon independently and Router consumes its
                     id: "claude_gpt_weekly",
                     label: "Claude/GPT",
                     kind: "weekly",
-                    percentUsed: 25,
-                    percentRemaining: 75,
-                    resetsAt
-                },
-                {
-                    id: "gemini_argon_weekly",
-                    label: "Argon",
-                    kind: "weekly",
                     percentUsed: 100,
                     percentRemaining: 0,
                     resetsAt
@@ -494,13 +486,12 @@ test("installed quota-axi interprets Argon independently and Router consumes its
         }),
         new Date(NOW).toISOString()
     );
-    const argonScope = interpreted.quotaSemantics?.effectiveAvailability.find(({ scope }) => scope === "gemini_argon");
-    assert.equal(argonScope?.runway?.status, "exhausted_now");
-    assert.equal(argonScope?.runway?.limitingWindowId, "gemini_argon_weekly");
+    const claudeGptScope = interpreted.quotaSemantics?.effectiveAvailability.find(({ scope }) => scope === "claude_gpt");
+    assert.equal(claudeGptScope?.runway?.status, "exhausted_now");
+    assert.equal(claudeGptScope?.runway?.limitingWindowId, "claude_gpt_weekly");
     const poll = pollAfterRead([interpreted]);
-    assert.equal(poll.exclusion({ provider: "antigravity-argon", model: "gemini-4-argon-high" }, NOW)?.resetsAt, resetsAt);
+    assert.equal(poll.exclusion({ provider: "antigravity-claude-gpt", model: "claude-opus-5-5-high" }, NOW)?.resetsAt, resetsAt);
     assert.equal(poll.exclusion({ provider: "antigravity-gemini", model: "gemini-3.8-flash-high" }, NOW), null);
-    assert.equal(poll.exclusion({ provider: "antigravity-claude-gpt", model: "claude-opus-5-5-high" }, NOW), null);
 });
 
 test("Codex quota evidence binds the native OAuth account and credential generation without exposing audit identities", () => {

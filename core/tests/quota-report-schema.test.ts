@@ -176,7 +176,7 @@ test("an unavailable scope never excludes a candidate", () => {
 test("the Antigravity route each quota scope belongs to is AutoDev's own mapping", () => {
     assert.equal(antigravityRouteForScope("gemini"), "antigravity-gemini");
     assert.equal(antigravityRouteForScope("claude_gpt"), "antigravity-claude-gpt");
-    assert.equal(antigravityRouteForScope("gemini_argon"), "antigravity-argon");
+    assert.equal(antigravityRouteForScope("gemini_argon"), null);
     assert.equal(antigravityRouteForScope("all_models"), null);
 });
 
@@ -191,17 +191,17 @@ test("the windows bound to each Antigravity route are read from the report", () 
                     boundedBy: ["gemini_5h", "gemini_weekly"]
                 },
                 {
-                    scope: "gemini_argon",
+                    scope: "claude_gpt",
                     status: "known",
-                    boundedBy: ["gemini_argon_5h"]
+                    boundedBy: ["claude_gpt_5h"]
                 }
             ]
         }
     });
     const routes = antigravityRouteWindows(entry);
     assert.deepEqual(Array.from(routes.get("antigravity-gemini")!), ["gemini_5h", "gemini_weekly"]);
-    assert.deepEqual(Array.from(routes.get("antigravity-argon")!), ["gemini_argon_5h"]);
-    assert.equal(routes.has("antigravity-claude-gpt"), false);
+    assert.deepEqual(Array.from(routes.get("antigravity-claude-gpt")!), ["claude_gpt_5h"]);
+    assert.equal(routes.size, 2);
 });
 
 test("an exhausted Antigravity scope excludes only its own route", () => {
@@ -231,7 +231,10 @@ test("an exhausted Antigravity scope excludes only its own route", () => {
         candidateQuotaExclusion(lane, { provider: "antigravity-gemini", model: "gemini-3-pro" }, Date.now(), Date.now(), 10 * 60_000)?.scope,
         "gemini"
     );
-    assert.equal(candidateQuotaExclusion(lane, { provider: "antigravity-argon", model: "gemini-3-pro" }, Date.now(), Date.now(), 10 * 60_000), null);
+    assert.equal(
+        candidateQuotaExclusion(lane, { provider: "antigravity-claude-gpt", model: "claude-opus-5-5-high" }, Date.now(), Date.now(), 10 * 60_000),
+        null
+    );
 });
 
 test("the credential lane a candidate reads is the one report names", () => {

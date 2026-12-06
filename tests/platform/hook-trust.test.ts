@@ -246,9 +246,6 @@ test("didReconcileStaleOrchestratorState upgrades legacy degraded orchestrator d
                     "antigravity-gemini": {
                         orchestrator: { priority: 3, model: null }
                     },
-                    "antigravity-argon": {
-                        orchestrator: { priority: 3, model: "gemini-4-argon-medium" }
-                    },
                     copilot: {
                         orchestrator: { priority: "disabled", model: "copilot" }
                     }
@@ -273,10 +270,6 @@ test("didReconcileStaleOrchestratorState upgrades legacy degraded orchestrator d
         assert.deepEqual(updated.roleAssignments["antigravity-gemini"]?.orchestrator, {
             priority: 3,
             model: null
-        });
-        assert.deepEqual(updated.roleAssignments["antigravity-argon"]?.orchestrator, {
-            priority: 3,
-            model: "gemini-4-argon-medium"
         });
         assert.deepEqual(updated.roleAssignments.copilot?.orchestrator, {
             priority: "disabled",

@@ -21,7 +21,7 @@ test("a provider's CLI is named by the command an operator would type", () => {
     assert.equal(providerCliCommand("claude", environment)?.command, "claude");
     assert.equal(providerCliCommand("claude", environment)?.program, process.execPath);
     // Every Antigravity provider is served by the one agy CLI.
-    for (const provider of ["antigravity-gemini", "antigravity-argon", "antigravity-claude-gpt"]) {
+    for (const provider of ["antigravity-gemini", "antigravity-claude-gpt"]) {
         assert.equal(providerCliCommand(provider, environment)?.command, "agy");
         assert.equal(providerCliCommand(provider, environment)?.program, process.execPath);
     }
@@ -138,7 +138,7 @@ test("the service reports the version it read and the reason for the one it coul
 test("providers served by the same CLI share one version read per refresh", async () => {
     const reads: string[] = [];
     const service = new ProviderCliVersionService({
-        providerIds: () => ["antigravity-gemini", "antigravity-argon", "antigravity-claude-gpt"],
+        providerIds: () => ["antigravity-gemini", "antigravity-claude-gpt"],
         env: { PATH: "", HOME: "/nonexistent-home" } as NodeJS.ProcessEnv,
         now: () => new Date("2026-11-09T12:00:00.000Z"),
         locate: () => ({ command: "agy", program: "/opt/bin/agy", args: [] }),
@@ -151,13 +151,13 @@ test("providers served by the same CLI share one version read per refresh", asyn
     assert.deepEqual(reads, ["/opt/bin/agy"]);
     assert.deepEqual(
         service.snapshot().providers.map((entry) => entry.cli.status),
-        ["observed", "observed", "observed"]
+        ["observed", "observed"]
     );
 });
 
 test("an unreadable agy version is attributed to every Antigravity provider", async () => {
     const service = new ProviderCliVersionService({
-        providerIds: () => ["antigravity-gemini", "antigravity-argon", "antigravity-claude-gpt"],
+        providerIds: () => ["antigravity-gemini", "antigravity-claude-gpt"],
         now: () => new Date("2026-11-09T12:00:00.000Z"),
         locate: () => ({ command: "agy", program: "/opt/bin/agy", args: [] }),
         capture: () =>
@@ -171,7 +171,7 @@ test("an unreadable agy version is attributed to every Antigravity provider", as
 
     assert.deepEqual(
         service.snapshot().providers.map(({ cli }) => cli),
-        ["antigravity-gemini", "antigravity-argon", "antigravity-claude-gpt"].map(() => ({
+        ["antigravity-gemini", "antigravity-claude-gpt"].map(() => ({
             status: "unavailable",
             kind: "not-readable",
             command: "agy",

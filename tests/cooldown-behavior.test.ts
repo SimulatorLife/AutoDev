@@ -17,7 +17,7 @@ assert.equal(contract.schema, "autodev-cooldown-behavior-v2", "cooldown behavior
 assert.equal(typeof contract.now, "number", "cooldown behavior contract must fix `now` to an epoch millisecond value");
 
 const NOW = contract.now;
-const PROVIDERS = ["claude", "antigravity-gemini", "antigravity-claude-gpt", "antigravity-argon", "minimax", "copilot", "codex"];
+const PROVIDERS = ["claude", "antigravity-gemini", "antigravity-claude-gpt", "minimax", "copilot", "codex"];
 
 function cleanState() {
     for (const provider of PROVIDERS) cooldowns.clear(provider);

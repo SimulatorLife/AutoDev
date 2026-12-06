@@ -69,14 +69,12 @@ test("Antigravity discovery runs agy once, shares the listing across providers, 
     t.after(() => rmSync(dir, { recursive: true, force: true }));
     const adapters = createAntigravityModelDiscoveryAdapters(env);
     const signal = new AbortController().signal;
-    const [gemini, argon, claudeGpt] = await Promise.all([
+    const [gemini, claudeGpt] = await Promise.all([
         adapters["antigravity-gemini"].discover(signal),
-        adapters["antigravity-argon"].discover(signal),
         adapters["antigravity-claude-gpt"].discover(signal)
     ]);
     assert.equal(readFileSync(env.AGY_CLI_PATH + ".runs", "utf8"), "run\n");
     assert.deepEqual(gemini, [{ id: "gemini-3.8-flash-low", displayName: "Gemini 3.8 Flash (Low)" }]);
-    assert.deepEqual(argon, []);
     assert.deepEqual(claudeGpt, [{ id: "gpt-oss-120b-medium", displayName: "GPT OSS 120B (Medium)" }]);
 });
 
@@ -806,9 +804,9 @@ test("a bridge listing refused for a signed-out account is reported as a sign-in
 });
 
 test("an exhaustive listing that omits a route's models is an observation, not a missing listing", async (t) => {
-    // agy 1.5.25 lists no Argon tier. The shared listing is not empty, so the
-    // Argon route's empty share is what agy actually offers.
-    let models = "gemini-4-argon-low\tGemini 4 Argon (Low)";
+    // agy stops listing every Claude/GPT-OSS model. The shared listing is not
+    // empty, so that route's empty share is what agy actually offers.
+    let models = "claude-opus-5-5-high\tClaude Opus 5.5 (High)";
     const { env, dir } = fakeAgy('cat "$0.list"');
     t.after(() => rmSync(dir, { recursive: true, force: true }));
     const write = () => writeFileSync(env.AGY_CLI_PATH + ".list", models + "\n");
@@ -816,8 +814,8 @@ test("an exhaustive listing that omits a route's models is an observation, not a
     const adapters = createAntigravityModelDiscoveryAdapters(env);
     didRestoreProviderModelDiscoveryPersistence(null);
     const service = new ProviderModelDiscoveryService({
-        providerIds: () => ["antigravity-argon"],
-        adapters: { "antigravity-argon": adapters["antigravity-argon"] },
+        providerIds: () => ["antigravity-claude-gpt"],
+        adapters: { "antigravity-claude-gpt": adapters["antigravity-claude-gpt"] },
         retryBaseMs: 60_000
     });
     t.after(() => {
@@ -825,7 +823,7 @@ test("an exhaustive listing that omits a route's models is an observation, not a
         didRestoreProviderModelDiscoveryPersistence(null);
     });
     await service.refresh();
-    models = "gemini-4-hydrogen-high\tGemini 4 Hydrogen (High)";
+    models = "gemini-3.8-flash-high\tGemini 3.8 Flash (High)";
     write();
     await service.refresh();
     const discovery = service.snapshot().providers[0]?.discovery;
@@ -835,7 +833,7 @@ test("an exhaustive listing that omits a route's models is an observation, not a
     // An empty listing as a whole says nothing about any route.
     models = "";
     write();
-    await assert.rejects(adapters["antigravity-argon"].discover(new AbortController().signal), /listed no models/u);
+    await assert.rejects(adapters["antigravity-claude-gpt"].discover(new AbortController().signal), /listed no models/u);
 });
 
 test("allocation refuses a model a fresh exhaustive listing omits, before any launch", () => {
