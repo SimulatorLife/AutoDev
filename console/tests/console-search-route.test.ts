@@ -23,15 +23,11 @@ async function withSearchRoute(
         delete process.env.CODEX_HOME;
     } else process.env.AUTODEV_CONTROL_API_TOKEN = token;
     process.env.AUTODEV_CONTROL_API_BASE_URL = "http://control.test";
-    const fetchMock = mock.method(
-        globalThis,
-        "fetch",
-        (async (input: string | URL | Request) => {
-            const url = String(input);
-            requests.push(url);
-            return respond(url);
-        }) as typeof fetch
-    );
+    const fetchMock = mock.method(globalThis, "fetch", (async (input: string | URL | Request) => {
+        const url = String(input);
+        requests.push(url);
+        return respond(url);
+    }) as typeof fetch);
     try {
         return { response: await GET(), requests };
     } finally {

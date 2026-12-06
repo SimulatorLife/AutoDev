@@ -55,11 +55,15 @@ test("frame proxy streams bounded highlight GIF89a bytes", async () => {
     process.env.AUTODEV_CONTROL_API_TOKEN = TOKEN;
     process.env.AUTODEV_CONTROL_API_BASE_URL = "http://127.0.0.1:4101";
     const gifBytes = new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x3b]);
-    const fetchMock2 = mock.method(globalThis, "fetch", (async () =>
-        new Response(gifBytes, {
-            status: 200,
-            headers: { "content-type": "image/gif" }
-        })) as typeof fetch);
+    const fetchMock2 = mock.method(
+        globalThis,
+        "fetch",
+        (async () =>
+            new Response(gifBytes, {
+                status: 200,
+                headers: { "content-type": "image/gif" }
+            })) as typeof fetch
+    );
     try {
         const response = await GET(new NextRequest("http://console.test/api/playtesting/episodes/episode-1/media/gif-1?workspaceId=owner%2Fgame"), {
             params: Promise.resolve({

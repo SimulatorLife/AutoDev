@@ -208,7 +208,6 @@ test("visual target revocation accepts the body the Console manager sends", asyn
 });
 
 test("visual target revocation refuses a body that repeats the routed target id", async () => {
-
     let isCalled = false;
     const fetchMock3 = mock.method(globalThis, "fetch", (async () => {
         isCalled = true;
@@ -230,7 +229,6 @@ test("visual target revocation refuses a body that repeats the routed target id"
 });
 
 test("visual target form refuses cross-origin mutation before calling Runtime", async () => {
-
     let isCalled = false;
     const fetchMock4 = mock.method(globalThis, "fetch", (async () => {
         isCalled = true;

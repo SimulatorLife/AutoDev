@@ -67,7 +67,6 @@ async function withMockedFetch<T>(
     respond: () => Response | Promise<Response>,
     run: () => Promise<T>
 ): Promise<{ readonly sent: Sent[]; readonly result: T }> {
-
     const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
     process.env.AUTODEV_CONTROL_API_TOKEN = "p".repeat(64);
     const sent: Sent[] = [];

@@ -56,19 +56,15 @@ async function withMockedControlApi<T>(
     }
     process.env.AUTODEV_CONTROL_API_URL = "http://127.0.0.1:4101";
     const sent: SentRequest[] = [];
-    const fetchMock = mock.method(
-        globalThis,
-        "fetch",
-        (async (input: string | URL | Request, init?: RequestInit) => {
-            const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-            sent.push({
-                url,
-                method: init?.method ?? "GET",
-                body: typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : {}
-            });
-            return respond();
-        }) as typeof fetch
-    );
+    const fetchMock = mock.method(globalThis, "fetch", (async (input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        sent.push({
+            url,
+            method: init?.method ?? "GET",
+            body: typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : {}
+        });
+        return respond();
+    }) as typeof fetch);
     try {
         const result = await run();
         return { sent, result };

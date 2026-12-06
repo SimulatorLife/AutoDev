@@ -43,19 +43,15 @@ test("readiness proxy keeps the service token server-side and forwards current s
     await withControlApi(async () => {
         let requested = "";
         let authorization = "";
-        const fetchMock = mock.method(
-            globalThis,
-            "fetch",
-            (async (input: RequestInfo | URL, init?: RequestInit) => {
-                requested = String(input);
-                authorization = new Headers(init?.headers).get("authorization") ?? "";
-                return Response.json({
-                    schema: "autodev-control-playtesting-readiness-v1",
-                    workspaceId: WORKSPACE_ID,
-                    status: "initializing"
-                });
-            }) as typeof fetch
-        );
+        const fetchMock = mock.method(globalThis, "fetch", (async (input: RequestInfo | URL, init?: RequestInit) => {
+            requested = String(input);
+            authorization = new Headers(init?.headers).get("authorization") ?? "";
+            return Response.json({
+                schema: "autodev-control-playtesting-readiness-v1",
+                workspaceId: WORKSPACE_ID,
+                status: "initializing"
+            });
+        }) as typeof fetch);
 
         try {
             const response = await GET(request("GET"));
@@ -79,19 +75,15 @@ test("readiness retry is same-origin and reaches Runtime as an operator mutation
     await withControlApi(async () => {
         let method = "";
         let requested = "";
-        const fetchMock = mock.method(
-            globalThis,
-            "fetch",
-            (async (input: RequestInfo | URL, init?: RequestInit) => {
-                requested = String(input);
-                method = init?.method ?? "GET";
-                return Response.json({
-                    schema: "autodev-control-playtesting-readiness-v1",
-                    workspaceId: WORKSPACE_ID,
-                    status: "initializing"
-                });
-            }) as typeof fetch
-        );
+        const fetchMock = mock.method(globalThis, "fetch", (async (input: RequestInfo | URL, init?: RequestInit) => {
+            requested = String(input);
+            method = init?.method ?? "GET";
+            return Response.json({
+                schema: "autodev-control-playtesting-readiness-v1",
+                workspaceId: WORKSPACE_ID,
+                status: "initializing"
+            });
+        }) as typeof fetch);
 
         try {
             const rejected = await POST(request("POST", "http://attacker.test"));

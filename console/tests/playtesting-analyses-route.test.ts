@@ -40,7 +40,6 @@ function withToken<T>(run: () => Promise<T>): Promise<T> {
 
 test("the route dispatches the selected packets and returns every receipt", async () => {
     await withToken(async () => {
-
         let forwarded: unknown = null;
         const fetchMock1 = mock.method(globalThis, "fetch", (async (_input, init) => {
             forwarded = JSON.parse(String(init?.body));
@@ -133,7 +132,6 @@ test("the route dispatches the selected packets and returns every receipt", asyn
 
 test("a findings request reaches the Runtime as a findings request", async () => {
     await withToken(async () => {
-
         let forwarded: unknown = null;
         const fetchMock2 = mock.method(globalThis, "fetch", (async (_input, init) => {
             forwarded = JSON.parse(String(init?.body));
@@ -185,7 +183,6 @@ test("a findings request reaches the Runtime as a findings request", async () =>
 
 test("a malformed findings flag is refused rather than read as a hypothesis review", async () => {
     await withToken(async () => {
-
         let calls = 0;
         const fetchMock3 = mock.method(globalThis, "fetch", (async () => {
             calls += 1;
@@ -205,7 +202,6 @@ test("a malformed findings flag is refused rather than read as a hypothesis revi
 
 test("a response that drops a selected session is refused", async () => {
     await withToken(async () => {
-
         const fetchMock4 = mock.method(globalThis, "fetch", (async () =>
             Response.json({
                 schema: "autodev-control-playtesting-analysis-v1",
@@ -241,7 +237,6 @@ test("a response that drops a selected session is refused", async () => {
 
 test("status reads are workspace-scoped and keep the Runtime run identity", async () => {
     await withToken(async () => {
-
         const fetchMock5 = mock.method(globalThis, "fetch", (async () =>
             Response.json({
                 schema: "autodev-control-playtesting-analyses-v1",
@@ -287,7 +282,6 @@ test("status reads are workspace-scoped and keep the Runtime run identity", asyn
 
 test("malformed and cross-origin selections are refused before any request", async () => {
     await withToken(async () => {
-
         let calls = 0;
         const fetchMock6 = mock.method(globalThis, "fetch", (async () => {
             calls += 1;

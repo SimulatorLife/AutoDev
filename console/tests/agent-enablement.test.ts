@@ -154,33 +154,29 @@ test("same-origin Agent form redirects in place and does not reflect success", a
     process.env.AUTODEV_CONTROL_API_TOKEN = "server-secret";
     process.env.AUTODEV_CONTROL_API_BASE_URL = "http://runtime.test";
     let requestBody: unknown;
-    const fetchMock = mock.method(
-        globalThis,
-        "fetch",
-        (async (_input: RequestInfo | URL, init?: RequestInit) => {
-            requestBody = JSON.parse(String(init?.body));
-            return Response.json({
-                schema: "autodev-control-agent-enablement-v1",
-                role: "orchestrator",
-                enabled: false,
-                previous: true,
-                revision: REVISION_2,
-                actor: "local",
-                reconciliation: {
-                    status: {
-                        convergence: "pending",
-                        desiredGeneration: null,
-                        observedGeneration: null,
-                        lastApplyAt: null,
-                        lastObservationAt: null,
-                        lastError: null,
-                        explanation: "Pending."
-                    },
-                    history: []
-                }
-            });
-        }) as typeof fetch
-    );
+    const fetchMock = mock.method(globalThis, "fetch", (async (_input: RequestInfo | URL, init?: RequestInit) => {
+        requestBody = JSON.parse(String(init?.body));
+        return Response.json({
+            schema: "autodev-control-agent-enablement-v1",
+            role: "orchestrator",
+            enabled: false,
+            previous: true,
+            revision: REVISION_2,
+            actor: "local",
+            reconciliation: {
+                status: {
+                    convergence: "pending",
+                    desiredGeneration: null,
+                    observedGeneration: null,
+                    lastApplyAt: null,
+                    lastObservationAt: null,
+                    lastError: null,
+                    explanation: "Pending."
+                },
+                history: []
+            }
+        });
+    }) as typeof fetch);
     try {
         const response = await POST(
             new NextRequest("http://console.test/api/agents/orchestrator", {

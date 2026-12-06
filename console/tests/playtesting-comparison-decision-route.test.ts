@@ -27,7 +27,6 @@ const context = {
 };
 
 test("same-origin decision route forwards typed owner intent without deployment fields", async () => {
-
     const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
     process.env.AUTODEV_CONTROL_API_TOKEN = "r".repeat(64);
     let url = "";
@@ -85,7 +84,6 @@ test("same-origin decision route forwards typed owner intent without deployment 
 });
 
 test("decision route rejects cross-origin, duplicate, oversized, and malformed revision requests before Runtime", async () => {
-
     let calls = 0;
     const fetchMock2 = mock.method(globalThis, "fetch", (async () => {
         calls += 1;
