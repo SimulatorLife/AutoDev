@@ -191,9 +191,10 @@ export class RouterPersistence {
     private readonly restoreSectionCallback?: ((section: string, value: unknown, fullParsed: Record<string, unknown>) => void) | undefined;
     private readonly onPostRestoreCallback?: ((parsed: Record<string, unknown>) => void) | undefined;
 
-    persistedStateUpdatedAt: string | null = null;
     private persistTimeout: NodeJS.Timeout | null = null;
     private persistChain: Promise<boolean> = Promise.resolve(true);
+
+    persistedStateUpdatedAt: string | null = null;
 
     constructor(options: RouterPersistenceOptions = {}) {
         this.stateFileOption = options.stateFile;
@@ -202,6 +203,17 @@ export class RouterPersistence {
         this.getSnapshot = options.getSnapshot;
         this.restoreSectionCallback = options.restoreSection;
         this.onPostRestoreCallback = options.onPostRestore;
+    }
+
+    private async writeState(targetFile: string): Promise<boolean> {
+        try {
+            await atomicWrite(targetFile, this.serialize(), { mode: 0o600 });
+            this.persistedStateUpdatedAt = new Date().toISOString();
+            return true;
+        } catch (error) {
+            writeErrorLine("Warning: could not persist router state to " + targetFile + ": " + errorMessage(error));
+            return false;
+        }
     }
 
     getStateFile(override?: string | null): string {
@@ -249,17 +261,6 @@ export class RouterPersistence {
             return true;
         } catch (error) {
             writeErrorLine(`Warning: could not load router state from ${targetFile}: ${errorMessage(error)}`);
-            return false;
-        }
-    }
-
-    private async writeState(targetFile: string): Promise<boolean> {
-        try {
-            await atomicWrite(targetFile, this.serialize(), { mode: 0o600 });
-            this.persistedStateUpdatedAt = new Date().toISOString();
-            return true;
-        } catch (error) {
-            writeErrorLine("Warning: could not persist router state to " + targetFile + ": " + errorMessage(error));
             return false;
         }
     }

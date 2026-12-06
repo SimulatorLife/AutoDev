@@ -18,12 +18,13 @@ up here as a missing method, which is the point — a silent no-op would let a
 broken route pass.
 */
 class ResponseRecorder {
+    private readonly chunks: Buffer[] = [];
+
     statusCode = 0;
     headers: Record<string, string | number> = {};
     body = "";
     headersSent = false;
     writableEnded = false;
-    private readonly chunks: Buffer[] = [];
 
     setHeader(name: string, value: string | number): this {
         this.headers[name.toLowerCase()] = value;

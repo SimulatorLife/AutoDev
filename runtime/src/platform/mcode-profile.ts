@@ -94,6 +94,11 @@ const FILE_NAME_COLLATOR = new Intl.Collator();
 const MCODE_MATCHER_PART_PATTERN = /^[A-Za-z0-9_.:/-]+$/u;
 
 /**
+The shared lifecycle hook commands that carry a fixed client identity.
+*/
+const LIFECYCLE_HOOK_COMMAND_PATTERN = /\/hooks\/(?:session-start\.ts|native-session\.ts (?:prompt|stop|end))$/u;
+
+/**
 Claude permission categories and the MiniMax Code tools they name. A
 category MiniMax Code does not know (an MCP server selector, for example)
 stays with the canonical role contract and the gateway, because MiniMax
@@ -274,7 +279,7 @@ export function renderMcodeHooks(hooks: Record<string, unknown>): Record<string,
                 ? group.hooks.map((handler: unknown) => {
                       if (!isRecord(handler) || typeof handler.command !== "string") return handler;
                       const command = handler.command;
-                      if (!/\/hooks\/(?:session-start\.ts|native-session\.ts (?:prompt|stop|end))$/u.test(command)) return handler;
+                      if (!LIFECYCLE_HOOK_COMMAND_PATTERN.test(command)) return handler;
                       return { ...handler, command: command + " --client=mcode" };
                   })
                 : group.hooks;

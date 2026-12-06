@@ -1109,7 +1109,8 @@ export class PlaytestAdapterClient {
         }
         this.state = "failClosed";
         if (preservedStderr) {
-            for (const line of preservedStderr.slice(-this.stderrTailLines)) {
+            const stderrTailLines = preservedStderr.slice(-this.stderrTailLines);
+            for (const line of stderrTailLines) {
                 if (this.stderrTail.at(-1) !== line) {
                     this.stderrTail.push(line.slice(0, MAX_STDERR_LINE_CHARS));
                 }

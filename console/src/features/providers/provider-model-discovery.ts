@@ -147,7 +147,8 @@ export function providerModelRows(
     discovery: ProviderModelDiscoveryState
 ): readonly ProviderModelRow[] {
     const rows = new Map<string, ProviderModelRow>();
-    for (const model of models ?? []) {
+    const availableModels = models ?? [];
+    for (const model of availableModels) {
         const availability = providerModelAvailability(discovery, model.provider, model.id);
         if (availability.status === "unsupported") continue;
         rows.set(modelKey(model.provider, model.id), {

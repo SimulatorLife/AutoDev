@@ -396,7 +396,8 @@ export class CommandProcessLedger {
             for (let index = start; index < frontier.length; index++) {
                 const parent = frontier[index];
                 if (!parent) continue;
-                for (const pid of children.get(parent.pid) ?? []) add(pid, parent.depth + 1);
+                const childPids = children.get(parent.pid) ?? [];
+                for (const pid of childPids) add(pid, parent.depth + 1);
             }
         };
         expandChildren(0);
@@ -523,7 +524,8 @@ export class CommandProcessTree {
         };
         const frozen = new Map<number, string>();
         const killObserved = (live: CommandProcessNode[]): void => {
-            for (const node of live.sort((left, right) => right.depth - left.depth)) {
+            const ordered = live.sort((left, right) => right.depth - left.depth);
+            for (const node of ordered) {
                 if (this.rootExited && node.pid === this.rootPid) continue;
                 try {
                     this.host.signal(node.pid, "SIGKILL");
@@ -537,7 +539,8 @@ export class CommandProcessTree {
                 const fresh = (await inspect()).filter((node) => frozen.get(node.pid) !== node.started);
                 transientSnapshotFailure = undefined;
                 if (fresh.length === 0) break;
-                for (const node of fresh.sort((left, right) => left.depth - right.depth)) {
+                const ordered = fresh.sort((left, right) => left.depth - right.depth);
+                for (const node of ordered) {
                     if (this.rootExited && node.pid === this.rootPid) continue;
                     try {
                         this.host.signal(node.pid, "SIGSTOP");

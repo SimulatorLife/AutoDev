@@ -213,6 +213,15 @@ export class ConcurrencyManager {
         this.configFileSource = options.configFileSource ?? (process.env.CODEX_ROUTER_CODEX_CONFIG_FILE ? "env_override" : "default_codex_home");
     }
 
+    private emitLocalSlots(): void {
+        if (this.isApplyingSharedSync || !this.sharedMutator?.syncLocalSlots) return;
+        const summary: Record<string, number> = {};
+        for (const [sessionKey, stack] of this.openSubagentSlots) {
+            if (stack.length > 0) summary[sessionKey] = stack.length;
+        }
+        this.sharedMutator.syncLocalSlots(summary);
+    }
+
     get configFile(): string {
         return this.config.file;
     }
@@ -284,15 +293,6 @@ export class ConcurrencyManager {
         } finally {
             this.isApplyingSharedSync = false;
         }
-    }
-
-    private emitLocalSlots(): void {
-        if (this.isApplyingSharedSync || !this.sharedMutator?.syncLocalSlots) return;
-        const summary: Record<string, number> = {};
-        for (const [sessionKey, stack] of this.openSubagentSlots) {
-            if (stack.length > 0) summary[sessionKey] = stack.length;
-        }
-        this.sharedMutator.syncLocalSlots(summary);
     }
 
     async setMaxConcurrentThreadsPerSessionShared(

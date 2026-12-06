@@ -631,7 +631,8 @@ function checkClaudeCodeTelemetry(paths: RunInstallPaths, failures: { value: num
 }
 
 function checkObsoleteSkillPaths(paths: RunInstallPaths, failures: { value: number }): void {
-    for (const skill of userLevelSkills(path.join(paths.repositoryRoot, ".rulesync/skills"))) {
+    const skills = userLevelSkills(path.join(paths.repositoryRoot, ".rulesync/skills"));
+    for (const skill of skills) {
         for (const legacy of ["skills", "agents/skills"]) {
             const filePath = path.join(paths.codexHome, legacy, skill);
             check(`obsolete skill path ${filePath}`, !isLstatSafe(filePath), failures);

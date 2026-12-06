@@ -577,7 +577,8 @@ if (isEntryPoint(import.meta.url)) {
     runRouterEnsure(createDefaultRouterEnsureDependencies(options), options)
         .then((result) => {
             if (result.message && result.exitCode !== 0) process.stderr.write(`${result.message}\n`);
-            for (const line of result.logTail ?? []) process.stderr.write(`${line}\n`);
+            const logTail = result.logTail ?? [];
+            for (const line of logTail) process.stderr.write(`${line}\n`);
             process.exitCode = result.exitCode;
             return result.exitCode;
         })

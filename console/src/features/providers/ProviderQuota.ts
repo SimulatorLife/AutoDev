@@ -172,7 +172,8 @@ Extracts compact per-provider usage bars from the quota-axi snapshot.
 */
 function quotaByProvider(report: QuotaAxiSnapshot | null): ReadonlyMap<string, readonly ProviderQuotaWindowBar[]> {
     const grouped = new Map<string, ProviderQuotaWindowBar[]>();
-    for (const entry of report?.providers ?? []) {
+    const providers = report?.providers ?? [];
+    for (const entry of providers) {
         // quota-axi reports the one shared Antigravity service as `agy`, while
         // AutoDev exposes its model families as separate provider rows.
         const providerRows = entry.provider === "agy" ? ANTIGRAVITY_PROVIDERS : [entry.provider];
@@ -262,7 +263,8 @@ quota source, three route rows, each showing that source's state.
 */
 function quotaReadStates(report: QuotaAxiSnapshot | null): ReadonlyMap<string, ProviderQuotaReadState> {
     const states = new Map<string, ProviderQuotaReadState>();
-    for (const entry of report?.providers ?? []) {
+    const providers = report?.providers ?? [];
+    for (const entry of providers) {
         const status = (entry?.state?.status ?? "").trim().toLowerCase();
         const label = QUOTA_READ_STATE_LABEL[status];
         if (label === undefined) continue;

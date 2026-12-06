@@ -71,7 +71,9 @@ async function worker(
             return;
         }
         const chunks: Buffer[] = [];
-        request.on("data", (chunk: Buffer) => chunks.push(chunk));
+        request.on("data", (chunk: Buffer) => {
+            chunks.push(chunk);
+        });
         request.on("end", () => {
             response.setHeader("x-worker", id);
             response.setHeader("x-seen-request-id", String(request.headers["x-request-id"] ?? ""));
@@ -273,7 +275,11 @@ test("failed successor never replaces the active generation", async () => {
 
 test("cutover preserves established SSE and waits for safe retirement", async () => {
     const events: RouterIngressEvent[] = [];
-    const ingress = new RouterIngress({ onEvent: (event) => events.push(event) });
+    const ingress = new RouterIngress({
+        onEvent: (event) => {
+            events.push(event);
+        }
+    });
     const previous = await worker("previous");
     const successor = await worker("successor");
     try {
@@ -318,7 +324,9 @@ test("retirement deadline aborts only the predecessor's admitted requests", { ti
     const events: RouterIngressEvent[] = [];
     const ingress = new RouterIngress({
         retirementDrainTimeoutMs: 500,
-        onEvent: (event) => events.push(event)
+        onEvent: (event) => {
+            events.push(event);
+        }
     });
     const previous = await worker("previous");
     const successor = await worker("successor");
@@ -493,7 +501,9 @@ test("a drained generation clears its deadline and never aborts the successor", 
     const events: RouterIngressEvent[] = [];
     const ingress = new RouterIngress({
         retirementDrainTimeoutMs: 500,
-        onEvent: (event) => events.push(event)
+        onEvent: (event) => {
+            events.push(event);
+        }
     });
     const previous = await worker("previous");
     const successor = await worker("successor");

@@ -25,7 +25,8 @@ all of them rather than against the ones somebody remembered.
 */
 function featureSourceFiles(directory = fileURLToPath(new URL("../src/features/", import.meta.url))): string[] {
     const files: string[] = [];
-    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    const entries = readdirSync(directory, { withFileTypes: true });
+    for (const entry of entries) {
         const full = path.join(directory, entry.name);
         if (entry.isDirectory()) {
             files.push(...featureSourceFiles(full));

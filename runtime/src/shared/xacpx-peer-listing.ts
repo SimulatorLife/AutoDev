@@ -9,6 +9,11 @@ Return only fixed diagnostic categories; upstream errors can contain secrets.
 export type XacpxPeerListingStatus = "ok" | "unsupported-rpc" | "tool-error" | "call-failed" | "invalid-result" | "unexpected-requests";
 
 /**
+The upstream answer that says the peer does not implement the peer list.
+*/
+const UNSUPPORTED_PEER_LIST_PATTERN = /Unsupported XACPX orchestration RPC method: peer\.list\b/u;
+
+/**
 Ask an XACPX peer for its peer list and report whether the peer is quiet.
 
 The probe is the gateway's qualification of a backend that advertises peer
@@ -30,10 +35,7 @@ export async function probeEmptyXacpxPeerList(
                 Array.isArray(result.content) &&
                 result.content.some(
                     (entry: unknown) =>
-                        isRecord(entry) &&
-                        entry.type === "text" &&
-                        typeof entry.text === "string" &&
-                        /Unsupported XACPX orchestration RPC method: peer\.list\b/u.test(entry.text)
+                        isRecord(entry) && entry.type === "text" && typeof entry.text === "string" && UNSUPPORTED_PEER_LIST_PATTERN.test(entry.text)
                 );
             return unsupported ? "unsupported-rpc" : "tool-error";
         }

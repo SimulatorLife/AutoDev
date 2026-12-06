@@ -932,9 +932,10 @@ export class PlaytestArtifactStore {
         }
         const entries: PlaytestPendingArtifactReference[] = [];
         let scannedReferences = 0;
-        for (const file of this.fileSystem.readdirSync(referencesDirectory, {
+        const referenceEntries = this.fileSystem.readdirSync(referencesDirectory, {
             withFileTypes: true
-        })) {
+        });
+        for (const file of referenceEntries) {
             if (!file.isFile() || !file.name.endsWith(".json")) continue;
             scannedReferences += 1;
             if (scannedReferences > MAX_ARTIFACT_REFERENCE_FILES_TO_SCAN) {

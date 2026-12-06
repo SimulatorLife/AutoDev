@@ -29,7 +29,8 @@ duplicating it.
 export function rememberRecentId<T>(ids: Set<T>, id: T, limit: number): void {
     ids.delete(id);
     ids.add(id);
-    for (const oldest of [...ids].slice(0, Math.max(0, ids.size - limit))) ids.delete(oldest);
+    const expired = [...ids].slice(0, Math.max(0, ids.size - limit));
+    for (const oldest of expired) ids.delete(oldest);
 }
 const MAX_ACTIVE_USAGE_SUBJECTS = 4096;
 const STRING_COLLATOR = new Intl.Collator();
@@ -570,7 +571,8 @@ function populateUsageSnapshot(
     projection: LiveAgentsProjection,
     extraFilter: Record<string, unknown>
 ): void {
-    for (const [key, bucket] of Object.entries(collection ?? {})) {
+    const buckets = Object.entries(collection ?? {});
+    for (const [key, bucket] of buckets) {
         if (key === UNATTRIBUTED_DIMENSION && (dimension === "provider" || dimension === "model")) continue;
         const active = projection.allLiveAgents.filter((agent) => doesMatchProjectedAgent(agent, dimension, key, extraFilter)).length;
         result[key] = {

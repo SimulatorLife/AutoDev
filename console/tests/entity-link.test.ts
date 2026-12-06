@@ -14,7 +14,8 @@ all of them rather than against the ones somebody remembered.
 */
 function featureFiles(directory = FEATURES): string[] {
     const files: string[] = [];
-    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    const entries = readdirSync(directory, { withFileTypes: true });
+    for (const entry of entries) {
         const full = join(directory, entry.name);
         if (entry.isDirectory()) {
             files.push(...featureFiles(full));

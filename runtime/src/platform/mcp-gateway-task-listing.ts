@@ -347,7 +347,9 @@ export async function checkGatewayXacpx(codexHome: string, home: string): Promis
         }
         try {
             const discoveredTools: string[] = [];
-            await listPaginatedMcpTools(client, (tool) => discoveredTools.push(tool.name));
+            await listPaginatedMcpTools(client, (tool) => {
+                discoveredTools.push(tool.name);
+            });
             if (missingRequiredXacpxTools(discoveredTools).length > 0) {
                 return [{ role, status: "incomplete-tool-surface" }];
             }

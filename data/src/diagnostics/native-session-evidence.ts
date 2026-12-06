@@ -16,6 +16,8 @@ import { routerLogFiles } from "./router-events.ts";
 
 const MAX_LOG_FILES = 4;
 const MAX_LOG_TAIL_BYTES = 1024 * 1024;
+const MODEL_NAME_PATTERN = /^[A-Za-z0-9_.:/-]{1,128}$/u;
+const WORKSPACE_NAME_PATTERN = /^[A-Za-z0-9_. -]{1,128}$/u;
 
 export interface ObservedNativeSession extends NativeSessionEvidence {
     readonly id: string;
@@ -58,8 +60,8 @@ function nativeEvent(line: string) {
         const event = raw.outcome;
         if (!isNativeSessionEvent(event) || typeof raw.timestamp !== "string" || !Number.isFinite(Date.parse(raw.timestamp))) return null;
         const at = new Date(raw.timestamp).toISOString();
-        const model = typeof raw.model === "string" && /^[A-Za-z0-9_.:/-]{1,128}$/u.test(raw.model) ? raw.model : null;
-        const workspace = typeof raw.workspace === "string" && /^[A-Za-z0-9_. -]{1,128}$/u.test(raw.workspace) ? raw.workspace : null;
+        const model = typeof raw.model === "string" && MODEL_NAME_PATTERN.test(raw.model) ? raw.model : null;
+        const workspace = typeof raw.workspace === "string" && WORKSPACE_NAME_PATTERN.test(raw.workspace) ? raw.workspace : null;
         return { id, client, event, at, model, workspace } as const;
     } catch {
         return null;

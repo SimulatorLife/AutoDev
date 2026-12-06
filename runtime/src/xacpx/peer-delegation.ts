@@ -178,13 +178,6 @@ export class PeerDelegationController {
         this.now = dependencies.now ?? (() => new Date());
     }
 
-    close(): void {
-        this.closed = true;
-        for (const requestId of this.waiters.keys()) {
-            this.notifyWaiters(requestId);
-        }
-    }
-
     private notifyWaiters(requestId: string): void {
         const set = this.waiters.get(requestId);
         if (!set) return;
@@ -205,69 +198,6 @@ export class PeerDelegationController {
             }
             release();
         }
-    }
-
-    hasActiveExecutions(coordinatorSession: string): boolean {
-        return this.executions.values().some((execution) => isSameXacpxCoordinatorSession(execution.coordinator, coordinatorSession));
-    }
-
-    async settleExecutions(coordinatorSession: string): Promise<void> {
-        await Promise.allSettled(
-            this.executions
-                .values()
-                .filter((execution) => isSameXacpxCoordinatorSession(execution.coordinator, coordinatorSession))
-                .map((execution) => execution.finished)
-        );
-    }
-
-    snapshot(coordinatorSession: string): XacpxPeerRequestRecord[] {
-        return this.records
-            .values()
-            .filter((record) => isSameXacpxCoordinatorSession(record.coordinator, coordinatorSession))
-            .toArray();
-    }
-
-    cancelPendingForCoordinator(coordinatorSession: string): void {
-        const now = this.now().toISOString();
-        for (const record of this.snapshot(coordinatorSession)) {
-            if (record.status === "needs_confirmation") {
-                this.upsert({
-                    ...record,
-                    status: "cancelled",
-                    cancelledAt: now,
-                    updatedAt: now
-                });
-            }
-        }
-    }
-
-    assertCanRestore(records: readonly XacpxPeerRequestRecord[]): void {
-        const ids = new Set<string>();
-        for (const record of records) {
-            if (ids.has(record.requestId) || this.records.has(record.requestId))
-                throw this.deps.createInvalidRequestError("Conflicting recovered peer request identity.");
-            ids.add(record.requestId);
-        }
-    }
-
-    forget(coordinatorSession: string): void {
-        for (const [requestId, record] of this.records) {
-            if (!isSameXacpxCoordinatorSession(record.coordinator, coordinatorSession)) continue;
-            this.records.delete(requestId);
-            this.targetSessions.delete(requestId);
-        }
-    }
-
-    restore(records: readonly XacpxPeerRequestRecord[]): void {
-        this.assertCanRestore(records);
-        for (const record of records) {
-            this.records.set(record.requestId, record);
-            if (record.targetTransportSession) this.targetSessions.set(record.requestId, record.targetTransportSession);
-        }
-    }
-
-    coordinatorForRequest(requestId: string): string | undefined {
-        return this.records.get(requestId)?.coordinator;
     }
 
     private upsert(record: XacpxPeerRequestRecord): XacpxPeerRequestRecord {
@@ -331,35 +261,6 @@ export class PeerDelegationController {
             );
         }
         return workspaceName;
-    }
-
-    async handleMethod(method: string, parameters: Record<string, unknown>): Promise<unknown> {
-        switch (method) {
-            case "peer.delegate": {
-                return this.delegate(parameters);
-            }
-            case "peer.approve": {
-                return this.approve(parameters);
-            }
-            case "peer.watch": {
-                return this.watch(parameters);
-            }
-            case "peer.confirm": {
-                return this.confirm(parameters);
-            }
-            case "peer.cancel": {
-                return this.cancel(parameters);
-            }
-            case "peer.list": {
-                return this.list(parameters);
-            }
-            case "peer.get": {
-                return this.get(parameters);
-            }
-            default: {
-                throw this.deps.createInvalidRequestError(`Unsupported peer orchestration RPC method: ${method}`);
-            }
-        }
     }
 
     private delegate(parameters: Record<string, unknown>): XacpxPeerRequestRecord {
@@ -707,5 +608,104 @@ export class PeerDelegationController {
                 updatedAt: now
             });
         });
+    }
+
+    close(): void {
+        this.closed = true;
+        for (const requestId of this.waiters.keys()) {
+            this.notifyWaiters(requestId);
+        }
+    }
+
+    hasActiveExecutions(coordinatorSession: string): boolean {
+        return this.executions.values().some((execution) => isSameXacpxCoordinatorSession(execution.coordinator, coordinatorSession));
+    }
+
+    async settleExecutions(coordinatorSession: string): Promise<void> {
+        await Promise.allSettled(
+            this.executions
+                .values()
+                .filter((execution) => isSameXacpxCoordinatorSession(execution.coordinator, coordinatorSession))
+                .map((execution) => execution.finished)
+        );
+    }
+
+    snapshot(coordinatorSession: string): XacpxPeerRequestRecord[] {
+        return this.records
+            .values()
+            .filter((record) => isSameXacpxCoordinatorSession(record.coordinator, coordinatorSession))
+            .toArray();
+    }
+
+    cancelPendingForCoordinator(coordinatorSession: string): void {
+        const now = this.now().toISOString();
+        for (const record of this.snapshot(coordinatorSession)) {
+            if (record.status === "needs_confirmation") {
+                this.upsert({
+                    ...record,
+                    status: "cancelled",
+                    cancelledAt: now,
+                    updatedAt: now
+                });
+            }
+        }
+    }
+
+    assertCanRestore(records: readonly XacpxPeerRequestRecord[]): void {
+        const ids = new Set<string>();
+        for (const record of records) {
+            if (ids.has(record.requestId) || this.records.has(record.requestId))
+                throw this.deps.createInvalidRequestError("Conflicting recovered peer request identity.");
+            ids.add(record.requestId);
+        }
+    }
+
+    forget(coordinatorSession: string): void {
+        for (const [requestId, record] of this.records) {
+            if (!isSameXacpxCoordinatorSession(record.coordinator, coordinatorSession)) continue;
+            this.records.delete(requestId);
+            this.targetSessions.delete(requestId);
+        }
+    }
+
+    restore(records: readonly XacpxPeerRequestRecord[]): void {
+        this.assertCanRestore(records);
+        for (const record of records) {
+            this.records.set(record.requestId, record);
+            if (record.targetTransportSession) this.targetSessions.set(record.requestId, record.targetTransportSession);
+        }
+    }
+
+    coordinatorForRequest(requestId: string): string | undefined {
+        return this.records.get(requestId)?.coordinator;
+    }
+
+    async handleMethod(method: string, parameters: Record<string, unknown>): Promise<unknown> {
+        switch (method) {
+            case "peer.delegate": {
+                return this.delegate(parameters);
+            }
+            case "peer.approve": {
+                return this.approve(parameters);
+            }
+            case "peer.watch": {
+                return this.watch(parameters);
+            }
+            case "peer.confirm": {
+                return this.confirm(parameters);
+            }
+            case "peer.cancel": {
+                return this.cancel(parameters);
+            }
+            case "peer.list": {
+                return this.list(parameters);
+            }
+            case "peer.get": {
+                return this.get(parameters);
+            }
+            default: {
+                throw this.deps.createInvalidRequestError(`Unsupported peer orchestration RPC method: ${method}`);
+            }
+        }
     }
 }

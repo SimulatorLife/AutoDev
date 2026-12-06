@@ -573,7 +573,6 @@ function actionQuestionInstructions(): string {
 }
 
 export class OneJevLocalVisualPolicy implements PlaytestVisualPolicy {
-    readonly backendId = "onejev-local";
     private readonly target: WorkspaceVisualPlaytestTargetApproval;
     private readonly endpoint: string;
     private readonly imageRoot: string | null;
@@ -590,6 +589,8 @@ export class OneJevLocalVisualPolicy implements PlaytestVisualPolicy {
     private tokenUsageComplete = true;
     private groundingRejections = 0;
     private lastLatencyMs = 0;
+
+    readonly backendId = "onejev-local";
 
     constructor(target: WorkspaceVisualPlaytestTargetApproval, options: OneJevLocalPolicyOptions = {}) {
         assertWorkspaceVisualPlaytestTargetApproval(target);
@@ -610,90 +611,6 @@ export class OneJevLocalVisualPolicy implements PlaytestVisualPolicy {
             !isValidPositiveInteger(this.maxFrameBytes, MAX_FRAME_BYTES)
         ) {
             throw new TypeError("OneJev-local policy bounds are invalid.");
-        }
-    }
-
-    usage(): PlaytestVisualPolicyUsage {
-        return {
-            logicalRequests: this.logicalRequests,
-            providerAttempts: this.providerAttempts,
-            decisionsReturned: this.decisionsReturned,
-            tokensUsed: this.tokensUsed,
-            tokenUsageComplete: this.tokenUsageComplete,
-            groundingRejections: this.groundingRejections,
-            lastLatencyMs: this.lastLatencyMs
-        };
-    }
-
-    async decide(request: PlaytestVisualDecisionRequest): Promise<PlaytestVisualDecision> {
-        const plan = await this.prepare(request);
-        this.logicalRequests += 1;
-        const startedAt = this.now();
-        try {
-            if (plan.kind === "stop") {
-                this.decisionsReturned += 1;
-                return this.stopDecision(plan.reasonCode);
-            }
-            if (plan.kind === "single") {
-                // One option is not a choice the upstream can be asked about, so the
-                // action is taken and the decision says that no model chose it.
-                const action = this.groundAction(request, plan.candidate);
-                this.decisionsReturned += 1;
-                return {
-                    status: "act",
-                    action,
-                    stopReason: null,
-                    intention: null,
-                    predictedVisibleEffect: null,
-                    selfReport: null,
-                    reasonCode: stableReasonCode(SINGLE_OPTION_REASON_CODE),
-                    backendId: this.backendId,
-                    modelId: null,
-                    modelRevision: null,
-                    fallback: false,
-                    fallbackReason: null,
-                    confidence: null,
-                    capabilities: oneJevCapabilities(null),
-                    counters: this.counters()
-                };
-            }
-            try {
-                const answer = await this.ask(request, plan);
-                if (answer.abstained) {
-                    // The model answered and disowned its own winner. Dispatching it
-                    // would perform an action the backend explicitly declined to
-                    // commit to, so the episode ends with that reason recorded.
-                    this.decisionsReturned += 1;
-                    return this.stopDecision(ABSTAINED_REASON_CODE, answer.model, answer.confidence);
-                }
-                const action = this.groundAction(request, answer.candidate);
-                this.decisionsReturned += 1;
-                return {
-                    status: "act",
-                    action,
-                    stopReason: null,
-                    intention: null,
-                    predictedVisibleEffect: null,
-                    // A calibrated choice is not a self-report: OneJev answers what to
-                    // do, not what it was trying to do.
-                    selfReport: null,
-                    reasonCode: stableReasonCode(CHOICE_REASON_CODE),
-                    backendId: this.backendId,
-                    modelId: answer.model,
-                    modelRevision: null,
-                    fallback: false,
-                    fallbackReason: null,
-                    confidence: answer.confidence,
-                    capabilities: oneJevCapabilities(answer.confidence),
-                    counters: this.counters()
-                };
-            } finally {
-                // The upstream has read the frame by the time it answers, so the
-                // Runtime's working copy has served its purpose.
-                await this.removeFrame(plan.framePath);
-            }
-        } finally {
-            this.lastLatencyMs = Math.max(0, this.now() - startedAt);
         }
     }
 
@@ -1138,5 +1055,89 @@ export class OneJevLocalVisualPolicy implements PlaytestVisualPolicy {
             tokenUsageComplete: this.tokenUsageComplete,
             groundingRejections: this.groundingRejections
         };
+    }
+
+    usage(): PlaytestVisualPolicyUsage {
+        return {
+            logicalRequests: this.logicalRequests,
+            providerAttempts: this.providerAttempts,
+            decisionsReturned: this.decisionsReturned,
+            tokensUsed: this.tokensUsed,
+            tokenUsageComplete: this.tokenUsageComplete,
+            groundingRejections: this.groundingRejections,
+            lastLatencyMs: this.lastLatencyMs
+        };
+    }
+
+    async decide(request: PlaytestVisualDecisionRequest): Promise<PlaytestVisualDecision> {
+        const plan = await this.prepare(request);
+        this.logicalRequests += 1;
+        const startedAt = this.now();
+        try {
+            if (plan.kind === "stop") {
+                this.decisionsReturned += 1;
+                return this.stopDecision(plan.reasonCode);
+            }
+            if (plan.kind === "single") {
+                // One option is not a choice the upstream can be asked about, so the
+                // action is taken and the decision says that no model chose it.
+                const action = this.groundAction(request, plan.candidate);
+                this.decisionsReturned += 1;
+                return {
+                    status: "act",
+                    action,
+                    stopReason: null,
+                    intention: null,
+                    predictedVisibleEffect: null,
+                    selfReport: null,
+                    reasonCode: stableReasonCode(SINGLE_OPTION_REASON_CODE),
+                    backendId: this.backendId,
+                    modelId: null,
+                    modelRevision: null,
+                    fallback: false,
+                    fallbackReason: null,
+                    confidence: null,
+                    capabilities: oneJevCapabilities(null),
+                    counters: this.counters()
+                };
+            }
+            try {
+                const answer = await this.ask(request, plan);
+                if (answer.abstained) {
+                    // The model answered and disowned its own winner. Dispatching it
+                    // would perform an action the backend explicitly declined to
+                    // commit to, so the episode ends with that reason recorded.
+                    this.decisionsReturned += 1;
+                    return this.stopDecision(ABSTAINED_REASON_CODE, answer.model, answer.confidence);
+                }
+                const action = this.groundAction(request, answer.candidate);
+                this.decisionsReturned += 1;
+                return {
+                    status: "act",
+                    action,
+                    stopReason: null,
+                    intention: null,
+                    predictedVisibleEffect: null,
+                    // A calibrated choice is not a self-report: OneJev answers what to
+                    // do, not what it was trying to do.
+                    selfReport: null,
+                    reasonCode: stableReasonCode(CHOICE_REASON_CODE),
+                    backendId: this.backendId,
+                    modelId: answer.model,
+                    modelRevision: null,
+                    fallback: false,
+                    fallbackReason: null,
+                    confidence: answer.confidence,
+                    capabilities: oneJevCapabilities(answer.confidence),
+                    counters: this.counters()
+                };
+            } finally {
+                // The upstream has read the frame by the time it answers, so the
+                // Runtime's working copy has served its purpose.
+                await this.removeFrame(plan.framePath);
+            }
+        } finally {
+            this.lastLatencyMs = Math.max(0, this.now() - startedAt);
+        }
     }
 }

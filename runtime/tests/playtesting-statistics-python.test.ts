@@ -52,7 +52,9 @@ async function callWorker(request: object, timeoutMs = 60_000): Promise<JsonRpcR
     });
 
     const stdout: Buffer[] = [];
-    child.stdout?.on("data", (chunk: Buffer) => stdout.push(chunk));
+    child.stdout?.on("data", (chunk: Buffer) => {
+        stdout.push(chunk);
+    });
 
     let stderr = "";
     child.stderr?.setEncoding("utf8");

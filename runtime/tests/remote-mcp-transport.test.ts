@@ -49,7 +49,9 @@ async function remoteFixture() {
             return;
         }
         const chunks: Buffer[] = [];
-        request.on("data", (chunk: Buffer) => chunks.push(chunk));
+        request.on("data", (chunk: Buffer) => {
+            chunks.push(chunk);
+        });
         request.on("end", () => {
             const message = JSON.parse(Buffer.concat(chunks).toString("utf8"));
             if (message.id === undefined) {

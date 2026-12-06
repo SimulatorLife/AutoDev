@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { mock } from "node:test";
 
 import { compareStrings } from "@simulatorlife/autodev-core";
 
@@ -12,7 +12,6 @@ async function withSearchRoute(
     readonly response: Response;
     readonly requests: readonly string[];
 }> {
-    const previousFetch = fetch;
     const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
     const previousBase = process.env.AUTODEV_CONTROL_API_BASE_URL;
     const previousHome = process.env.HOME;
@@ -24,15 +23,19 @@ async function withSearchRoute(
         delete process.env.CODEX_HOME;
     } else process.env.AUTODEV_CONTROL_API_TOKEN = token;
     process.env.AUTODEV_CONTROL_API_BASE_URL = "http://control.test";
-    globalThis.fetch = (async (input: string | URL | Request) => {
-        const url = String(input);
-        requests.push(url);
-        return respond(url);
-    }) as typeof fetch;
+    const fetchMock = mock.method(
+        globalThis,
+        "fetch",
+        (async (input: string | URL | Request) => {
+            const url = String(input);
+            requests.push(url);
+            return respond(url);
+        }) as typeof fetch
+    );
     try {
         return { response: await GET(), requests };
     } finally {
-        globalThis.fetch = previousFetch;
+        fetchMock.mock.restore();
         if (previousToken === undefined) {
             delete process.env.AUTODEV_CONTROL_API_TOKEN;
         } else process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;

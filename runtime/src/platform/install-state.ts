@@ -32,6 +32,10 @@ export const BRIDGE_ROUTER_AUTH_VARIABLES = {
 } as const;
 
 const LINE_SPLIT_PATTERN = /\r?\n/u;
+/**
+The trailing newlines one rewritten environment file drops.
+*/
+const TRAILING_NEWLINE_PATTERN = /\n*$/u;
 export { ingressControlSocketPath, ingressSocketDirectory } from "../shared/router-ingress-client.ts";
 
 export function ingressControlTokenFile(codexHome: string): string {
@@ -229,7 +233,9 @@ export function migrateEnvironmentSecretsToKeychain(
         return !parsed || !migratedSet.has(parsed.key);
     });
     const nextContent =
-        remaining.length === 0 || (remaining.length === 1 && remaining[0] === "") ? "" : `${remaining.join("\n").replace(/\n*$/u, "")}\n`;
+        remaining.length === 0 || (remaining.length === 1 && remaining[0] === "")
+            ? ""
+            : `${remaining.join("\n").replace(TRAILING_NEWLINE_PATTERN, "")}\n`;
     atomicWriteSync(filePath, nextContent, { mode: 0o600, skipUnchanged: true });
     chmodSync(filePath, 0o600);
     return migrated;

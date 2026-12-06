@@ -90,7 +90,9 @@ test("MCP discovery follows every page and fails on repeated cursors", async () 
             listTools: async (parameters) =>
                 parameters?.cursor ? { tools: [fixtureTool("second")] } : { tools: [fixtureTool("first")], nextCursor: "next" }
         },
-        (tool) => names.push(tool.name)
+        (tool) => {
+            names.push(tool.name);
+        }
     );
     assert.deepEqual(names, ["first", "second"]);
     await assert.rejects(

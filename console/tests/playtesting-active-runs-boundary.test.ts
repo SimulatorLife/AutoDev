@@ -10,7 +10,8 @@ const ACTIVE_RUNS_INDEX = path.join(ACTIVE_RUNS_DIR, "index.ts");
 
 function collectSourceFiles(directory: string): string[] {
     const files: string[] = [];
-    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    const entries = readdirSync(directory, { withFileTypes: true });
+    for (const entry of entries) {
         const fullPath = path.join(directory, entry.name);
         if (entry.isDirectory()) {
             files.push(...collectSourceFiles(fullPath));

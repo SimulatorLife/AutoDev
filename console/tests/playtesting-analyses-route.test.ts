@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { mock } from "node:test";
 
 import { NextRequest } from "next/server.js";
 
@@ -40,9 +40,9 @@ function withToken<T>(run: () => Promise<T>): Promise<T> {
 
 test("the route dispatches the selected packets and returns every receipt", async () => {
     await withToken(async () => {
-        const previousFetch = fetch;
+
         let forwarded: unknown = null;
-        globalThis.fetch = (async (_input, init) => {
+        const fetchMock1 = mock.method(globalThis, "fetch", (async (_input, init) => {
             forwarded = JSON.parse(String(init?.body));
             return Response.json({
                 schema: "autodev-control-playtesting-analysis-v1",
@@ -102,7 +102,7 @@ test("the route dispatches the selected packets and returns every receipt", asyn
                     error: null
                 }
             });
-        }) as typeof fetch;
+        }) as typeof fetch);
         try {
             const response = await POST(request(WORKSPACE_ID, ["episode-a", "episode-b", "episode-c"]));
             assert.equal(response.status, 202);
@@ -126,16 +126,16 @@ test("the route dispatches the selected packets and returns every receipt", asyn
             assert.equal(body.data.receipts.length, 2);
             assert.equal(response.headers.get("cache-control"), "no-store");
         } finally {
-            globalThis.fetch = previousFetch;
+            fetchMock1.mock.restore();
         }
     });
 });
 
 test("a findings request reaches the Runtime as a findings request", async () => {
     await withToken(async () => {
-        const previousFetch = fetch;
+
         let forwarded: unknown = null;
-        globalThis.fetch = (async (_input, init) => {
+        const fetchMock2 = mock.method(globalThis, "fetch", (async (_input, init) => {
             forwarded = JSON.parse(String(init?.body));
             return Response.json({
                 schema: "autodev-control-playtesting-analysis-v1",
@@ -168,7 +168,7 @@ test("a findings request reaches the Runtime as a findings request", async () =>
                     error: null
                 }
             });
-        }) as typeof fetch;
+        }) as typeof fetch);
         try {
             const response = await POST(request(WORKSPACE_ID, ["episode-a"], { requireFindings: "true" }));
             assert.equal(response.status, 202);
@@ -178,19 +178,19 @@ test("a findings request reaches the Runtime as a findings request", async () =>
                 requireFindings: true
             });
         } finally {
-            globalThis.fetch = previousFetch;
+            fetchMock2.mock.restore();
         }
     });
 });
 
 test("a malformed findings flag is refused rather than read as a hypothesis review", async () => {
     await withToken(async () => {
-        const previousFetch = fetch;
+
         let calls = 0;
-        globalThis.fetch = (async () => {
+        const fetchMock3 = mock.method(globalThis, "fetch", (async () => {
             calls += 1;
             return Response.json({});
-        }) as typeof fetch;
+        }) as typeof fetch);
         try {
             for (const flag of ["yes", "1", "TRUE", ""]) {
                 const response = await POST(request(WORKSPACE_ID, ["episode-a"], { requireFindings: flag }));
@@ -198,15 +198,15 @@ test("a malformed findings flag is refused rather than read as a hypothesis revi
             }
             assert.equal(calls, 0);
         } finally {
-            globalThis.fetch = previousFetch;
+            fetchMock3.mock.restore();
         }
     });
 });
 
 test("a response that drops a selected session is refused", async () => {
     await withToken(async () => {
-        const previousFetch = fetch;
-        globalThis.fetch = (async () =>
+
+        const fetchMock4 = mock.method(globalThis, "fetch", (async () =>
             Response.json({
                 schema: "autodev-control-playtesting-analysis-v1",
                 operation: "dispatch",
@@ -225,7 +225,7 @@ test("a response that drops a selected session is refused", async () => {
                 ],
                 budget: [],
                 analysis: null
-            })) as typeof fetch;
+            })) as typeof fetch);
         try {
             const response = await POST(request(WORKSPACE_ID, ["episode-a", "episode-b", "episode-c"]));
             assert.equal(response.status, 502);
@@ -234,15 +234,15 @@ test("a response that drops a selected session is refused", async () => {
             const body = (await response.json()) as { code: string };
             assert.equal(body.code, "autodev_control_playtesting_invalid_response");
         } finally {
-            globalThis.fetch = previousFetch;
+            fetchMock4.mock.restore();
         }
     });
 });
 
 test("status reads are workspace-scoped and keep the Runtime run identity", async () => {
     await withToken(async () => {
-        const previousFetch = fetch;
-        globalThis.fetch = (async () =>
+
+        const fetchMock5 = mock.method(globalThis, "fetch", (async () =>
             Response.json({
                 schema: "autodev-control-playtesting-analyses-v1",
                 workspaceId: WORKSPACE_ID,
@@ -269,7 +269,7 @@ test("status reads are workspace-scoped and keep the Runtime run identity", asyn
                         error: null
                     }
                 ]
-            })) as typeof fetch;
+            })) as typeof fetch);
         try {
             const statusRequest = new NextRequest(`${API_PATH}?workspaceId=${encodeURIComponent(WORKSPACE_ID)}`);
             const response = await GET(statusRequest);
@@ -280,19 +280,19 @@ test("status reads are workspace-scoped and keep the Runtime run identity", asyn
             assert.equal(body.data.runs.length, 1);
             assert.equal(response.headers.get("cache-control"), "no-store");
         } finally {
-            globalThis.fetch = previousFetch;
+            fetchMock5.mock.restore();
         }
     });
 });
 
 test("malformed and cross-origin selections are refused before any request", async () => {
     await withToken(async () => {
-        const previousFetch = fetch;
+
         let calls = 0;
-        globalThis.fetch = (async () => {
+        const fetchMock6 = mock.method(globalThis, "fetch", (async () => {
             calls += 1;
             return Response.json({});
-        }) as typeof fetch;
+        }) as typeof fetch);
         try {
             for (const selection of [[], ["episode-a", "not valid"], "not-an-array", [123]]) {
                 const response = await POST(request(WORKSPACE_ID, selection));
@@ -304,7 +304,7 @@ test("malformed and cross-origin selections are refused before any request", asy
             assert.equal(crossOrigin.status, 403);
             assert.equal(calls, 0);
         } finally {
-            globalThis.fetch = previousFetch;
+            fetchMock6.mock.restore();
         }
     });
 });

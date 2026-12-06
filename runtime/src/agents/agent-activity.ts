@@ -797,7 +797,8 @@ export function createAgentActivityTracker({
         const grouped = new Map<string, MutableIdentity>();
         const attributionTimes = new Map<string, { provider: number; model: number; role: number }>();
         let unattributedLiveActivityCount = 0;
-        for (const activity of listLive({}, at)) {
+        const liveActivities = listLive({}, at);
+        for (const activity of liveActivities) {
             const sessionId = safeAutoDevelopmentSessionId(activity.sessionId);
             if (!sessionId) {
                 unattributedLiveActivityCount += 1;

@@ -41,6 +41,10 @@ const identifier = z.string().regex(/^[a-zA-Z0-9_-]+$/u);
 const toolIdentifier = z.string().regex(/^[a-zA-Z0-9_.-]+$/u);
 export const chatgptGrantsSchema = z.record(identifier, z.array(toolIdentifier).min(1));
 
+const SERVER_NAME_PATTERN = /^[a-zA-Z0-9_-]+$/u;
+const ENV_VARIABLE_PATTERN = /^[A-Z0-9_]+$/u;
+const ENV_PLACEHOLDER_PATTERN = /^\$\{[A-Z0-9_]+\}$/u;
+
 export function resolveChatgptRole(role?: string | null): string {
     const normalized = role?.trim().toLowerCase() || DEFAULT_CHATGPT_ROLE;
     if (!hasRoleContract(normalized)) {
@@ -241,7 +245,7 @@ function resolveValidatedExternalServers(
     const prefixes = new Set<string>();
     const qualified = new Set<string>();
     for (const [name, tools] of Object.entries(desired.data)) {
-        if (!/^[a-zA-Z0-9_-]+$/u.test(name) || !Object.hasOwn(catalogue, name)) throw new Error(`Unknown MCP declaration: ${name}`);
+        if (!SERVER_NAME_PATTERN.test(name) || !Object.hasOwn(catalogue, name)) throw new Error(`Unknown MCP declaration: ${name}`);
         const allowedByPolicy = Object.hasOwn(approved, name) ? approved[name] : undefined;
         if (!Array.isArray(allowedByPolicy) || tools.some((tool) => !allowedByPolicy.includes(tool)))
             throw new Error(`MCP grant exceeds the authorized role policy: ${name}`);
@@ -301,7 +305,7 @@ function resolveValidatedExternalServers(
             if (descriptor.command !== undefined || !isApprovedRemoteUrl(descriptor.url))
                 throw new Error(`Unsupported external MCP transport or credentials: ${name}`);
             const bearerVariable = descriptor.bearer_token_env_var;
-            if (bearerVariable !== undefined && (typeof bearerVariable !== "string" || !/^[A-Z0-9_]+$/u.test(bearerVariable)))
+            if (bearerVariable !== undefined && (typeof bearerVariable !== "string" || !ENV_VARIABLE_PATTERN.test(bearerVariable)))
                 throw new Error(`Unsupported external MCP transport or credentials: ${name}`);
             const httpHeaders = descriptor.http_headers;
             if (httpHeaders !== undefined && !isApprovedHeaderTemplates(httpHeaders))
@@ -524,7 +528,7 @@ export function isApprovedHeaderTemplates(headers: unknown): headers is Record<s
         if (typeof value !== "string" || !key.trim() || !value.trim()) return false;
         // Headers must reference runtime-resolved env placeholders rather than
         // embedding literal credentials in generated Supergateway configs.
-        return /^\$\{[A-Z0-9_]+\}$/u.test(value);
+        return ENV_PLACEHOLDER_PATTERN.test(value);
     });
 }
 

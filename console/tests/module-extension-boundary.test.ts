@@ -51,7 +51,8 @@ function withoutComments(source: string): string {
 
 function consoleSources(directory: string): string[] {
     const found: string[] = [];
-    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    const entries = readdirSync(directory, { withFileTypes: true });
+    for (const entry of entries) {
         const path = join(directory, entry.name);
         if (entry.isDirectory()) {
             found.push(...consoleSources(path));
@@ -68,7 +69,8 @@ test("a module Node loads may not import a module that carries JSX", () => {
     const consoleRoot = fileURLToPath(new URL("../", import.meta.url));
     const offenders: string[] = [];
     for (const root of SOURCE_ROOTS) {
-        for (const path of consoleSources(join(consoleRoot, root))) {
+        const consoleSourcePaths = consoleSources(join(consoleRoot, root));
+        for (const path of consoleSourcePaths) {
             const relativePath = relative(consoleRoot, path).replaceAll("\\", "/");
             const source = withoutComments(readFileSync(path, "utf8"));
             if (!TSX_IMPORT.test(source)) continue;

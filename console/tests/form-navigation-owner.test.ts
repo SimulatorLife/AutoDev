@@ -198,7 +198,9 @@ test("terminal feedback countdown dismisses after five seconds and cleanup cance
         const countdown: number[] = [];
         let dismissals = 0;
         const cleanup = scheduleFeedbackDismissal(
-            (secondsRemaining) => countdown.push(secondsRemaining),
+            (secondsRemaining) => {
+                countdown.push(secondsRemaining);
+            },
             () => dismissals++
         );
 
@@ -215,7 +217,9 @@ test("terminal feedback countdown dismisses after five seconds and cleanup cance
         const cancelledCountdown: number[] = [];
         let cancelledDismissals = 0;
         const cancel = scheduleFeedbackDismissal(
-            (secondsRemaining) => cancelledCountdown.push(secondsRemaining),
+            (secondsRemaining) => {
+                cancelledCountdown.push(secondsRemaining);
+            },
             () => cancelledDismissals++
         );
         cancel();
@@ -271,7 +275,9 @@ test("registerFormNavigation intercepts submit events fired through EventTarget 
         router,
         target,
         currentUrl: "http://console.test/usage",
-        onStatusChange: (status) => statuses.push(status)
+        onStatusChange: (status) => {
+            statuses.push(status);
+        }
     });
 
     const form: MockDomForm = {
@@ -647,7 +653,9 @@ test("POST submission sends application/x-www-form-urlencoded with same-origin c
         router,
         fetch: fetchImpl,
         currentUrl: "http://console.test/memory",
-        onStatusChange: (status, message) => statuses.push({ status, message })
+        onStatusChange: (status, message) => {
+            statuses.push({ status, message });
+        }
     });
 
     assert.equal(nativeEvent.defaultPrevented, true);
@@ -700,7 +708,9 @@ test("POST submission handles HTTP error by reporting error status and announcem
         router,
         fetch: fetchImpl,
         currentUrl: "http://console.test/memory",
-        onStatusChange: (status, message) => statuses.push({ status, message })
+        onStatusChange: (status, message) => {
+            statuses.push({ status, message });
+        }
     });
 
     assert.equal(nativeEvent.defaultPrevented, true);
@@ -754,7 +764,9 @@ test("POST followed redirects surface provider, model, skill, and prompt failure
                 router,
                 fetch: fetchImpl,
                 currentUrl: "https://console.test/current",
-                onStatusChange: (status, message) => statuses.push({ status, message })
+                onStatusChange: (status, message) => {
+                    statuses.push({ status, message });
+                }
             }
         );
 
@@ -801,7 +813,9 @@ test("POST followed redirect to same URL with failure refreshes without replace"
             router: mockRouter.router,
             fetch: fetchImpl,
             currentUrl: "http://console.test/skills?save=conflict",
-            onStatusChange: (status, message) => statuses.push({ status, message })
+            onStatusChange: (status, message) => {
+                statuses.push({ status, message });
+            }
         }
     );
 
@@ -1400,7 +1414,9 @@ test("same-origin POST followed to external origin never unloads Console and sur
             router: mockRouter.router,
             fetch: fetchImpl,
             currentUrl: "http://console.test/login",
-            onStatusChange: (status, message) => statuses.push({ status, message })
+            onStatusChange: (status, message) => {
+                statuses.push({ status, message });
+            }
         });
 
         assert.equal(result.intercepted, true);

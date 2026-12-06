@@ -34,6 +34,10 @@ const WORKER_FLAG = "--worker";
 const REPOSITORIES_QUERY =
     "MATCH (r:Repository) OPTIONAL MATCH (r)-[:CONTAINS*]->(f:File) OPTIONAL MATCH (f)-[:CONTAINS]->(s) RETURN r.path AS path, count(DISTINCT f) AS files, count(DISTINCT CASE WHEN f.language IS NOT NULL THEN f END) AS codeFiles, count(DISTINCT s) AS symbols";
 const JSON_RESULT_START = /^\[/m;
+/**
+The digest shape a code-graph state stamp carries.
+*/
+const STATE_STAMP_PATTERN = /^[0-9a-f]{64}$/u;
 // Python's `rich` console wraps output at 80 columns by default when stdout is
 // piped, or whenever `is_dumb_terminal` is true (`is_terminal && TERM=dumb`),
 // inserting raw newlines inside long JSON string values (such as long indexed
@@ -124,7 +128,7 @@ function readState(file: string): CodeGraphState | null {
         if (
             !isRecord(parsed) ||
             typeof parsed.stamp !== "string" ||
-            !/^[0-9a-f]{64}$/u.test(parsed.stamp) ||
+            !STATE_STAMP_PATTERN.test(parsed.stamp) ||
             typeof parsed.refreshedAt !== "string" ||
             (parsed.action !== "index" && parsed.action !== "update") ||
             !isRecord(parsed.summary) ||

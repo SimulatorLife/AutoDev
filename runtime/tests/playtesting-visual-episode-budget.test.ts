@@ -101,12 +101,13 @@ it still has left, hands the episode a real stored frame, and records the
 actions the episode dispatched.
 */
 class FakeVisualDriver implements PlaytestVisualEpisodeDriver {
-    readonly dispatched: string[] = [];
     private readonly startedAt = Date.now();
     private readonly artifacts: PlaytestArtifactStore;
     private readonly target: WorkspaceVisualPlaytestTargetApproval;
     private readonly episodeId: string;
     private readonly budgetMs: number;
+
+    readonly dispatched: string[] = [];
 
     constructor(artifacts: PlaytestArtifactStore, target: WorkspaceVisualPlaytestTargetApproval, episodeId: string, budgetMs: number) {
         this.artifacts = artifacts;

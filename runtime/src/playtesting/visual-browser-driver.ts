@@ -570,74 +570,6 @@ function browserProcessEnvironment(profileRoot: string): NodeJS.ProcessEnv {
 }
 
 export class PlaytestVisualBrowserDriver implements PlaytestVisualEpisodeDriver {
-    private readonly target: WorkspaceVisualPlaytestTargetApproval;
-    private readonly episodeId: string;
-    private readonly artifacts: PlaytestArtifactStore;
-    private readonly viewport: PlaytestVisualViewport;
-    private readonly actionTimeoutMs: number;
-    private readonly maxSteps: number;
-    private readonly renderWaitMs: number;
-    private readonly now: () => number;
-    private readonly id: () => string;
-    private readonly browser: Browser;
-    private readonly context: BrowserContext;
-    private readonly page: Page;
-    private readonly browserProfileRoot: string;
-    private readonly startedAt: number;
-    private readonly events: PlaytestVisualBrowserEvent[] = [];
-    private lastObservation: PlaytestVisualObservation | null = null;
-    private controlIndexes = new Map<string, { readonly identity: string; readonly ordinal: number }>();
-    private controlNavigationOrigins = new Map<string, string | null>();
-    private inputAttempts = 0;
-    private inputValidated = 0;
-    private inputDispatched = 0;
-    private inputRejected = 0;
-    private captureCount = 0;
-    private capturedBytes = 0;
-    private blockedRequestCount = 0;
-    private observationCalls = 0;
-    private actionCalls = 0;
-    private closed = false;
-    private originEscape = false;
-    private entryLoaded = false;
-    private captureIncomplete = false;
-    /**
-  Whether the driver has already waited for the page to show the game.
-  */
-    private rendered = false;
-    private terminalBlock: PlaytestVisualObservationBlockReason | null = null;
-    private closeResult: {
-        readonly events: ReturnType<PlaytestArtifactStore["writeWindow"]>["reference"] | null;
-        readonly eventMissingReason: "event-window-unavailable" | null;
-        readonly browserProfileCleanup: "removed" | "failed";
-    } | null = null;
-
-    private constructor(input: {
-        readonly options: PlaytestVisualBrowserDriverOptions;
-        readonly browser: Browser;
-        readonly context: BrowserContext;
-        readonly page: Page;
-        readonly browserProfileRoot: string;
-        readonly blockedRequestsBeforeReady: number;
-    }) {
-        this.target = input.options.target;
-        this.episodeId = input.options.episodeId;
-        this.artifacts = input.options.artifacts;
-        this.viewport = input.options.viewport;
-        this.actionTimeoutMs = input.options.actionTimeoutMs;
-        this.maxSteps = input.options.maxSteps;
-        this.renderWaitMs = input.options.renderWaitMs ?? DEFAULT_RENDER_WAIT_MS;
-        this.now = input.options.now ?? Date.now;
-        this.id = input.options.id ?? randomUUID;
-        this.browser = input.browser;
-        this.context = input.context;
-        this.page = input.page;
-        this.browserProfileRoot = input.browserProfileRoot;
-        this.startedAt = this.now();
-        this.blockedRequestCount = input.blockedRequestsBeforeReady;
-        this.recordEvent({ type: "browser-started" });
-    }
-
     static async open(options: PlaytestVisualBrowserDriverOptions): Promise<PlaytestVisualBrowserDriver> {
         assertWorkspaceVisualPlaytestTargetApproval(options.target);
         if (options.target.revokedAt !== null || options.target.entryRequirements !== "none" || options.target.controlTimingClass === "continuous") {
@@ -824,20 +756,72 @@ export class PlaytestVisualBrowserDriver implements PlaytestVisualEpisodeDriver 
         }
     }
 
-    private elapsedMs(): number {
-        return Math.max(0, this.now() - this.startedAt);
-    }
-
+    private readonly target: WorkspaceVisualPlaytestTargetApproval;
+    private readonly episodeId: string;
+    private readonly artifacts: PlaytestArtifactStore;
+    private readonly viewport: PlaytestVisualViewport;
+    private readonly actionTimeoutMs: number;
+    private readonly maxSteps: number;
+    private readonly renderWaitMs: number;
+    private readonly now: () => number;
+    private readonly id: () => string;
+    private readonly browser: Browser;
+    private readonly context: BrowserContext;
+    private readonly page: Page;
+    private readonly browserProfileRoot: string;
+    private readonly startedAt: number;
+    private readonly events: PlaytestVisualBrowserEvent[] = [];
+    private lastObservation: PlaytestVisualObservation | null = null;
+    private controlIndexes = new Map<string, { readonly identity: string; readonly ordinal: number }>();
+    private controlNavigationOrigins = new Map<string, string | null>();
+    private inputAttempts = 0;
+    private inputValidated = 0;
+    private inputDispatched = 0;
+    private inputRejected = 0;
+    private captureCount = 0;
+    private capturedBytes = 0;
+    private blockedRequestCount = 0;
+    private observationCalls = 0;
+    private actionCalls = 0;
+    private closed = false;
+    private originEscape = false;
+    private entryLoaded = false;
+    private captureIncomplete = false;
     /**
-  Milliseconds left in the approved per-episode wall-time budget.
-  
-  The driver owns that budget — it enforces the same ceiling before every
-  observation and before every action — so a caller that must not outlive the
-  episode reads the remainder here instead of starting a second, divergent
-  clock against the same limit.
+  Whether the driver has already waited for the page to show the game.
   */
-    remainingWallTimeMs(): number {
-        return Math.max(0, this.target.limits.wallTimeMs - this.elapsedMs());
+    private rendered = false;
+    private terminalBlock: PlaytestVisualObservationBlockReason | null = null;
+    private closeResult: {
+        readonly events: ReturnType<PlaytestArtifactStore["writeWindow"]>["reference"] | null;
+        readonly eventMissingReason: "event-window-unavailable" | null;
+        readonly browserProfileCleanup: "removed" | "failed";
+    } | null = null;
+
+    private constructor(input: {
+        readonly options: PlaytestVisualBrowserDriverOptions;
+        readonly browser: Browser;
+        readonly context: BrowserContext;
+        readonly page: Page;
+        readonly browserProfileRoot: string;
+        readonly blockedRequestsBeforeReady: number;
+    }) {
+        this.target = input.options.target;
+        this.episodeId = input.options.episodeId;
+        this.artifacts = input.options.artifacts;
+        this.viewport = input.options.viewport;
+        this.actionTimeoutMs = input.options.actionTimeoutMs;
+        this.maxSteps = input.options.maxSteps;
+        this.renderWaitMs = input.options.renderWaitMs ?? DEFAULT_RENDER_WAIT_MS;
+        this.now = input.options.now ?? Date.now;
+        this.id = input.options.id ?? randomUUID;
+        this.browser = input.browser;
+        this.context = input.context;
+        this.page = input.page;
+        this.browserProfileRoot = input.browserProfileRoot;
+        this.startedAt = this.now();
+        this.blockedRequestCount = input.blockedRequestsBeforeReady;
+        this.recordEvent({ type: "browser-started" });
     }
 
     private noteBlockedRequest(): void {
@@ -941,6 +925,146 @@ export class PlaytestVisualBrowserDriver implements PlaytestVisualEpisodeDriver 
             timeout: this.actionTimeoutMs
         });
         return new Uint8Array(bytes);
+    }
+
+    /**
+  Dispatch the input the action names, against the page as it is now.
+  
+  The observation promised a control; the page is read again before the
+  input is dispatched, so the control may have moved, changed or become
+  sensitive since. The refusal is returned when the page no longer offers
+  what the observation promised, and null when the input was dispatched.
+  */
+    private async dispatchInput(
+        action: PlaytestVisualAction,
+        step: number,
+        latest: RawPageRead,
+        observation: PlaytestVisualObservation
+    ): Promise<PlaytestVisualActionReceipt | null> {
+        try {
+            switch (action.kind) {
+                case "activate-control": {
+                    const promised = this.controlIndexes.get(action.controlId);
+                    if (promised === undefined) {
+                        return this.refuseAction(action, step, PLAYTESTS_CONTROL_CHANGED_REFUSAL);
+                    }
+                    // The page is read again before the input is dispatched, so the
+                    // control the observation promised may have moved. It is the same
+                    // control when the page still offers a control with that identity,
+                    // wherever it now sits; only a control that is gone, or no longer
+                    // offers what the observation promised, is a refusal.
+                    const matches = latest.controls.filter((control) => controlIdentity(control) === promised.identity);
+                    const current = matches[promised.ordinal];
+                    if (!current || !current.enabled || current.inputKind !== "none") {
+                        return this.refuseAction(action, step, PLAYTESTS_CONTROL_CHANGED_REFUSAL);
+                    }
+                    const capturedDestination = this.controlNavigationOrigins.get(action.controlId);
+                    if (
+                        current.role === "link" &&
+                        (current.navigationOrigin !== capturedDestination ||
+                            !current.navigationOrigin ||
+                            !this.target.allowedOrigins.includes(current.navigationOrigin))
+                    ) {
+                        this.blockForOriginEscape();
+                        return this.refuseAction(action, step, ORIGIN_NOT_APPROVED);
+                    }
+                    await this.page.locator(CONTROL_SELECTOR).nth(current.index).click({ timeout: this.actionTimeoutMs });
+                    break;
+                }
+                case "pointer-click": {
+                    const currentFrame = await this.capturePng();
+                    if (sha256(currentFrame) !== observation.frame.sha256) {
+                        return this.refuseAction(action, step, PLAYTESTS_STALE_OBSERVATION_REFUSAL);
+                    }
+                    await this.page.mouse.click(action.x, action.y);
+                    break;
+                }
+                case "key-press": {
+                    const focused = latest.controls.find((control) => control.focused);
+                    if (inputKindForCurrentFocus(focused?.inputKind) !== "none") {
+                        return this.refuseAction(action, step, "text-entry-not-supported");
+                    }
+                    await this.page.keyboard.press(keyForBrowser(action.key));
+                    break;
+                }
+                case "gamepad-press": {
+                    return this.refuseAction(action, step, "input-unsupported");
+                }
+            }
+        } catch {
+            return this.refuseAction(action, step, this.originEscape ? ORIGIN_NOT_APPROVED : PLAYTESTS_CONTROL_CHANGED_REFUSAL);
+        }
+        return null;
+    }
+
+    private refuseAction(action: PlaytestVisualAction, step: number, reason: PlaytestVisualActionRefusalReason): PlaytestVisualActionReceipt {
+        this.inputRejected += 1;
+        this.recordEvent({
+            type: "input-refused",
+            step,
+            observationId: action.observationId,
+            actionKind: action.kind,
+            refusalReason: reason
+        });
+        return { status: "refused", step, reason };
+    }
+
+    private actionRefusalForBlock(): PlaytestVisualActionRefusalReason {
+        switch (this.terminalBlock) {
+            case ORIGIN_ESCAPE: {
+                return ORIGIN_NOT_APPROVED;
+            }
+            case WALL_TIME_LIMIT: {
+                return WALL_TIME_LIMIT;
+            }
+            case EVENT_BUDGET_EXHAUSTED: {
+                return EVENT_BUDGET_EXHAUSTED;
+            }
+            default: {
+                return "driver-state-unavailable";
+            }
+        }
+    }
+
+    private recordEvent(input: {
+        readonly type: PlaytestVisualBrowserEvent["type"];
+        readonly step?: number;
+        readonly observationId?: string;
+        readonly frameArtifactId?: string;
+        readonly actionKind?: PlaytestVisualAction["kind"];
+        readonly refusalReason?: string;
+    }): void {
+        if (this.events.length >= PLAYESTS_ARTIFACT_MAX_WINDOW_STEPS) return;
+        this.events.push({
+            schema: VISUAL_EVENT_SCHEMA,
+            eventId: this.id(),
+            sequence: this.events.length,
+            episodeId: this.episodeId,
+            type: input.type,
+            occurredAt: new Date(this.now()).toISOString(),
+            step: input.step ?? null,
+            observationId: input.observationId ?? null,
+            frameArtifactId: input.frameArtifactId ?? null,
+            actionKind: input.actionKind ?? null,
+            refusalReason: input.refusalReason ?? null,
+            blockedRequestCount: this.blockedRequestCount
+        });
+    }
+
+    private elapsedMs(): number {
+        return Math.max(0, this.now() - this.startedAt);
+    }
+
+    /**
+  Milliseconds left in the approved per-episode wall-time budget.
+  
+  The driver owns that budget — it enforces the same ceiling before every
+  observation and before every action — so a caller that must not outlive the
+  episode reads the remainder here instead of starting a second, divergent
+  clock against the same limit.
+  */
+    remainingWallTimeMs(): number {
+        return Math.max(0, this.target.limits.wallTimeMs - this.elapsedMs());
     }
 
     async observe(): Promise<PlaytestVisualObservationResult> {
@@ -1145,105 +1269,6 @@ export class PlaytestVisualBrowserDriver implements PlaytestVisualEpisodeDriver 
         return receipt;
     }
 
-    /**
-  Dispatch the input the action names, against the page as it is now.
-  
-  The observation promised a control; the page is read again before the
-  input is dispatched, so the control may have moved, changed or become
-  sensitive since. The refusal is returned when the page no longer offers
-  what the observation promised, and null when the input was dispatched.
-  */
-    private async dispatchInput(
-        action: PlaytestVisualAction,
-        step: number,
-        latest: RawPageRead,
-        observation: PlaytestVisualObservation
-    ): Promise<PlaytestVisualActionReceipt | null> {
-        try {
-            switch (action.kind) {
-                case "activate-control": {
-                    const promised = this.controlIndexes.get(action.controlId);
-                    if (promised === undefined) {
-                        return this.refuseAction(action, step, PLAYTESTS_CONTROL_CHANGED_REFUSAL);
-                    }
-                    // The page is read again before the input is dispatched, so the
-                    // control the observation promised may have moved. It is the same
-                    // control when the page still offers a control with that identity,
-                    // wherever it now sits; only a control that is gone, or no longer
-                    // offers what the observation promised, is a refusal.
-                    const matches = latest.controls.filter((control) => controlIdentity(control) === promised.identity);
-                    const current = matches[promised.ordinal];
-                    if (!current || !current.enabled || current.inputKind !== "none") {
-                        return this.refuseAction(action, step, PLAYTESTS_CONTROL_CHANGED_REFUSAL);
-                    }
-                    const capturedDestination = this.controlNavigationOrigins.get(action.controlId);
-                    if (
-                        current.role === "link" &&
-                        (current.navigationOrigin !== capturedDestination ||
-                            !current.navigationOrigin ||
-                            !this.target.allowedOrigins.includes(current.navigationOrigin))
-                    ) {
-                        this.blockForOriginEscape();
-                        return this.refuseAction(action, step, ORIGIN_NOT_APPROVED);
-                    }
-                    await this.page.locator(CONTROL_SELECTOR).nth(current.index).click({ timeout: this.actionTimeoutMs });
-                    break;
-                }
-                case "pointer-click": {
-                    const currentFrame = await this.capturePng();
-                    if (sha256(currentFrame) !== observation.frame.sha256) {
-                        return this.refuseAction(action, step, PLAYTESTS_STALE_OBSERVATION_REFUSAL);
-                    }
-                    await this.page.mouse.click(action.x, action.y);
-                    break;
-                }
-                case "key-press": {
-                    const focused = latest.controls.find((control) => control.focused);
-                    if (inputKindForCurrentFocus(focused?.inputKind) !== "none") {
-                        return this.refuseAction(action, step, "text-entry-not-supported");
-                    }
-                    await this.page.keyboard.press(keyForBrowser(action.key));
-                    break;
-                }
-                case "gamepad-press": {
-                    return this.refuseAction(action, step, "input-unsupported");
-                }
-            }
-        } catch {
-            return this.refuseAction(action, step, this.originEscape ? ORIGIN_NOT_APPROVED : PLAYTESTS_CONTROL_CHANGED_REFUSAL);
-        }
-        return null;
-    }
-
-    private refuseAction(action: PlaytestVisualAction, step: number, reason: PlaytestVisualActionRefusalReason): PlaytestVisualActionReceipt {
-        this.inputRejected += 1;
-        this.recordEvent({
-            type: "input-refused",
-            step,
-            observationId: action.observationId,
-            actionKind: action.kind,
-            refusalReason: reason
-        });
-        return { status: "refused", step, reason };
-    }
-
-    private actionRefusalForBlock(): PlaytestVisualActionRefusalReason {
-        switch (this.terminalBlock) {
-            case ORIGIN_ESCAPE: {
-                return ORIGIN_NOT_APPROVED;
-            }
-            case WALL_TIME_LIMIT: {
-                return WALL_TIME_LIMIT;
-            }
-            case EVENT_BUDGET_EXHAUSTED: {
-                return EVENT_BUDGET_EXHAUSTED;
-            }
-            default: {
-                return "driver-state-unavailable";
-            }
-        }
-    }
-
     telemetry(): PlaytestVisualBrowserTelemetry {
         return {
             schema: "autodev-playtest-visual-telemetry-v1",
@@ -1304,30 +1329,5 @@ export class PlaytestVisualBrowserDriver implements PlaytestVisualEpisodeDriver 
         }
         this.closeResult = { events, eventMissingReason, browserProfileCleanup };
         return this.closeResult;
-    }
-
-    private recordEvent(input: {
-        readonly type: PlaytestVisualBrowserEvent["type"];
-        readonly step?: number;
-        readonly observationId?: string;
-        readonly frameArtifactId?: string;
-        readonly actionKind?: PlaytestVisualAction["kind"];
-        readonly refusalReason?: string;
-    }): void {
-        if (this.events.length >= PLAYESTS_ARTIFACT_MAX_WINDOW_STEPS) return;
-        this.events.push({
-            schema: VISUAL_EVENT_SCHEMA,
-            eventId: this.id(),
-            sequence: this.events.length,
-            episodeId: this.episodeId,
-            type: input.type,
-            occurredAt: new Date(this.now()).toISOString(),
-            step: input.step ?? null,
-            observationId: input.observationId ?? null,
-            frameArtifactId: input.frameArtifactId ?? null,
-            actionKind: input.actionKind ?? null,
-            refusalReason: input.refusalReason ?? null,
-            blockedRequestCount: this.blockedRequestCount
-        });
     }
 }

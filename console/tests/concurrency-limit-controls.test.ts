@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { mock } from "node:test";
 
 import type { ControlApiConcurrencyStatus, ReconciliationView } from "@simulatorlife/autodev-core";
 import { NextRequest } from "next/server.js";
@@ -285,27 +285,30 @@ test("POST /api/agents/concurrency rejects non-same-origin requests", async () =
 test("POST /api/agents/concurrency sets numeric limit and redirects to returnTo", async () => {
     const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
     process.env.AUTODEV_CONTROL_API_TOKEN = "test-token";
-    const originalFetch = fetch;
 
     let requestBody: unknown;
-    globalThis.fetch = async (_input, init) => {
-        requestBody = JSON.parse(String(init?.body));
-        return Response.json({
-            schema: "autodev-control-concurrency-v2",
-            concurrency: {
-                scope: "router-admitted-child-requests",
-                configSource: "stored_override",
-                configFileExists: true,
-                maxConcurrentThreadsPerSession: 8,
-                effectivePerSessionLimit: 10,
-                activeSubagentThreads: 0,
-                activeSessions: 0,
-                denials: 0,
-                revision: 2
-            },
-            reconciliation: mockReconciliation("converged", "limit:10", "limit:10")
-        });
-    };
+    const fetchMock = mock.method(
+        globalThis,
+        "fetch",
+        (async (_input: RequestInfo | URL, init?: RequestInit) => {
+            requestBody = JSON.parse(String(init?.body));
+            return Response.json({
+                schema: "autodev-control-concurrency-v2",
+                concurrency: {
+                    scope: "router-admitted-child-requests",
+                    configSource: "stored_override",
+                    configFileExists: true,
+                    maxConcurrentThreadsPerSession: 8,
+                    effectivePerSessionLimit: 10,
+                    activeSubagentThreads: 0,
+                    activeSessions: 0,
+                    denials: 0,
+                    revision: 2
+                },
+                reconciliation: mockReconciliation("converged", "limit:10", "limit:10")
+            });
+        }) as typeof fetch
+    );
 
     try {
         const request = new NextRequest("http://console.test/api/agents/concurrency", {
@@ -327,7 +330,7 @@ test("POST /api/agents/concurrency sets numeric limit and redirects to returnTo"
             revision: 1
         });
     } finally {
-        globalThis.fetch = originalFetch;
+        fetchMock.mock.restore();
         if (previousToken === undefined) {
             delete process.env.AUTODEV_CONTROL_API_TOKEN;
         } else {
@@ -343,25 +346,28 @@ test("POST /api/agents/concurrency says the write was not observed rather than c
     // make.
     const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
     process.env.AUTODEV_CONTROL_API_TOKEN = "test-token";
-    const originalFetch = fetch;
 
-    globalThis.fetch = async () => {
-        return Response.json({
-            schema: "autodev-control-concurrency-v2",
-            concurrency: {
-                scope: "router-admitted-child-requests",
-                configSource: "stored_override",
-                configFileExists: true,
-                maxConcurrentThreadsPerSession: 8,
-                effectivePerSessionLimit: 8,
-                activeSubagentThreads: 0,
-                activeSessions: 0,
-                denials: 0,
-                revision: 2
-            },
-            reconciliation: mockReconciliation("pending", "limit:10", null)
-        });
-    };
+    const fetchMock = mock.method(
+        globalThis,
+        "fetch",
+        (async () => {
+            return Response.json({
+                schema: "autodev-control-concurrency-v2",
+                concurrency: {
+                    scope: "router-admitted-child-requests",
+                    configSource: "stored_override",
+                    configFileExists: true,
+                    maxConcurrentThreadsPerSession: 8,
+                    effectivePerSessionLimit: 8,
+                    activeSubagentThreads: 0,
+                    activeSessions: 0,
+                    denials: 0,
+                    revision: 2
+                },
+                reconciliation: mockReconciliation("pending", "limit:10", null)
+            });
+        }) as typeof fetch
+    );
 
     try {
         const request = new NextRequest("http://console.test/api/agents/concurrency", {
@@ -379,7 +385,7 @@ test("POST /api/agents/concurrency says the write was not observed rather than c
         assert.equal(response.status, 303);
         assert.equal(response.headers.get("location"), "/agents?control=failed&refusal=not_observed");
     } finally {
-        globalThis.fetch = originalFetch;
+        fetchMock.mock.restore();
         if (previousToken === undefined) {
             delete process.env.AUTODEV_CONTROL_API_TOKEN;
         } else {
@@ -420,17 +426,20 @@ test("a concurrency write without a reconciliation view is not an answer the Con
 test("POST /api/agents/concurrency handles conflict (409) with refusal=conflicted", async () => {
     const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
     process.env.AUTODEV_CONTROL_API_TOKEN = "test-token";
-    const originalFetch = fetch;
 
-    globalThis.fetch = async () => {
-        return Response.json(
-            {
-                code: "autodev_control_api_conflict",
-                message: "Revision conflict"
-            },
-            { status: 409 }
-        );
-    };
+    const fetchMock = mock.method(
+        globalThis,
+        "fetch",
+        (async () => {
+            return Response.json(
+                {
+                    code: "autodev_control_api_conflict",
+                    message: "Revision conflict"
+                },
+                { status: 409 }
+            );
+        }) as typeof fetch
+    );
 
     try {
         const request = new NextRequest("http://console.test/api/agents/concurrency", {
@@ -448,7 +457,7 @@ test("POST /api/agents/concurrency handles conflict (409) with refusal=conflicte
         assert.equal(response.status, 303);
         assert.equal(response.headers.get("location"), "/agents?control=failed&refusal=conflicted");
     } finally {
-        globalThis.fetch = originalFetch;
+        fetchMock.mock.restore();
         if (previousToken === undefined) {
             delete process.env.AUTODEV_CONTROL_API_TOKEN;
         } else {
@@ -460,27 +469,30 @@ test("POST /api/agents/concurrency handles conflict (409) with refusal=conflicte
 test("POST /api/agents/concurrency resets to config file and redirects", async () => {
     const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
     process.env.AUTODEV_CONTROL_API_TOKEN = "test-token";
-    const originalFetch = fetch;
 
     let requestBody: unknown;
-    globalThis.fetch = async (_input, init) => {
-        requestBody = JSON.parse(String(init?.body));
-        return Response.json({
-            schema: "autodev-control-concurrency-v2",
-            concurrency: {
-                scope: "router-admitted-child-requests",
-                configSource: "config_file",
-                configFileExists: true,
-                maxConcurrentThreadsPerSession: 8,
-                effectivePerSessionLimit: 8,
-                activeSubagentThreads: 0,
-                activeSessions: 0,
-                denials: 0,
-                revision: 4
-            },
-            reconciliation: mockReconciliation("converged", "limit:8", "limit:8")
-        });
-    };
+    const fetchMock = mock.method(
+        globalThis,
+        "fetch",
+        (async (_input: RequestInfo | URL, init?: RequestInit) => {
+            requestBody = JSON.parse(String(init?.body));
+            return Response.json({
+                schema: "autodev-control-concurrency-v2",
+                concurrency: {
+                    scope: "router-admitted-child-requests",
+                    configSource: "config_file",
+                    configFileExists: true,
+                    maxConcurrentThreadsPerSession: 8,
+                    effectivePerSessionLimit: 8,
+                    activeSubagentThreads: 0,
+                    activeSessions: 0,
+                    denials: 0,
+                    revision: 4
+                },
+                reconciliation: mockReconciliation("converged", "limit:8", "limit:8")
+            });
+        }) as typeof fetch
+    );
 
     try {
         const request = new NextRequest("http://console.test/api/agents/concurrency", {
@@ -502,7 +514,7 @@ test("POST /api/agents/concurrency resets to config file and redirects", async (
             revision: 3
         });
     } finally {
-        globalThis.fetch = originalFetch;
+        fetchMock.mock.restore();
         if (previousToken === undefined) {
             delete process.env.AUTODEV_CONTROL_API_TOKEN;
         } else {

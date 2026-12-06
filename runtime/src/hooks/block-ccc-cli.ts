@@ -19,6 +19,7 @@ const CCC_TOKEN = /(?:^|[\s/;|&`('"=])ccc(?:\s|$|['";|&`)])/;
 const ENV_ASSIGNMENT = /^[A-Za-z_]\w*=(?:[^\s"'\\]+|"[^"]*"|'[^']*')\s*/;
 const COMMAND_WRAPPER = /^(?:sudo|exec|nohup|time|xargs|env|eval|command|builtin)\s+(\S.*)$/;
 const FIRST_WORD = /^(\S+)/;
+const DELIMITER_END = /[\s;&|()]/;
 
 /**
 The shell's own separators, as the characters that end one command.
@@ -84,7 +85,7 @@ export function maskHeredocBodies(command: string): string {
             }
             cursor += 1;
         } else {
-            while (cursor < command.length && !/[\s;&|()]/.test(command[cursor]!)) {
+            while (cursor < command.length && !DELIMITER_END.test(command[cursor]!)) {
                 delimiter += command[cursor];
                 cursor += 1;
             }

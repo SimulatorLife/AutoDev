@@ -145,7 +145,11 @@ test("lazy admission remains pinned to its Runtime source generation after insta
 test("preflight exposes a safe phase when staged configuration cannot be read", async () => {
     using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-probe-phase-"));
     const phases: string[] = [];
-    await assert.rejects(probeSupergateway(process.execPath, path.join(root.path, "missing.json"), {}, (phase) => phases.push(phase)));
+    await assert.rejects(
+        probeSupergateway(process.execPath, path.join(root.path, "missing.json"), {}, (phase) => {
+            phases.push(phase);
+        })
+    );
     assert.deepEqual(phases, ["read staged gateway configuration"]);
 });
 

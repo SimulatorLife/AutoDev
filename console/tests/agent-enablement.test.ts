@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { mock } from "node:test";
 
 import type { AgentEnablementState } from "@simulatorlife/autodev-core";
 import { NextRequest } from "next/server.js";
@@ -151,33 +151,36 @@ test("agent enablement fetcher PATCHes role with exact revision request", async 
 test("same-origin Agent form redirects in place and does not reflect success", async () => {
     const priorToken = process.env.AUTODEV_CONTROL_API_TOKEN;
     const priorBaseUrl = process.env.AUTODEV_CONTROL_API_BASE_URL;
-    const priorFetch = fetch;
     process.env.AUTODEV_CONTROL_API_TOKEN = "server-secret";
     process.env.AUTODEV_CONTROL_API_BASE_URL = "http://runtime.test";
     let requestBody: unknown;
-    globalThis.fetch = async (_input, init) => {
-        requestBody = JSON.parse(String(init?.body));
-        return Response.json({
-            schema: "autodev-control-agent-enablement-v1",
-            role: "orchestrator",
-            enabled: false,
-            previous: true,
-            revision: REVISION_2,
-            actor: "local",
-            reconciliation: {
-                status: {
-                    convergence: "pending",
-                    desiredGeneration: null,
-                    observedGeneration: null,
-                    lastApplyAt: null,
-                    lastObservationAt: null,
-                    lastError: null,
-                    explanation: "Pending."
-                },
-                history: []
-            }
-        });
-    };
+    const fetchMock = mock.method(
+        globalThis,
+        "fetch",
+        (async (_input: RequestInfo | URL, init?: RequestInit) => {
+            requestBody = JSON.parse(String(init?.body));
+            return Response.json({
+                schema: "autodev-control-agent-enablement-v1",
+                role: "orchestrator",
+                enabled: false,
+                previous: true,
+                revision: REVISION_2,
+                actor: "local",
+                reconciliation: {
+                    status: {
+                        convergence: "pending",
+                        desiredGeneration: null,
+                        observedGeneration: null,
+                        lastApplyAt: null,
+                        lastObservationAt: null,
+                        lastError: null,
+                        explanation: "Pending."
+                    },
+                    history: []
+                }
+            });
+        }) as typeof fetch
+    );
     try {
         const response = await POST(
             new NextRequest("http://console.test/api/agents/orchestrator", {
@@ -204,7 +207,7 @@ test("same-origin Agent form redirects in place and does not reflect success", a
             expectedRevision: REVISION_1
         });
     } finally {
-        globalThis.fetch = priorFetch;
+        fetchMock.mock.restore();
         if (priorToken === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;
         else process.env.AUTODEV_CONTROL_API_TOKEN = priorToken;
         if (priorBaseUrl === undefined) delete process.env.AUTODEV_CONTROL_API_BASE_URL;

@@ -699,7 +699,9 @@ test("notification ordering: an out-of-order event sequence fails the transport 
     await resetFixtureEpisode(adapter, client);
 
     const received: unknown[] = [];
-    client.onNotification((event) => received.push(event));
+    client.onNotification((event) => {
+        received.push(event);
+    });
 
     const event = (eventSequence: number) => ({
         jsonrpc: "2.0",
@@ -741,7 +743,9 @@ test("the golden game.event notification fixture is accepted and ordered", async
     await resetFixtureEpisode(adapter, client);
 
     const received: { sequence: number | null }[] = [];
-    client.onNotification((event) => received.push(event));
+    client.onNotification((event) => {
+        received.push(event);
+    });
     const golden = readFixture("golden-event-notification.json") as Record<string, unknown>;
     send(adapter, golden);
     await wait(10);
@@ -773,7 +777,9 @@ test("real Node fixture process: capability negotiation, step with event, and ou
         assert.equal(reset.ok, true);
 
         const events: unknown[] = [];
-        client.onNotification((event) => events.push(event));
+        client.onNotification((event) => {
+            events.push(event);
+        });
 
         const step = await client.step({
             episodeId: "fixture-episode-1",

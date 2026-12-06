@@ -879,49 +879,6 @@ export class RestrictedHumanResponseRepository {
         return state;
     }
 
-    registerStudy(study: HumanPlaytestStudy): void {
-        validateStudy(study);
-        this.withWriterLock(() => {
-            const prior = this.readState(study.studyId);
-            if (prior) {
-                if (!isSameStudy(prior.study, study)) {
-                    throw new TypeError("Registered study metadata cannot be silently replaced.");
-                }
-                return;
-            }
-            this.writeState(newState(study));
-        });
-    }
-    recordConsent(studyId: string, participantId: string, consentVersion: string, consentScope: string): void {
-        this.withWriterLock(() => {
-            if (!participantId.trim() || !consentVersion.trim() || !consentScope.trim()) {
-                throw new TypeError("Consent requires participant, version, and scope.");
-            }
-            const state = this.requireState(studyId);
-            if (state.withdrawnTokens.includes(hashParticipant(state, participantId))) {
-                throw new TypeError("A withdrawn participant cannot be re-consented.");
-            }
-            if (consentVersion !== state.study.consentVersion || consentScope !== state.study.consentScope) {
-                throw new TypeError("Consent version/scope must match the registered study.");
-            }
-            state.consents = state.consents.filter((entry) => entry.participantId !== participantId);
-            state.consents.push({ participantId, consentVersion, consentScope });
-            this.writeState(state);
-        });
-    }
-    getConsent(studyId: string, participantId: string): Omit<ConsentRecord, "participantId"> | null {
-        const record = this.requireState(studyId).consents.find((entry) => entry.participantId === participantId);
-        return record
-            ? {
-                  consentVersion: record.consentVersion,
-                  consentScope: record.consentScope
-              }
-            : null;
-    }
-    isParticipantWithdrawn(studyId: string, participantId: string): boolean {
-        const state = this.requireState(studyId);
-        return state.withdrawnTokens.includes(hashParticipant(state, participantId));
-    }
     private activeResponses(state: StudyState): readonly HumanStudyResponse[] {
         const superseded = new Set(state.responses.map((response) => response.supersedes).filter((id): id is string => id !== null));
         const quarantined = new Set(state.quarantines.flatMap((entry) => entry.responseIds));
@@ -943,7 +900,6 @@ export class RestrictedHumanResponseRepository {
                 !state.withdrawnTokens.includes(hashParticipant(state, response.pseudonymousParticipantId))
         );
     }
-
     private completedPreferenceExposureRoster(state: StudyState): {
         readonly participants: ReadonlyMap<string, true>;
         readonly incomplete: number;
@@ -1003,27 +959,6 @@ export class RestrictedHumanResponseRepository {
         }
         return { participants, incomplete };
     }
-
-    importPreferenceExport(
-        studyId: string,
-        raw: string,
-        format: HumanStudyExportFormat,
-        manifest: HumanStudyPreferenceExportManifest,
-        validators: HumanStudyPreferenceImportValidators
-    ): HumanPreferenceImportReport {
-        this.requireState(studyId);
-        return this.importPreferenceRows(studyId, parseHumanStudyExportRows(raw, format), manifest, validators);
-    }
-
-    importPreferenceRows(
-        studyId: string,
-        rows: readonly HumanStudyRawRow[],
-        manifest: HumanStudyPreferenceExportManifest,
-        validators: HumanStudyPreferenceImportValidators
-    ): HumanPreferenceImportReport {
-        return this.withWriterLock(() => this.importPreferenceRowsLocked(studyId, rows, manifest, validators));
-    }
-
     private importPreferenceRowsLocked(
         studyId: string,
         rows: readonly HumanStudyRawRow[],
@@ -1087,28 +1022,6 @@ export class RestrictedHumanResponseRepository {
             retainedParticipants: retained < this.threshold ? null : retained
         };
     }
-
-    importExport(
-        studyId: string,
-        raw: string,
-        format: HumanStudyExportFormat,
-        manifest: HumanStudyExportManifest,
-        validators: HumanStudyImportValidators,
-        options: { readonly pairedArmBuildIds?: HumanStudyPairedArmBuildIds } = {}
-    ): HumanResponseImportReport {
-        this.requireState(studyId);
-        return this.importRows(studyId, parseHumanStudyExportRows(raw, format), manifest, validators, options);
-    }
-    importRows(
-        studyId: string,
-        rows: readonly HumanStudyRawRow[],
-        manifest: HumanStudyExportManifest,
-        validators: HumanStudyImportValidators,
-        options: { readonly pairedArmBuildIds?: HumanStudyPairedArmBuildIds } = {}
-    ): HumanResponseImportReport {
-        return this.withWriterLock(() => this.importRowsLocked(studyId, rows, manifest, validators, options));
-    }
-
     private importRowsLocked(
         studyId: string,
         rows: readonly HumanStudyRawRow[],
@@ -1162,14 +1075,6 @@ export class RestrictedHumanResponseRepository {
             retainedParticipants: participants < this.threshold ? null : participants
         };
     }
-
-    listQuarantine(studyId: string): readonly HumanStudyDuplicateQuarantine[] {
-        return this.requireState(studyId).quarantines;
-    }
-    resolveQuarantine(studyId: string, responseIdToKeep: string): void {
-        this.withWriterLock(() => this.resolveQuarantineLocked(studyId, responseIdToKeep));
-    }
-
     private resolveQuarantineLocked(studyId: string, responseIdToKeep: string): void {
         const state = this.requireState(studyId);
         const group = state.quarantines.find((entry) => entry.responseIds.includes(responseIdToKeep));
@@ -1190,14 +1095,6 @@ export class RestrictedHumanResponseRepository {
         state.revision += 1;
         this.writeState(state);
     }
-    withdrawParticipant(
-        studyId: string,
-        participantId: string,
-        options: { readonly pairedArmBuildIds?: HumanStudyPairedArmBuildIds } = {}
-    ): HumanResponseWithdrawalReport {
-        return this.withWriterLock(() => this.withdrawParticipantLocked(studyId, participantId, options));
-    }
-
     private withdrawParticipantLocked(
         studyId: string,
         participantId: string,
@@ -1232,6 +1129,105 @@ export class RestrictedHumanResponseRepository {
             revision: state.revision,
             retainedParticipants: participants < this.threshold ? null : participants
         };
+    }
+    registerStudy(study: HumanPlaytestStudy): void {
+        validateStudy(study);
+        this.withWriterLock(() => {
+            const prior = this.readState(study.studyId);
+            if (prior) {
+                if (!isSameStudy(prior.study, study)) {
+                    throw new TypeError("Registered study metadata cannot be silently replaced.");
+                }
+                return;
+            }
+            this.writeState(newState(study));
+        });
+    }
+    recordConsent(studyId: string, participantId: string, consentVersion: string, consentScope: string): void {
+        this.withWriterLock(() => {
+            if (!participantId.trim() || !consentVersion.trim() || !consentScope.trim()) {
+                throw new TypeError("Consent requires participant, version, and scope.");
+            }
+            const state = this.requireState(studyId);
+            if (state.withdrawnTokens.includes(hashParticipant(state, participantId))) {
+                throw new TypeError("A withdrawn participant cannot be re-consented.");
+            }
+            if (consentVersion !== state.study.consentVersion || consentScope !== state.study.consentScope) {
+                throw new TypeError("Consent version/scope must match the registered study.");
+            }
+            state.consents = state.consents.filter((entry) => entry.participantId !== participantId);
+            state.consents.push({ participantId, consentVersion, consentScope });
+            this.writeState(state);
+        });
+    }
+    getConsent(studyId: string, participantId: string): Omit<ConsentRecord, "participantId"> | null {
+        const record = this.requireState(studyId).consents.find((entry) => entry.participantId === participantId);
+        return record
+            ? {
+                  consentVersion: record.consentVersion,
+                  consentScope: record.consentScope
+              }
+            : null;
+    }
+    isParticipantWithdrawn(studyId: string, participantId: string): boolean {
+        const state = this.requireState(studyId);
+        return state.withdrawnTokens.includes(hashParticipant(state, participantId));
+    }
+
+    importPreferenceExport(
+        studyId: string,
+        raw: string,
+        format: HumanStudyExportFormat,
+        manifest: HumanStudyPreferenceExportManifest,
+        validators: HumanStudyPreferenceImportValidators
+    ): HumanPreferenceImportReport {
+        this.requireState(studyId);
+        return this.importPreferenceRows(studyId, parseHumanStudyExportRows(raw, format), manifest, validators);
+    }
+
+    importPreferenceRows(
+        studyId: string,
+        rows: readonly HumanStudyRawRow[],
+        manifest: HumanStudyPreferenceExportManifest,
+        validators: HumanStudyPreferenceImportValidators
+    ): HumanPreferenceImportReport {
+        return this.withWriterLock(() => this.importPreferenceRowsLocked(studyId, rows, manifest, validators));
+    }
+
+    importExport(
+        studyId: string,
+        raw: string,
+        format: HumanStudyExportFormat,
+        manifest: HumanStudyExportManifest,
+        validators: HumanStudyImportValidators,
+        options: { readonly pairedArmBuildIds?: HumanStudyPairedArmBuildIds } = {}
+    ): HumanResponseImportReport {
+        this.requireState(studyId);
+        return this.importRows(studyId, parseHumanStudyExportRows(raw, format), manifest, validators, options);
+    }
+    importRows(
+        studyId: string,
+        rows: readonly HumanStudyRawRow[],
+        manifest: HumanStudyExportManifest,
+        validators: HumanStudyImportValidators,
+        options: { readonly pairedArmBuildIds?: HumanStudyPairedArmBuildIds } = {}
+    ): HumanResponseImportReport {
+        return this.withWriterLock(() => this.importRowsLocked(studyId, rows, manifest, validators, options));
+    }
+
+    listQuarantine(studyId: string): readonly HumanStudyDuplicateQuarantine[] {
+        return this.requireState(studyId).quarantines;
+    }
+    resolveQuarantine(studyId: string, responseIdToKeep: string): void {
+        this.withWriterLock(() => this.resolveQuarantineLocked(studyId, responseIdToKeep));
+    }
+
+    withdrawParticipant(
+        studyId: string,
+        participantId: string,
+        options: { readonly pairedArmBuildIds?: HumanStudyPairedArmBuildIds } = {}
+    ): HumanResponseWithdrawalReport {
+        return this.withWriterLock(() => this.withdrawParticipantLocked(studyId, participantId, options));
     }
 
     listPreferenceQuarantines(studyId: string): readonly HumanStudyPreferenceDuplicateQuarantine[] {

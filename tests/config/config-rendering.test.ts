@@ -276,8 +276,10 @@ test("the root config enables exactly the servers the orchestrator subagent gran
 });
 
 test("no role subagent grants a separate spawn MCP server", () => {
-    for (const role of readRuleSyncSubagents(join(import.meta.dirname, "../..", SUBAGENTS_SOURCE)))
+    const roles = readRuleSyncSubagents(join(import.meta.dirname, "../..", SUBAGENTS_SOURCE));
+    for (const role of roles) {
         assert.equal(role.mcp.autodev_spawn, undefined, `${role.name} must not grant a separate spawn MCP server`);
+    }
 });
 
 test("the portable Codex configuration exports its telemetry to OpenLIT without storing secrets", () => {

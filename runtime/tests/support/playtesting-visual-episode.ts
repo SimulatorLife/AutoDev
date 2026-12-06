@@ -118,6 +118,16 @@ observation, because whether the game advanced is what the episode's guard
 measures.
 */
 class ScriptedVisualDriver implements PlaytestVisualEpisodeDriver {
+    private readonly startedAt = Date.now();
+
+    private readonly artifacts: PlaytestArtifactStore;
+
+    private readonly target: WorkspaceVisualPlaytestTargetApproval;
+
+    private readonly episodeId: string;
+
+    private readonly budgetMs: number;
+
     /**
   The refusal reason for each action attempt, in order; a gap dispatches.
   */
@@ -132,11 +142,6 @@ class ScriptedVisualDriver implements PlaytestVisualEpisodeDriver {
     readonly loading: readonly boolean[];
     readonly attempts: { readonly kind: string }[] = [];
     observations = 0;
-    private readonly startedAt = Date.now();
-    private readonly artifacts: PlaytestArtifactStore;
-    private readonly target: WorkspaceVisualPlaytestTargetApproval;
-    private readonly episodeId: string;
-    private readonly budgetMs: number;
 
     constructor(
         artifacts: PlaytestArtifactStore,

@@ -49,12 +49,13 @@ coordinator/task/session state.
 */
 export class XacpxOrchestrationSocketRouter {
     private closeSocket: (() => Promise<void>) | null = null;
-    readonly socketPath: string;
     private readonly workerSockets = new Map<string, string>();
     private readonly peerRequestCoordinators = new Map<string, string>();
     private readonly upstreamSockets = new Set<Socket>();
     private readonly admitRequest: AdmitXacpxRequest;
     private readonly onCoordinatorClosed: ((coordinatorSession: string, generationId: string) => void) | undefined;
+
+    readonly socketPath: string;
 
     constructor(
         socketPath: string,
@@ -64,14 +65,6 @@ export class XacpxOrchestrationSocketRouter {
         this.socketPath = socketPath;
         this.admitRequest = admitRequest;
         this.onCoordinatorClosed = onCoordinatorClosed;
-    }
-
-    registerGeneration(generationId: string, workerSocketPath: string): void {
-        this.workerSockets.set(generationId, workerSocketPath);
-    }
-
-    unregisterGeneration(generationId: string): void {
-        this.workerSockets.delete(generationId);
     }
 
     private rememberPeerRequest(requestId: string, coordinatorSession: string): void {
@@ -257,6 +250,14 @@ export class XacpxOrchestrationSocketRouter {
         // so a secondary error during destroy cannot surface as unhandled.
         upstream.on("error", fail);
         upstream.once("close", fail);
+    }
+
+    registerGeneration(generationId: string, workerSocketPath: string): void {
+        this.workerSockets.set(generationId, workerSocketPath);
+    }
+
+    unregisterGeneration(generationId: string): void {
+        this.workerSockets.delete(generationId);
     }
 
     async listen(): Promise<void> {

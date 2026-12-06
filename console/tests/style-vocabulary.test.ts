@@ -45,7 +45,8 @@ const globalsCssPath = path.join(consoleRoot, "app", "globals.css");
 
 function collectSourceFiles(directory: string, found: string[] = []): string[] {
     if (!existsSync(directory)) return found;
-    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    const entries = readdirSync(directory, { withFileTypes: true });
+    for (const entry of entries) {
         if (entry.name === "node_modules" || entry.name.startsWith(".")) continue;
         const full = path.join(directory, entry.name);
         if (entry.isDirectory()) collectSourceFiles(full, found);

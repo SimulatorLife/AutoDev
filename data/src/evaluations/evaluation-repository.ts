@@ -177,6 +177,28 @@ export class EvaluationRepository {
         this.timeoutMs = options.timeoutMs ?? DEFAULT_CLICKHOUSE_REQUEST_TIMEOUT_MS;
     }
 
+    private async query(endpoint: string, query: string): Promise<string> {
+        try {
+            return await withClickHouseConnectionRetry(async () => {
+                const signal = requestSignal(this.timeoutMs);
+                const response = await this.fetchImpl(`${endpoint}&query=${encodeURIComponent(query)}`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    ...(signal && { signal })
+                });
+                if (!response.ok) throw new EvaluationSourceUnavailableError();
+                // Returned rather than awaited: the retry helper awaits the attempt
+                // itself, so a failed read still fails the attempt.
+                return response.text();
+            });
+        } catch (error) {
+            // A non-OK response and a transport failure are the same condition to
+            // every caller: evaluation history is unavailable.
+            if (error instanceof EvaluationSourceUnavailableError) throw error;
+            throw new EvaluationSourceUnavailableError();
+        }
+    }
+
     /**
   Reads evaluation results from ClickHouse `openlit.openlit_evaluation`.
   */
@@ -202,28 +224,6 @@ export class EvaluationRepository {
                 total: Math.max(total, results.length)
             };
         } catch (error) {
-            if (error instanceof EvaluationSourceUnavailableError) throw error;
-            throw new EvaluationSourceUnavailableError();
-        }
-    }
-
-    private async query(endpoint: string, query: string): Promise<string> {
-        try {
-            return await withClickHouseConnectionRetry(async () => {
-                const signal = requestSignal(this.timeoutMs);
-                const response = await this.fetchImpl(`${endpoint}&query=${encodeURIComponent(query)}`, {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    ...(signal && { signal })
-                });
-                if (!response.ok) throw new EvaluationSourceUnavailableError();
-                // Returned rather than awaited: the retry helper awaits the attempt
-                // itself, so a failed read still fails the attempt.
-                return response.text();
-            });
-        } catch (error) {
-            // A non-OK response and a transport failure are the same condition to
-            // every caller: evaluation history is unavailable.
             if (error instanceof EvaluationSourceUnavailableError) throw error;
             throw new EvaluationSourceUnavailableError();
         }

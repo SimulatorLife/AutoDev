@@ -363,8 +363,8 @@ function boundedRoleOverrides(subagent: RuleSyncSubagent, baseConfig: TomlTable,
     const configuredServers = new Set([...Object.keys(tomlRecord(baseConfig.mcp_servers)), ...Object.keys(subagent.mcp)]);
     configuredServers.delete(server);
     for (const name of configuredServers) arguments_.push(`mcp_servers.${configKey(name)}.enabled=false`);
-    for (const plugin of Object.keys(tomlRecord(baseConfig.plugins)).sort(compareStrings))
-        arguments_.push(`plugins.${configKey(plugin)}.enabled=false`);
+    const pluginNames = Object.keys(tomlRecord(baseConfig.plugins)).sort(compareStrings);
+    for (const plugin of pluginNames) arguments_.push(`plugins.${configKey(plugin)}.enabled=false`);
     arguments_.push(...roleSkillsOverrides(subagent, baseConfig, root));
     return arguments_;
 }

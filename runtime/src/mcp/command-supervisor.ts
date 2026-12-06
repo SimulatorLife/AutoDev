@@ -45,6 +45,27 @@ class BoundedOutputCollector {
         this.onRunaway = onRunaway;
     }
 
+    private pushTail(chunk: Buffer): void {
+        if (chunk.length >= OUTPUT_TAIL_BYTES) {
+            this.tailChunks = [Buffer.from(chunk.subarray(chunk.length - OUTPUT_TAIL_BYTES))];
+            this.tailBytes = OUTPUT_TAIL_BYTES;
+            return;
+        }
+        this.tailChunks.push(chunk);
+        this.tailBytes += chunk.length;
+        while (this.tailBytes > OUTPUT_TAIL_BYTES && this.tailChunks.length > 0) {
+            const excess = this.tailBytes - OUTPUT_TAIL_BYTES;
+            const first = this.tailChunks[0]!;
+            if (first.length <= excess) {
+                this.tailChunks.shift();
+                this.tailBytes -= first.length;
+            } else {
+                this.tailChunks[0] = first.subarray(excess);
+                this.tailBytes -= excess;
+            }
+        }
+    }
+
     get truncated(): boolean {
         return this.overflowed;
     }
@@ -74,27 +95,6 @@ class BoundedOutputCollector {
             return;
         }
         this.pushTail(chunk);
-    }
-
-    private pushTail(chunk: Buffer): void {
-        if (chunk.length >= OUTPUT_TAIL_BYTES) {
-            this.tailChunks = [Buffer.from(chunk.subarray(chunk.length - OUTPUT_TAIL_BYTES))];
-            this.tailBytes = OUTPUT_TAIL_BYTES;
-            return;
-        }
-        this.tailChunks.push(chunk);
-        this.tailBytes += chunk.length;
-        while (this.tailBytes > OUTPUT_TAIL_BYTES && this.tailChunks.length > 0) {
-            const excess = this.tailBytes - OUTPUT_TAIL_BYTES;
-            const first = this.tailChunks[0]!;
-            if (first.length <= excess) {
-                this.tailChunks.shift();
-                this.tailBytes -= first.length;
-            } else {
-                this.tailChunks[0] = first.subarray(excess);
-                this.tailBytes -= excess;
-            }
-        }
     }
 
     toString(): string {

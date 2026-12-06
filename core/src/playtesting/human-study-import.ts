@@ -360,31 +360,6 @@ class StrictHumanJsonRowsParser {
         this.input = input;
     }
 
-    parse(): readonly HumanStudyRawRow[] {
-        this.skipWhitespace();
-        this.expect("[");
-        this.skipWhitespace();
-        const rows: HumanStudyRawRow[] = [];
-        if (this.consume("]")) {
-            this.skipWhitespace();
-            if (this.offset !== this.input.length) throw new TypeError("Human-study JSON has trailing data.");
-            return rows;
-        }
-        while (true) {
-            if (rows.length >= MAX_HUMAN_EXPORT_ROWS) {
-                throw new TypeError(TOO_MANY_ROWS_ERROR);
-            }
-            rows.push(this.parseObject());
-            this.skipWhitespace();
-            if (this.consume("]")) break;
-            this.expect(",");
-            this.skipWhitespace();
-        }
-        this.skipWhitespace();
-        if (this.offset !== this.input.length) throw new TypeError("Human-study JSON has trailing data.");
-        return rows;
-    }
-
     private parseObject(): HumanStudyRawRow {
         this.expect("{");
         this.skipWhitespace();
@@ -461,6 +436,31 @@ class StrictHumanJsonRowsParser {
 
     private expect(char: string): void {
         if (!this.consume(char)) throw new TypeError(`Human-study JSON expected "${char}".`);
+    }
+
+    parse(): readonly HumanStudyRawRow[] {
+        this.skipWhitespace();
+        this.expect("[");
+        this.skipWhitespace();
+        const rows: HumanStudyRawRow[] = [];
+        if (this.consume("]")) {
+            this.skipWhitespace();
+            if (this.offset !== this.input.length) throw new TypeError("Human-study JSON has trailing data.");
+            return rows;
+        }
+        while (true) {
+            if (rows.length >= MAX_HUMAN_EXPORT_ROWS) {
+                throw new TypeError(TOO_MANY_ROWS_ERROR);
+            }
+            rows.push(this.parseObject());
+            this.skipWhitespace();
+            if (this.consume("]")) break;
+            this.expect(",");
+            this.skipWhitespace();
+        }
+        this.skipWhitespace();
+        if (this.offset !== this.input.length) throw new TypeError("Human-study JSON has trailing data.");
+        return rows;
     }
 }
 

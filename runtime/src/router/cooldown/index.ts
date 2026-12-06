@@ -174,22 +174,26 @@ export class ProviderCooldowns {
             this.modelCooldowns.clear();
             this.failureStreaks.clear();
             this.probeStreaks.clear();
-            for (const [provider, entry] of Object.entries(snapshot.cooldowns ?? {})) {
+            const cooldownEntries = Object.entries(snapshot.cooldowns ?? {});
+            for (const [provider, entry] of cooldownEntries) {
                 if (entry && typeof entry.until === "number") {
                     this.cooldowns.set(provider, { ...entry });
                 }
             }
-            for (const [key, entry] of Object.entries(snapshot.modelCooldowns ?? {})) {
+            const modelCooldownEntries = Object.entries(snapshot.modelCooldowns ?? {});
+            for (const [key, entry] of modelCooldownEntries) {
                 if (entry && typeof entry.until === "number") {
                     this.modelCooldowns.set(key, { ...entry });
                 }
             }
-            for (const [provider, streak] of Object.entries(snapshot.failureStreaks ?? {})) {
+            const failureStreakEntries = Object.entries(snapshot.failureStreaks ?? {});
+            for (const [provider, streak] of failureStreakEntries) {
                 if (typeof streak === "number" && Number.isFinite(streak)) {
                     this.failureStreaks.set(provider, streak);
                 }
             }
-            for (const [provider, streak] of Object.entries(snapshot.probeStreaks ?? {})) {
+            const probeStreakEntries = Object.entries(snapshot.probeStreaks ?? {});
+            for (const [provider, streak] of probeStreakEntries) {
                 if (typeof streak === "number" && Number.isFinite(streak)) {
                     this.probeStreaks.set(provider, streak);
                 }

@@ -14,6 +14,7 @@ import { hasControlCharacters } from "@simulatorlife/autodev-core";
 import { runCheckedCommandSync } from "./subprocess.ts";
 
 const LINE_BREAK = /\r?\n/u;
+const WHITESPACE = /\s/u;
 const SECURITY_CLI = "/usr/bin/security";
 const SECURITY_TIMEOUT_MS = 5000;
 
@@ -131,7 +132,7 @@ export function writeKeychainSecret(
     if (!isKeychainAvailable(environment, dependencies)) {
         throw new Error(`macOS Keychain is unavailable for storing ${service}`);
     }
-    if (!service.trim() || /\s/u.test(service) || hasControlCharacters(service)) {
+    if (!service.trim() || WHITESPACE.test(service) || hasControlCharacters(service)) {
         throw new Error("Invalid Keychain service name");
     }
     if (!value || hasControlCharacters(value)) {

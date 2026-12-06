@@ -105,6 +105,12 @@ How long the probe's Supergateway has to answer `/readyz`.
 */
 const SUPERGATEWAY_READY_TIMEOUT_MS = 30_000;
 
+/**
+The role and surface path shapes the probe reports labels for.
+*/
+const ROLE_NAME_PATTERN = /^[a-z0-9-]+$/u;
+const LOCAL_SURFACE_PATH_PATTERN = /^\/local\/[a-z0-9-]+\/[a-zA-Z0-9_.-]+$/u;
+
 const goalSchemas = {
     get_goal: [chatgptGoalLookupInputSchema, chatgptGoalLookupOutputSchema],
     set_goal: [chatgptGoalStartToolInputSchema, chatgptGoalMutationOutputSchema],
@@ -451,7 +457,7 @@ async function probeConfiguredSupergateway(
         if (!isReady) throw new Error("Supergateway probe did not become ready");
 
         for (const [role, surface] of surfaces) {
-            const label = /^[a-z0-9-]+$/u.test(role) ? role : "unknown";
+            const label = ROLE_NAME_PATTERN.test(role) ? role : "unknown";
             reportPhase(`external role ${label}: authentication`);
             const endpoint = new URL(`http://127.0.0.1:${probePort}${surface.path}${surface.streamableHttpPath}`);
             const expected = qualifiedToolNames({
@@ -521,7 +527,7 @@ async function probeConfiguredSupergateway(
         let isFailed = false;
         const probeNext = async (): Promise<void> => {
             for (const surface of queue) {
-                const label = /^\/local\/[a-z0-9-]+\/[a-zA-Z0-9_.-]+$/u.test(surface.path) ? surface.path : "unknown local surface";
+                const label = LOCAL_SURFACE_PATH_PATTERN.test(surface.path) ? surface.path : "unknown local surface";
                 let current = `${label}: start`;
                 try {
                     await probeLocalSurface(

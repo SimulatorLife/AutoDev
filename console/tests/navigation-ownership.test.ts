@@ -36,7 +36,8 @@ const SOURCE_ROOTS = ["src", "app"];
 
 function consoleSources(directory: string): string[] {
     const found: string[] = [];
-    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    const entries = readdirSync(directory, { withFileTypes: true });
+    for (const entry of entries) {
         const path = join(directory, entry.name);
         if (entry.isDirectory()) {
             found.push(...consoleSources(path));
@@ -61,7 +62,8 @@ test("only the navigation owner drives the router", () => {
     const consoleRoot = fileURLToPath(new URL("../", import.meta.url));
     const offenders: string[] = [];
     for (const root of SOURCE_ROOTS) {
-        for (const path of consoleSources(join(consoleRoot, root))) {
+        const consoleSourcePaths = consoleSources(join(consoleRoot, root));
+        for (const path of consoleSourcePaths) {
             const relativePath = relative(consoleRoot, path).replaceAll("\\", "/");
             if (OTHER_SESSION_PATHS.some((excluded) => relativePath.startsWith(excluded))) {
                 continue;

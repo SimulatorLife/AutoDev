@@ -36,7 +36,8 @@ function execGit(root: string, arguments_: readonly string[], options: { readonl
     for (const key of Object.keys(environment)) {
         if (key.startsWith("GIT_")) delete environment[key];
     }
-    for (const [key, value] of Object.entries(options.env ?? {})) {
+    const overrides = Object.entries(options.env ?? {});
+    for (const [key, value] of overrides) {
         if (value === undefined) delete environment[key];
         else environment[key] = value;
     }

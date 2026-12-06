@@ -268,15 +268,6 @@ export class PlaytestRepository {
     }
 
     /**
-  Idempotently create every Playtesting table. Safe to call repeatedly.
-  */
-    async ensureSchema(): Promise<void> {
-        const { endpoint } = resolveOpenLitClickHouseConnection(this.options);
-        await ensurePlaytestSchema(endpoint, this.fetchImpl);
-        await this.migrateLegacyEpisodeSchemas();
-    }
-
-    /**
   Promote historical episode rows before Runtime exposes reads. This appends
   a verified current-schema revision; serving decoders never infer mode or
   translate a legacy artifact on demand.
@@ -309,6 +300,42 @@ export class PlaytestRepository {
         }
     }
 
+    private resolveHumanValidationSummary(rawRow: Record<string, unknown> | undefined): PlaytestHumanValidationSummary | null {
+        // Missing rows and tombstones in either source are not retained summaries.
+        if (rawRow === undefined || Number(rawRow.is_tombstone) === 1) return null;
+        const payload = decodeHumanSummary(rawRow);
+        if (payload.isTombstone) return null;
+
+        if (payload.retainedParticipants < SMALL_CELL_SUPPRESSION_THRESHOLD) {
+            // Small-cell privacy: suppressed state with NO exact counts, means, or distributions
+            return {
+                workspaceId: payload.workspaceId,
+                studyId: payload.studyId,
+                revision: payload.revision,
+                benchmarkId: payload.benchmarkId ?? null,
+                buildSha: payload.buildSha ?? null,
+                instrument: payload.instrument,
+                measurementVersion: payload.measurementVersion,
+                suppressionState: "suppressed",
+                suppressionReason: "small-cell-privacy-retained-participants-under-5",
+                createdAt: payload.createdAt
+            };
+        }
+
+        return {
+            workspaceId: payload.workspaceId,
+            studyId: payload.studyId,
+            revision: payload.revision,
+            benchmarkId: payload.benchmarkId ?? null,
+            buildSha: payload.buildSha ?? null,
+            instrument: payload.instrument,
+            measurementVersion: payload.measurementVersion,
+            suppressionState: "unsuppressed",
+            retainedParticipants: payload.retainedParticipants,
+            items: payload.items,
+            createdAt: payload.createdAt
+        };
+    }
     private resolveEndpoint(): string {
         return resolveOpenLitClickHouseConnection(this.options).endpoint;
     }
@@ -323,6 +350,14 @@ export class PlaytestRepository {
             if (error instanceof PlaytestSourceUnavailableError) throw error;
             throw new PlaytestSourceUnavailableError("ClickHouse request failed", error);
         }
+    }
+    /**
+  Idempotently create every Playtesting table. Safe to call repeatedly.
+  */
+    async ensureSchema(): Promise<void> {
+        const { endpoint } = resolveOpenLitClickHouseConnection(this.options);
+        await ensurePlaytestSchema(endpoint, this.fetchImpl);
+        await this.migrateLegacyEpisodeSchemas();
     }
 
     // ---- Batches -----------------------------------------------------------
@@ -1250,43 +1285,6 @@ export class PlaytestRepository {
     async insertHumanSummary(record: PlaytestHumanAggregateRecord): Promise<void> {
         const row = encodeHumanSummary(record);
         await this.execute(`INSERT INTO ${PLAYTEST_HUMAN_SUMMARIES_TABLE} FORMAT JSONEachRow`, {}, JSON.stringify(row) + "\n");
-    }
-
-    private resolveHumanValidationSummary(rawRow: Record<string, unknown> | undefined): PlaytestHumanValidationSummary | null {
-        // Missing rows and tombstones in either source are not retained summaries.
-        if (rawRow === undefined || Number(rawRow.is_tombstone) === 1) return null;
-        const payload = decodeHumanSummary(rawRow);
-        if (payload.isTombstone) return null;
-
-        if (payload.retainedParticipants < SMALL_CELL_SUPPRESSION_THRESHOLD) {
-            // Small-cell privacy: suppressed state with NO exact counts, means, or distributions
-            return {
-                workspaceId: payload.workspaceId,
-                studyId: payload.studyId,
-                revision: payload.revision,
-                benchmarkId: payload.benchmarkId ?? null,
-                buildSha: payload.buildSha ?? null,
-                instrument: payload.instrument,
-                measurementVersion: payload.measurementVersion,
-                suppressionState: "suppressed",
-                suppressionReason: "small-cell-privacy-retained-participants-under-5",
-                createdAt: payload.createdAt
-            };
-        }
-
-        return {
-            workspaceId: payload.workspaceId,
-            studyId: payload.studyId,
-            revision: payload.revision,
-            benchmarkId: payload.benchmarkId ?? null,
-            buildSha: payload.buildSha ?? null,
-            instrument: payload.instrument,
-            measurementVersion: payload.measurementVersion,
-            suppressionState: "unsuppressed",
-            retainedParticipants: payload.retainedParticipants,
-            items: payload.items,
-            createdAt: payload.createdAt
-        };
     }
 
     async getHumanValidationSummary(workspaceId: string, studyId: string): Promise<PlaytestHumanValidationSummary | null> {

@@ -1036,6 +1036,13 @@ export function commandCacheRootPath(runDirectory: string, workspaceKey: string)
 }
 
 /**
+The role and workspace key shapes one scope's name is built from.
+*/
+const COMMAND_ROLE_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/u;
+const COMMAND_WORKSPACE_KEY_PATTERN = /^[a-f0-9]{16}$/u;
+const COMMAND_SCOPE_KEY_PATTERN = /^(?:[a-f0-9]{16}|[a-z0-9][a-z0-9_-]{0,63}-[a-f0-9]{16})$/u;
+
+/**
 The key one scope's durable task records are named by.
 
 A task belongs to a role and a workspace, so its records live in their own
@@ -1043,10 +1050,10 @@ directory: one role's tasks are never readable by another role's, even when
 both serve the same workspace.
 */
 function commandScopeKey(role: string, workspaceKey: string): string {
-    if (!/^[a-z0-9][a-z0-9_-]{0,63}$/u.test(role)) {
+    if (!COMMAND_ROLE_PATTERN.test(role)) {
         throw new CommandsAdmissionError("Invalid command role.");
     }
-    if (!/^[a-f0-9]{16}$/u.test(workspaceKey)) {
+    if (!COMMAND_WORKSPACE_KEY_PATTERN.test(workspaceKey)) {
         throw new CommandsAdmissionError("Invalid command workspace key.");
     }
     return `${role}-${workspaceKey}`;
@@ -1072,7 +1079,7 @@ function privateCommandRootPath(runDirectory: string, kind: "command-cache" | "c
 }
 
 function commandScopeKeyValue(scopeKey: string): string {
-    if (!/^(?:[a-f0-9]{16}|[a-z0-9][a-z0-9_-]{0,63}-[a-f0-9]{16})$/u.test(scopeKey)) {
+    if (!COMMAND_SCOPE_KEY_PATTERN.test(scopeKey)) {
         throw new CommandsAdmissionError("Invalid command workspace key.");
     }
     return scopeKey;

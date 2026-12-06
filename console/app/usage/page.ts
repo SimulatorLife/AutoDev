@@ -54,6 +54,7 @@ export const dynamic = "force-dynamic";
 const NOT_CONFIGURED = "not-configured";
 const HTTP_ERROR = "http-error";
 const FLEET_SCAN_LIMIT = 20;
+const SPAN_ID_PATTERN = /^[a-fA-F0-9]{16}$/u;
 
 interface UsagePageProperties {
     readonly searchParams: Promise<UsageSearchParameters>;
@@ -264,7 +265,7 @@ function usageDetailBreadcrumbs(
 ): BreadcrumbsProperties["items"] | undefined {
     const threadId = sessionId && state.tab === "threads" ? state.threadId : undefined;
     // Avoid echoing arbitrary malformed query values in the header.
-    const span = spanId && /^[a-fA-F0-9]{16}$/u.test(spanId) ? spanId : undefined;
+    const span = spanId && SPAN_ID_PATTERN.test(spanId) ? spanId : undefined;
     if (!sessionId && !span) return undefined;
     const trail: [BreadcrumbsProperties["items"][number], ...BreadcrumbsProperties["items"][number][]] = [{ label: "Usage", href: "/usage" }];
     if (sessionId) {

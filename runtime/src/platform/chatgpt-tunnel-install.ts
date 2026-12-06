@@ -58,6 +58,18 @@ const defaultPort = 3311;
 export const CHATGPT_TUNNEL_API_KEY_ENV = "AUTODEV_CHATGPT_TUNNEL_API_KEY";
 export const CHATGPT_TUNNEL_PORT_ENV = "AUTODEV_CHATGPT_TUNNEL_PORT";
 const CHATGPT_TUNNEL_API_KEY_REF = `env:${CHATGPT_TUNNEL_API_KEY_ENV}`;
+
+/**
+The shapes the tunnel install inspects: a runtime key's characters, the HTTP
+status a failed tunnel call reports, an indented profile line, a file-backed
+API key reference and a remote tunnel ID.
+*/
+const RUNTIME_KEY_CONTROL_CHARACTER_PATTERN = /[\s\u{0}-\u{1F}\u{7F}]/u;
+const TUNNEL_ERROR_STATUS_PATTERN = /(?:HTTP|status(?: code)?)\s*(?:[:=]\s*)?(401|403|404|429|5\d\d)\b/iu;
+const INDENTED_LINE_PATTERN = /^\s/u;
+const FILE_API_KEY_PATTERN = /api_key:\s*["']?file:/u;
+const TUNNEL_ID_PATTERN = /^tunnel_[a-zA-Z0-9_-]+$/u;
+
 export type ChatgptTunnelMode = "reconcile" | "enable" | "disable";
 
 // Unknown keys are stripped: the tunnel state only records what the tunnel
@@ -117,7 +129,7 @@ function tunnelStateFile(codexHome: string): string {
 }
 
 export function validateRuntimeKey(key: string, administrator?: string): void {
-    if (key === administrator || !key || /[\s\u{0}-\u{1F}\u{7F}]/u.test(key) || key.startsWith("sk-admin"))
+    if (key === administrator || !key || RUNTIME_KEY_CONTROL_CHARACTER_PATTERN.test(key) || key.startsWith("sk-admin"))
         throw new Error("Supply a restricted runtime API key with Tunnels Read + Use, not an administrator key");
 }
 
@@ -208,7 +220,7 @@ export function tunnelMetadata(binary: string, arguments_: string[], environment
         return tunnelMetadataSchema.parse(JSON.parse(result.stdout));
     } catch {
         // Inspect only the category; never expose the original output or argv.
-        const status = /(?:HTTP|status(?: code)?)\s*(?:[:=]\s*)?(401|403|404|429|5\d\d)\b/iu.exec(result.stderr)?.[1];
+        const status = TUNNEL_ERROR_STATUS_PATTERN.exec(result.stderr)?.[1];
         const reason =
             status === "401" || status === "403"
                 ? "credential unauthorized"
@@ -315,7 +327,7 @@ export function withTunnelProfileChannels(profileText: string, channels: Readonl
     let end = start + 1;
     while (end < lines.length) {
         const line = lines[end]!;
-        if (line.trim() === "" || !/^\s/u.test(line)) break;
+        if (line.trim() === "" || !INDENTED_LINE_PATTERN.test(line)) break;
         end += 1;
     }
     const block = renderTunnelProfileChannels(channels);
@@ -423,7 +435,7 @@ export async function isChatgptTunnelHealthy(
             profileText.includes(CHATGPT_TUNNEL_API_KEY_REF) &&
             profileText.includes(expectedRouting) &&
             !profileText.includes("commands:") &&
-            !/api_key:\s*["']?file:/u.test(profileText) &&
+            !FILE_API_KEY_PATTERN.test(profileText) &&
             doesLaunchAgentMatch(serviceTemplatePath(paths, label), plist, tunnelLaunchValues(paths, state, launchValues)) &&
             (await dependencies.ready(launchd, label, state.port))
         );
@@ -542,7 +554,7 @@ async function reconcile(
     const idFile = path.join(directory, "tunnel-id");
     const existingId = environment.CONTROL_PLANE_TUNNEL_ID?.trim() || prior?.tunnelId || privateRead(idFile);
     const id = existingId || dependencies.create(binary, { ...cleanEnvironment, ...(adminKey && { OPENAI_ADMIN_KEY: adminKey }) }, org, workspaceId);
-    if (!/^tunnel_[a-zA-Z0-9_-]+$/u.test(id)) throw new Error("Invalid tunnel ID");
+    if (!TUNNEL_ID_PATTERN.test(id)) throw new Error("Invalid tunnel ID");
     // Save newly created remote identity before further steps; never overwrite
     // a working tunnel ID with an unverified user-supplied replacement.
     if (!existingId) privateWrite(idFile, id + "\n");

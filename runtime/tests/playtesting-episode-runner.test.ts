@@ -469,7 +469,9 @@ function sandboxFixture(
         stdin: stdin as Writable,
         stdout,
         stderr,
-        onExit: (listener) => exitListeners.push(listener)
+        onExit: (listener) => {
+            exitListeners.push(listener);
+        }
     };
     return {
         runId: "fixture-run",

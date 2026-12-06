@@ -17,9 +17,10 @@ copying the full partial line on every small transport chunk, while
 retaining a strict byte ceiling before JSON parsing.
 */
 export class JsonLineFramer {
-    readonly maximumBytes: number;
     private buffer: Buffer;
     private length = 0;
+
+    readonly maximumBytes: number;
 
     constructor(maximumBytes: number) {
         if (!Number.isSafeInteger(maximumBytes) || maximumBytes < 1) {
@@ -27,6 +28,24 @@ export class JsonLineFramer {
         }
         this.maximumBytes = maximumBytes;
         this.buffer = Buffer.allocUnsafe(Math.min(maximumBytes, 4096));
+    }
+
+    private append(segment: Buffer): void {
+        const nextLength = this.length + segment.length;
+        if (nextLength > this.maximumBytes) {
+            throw new JsonLineFrameError(this.maximumBytes);
+        }
+        if (nextLength > this.buffer.length) {
+            let capacity = this.buffer.length;
+            while (capacity < nextLength) {
+                capacity = Math.min(this.maximumBytes, capacity * 2);
+            }
+            const expanded = Buffer.allocUnsafe(capacity);
+            this.buffer.copy(expanded, 0, 0, this.length);
+            this.buffer = expanded;
+        }
+        segment.copy(this.buffer, this.length);
+        this.length = nextLength;
     }
 
     get pendingBytes(): number {
@@ -57,23 +76,5 @@ export class JsonLineFramer {
             offset = newline + 1;
         }
         return lines;
-    }
-
-    private append(segment: Buffer): void {
-        const nextLength = this.length + segment.length;
-        if (nextLength > this.maximumBytes) {
-            throw new JsonLineFrameError(this.maximumBytes);
-        }
-        if (nextLength > this.buffer.length) {
-            let capacity = this.buffer.length;
-            while (capacity < nextLength) {
-                capacity = Math.min(this.maximumBytes, capacity * 2);
-            }
-            const expanded = Buffer.allocUnsafe(capacity);
-            this.buffer.copy(expanded, 0, 0, this.length);
-            this.buffer = expanded;
-        }
-        segment.copy(this.buffer, this.length);
-        this.length = nextLength;
     }
 }

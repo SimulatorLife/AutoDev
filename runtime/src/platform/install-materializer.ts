@@ -1183,7 +1183,8 @@ export function runtimeSourceTree(
         if (filePath.startsWith(RUNTIME_SOURCE_PREFIX))
             files.set(filePath.slice(RUNTIME_SOURCE_PREFIX.length), readFileSync(path.join(repositoryRoot, filePath)));
     files.set(RUNTIME_PERMISSIONS_SOURCE, readFileSync(path.join(repositoryRoot, RUNTIME_PERMISSIONS_SOURCE)));
-    for (const entry of readdirSync(path.join(repositoryRoot, SUBAGENTS_SOURCE), { withFileTypes: true }))
+    const subagentEntries = readdirSync(path.join(repositoryRoot, SUBAGENTS_SOURCE), { withFileTypes: true });
+    for (const entry of subagentEntries)
         if (entry.isFile() && entry.name.endsWith(".md")) {
             const filePath = path.join(SUBAGENTS_SOURCE, entry.name);
             files.set(filePath, readFileSync(path.join(repositoryRoot, filePath)));

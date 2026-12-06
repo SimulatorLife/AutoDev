@@ -1011,7 +1011,11 @@ test("Codex ACP confirms routed model before prompting and retires a provider-fa
     ];
     const manager = new XacpxSessionManager({
         policy,
-        eventSink: { emit: (event) => events.push(event) },
+        eventSink: {
+            emit: (event) => {
+                events.push(event);
+            }
+        },
         acpTransportFactory: (launch) => ({
             target: new AgentApp({ name: "codex-allocation-fixture" })
                 .onRequest(AGENT_METHODS.initialize, async () => ({
@@ -1840,7 +1844,11 @@ test("advertised ACP auth status enables safe same-task fallback without replay"
             COOLDOWNS.clear("codex");
             const manager = new XacpxSessionManager({
                 policy,
-                eventSink: { emit: (event) => events.push(event) },
+                eventSink: {
+                    emit: (event) => {
+                        events.push(event);
+                    }
+                },
                 acpTransportFactory: (launch) => {
                     calls.push("launch:" + launch.provider);
                     const isPrimary = launch.provider === "claude";

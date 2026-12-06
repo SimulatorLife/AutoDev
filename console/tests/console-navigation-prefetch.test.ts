@@ -98,8 +98,12 @@ test("the playtesting poll loop is not re-created when the watch state flips", (
 test("focus handling runs alongside the route warm-up intent", () => {
     const events: string[] = [];
     const handlers = navigationIntentHandlers(
-        () => events.push("warm-up"),
-        () => events.push("composite focus")
+        () => {
+            events.push("warm-up");
+        },
+        () => {
+            events.push("composite focus");
+        }
     );
 
     handlers.onFocus({} as Parameters<typeof handlers.onFocus>[0]);

@@ -11,7 +11,8 @@ const ACCEPTANCE_SPEC = join(CONSOLE_ROOT, "e2e/breadcrumbs-acceptance.spec.ts")
 
 function filesUnder(root: string): readonly string[] {
     const found: string[] = [];
-    for (const entry of readdirSync(root, { withFileTypes: true })) {
+    const entries = readdirSync(root, { withFileTypes: true });
+    for (const entry of entries) {
         const path = join(root, entry.name);
         if (entry.isDirectory()) {
             found.push(...filesUnder(path));

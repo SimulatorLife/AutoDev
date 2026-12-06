@@ -324,6 +324,10 @@ export class DurableCommandTaskStore implements TaskStore {
         }
     }
 
+    private assertOwner(taskId: string, record: TaskRecord): void {
+        if (record.ownerPid !== process.pid || !this.ownedTasks.has(taskId)) throw new Error("Command task belongs to another backend.");
+    }
+
     createTask(taskParameters: CreateTaskOptions, _requestId: RequestId, _request: Request, sessionId?: string): Promise<Task> {
         return asPromise(() => {
             this.authorize();
@@ -394,10 +398,6 @@ export class DurableCommandTaskStore implements TaskStore {
             });
             this.ownedTasks.delete(taskId);
         });
-    }
-
-    private assertOwner(taskId: string, record: TaskRecord): void {
-        if (record.ownerPid !== process.pid || !this.ownedTasks.has(taskId)) throw new Error("Command task belongs to another backend.");
     }
 
     async updateTaskStatus(taskId: string, status: Task["status"], statusMessage?: string, sessionId?: string): Promise<void> {

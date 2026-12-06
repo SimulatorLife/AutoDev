@@ -41,7 +41,9 @@ async function controlCall(
             },
             (response) => {
                 const chunks: Buffer[] = [];
-                response.on("data", (chunk: Buffer) => chunks.push(chunk));
+                response.on("data", (chunk: Buffer) => {
+                    chunks.push(chunk);
+                });
                 response.once("end", () => {
                     resolve({
                         status: response.statusCode ?? 500,

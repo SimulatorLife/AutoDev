@@ -709,7 +709,6 @@ const CODEX_FAILURES: Readonly<Record<CodexDecisionError["failure"], () => Smart
 };
 
 export class SmartDirectVisualPolicy implements PlaytestVisualPolicy {
-    readonly backendId = "smart-direct" as const;
     private readonly target: WorkspaceVisualPlaytestTargetApproval;
     private readonly model: string | undefined;
     private readonly routingPolicy: RoutingPolicy;
@@ -727,6 +726,8 @@ export class SmartDirectVisualPolicy implements PlaytestVisualPolicy {
     private tokenUsageComplete = true;
     private groundingRejections = 0;
     private lastLatencyMs: number | null = null;
+
+    readonly backendId = "smart-direct" as const;
 
     constructor(target: WorkspaceVisualPlaytestTargetApproval, options: SmartDirectPolicyOptions = {}) {
         assertWorkspaceVisualPlaytestTargetApproval(target);
@@ -748,32 +749,6 @@ export class SmartDirectVisualPolicy implements PlaytestVisualPolicy {
             !isValidPositiveInteger(this.maxFrameBytes, MAX_FRAME_BYTES)
         ) {
             throw new TypeError("Smart-direct policy bounds are invalid.");
-        }
-    }
-
-    usage(): SmartDirectPolicyUsage {
-        return {
-            requestsAttempted: this.requestsAttempted,
-            logicalRequests: this.requestsAttempted,
-            providerAttempts: this.providerAttempts,
-            decisionsReturned: this.decisionsReturned,
-            tokensUsed: this.tokensUsed,
-            tokenUsageComplete: this.tokenUsageComplete,
-            groundingRejections: this.groundingRejections,
-            lastLatencyMs: this.lastLatencyMs
-        };
-    }
-
-    async decide(input: SmartDirectDecisionInput): Promise<SmartDirectDecision> {
-        const request = this.prepareRequest(input);
-        this.requestsAttempted += 1;
-        const startedAt = this.now();
-        try {
-            const answered = await this.requestDecision(input, request);
-            this.decisionsReturned += 1;
-            return this.toDecision(input, answered, Math.max(0, this.now() - startedAt));
-        } finally {
-            this.lastLatencyMs = Math.max(0, this.now() - startedAt);
         }
     }
 
@@ -1071,5 +1046,31 @@ export class SmartDirectVisualPolicy implements PlaytestVisualPolicy {
             tokenUsageComplete: this.tokenUsageComplete,
             groundingRejections: this.groundingRejections
         };
+    }
+
+    usage(): SmartDirectPolicyUsage {
+        return {
+            requestsAttempted: this.requestsAttempted,
+            logicalRequests: this.requestsAttempted,
+            providerAttempts: this.providerAttempts,
+            decisionsReturned: this.decisionsReturned,
+            tokensUsed: this.tokensUsed,
+            tokenUsageComplete: this.tokenUsageComplete,
+            groundingRejections: this.groundingRejections,
+            lastLatencyMs: this.lastLatencyMs
+        };
+    }
+
+    async decide(input: SmartDirectDecisionInput): Promise<SmartDirectDecision> {
+        const request = this.prepareRequest(input);
+        this.requestsAttempted += 1;
+        const startedAt = this.now();
+        try {
+            const answered = await this.requestDecision(input, request);
+            this.decisionsReturned += 1;
+            return this.toDecision(input, answered, Math.max(0, this.now() - startedAt));
+        } finally {
+            this.lastLatencyMs = Math.max(0, this.now() - startedAt);
+        }
     }
 }

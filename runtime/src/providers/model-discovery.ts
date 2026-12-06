@@ -753,50 +753,6 @@ export class ProviderModelDiscoveryService {
         }
     }
 
-    snapshot(): ControlApiProviderModelsResponse {
-        return {
-            schema: CONTROL_API_PROVIDER_MODEL_DISCOVERY_SCHEMA_ID,
-            source: "runtime-provider-discovery",
-            providers: [...this.providerIds()].sort(MODEL_DISCOVERY_COLLATOR.compare).map((provider) => ({
-                provider,
-                discovery: this.states.get(provider) ?? unavailable(null, null, "Provider model availability was not observed.")
-            }))
-        };
-    }
-
-    start(): void {
-        if (this.stopped || this.refreshTimer !== null) return;
-        void this.refresh();
-        this.refreshTimer = setInterval(() => void this.refresh(), this.refreshIntervalMs);
-        this.refreshTimer.unref();
-    }
-
-    stop(): void {
-        this.stopped = true;
-        if (this.refreshTimer !== null) clearInterval(this.refreshTimer);
-        this.refreshTimer = null;
-        if (this.retryTimer !== null) clearTimeout(this.retryTimer);
-        this.retryTimer = null;
-        this.abortController?.abort();
-        for (const provider of this.providerIds()) {
-            ROUTING_POLICY.setDiscoveredProviderModels(provider, []);
-        }
-    }
-
-    refresh(): Promise<void> {
-        if (this.stopped) return Promise.resolve();
-        if (this.refreshInFlight) return this.refreshInFlight;
-        const abortController = new AbortController();
-        this.abortController = abortController;
-        this.refreshInFlight = this.refreshProviders(abortController.signal)
-            .then((unconfirmed) => this.scheduleRetry(unconfirmed))
-            .finally(() => {
-                this.refreshInFlight = null;
-                if (this.abortController === abortController) this.abortController = null;
-            });
-        return this.refreshInFlight;
-    }
-
     /**
   Retry soon after a listing that did not confirm a provider's models.
   
@@ -821,20 +777,6 @@ export class ProviderModelDiscoveryService {
             void this.refresh();
         }, delay);
         this.retryTimer.unref();
-    }
-
-    /**
-  Re-read one provider's listing now, as an operator's provider check does,
-  and return its discovery state afterwards. A declaration needs no probe.
-  A provider with no listing or declaration returns null.
-  */
-    async refreshProvider(provider: string): Promise<ControlApiProviderModelDiscovery | null> {
-        if (this.stopped) return null;
-        const state = this.states.get(provider);
-        if (state?.status === "declared") return state;
-        if (!Object.hasOwn(this.adapters, provider)) return null;
-        await this.refreshProviders(AbortSignal.timeout(ANTIGRAVITY_CLI_TIMEOUT_MS), [provider]);
-        return this.states.get(provider) ?? null;
     }
 
     /**
@@ -947,6 +889,64 @@ export class ProviderModelDiscoveryService {
             models: state.models.map(({ id, displayName }) => ({ id, displayName }))
         });
         this.onSnapshotChanged?.();
+    }
+
+    snapshot(): ControlApiProviderModelsResponse {
+        return {
+            schema: CONTROL_API_PROVIDER_MODEL_DISCOVERY_SCHEMA_ID,
+            source: "runtime-provider-discovery",
+            providers: [...this.providerIds()].sort(MODEL_DISCOVERY_COLLATOR.compare).map((provider) => ({
+                provider,
+                discovery: this.states.get(provider) ?? unavailable(null, null, "Provider model availability was not observed.")
+            }))
+        };
+    }
+
+    start(): void {
+        if (this.stopped || this.refreshTimer !== null) return;
+        void this.refresh();
+        this.refreshTimer = setInterval(() => void this.refresh(), this.refreshIntervalMs);
+        this.refreshTimer.unref();
+    }
+
+    stop(): void {
+        this.stopped = true;
+        if (this.refreshTimer !== null) clearInterval(this.refreshTimer);
+        this.refreshTimer = null;
+        if (this.retryTimer !== null) clearTimeout(this.retryTimer);
+        this.retryTimer = null;
+        this.abortController?.abort();
+        for (const provider of this.providerIds()) {
+            ROUTING_POLICY.setDiscoveredProviderModels(provider, []);
+        }
+    }
+
+    refresh(): Promise<void> {
+        if (this.stopped) return Promise.resolve();
+        if (this.refreshInFlight) return this.refreshInFlight;
+        const abortController = new AbortController();
+        this.abortController = abortController;
+        this.refreshInFlight = this.refreshProviders(abortController.signal)
+            .then((unconfirmed) => this.scheduleRetry(unconfirmed))
+            .finally(() => {
+                this.refreshInFlight = null;
+                if (this.abortController === abortController) this.abortController = null;
+            });
+        return this.refreshInFlight;
+    }
+
+    /**
+  Re-read one provider's listing now, as an operator's provider check does,
+  and return its discovery state afterwards. A declaration needs no probe.
+  A provider with no listing or declaration returns null.
+  */
+    async refreshProvider(provider: string): Promise<ControlApiProviderModelDiscovery | null> {
+        if (this.stopped) return null;
+        const state = this.states.get(provider);
+        if (state?.status === "declared") return state;
+        if (!Object.hasOwn(this.adapters, provider)) return null;
+        await this.refreshProviders(AbortSignal.timeout(ANTIGRAVITY_CLI_TIMEOUT_MS), [provider]);
+        return this.states.get(provider) ?? null;
     }
 }
 

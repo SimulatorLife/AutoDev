@@ -1373,12 +1373,33 @@ export class XacpxSessionManager {
     private readonly uncertainWorkerCleanup = new Map<string, string>();
     private readonly recoveryTicketFactories = new Map<string, (attribution: Omit<ExecutorAttribution, "taskId">) => ExecutorTicket>();
 
-    registerCoordinatorRecovery(session: string, createTicket: (attribution: Omit<ExecutorAttribution, "taskId">) => ExecutorTicket): void {
-        this.recoveryTicketFactories.set(session, createTicket);
-    }
+    /**
+  The client surface each session was started from, kept for the life of the
+  session so a delegated child inherits the surface of the session that
+  delegated it.
+  */
+    private readonly clientSurfaces = new Map<string, ClientSurface>();
 
-    unregisterCoordinatorRecovery(session: string): void {
-        this.recoveryTicketFactories.delete(session);
+    private readonly activityTracker: AgentActivityTracker;
+
+    constructor(options?: {
+        readonly policy?: RoutingPolicy;
+        readonly eventSink?: XacpxTurnEventSink | null;
+        readonly acpTransportFactory?: AcpTransportFactory;
+        readonly opencliRunner?: OpencliRunner;
+        readonly opencliReconciler?: (executionId: string, options?: { readonly cancel?: boolean }) => Promise<OpencliExecutionLookupResult>;
+        readonly pinLedger?: AcpPinLedgerPublisher | null;
+        readonly activityTracker?: AgentActivityTracker;
+    }) {
+        this.policy = options?.policy ?? ROUTING_POLICY;
+        this.eventSink = options?.eventSink ?? null;
+        this.acpTransportFactory = options?.acpTransportFactory ?? defaultAcpTransportFactory;
+        this.opencliRunner = options?.opencliRunner ?? runOpencliRoleTurn;
+        this.opencliReconciler =
+            options?.opencliReconciler ??
+            ((executionId, reconcileOptions) => (reconcileOptions?.cancel ? cancelOpencliRoleTurn(executionId) : queryOpencliRoleTurn(executionId)));
+        this.pinLedger = options?.pinLedger ?? null;
+        this.activityTracker = options?.activityTracker ?? agentActivity;
     }
 
     private recoveryTicket(session: PinnedSessionRecord, transport: ExecutorAttribution["transport"]): ExecutorTicket | undefined {
@@ -1413,86 +1434,6 @@ export class XacpxSessionManager {
             if (ticket.diagnostics !== undefined) closeSync(ticket.diagnostics);
         }
     }
-    /**
-  The client surface each session was started from, kept for the life of the
-  session so a delegated child inherits the surface of the session that
-  delegated it.
-  */
-    private readonly clientSurfaces = new Map<string, ClientSurface>();
-    private readonly activityTracker: AgentActivityTracker;
-
-    constructor(options?: {
-        readonly policy?: RoutingPolicy;
-        readonly eventSink?: XacpxTurnEventSink | null;
-        readonly acpTransportFactory?: AcpTransportFactory;
-        readonly opencliRunner?: OpencliRunner;
-        readonly opencliReconciler?: (executionId: string, options?: { readonly cancel?: boolean }) => Promise<OpencliExecutionLookupResult>;
-        readonly pinLedger?: AcpPinLedgerPublisher | null;
-        readonly activityTracker?: AgentActivityTracker;
-    }) {
-        this.policy = options?.policy ?? ROUTING_POLICY;
-        this.eventSink = options?.eventSink ?? null;
-        this.acpTransportFactory = options?.acpTransportFactory ?? defaultAcpTransportFactory;
-        this.opencliRunner = options?.opencliRunner ?? runOpencliRoleTurn;
-        this.opencliReconciler =
-            options?.opencliReconciler ??
-            ((executionId, reconcileOptions) => (reconcileOptions?.cancel ? cancelOpencliRoleTurn(executionId) : queryOpencliRoleTurn(executionId)));
-        this.pinLedger = options?.pinLedger ?? null;
-        this.activityTracker = options?.activityTracker ?? agentActivity;
-    }
-
-    reconcileOpencliExecution(executionId: string, options?: { readonly cancel?: boolean }): Promise<OpencliExecutionLookupResult> {
-        return this.opencliReconciler(executionId, options);
-    }
-
-    getPinnedSession(sessionId: string): PinnedSessionRecord | null {
-        return this.pins.get(sessionId) ?? null;
-    }
-
-    listPinnedSessions(): PinnedSessionRecord[] {
-        return this.pins.values().toArray();
-    }
-
-    hasLiveAcpSession(sessionId: string): boolean {
-        return this.liveSessions.has(sessionId);
-    }
-
-    getSessionProgress(sessionId: string): XacpxTurnProgress | null {
-        return this.activeTurns.get(sessionId)?.progress ?? null;
-    }
-
-    /**
-  Wire-compatible XACPX activity view. Outstanding work is not liveness.
-  */
-    describeSessionActivity(sessionId: string): {
-        state: "idle" | "running" | "unreachable";
-        activity: { status: "idle" | "working" | "waiting"; summary?: string };
-    } {
-        const turn = this.activeTurns.get(sessionId);
-        const live = this.liveSessions.get(sessionId);
-        if (live && (live.connection.signal.aborted || live.transport.isAlive?.() === false)) {
-            return {
-                state: "unreachable",
-                activity: {
-                    status: "waiting",
-                    summary: "ACP transport is closed or its executor has exited"
-                }
-            };
-        }
-        if (!turn) return { state: "idle", activity: { status: "idle" } };
-        const progress = turn.progress;
-        const age = progress ? Date.now() - Date.parse(progress.at) : Infinity;
-        const working = turn.observedProviderUpdate && age < XACPX_STUCK_AFTER_MS;
-        return {
-            state: "running",
-            activity: {
-                status: working ? "working" : "waiting",
-                summary: progress
-                    ? `${progress.summary}; last observed ${progress.at}${age >= XACPX_STUCK_AFTER_MS ? " (no recent progress)" : ""}`
-                    : "Turn outstanding; no progress observed"
-            }
-        };
-    }
 
     private reportTurnProgress(sessionId: string, summary: string, isProviderUpdate = false): void {
         const turn = this.activeTurns.get(sessionId);
@@ -1508,166 +1449,6 @@ export class XacpxSessionManager {
         if (isProviderUpdate && !firstProviderUpdate && now - turn.lastReportedAt < PROGRESS_REPORT_INTERVAL_MS) return;
         turn.lastReportedAt = now;
         turn.onProgress?.(progress);
-    }
-
-    /**
-  A new delegation may continue an existing idle executor only while its
-  provider/model pin is still eligible. A pin without an executor is not a
-  reusable conversation. This never changes an existing session's pin.
-  */
-    canReuseIdleSession(sessionId: string): boolean {
-        const pinned = this.pins.get(sessionId);
-        const opencli = this.opencliSessions.get(sessionId);
-        if (
-            !pinned ||
-            this.closingSessions.has(sessionId) ||
-            this.activeTurns.has(sessionId) ||
-            this.startsExecutor(sessionId) ||
-            opencli?.active ||
-            opencli?.uncertain ||
-            this.liveSessions.get(sessionId)?.transport.isAlive?.() === false ||
-            this.liveSessions.get(sessionId)?.connection.signal.aborted === true
-        )
-            return false;
-        try {
-            this.selectCandidateForSession(sessionId, pinned.role);
-            return true;
-        } catch {
-            return false;
-        }
-    }
-
-    clearPinnedSession(sessionId: string): boolean {
-        if (this.opencliSessions.get(sessionId)?.active) return false;
-        this.opencliSessions.delete(sessionId);
-        this.clientSurfaces.delete(sessionId);
-        this.pinLedger?.markClosed(sessionId);
-        return this.pins.delete(sessionId);
-    }
-
-    /**
-  Select an eligible provider/model via AutoDev's RoutingPolicy while honoring
-  strict per-session pinning.
-
-  Eligibility is the routing policy's own capability verdict: a candidate is
-  eligible when the provider is enabled, ranked for the tier, can reach the
-  role's MCP surface, and -- for the orchestrator -- holds the canonical
-  XACPX delegation path. The transport (ACP or an opencli site) is never a
-  reason to reject a candidate.
-  */
-    selectCandidateForSession(sessionId: string, role: string, excluded: ExcludedCandidates = NO_EXCLUDED_CANDIDATES): Candidate {
-        return this.policy.selectSessionCandidate(role, {
-            pinned: this.pins.get(sessionId) ?? null,
-            excluded
-        });
-    }
-
-    /**
-  Plan a session dispatch, pinning newly created sessions.
-
-  The transport follows the provider the routing policy chose: an ACP
-  provider runs the role's contracted MCP servers itself, and an opencli
-  provider drives the site with the role's MCP app selected.
-  */
-    planDispatch(
-        request: PlanSessionRequest,
-        environment: NodeJS.ProcessEnv = process.env,
-        excluded: ExcludedCandidates = NO_EXCLUDED_CANDIDATES
-    ): SessionDispatchPlan {
-        if (this.closingSessions.has(request.sessionId)) throw new Error("XACPX session is closing.");
-        const role = request.parentSessionId ? validateDelegatedRole(request.role) : request.role.trim().toLowerCase();
-        if (!hasRoleContract(role)) {
-            throw new Error(`Unknown agent role '${request.role}'.`);
-        }
-        const cwd = request.authorizedWorkspaceRoot ? validateDelegatedWorkspace(request.cwd, request.authorizedWorkspaceRoot) : request.cwd;
-        const systemPrompt = request.systemPrompt.trim() || roleSystemPrompt(role);
-        const existing = this.pins.get(request.sessionId);
-        if (existing && (existing.cwd !== cwd || existing.parentSessionId !== (request.parentSessionId ?? null))) {
-            throw new Error("Pinned session workspace or parent identity cannot change.");
-        }
-        const opencli = this.opencliSessions.get(request.sessionId);
-        if (opencli?.active) {
-            throw new Error("An OpenCLI turn is already active for this session.");
-        }
-        if (opencli?.uncertain) {
-            throw new Error("Previous OpenCLI turn outcome is uncertain; reconcile it before starting another session.");
-        }
-        if (opencli && request.repository && request.repository !== opencli.repository) {
-            throw new Error("Pinned OpenCLI session repository cannot change.");
-        }
-        // The request's own record of the decision: every candidate the tier
-        // names, each with the reason it was refused, and the candidate this
-        // request used marked as the one that was chosen. The request's
-        // diagnostics trail carries it, so an operator can read why a request
-        // went where it went without reading the allocation telemetry.
-        const chosen = this.selectCandidateForSession(request.sessionId, role, excluded);
-        const allocation = this.policy.allocationTrail(role, chosen, {}, excluded);
-
-        const session: PinnedSessionRecord = existing ?? {
-            sessionId: request.sessionId,
-            role,
-            provider: chosen.provider,
-            model: chosen.model,
-            reasoningEffort: chosen.reasoningEffort ?? null,
-            cwd,
-            parentSessionId: request.parentSessionId ?? null,
-            createdAt: new Date().toISOString()
-        };
-        const transport = isOpencliProvider(chosen.provider) ? "opencli" : "acp";
-        if (!existing) {
-            this.pins.set(request.sessionId, session);
-            this.pinLedger?.recordPin({ ...session, transport });
-        }
-
-        if (isOpencliProvider(chosen.provider)) {
-            // The site's MCP app is what carries this role's tool surface, so the
-            // app is selected by the role: the conversation's tools are the role's
-            // canonical contract and the coordinator that owns its delegated
-            // children is that role's own.
-            const mcpApp = providerContract(chosen.provider).mcpIngress === "gateway" ? resolveChatgptMcpApp(role, environment) : null;
-            return {
-                kind: "opencli",
-                session,
-                allocation,
-                task: buildOpencliRoleTaskSpec({
-                    role,
-                    provider: chosen.provider,
-                    model: chosen.model,
-                    reasoningEffort: chosen.reasoningEffort ?? null,
-                    repository: opencli?.repository ?? request.repository ?? path.basename(cwd),
-                    task: request.promptOrTask,
-                    sessionId: request.sessionId,
-                    conversationId: opencli?.conversationId ?? null,
-                    workspace: cwd,
-                    mcpApp,
-                    systemPrompt
-                })
-            };
-        }
-
-        const acpProvider: AcpProviderId | null = resolveAcpProviderId(chosen.provider);
-        if (!acpProvider) {
-            throw new Error(`Provider '${chosen.provider}' does not map to a supported execution transport.`);
-        }
-        return {
-            kind: "acp",
-            session,
-            allocation,
-            launch: buildAcpProviderLaunchSpec({
-                provider: acpProvider,
-                role,
-                model: chosen.model,
-                cwd,
-                systemPrompt,
-                sessionId: request.sessionId,
-                ...(request.authorizedWorkspaceRoot &&
-                    session.parentSessionId && {
-                        parentCoordinator: session.parentSessionId
-                    }),
-                reasoningEffort: chosen.reasoningEffort ?? null,
-                env: environment
-            })
-        };
     }
 
     /**
@@ -1777,43 +1558,6 @@ export class XacpxSessionManager {
         this.activityTracker.finish(sessionId, {
             requestId: `closed:${sessionId}`
         });
-    }
-
-    /**
-  Dispatch and execute one turn for a session via native ACP or an opencli
-  site, reusing pinned live sessions across follow-up turns.
-  */
-    async executeTurn(
-        request: PlanSessionRequest,
-        environment: NodeJS.ProcessEnv = process.env,
-        signal?: AbortSignal,
-        onProgress?: TurnProgressObserver
-    ): Promise<SessionTurnResult> {
-        if (this.closingSessions.has(request.sessionId)) throw new Error("XACPX session is closing.");
-        if (this.activeTurns.has(request.sessionId)) throw new ManagedTurnAdmissionDenied("session_turn_in_progress");
-        const controller = new AbortController();
-        const { promise: settled, resolve: settle } = Promise.withResolvers<void>();
-        this.activeTurns.set(request.sessionId, {
-            controller,
-            settled,
-            onProgress,
-            progress: null,
-            lastReportedAt: 0,
-            observedProviderUpdate: false
-        });
-        const turnSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
-        try {
-            this.reportTurnProgress(request.sessionId, "Selecting provider and admitting turn");
-            if (this.pins.has(request.sessionId)) return await this.executeTurnOnce(request, environment, turnSignal, NO_EXCLUDED_CANDIDATES, false);
-            return await this.policy.executeWithAllocationFallback(
-                request.role,
-                (excluded) => this.executeTurnOnce(request, environment, turnSignal, excluded, true),
-                { signal: turnSignal }
-            );
-        } finally {
-            this.activeTurns.delete(request.sessionId);
-            settle();
-        }
     }
 
     private async executeTurnOnce(
@@ -2187,6 +1931,310 @@ export class XacpxSessionManager {
         }
     }
 
+    private async cancelTransport(sessionId: string): Promise<boolean> {
+        const opencli = this.opencliSessions.get(sessionId);
+        if (opencli?.active) {
+            opencli.active.controller.abort();
+            return true;
+        }
+        const live = this.liveSessions.get(sessionId);
+        if (!live) return false;
+        await live.connection.agent.notify(AGENT_METHODS.session_cancel, {
+            sessionId: live.acpSessionId
+        });
+        return true;
+    }
+
+    private async closeSessionOnce(sessionId: string): Promise<boolean> {
+        const parent = this.pins.get(sessionId)?.parentSessionId;
+        const opencli = this.opencliSessions.get(sessionId);
+        try {
+            if (opencli?.active) {
+                opencli.active.controller.abort();
+                await opencli.active.settled;
+            }
+            if (parent && opencli?.cleanupUncertain) {
+                this.uncertainWorkerCleanup.set(sessionId, parent);
+                this.uncertainCoordinatorCleanup.add(parent);
+            }
+            const live = this.liveSessions.get(sessionId);
+            if (live) {
+                await closeLiveAcpSession(live);
+                this.liveSessions.delete(sessionId);
+            }
+            if (!opencli?.cleanupUncertain) {
+                this.uncertainWorkerCleanup.delete(sessionId);
+            }
+            const hadPin = this.clearPinnedSession(sessionId);
+            this.finishSessionActivity(sessionId);
+            return live !== undefined || hadPin;
+        } catch (error) {
+            if (parent) {
+                this.uncertainWorkerCleanup.set(sessionId, parent);
+                this.uncertainCoordinatorCleanup.add(parent);
+            }
+            throw error;
+        }
+    }
+
+    registerCoordinatorRecovery(session: string, createTicket: (attribution: Omit<ExecutorAttribution, "taskId">) => ExecutorTicket): void {
+        this.recoveryTicketFactories.set(session, createTicket);
+    }
+
+    unregisterCoordinatorRecovery(session: string): void {
+        this.recoveryTicketFactories.delete(session);
+    }
+
+    reconcileOpencliExecution(executionId: string, options?: { readonly cancel?: boolean }): Promise<OpencliExecutionLookupResult> {
+        return this.opencliReconciler(executionId, options);
+    }
+
+    getPinnedSession(sessionId: string): PinnedSessionRecord | null {
+        return this.pins.get(sessionId) ?? null;
+    }
+
+    listPinnedSessions(): PinnedSessionRecord[] {
+        return this.pins.values().toArray();
+    }
+
+    hasLiveAcpSession(sessionId: string): boolean {
+        return this.liveSessions.has(sessionId);
+    }
+
+    getSessionProgress(sessionId: string): XacpxTurnProgress | null {
+        return this.activeTurns.get(sessionId)?.progress ?? null;
+    }
+
+    /**
+  Wire-compatible XACPX activity view. Outstanding work is not liveness.
+  */
+    describeSessionActivity(sessionId: string): {
+        state: "idle" | "running" | "unreachable";
+        activity: { status: "idle" | "working" | "waiting"; summary?: string };
+    } {
+        const turn = this.activeTurns.get(sessionId);
+        const live = this.liveSessions.get(sessionId);
+        if (live && (live.connection.signal.aborted || live.transport.isAlive?.() === false)) {
+            return {
+                state: "unreachable",
+                activity: {
+                    status: "waiting",
+                    summary: "ACP transport is closed or its executor has exited"
+                }
+            };
+        }
+        if (!turn) return { state: "idle", activity: { status: "idle" } };
+        const progress = turn.progress;
+        const age = progress ? Date.now() - Date.parse(progress.at) : Infinity;
+        const working = turn.observedProviderUpdate && age < XACPX_STUCK_AFTER_MS;
+        return {
+            state: "running",
+            activity: {
+                status: working ? "working" : "waiting",
+                summary: progress
+                    ? `${progress.summary}; last observed ${progress.at}${age >= XACPX_STUCK_AFTER_MS ? " (no recent progress)" : ""}`
+                    : "Turn outstanding; no progress observed"
+            }
+        };
+    }
+
+    /**
+  A new delegation may continue an existing idle executor only while its
+  provider/model pin is still eligible. A pin without an executor is not a
+  reusable conversation. This never changes an existing session's pin.
+  */
+    canReuseIdleSession(sessionId: string): boolean {
+        const pinned = this.pins.get(sessionId);
+        const opencli = this.opencliSessions.get(sessionId);
+        if (
+            !pinned ||
+            this.closingSessions.has(sessionId) ||
+            this.activeTurns.has(sessionId) ||
+            this.startsExecutor(sessionId) ||
+            opencli?.active ||
+            opencli?.uncertain ||
+            this.liveSessions.get(sessionId)?.transport.isAlive?.() === false ||
+            this.liveSessions.get(sessionId)?.connection.signal.aborted === true
+        )
+            return false;
+        try {
+            this.selectCandidateForSession(sessionId, pinned.role);
+            return true;
+        } catch {
+            return false;
+        }
+    }
+
+    clearPinnedSession(sessionId: string): boolean {
+        if (this.opencliSessions.get(sessionId)?.active) return false;
+        this.opencliSessions.delete(sessionId);
+        this.clientSurfaces.delete(sessionId);
+        this.pinLedger?.markClosed(sessionId);
+        return this.pins.delete(sessionId);
+    }
+
+    /**
+  Select an eligible provider/model via AutoDev's RoutingPolicy while honoring
+  strict per-session pinning.
+
+  Eligibility is the routing policy's own capability verdict: a candidate is
+  eligible when the provider is enabled, ranked for the tier, can reach the
+  role's MCP surface, and -- for the orchestrator -- holds the canonical
+  XACPX delegation path. The transport (ACP or an opencli site) is never a
+  reason to reject a candidate.
+  */
+    selectCandidateForSession(sessionId: string, role: string, excluded: ExcludedCandidates = NO_EXCLUDED_CANDIDATES): Candidate {
+        return this.policy.selectSessionCandidate(role, {
+            pinned: this.pins.get(sessionId) ?? null,
+            excluded
+        });
+    }
+
+    /**
+  Plan a session dispatch, pinning newly created sessions.
+
+  The transport follows the provider the routing policy chose: an ACP
+  provider runs the role's contracted MCP servers itself, and an opencli
+  provider drives the site with the role's MCP app selected.
+  */
+    planDispatch(
+        request: PlanSessionRequest,
+        environment: NodeJS.ProcessEnv = process.env,
+        excluded: ExcludedCandidates = NO_EXCLUDED_CANDIDATES
+    ): SessionDispatchPlan {
+        if (this.closingSessions.has(request.sessionId)) throw new Error("XACPX session is closing.");
+        const role = request.parentSessionId ? validateDelegatedRole(request.role) : request.role.trim().toLowerCase();
+        if (!hasRoleContract(role)) {
+            throw new Error(`Unknown agent role '${request.role}'.`);
+        }
+        const cwd = request.authorizedWorkspaceRoot ? validateDelegatedWorkspace(request.cwd, request.authorizedWorkspaceRoot) : request.cwd;
+        const systemPrompt = request.systemPrompt.trim() || roleSystemPrompt(role);
+        const existing = this.pins.get(request.sessionId);
+        if (existing && (existing.cwd !== cwd || existing.parentSessionId !== (request.parentSessionId ?? null))) {
+            throw new Error("Pinned session workspace or parent identity cannot change.");
+        }
+        const opencli = this.opencliSessions.get(request.sessionId);
+        if (opencli?.active) {
+            throw new Error("An OpenCLI turn is already active for this session.");
+        }
+        if (opencli?.uncertain) {
+            throw new Error("Previous OpenCLI turn outcome is uncertain; reconcile it before starting another session.");
+        }
+        if (opencli && request.repository && request.repository !== opencli.repository) {
+            throw new Error("Pinned OpenCLI session repository cannot change.");
+        }
+        // The request's own record of the decision: every candidate the tier
+        // names, each with the reason it was refused, and the candidate this
+        // request used marked as the one that was chosen. The request's
+        // diagnostics trail carries it, so an operator can read why a request
+        // went where it went without reading the allocation telemetry.
+        const chosen = this.selectCandidateForSession(request.sessionId, role, excluded);
+        const allocation = this.policy.allocationTrail(role, chosen, {}, excluded);
+
+        const session: PinnedSessionRecord = existing ?? {
+            sessionId: request.sessionId,
+            role,
+            provider: chosen.provider,
+            model: chosen.model,
+            reasoningEffort: chosen.reasoningEffort ?? null,
+            cwd,
+            parentSessionId: request.parentSessionId ?? null,
+            createdAt: new Date().toISOString()
+        };
+        const transport = isOpencliProvider(chosen.provider) ? "opencli" : "acp";
+        if (!existing) {
+            this.pins.set(request.sessionId, session);
+            this.pinLedger?.recordPin({ ...session, transport });
+        }
+
+        if (isOpencliProvider(chosen.provider)) {
+            // The site's MCP app is what carries this role's tool surface, so the
+            // app is selected by the role: the conversation's tools are the role's
+            // canonical contract and the coordinator that owns its delegated
+            // children is that role's own.
+            const mcpApp = providerContract(chosen.provider).mcpIngress === "gateway" ? resolveChatgptMcpApp(role, environment) : null;
+            return {
+                kind: "opencli",
+                session,
+                allocation,
+                task: buildOpencliRoleTaskSpec({
+                    role,
+                    provider: chosen.provider,
+                    model: chosen.model,
+                    reasoningEffort: chosen.reasoningEffort ?? null,
+                    repository: opencli?.repository ?? request.repository ?? path.basename(cwd),
+                    task: request.promptOrTask,
+                    sessionId: request.sessionId,
+                    conversationId: opencli?.conversationId ?? null,
+                    workspace: cwd,
+                    mcpApp,
+                    systemPrompt
+                })
+            };
+        }
+
+        const acpProvider: AcpProviderId | null = resolveAcpProviderId(chosen.provider);
+        if (!acpProvider) {
+            throw new Error(`Provider '${chosen.provider}' does not map to a supported execution transport.`);
+        }
+        return {
+            kind: "acp",
+            session,
+            allocation,
+            launch: buildAcpProviderLaunchSpec({
+                provider: acpProvider,
+                role,
+                model: chosen.model,
+                cwd,
+                systemPrompt,
+                sessionId: request.sessionId,
+                ...(request.authorizedWorkspaceRoot &&
+                    session.parentSessionId && {
+                        parentCoordinator: session.parentSessionId
+                    }),
+                reasoningEffort: chosen.reasoningEffort ?? null,
+                env: environment
+            })
+        };
+    }
+
+    /**
+  Dispatch and execute one turn for a session via native ACP or an opencli
+  site, reusing pinned live sessions across follow-up turns.
+  */
+    async executeTurn(
+        request: PlanSessionRequest,
+        environment: NodeJS.ProcessEnv = process.env,
+        signal?: AbortSignal,
+        onProgress?: TurnProgressObserver
+    ): Promise<SessionTurnResult> {
+        if (this.closingSessions.has(request.sessionId)) throw new Error("XACPX session is closing.");
+        if (this.activeTurns.has(request.sessionId)) throw new ManagedTurnAdmissionDenied("session_turn_in_progress");
+        const controller = new AbortController();
+        const { promise: settled, resolve: settle } = Promise.withResolvers<void>();
+        this.activeTurns.set(request.sessionId, {
+            controller,
+            settled,
+            onProgress,
+            progress: null,
+            lastReportedAt: 0,
+            observedProviderUpdate: false
+        });
+        const turnSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
+        try {
+            this.reportTurnProgress(request.sessionId, "Selecting provider and admitting turn");
+            if (this.pins.has(request.sessionId)) return await this.executeTurnOnce(request, environment, turnSignal, NO_EXCLUDED_CANDIDATES, false);
+            return await this.policy.executeWithAllocationFallback(
+                request.role,
+                (excluded) => this.executeTurnOnce(request, environment, turnSignal, excluded, true),
+                { signal: turnSignal }
+            );
+        } finally {
+            this.activeTurns.delete(request.sessionId);
+            settle();
+        }
+    }
+
     /**
   Send a prompt turn on an already-pinned session without re-specifying routing inputs.
   */
@@ -2229,20 +2277,6 @@ export class XacpxSessionManager {
         return this.cancelTransport(sessionId);
     }
 
-    private async cancelTransport(sessionId: string): Promise<boolean> {
-        const opencli = this.opencliSessions.get(sessionId);
-        if (opencli?.active) {
-            opencli.active.controller.abort();
-            return true;
-        }
-        const live = this.liveSessions.get(sessionId);
-        if (!live) return false;
-        await live.connection.agent.notify(AGENT_METHODS.session_cancel, {
-            sessionId: live.acpSessionId
-        });
-        return true;
-    }
-
     /**
   Close live transport, settle any cancelled OpenCLI turn, and clear session pin state.
   */
@@ -2259,38 +2293,6 @@ export class XacpxSessionManager {
         });
         this.closingSessions.set(sessionId, operation);
         return operation;
-    }
-
-    private async closeSessionOnce(sessionId: string): Promise<boolean> {
-        const parent = this.pins.get(sessionId)?.parentSessionId;
-        const opencli = this.opencliSessions.get(sessionId);
-        try {
-            if (opencli?.active) {
-                opencli.active.controller.abort();
-                await opencli.active.settled;
-            }
-            if (parent && opencli?.cleanupUncertain) {
-                this.uncertainWorkerCleanup.set(sessionId, parent);
-                this.uncertainCoordinatorCleanup.add(parent);
-            }
-            const live = this.liveSessions.get(sessionId);
-            if (live) {
-                await closeLiveAcpSession(live);
-                this.liveSessions.delete(sessionId);
-            }
-            if (!opencli?.cleanupUncertain) {
-                this.uncertainWorkerCleanup.delete(sessionId);
-            }
-            const hadPin = this.clearPinnedSession(sessionId);
-            this.finishSessionActivity(sessionId);
-            return live !== undefined || hadPin;
-        } catch (error) {
-            if (parent) {
-                this.uncertainWorkerCleanup.set(sessionId, parent);
-                this.uncertainCoordinatorCleanup.add(parent);
-            }
-            throw error;
-        }
     }
 
     hasUncertainCoordinatorCleanup(coordinatorSession: string): boolean {

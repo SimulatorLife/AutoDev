@@ -118,6 +118,25 @@ export class WorkspacePlaytestApprovalRepository {
         chmodSync(this.root, OWNER_DIRECTORY_MODE);
     }
 
+    private workspaceDirectory(workspaceId: string, shouldCreate: boolean): string | null {
+        const directory = path.join(this.root, workspaceKey(workspaceId));
+        if (!shouldCreate && !existsSync(directory)) return null;
+        ensurePrivateDirectory(directory, this.root);
+        return directory;
+    }
+
+    private write(approval: WorkspacePlaytestApproval): void {
+        const directory = this.workspaceDirectory(approval.workspaceId, true)!;
+        const destination = path.join(directory, "approval.json");
+        try {
+            atomicWriteSync(destination, JSON.stringify(approval) + "\n", {
+                mode: OWNER_FILE_MODE
+            });
+        } catch (error) {
+            throw new WorkspacePlaytestApprovalStoreError("Workspace approval could not be written atomically.", error);
+        }
+    }
+
     rootDirectory(): string {
         return this.root;
     }
@@ -205,24 +224,5 @@ export class WorkspacePlaytestApprovalRepository {
         assertWorkspacePlaytestApproval(next);
         this.write(next);
         return next;
-    }
-
-    private workspaceDirectory(workspaceId: string, shouldCreate: boolean): string | null {
-        const directory = path.join(this.root, workspaceKey(workspaceId));
-        if (!shouldCreate && !existsSync(directory)) return null;
-        ensurePrivateDirectory(directory, this.root);
-        return directory;
-    }
-
-    private write(approval: WorkspacePlaytestApproval): void {
-        const directory = this.workspaceDirectory(approval.workspaceId, true)!;
-        const destination = path.join(directory, "approval.json");
-        try {
-            atomicWriteSync(destination, JSON.stringify(approval) + "\n", {
-                mode: OWNER_FILE_MODE
-            });
-        } catch (error) {
-            throw new WorkspacePlaytestApprovalStoreError("Workspace approval could not be written atomically.", error);
-        }
     }
 }

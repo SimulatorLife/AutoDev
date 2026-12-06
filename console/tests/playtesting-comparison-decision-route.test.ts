@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { mock } from "node:test";
 
 import { NextRequest } from "next/server.js";
 
@@ -27,12 +27,12 @@ const context = {
 };
 
 test("same-origin decision route forwards typed owner intent without deployment fields", async () => {
-    const previousFetch = fetch;
+
     const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
     process.env.AUTODEV_CONTROL_API_TOKEN = "r".repeat(64);
     let url = "";
     let forwarded: unknown = null;
-    globalThis.fetch = (async (input, init) => {
+    const fetchMock1 = mock.method(globalThis, "fetch", (async (input, init) => {
         url = String(input);
         forwarded = JSON.parse(String(init?.body));
         return Response.json({
@@ -46,7 +46,7 @@ test("same-origin decision route forwards typed owner intent without deployment 
                 ownerDecisionReason: "Wait for a fresh cohort."
             }
         });
-    }) as typeof fetch;
+    }) as typeof fetch);
     try {
         const response = await POST(
             request({
@@ -75,7 +75,7 @@ test("same-origin decision route forwards typed owner intent without deployment 
         assert.equal(payload.kind, "ok");
         assert.equal(payload.data.comparison.ownerDisposition, "hold");
     } finally {
-        globalThis.fetch = previousFetch;
+        fetchMock1.mock.restore();
         if (previousToken === undefined) {
             delete process.env.AUTODEV_CONTROL_API_TOKEN;
         } else {
@@ -85,12 +85,12 @@ test("same-origin decision route forwards typed owner intent without deployment 
 });
 
 test("decision route rejects cross-origin, duplicate, oversized, and malformed revision requests before Runtime", async () => {
-    const previousFetch = fetch;
+
     let calls = 0;
-    globalThis.fetch = (async () => {
+    const fetchMock2 = mock.method(globalThis, "fetch", (async () => {
         calls += 1;
         return Response.json({});
-    }) as typeof fetch;
+    }) as typeof fetch);
     try {
         const valid = {
             workspaceId: WORKSPACE_ID,
@@ -122,6 +122,6 @@ test("decision route rejects cross-origin, duplicate, oversized, and malformed r
         assert.equal((await POST(request({ ...valid, expectedVersion: "0" }), context)).status, 400);
         assert.equal(calls, 0);
     } finally {
-        globalThis.fetch = previousFetch;
+        fetchMock2.mock.restore();
     }
 });

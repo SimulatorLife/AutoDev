@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { mock } from "node:test";
 
 import { NextRequest } from "next/server.js";
 
@@ -15,18 +15,18 @@ function restoreEnvironment(name: string, value: string | undefined): void {
 test("frame proxy keeps service credentials server-side and returns bounded raster bytes", async () => {
     const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
     const previousBase = process.env.AUTODEV_CONTROL_API_BASE_URL;
-    const previousFetch = fetch;
+
     process.env.AUTODEV_CONTROL_API_TOKEN = TOKEN;
     process.env.AUTODEV_CONTROL_API_BASE_URL = "http://127.0.0.1:4101";
     const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x01, 0x02, 0x03, 0x04]);
     let requestAuthorization = "";
-    globalThis.fetch = (async (_input, init) => {
+    const fetchMock1 = mock.method(globalThis, "fetch", (async (_input, init) => {
         requestAuthorization = new Headers(init?.headers).get("authorization") ?? "";
         return new Response(bytes, {
             status: 200,
             headers: { "content-type": "image/png" }
         });
-    }) as typeof fetch;
+    }) as typeof fetch);
     try {
         const response = await GET(new NextRequest("http://console.test/api/playtesting/episodes/episode-1/media/frame-1?workspaceId=owner%2Fgame"), {
             params: Promise.resolve({
@@ -42,7 +42,7 @@ test("frame proxy keeps service credentials server-side and returns bounded rast
         assert.equal(requestAuthorization, `Bearer ${TOKEN}`);
         assert.equal(response.headers.get("authorization"), null);
     } finally {
-        globalThis.fetch = previousFetch;
+        fetchMock1.mock.restore();
         restoreEnvironment("AUTODEV_CONTROL_API_TOKEN", previousToken);
         restoreEnvironment("AUTODEV_CONTROL_API_BASE_URL", previousBase);
     }
@@ -51,15 +51,15 @@ test("frame proxy keeps service credentials server-side and returns bounded rast
 test("frame proxy streams bounded highlight GIF89a bytes", async () => {
     const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
     const previousBase = process.env.AUTODEV_CONTROL_API_BASE_URL;
-    const previousFetch = fetch;
+
     process.env.AUTODEV_CONTROL_API_TOKEN = TOKEN;
     process.env.AUTODEV_CONTROL_API_BASE_URL = "http://127.0.0.1:4101";
     const gifBytes = new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x3b]);
-    globalThis.fetch = (async () =>
+    const fetchMock2 = mock.method(globalThis, "fetch", (async () =>
         new Response(gifBytes, {
             status: 200,
             headers: { "content-type": "image/gif" }
-        })) as typeof fetch;
+        })) as typeof fetch);
     try {
         const response = await GET(new NextRequest("http://console.test/api/playtesting/episodes/episode-1/media/gif-1?workspaceId=owner%2Fgame"), {
             params: Promise.resolve({
@@ -71,7 +71,7 @@ test("frame proxy streams bounded highlight GIF89a bytes", async () => {
         assert.equal(response.headers.get("content-type"), "image/gif");
         assert.deepEqual(new Uint8Array(await response.arrayBuffer()), gifBytes);
     } finally {
-        globalThis.fetch = previousFetch;
+        fetchMock2.mock.restore();
         restoreEnvironment("AUTODEV_CONTROL_API_TOKEN", previousToken);
         restoreEnvironment("AUTODEV_CONTROL_API_BASE_URL", previousBase);
     }
@@ -79,13 +79,13 @@ test("frame proxy streams bounded highlight GIF89a bytes", async () => {
 
 test("frame proxy refuses missing workspace scope before any backend read", async () => {
     const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
-    const previousFetch = fetch;
+
     process.env.AUTODEV_CONTROL_API_TOKEN = TOKEN;
     let reads = 0;
-    globalThis.fetch = (async () => {
+    const fetchMock3 = mock.method(globalThis, "fetch", (async () => {
         reads += 1;
         return Response.json({});
-    }) as typeof fetch;
+    }) as typeof fetch);
     try {
         const response = await GET(new NextRequest("http://console.test/api/playtesting/episodes/episode-1/media/frame-1"), {
             params: Promise.resolve({
@@ -96,7 +96,7 @@ test("frame proxy refuses missing workspace scope before any backend read", asyn
         assert.equal(response.status, 400);
         assert.equal(reads, 0);
     } finally {
-        globalThis.fetch = previousFetch;
+        fetchMock3.mock.restore();
         restoreEnvironment("AUTODEV_CONTROL_API_TOKEN", previousToken);
     }
 });

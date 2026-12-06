@@ -150,7 +150,6 @@ state sections through this server so limits never double and writes never race.
 */
 export class SharedRouterStateServer {
     private closeSocket: (() => Promise<void>) | null = null;
-    readonly socketPath: string;
     private readonly clients = new Map<
         Socket,
         {
@@ -175,6 +174,8 @@ export class SharedRouterStateServer {
     private subagentSlotSeq = 0;
     private readonly managedTurns = new ManagedTurnReservations();
     private readonly quotaPoll = new QuotaPoll();
+
+    readonly socketPath: string;
 
     constructor(options: { socketPath: string; stateFile?: () => string }) {
         this.socketPath = options.socketPath;
@@ -318,35 +319,6 @@ export class SharedRouterStateServer {
         this.persistedSections[section] = value;
     }
 
-    snapshot(): SharedRouterStateSnapshot {
-        const subagentSlotsByGeneration: Record<string, Record<string, number>> = {};
-        for (const [sessionKey, slots] of this.subagentSlotsBySession) {
-            for (const slot of slots) {
-                const perGeneration = subagentSlotsByGeneration[slot.generationId] ?? (subagentSlotsByGeneration[slot.generationId] = {});
-                perGeneration[sessionKey] = (perGeneration[sessionKey] ?? 0) + 1;
-            }
-        }
-        const activeProviderRequestsByGeneration: Record<string, Record<string, number>> = {};
-        for (const [generationId, counts] of this.activeProviderRequestsByGeneration) {
-            activeProviderRequestsByGeneration[generationId] = Object.fromEntries(counts);
-        }
-
-        return {
-            version: this.version,
-            persistedSections: cloneRecord(this.persistedSections),
-            concurrency: {
-                storedLimit: this.concurrency.storedLimit,
-                revision: this.concurrency.revision,
-                denials: this.concurrency.denials,
-                denialsByReason: { ...this.concurrency.denialsByReason },
-                lastDenial: cloneRecord(this.concurrency.lastDenial)
-            },
-            cooldowns: cloneRecord(this.cooldowns),
-            subagentSlotsByGeneration,
-            activeProviderRequestsByGeneration
-        };
-    }
-
     private totalSubagentSlotsForSession(sessionKey: string): number {
         return this.subagentSlotsBySession.get(sessionKey)?.length ?? 0;
     }
@@ -361,37 +333,6 @@ export class SharedRouterStateServer {
             if (socket === excludingSocket || socket.destroyed) continue;
             socket.write(wire);
         }
-    }
-
-    /**
-  Purge all ephemeral slots and active provider request counts owned by a
-  retired or exited worker generation so limits never leak after crashes.
-  */
-    purgeGeneration(generationId: string): void {
-        this.managedTurns.purgeOwner(generationId);
-        let isChanged = false;
-        for (const [sessionKey, slots] of this.subagentSlotsBySession) {
-            const remaining = slots.filter((slot) => slot.generationId !== generationId);
-            if (remaining.length === slots.length) {
-                continue;
-            }
-
-            isChanged = true;
-            if (remaining.length === 0) {
-                this.subagentSlotsBySession.delete(sessionKey);
-            } else {
-                this.subagentSlotsBySession.set(sessionKey, remaining);
-            }
-        }
-        if (this.activeProviderRequestsByGeneration.delete(generationId)) {
-            isChanged = true;
-        }
-        if (!isChanged) {
-            return;
-        }
-
-        this.version += 1;
-        this.broadcast();
     }
 
     private async handleRpc(socket: Socket, action: string, payload: Record<string, unknown>): Promise<unknown> {
@@ -757,6 +698,66 @@ export class SharedRouterStateServer {
         }
     }
 
+    snapshot(): SharedRouterStateSnapshot {
+        const subagentSlotsByGeneration: Record<string, Record<string, number>> = {};
+        for (const [sessionKey, slots] of this.subagentSlotsBySession) {
+            for (const slot of slots) {
+                const perGeneration = subagentSlotsByGeneration[slot.generationId] ?? (subagentSlotsByGeneration[slot.generationId] = {});
+                perGeneration[sessionKey] = (perGeneration[sessionKey] ?? 0) + 1;
+            }
+        }
+        const activeProviderRequestsByGeneration: Record<string, Record<string, number>> = {};
+        for (const [generationId, counts] of this.activeProviderRequestsByGeneration) {
+            activeProviderRequestsByGeneration[generationId] = Object.fromEntries(counts);
+        }
+
+        return {
+            version: this.version,
+            persistedSections: cloneRecord(this.persistedSections),
+            concurrency: {
+                storedLimit: this.concurrency.storedLimit,
+                revision: this.concurrency.revision,
+                denials: this.concurrency.denials,
+                denialsByReason: { ...this.concurrency.denialsByReason },
+                lastDenial: cloneRecord(this.concurrency.lastDenial)
+            },
+            cooldowns: cloneRecord(this.cooldowns),
+            subagentSlotsByGeneration,
+            activeProviderRequestsByGeneration
+        };
+    }
+
+    /**
+  Purge all ephemeral slots and active provider request counts owned by a
+  retired or exited worker generation so limits never leak after crashes.
+  */
+    purgeGeneration(generationId: string): void {
+        this.managedTurns.purgeOwner(generationId);
+        let isChanged = false;
+        for (const [sessionKey, slots] of this.subagentSlotsBySession) {
+            const remaining = slots.filter((slot) => slot.generationId !== generationId);
+            if (remaining.length === slots.length) {
+                continue;
+            }
+
+            isChanged = true;
+            if (remaining.length === 0) {
+                this.subagentSlotsBySession.delete(sessionKey);
+            } else {
+                this.subagentSlotsBySession.set(sessionKey, remaining);
+            }
+        }
+        if (this.activeProviderRequestsByGeneration.delete(generationId)) {
+            isChanged = true;
+        }
+        if (!isChanged) {
+            return;
+        }
+
+        this.version += 1;
+        this.broadcast();
+    }
+
     async listen(): Promise<void> {
         if (this.closeSocket) return;
         const server = createServer((socket) => {
@@ -836,19 +837,22 @@ Keeps synchronous worker views (`ROUTING_POLICY`, `COOLDOWNS`, `ConcurrencyManag
 linearizable admission/configuration/persistence mutations to the single owner.
 */
 export class SharedRouterStateClient {
-    readonly socketPath: string;
-    readonly generationId: string;
     private readonly onSync: (snapshot: SharedRouterStateSnapshot) => void;
+
     private readonly clientKind: "standalone-allocation" | undefined;
+
     private readonly disconnected = new AbortController();
 
-    get disconnectSignal(): AbortSignal {
-        return this.disconnected.signal;
-    }
     private socket: Socket | null = null;
+
     private isClosed = false;
+
     private latestSnapshot: SharedRouterStateSnapshot | null = null;
+
     private readonly pending = new Map<string, { resolve: (value: unknown) => void; reject: (error: Error) => void }>();
+
+    readonly socketPath: string;
+    readonly generationId: string;
 
     constructor(options: {
         socketPath: string;
@@ -860,6 +864,10 @@ export class SharedRouterStateClient {
         this.generationId = options.generationId;
         this.onSync = options.onSync;
         this.clientKind = options.clientKind;
+    }
+
+    get disconnectSignal(): AbortSignal {
+        return this.disconnected.signal;
     }
 
     get currentSnapshot(): SharedRouterStateSnapshot | null {

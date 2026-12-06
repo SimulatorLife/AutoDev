@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { mock } from "node:test";
 
 import { NextRequest } from "next/server.js";
 
@@ -67,23 +67,23 @@ async function withMockedFetch<T>(
     respond: () => Response | Promise<Response>,
     run: () => Promise<T>
 ): Promise<{ readonly sent: Sent[]; readonly result: T }> {
-    const previousFetch = fetch;
+
     const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
     process.env.AUTODEV_CONTROL_API_TOKEN = "p".repeat(64);
     const sent: Sent[] = [];
-    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const fetchMock1 = mock.method(globalThis, "fetch", (async (input: string | URL | Request, init?: RequestInit) => {
         sent.push({
             url: String((input as Request).url ?? input),
             method: init?.method ?? "GET",
             body: String(init?.body ?? "")
         });
         return respond();
-    }) as typeof fetch;
+    }) as typeof fetch);
     try {
         const result = await run();
         return { sent, result };
     } finally {
-        globalThis.fetch = previousFetch;
+        fetchMock1.mock.restore();
         if (previousToken === undefined) {
             delete process.env.AUTODEV_CONTROL_API_TOKEN;
         } else {

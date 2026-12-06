@@ -20,17 +20,24 @@ import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
 /**
+The npm path shapes the proxy admits.
+*/
+const PACKAGE_SEGMENT_PATTERN = /^[a-z0-9][a-z0-9._-]{0,213}$/u;
+const ARTIFACT_SEGMENT_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._+-]{0,255}$/u;
+const ENCODED_SCOPE_SEPARATOR_PATTERN = /^@([^%/]+)%2[fF]([^%/]+)$/u;
+
+/**
 A single npm name segment, with no path separators or URL escapes.
 */
 function isPackageSegment(value: string): boolean {
-    return /^[a-z0-9][a-z0-9._-]{0,213}$/u.test(value);
+    return PACKAGE_SEGMENT_PATTERN.test(value);
 }
 
 /**
 npm version/tag and tarball segments may contain semver's + character.
 */
 function isArtifactSegment(value: string): boolean {
-    return /^[a-zA-Z0-9][a-zA-Z0-9._+-]{0,255}$/u.test(value);
+    return ARTIFACT_SEGMENT_PATTERN.test(value);
 }
 
 const MAX_METADATA_BYTES = 16 * 1024 * 1024;
@@ -110,7 +117,7 @@ export function classifyRegistryPath(pathname: string): "metadata" | "tarball" |
     // separator is legal; never decode a complete request path.
     if (segments[0]?.startsWith("@")) {
         const first = segments.shift()!;
-        const encoded = /^@([^%/]+)%2[fF]([^%/]+)$/u.exec(first);
+        const encoded = ENCODED_SCOPE_SEPARATOR_PATTERN.exec(first);
         const scope = encoded ? encoded[1]! : first.slice(1);
         const name = encoded ? encoded[2]! : segments.shift();
         if (!name || !isPackageSegment(scope) || !isPackageSegment(name)) return null;

@@ -463,8 +463,10 @@ test("every skill a role enables is installed at user level", () => {
     // frontmatter; this pins that every enabled skill is in it.
     const userLevel = new Set(userLevelSkills(sourceRoot));
     const enabled = new Map<string, string[]>();
-    for (const role of readRuleSyncSubagents(join(repositoryRoot, SUBAGENTS_SOURCE)))
+    const roleDefinitions = readRuleSyncSubagents(join(repositoryRoot, SUBAGENTS_SOURCE));
+    for (const role of roleDefinitions) {
         for (const skill of role.skills) enabled.set(skill, [...(enabled.get(skill) ?? []), role.name]);
+    }
     assert.ok(enabled.size > 0, "roles enable skills");
     for (const [skill, roles] of enabled) assert.ok(userLevel.has(skill), `${skill} (enabled by ${roles.join(", ")}) is not installed at user level`);
 });

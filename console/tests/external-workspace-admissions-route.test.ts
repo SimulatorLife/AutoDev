@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { mock } from "node:test";
 
 import { EXTERNAL_WORKSPACE_ADMISSION_CONTROL_PATH } from "@simulatorlife/autodev-core";
 import { NextRequest } from "next/server.js";
@@ -43,7 +43,6 @@ async function withMockedControlApi<T>(
     run: () => Promise<T>,
     options: { omitToken?: boolean } = {}
 ): Promise<{ readonly sent: SentRequest[]; readonly result: T }> {
-    const previousFetch = fetch;
     const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
     const previousTokenFile = process.env.AUTODEV_CONTROL_API_TOKEN_FILE;
     const previousCodexHome = process.env.CODEX_HOME;
@@ -57,20 +56,24 @@ async function withMockedControlApi<T>(
     }
     process.env.AUTODEV_CONTROL_API_URL = "http://127.0.0.1:4101";
     const sent: SentRequest[] = [];
-    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
-        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-        sent.push({
-            url,
-            method: init?.method ?? "GET",
-            body: typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : {}
-        });
-        return respond();
-    }) as typeof fetch;
+    const fetchMock = mock.method(
+        globalThis,
+        "fetch",
+        (async (input: string | URL | Request, init?: RequestInit) => {
+            const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+            sent.push({
+                url,
+                method: init?.method ?? "GET",
+                body: typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : {}
+            });
+            return respond();
+        }) as typeof fetch
+    );
     try {
         const result = await run();
         return { sent, result };
     } finally {
-        globalThis.fetch = previousFetch;
+        fetchMock.mock.restore();
         if (previousToken === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;
         else process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;
         if (previousTokenFile === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN_FILE;

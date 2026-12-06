@@ -33,6 +33,10 @@ A placeholder is a whole argument element naming exactly one parameter.
 */
 const placeholderPattern = /^\{([a-z][a-z0-9_]{0,31})\}$/u;
 /**
+Whitespace, as the JSON walk skips over it between a token and its colon.
+*/
+const whitespacePattern = /\s/u;
+/**
 The execution classes the runtime knows how to confine.
 */
 const commandExecutionClasses = ["validation", "workspace_mutation", "dependency_install"] as const;
@@ -293,7 +297,7 @@ function duplicateJsonKey(text: string): string | null {
             while (text[end] !== '"') end += text[end] === "\\" ? 2 : 1;
             const token = text.slice(index, end + 1);
             index = end + 1;
-            while (/\s/u.test(text[index] ?? "")) index += 1;
+            while (whitespacePattern.test(text[index] ?? "")) index += 1;
             const keys = objects.at(-1);
             if (keys && text[index] === ":") {
                 const key = JSON.parse(token) as string;

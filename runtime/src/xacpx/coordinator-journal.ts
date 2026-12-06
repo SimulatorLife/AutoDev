@@ -741,7 +741,8 @@ export function listCoordinatorJournals(root: string): CoordinatorJournalSummary
     const rootStat = lstatSync(root, { throwIfNoEntry: false });
     if (!rootStat?.isDirectory()) return [];
     const summaries: CoordinatorJournalSummary[] = [];
-    for (const entry of readdirSync(root, { withFileTypes: true })) {
+    const journalEntries = readdirSync(root, { withFileTypes: true });
+    for (const entry of journalEntries) {
         if (!entry.isDirectory()) continue;
         const dir = path.join(root, entry.name);
         let lease: number | null = null;
@@ -803,7 +804,8 @@ export async function reconcileUnleasedCoordinatorJournals(
     let inspected = 0;
     const reconciled: string[] = [];
     const remainingDirty: string[] = [];
-    for (const entry of readdirSync(root, { withFileTypes: true })) {
+    const dirtyEntries = readdirSync(root, { withFileTypes: true });
+    for (const entry of dirtyEntries) {
         if (!entry.isDirectory()) continue;
         const dir = path.join(root, entry.name);
         let snapshot: XacpxCoordinatorCheckpoint | null = null;

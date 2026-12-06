@@ -38,6 +38,12 @@ import {
 } from "./external-workspace-state.ts";
 import { admitWorkspace, issueSessionGrant, newGrantSession, type SessionGrantClaims } from "./session-grant.ts";
 
+/**
+The role and server name shapes a local surface URL is built from.
+*/
+const LOCAL_SURFACE_ROLE_PATTERN = /^[a-z0-9-]+$/u;
+const LOCAL_SURFACE_SERVER_PATTERN = /^[a-zA-Z0-9_.-]+$/u;
+
 export function gatewayXacpxCoordinatorSession(surface: "local" | "external", role: string, workspace: string, session: string | undefined): string {
     const namespace = surface === "external" ? "chatgpt" : "local";
     return `${namespace}:${role}:${path.basename(workspace) || "workspace"}:${session ?? "catalogue"}`;
@@ -83,7 +89,7 @@ state; null when no gateway is installed.
 */
 export function localSurfaceUrl(codexHome: string, role: string, server: string): URL | null {
     try {
-        if (server === "." || server === ".." || !/^[a-z0-9-]+$/u.test(role) || !/^[a-zA-Z0-9_.-]+$/u.test(server)) return null;
+        if (server === "." || server === ".." || !LOCAL_SURFACE_ROLE_PATTERN.test(role) || !LOCAL_SURFACE_SERVER_PATTERN.test(server)) return null;
         const directory = mcpGatewayDirectory(codexHome);
         assertPrivateDirectory(directory);
         const { mcpPort } = JSON.parse(privateRead(path.join(directory, "gateway.json"))) as { mcpPort?: unknown };

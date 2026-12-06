@@ -323,7 +323,8 @@ function pageRequest(parameters: URLSearchParams, resource: PlaytestingReadResou
     }
     const cursor = oneValue(parameters, "cursor", CURSOR_MAX_CHARS);
     const filters: Partial<Record<FilterName, string>> = {};
-    for (const name of RESOURCE_FILTERS[resource]) {
+    const filterNames = RESOURCE_FILTERS[resource];
+    for (const name of filterNames) {
         const value = oneValue(parameters, name);
         if (value !== undefined) filters[name as FilterName] = value;
     }

@@ -894,23 +894,6 @@ class PooledBackendController {
         if (this.uncertainTaskBackend === backend) this.uncertainTaskBackend = null;
     }
 
-    /**
-  Include task execution and result retention, not just pending RPCs.
-  */
-    busy(): boolean {
-        this.pruneTaskPins();
-        return this.activeCalls > 0 || this.pending.size > 0 || this.taskPins.size > 0 || this.uncertainTaskBackend !== null;
-    }
-
-    busyForOwner(owner: string, canIgnoreSettledGoalResults = false): boolean {
-        this.pruneTaskPins();
-        return (
-            this.uncertainTaskBackend !== null ||
-            this.pending.values().some((request) => request.taskOwner === owner) ||
-            this.taskPins.values().some((pin) => pin.owner === owner && (!canIgnoreSettledGoalResults || isTaskPinActiveWork(pin)))
-        );
-    }
-
     private observeTask(backend: LiveBackend, task: Task): void {
         const pin = this.taskPins.get(task.taskId);
         if (!pin || pin.backend !== backend) return;
@@ -1159,87 +1142,6 @@ class PooledBackendController {
             // Result retrieval can be retried while the pin is still retained.
         }
         return reply;
-    }
-
-    *taskObservations(): IterableIterator<NativeTaskObservation> {
-        this.pruneTaskPins();
-        for (const pin of this.taskPins.values()) yield { identity: pin.invocation, status: pin.status };
-        if (this.uncertainTaskBackend !== null) yield { status: "uncertainBackends" };
-    }
-
-    stats() {
-        const taskCounts = nativeTaskCounts();
-        for (const observation of this.taskObservations()) taskCounts[observation.status] += 1;
-        return {
-            running: this.live !== null,
-            spawns: this.spawns,
-            activeCalls: this.activeCalls,
-            retainedTasks: this.taskPins.size,
-            uncertainTaskCreation: this.uncertainTaskBackend !== null,
-            taskCounts,
-            sessions: this.sessions.size,
-            cachedTools: this.cachedTools !== null
-        };
-    }
-
-    createSession(): LogicalSession {
-        if (this.sessions.size >= MAX_SESSIONS_PER_SERVER) {
-            let oldest: LogicalSession | null = null;
-            for (const session of this.sessions.values()) {
-                if (!oldest || session.lastSeen < oldest.lastSeen) oldest = session;
-            }
-            if (oldest) this.deleteSession(oldest.id);
-        }
-        const session: LogicalSession = {
-            id: randomUUID(),
-            lastSeen: Date.now()
-        };
-        this.sessions.set(session.id, session);
-        return session;
-    }
-
-    getSession(sessionId: string): LogicalSession | undefined {
-        const session = this.sessions.get(sessionId);
-        if (session) session.lastSeen = Date.now();
-        return session;
-    }
-
-    deleteSession(sessionId: string): void {
-        const session = this.sessions.get(sessionId);
-        if (!session) return;
-        this.sessions.delete(sessionId);
-        if (session.sse && !session.sse.writableEnded) {
-            try {
-                session.sse.end();
-            } catch {
-                /*
-        ignore closed socket
-        */
-            }
-        }
-    }
-
-    attachSse(session: LogicalSession, response: ServerResponse): void {
-        if (session.sse && !session.sse.writableEnded) {
-            try {
-                session.sse.end();
-            } catch {
-                /*
-        replace prior stream
-        */
-            }
-        }
-        session.sse = response;
-        response.writeHead(200, {
-            "content-type": "text/event-stream",
-            "cache-control": "no-cache, no-transform",
-            connection: "keep-alive",
-            "mcp-session-id": session.id
-        });
-        response.write(": connected\n\n");
-        response.once("close", () => {
-            if (session.sse === response) session.sse = undefined;
-        });
     }
 
     private sendNotification(session: LogicalSession, message: JsonRecord): void {
@@ -2061,6 +1963,140 @@ class PooledBackendController {
         return fetchPromise;
     }
 
+    private hasApprovedUiResource(): boolean {
+        return this.spec.kind === WORKSPACE_CONTROL_BACKEND_KIND && hasGoalUiResource(this.allowed);
+    }
+
+    /**
+  A remote backend is shared by every session of its role and has no
+  workspace of its own, so the caller's own grant is its authority: a local
+  surface requires a session grant for the server's role, a published
+  surface a conversation authorized for that role. A static registration
+  alone never confers execution authority over a remote backend.
+    */
+    private remoteAuthorizationFailure(message: JsonRecord): string | null {
+        if (this.spec.kind !== "remote") return null;
+        const role = this.spec.role;
+        const parameters = isRecord(message.params) ? message.params : {};
+        const meta = isRecord(parameters._meta) ? parameters._meta : {};
+        if (this.name.startsWith("local.")) {
+            const admission = this.admission;
+            if (!admission) return `${this.spec.server} needs gateway admission, which is not configured`;
+            const claims = verifySessionGrant(admission.secret, meta[SESSION_GRANT_META_KEY]);
+            if (!claims) return `${this.spec.server} needs a valid AutoDev session grant (_meta "${SESSION_GRANT_META_KEY}").`;
+            if (claims.role !== role) return `This session's grant is for the ${claims.role} role, not ${role}.`;
+            return null;
+        }
+        const conversationKey = chatgptConversationKey(meta);
+        if (!conversationKey) {
+            return `${this.spec.server} requires a platform conversation identity (_meta "${CHATGPT_CONVERSATION_META_KEY}").`;
+        }
+        const claims = this.admission?.resolveExternal?.(conversationKey, role) ?? null;
+        if (!claims) {
+            return `External conversation ${conversationKey} (role ${role}) is not authorized for a workspace.`;
+        }
+        if (claims.role !== role) return `This conversation's grant is for the ${claims.role} role, not ${role}.`;
+        return null;
+    }
+
+    /**
+  Include task execution and result retention, not just pending RPCs.
+  */
+    busy(): boolean {
+        this.pruneTaskPins();
+        return this.activeCalls > 0 || this.pending.size > 0 || this.taskPins.size > 0 || this.uncertainTaskBackend !== null;
+    }
+
+    busyForOwner(owner: string, canIgnoreSettledGoalResults = false): boolean {
+        this.pruneTaskPins();
+        return (
+            this.uncertainTaskBackend !== null ||
+            this.pending.values().some((request) => request.taskOwner === owner) ||
+            this.taskPins.values().some((pin) => pin.owner === owner && (!canIgnoreSettledGoalResults || isTaskPinActiveWork(pin)))
+        );
+    }
+
+    *taskObservations(): IterableIterator<NativeTaskObservation> {
+        this.pruneTaskPins();
+        for (const pin of this.taskPins.values()) yield { identity: pin.invocation, status: pin.status };
+        if (this.uncertainTaskBackend !== null) yield { status: "uncertainBackends" };
+    }
+
+    stats() {
+        const taskCounts = nativeTaskCounts();
+        for (const observation of this.taskObservations()) taskCounts[observation.status] += 1;
+        return {
+            running: this.live !== null,
+            spawns: this.spawns,
+            activeCalls: this.activeCalls,
+            retainedTasks: this.taskPins.size,
+            uncertainTaskCreation: this.uncertainTaskBackend !== null,
+            taskCounts,
+            sessions: this.sessions.size,
+            cachedTools: this.cachedTools !== null
+        };
+    }
+
+    createSession(): LogicalSession {
+        if (this.sessions.size >= MAX_SESSIONS_PER_SERVER) {
+            let oldest: LogicalSession | null = null;
+            for (const session of this.sessions.values()) {
+                if (!oldest || session.lastSeen < oldest.lastSeen) oldest = session;
+            }
+            if (oldest) this.deleteSession(oldest.id);
+        }
+        const session: LogicalSession = {
+            id: randomUUID(),
+            lastSeen: Date.now()
+        };
+        this.sessions.set(session.id, session);
+        return session;
+    }
+
+    getSession(sessionId: string): LogicalSession | undefined {
+        const session = this.sessions.get(sessionId);
+        if (session) session.lastSeen = Date.now();
+        return session;
+    }
+
+    deleteSession(sessionId: string): void {
+        const session = this.sessions.get(sessionId);
+        if (!session) return;
+        this.sessions.delete(sessionId);
+        if (session.sse && !session.sse.writableEnded) {
+            try {
+                session.sse.end();
+            } catch {
+                /*
+        ignore closed socket
+        */
+            }
+        }
+    }
+
+    attachSse(session: LogicalSession, response: ServerResponse): void {
+        if (session.sse && !session.sse.writableEnded) {
+            try {
+                session.sse.end();
+            } catch {
+                /*
+        replace prior stream
+        */
+            }
+        }
+        session.sse = response;
+        response.writeHead(200, {
+            "content-type": "text/event-stream",
+            "cache-control": "no-cache, no-transform",
+            connection: "keep-alive",
+            "mcp-session-id": session.id
+        });
+        response.write(": connected\n\n");
+        response.once("close", () => {
+            if (session.sse === response) session.sse = undefined;
+        });
+    }
+
     matchingPendingCount(sessionId: string, requestId: JsonRpcId): number {
         let count = 0;
         for (const entry of this.pending.values()) {
@@ -2096,42 +2132,6 @@ class PooledBackendController {
             undefined,
             entry.taskPin
         );
-    }
-
-    private hasApprovedUiResource(): boolean {
-        return this.spec.kind === WORKSPACE_CONTROL_BACKEND_KIND && hasGoalUiResource(this.allowed);
-    }
-
-    /**
-  A remote backend is shared by every session of its role and has no
-  workspace of its own, so the caller's own grant is its authority: a local
-  surface requires a session grant for the server's role, a published
-  surface a conversation authorized for that role. A static registration
-  alone never confers execution authority over a remote backend.
-    */
-    private remoteAuthorizationFailure(message: JsonRecord): string | null {
-        if (this.spec.kind !== "remote") return null;
-        const role = this.spec.role;
-        const parameters = isRecord(message.params) ? message.params : {};
-        const meta = isRecord(parameters._meta) ? parameters._meta : {};
-        if (this.name.startsWith("local.")) {
-            const admission = this.admission;
-            if (!admission) return `${this.spec.server} needs gateway admission, which is not configured`;
-            const claims = verifySessionGrant(admission.secret, meta[SESSION_GRANT_META_KEY]);
-            if (!claims) return `${this.spec.server} needs a valid AutoDev session grant (_meta "${SESSION_GRANT_META_KEY}").`;
-            if (claims.role !== role) return `This session's grant is for the ${claims.role} role, not ${role}.`;
-            return null;
-        }
-        const conversationKey = chatgptConversationKey(meta);
-        if (!conversationKey) {
-            return `${this.spec.server} requires a platform conversation identity (_meta "${CHATGPT_CONVERSATION_META_KEY}").`;
-        }
-        const claims = this.admission?.resolveExternal?.(conversationKey, role) ?? null;
-        if (!claims) {
-            return `External conversation ${conversationKey} (role ${role}) is not authorized for a workspace.`;
-        }
-        if (claims.role !== role) return `This conversation's grant is for the ${claims.role} role, not ${role}.`;
-        return null;
     }
 
     async handleRequest(

@@ -269,7 +269,9 @@ test("a declarative game runs a full episode through the real adapter entrypoint
         }
     });
     const stderr: string[] = [];
-    child.stderr?.on("data", (chunk: Buffer) => stderr.push(chunk.toString("utf8")));
+    child.stderr?.on("data", (chunk: Buffer) => {
+        stderr.push(chunk.toString("utf8"));
+    });
     const client = new PlaytestAdapterClient({
         // The client writes requests into the child's stdin and reads replies from
         // its stdout, the same direction the Docker sandbox pipes use.
@@ -546,7 +548,9 @@ test("a second, mechanically different game joins by configuration alone", async
         }
     });
     const stderr: string[] = [];
-    child.stderr?.on("data", (chunk: Buffer) => stderr.push(chunk.toString("utf8")));
+    child.stderr?.on("data", (chunk: Buffer) => {
+        stderr.push(chunk.toString("utf8"));
+    });
     const client = new PlaytestAdapterClient({
         stdin: child.stdin as PassThrough,
         stdout: child.stdout as PassThrough,

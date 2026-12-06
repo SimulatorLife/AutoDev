@@ -362,6 +362,63 @@ export class ProviderCliVersionService {
         }
     }
 
+    private async readAll(): Promise<void> {
+        // Providers served by the same CLI (the Antigravity providers by `agy`,
+        // the opencli sites by opencli) share one read of it per refresh.
+        const captures = new Map<string, Promise<CliVersionCapture>>();
+        const captureOnce = (command: ProviderCliCommand): Promise<CliVersionCapture> => {
+            const key = JSON.stringify([command.program, ...command.args]);
+            let capture = captures.get(key);
+            if (!capture) {
+                capture = this.capture(command, this.env);
+                captures.set(key, capture);
+            }
+            return capture;
+        };
+        await Promise.all(
+            this.providerIds().map(async (provider) => {
+                const command = this.locate(provider, this.env);
+                const attemptedAt = this.now().toISOString();
+                if (!command) {
+                    this.states.set(provider, {
+                        status: "unavailable",
+                        kind: "not-installed",
+                        command: providerCliName(provider),
+                        reason: this.notInstalledReason(provider),
+                        lastAttemptAt: attemptedAt
+                    });
+                    return;
+                }
+                const capture = await captureOnce(command);
+                this.states.set(
+                    provider,
+                    capture.ok
+                        ? {
+                              status: "observed",
+                              command: command.command,
+                              version: capture.version,
+                              observedAt: attemptedAt
+                          }
+                        : {
+                              status: "unavailable",
+                              kind: "not-readable",
+                              command: command.command,
+                              reason: capture.reason,
+                              lastAttemptAt: attemptedAt
+                          }
+                );
+            })
+        );
+    }
+
+    private notInstalledReason(provider: string): string {
+        const definition = PROVIDER_CLIS[provider];
+        if (!definition) {
+            return "This provider is not served by a local CLI.";
+        }
+        return `The ${definition.label} CLI (${definition.command}) is not installed.`;
+    }
+
     /**
   The versions as the Control API reports them.
   */
@@ -427,63 +484,6 @@ export class ProviderCliVersionService {
             this.refreshInFlight = null;
         });
         return this.refreshInFlight;
-    }
-
-    private async readAll(): Promise<void> {
-        // Providers served by the same CLI (the Antigravity providers by `agy`,
-        // the opencli sites by opencli) share one read of it per refresh.
-        const captures = new Map<string, Promise<CliVersionCapture>>();
-        const captureOnce = (command: ProviderCliCommand): Promise<CliVersionCapture> => {
-            const key = JSON.stringify([command.program, ...command.args]);
-            let capture = captures.get(key);
-            if (!capture) {
-                capture = this.capture(command, this.env);
-                captures.set(key, capture);
-            }
-            return capture;
-        };
-        await Promise.all(
-            this.providerIds().map(async (provider) => {
-                const command = this.locate(provider, this.env);
-                const attemptedAt = this.now().toISOString();
-                if (!command) {
-                    this.states.set(provider, {
-                        status: "unavailable",
-                        kind: "not-installed",
-                        command: providerCliName(provider),
-                        reason: this.notInstalledReason(provider),
-                        lastAttemptAt: attemptedAt
-                    });
-                    return;
-                }
-                const capture = await captureOnce(command);
-                this.states.set(
-                    provider,
-                    capture.ok
-                        ? {
-                              status: "observed",
-                              command: command.command,
-                              version: capture.version,
-                              observedAt: attemptedAt
-                          }
-                        : {
-                              status: "unavailable",
-                              kind: "not-readable",
-                              command: command.command,
-                              reason: capture.reason,
-                              lastAttemptAt: attemptedAt
-                          }
-                );
-            })
-        );
-    }
-
-    private notInstalledReason(provider: string): string {
-        const definition = PROVIDER_CLIS[provider];
-        if (!definition) {
-            return "This provider is not served by a local CLI.";
-        }
-        return `The ${definition.label} CLI (${definition.command}) is not installed.`;
     }
 }
 

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { mock } from "node:test";
 
 import { NextRequest } from "next/server.js";
 import React from "react";
@@ -92,14 +92,14 @@ test("provider reset client uses the typed server-only Control API path and conf
 test("same-origin provider reset confirms on Runtime before redirecting to the selected tab", async () => {
     const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
     const previousBaseUrl = process.env.AUTODEV_CONTROL_API_BASE_URL;
-    const previousFetch = fetch;
+
     process.env.AUTODEV_CONTROL_API_TOKEN = "server-secret";
     process.env.AUTODEV_CONTROL_API_BASE_URL = "http://runtime.test";
     let requestBody: unknown;
-    globalThis.fetch = async (_input, init) => {
+    const fetchMock1 = mock.method(globalThis, "fetch", (async (_input, init) => {
         requestBody = JSON.parse(String(init?.body));
         return Response.json(RESET_RESPONSE);
-    };
+    }) as typeof fetch);
     try {
         const response = await POST(
             sameOriginForm(
@@ -113,7 +113,7 @@ test("same-origin provider reset confirms on Runtime before redirecting to the s
         assert.equal(response.headers.get("location"), "/providers?tab=models");
         assert.deepEqual(requestBody, { confirm: true });
     } finally {
-        globalThis.fetch = previousFetch;
+        fetchMock1.mock.restore();
         if (previousToken === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;
         else process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;
         if (previousBaseUrl === undefined) delete process.env.AUTODEV_CONTROL_API_BASE_URL;
@@ -124,21 +124,21 @@ test("same-origin provider reset confirms on Runtime before redirecting to the s
 test("provider reset refuses an unchecked confirmation without calling Runtime", async () => {
     const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
     const previousBaseUrl = process.env.AUTODEV_CONTROL_API_BASE_URL;
-    const previousFetch = fetch;
+
     process.env.AUTODEV_CONTROL_API_TOKEN = "server-secret";
     process.env.AUTODEV_CONTROL_API_BASE_URL = "http://runtime.test";
     let isCalled = false;
-    globalThis.fetch = async () => {
+    const fetchMock2 = mock.method(globalThis, "fetch", (async () => {
         isCalled = true;
         return Response.json(RESET_RESPONSE);
-    };
+    }) as typeof fetch);
     try {
         const response = await POST(sameOriginForm(new URLSearchParams({ returnTo: "/providers" })));
         assert.equal(response.status, 303);
         assert.equal(response.headers.get("location"), "/providers?control=failed&refusal=confirmation_missing");
         assert.equal(isCalled, false);
     } finally {
-        globalThis.fetch = previousFetch;
+        fetchMock2.mock.restore();
         if (previousToken === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;
         else process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;
         if (previousBaseUrl === undefined) delete process.env.AUTODEV_CONTROL_API_BASE_URL;

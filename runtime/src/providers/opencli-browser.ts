@@ -192,7 +192,6 @@ blank tab, and only then a new tab in the existing window. The browser
 outlives this owner, so a restarted bridge adopts it and its tabs.
 */
 export class OpencliBrowser {
-    readonly profileDirectory: string;
     private readonly spawnBrowser: typeof spawn;
     private readonly fetcher: typeof fetch;
     private readonly cdpCommand: OpencliCdpCommand;
@@ -217,23 +216,9 @@ export class OpencliBrowser {
     private lastError: string | null = null;
     private launchError: Error | null = null;
 
-    /**
-  Whether this owner is attached to a running browser.
-  */
-    get isRunning(): boolean {
-        return this.port !== null && this.starting === null && !this.closing;
-    }
-
-    /**
-  Why the next command cannot be served, or null when it can. A browser that
-  is not running is not a fault: the next command starts it.
-  */
-    get unavailableReason(): string | null {
-        if (!this.options.executable) return EXECUTABLE_MISSING;
-        return this.lastError;
-    }
-
     private readonly options: OpencliBrowserOptions;
+    readonly profileDirectory: string;
+
     constructor(options: OpencliBrowserOptions) {
         this.options = options;
         this.profileDirectory =
@@ -261,49 +246,6 @@ export class OpencliBrowser {
             this.waiters.add(done);
             signal.addEventListener("abort", done, { once: true });
         });
-    }
-
-    async run<T>(
-        site: OpencliSite,
-        signal: AbortSignal,
-        command: (endpoint: string, releaseForeground: () => void) => Promise<T>,
-        options: OpencliRunOptions = {}
-    ): Promise<T> {
-        if (this.closing) {
-            throw new OpencliBrowserUnavailableError("dedicated opencli browser is shutting down");
-        }
-        const requiresVisiblePage = options.requiresVisiblePage ?? false;
-        const shouldOpenPage = options.shouldOpenPage ?? true;
-        const recordAcquireError = (error: unknown): never => {
-            // A probe observes; it neither raises nor clears the browser's fault.
-            if (!shouldOpenPage || signal.aborted) throw error;
-            this.lastError = errorMessage(error);
-            if (error instanceof OpencliBrowserUnavailableError) throw error;
-            throw new OpencliBrowserUnavailableError(`Dedicated browser unavailable: ${this.lastError}`, { cause: error });
-        };
-        if (!requiresVisiblePage) {
-            let lease: { endpoint: string; generation: number };
-            try {
-                if (shouldOpenPage) await this.ensureReady();
-                lease = await this.acquire(site, signal, false, shouldOpenPage);
-                if (shouldOpenPage) this.lastError = null;
-            } catch (error) {
-                recordAcquireError(error);
-            }
-            try {
-                signal.throwIfAborted();
-                if (this.generation !== lease!.generation || this.closing) {
-                    throw new OpencliBrowserUnavailableError("Dedicated Chromium stopped before command dispatch");
-                }
-                return await command(lease!.endpoint, () => undefined);
-            } finally {
-                if (this.generation === lease!.generation && !this.quarantined.has(lease!.endpoint)) {
-                    this.busy.delete(lease!.endpoint);
-                    this.notify();
-                }
-            }
-        }
-        return this.runVisible(site, signal, command, shouldOpenPage, recordAcquireError);
     }
 
     private async runVisible<T>(
@@ -505,27 +447,6 @@ export class OpencliBrowser {
         }
     }
 
-    /**
-  A cancelled CLI has not emitted close; isolate only its own CDP target.
-  */
-    quarantine(endpoint: string): void {
-        this.quarantined.add(endpoint);
-        this.busy.add(endpoint);
-    }
-
-    /**
-  The CLI has now closed, so its CDP target can be leased again.
-  */
-    releaseQuarantine(endpoint: string): void {
-        this.quarantined.delete(endpoint);
-        this.busy.delete(endpoint);
-        if (this.visibleLease === endpoint) {
-            this.visibleLease = null;
-            this.activeForegroundRelease?.();
-        }
-        this.notify();
-    }
-
     private resetState(): void {
         this.generation += 1;
         this.port = null;
@@ -537,21 +458,6 @@ export class OpencliBrowser {
         this.activeForegroundRelease?.();
         this.creatingTarget = false;
         this.notify();
-    }
-
-    /**
-  Release the browser without closing it.
-
-  Its windows, tabs and sign-in outlive this owner: a restarted bridge
-  adopts them instead of launching a new browser that opens its windows
-  again. The operator closes the browser; the next command relaunches it.
-  */
-    async close(): Promise<void> {
-        this.closing = true;
-        this.notify();
-        await this.starting?.catch(() => undefined);
-        this.child = null;
-        this.resetState();
     }
 
     private async ensureReady(): Promise<void> {
@@ -914,5 +820,99 @@ export class OpencliBrowser {
             await this.waitForChange(signal, observedRevision);
         }
         throw new Error("opencli browser command cancelled while waiting for a tab");
+    }
+    /**
+  Whether this owner is attached to a running browser.
+  */
+    get isRunning(): boolean {
+        return this.port !== null && this.starting === null && !this.closing;
+    }
+
+    /**
+  Why the next command cannot be served, or null when it can. A browser that
+  is not running is not a fault: the next command starts it.
+  */
+    get unavailableReason(): string | null {
+        if (!this.options.executable) return EXECUTABLE_MISSING;
+        return this.lastError;
+    }
+
+    async run<T>(
+        site: OpencliSite,
+        signal: AbortSignal,
+        command: (endpoint: string, releaseForeground: () => void) => Promise<T>,
+        options: OpencliRunOptions = {}
+    ): Promise<T> {
+        if (this.closing) {
+            throw new OpencliBrowserUnavailableError("dedicated opencli browser is shutting down");
+        }
+        const requiresVisiblePage = options.requiresVisiblePage ?? false;
+        const shouldOpenPage = options.shouldOpenPage ?? true;
+        const recordAcquireError = (error: unknown): never => {
+            // A probe observes; it neither raises nor clears the browser's fault.
+            if (!shouldOpenPage || signal.aborted) throw error;
+            this.lastError = errorMessage(error);
+            if (error instanceof OpencliBrowserUnavailableError) throw error;
+            throw new OpencliBrowserUnavailableError(`Dedicated browser unavailable: ${this.lastError}`, { cause: error });
+        };
+        if (!requiresVisiblePage) {
+            let lease: { endpoint: string; generation: number };
+            try {
+                if (shouldOpenPage) await this.ensureReady();
+                lease = await this.acquire(site, signal, false, shouldOpenPage);
+                if (shouldOpenPage) this.lastError = null;
+            } catch (error) {
+                recordAcquireError(error);
+            }
+            try {
+                signal.throwIfAborted();
+                if (this.generation !== lease!.generation || this.closing) {
+                    throw new OpencliBrowserUnavailableError("Dedicated Chromium stopped before command dispatch");
+                }
+                return await command(lease!.endpoint, () => undefined);
+            } finally {
+                if (this.generation === lease!.generation && !this.quarantined.has(lease!.endpoint)) {
+                    this.busy.delete(lease!.endpoint);
+                    this.notify();
+                }
+            }
+        }
+        return this.runVisible(site, signal, command, shouldOpenPage, recordAcquireError);
+    }
+
+    /**
+  A cancelled CLI has not emitted close; isolate only its own CDP target.
+  */
+    quarantine(endpoint: string): void {
+        this.quarantined.add(endpoint);
+        this.busy.add(endpoint);
+    }
+
+    /**
+  The CLI has now closed, so its CDP target can be leased again.
+  */
+    releaseQuarantine(endpoint: string): void {
+        this.quarantined.delete(endpoint);
+        this.busy.delete(endpoint);
+        if (this.visibleLease === endpoint) {
+            this.visibleLease = null;
+            this.activeForegroundRelease?.();
+        }
+        this.notify();
+    }
+
+    /**
+  Release the browser without closing it.
+
+  Its windows, tabs and sign-in outlive this owner: a restarted bridge
+  adopts them instead of launching a new browser that opens its windows
+  again. The operator closes the browser; the next command relaunches it.
+  */
+    async close(): Promise<void> {
+        this.closing = true;
+        this.notify();
+        await this.starting?.catch(() => undefined);
+        this.child = null;
+        this.resetState();
     }
 }

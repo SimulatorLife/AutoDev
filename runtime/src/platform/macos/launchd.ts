@@ -84,6 +84,12 @@ export class LaunchdClient {
         this.sleep = sleep;
     }
 
+    private run(arguments_: string[]): CommandResult {
+        const result = this.runner("launchctl", arguments_);
+        if (result.status !== 0) throw new LaunchdError(`launchctl ${arguments_.join(" ")} failed: ${result.stderr || result.stdout}`, result);
+        return result;
+    }
+
     bootstrap(plist: string): void {
         this.run(["bootstrap", this.domain, plist]);
     }
@@ -124,11 +130,5 @@ export class LaunchdClient {
     }
     isLoaded(label: string): boolean {
         return this.runner("launchctl", ["print", `${this.domain}/${label}`]).status === 0;
-    }
-
-    private run(arguments_: string[]): CommandResult {
-        const result = this.runner("launchctl", arguments_);
-        if (result.status !== 0) throw new LaunchdError(`launchctl ${arguments_.join(" ")} failed: ${result.stderr || result.stdout}`, result);
-        return result;
     }
 }

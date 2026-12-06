@@ -157,6 +157,38 @@ export class RuntimePlaytestStatAnalysis {
         this.fixtureTextOverride = options.fixtureTextOverride;
     }
 
+    private async invoke(
+        method: "statistics.bootstrap" | "statistics.binomial_proportion" | "statistics.multipletests",
+        parameters: Record<string, unknown>
+    ): Promise<Extract<JsonRpcEnvelope, { kind: "response" }>> {
+        const requestId = randomUUID();
+        const payload = JSON.stringify({
+            jsonrpc: "2.0",
+            id: requestId,
+            method,
+            params: parameters
+        });
+
+        if (!this.uvBinary) {
+            throw new PlaytestStatisticTransportError("uv-missing", "uv binary path was empty; install uv and set AUTODEV_PLAYTEST_UV or PATH.");
+        }
+
+        const collected = await runUvWorker(this.uvBinary, this.environment, payload, requestId, this.timeoutMs);
+        if (collected.envelope.kind === "error") {
+            const error = collected.envelope.error;
+            const data = error.data ?? {};
+            const category = typeof data.category === "string" ? (data.category as string) : "rpc-error";
+            if (category === "library-drift") {
+                throw new PlaytestStatisticLockDriftError(
+                    EXPECTED_LOCK_TAG,
+                    typeof data.observed === "string" ? (data.observed as string) : "unknown"
+                );
+            }
+            throw new PlaytestStatisticTransportError(category, error.message + "\n" + collected.stderrTail.slice(-512));
+        }
+        return collected.envelope;
+    }
+
     /**
   Run scipy.stats.bootstrap against the isolated worker.
   */
@@ -288,38 +320,6 @@ export class RuntimePlaytestStatAnalysis {
   */
     environmentFingerprint(): string {
         return this.environment.contentHash;
-    }
-
-    private async invoke(
-        method: "statistics.bootstrap" | "statistics.binomial_proportion" | "statistics.multipletests",
-        parameters: Record<string, unknown>
-    ): Promise<Extract<JsonRpcEnvelope, { kind: "response" }>> {
-        const requestId = randomUUID();
-        const payload = JSON.stringify({
-            jsonrpc: "2.0",
-            id: requestId,
-            method,
-            params: parameters
-        });
-
-        if (!this.uvBinary) {
-            throw new PlaytestStatisticTransportError("uv-missing", "uv binary path was empty; install uv and set AUTODEV_PLAYTEST_UV or PATH.");
-        }
-
-        const collected = await runUvWorker(this.uvBinary, this.environment, payload, requestId, this.timeoutMs);
-        if (collected.envelope.kind === "error") {
-            const error = collected.envelope.error;
-            const data = error.data ?? {};
-            const category = typeof data.category === "string" ? (data.category as string) : "rpc-error";
-            if (category === "library-drift") {
-                throw new PlaytestStatisticLockDriftError(
-                    EXPECTED_LOCK_TAG,
-                    typeof data.observed === "string" ? (data.observed as string) : "unknown"
-                );
-            }
-            throw new PlaytestStatisticTransportError(category, error.message + "\n" + collected.stderrTail.slice(-512));
-        }
-        return collected.envelope;
     }
 }
 

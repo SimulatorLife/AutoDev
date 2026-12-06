@@ -226,7 +226,6 @@ The worker remains independently responsible for authentication, routing,
 request handling, Control API authorization and provider telemetry.
 */
 export class RouterIngress {
-    readonly server: Server;
     private readonly generations = new Map<string, Generation>();
     private readonly sessionGenerations = new Map<string, string>();
     private sessionHistory?: SessionAffinityHistory;
@@ -236,6 +235,8 @@ export class RouterIngress {
     private readonly retirementDrainTimeoutMs: number;
     private readonly executionDrainCeilingMs: number;
     private readonly onEvent: (event: RouterIngressEvent) => void;
+
+    readonly server: Server;
 
     constructor(options: RouterIngressOptions = {}) {
         this.readinessTimeoutMs = options.readinessTimeoutMs ?? 5000;
@@ -265,6 +266,331 @@ export class RouterIngress {
         });
         this.server.keepAliveTimeout = 65_000;
         this.server.headersTimeout = 66_000;
+    }
+
+    private beginRetirement(generation: Generation): void {
+        generation.state = "retiring";
+        generation.drainStartedAt = performance.now();
+        if (generation.requests.size > 0 || generation.sessions.size > 0) {
+            generation.drainTimer = setTimeout(() => this.onDrainDeadline(generation), this.retirementDrainTimeoutMs);
+            generation.drainTimer.unref();
+        }
+        this.finishRetirement(generation);
+    }
+
+    /**
+  At the ordinary drain deadline a generation whose worker still runs
+  delegated executions keeps its sessions and requests: cancelling them
+  would destroy child work that a coordinator on this generation is
+  still watching. The hold ends when the executions settle or at the
+  execution ceiling, whichever comes first.
+  */
+    private onDrainDeadline(generation: Generation): void {
+        generation.isDrainDeadlinePassed = true;
+        const heldMs = performance.now() - (generation.drainStartedAt ?? 0);
+        const remainingMs = this.executionDrainCeilingMs - heldMs;
+        if (generation.activeExecutions > 0 && remainingMs > 0) {
+            this.report({
+                phase: "generation_drain_held",
+                generationId: generation.endpoint.id,
+                inFlight: generation.requests.size,
+                activeExecutions: generation.activeExecutions
+            });
+            generation.drainTimer = setTimeout(() => this.expireDrain(generation), remainingMs);
+            generation.drainTimer.unref();
+            return;
+        }
+        this.expireDrain(generation);
+    }
+
+    private expireDrain(generation: Generation): void {
+        if (generation.state !== "retiring") return;
+        clearTimeout(generation.drainTimer);
+        this.report({
+            phase: "generation_drain_deadline_expired",
+            generationId: generation.endpoint.id,
+            inFlight: generation.requests.size
+        });
+        this.expireGenerationSessions(generation);
+        for (const request of generation.requests) request.abort();
+        this.finishRetirement(generation);
+    }
+
+    private expireGenerationSessions(generation: Generation): void {
+        // Unknown MCP IDs already receive 404. Keep other owners so caller-assigned
+        // identities cannot be mistaken for first use after the worker is gone.
+        for (const key of generation.sessions) {
+            if (this.sessionHistory || key.startsWith(MCP_SESSION_KEY_PREFIX)) {
+                this.sessionGenerations.delete(key);
+            }
+        }
+        generation.sessions.clear();
+    }
+
+    private admitRequest(generation: Generation): GenerationRequestAdmission {
+        const request = new AbortController();
+        generation.requests.add(request);
+        return {
+            generationId: generation.endpoint.id,
+            signal: request.signal,
+            finish: () => {
+                if (generation.requests.delete(request)) {
+                    this.finishRetirement(generation);
+                }
+            }
+        };
+    }
+
+    private finishRetirement(generation: Generation): void {
+        if (generation.state !== "retiring" || generation.requests.size > 0 || generation.sessions.size > 0) {
+            return;
+        }
+        clearTimeout(generation.drainTimer);
+        generation.state = "retired";
+        generation.resolveRetired();
+        this.report({
+            phase: "generation_retired",
+            generationId: generation.endpoint.id
+        });
+    }
+
+    private probeReadiness(endpoint: RouterGenerationEndpoint): Promise<boolean> {
+        return new Promise<boolean>((resolve) => {
+            const probe = httpRequest(
+                {
+                    hostname: endpoint.host,
+                    port: endpoint.port,
+                    path: "/health/readiness",
+                    method: "GET",
+                    headers: { accept: "application/json", connection: "close" },
+                    timeout: this.readinessTimeoutMs
+                },
+                (response) => {
+                    const chunks: Buffer[] = [];
+                    let size = 0;
+                    response.on("data", (chunk: Buffer) => {
+                        size += chunk.length;
+                        if (size > 4096) {
+                            probe.destroy();
+                            return;
+                        }
+                        chunks.push(chunk);
+                    });
+                    response.once("end", () => {
+                        try {
+                            const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as {
+                                status?: string;
+                                router?: string;
+                                lifecycle?: { state?: string; draining?: boolean };
+                            };
+                            resolve(
+                                response.statusCode === 200 &&
+                                    body.status === "ready" &&
+                                    body.router === "codex-model-router" &&
+                                    body.lifecycle?.state === "ready" &&
+                                    body.lifecycle.draining === false
+                            );
+                        } catch {
+                            resolve(false);
+                        }
+                    });
+                    response.once("error", () => resolve(false));
+                }
+            );
+            probe.once("timeout", () => {
+                probe.destroy();
+                resolve(false);
+            });
+            probe.once("error", () => resolve(false));
+            probe.end();
+        });
+    }
+
+    private unpinSession(generation: Generation, key: string): void {
+        if (this.sessionGenerations.get(key) === generation.endpoint.id) {
+            if (!key.startsWith(MCP_SESSION_KEY_PREFIX)) {
+                this.sessionHistory?.forget(key);
+            }
+            this.sessionGenerations.delete(key);
+        }
+        generation.sessions.delete(key);
+    }
+
+    private pinSession(generation: Generation, key: string): boolean {
+        if (generation.state === "retired") return false;
+        const previousId = this.sessionGenerations.get(key);
+        if (previousId) return previousId === generation.endpoint.id;
+        if (this.sessionHistory && !key.startsWith(MCP_SESSION_KEY_PREFIX) && !this.sessionHistory.claim(key)) {
+            return false;
+        }
+        this.sessionGenerations.set(key, generation.endpoint.id);
+        generation.sessions.add(key);
+        return true;
+    }
+
+    private resolveTargetGeneration(affinity: SessionAffinity | null): Generation | SessionAffinityFailure | null {
+        const target = this.active;
+        if (!affinity) return target;
+        const pinnedId = this.sessionGenerations.get(affinity.key);
+        if (pinnedId) {
+            const pinned = this.generations.get(pinnedId);
+            return pinned && pinned.state !== "retired" ? pinned : SESSION_GENERATION_LOST;
+        }
+        // MCP IDs are assigned by the worker and captured on its response.
+        if (affinity.isMcp) return SESSION_GENERATION_LOST;
+        try {
+            if (target && !affinity.endsSession) {
+                return this.pinSession(target, affinity.key) ? target : SESSION_GENERATION_LOST;
+            }
+            return this.sessionHistory?.has(affinity.key) ? SESSION_GENERATION_LOST : target;
+        } catch {
+            return SESSION_AFFINITY_UNAVAILABLE;
+        }
+    }
+
+    private captureResponseSessionAffinity(
+        generation: Generation,
+        requestAffinity: SessionAffinity | null,
+        upstreamHeaders: IncomingHttpHeaders,
+        statusCode: number,
+        pathname: string
+    ): SessionAffinityFailure | undefined {
+        const responseKeys: string[] = [];
+        const autodevId = headerValue(upstreamHeaders, "x-autodev-session-id");
+        if (autodevId) {
+            responseKeys.push(pathname.startsWith("/v1/acp/sessions") ? `acp:${autodevId}` : `autodev:${autodevId}`);
+        }
+        const codexId = headerValue(upstreamHeaders, "x-codex-session-id");
+        if (codexId) responseKeys.push(`codex:${codexId}`);
+        const mcpId = headerValue(upstreamHeaders, "mcp-session-id");
+        if (mcpId) responseKeys.push(MCP_SESSION_KEY_PREFIX + mcpId);
+
+        const ended =
+            headerValue(upstreamHeaders, "x-autodev-session-ended") === "1" ||
+            (statusCode >= 200 && statusCode < 300 && requestAffinity?.endsSession);
+
+        try {
+            if (ended) {
+                if (requestAffinity) this.unpinSession(generation, requestAffinity.key);
+                for (const key of responseKeys) this.unpinSession(generation, key);
+            } else {
+                for (const key of responseKeys) {
+                    if (!this.pinSession(generation, key)) return SESSION_GENERATION_LOST;
+                }
+            }
+        } catch {
+            return SESSION_AFFINITY_UNAVAILABLE;
+        }
+    }
+
+    private forward(request: IncomingMessage, response: ServerResponse): void {
+        // The stable listener owns its readiness; ordinary health, Control API and
+        // model routes pass unchanged to the selected worker generation.
+        if (request.method === "GET" && request.url === "/_autodev/ingress/readiness") {
+            const status = this.getStatus();
+            response.writeHead(status.ready ? 200 : 503, {
+                "content-type": "application/json",
+                "cache-control": "no-store"
+            });
+            response.end(JSON.stringify(status));
+            return;
+        }
+        const headers = endToEndHeaders(request.headers);
+        const affinity = extractSessionAffinity(request, headers);
+        const generation = this.resolveTargetGeneration(affinity);
+        if (typeof generation === "symbol") {
+            writeAffinityFailure(response, generation, affinity?.isMcp === true);
+            return;
+        }
+        this.forwardToGeneration(generation, request, response, headers, affinity);
+    }
+
+    private forwardToGeneration(
+        generation: Generation | null,
+        request: IncomingMessage,
+        response: ServerResponse,
+        headers: IncomingHttpHeaders,
+        requestAffinity: SessionAffinity | null
+    ): void {
+        if (!generation) {
+            response.writeHead(503, {
+                "content-type": "application/json",
+                "retry-after": "1"
+            });
+            response.end(JSON.stringify({ error: { code: "router_generation_unavailable" } }));
+            return;
+        }
+        const pathname = requestPathname(request.url);
+        const requestIdHeader = headers["x-request-id"];
+        const requestId = typeof requestIdHeader === "string" ? requestIdHeader : randomUUID();
+        headers["x-request-id"] = requestId;
+        let isBackendCompleted = false;
+        const backend = httpRequest(
+            {
+                hostname: generation.endpoint.host,
+                port: generation.endpoint.port,
+                method: request.method,
+                path: request.url,
+                headers
+            },
+            (upstream) => {
+                if (signal.aborted) {
+                    upstream.destroy();
+                    return;
+                }
+                const statusCode = upstream.statusCode ?? 502;
+                const failure = this.captureResponseSessionAffinity(generation, requestAffinity, upstream.headers, statusCode, pathname);
+                if (failure) {
+                    upstream.destroy();
+                    writeAffinityFailure(response, failure, requestAffinity?.isMcp === true);
+                    return;
+                }
+                const responseHeaders = endToEndHeaders(upstream.headers);
+                response.writeHead(statusCode, responseHeaders);
+                upstream.pipe(response);
+                upstream.once("end", () => {
+                    isBackendCompleted = true;
+                });
+                upstream.once("error", () => response.destroy());
+            }
+        );
+        const { signal, finish } = this.admitRequest(generation);
+        signal.addEventListener(
+            "abort",
+            () => {
+                backend.destroy();
+                // A response already flushed must not close a reused keep-alive socket.
+                if (!response.writableFinished) response.destroy();
+                finish();
+            },
+            { once: true }
+        );
+        request.once("aborted", () => backend.destroy());
+        response.once("close", () => {
+            if (!isBackendCompleted && !signal.aborted && !response.writableEnded)
+                this.report({
+                    phase: "client_disconnected",
+                    generationId: generation.endpoint.id,
+                    requestId
+                });
+            backend.destroy();
+            finish();
+        });
+        backend.once("error", () => {
+            if (signal.aborted || response.destroyed) return;
+            if (response.headersSent) {
+                response.destroy();
+            } else {
+                this.report({
+                    phase: "backend_connection_failed",
+                    generationId: generation.endpoint.id,
+                    requestId
+                });
+                response.writeHead(502, { "content-type": "application/json" });
+                response.end(JSON.stringify({ error: { code: "router_backend_unavailable" } }));
+            }
+        });
+        request.pipe(backend);
     }
 
     listen(port: number, host: string): Promise<void> {
@@ -378,54 +704,6 @@ export class RouterIngress {
         this.finishRetirement(generation);
     }
 
-    private beginRetirement(generation: Generation): void {
-        generation.state = "retiring";
-        generation.drainStartedAt = performance.now();
-        if (generation.requests.size > 0 || generation.sessions.size > 0) {
-            generation.drainTimer = setTimeout(() => this.onDrainDeadline(generation), this.retirementDrainTimeoutMs);
-            generation.drainTimer.unref();
-        }
-        this.finishRetirement(generation);
-    }
-
-    /**
-  At the ordinary drain deadline a generation whose worker still runs
-  delegated executions keeps its sessions and requests: cancelling them
-  would destroy child work that a coordinator on this generation is
-  still watching. The hold ends when the executions settle or at the
-  execution ceiling, whichever comes first.
-  */
-    private onDrainDeadline(generation: Generation): void {
-        generation.isDrainDeadlinePassed = true;
-        const heldMs = performance.now() - (generation.drainStartedAt ?? 0);
-        const remainingMs = this.executionDrainCeilingMs - heldMs;
-        if (generation.activeExecutions > 0 && remainingMs > 0) {
-            this.report({
-                phase: "generation_drain_held",
-                generationId: generation.endpoint.id,
-                inFlight: generation.requests.size,
-                activeExecutions: generation.activeExecutions
-            });
-            generation.drainTimer = setTimeout(() => this.expireDrain(generation), remainingMs);
-            generation.drainTimer.unref();
-            return;
-        }
-        this.expireDrain(generation);
-    }
-
-    private expireDrain(generation: Generation): void {
-        if (generation.state !== "retiring") return;
-        clearTimeout(generation.drainTimer);
-        this.report({
-            phase: "generation_drain_deadline_expired",
-            generationId: generation.endpoint.id,
-            inFlight: generation.requests.size
-        });
-        this.expireGenerationSessions(generation);
-        for (const request of generation.requests) request.abort();
-        this.finishRetirement(generation);
-    }
-
     /**
   The worker's report of its running delegated executions. Once a held
   generation's executions settle after its drain deadline, its remaining
@@ -443,44 +721,6 @@ export class RouterIngress {
         generation.drainTimer.unref();
     }
 
-    private expireGenerationSessions(generation: Generation): void {
-        // Unknown MCP IDs already receive 404. Keep other owners so caller-assigned
-        // identities cannot be mistaken for first use after the worker is gone.
-        for (const key of generation.sessions) {
-            if (this.sessionHistory || key.startsWith(MCP_SESSION_KEY_PREFIX)) {
-                this.sessionGenerations.delete(key);
-            }
-        }
-        generation.sessions.clear();
-    }
-
-    private admitRequest(generation: Generation): GenerationRequestAdmission {
-        const request = new AbortController();
-        generation.requests.add(request);
-        return {
-            generationId: generation.endpoint.id,
-            signal: request.signal,
-            finish: () => {
-                if (generation.requests.delete(request)) {
-                    this.finishRetirement(generation);
-                }
-            }
-        };
-    }
-
-    private finishRetirement(generation: Generation): void {
-        if (generation.state !== "retiring" || generation.requests.size > 0 || generation.sessions.size > 0) {
-            return;
-        }
-        clearTimeout(generation.drainTimer);
-        generation.state = "retired";
-        generation.resolveRetired();
-        this.report({
-            phase: "generation_retired",
-            generationId: generation.endpoint.id
-        });
-    }
-
     /**
   The one telemetry sink for ingress and supervisor transitions.
   */
@@ -492,80 +732,6 @@ export class RouterIngress {
       telemetry must not break traffic
       */
         }
-    }
-
-    private probeReadiness(endpoint: RouterGenerationEndpoint): Promise<boolean> {
-        return new Promise<boolean>((resolve) => {
-            const probe = httpRequest(
-                {
-                    hostname: endpoint.host,
-                    port: endpoint.port,
-                    path: "/health/readiness",
-                    method: "GET",
-                    headers: { accept: "application/json", connection: "close" },
-                    timeout: this.readinessTimeoutMs
-                },
-                (response) => {
-                    const chunks: Buffer[] = [];
-                    let size = 0;
-                    response.on("data", (chunk: Buffer) => {
-                        size += chunk.length;
-                        if (size > 4096) {
-                            probe.destroy();
-                            return;
-                        }
-                        chunks.push(chunk);
-                    });
-                    response.once("end", () => {
-                        try {
-                            const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as {
-                                status?: string;
-                                router?: string;
-                                lifecycle?: { state?: string; draining?: boolean };
-                            };
-                            resolve(
-                                response.statusCode === 200 &&
-                                    body.status === "ready" &&
-                                    body.router === "codex-model-router" &&
-                                    body.lifecycle?.state === "ready" &&
-                                    body.lifecycle.draining === false
-                            );
-                        } catch {
-                            resolve(false);
-                        }
-                    });
-                    response.once("error", () => resolve(false));
-                }
-            );
-            probe.once("timeout", () => {
-                probe.destroy();
-                resolve(false);
-            });
-            probe.once("error", () => resolve(false));
-            probe.end();
-        });
-    }
-
-    private unpinSession(generation: Generation, key: string): void {
-        if (this.sessionGenerations.get(key) === generation.endpoint.id) {
-            if (!key.startsWith(MCP_SESSION_KEY_PREFIX)) {
-                this.sessionHistory?.forget(key);
-            }
-            this.sessionGenerations.delete(key);
-        }
-        generation.sessions.delete(key);
-    }
-
-    private pinSession(generation: Generation, key: string): boolean {
-        if (generation.state === "retired") return false;
-        const previousId = this.sessionGenerations.get(key);
-        if (previousId) return previousId === generation.endpoint.id;
-        if (this.sessionHistory && !key.startsWith(MCP_SESSION_KEY_PREFIX) && !this.sessionHistory.claim(key)) {
-            return false;
-        }
-        this.sessionGenerations.set(key, generation.endpoint.id);
-        generation.sessions.add(key);
-        return true;
     }
 
     /**
@@ -656,61 +822,6 @@ export class RouterIngress {
         this.finishRetirement(generation);
     }
 
-    private resolveTargetGeneration(affinity: SessionAffinity | null): Generation | SessionAffinityFailure | null {
-        const target = this.active;
-        if (!affinity) return target;
-        const pinnedId = this.sessionGenerations.get(affinity.key);
-        if (pinnedId) {
-            const pinned = this.generations.get(pinnedId);
-            return pinned && pinned.state !== "retired" ? pinned : SESSION_GENERATION_LOST;
-        }
-        // MCP IDs are assigned by the worker and captured on its response.
-        if (affinity.isMcp) return SESSION_GENERATION_LOST;
-        try {
-            if (target && !affinity.endsSession) {
-                return this.pinSession(target, affinity.key) ? target : SESSION_GENERATION_LOST;
-            }
-            return this.sessionHistory?.has(affinity.key) ? SESSION_GENERATION_LOST : target;
-        } catch {
-            return SESSION_AFFINITY_UNAVAILABLE;
-        }
-    }
-
-    private captureResponseSessionAffinity(
-        generation: Generation,
-        requestAffinity: SessionAffinity | null,
-        upstreamHeaders: IncomingHttpHeaders,
-        statusCode: number,
-        pathname: string
-    ): SessionAffinityFailure | undefined {
-        const responseKeys: string[] = [];
-        const autodevId = headerValue(upstreamHeaders, "x-autodev-session-id");
-        if (autodevId) {
-            responseKeys.push(pathname.startsWith("/v1/acp/sessions") ? `acp:${autodevId}` : `autodev:${autodevId}`);
-        }
-        const codexId = headerValue(upstreamHeaders, "x-codex-session-id");
-        if (codexId) responseKeys.push(`codex:${codexId}`);
-        const mcpId = headerValue(upstreamHeaders, "mcp-session-id");
-        if (mcpId) responseKeys.push(MCP_SESSION_KEY_PREFIX + mcpId);
-
-        const ended =
-            headerValue(upstreamHeaders, "x-autodev-session-ended") === "1" ||
-            (statusCode >= 200 && statusCode < 300 && requestAffinity?.endsSession);
-
-        try {
-            if (ended) {
-                if (requestAffinity) this.unpinSession(generation, requestAffinity.key);
-                for (const key of responseKeys) this.unpinSession(generation, key);
-            } else {
-                for (const key of responseKeys) {
-                    if (!this.pinSession(generation, key)) return SESSION_GENERATION_LOST;
-                }
-            }
-        } catch {
-            return SESSION_AFFINITY_UNAVAILABLE;
-        }
-    }
-
     /**
   Forward a request directly to the active worker generation (used by the
   persistent Control API listener hosted beside the ingress public port).
@@ -722,115 +833,5 @@ export class RouterIngress {
         }
         const headers = endToEndHeaders(request.headers);
         this.forwardToGeneration(this.active, request, response, headers, null);
-    }
-
-    private forward(request: IncomingMessage, response: ServerResponse): void {
-        // The stable listener owns its readiness; ordinary health, Control API and
-        // model routes pass unchanged to the selected worker generation.
-        if (request.method === "GET" && request.url === "/_autodev/ingress/readiness") {
-            const status = this.getStatus();
-            response.writeHead(status.ready ? 200 : 503, {
-                "content-type": "application/json",
-                "cache-control": "no-store"
-            });
-            response.end(JSON.stringify(status));
-            return;
-        }
-        const headers = endToEndHeaders(request.headers);
-        const affinity = extractSessionAffinity(request, headers);
-        const generation = this.resolveTargetGeneration(affinity);
-        if (typeof generation === "symbol") {
-            writeAffinityFailure(response, generation, affinity?.isMcp === true);
-            return;
-        }
-        this.forwardToGeneration(generation, request, response, headers, affinity);
-    }
-
-    private forwardToGeneration(
-        generation: Generation | null,
-        request: IncomingMessage,
-        response: ServerResponse,
-        headers: IncomingHttpHeaders,
-        requestAffinity: SessionAffinity | null
-    ): void {
-        if (!generation) {
-            response.writeHead(503, {
-                "content-type": "application/json",
-                "retry-after": "1"
-            });
-            response.end(JSON.stringify({ error: { code: "router_generation_unavailable" } }));
-            return;
-        }
-        const pathname = requestPathname(request.url);
-        const requestIdHeader = headers["x-request-id"];
-        const requestId = typeof requestIdHeader === "string" ? requestIdHeader : randomUUID();
-        headers["x-request-id"] = requestId;
-        let isBackendCompleted = false;
-        const backend = httpRequest(
-            {
-                hostname: generation.endpoint.host,
-                port: generation.endpoint.port,
-                method: request.method,
-                path: request.url,
-                headers
-            },
-            (upstream) => {
-                if (signal.aborted) {
-                    upstream.destroy();
-                    return;
-                }
-                const statusCode = upstream.statusCode ?? 502;
-                const failure = this.captureResponseSessionAffinity(generation, requestAffinity, upstream.headers, statusCode, pathname);
-                if (failure) {
-                    upstream.destroy();
-                    writeAffinityFailure(response, failure, requestAffinity?.isMcp === true);
-                    return;
-                }
-                const responseHeaders = endToEndHeaders(upstream.headers);
-                response.writeHead(statusCode, responseHeaders);
-                upstream.pipe(response);
-                upstream.once("end", () => {
-                    isBackendCompleted = true;
-                });
-                upstream.once("error", () => response.destroy());
-            }
-        );
-        const { signal, finish } = this.admitRequest(generation);
-        signal.addEventListener(
-            "abort",
-            () => {
-                backend.destroy();
-                // A response already flushed must not close a reused keep-alive socket.
-                if (!response.writableFinished) response.destroy();
-                finish();
-            },
-            { once: true }
-        );
-        request.once("aborted", () => backend.destroy());
-        response.once("close", () => {
-            if (!isBackendCompleted && !signal.aborted && !response.writableEnded)
-                this.report({
-                    phase: "client_disconnected",
-                    generationId: generation.endpoint.id,
-                    requestId
-                });
-            backend.destroy();
-            finish();
-        });
-        backend.once("error", () => {
-            if (signal.aborted || response.destroyed) return;
-            if (response.headersSent) {
-                response.destroy();
-            } else {
-                this.report({
-                    phase: "backend_connection_failed",
-                    generationId: generation.endpoint.id,
-                    requestId
-                });
-                response.writeHead(502, { "content-type": "application/json" });
-                response.end(JSON.stringify({ error: { code: "router_backend_unavailable" } }));
-            }
-        });
-        request.pipe(backend);
     }
 }

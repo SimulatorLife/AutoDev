@@ -202,126 +202,8 @@ export class CommandScheduler {
     private executionStarts = 0;
     private joinedRequests = 0;
 
-    workspaceActivity(workspace: string): {
-        readonly busy: boolean;
-        readonly quarantinedWorkspaces: readonly string[];
-    } {
-        return {
-            busy:
-                this.queued.some((pending) => arePathsOverlapping(workspace, pending.request.workspace)) ||
-                this.running.values().some((execution) => arePathsOverlapping(workspace, execution.first.request.workspace)),
-            quarantinedWorkspaces: this.uncertain
-                .values()
-                .filter((candidate) => arePathsOverlapping(workspace, candidate))
-                .toArray()
-        };
-    }
-
-    snapshot(): CommandSchedulerEvidence {
-        return {
-            activeExecutions: this.running.size,
-            activeSubscribers: [...this.running].reduce((count, execution) => count + execution.members.size, 0),
-            queuedRequests: this.queued.length,
-            quarantinedWorkspaces: this.uncertain.size,
-            executionStarts: this.executionStarts,
-            joinedRequests: this.joinedRequests
-        };
-    }
-
-    /**
-  Stop admitting work immediately, independently of transport shutdown.
-  Await every existing subscription and in-flight observation; running
-  commands retain their recovery guard until the executor settles.
-  */
-    close(): Promise<void> {
-        if (this.closing) return this.closing.promise;
-        this.closing = Promise.withResolvers<void>();
-        for (const pending of [...this.queued]) this.cancel(pending, "cancelled");
-        for (const execution of this.running) {
-            execution.accepting = false;
-            for (const member of [...execution.members]) this.cancel(member, "cancelled");
-        }
-        this.resolveClose();
-        return this.closing.promise;
-    }
-
     private resolveClose(): void {
         if (this.closing && this.pendingCount === 0 && this.running.size === 0 && this.joinChecks === 0) this.closing.resolve();
-    }
-
-    /**
-  Stop launching new executions so the gateway can be replaced without
-  cancelling commands it already runs. Running executions keep their
-  subscribers and still accept equivalent joins; a request that would need a
-  new execution ends before launch. `resume` reopens admission.
-  */
-    quiesce(): void {
-        this.quiescing = true;
-        this.drain();
-    }
-
-    resume(): void {
-        this.quiescing = false;
-        this.drain();
-    }
-
-    quiescence(): CommandSchedulerQuiescence {
-        let latestDeadline: number | null = null;
-        for (const { first } of this.running) {
-            const deadline = first.started + first.request.timeoutMs;
-            if (latestDeadline === null || deadline > latestDeadline) latestDeadline = deadline;
-        }
-        return {
-            quiescent: this.quiescing && this.pendingCount === 0 && this.running.size === 0 && this.joinChecks === 0,
-            activeExecutions: this.running.size,
-            latestDeadline
-        };
-    }
-
-    submit(request: ScheduledCommand): Promise<ScheduledCommandOutcome> {
-        const started = performance.now();
-        if (this.closing) {
-            observe(request, "reject", started);
-            return Promise.resolve(failure(request, "cancelled", "Command scheduler is shutting down.", started));
-        }
-        if (request.signal.aborted || !canAuthorize(request) || this.pendingCount >= MAX_PENDING) {
-            observe(request, "reject", started);
-            const cancelled = request.signal.aborted;
-            return Promise.resolve(
-                failure(
-                    request,
-                    cancelled ? "cancelled" : "infrastructure_error",
-                    cancelled
-                        ? "Command cancelled before admission."
-                        : this.pendingCount >= MAX_PENDING
-                          ? "Command admission capacity reached."
-                          : "Command authorization is unavailable.",
-                    started
-                )
-            );
-        }
-        return new Promise((resolve) => {
-            const cancel = (): void => this.cancel(pending, "cancelled");
-            const timer = setTimeout(() => this.cancel(pending, "timed_out"), request.timeoutMs);
-            const pending: PendingCommand = {
-                request,
-                started,
-                resolve,
-                observation: new AbortController(),
-                checking: false,
-                settled: false,
-                detach: () => {
-                    clearTimeout(timer);
-                    request.signal.removeEventListener("abort", cancel);
-                }
-            };
-            this.pendingCount++;
-            this.queued.push(pending);
-            observe(request, "queued", started);
-            request.signal.addEventListener("abort", cancel, { once: true });
-            if (request.signal.aborted) cancel();
-            this.drain();
-        });
     }
 
     private finish(pending: PendingCommand, outcome: ScheduledCommandOutcome): void {
@@ -617,5 +499,123 @@ export class CommandScheduler {
             this.finish(pending, { ...result, cleanupVerified: isCleanupVerified });
         }
         this.drain();
+    }
+
+    workspaceActivity(workspace: string): {
+        readonly busy: boolean;
+        readonly quarantinedWorkspaces: readonly string[];
+    } {
+        return {
+            busy:
+                this.queued.some((pending) => arePathsOverlapping(workspace, pending.request.workspace)) ||
+                this.running.values().some((execution) => arePathsOverlapping(workspace, execution.first.request.workspace)),
+            quarantinedWorkspaces: this.uncertain
+                .values()
+                .filter((candidate) => arePathsOverlapping(workspace, candidate))
+                .toArray()
+        };
+    }
+
+    snapshot(): CommandSchedulerEvidence {
+        return {
+            activeExecutions: this.running.size,
+            activeSubscribers: [...this.running].reduce((count, execution) => count + execution.members.size, 0),
+            queuedRequests: this.queued.length,
+            quarantinedWorkspaces: this.uncertain.size,
+            executionStarts: this.executionStarts,
+            joinedRequests: this.joinedRequests
+        };
+    }
+
+    /**
+  Stop admitting work immediately, independently of transport shutdown.
+  Await every existing subscription and in-flight observation; running
+  commands retain their recovery guard until the executor settles.
+  */
+    close(): Promise<void> {
+        if (this.closing) return this.closing.promise;
+        this.closing = Promise.withResolvers<void>();
+        for (const pending of [...this.queued]) this.cancel(pending, "cancelled");
+        for (const execution of this.running) {
+            execution.accepting = false;
+            for (const member of [...execution.members]) this.cancel(member, "cancelled");
+        }
+        this.resolveClose();
+        return this.closing.promise;
+    }
+
+    /**
+  Stop launching new executions so the gateway can be replaced without
+  cancelling commands it already runs. Running executions keep their
+  subscribers and still accept equivalent joins; a request that would need a
+  new execution ends before launch. `resume` reopens admission.
+  */
+    quiesce(): void {
+        this.quiescing = true;
+        this.drain();
+    }
+
+    resume(): void {
+        this.quiescing = false;
+        this.drain();
+    }
+
+    quiescence(): CommandSchedulerQuiescence {
+        let latestDeadline: number | null = null;
+        for (const { first } of this.running) {
+            const deadline = first.started + first.request.timeoutMs;
+            if (latestDeadline === null || deadline > latestDeadline) latestDeadline = deadline;
+        }
+        return {
+            quiescent: this.quiescing && this.pendingCount === 0 && this.running.size === 0 && this.joinChecks === 0,
+            activeExecutions: this.running.size,
+            latestDeadline
+        };
+    }
+
+    submit(request: ScheduledCommand): Promise<ScheduledCommandOutcome> {
+        const started = performance.now();
+        if (this.closing) {
+            observe(request, "reject", started);
+            return Promise.resolve(failure(request, "cancelled", "Command scheduler is shutting down.", started));
+        }
+        if (request.signal.aborted || !canAuthorize(request) || this.pendingCount >= MAX_PENDING) {
+            observe(request, "reject", started);
+            const cancelled = request.signal.aborted;
+            return Promise.resolve(
+                failure(
+                    request,
+                    cancelled ? "cancelled" : "infrastructure_error",
+                    cancelled
+                        ? "Command cancelled before admission."
+                        : this.pendingCount >= MAX_PENDING
+                          ? "Command admission capacity reached."
+                          : "Command authorization is unavailable.",
+                    started
+                )
+            );
+        }
+        return new Promise((resolve) => {
+            const cancel = (): void => this.cancel(pending, "cancelled");
+            const timer = setTimeout(() => this.cancel(pending, "timed_out"), request.timeoutMs);
+            const pending: PendingCommand = {
+                request,
+                started,
+                resolve,
+                observation: new AbortController(),
+                checking: false,
+                settled: false,
+                detach: () => {
+                    clearTimeout(timer);
+                    request.signal.removeEventListener("abort", cancel);
+                }
+            };
+            this.pendingCount++;
+            this.queued.push(pending);
+            observe(request, "queued", started);
+            request.signal.addEventListener("abort", cancel, { once: true });
+            if (request.signal.aborted) cancel();
+            this.drain();
+        });
     }
 }

@@ -383,7 +383,8 @@ export class QuotaPoll {
     ): void {
         if (!isQuotaAxiReport(next)) throw new Error("Invalid quota-axi report.");
         const reportTime = Date.parse(next.generatedAt);
-        for (const provider of new Set(next.providers.map((entry) => entry.provider))) {
+        const providerNames = new Set(next.providers.map((entry) => entry.provider));
+        for (const provider of providerNames) {
             this.readAt.set(provider, nowMs);
             const route = provider === "agy" ? "antigravity-gemini" : provider;
             const rawEntry = quotaEntryForCandidate(next, route);
@@ -594,7 +595,8 @@ export function mergeQuotaPollPersistence(current: unknown, incoming: unknown): 
         const isSameBinding = bound !== undefined && a.credentialGenerations?.[provider] === b.credentialGenerations?.[provider];
         const observations = new Map<string, RoutingQuotaObservation>();
         const sources = isSameBinding ? [selected, selected === a ? b : a] : [selected];
-        for (const item of sources.flatMap((snapshot) => snapshot.routingEvidence?.[provider] ?? [])) {
+        const evidenceItems = sources.flatMap((snapshot) => snapshot.routingEvidence?.[provider] ?? []);
+        for (const item of evidenceItems) {
             const scope = observationScope(item);
             const prior = observations.get(scope);
             if (!prior || item.observedAt > prior.observedAt) observations.set(scope, item);

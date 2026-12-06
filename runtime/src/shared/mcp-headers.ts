@@ -111,7 +111,8 @@ export function resolveRemoteMcpHeaders(spec: RemoteBackendSpec, server: string,
     if (spec.bearer_token_env_var !== undefined) {
         addDeclaredHeader(headers, "Authorization", `Bearer ${resolveSecret(spec.bearer_token_env_var)}`);
     }
-    for (const [name, declared] of Object.entries(spec.http_headers ?? {})) {
+    const declaredHeaders = Object.entries(spec.http_headers ?? {});
+    for (const [name, declared] of declaredHeaders) {
         const resolved = declared.replaceAll(ENVIRONMENT_TEMPLATE, (reference) => {
             const variable = environmentVariableName(reference);
             if (!variable) throw new Error("Invalid remote MCP credential reference.");

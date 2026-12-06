@@ -246,7 +246,8 @@ export function WorkspaceDetailView({
         pendingMutationReference.current = true;
         const form = event.currentTarget;
         const body = new URLSearchParams();
-        for (const [name, value] of new FormData(form)) {
+        const formData = new FormData(form);
+        for (const [name, value] of formData) {
             if (typeof value === "string") body.append(name, value);
         }
         setPending(true);

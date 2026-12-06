@@ -56,7 +56,8 @@ writeLine(`Models: ${disabledModels.length} disabled (${disabledModels.join(", "
 
 if (routing.providerGroups && typeof routing.providerGroups === "object") {
     writeLine("Configured priority groups:");
-    for (const [tier, groups] of Object.entries(asRecord(routing.providerGroups))) {
+    const configuredGroups = Object.entries(asRecord(routing.providerGroups));
+    for (const [tier, groups] of configuredGroups) {
         const groupDesc = (Array.isArray(groups) ? (groups as unknown[]) : [])
             .map((g, index) => `P${index + 1}: [${(Array.isArray(g) ? (g as unknown[]) : [g]).join(", ")}]`)
             .join(" -> ");
@@ -84,7 +85,8 @@ const doesGroupContainProvider = (group: unknown, providerName: string): boolean
 
 const configuredGroupPriorities = (providerName: string): string[] => {
     const tierPrios: string[] = [];
-    for (const [tier, groups] of Object.entries(asRecord(routing.providerGroups))) {
+    const groupsByTier = Object.entries(asRecord(routing.providerGroups));
+    for (const [tier, groups] of groupsByTier) {
         if (!Array.isArray(groups)) continue;
         const gIndex = (groups as unknown[]).findIndex((group) => doesGroupContainProvider(group, providerName));
         if (gIndex !== -1) tierPrios.push(`${tier}: P${gIndex + 1}`);

@@ -115,6 +115,13 @@ export const MCP_GATEWAY_ROLE_ENV = "AUTODEV_MCP_GATEWAY_ROLE";
 export const MCP_GATEWAY_ROLES_ENV = "AUTODEV_MCP_GATEWAY_ROLES";
 export const MCP_GATEWAY_POLICY_FILE_ENV = "AUTODEV_MCP_GATEWAY_POLICY_FILE";
 
+/**
+The shapes the service's readiness probe reads: a whitespace-separated
+listener list and the pid a launchd job reports.
+*/
+const LISTENER_SEPARATOR_PATTERN = /\s+/u;
+const LAUNCHD_PID_PATTERN = /^\s*pid = (\d+)$/mu;
+
 export interface ServicePaths {
     repositoryRoot: string;
     home: string;
@@ -934,7 +941,7 @@ export async function isServiceReady(
         listeners: (value: number) =>
             runCommandSync("/usr/sbin/lsof", ["-nP", "-tiTCP:" + value, "-sTCP:LISTEN"], { stdio: "pipe", timeoutMs: 3000 })
                 .stdout.trim()
-                .split(/\s+/u),
+                .split(LISTENER_SEPARATOR_PATTERN),
         probe: (value: number) => httpHealthProbe(`http://127.0.0.1:${value}/readyz`)(),
         parentPid: (pid: string) =>
             runCommandSync("/bin/ps", ["-o", "ppid=", "-p", pid], {
@@ -944,7 +951,7 @@ export async function isServiceReady(
     }
 ): Promise<boolean> {
     try {
-        const pid = /^\s*pid = (\d+)$/mu.exec(launchd.print(label))?.[1];
+        const pid = LAUNCHD_PID_PATTERN.exec(launchd.print(label))?.[1];
         if (!pid) return false;
         for (const port of ports) {
             const listeners = dependencies.listeners(port);

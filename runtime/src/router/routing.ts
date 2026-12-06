@@ -639,6 +639,361 @@ export class RoutingPolicy {
         }
     }
 
+    private providerKey(provider: string): string {
+        return provider.toLowerCase().trim();
+    }
+
+    /**
+  Rebuild agent-role models; a malformed entry is skipped, not defaulted.
+  */
+    private restoreAgentModels(raw: unknown): void {
+        if (!isRecord(raw)) return;
+        for (const [provider, models] of Object.entries(raw)) {
+            if (!isRecord(models)) continue;
+            for (const [role, model] of Object.entries(models)) {
+                if (isNonEmptyString(model)) this.setAgentModel(provider, role, model);
+            }
+        }
+    }
+
+    /**
+  Rebuild role assignments from persisted state. A provider or role whose
+  persisted entry is malformed is skipped rather than restored as a default,
+  because an unreadable value is not the same as an operator's decision to
+  leave the role at priority 1.
+  */
+    private restoreRoleAssignments(raw: unknown): void {
+        if (!isRecord(raw)) return;
+        for (const [provider, assignments] of Object.entries(raw)) {
+            if (typeof provider !== "string" || !Object.hasOwn(this.config.providers, this.providerKey(provider)) || !isRecord(assignments)) continue;
+            for (const role of PROVIDER_ROLES) {
+                const assignment = readRoleAssignment(assignments[role]);
+                if (assignment) this.setProviderAssignment(provider, role, assignment);
+            }
+        }
+    }
+
+    private restoreDisabledModels(raw: unknown): void {
+        if (!Array.isArray(raw)) return;
+        for (const key of raw) {
+            // Model enablement survives provider-list outages and router restarts.
+            // It is harmless to retain a disabled unknown model: routing still
+            // requires a configured or currently listed provider model.
+            if (typeof key === "string" && PERSISTED_PROVIDER_MODEL_KEY_PATTERN.test(key)) this.disabledModels.add(key);
+        }
+    }
+
+    private restoreDisabledAgentRoles(raw: unknown): void {
+        if (!Array.isArray(raw)) return;
+        for (const role of raw) {
+            if (this.agentModelAlias(role)) this.disabledAgentRoles.add((role as string).trim().toLowerCase());
+        }
+    }
+
+    private restoreAgentEnablementRevisions(raw: unknown): void {
+        if (!isRecord(raw)) return;
+        for (const [role, revision] of Object.entries(raw)) {
+            const canonicalRole = role.trim().toLowerCase();
+            if (this.agentModelAlias(canonicalRole) !== null && Number.isSafeInteger(revision) && (revision as number) >= 0)
+                this.agentEnablementRevisions.set(canonicalRole, revision as number);
+        }
+    }
+
+    private restoreDisabledProviders(raw: unknown): void {
+        if (!Array.isArray(raw)) return;
+        for (const provider of raw) {
+            if (typeof provider === "string" && Object.hasOwn(this.config.providers, this.providerKey(provider)))
+                this.disabledProviders.add(this.providerKey(provider));
+        }
+    }
+
+    private restoreProviderLimits(raw: unknown): void {
+        if (!isRecord(raw)) return;
+        for (const [provider, limits] of Object.entries(raw)) {
+            if (typeof provider !== "string" || !isRecord(limits)) continue;
+            this.setProviderLimits(provider, {
+                perSession: (limits.perSession as number | null | undefined) ?? null,
+                acrossSessions: (limits.acrossSessions as number | null | undefined) ?? null
+            });
+        }
+    }
+
+    /**
+  The assignment that governs a provider for one kind of traffic: the
+  orchestrator's for the orchestrator, the subagent's for every tier a
+  subagent runs in. One assignment governs both the rank and the
+  enablement, so the two cannot disagree.
+  */
+    private governingAssignment(provider: string, role: ProviderRole): ProviderRoleAssignment | undefined {
+        return this.assignmentFor(provider, role === "orchestrator" ? "orchestrator" : "subagent");
+    }
+
+    private isCandidateIntentMatched(
+        candidate: Pick<Candidate, "provider" | "model">,
+        constraints: {
+            readonly provider?: string;
+            readonly model?: string;
+            readonly capability?: ProviderCapability;
+        }
+    ): boolean {
+        return (
+            (constraints.provider === undefined || candidate.provider === constraints.provider) &&
+            (constraints.model === undefined || candidate.model === constraints.model) &&
+            (constraints.capability === undefined || this.providerCapabilityReason(candidate.provider, constraints.capability) === null)
+        );
+    }
+
+    private evaluateAllocationCandidate(
+        candidate: Candidate,
+        role: string,
+        isIntentMatched: boolean,
+        excluded: ExcludedCandidates,
+        now: number
+    ):
+        | {
+              readonly eligible: boolean;
+              readonly blocker: null;
+              readonly reason: "selected";
+          }
+        | {
+              readonly eligible: boolean;
+              readonly blocker: string;
+              readonly reason: Exclude<RouterAllocationReason, "selected">;
+          } {
+        if (!isIntentMatched)
+            return {
+                eligible: false,
+                blocker: "does not match the requested execution constraints",
+                reason: "intent_mismatch"
+            };
+        if (!this.providerReachesRoleMcp(candidate.provider, role))
+            return {
+                eligible: false,
+                blocker: `cannot reach the MCP surface of role '${role}'`,
+                reason: "role_mcp_unavailable"
+            };
+        const exclusion = excluded.get(providerModelKey(candidate.provider, candidate.model));
+        if (exclusion !== undefined)
+            return {
+                eligible: true,
+                blocker: excludedCandidateDetail(exclusion),
+                reason: exclusion
+            };
+
+        const blocker = this.allocationBlocker(candidate, now);
+        if (!blocker) return { eligible: true, blocker: null, reason: "selected" };
+        return {
+            eligible: true,
+            blocker: blocker.detail,
+            reason: blocker.reason
+        };
+    }
+
+    /**
+  The model a provider would serve a role with, even when it cannot serve
+  that role at all. An excluded provider still has a configured model, and
+  naming it says which model the operator would have to switch back on.
+  */
+    private excludedProviderModel(provider: string, tier: string | null, scope: ProviderRole): string | null {
+        if (!tier) return null;
+        return this.governingAssignment(provider, scope)?.model ?? this.configuredModel(provider, tier) ?? null;
+    }
+
+    private recordConfiguredProviderExclusions(tier: string | null, scope: ProviderRole, role: string): void {
+        if (!tier) return;
+        for (const { provider } of this.excludedProviders(tier, scope)) {
+            const model = this.excludedProviderModel(provider, tier, scope);
+            recordRouterAllocationDecision({
+                provider,
+                model: model ?? null,
+                role,
+                outcome: "excluded",
+                reason: "provider_ineligible"
+            });
+        }
+    }
+
+    private selectPinnedCandidate(pinned: SessionSelectionPin, role: string, tier: string | null, scope: ProviderRole): Candidate {
+        const { sessionId, provider, model, reasoningEffort } = pinned;
+        const recordExcluded = (reason: Exclude<RouterAllocationReason, "selected">): void => {
+            recordRouterAllocationDecision({
+                provider,
+                model,
+                role,
+                outcome: "excluded",
+                reason
+            });
+        };
+        if (pinned.role !== role) {
+            recordExcluded("pinned_session_conflict");
+            throw new Error(`Session ${sessionId} is pinned to role '${pinned.role}' and cannot switch to '${role}'.`);
+        }
+        const disabledReason = this.routeDisabledReason(pinned, scope);
+        if (disabledReason === "model_disabled") {
+            recordExcluded("candidate_unavailable");
+            throw new Error(`Pinned model '${model}' on '${provider}' is disabled for session ${sessionId}.`);
+        }
+        const route = this.providerRoute(provider);
+        const isRanked = tier !== null && this.effectiveProviderGroups(tier, scope).some((group) => group.includes(provider));
+        if (!route || disabledReason !== null || !isRanked) {
+            recordExcluded("provider_ineligible");
+            throw new Error(`Pinned provider '${provider}' is no longer eligible for session ${sessionId} (${role}).`);
+        }
+        if (!this.providerReachesRoleMcp(provider, role)) {
+            recordExcluded("role_mcp_unavailable");
+            throw new Error(`Pinned provider '${provider}' is no longer eligible for session ${sessionId} (${role}).`);
+        }
+        const blocked = this.allocationBlocker({ provider, model });
+        if (blocked) {
+            recordExcluded(blocked.reason);
+            throw new AllocationUnavailableError(
+                `Pinned provider '${provider}' is ${blocked.detail}; start a new session instead of hopping mid-session.`,
+                { providerLimitReached: isProviderAllocationLimitReason(blocked.reason) }
+            );
+        }
+        recordRouterAllocationDecision({
+            provider,
+            model,
+            role,
+            outcome: "selected",
+            reason: "selected"
+        });
+        return { ...route, model, reasoningEffort };
+    }
+
+    private unavailableCandidateDetails(tier: string, scope: ProviderRole, role: string): string {
+        const blockers = this.tierServingBlockers(tier, scope);
+        const excluded = this.excludedProviders(tier, scope);
+        const reasons = new Map(excluded.map(({ provider, reason }) => [provider, reason]));
+        for (const provider of blockers.disabled) {
+            if (!reasons.has(provider)) reasons.set(provider, "disabled");
+        }
+        for (const provider of blockers.cannotDelegate) {
+            reasons.set(provider, "delegation unavailable");
+        }
+        const genericReason = "no eligible model or execution transport";
+        for (const provider of blockers.servable) {
+            if (!reasons.has(provider)) reasons.set(provider, genericReason);
+        }
+        const tierProviders = this.effectiveProviderGroups(tier, scope).flat();
+        for (const provider of tierProviders) {
+            const known = reasons.get(provider);
+            if (known !== undefined && known !== genericReason) continue;
+            if (this.providerReachesRoleMcp(provider, role)) continue;
+            reasons.set(provider, `its transport cannot reach the MCP surface of role '${role}'`);
+        }
+        return Array.from(reasons, ([provider, reason]) => `${provider}: ${reason}`).join("; ");
+    }
+
+    /**
+  The policy's verdict for every candidate of a role.
+
+  This is the same computation the selection path performs, so the verdict
+  an operator reads is the verdict the policy reached: a candidate the
+  verdict calls `excluded` is one the policy would refuse, and the reason
+  is the reason it would give. Reading it records nothing, so asking for
+  the verdict does not report an allocation.
+
+  The order is the configured one rather than a shuffled one, because a
+  verdict an operator reads must not change from one read to the next.
+  Within one priority band the policy shuffles its candidates to spread the
+  load, so `selected` names the highest-priority candidate that can serve
+  the role, not the one the next draw would happen to pick.
+  */
+    private evaluateAllocationVerdictCandidates(
+        role: string,
+        candidates: readonly Candidate[],
+        constraints: { readonly provider?: string; readonly model?: string; readonly capability?: ProviderCapability },
+        excluded: ExcludedCandidates,
+        now: number
+    ): Map<string, AllocationCandidateVerdict> {
+        const evaluated = new Map<string, AllocationCandidateVerdict>();
+        for (const candidate of candidates) {
+            const decision = this.evaluateAllocationCandidate(candidate, role, this.isCandidateIntentMatched(candidate, constraints), excluded, now);
+            evaluated.set(candidate.provider, {
+                provider: candidate.provider,
+                model: candidate.model,
+                status: decision.blocker === null ? "available" : "excluded",
+                reason: decision.blocker === null ? null : decision.reason,
+                detail: decision.blocker
+            });
+        }
+        return evaluated;
+    }
+
+    private completeAllocationVerdicts(
+        tier: string | null,
+        scope: ProviderRole,
+        evaluated: ReadonlyMap<string, AllocationCandidateVerdict>
+    ): AllocationCandidateVerdict[] {
+        if (!tier) return [];
+        // The verdict includes providers that never reached the candidate chain,
+        // so disabled and otherwise ineligible providers have an explanation.
+        const universe = this.effectiveProviderGroups(tier, scope).flat();
+        const configured = this.excludedProviders(tier, scope);
+        const blockers = this.tierServingBlockers(tier, scope);
+        const verdicts: AllocationCandidateVerdict[] = [];
+        for (const provider of universe) {
+            const candidate = evaluated.get(provider);
+            if (candidate) {
+                verdicts.push(candidate);
+                continue;
+            }
+            const detail =
+                configured.find((entry) => entry.provider === provider)?.reason ??
+                (blockers.disabled.includes(provider)
+                    ? "the provider is switched off"
+                    : blockers.cannotDelegate.includes(provider)
+                      ? "it cannot delegate"
+                      : null);
+            if (!detail) continue;
+            verdicts.push({
+                provider,
+                model: this.excludedProviderModel(provider, tier, scope),
+                status: "excluded",
+                reason: "provider_ineligible",
+                detail
+            });
+        }
+        return verdicts;
+    }
+
+    /**
+  Report one candidate's decision, unless the chain already reported it.
+
+  A candidate the chain already tried was excluded when it was tried, and
+  the exclusion was reported then. Reporting it again here would be the same
+  fact twice.
+  */
+    private recordCandidateDecision(
+        candidate: Candidate,
+        role: string,
+        decision: {
+            readonly blocker: string | null;
+            readonly reason: RouterAllocationReason;
+        },
+        excluded: ExcludedCandidates
+    ): void {
+        if (excluded.has(providerModelKey(candidate.provider, candidate.model))) return;
+        recordRouterAllocationDecision({
+            provider: candidate.provider,
+            model: candidate.model,
+            role,
+            outcome: decision.blocker ? "excluded" : "selected",
+            reason: decision.reason
+        });
+    }
+
+    /**
+  Move an enabled preferred provider to the front; the rest keep their order.
+  */
+    private preferProvider<T extends Candidate>(candidates: T[], preferred: string | null, role: ProviderRole): T[] {
+        if (!preferred || !this.isProviderEnabledForRole(preferred, role)) return candidates;
+        const index = candidates.findIndex((candidate) => candidate.provider === preferred);
+        if (index <= 0) return candidates;
+        return [candidates[index]!, ...candidates.slice(0, index), ...candidates.slice(index + 1)];
+    }
+
     setManagedTurnAdmission(admission: ManagedTurnAdmission): void {
         this.managedTurnAdmission = admission;
     }
@@ -682,10 +1037,6 @@ export class RoutingPolicy {
 
     setMutationListener(listener: ((state: RoutingPolicyState) => void) | null): void {
         this.mutationListener = listener;
-    }
-
-    private providerKey(provider: string): string {
-        return provider.toLowerCase().trim();
     }
 
     isProviderEnabled(provider: unknown): boolean {
@@ -1196,81 +1547,6 @@ export class RoutingPolicy {
         }
     }
 
-    /**
-  Rebuild agent-role models; a malformed entry is skipped, not defaulted.
-  */
-    private restoreAgentModels(raw: unknown): void {
-        if (!isRecord(raw)) return;
-        for (const [provider, models] of Object.entries(raw)) {
-            if (!isRecord(models)) continue;
-            for (const [role, model] of Object.entries(models)) {
-                if (isNonEmptyString(model)) this.setAgentModel(provider, role, model);
-            }
-        }
-    }
-
-    /**
-  Rebuild role assignments from persisted state. A provider or role whose
-  persisted entry is malformed is skipped rather than restored as a default,
-  because an unreadable value is not the same as an operator's decision to
-  leave the role at priority 1.
-  */
-    private restoreRoleAssignments(raw: unknown): void {
-        if (!isRecord(raw)) return;
-        for (const [provider, assignments] of Object.entries(raw)) {
-            if (typeof provider !== "string" || !Object.hasOwn(this.config.providers, this.providerKey(provider)) || !isRecord(assignments)) continue;
-            for (const role of PROVIDER_ROLES) {
-                const assignment = readRoleAssignment(assignments[role]);
-                if (assignment) this.setProviderAssignment(provider, role, assignment);
-            }
-        }
-    }
-
-    private restoreDisabledModels(raw: unknown): void {
-        if (!Array.isArray(raw)) return;
-        for (const key of raw) {
-            // Model enablement survives provider-list outages and router restarts.
-            // It is harmless to retain a disabled unknown model: routing still
-            // requires a configured or currently listed provider model.
-            if (typeof key === "string" && PERSISTED_PROVIDER_MODEL_KEY_PATTERN.test(key)) this.disabledModels.add(key);
-        }
-    }
-
-    private restoreDisabledAgentRoles(raw: unknown): void {
-        if (!Array.isArray(raw)) return;
-        for (const role of raw) {
-            if (this.agentModelAlias(role)) this.disabledAgentRoles.add((role as string).trim().toLowerCase());
-        }
-    }
-
-    private restoreAgentEnablementRevisions(raw: unknown): void {
-        if (!isRecord(raw)) return;
-        for (const [role, revision] of Object.entries(raw)) {
-            const canonicalRole = role.trim().toLowerCase();
-            if (this.agentModelAlias(canonicalRole) !== null && Number.isSafeInteger(revision) && (revision as number) >= 0)
-                this.agentEnablementRevisions.set(canonicalRole, revision as number);
-        }
-    }
-
-    private restoreDisabledProviders(raw: unknown): void {
-        if (!Array.isArray(raw)) return;
-        for (const provider of raw) {
-            if (typeof provider === "string" && Object.hasOwn(this.config.providers, this.providerKey(provider)))
-                this.disabledProviders.add(this.providerKey(provider));
-        }
-    }
-
-    private restoreProviderLimits(raw: unknown): void {
-        if (!isRecord(raw)) return;
-        for (const [provider, limits] of Object.entries(raw)) {
-            if (typeof provider !== "string" || !isRecord(limits)) continue;
-            this.setProviderLimits(provider, {
-                perSession: (limits.perSession as number | null | undefined) ?? null,
-                acrossSessions: (limits.acrossSessions as number | null | undefined) ?? null
-            });
-        }
-    }
-
     shuffleGroup(group: readonly string[], random = Math.random): string[] {
         const items = [...group];
         for (let index = items.length - 1; index > 0; index -= 1) {
@@ -1284,16 +1560,6 @@ export class RoutingPolicy {
             return failureDifference || (this.runtime.liveProviderCount?.(left) ?? 0) - (this.runtime.liveProviderCount?.(right) ?? 0);
         });
         return items;
-    }
-
-    /**
-  The assignment that governs a provider for one kind of traffic: the
-  orchestrator's for the orchestrator, the subagent's for every tier a
-  subagent runs in. One assignment governs both the rank and the
-  enablement, so the two cannot disagree.
-  */
-    private governingAssignment(provider: string, role: ProviderRole): ProviderRoleAssignment | undefined {
-        return this.assignmentFor(provider, role === "orchestrator" ? "orchestrator" : "subagent");
     }
 
     /**
@@ -1634,236 +1900,6 @@ export class RoutingPolicy {
             : null;
     }
 
-    private isCandidateIntentMatched(
-        candidate: Pick<Candidate, "provider" | "model">,
-        constraints: {
-            readonly provider?: string;
-            readonly model?: string;
-            readonly capability?: ProviderCapability;
-        }
-    ): boolean {
-        return (
-            (constraints.provider === undefined || candidate.provider === constraints.provider) &&
-            (constraints.model === undefined || candidate.model === constraints.model) &&
-            (constraints.capability === undefined || this.providerCapabilityReason(candidate.provider, constraints.capability) === null)
-        );
-    }
-
-    private evaluateAllocationCandidate(
-        candidate: Candidate,
-        role: string,
-        isIntentMatched: boolean,
-        excluded: ExcludedCandidates,
-        now: number
-    ):
-        | {
-              readonly eligible: boolean;
-              readonly blocker: null;
-              readonly reason: "selected";
-          }
-        | {
-              readonly eligible: boolean;
-              readonly blocker: string;
-              readonly reason: Exclude<RouterAllocationReason, "selected">;
-          } {
-        if (!isIntentMatched)
-            return {
-                eligible: false,
-                blocker: "does not match the requested execution constraints",
-                reason: "intent_mismatch"
-            };
-        if (!this.providerReachesRoleMcp(candidate.provider, role))
-            return {
-                eligible: false,
-                blocker: `cannot reach the MCP surface of role '${role}'`,
-                reason: "role_mcp_unavailable"
-            };
-        const exclusion = excluded.get(providerModelKey(candidate.provider, candidate.model));
-        if (exclusion !== undefined)
-            return {
-                eligible: true,
-                blocker: excludedCandidateDetail(exclusion),
-                reason: exclusion
-            };
-
-        const blocker = this.allocationBlocker(candidate, now);
-        if (!blocker) return { eligible: true, blocker: null, reason: "selected" };
-        return {
-            eligible: true,
-            blocker: blocker.detail,
-            reason: blocker.reason
-        };
-    }
-
-    /**
-  The model a provider would serve a role with, even when it cannot serve
-  that role at all. An excluded provider still has a configured model, and
-  naming it says which model the operator would have to switch back on.
-  */
-    private excludedProviderModel(provider: string, tier: string | null, scope: ProviderRole): string | null {
-        if (!tier) return null;
-        return this.governingAssignment(provider, scope)?.model ?? this.configuredModel(provider, tier) ?? null;
-    }
-
-    private recordConfiguredProviderExclusions(tier: string | null, scope: ProviderRole, role: string): void {
-        if (!tier) return;
-        for (const { provider } of this.excludedProviders(tier, scope)) {
-            const model = this.excludedProviderModel(provider, tier, scope);
-            recordRouterAllocationDecision({
-                provider,
-                model: model ?? null,
-                role,
-                outcome: "excluded",
-                reason: "provider_ineligible"
-            });
-        }
-    }
-
-    private selectPinnedCandidate(pinned: SessionSelectionPin, role: string, tier: string | null, scope: ProviderRole): Candidate {
-        const { sessionId, provider, model, reasoningEffort } = pinned;
-        const recordExcluded = (reason: Exclude<RouterAllocationReason, "selected">): void => {
-            recordRouterAllocationDecision({
-                provider,
-                model,
-                role,
-                outcome: "excluded",
-                reason
-            });
-        };
-        if (pinned.role !== role) {
-            recordExcluded("pinned_session_conflict");
-            throw new Error(`Session ${sessionId} is pinned to role '${pinned.role}' and cannot switch to '${role}'.`);
-        }
-        const disabledReason = this.routeDisabledReason(pinned, scope);
-        if (disabledReason === "model_disabled") {
-            recordExcluded("candidate_unavailable");
-            throw new Error(`Pinned model '${model}' on '${provider}' is disabled for session ${sessionId}.`);
-        }
-        const route = this.providerRoute(provider);
-        const isRanked = tier !== null && this.effectiveProviderGroups(tier, scope).some((group) => group.includes(provider));
-        if (!route || disabledReason !== null || !isRanked) {
-            recordExcluded("provider_ineligible");
-            throw new Error(`Pinned provider '${provider}' is no longer eligible for session ${sessionId} (${role}).`);
-        }
-        if (!this.providerReachesRoleMcp(provider, role)) {
-            recordExcluded("role_mcp_unavailable");
-            throw new Error(`Pinned provider '${provider}' is no longer eligible for session ${sessionId} (${role}).`);
-        }
-        const blocked = this.allocationBlocker({ provider, model });
-        if (blocked) {
-            recordExcluded(blocked.reason);
-            throw new AllocationUnavailableError(
-                `Pinned provider '${provider}' is ${blocked.detail}; start a new session instead of hopping mid-session.`,
-                { providerLimitReached: isProviderAllocationLimitReason(blocked.reason) }
-            );
-        }
-        recordRouterAllocationDecision({
-            provider,
-            model,
-            role,
-            outcome: "selected",
-            reason: "selected"
-        });
-        return { ...route, model, reasoningEffort };
-    }
-
-    private unavailableCandidateDetails(tier: string, scope: ProviderRole, role: string): string {
-        const blockers = this.tierServingBlockers(tier, scope);
-        const excluded = this.excludedProviders(tier, scope);
-        const reasons = new Map(excluded.map(({ provider, reason }) => [provider, reason]));
-        for (const provider of blockers.disabled) {
-            if (!reasons.has(provider)) reasons.set(provider, "disabled");
-        }
-        for (const provider of blockers.cannotDelegate) {
-            reasons.set(provider, "delegation unavailable");
-        }
-        const genericReason = "no eligible model or execution transport";
-        for (const provider of blockers.servable) {
-            if (!reasons.has(provider)) reasons.set(provider, genericReason);
-        }
-        const tierProviders = this.effectiveProviderGroups(tier, scope).flat();
-        for (const provider of tierProviders) {
-            const known = reasons.get(provider);
-            if (known !== undefined && known !== genericReason) continue;
-            if (this.providerReachesRoleMcp(provider, role)) continue;
-            reasons.set(provider, `its transport cannot reach the MCP surface of role '${role}'`);
-        }
-        return Array.from(reasons, ([provider, reason]) => `${provider}: ${reason}`).join("; ");
-    }
-
-    /**
-  The policy's verdict for every candidate of a role.
-
-  This is the same computation the selection path performs, so the verdict
-  an operator reads is the verdict the policy reached: a candidate the
-  verdict calls `excluded` is one the policy would refuse, and the reason
-  is the reason it would give. Reading it records nothing, so asking for
-  the verdict does not report an allocation.
-
-  The order is the configured one rather than a shuffled one, because a
-  verdict an operator reads must not change from one read to the next.
-  Within one priority band the policy shuffles its candidates to spread the
-  load, so `selected` names the highest-priority candidate that can serve
-  the role, not the one the next draw would happen to pick.
-  */
-    private evaluateAllocationVerdictCandidates(
-        role: string,
-        candidates: readonly Candidate[],
-        constraints: { readonly provider?: string; readonly model?: string; readonly capability?: ProviderCapability },
-        excluded: ExcludedCandidates,
-        now: number
-    ): Map<string, AllocationCandidateVerdict> {
-        const evaluated = new Map<string, AllocationCandidateVerdict>();
-        for (const candidate of candidates) {
-            const decision = this.evaluateAllocationCandidate(candidate, role, this.isCandidateIntentMatched(candidate, constraints), excluded, now);
-            evaluated.set(candidate.provider, {
-                provider: candidate.provider,
-                model: candidate.model,
-                status: decision.blocker === null ? "available" : "excluded",
-                reason: decision.blocker === null ? null : decision.reason,
-                detail: decision.blocker
-            });
-        }
-        return evaluated;
-    }
-
-    private completeAllocationVerdicts(
-        tier: string | null,
-        scope: ProviderRole,
-        evaluated: ReadonlyMap<string, AllocationCandidateVerdict>
-    ): AllocationCandidateVerdict[] {
-        if (!tier) return [];
-        // The verdict includes providers that never reached the candidate chain,
-        // so disabled and otherwise ineligible providers have an explanation.
-        const universe = this.effectiveProviderGroups(tier, scope).flat();
-        const configured = this.excludedProviders(tier, scope);
-        const blockers = this.tierServingBlockers(tier, scope);
-        const verdicts: AllocationCandidateVerdict[] = [];
-        for (const provider of universe) {
-            const candidate = evaluated.get(provider);
-            if (candidate) {
-                verdicts.push(candidate);
-                continue;
-            }
-            const detail =
-                configured.find((entry) => entry.provider === provider)?.reason ??
-                (blockers.disabled.includes(provider)
-                    ? "the provider is switched off"
-                    : blockers.cannotDelegate.includes(provider)
-                      ? "it cannot delegate"
-                      : null);
-            if (!detail) continue;
-            verdicts.push({
-                provider,
-                model: this.excludedProviderModel(provider, tier, scope),
-                status: "excluded",
-                reason: "provider_ineligible",
-                detail
-            });
-        }
-        return verdicts;
-    }
-
     allocationVerdict(
         role: string,
         constraints: {
@@ -1958,32 +1994,6 @@ export class RoutingPolicy {
                   }
                 : candidate
         );
-    }
-
-    /**
-  Report one candidate's decision, unless the chain already reported it.
-
-  A candidate the chain already tried was excluded when it was tried, and
-  the exclusion was reported then. Reporting it again here would be the same
-  fact twice.
-  */
-    private recordCandidateDecision(
-        candidate: Candidate,
-        role: string,
-        decision: {
-            readonly blocker: string | null;
-            readonly reason: RouterAllocationReason;
-        },
-        excluded: ExcludedCandidates
-    ): void {
-        if (excluded.has(providerModelKey(candidate.provider, candidate.model))) return;
-        recordRouterAllocationDecision({
-            provider: candidate.provider,
-            model: candidate.model,
-            role,
-            outcome: decision.blocker ? "excluded" : "selected",
-            reason: decision.reason
-        });
     }
 
     selectSessionCandidate(
@@ -2121,16 +2131,6 @@ export class RoutingPolicy {
             reasoningEffort: candidate.reasoningEffort ?? null
         }));
         return this.preferProvider(candidates, preferred, "orchestrator");
-    }
-
-    /**
-  Move an enabled preferred provider to the front; the rest keep their order.
-  */
-    private preferProvider<T extends Candidate>(candidates: T[], preferred: string | null, role: ProviderRole): T[] {
-        if (!preferred || !this.isProviderEnabledForRole(preferred, role)) return candidates;
-        const index = candidates.findIndex((candidate) => candidate.provider === preferred);
-        if (index <= 0) return candidates;
-        return [candidates[index]!, ...candidates.slice(0, index), ...candidates.slice(index + 1)];
     }
 
     routeCredentialAvailable(route: ProviderRoute | null, environment: NodeJS.ProcessEnv = process.env): boolean {

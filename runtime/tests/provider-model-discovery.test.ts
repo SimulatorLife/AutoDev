@@ -785,7 +785,9 @@ test("a bridge listing refused for a signed-out account is reported as a sign-in
                     )
             }
         },
-        onSignIn: (provider, detail) => signIns.push([provider, detail])
+        onSignIn: (provider, detail) => {
+            signIns.push([provider, detail]);
+        }
     });
     try {
         const refused = await service.refreshProvider("opencli-gemini");

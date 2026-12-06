@@ -105,6 +105,62 @@ export class WorkspaceVisualPlaytestTargetRepository {
         chmodSync(this.root, OWNER_DIRECTORY_MODE);
     }
 
+    private workspaceDirectory(workspaceId: string, shouldCreate: boolean): string | null {
+        const directory = path.join(this.root, digest(workspaceId));
+        if (!shouldCreate && !existsSync(directory)) return null;
+        ensurePrivateDirectory(directory, this.root);
+        return directory;
+    }
+
+    private readDirectory(
+        workspaceId: string,
+        targetId: string | null,
+        directory: string,
+        workspaceDirectory: string
+    ): WorkspaceVisualPlaytestTargetApproval {
+        ensureTargetDirectory(directory, workspaceDirectory);
+        const file = path.join(directory, "approval.json");
+        let info: ReturnType<typeof lstatSync>;
+        try {
+            info = lstatSync(file);
+        } catch (error) {
+            throw new WorkspaceVisualPlaytestTargetStoreError("Visual target approval record could not be inspected.", error);
+        }
+        if (!info.isFile() || info.isSymbolicLink()) {
+            throw new WorkspaceVisualPlaytestTargetStoreError("Visual target approval record must be a regular non-symlink file.");
+        }
+        const canonical = realpathSync(file);
+        if (!isPathWithin(directory, canonical)) {
+            throw new WorkspaceVisualPlaytestTargetStoreError("Visual target approval record resolves outside its target directory.");
+        }
+        try {
+            const value = JSON.parse(readFileSync(canonical, "utf8")) as unknown;
+            assertWorkspaceVisualPlaytestTargetApproval(value);
+            if (value.workspaceId !== workspaceId || (targetId !== null && value.targetId !== targetId)) {
+                throw new TypeError("Visual target approval identity does not match its store key.");
+            }
+            chmodSync(canonical, OWNER_FILE_MODE);
+            return value;
+        } catch (error) {
+            if (error instanceof WorkspaceVisualPlaytestTargetStoreError) throw error;
+            throw new WorkspaceVisualPlaytestTargetStoreError("Visual target approval record is invalid or unreadable.", error);
+        }
+    }
+
+    private write(approval: WorkspaceVisualPlaytestTargetApproval): void {
+        const workspaceDirectory = this.workspaceDirectory(approval.workspaceId, true)!;
+        const directory = path.join(workspaceDirectory, digest(approval.targetId));
+        ensureTargetDirectory(directory, workspaceDirectory);
+        const destination = path.join(directory, "approval.json");
+        try {
+            atomicWriteSync(destination, JSON.stringify(approval) + "\n", {
+                mode: OWNER_FILE_MODE
+            });
+        } catch (error) {
+            throw new WorkspaceVisualPlaytestTargetStoreError("Visual target approval could not be written atomically.", error);
+        }
+    }
+
     rootDirectory(): string {
         return this.root;
     }
@@ -190,61 +246,5 @@ export class WorkspaceVisualPlaytestTargetRepository {
         assertWorkspaceVisualPlaytestTargetApproval(next);
         this.write(next);
         return next;
-    }
-
-    private workspaceDirectory(workspaceId: string, shouldCreate: boolean): string | null {
-        const directory = path.join(this.root, digest(workspaceId));
-        if (!shouldCreate && !existsSync(directory)) return null;
-        ensurePrivateDirectory(directory, this.root);
-        return directory;
-    }
-
-    private readDirectory(
-        workspaceId: string,
-        targetId: string | null,
-        directory: string,
-        workspaceDirectory: string
-    ): WorkspaceVisualPlaytestTargetApproval {
-        ensureTargetDirectory(directory, workspaceDirectory);
-        const file = path.join(directory, "approval.json");
-        let info: ReturnType<typeof lstatSync>;
-        try {
-            info = lstatSync(file);
-        } catch (error) {
-            throw new WorkspaceVisualPlaytestTargetStoreError("Visual target approval record could not be inspected.", error);
-        }
-        if (!info.isFile() || info.isSymbolicLink()) {
-            throw new WorkspaceVisualPlaytestTargetStoreError("Visual target approval record must be a regular non-symlink file.");
-        }
-        const canonical = realpathSync(file);
-        if (!isPathWithin(directory, canonical)) {
-            throw new WorkspaceVisualPlaytestTargetStoreError("Visual target approval record resolves outside its target directory.");
-        }
-        try {
-            const value = JSON.parse(readFileSync(canonical, "utf8")) as unknown;
-            assertWorkspaceVisualPlaytestTargetApproval(value);
-            if (value.workspaceId !== workspaceId || (targetId !== null && value.targetId !== targetId)) {
-                throw new TypeError("Visual target approval identity does not match its store key.");
-            }
-            chmodSync(canonical, OWNER_FILE_MODE);
-            return value;
-        } catch (error) {
-            if (error instanceof WorkspaceVisualPlaytestTargetStoreError) throw error;
-            throw new WorkspaceVisualPlaytestTargetStoreError("Visual target approval record is invalid or unreadable.", error);
-        }
-    }
-
-    private write(approval: WorkspaceVisualPlaytestTargetApproval): void {
-        const workspaceDirectory = this.workspaceDirectory(approval.workspaceId, true)!;
-        const directory = path.join(workspaceDirectory, digest(approval.targetId));
-        ensureTargetDirectory(directory, workspaceDirectory);
-        const destination = path.join(directory, "approval.json");
-        try {
-            atomicWriteSync(destination, JSON.stringify(approval) + "\n", {
-                mode: OWNER_FILE_MODE
-            });
-        } catch (error) {
-            throw new WorkspaceVisualPlaytestTargetStoreError("Visual target approval could not be written atomically.", error);
-        }
     }
 }
