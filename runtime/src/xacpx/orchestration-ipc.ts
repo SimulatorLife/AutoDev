@@ -913,6 +913,54 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
             .listPinnedSessions()
             .filter((session) => session.parentSessionId !== null && isSameXacpxCoordinatorSession(session.parentSessionId, coordinatorSession));
 
+    /**
+    Verify a gateway-signed execution context for one admission (a task or a
+    peer request) against the coordinator and the delegated workspace, and
+    refuse a replayed operation whichever record kind already admitted it.
+    */
+    function admitExecutionContext(
+        token: unknown,
+        operationIndex: unknown,
+        coordinatorSession: string,
+        workspace: string
+    ): { readonly provenance: XacpxTaskProvenance } | { readonly refusal: Extract<AgentLaunchRejection, "invalid_execution_context" | "duplicate_operation">; readonly message: string } {
+        const secret = executionContextSecret();
+        const claims = secret ? verifyDelegationContext(secret, token) : null;
+        const isOperationIndex =
+            typeof operationIndex === "number" &&
+            Number.isSafeInteger(operationIndex) &&
+            operationIndex >= 0 &&
+            operationIndex < MAX_DELEGATION_OPERATION_TASKS;
+        if (
+            !isOperationIndex ||
+            !claims ||
+            stableXacpxCoordinatorSession(claims.coordinatorSession) !== coordinatorSession ||
+            !isPathWithin(claims.workspace, workspace)
+        ) {
+            return {
+                refusal: "invalid_execution_context",
+                message: "The delegation's execution context is missing, expired or not valid for this coordinator and workspace."
+            };
+        }
+        const isAdmission = (admitted: XacpxTaskProvenance | undefined): boolean =>
+            admitted?.operationId === claims.operationId && admitted.operationIndex === operationIndex;
+        if (tasks.values().some((task) => isAdmission(task.provenance)) || peerController.hasAdmission(isAdmission)) {
+            return {
+                refusal: "duplicate_operation",
+                message: "This delegation operation already admitted a delegation; a repeated request cannot start another."
+            };
+        }
+        return {
+            provenance: {
+                operationId: claims.operationId,
+                operationIndex,
+                admittedAt: new Date().toISOString(),
+                conversation: claims.conversation,
+                goal: claims.goal
+            }
+        };
+    }
+
     const peerController = new PeerDelegationController({
         listCoordinatorWorkers,
         isKnownWorkerOfCoordinator: (workerSession, coordinatorSession) => {
@@ -928,6 +976,11 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
         enqueueWorkerTurn,
         promptWorkerSession: (workerSession, promptText) => manager.promptSession(workerSession, promptText, environment),
         createInvalidRequestError: (message) => new OrchestrationRpcError("ORCHESTRATION_INVALID_REQUEST", message),
+        admitExecutionContext: (token, coordinatorSession, workspace) => {
+            const admission = admitExecutionContext(token, 0, coordinatorSession, workspace);
+            if ("refusal" in admission) throw new OrchestrationRpcError("ORCHESTRATION_INVALID_REQUEST", admission.message);
+            return admission.provenance;
+        },
         recordChanged: (session) => persistCoordinator(session)
     });
 
@@ -1322,41 +1375,14 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
                 // task record below, before any worker turn is dispatched.
                 let provenance: XacpxTaskProvenance | undefined;
                 if (parameters.executionContext !== undefined) {
-                    const secret = executionContextSecret();
-                    const claims = secret ? verifyDelegationContext(secret, parameters.executionContext) : null;
-                    const operationIndex = parameters.operationIndex ?? 0;
-                    const isOperationIndex =
-                        typeof operationIndex === "number" &&
-                        Number.isSafeInteger(operationIndex) &&
-                        operationIndex >= 0 &&
-                        operationIndex < MAX_DELEGATION_OPERATION_TASKS;
-                    if (
-                        !isOperationIndex ||
-                        !claims ||
-                        stableXacpxCoordinatorSession(claims.coordinatorSession) !== coordinatorSession ||
-                        !isPathWithin(claims.workspace, validatedCwd)
-                    ) {
-                        throw refuse(
-                            "invalid_execution_context",
-                            "The delegation's execution context is missing, expired or not valid for this coordinator and workspace."
-                        );
-                    }
-                    const isReplayed = tasks
-                        .values()
-                        .some((task) => task.provenance?.operationId === claims.operationId && task.provenance.operationIndex === operationIndex);
-                    if (isReplayed) {
-                        throw refuse(
-                            "duplicate_operation",
-                            "This delegation operation already admitted a task; a repeated request cannot start another."
-                        );
-                    }
-                    provenance = {
-                        operationId: claims.operationId,
-                        operationIndex,
-                        admittedAt: new Date().toISOString(),
-                        conversation: claims.conversation,
-                        goal: claims.goal
-                    };
+                    const admission = admitExecutionContext(
+                        parameters.executionContext,
+                        parameters.operationIndex ?? 0,
+                        coordinatorSession,
+                        validatedCwd
+                    );
+                    if ("refusal" in admission) throw refuse(admission.refusal, admission.message);
+                    provenance = admission.provenance;
                 }
 
                 if (activeChildCount(coordinatorSession) >= maxConcurrent) {

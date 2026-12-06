@@ -31,6 +31,9 @@ test("ChatgptGoalsPanel renders active goals, budgets, gateway-verified checks, 
     assert.match(html, /Configured for orchestrator\. Ordinary Chat delivery unverified/u);
     assert.match(html, /explorer · waiting for human · /u);
     assert.match(html, /href="\/usage\?taskId=task-9"/u);
+    assert.match(html, /Peer → reviewer · needs confirmation · peer-3/u);
+    assert.match(html, /1 peer request\(s\) have no observed goal association/u);
+    assert.match(html, /1 more peer request\(s\) in the coordinator journal/u);
     assert.match(html, /action="\/api\/mcp-gateway\/goals"/u);
     assert.match(html, /Reconcile as delivered/u);
     assert.match(html, /Reconcile as not delivered/u);

@@ -545,12 +545,29 @@ const delegatedWorkTaskViewSchema = z
     })
     .readonly();
 
+const delegatedWorkPeerViewSchema = z
+    .object({
+        requestId: z.string().min(1),
+        target: z.string().min(1),
+        status: z.string().min(1),
+        updatedAt: z.iso.datetime()
+    })
+    .readonly();
+
 const delegatedWorkViewSchema = z
     .object({
         totalTasks: z.number().int().nonnegative(),
         // Coordinator tasks whose goal association was never observed.
         unobservedTasks: z.number().int().nonnegative(),
-        tasks: z.array(delegatedWorkTaskViewSchema).readonly()
+        tasks: z.array(delegatedWorkTaskViewSchema).readonly(),
+        peers: z
+            .object({
+                total: z.number().int().nonnegative(),
+                // Peer requests whose goal association was never observed.
+                unobserved: z.number().int().nonnegative(),
+                requests: z.array(delegatedWorkPeerViewSchema).readonly()
+            })
+            .readonly()
     })
     .readonly();
 

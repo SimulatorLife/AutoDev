@@ -3,16 +3,16 @@ The canonical delegation execution context: who admitted a delegation, under
 which goal incarnation, and as which operation.
 
 The shared MCP gateway captures it once, at trusted admission of an
-`xacpx__delegate_request` or `xacpx__delegate_batch` call (including a native
-MCP Tasks creation), from authenticated facts only -- the verified grant or
+`xacpx__delegate_request`, `xacpx__delegate_batch` or `xacpx__peer_delegate`
+call (including a native MCP Tasks creation), from authenticated facts only -- the verified grant or
 external workspace binding, the gateway-owned coordinator identity and the
 goal store's current incarnation. It signs the context with the gateway's
 private admission secret and attaches it as request `_meta`, after removing
 any caller-supplied value under the same key. The XACPX MCP frontend forwards
-it unchanged to `delegate.request`, where the Router verifies it against the
-registered coordinator and the delegated workspace and role, and persists the
-resulting provenance on the task record in the same journal write that admits
-the task, before any worker turn is dispatched.
+it unchanged to `delegate.request` or `peer.delegate`, where the Router
+verifies it against the registered coordinator and the delegated workspace,
+and persists the resulting provenance on the task or peer record in the same
+journal write that admits it, before any worker turn is dispatched.
 
 Provenance is immutable attribution: the goal incarnation (`goal.id`) and the
 goal-store revision the delegation was admitted under. It never carries the

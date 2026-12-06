@@ -2753,8 +2753,9 @@ interface DelegationAdmission {
     readonly conversation: string | null;
 }
 
-// The XACPX calls that admit delegated tasks, task-augmented or not.
-const XACPX_DELEGATION_TOOLS = new Set(["delegate_request", "delegate_batch"]);
+// The XACPX calls that admit delegated work (tasks, task-augmented or not, and
+// peer requests); each is signed an execution context at admission.
+const XACPX_DELEGATION_TOOLS = new Set(["delegate_request", "delegate_batch", "peer_delegate"]);
 
 const GOAL_VERIFICATION_COMMANDS = new Set<string>(CHATGPT_GOAL_VERIFICATION_COMMANDS);
 // Successful mutation results own their incarnation (including replays).

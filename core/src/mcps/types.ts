@@ -410,6 +410,22 @@ export interface ChatgptGoalOperatorView {
             readonly status: string;
             readonly updatedAt: string;
         }[];
+        /**
+        Peer requests attributed to this goal, from their admission provenance.
+        */
+        readonly peers: {
+            readonly total: number;
+            /**
+            Peer requests whose goal association was never observed (legacy or unattested).
+            */
+            readonly unobserved: number;
+            readonly requests: readonly {
+                readonly requestId: string;
+                readonly target: string;
+                readonly status: string;
+                readonly updatedAt: string;
+            }[];
+        };
     } | null;
     readonly budget: {
         readonly maxContinuations: number;

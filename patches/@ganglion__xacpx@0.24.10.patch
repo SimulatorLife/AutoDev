@@ -1,5 +1,5 @@
 diff --git a/dist/cli.js b/dist/cli.js
-index 19a1c41ccf868b950cc465babf420d57c38c7575..4b596a5d0b150df04c6d67e820b94ed002e93026 100755
+index 19a1c41ccf868b950cc465babf420d57c38c7575..28a9f2b768b0d63795faf95b193d3e819024b5c2 100755
 --- a/dist/cli.js
 +++ b/dist/cli.js
 @@ -31610,12 +31610,13 @@ function buildXacpxMcpToolRegistry(input) {
@@ -37,7 +37,7 @@ index 19a1c41ccf868b950cc465babf420d57c38c7575..4b596a5d0b150df04c6d67e820b94ed0
              });
              results.push({
                index,
-@@ -31882,7 +31884,7 @@ ${receiptMarker}`, receipt);
+@@ -31882,14 +31884,14 @@ ${receiptMarker}`, receipt);
      })
    }, {
      name: "peer_delegate",
@@ -46,7 +46,25 @@ index 19a1c41ccf868b950cc465babf420d57c38c7575..4b596a5d0b150df04c6d67e820b94ed0
      inputSchema: exports_external.object({
        targetAlias: exports_external.string().min(1).describe("Target session alias"),
        targetWorkspace: exports_external.string().min(1).optional().describe("Expected workspace of the target session; rejected on mismatch"),
-@@ -31962,7 +31964,7 @@ Next: if the task is still needed, delegate it again with a new requestId and ap
+       task: exports_external.string().min(1).describe("Task prompt for the target session"),
+       requestId: exports_external.string().min(1).optional().describe("Client idempotency key; re-sending the same requestId with the same originator/target/task returns the existing record")
+     }).strict(),
+-    handler: async (args) => await asToolResult(async () => {
++    handler: async (args, context) => await asToolResult(async () => {
+       if (!transport.peerDelegate)
+         throw new Error(PEER_NOT_BOUND_MESSAGE);
+       const input2 = args;
+@@ -31899,7 +31901,8 @@ ${receiptMarker}`, receipt);
+         ...input2.targetWorkspace !== undefined ? { targetWorkspace: input2.targetWorkspace } : {},
+         task: input2.task,
+         ...input2.requestId !== undefined ? { requestId: input2.requestId } : {},
+-        coordinatorSession
++        coordinatorSession,
++        ...context?.executionContext !== undefined ? { executionContext: context.executionContext } : {}
+       });
+       return createSuccessResult(`Peer delegation "${record3.requestId}" created.
+ - Status: ${record3.status}
+@@ -31962,7 +31965,7 @@ Next: if the task is still needed, delegate it again with a new requestId and ap
      })
    }, {
      name: "peer_cancel",
@@ -55,7 +73,7 @@ index 19a1c41ccf868b950cc465babf420d57c38c7575..4b596a5d0b150df04c6d67e820b94ed0
      inputSchema: exports_external.object({
        requestId: exports_external.string().min(1)
      }).strict(),
-@@ -31974,7 +31976,7 @@ Next: if the task is still needed, delegate it again with a new requestId and ap
+@@ -31974,7 +31977,7 @@ Next: if the task is still needed, delegate it again with a new requestId and ap
          originatorAlias: sourceHandle ?? coordinatorSession
        });
        return createSuccessResult(`Peer delegation "${record3.requestId}" cancelled.
@@ -64,7 +82,7 @@ index 19a1c41ccf868b950cc465babf420d57c38c7575..4b596a5d0b150df04c6d67e820b94ed0
  Next: if the task is still needed, delegate it again with a new requestId and approve it. This is a new delegation, not a resend.`, record3);
      })
    }, {
-@@ -32623,7 +32625,9 @@ function createOrchestrationTransport(endpoint, deps = {}) {
+@@ -32623,7 +32626,9 @@ function createOrchestrationTransport(endpoint, deps = {}) {
        ...input.workingDirectory !== undefined ? { cwd: input.workingDirectory } : {},
        ...input.role !== undefined ? { role: input.role } : {},
        ...input.groupId !== undefined ? { groupId: input.groupId } : {},
@@ -75,7 +93,7 @@ index 19a1c41ccf868b950cc465babf420d57c38c7575..4b596a5d0b150df04c6d67e820b94ed0
      }),
      createGroup: async (input) => await client.createGroup(input),
      getTask: async (input) => await client.getTaskForCoordinator(input),
-@@ -32819,7 +32823,8 @@ function createXacpxMcpServer(options) {
+@@ -32819,7 +32824,8 @@ function createXacpxMcpServer(options) {
            state: await getToolState(),
            args: parsed.data,
            taskParams: request.params.task,
@@ -85,7 +103,7 @@ index 19a1c41ccf868b950cc465babf420d57c38c7575..4b596a5d0b150df04c6d67e820b94ed0
          });
        }
        return await createWatchMcpTask({
-@@ -32830,7 +32835,10 @@ function createXacpxMcpServer(options) {
+@@ -32830,7 +32836,10 @@ function createXacpxMcpServer(options) {
          watchTasksById
        });
      }
@@ -97,7 +115,7 @@ index 19a1c41ccf868b950cc465babf420d57c38c7575..4b596a5d0b150df04c6d67e820b94ed0
    });
    server.setRequestHandler(GetTaskPayloadRequestSchema, async (request) => {
      const watchTask = watchTasksById.get(request.params.taskId);
-@@ -32868,7 +32876,7 @@ async function createDelegationMcpTask(input) {
+@@ -32868,7 +32877,7 @@ async function createDelegationMcpTask(input) {
    if (!delegateTool) {
      throw new McpError(ErrorCode.MethodNotFound, "delegate_request is not registered");
    }

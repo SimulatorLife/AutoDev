@@ -317,6 +317,16 @@ test("goal delegation exposes exact-session task metadata from the Router journa
         eventSeq: 1,
         events: []
     };
+    const peer = {
+        requestId: "goal-peer-1",
+        originator: { alias: "private-worker-handle" },
+        target: { alias: "reviewer", workspace: path.basename(workspace) },
+        coordinator,
+        task: "private peer task",
+        status: "running" as const,
+        createdAt: goal.createdAt,
+        updatedAt: goal.createdAt
+    };
     const admittedUnder = (goalId: string | null) => ({
         operationId: randomUUID(),
         operationIndex: 0,
@@ -349,6 +359,11 @@ test("goal delegation exposes exact-session task metadata from the Router journa
                 { ...task, taskId: "replacement-goal-task", provenance: admittedUnder(randomUUID()) },
                 { ...task, taskId: "goal-task-2", provenance: admittedUnder(goal.id), status: "completed", updatedAt: nextUpdate, cwd: nested },
                 { ...task, provenance: admittedUnder(goal.id) }
+            ],
+            peers: [
+                { ...peer, requestId: "unattested-peer" },
+                { ...peer, requestId: "replacement-goal-peer", provenance: admittedUnder(randomUUID()) },
+                { ...peer, provenance: admittedUnder(goal.id) }
             ]
         });
         otherJournal.save({
@@ -395,7 +410,12 @@ test("goal delegation exposes exact-session task metadata from the Router journa
                         status: "completed",
                         updatedAt: nextUpdate
                     }
-                ]
+                ],
+                peers: {
+                    total: 1,
+                    unobserved: 1,
+                    requests: [{ requestId: "goal-peer-1", target: "reviewer", status: "running", updatedAt: goal.createdAt }]
+                }
             });
             assert.ok(observed);
             assert.equal(observed.commandsRecovery, "idle");

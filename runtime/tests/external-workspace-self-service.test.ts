@@ -2251,6 +2251,18 @@ test("[host] only a signed ACP worker running for the goal can contribute scoped
         eventSeq: 1,
         events: []
     });
+    const peer = (targetTransportSession: string, goalId: string) => ({
+        requestId: `peer-${targetTransportSession}`,
+        originator: { alias: "root-validator" },
+        target: { alias: targetTransportSession, workspace: path.basename(f.projectA) },
+        coordinator,
+        task: "Verify the goal for a peer",
+        status: "running" as const,
+        createdAt: startedAt,
+        updatedAt: startedAt,
+        targetTransportSession,
+        provenance: admittedUnder(goalId)
+    });
     const journal = openXacpxCoordinatorJournal(xacpxCoordinatorJournalDirectory(f.codexHome), coordinator, f.projectA);
     try {
         journal.save({
@@ -2260,7 +2272,9 @@ test("[host] only a signed ACP worker running for the goal can contribute scoped
             createdAt: startedAt,
             mayHaveExecuted: false,
             groups: [],
-            peers: [],
+            // A peer request runs as a turn on its target worker: the worker
+            // contributes only while running one admitted under this goal.
+            peers: [peer("peer-validator", parentGoalId), peer("other-goal-peer-validator", store.get(unrelated).goal!.id)],
             tasks: [
                 task("root-validator", f.projectA),
                 task("nested-validator", nested),
@@ -2323,11 +2337,19 @@ test("[host] only a signed ACP worker running for the goal can contribute scoped
             await verify("nested-validator", nested, coordinator);
             await verify("other-goal-validator", f.projectA, coordinator);
             await verify("no-goal-validator", f.projectA, coordinator);
+            await verify("other-goal-peer-validator", f.projectA, coordinator);
             assert.deepEqual(store.get(parent).goal?.verifiedChecks, []);
-            await verify("root-validator", f.projectA, coordinator);
+            await verify("peer-validator", f.projectA, coordinator);
             assert.partialDeepStrictEqual(store.get(parent).goal?.verifiedChecks, [
                 { name: "test", source: "gateway_command", outcome: "passed", stale: false }
             ]);
+            await verify("root-validator", f.projectA, coordinator);
+            assert.partialDeepStrictEqual(store.get(parent).goal?.verifiedChecks.at(-1), {
+                name: "test",
+                source: "gateway_command",
+                outcome: "passed",
+                stale: false
+            });
             const write = async (file: string, content: string, isError = false) => {
                 const result = await worker.callTool({
                     name: "write_file",

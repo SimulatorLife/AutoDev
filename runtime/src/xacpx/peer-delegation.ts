@@ -14,9 +14,11 @@ import path from "node:path";
 
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 
+import type { XacpxTaskProvenance } from "../shared/execution-context.ts";
 import { isSameXacpxCoordinatorSession } from "../shared/xacpx-coordinator-session.ts";
 import { type PinnedSessionRecord, type SessionTurnResult, validateDelegatedRole, validateDelegatedWorkspace } from "./manager.ts";
 import {
+    TERMINAL_XACPX_PEER_STATES,
     type XacpxPeerRequestRecord,
     type XacpxPeerRequestStatus,
     xacpxPeerRequestStatusSchema,
@@ -39,8 +41,6 @@ export const DISCOVERY_ALLOWED_PEER_RPC_METHODS = new Set<string>(["peer.list", 
 
 const PEER_STATUSES = new Set<XacpxPeerRequestStatus>(xacpxPeerRequestStatusSchema.options);
 
-const TERMINAL_PEER_STATUSES = new Set<XacpxPeerRequestStatus>(["completed", "failed", "delivered", "cancelled"]);
-
 const DEFAULT_PEER_WATCH_TIMEOUT_MS = 60_000;
 const MAX_PEER_WATCH_TIMEOUT_MS = 20 * 60_000;
 const MAX_PEER_WATCH_POLL_INTERVAL_MS = 10_000;
@@ -57,12 +57,17 @@ export interface PeerDelegationControllerDeps {
     readonly enqueueWorkerTurn: <T>(workerSession: string, operation: () => Promise<T>) => Promise<T>;
     readonly promptWorkerSession: (workerSession: string, promptText: string) => Promise<SessionTurnResult>;
     readonly createInvalidRequestError: (message: string) => Error;
+    /**
+    Verify a gateway-signed execution context for this peer admission and
+    return its provenance; throws when it is invalid or already admitted.
+    */
+    readonly admitExecutionContext: (token: unknown, coordinatorSession: string, workspace: string) => XacpxTaskProvenance;
     readonly now?: () => Date;
     readonly recordChanged?: (coordinatorSession: string) => void;
 }
 
 function isPeerRequestTerminal(status: XacpxPeerRequestStatus): boolean {
-    return TERMINAL_PEER_STATUSES.has(status);
+    return TERMINAL_XACPX_PEER_STATES.has(status);
 }
 
 /**
@@ -267,7 +272,16 @@ export class PeerDelegationController {
         const error = this.deps.createInvalidRequestError;
         requireOnlyKeys(
             parameters,
-            ["originatorAlias", "originatorWorkspace", "targetAlias", "targetWorkspace", "task", "requestId", "coordinatorSession"],
+            [
+                "originatorAlias",
+                "originatorWorkspace",
+                "targetAlias",
+                "targetWorkspace",
+                "task",
+                "requestId",
+                "coordinatorSession",
+                "executionContext"
+            ],
             error
         );
         const originatorAlias = requireNonEmptyString(parameters, "originatorAlias", error, "peer_delegate requires a non-empty originator");
@@ -310,6 +324,13 @@ export class PeerDelegationController {
             throw error("peer delegation to self is not allowed");
         }
         const workspaceName = this.validateTarget(target, coordinatorSession, targetWorkspace, targetAlias);
+        // An idempotent resend returned the existing record above, so its
+        // provenance is never replaced; a new request is attributed only from
+        // its own verified context, never from the reused target session.
+        const provenance =
+            parameters.executionContext === undefined
+                ? undefined
+                : this.deps.admitExecutionContext(parameters.executionContext, coordinatorSession, target.cwd);
         const now = this.now().toISOString();
         const record: XacpxPeerRequestRecord = {
             requestId,
@@ -327,7 +348,8 @@ export class PeerDelegationController {
             task,
             status: "needs_confirmation",
             createdAt: now,
-            updatedAt: now
+            updatedAt: now,
+            ...(provenance && { provenance })
         };
         this.targetSessions.set(requestId, target.sessionId);
         return this.upsert(record);
@@ -674,6 +696,10 @@ export class PeerDelegationController {
             this.records.set(record.requestId, record);
             if (record.targetTransportSession) this.targetSessions.set(record.requestId, record.targetTransportSession);
         }
+    }
+
+    hasAdmission(isAdmission: (provenance: XacpxTaskProvenance | undefined) => boolean): boolean {
+        return this.records.values().some((record) => isAdmission(record.provenance));
     }
 
     coordinatorForRequest(requestId: string): string | undefined {

@@ -227,8 +227,17 @@ function delegatedWorkDetails(work: ChatgptGoalOperatorView["delegatedWork"]): R
                   `${String(work.unobservedTasks)} coordinator task(s) have no observed goal association`
               )
             : null;
-    if (work.totalTasks === 0 && !unobserved) return "No tasks attributed to this goal";
+    const unobservedPeers =
+        work.peers.unobserved > 0
+            ? React.createElement(
+                  "li",
+                  { key: "unobserved-peers" },
+                  `${String(work.peers.unobserved)} peer request(s) have no observed goal association`
+              )
+            : null;
+    if (!unobserved && !unobservedPeers && work.totalTasks === 0 && work.peers.total === 0) return "No tasks attributed to this goal";
     const remaining = work.totalTasks - work.tasks.length;
+    const remainingPeers = work.peers.total - work.peers.requests.length;
     return React.createElement(
         "ul",
         { className: "space-y-1 break-words" },
@@ -246,7 +255,18 @@ function delegatedWorkDetails(work: ChatgptGoalOperatorView["delegatedWork"]): R
                 )
             );
         }),
-        remaining > 0 ? React.createElement("li", null, `${String(remaining)} more in the coordinator journal`) : null
+        remaining > 0 ? React.createElement("li", { key: "remaining" }, `${String(remaining)} more in the coordinator journal`) : null,
+        unobservedPeers,
+        ...work.peers.requests.map((peer) =>
+            React.createElement(
+                "li",
+                { key: `peer:${peer.requestId}`, title: peer.updatedAt },
+                `Peer → ${peer.target} · ${peer.status.replaceAll("_", " ")} · ${peer.requestId}`
+            )
+        ),
+        remainingPeers > 0
+            ? React.createElement("li", { key: "remaining-peers" }, `${String(remainingPeers)} more peer request(s) in the coordinator journal`)
+            : null
     );
 }
 

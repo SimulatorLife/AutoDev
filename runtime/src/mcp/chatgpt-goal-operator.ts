@@ -10,7 +10,7 @@ import { autodevRunDirectory } from "../shared/autodev-home.ts";
 import { taskGoalAttribution } from "../shared/execution-context.ts";
 import { mcpGatewayDirectory } from "../shared/local-admission.ts";
 import { type XacpxCoordinatorCheckpoint, xacpxCoordinatorJournalDirectory } from "../xacpx/coordinator-journal.ts";
-import { TERMINAL_XACPX_TASK_STATES } from "../xacpx/orchestration-contracts.ts";
+import { TERMINAL_XACPX_PEER_STATES, TERMINAL_XACPX_TASK_STATES } from "../xacpx/orchestration-contracts.ts";
 import { type BrowserTabEnrollmentView, createBrowserEnrollmentStore, toBrowserTabEnrollmentView } from "./chatgpt-browser-enrollments.ts";
 import {
     type ChatgptGoalOperatorAction,
@@ -35,8 +35,9 @@ function goalDelegatedWork(
     checkpoint: XacpxCoordinatorCheckpoint | null
 ): ChatgptGoalOperatorView["delegatedWork"] {
     if (!checkpoint) return null;
-    // Only provenance persisted at task admission attributes a task. Tasks
-    // without it (legacy or unattested) are counted, never assigned by time.
+    // Only provenance persisted at admission attributes a task or a peer
+    // request. Records without it (legacy or unattested) are counted, never
+    // assigned by time.
     const tasks = checkpoint.tasks.filter(
         (task) => taskGoalAttribution(task, entry.goal.id) === "associated" && Number.isFinite(Date.parse(task.updatedAt))
     );
@@ -46,7 +47,25 @@ function goalDelegatedWork(
             Number(TERMINAL_XACPX_TASK_STATES.has(a.status)) - Number(TERMINAL_XACPX_TASK_STATES.has(b.status)) ||
             Date.parse(b.updatedAt) - Date.parse(a.updatedAt)
     );
+    const peers = checkpoint.peers.filter(
+        (peer) => taskGoalAttribution(peer, entry.goal.id) === "associated" && Number.isFinite(Date.parse(peer.updatedAt))
+    );
+    peers.sort(
+        (a, b) =>
+            Number(TERMINAL_XACPX_PEER_STATES.has(a.status)) - Number(TERMINAL_XACPX_PEER_STATES.has(b.status)) ||
+            Date.parse(b.updatedAt) - Date.parse(a.updatedAt)
+    );
     return {
+        peers: {
+            total: peers.length,
+            unobserved: checkpoint.peers.filter((peer) => taskGoalAttribution(peer, entry.goal.id) === "unattributed").length,
+            requests: peers.slice(0, 12).map((peer) => ({
+                requestId: peer.requestId,
+                target: peer.target.alias,
+                status: peer.status,
+                updatedAt: new Date(peer.updatedAt).toISOString()
+            }))
+        },
         totalTasks: tasks.length,
         unobservedTasks,
         tasks: tasks.slice(0, 12).map((task) => ({

@@ -1,7 +1,7 @@
 /**
-Delegation execution context: the Router admits a delegated task under the
-gateway-signed context it carries, persists the provenance with the task
-record before any worker turn runs, and refuses forged, expired, foreign,
+Delegation execution context: the Router admits a delegated task or peer
+request under the gateway-signed context it carries, persists the provenance
+with its record before any worker turn runs, and refuses forged, expired, foreign,
 replayed or unpersistable admissions. These tests drive the real orchestration
 socket and the real coordinator journal.
 */
@@ -185,7 +185,7 @@ test("delegation admission persists signed goal provenance before dispatch and k
         // A replayed or duplicated operation cannot start another task.
         const replay = await delegate(f, "REPLAYED", { executionContext: tokenA });
         assert.equal(replay.ok, false);
-        assert.match(replay.error?.message ?? "", /already admitted a task/u);
+        assert.match(replay.error?.message ?? "", /already admitted a delegation/u);
 
         await ipc.close();
         ipc = await start(f);
@@ -195,11 +195,97 @@ test("delegation admission persists signed goal provenance before dispatch and k
         assert.equal(await provenanceOf(f, unattested), undefined);
         const replayAfterRestart = await delegate(f, "REPLAYED_AFTER_RESTART", { executionContext: tokenA });
         assert.equal(replayAfterRestart.ok, false);
-        assert.match(replayAfterRestart.error?.message ?? "", /already admitted a task/u);
+        assert.match(replayAfterRestart.error?.message ?? "", /already admitted a delegation/u);
         assert.equal(
             f.prompts.some((prompt) => prompt.includes("REPLAYED")),
             false
         );
+    } finally {
+        await ipc.close();
+        rmSync(f.root, { recursive: true, force: true });
+    }
+});
+
+test("peer delegation persists its own signed provenance at creation and refuses invalid or replayed contexts", async () => {
+    const f = fixture();
+    let ipc = await start(f);
+    try {
+        await rpcOk(f.socketPath, "coordinator.register_external", { coordinatorSession: f.coordinator, workspace: f.workspace });
+        const tokenA = context(f, GOAL_A);
+        const taskId = await admitted(f, "PEER_TARGET_WORKER", { executionContext: tokenA });
+        const { workerSession } = await rpcOk<{ workerSession: string }>(f.socketPath, "task.get", { coordinatorSession: f.coordinator, taskId });
+        const peerDelegate = (requestId: string, extra: Record<string, unknown> = {}) =>
+            sendIpc(f.socketPath, "peer.delegate", {
+                originatorAlias: f.coordinator,
+                targetAlias: workerSession,
+                task: `PEER_${requestId}`,
+                requestId,
+                coordinatorSession: f.coordinator,
+                ...extra
+            });
+        const peerRecords = () => {
+            const checkpoint = readXacpxCoordinatorCheckpoint(f.journal, f.coordinator, f.workspace);
+            assert.ok(checkpoint && checkpoint !== "unavailable");
+            return new Map(checkpoint.peers.map((peer) => [peer.requestId, peer.provenance]));
+        };
+
+        // The target worker was admitted under goal A; a peer request on it
+        // under goal B is attributed only from its own context.
+        const tokenB = context(f, GOAL_B);
+        const created = await peerDelegate("under-b", { executionContext: tokenB });
+        assert.equal(created.ok, true, created.error?.message);
+        assert.partialDeepStrictEqual(peerRecords().get("under-b"), { operationIndex: 0, goal: { id: GOAL_B, revision: 3 } });
+        const unattested = await peerDelegate("unattested");
+        assert.equal(unattested.ok, true, unattested.error?.message);
+        assert.equal(peerRecords().get("unattested"), undefined);
+
+        // An idempotent resend returns the existing record; its provenance
+        // never changes, whatever context the resend carries.
+        const resent = await peerDelegate("under-b", { executionContext: context(f, GOAL_A) });
+        assert.equal(resent.ok, true, resent.error?.message);
+        assert.equal((resent.result as { provenance?: XacpxTaskProvenance }).provenance?.goal?.id, GOAL_B);
+        assert.equal(peerRecords().get("under-b")?.goal?.id, GOAL_B);
+
+        // One operation admits one delegation, whichever kind admitted it.
+        for (const [requestId, token] of [
+            ["replayed-peer", tokenB],
+            ["replayed-task-operation", tokenA]
+        ] as const) {
+            const replay = await peerDelegate(requestId, { executionContext: token });
+            assert.equal(replay.ok, false, requestId);
+            assert.match(replay.error?.message ?? "", /already admitted a delegation/u, requestId);
+        }
+        const taskReplay = await delegate(f, "TASK_FROM_PEER_OPERATION", { executionContext: tokenB });
+        assert.equal(taskReplay.ok, false);
+        assert.match(taskReplay.error?.message ?? "", /already admitted a delegation/u);
+
+        const forged = issueDelegationContext("b".repeat(64), {
+            operationId: randomUUID(),
+            coordinatorSession: f.coordinator,
+            workspace: f.workspace,
+            conversation: null,
+            goal: { id: GOAL_A, revision: 0 }
+        });
+        const refusals: [string, string][] = [
+            ["forged", forged],
+            ["other-coordinator", context(f, GOAL_A, { coordinatorSession: "chatgpt:orchestrator:workspace:other" })],
+            ["other-workspace", context(f, GOAL_A, { workspace: path.join(f.root, "outside") })]
+        ];
+        for (const [label, token] of refusals) {
+            const refused = await peerDelegate(label, { executionContext: token });
+            assert.equal(refused.ok, false, label);
+            assert.match(refused.error?.message ?? "", /execution context/u, label);
+        }
+        assert.deepEqual(new Set(peerRecords().keys()), new Set(["unattested", "under-b"]));
+
+        await ipc.close();
+        ipc = await start(f);
+        await rpcOk(f.socketPath, "coordinator.register_external", { coordinatorSession: f.coordinator, workspace: f.workspace });
+        assert.equal(peerRecords().get("under-b")?.goal?.id, GOAL_B);
+        // The restored peer record still owns its operation.
+        const replayAfterRestart = await delegate(f, "TASK_FROM_PEER_OPERATION_AFTER_RESTART", { executionContext: tokenB });
+        assert.equal(replayAfterRestart.ok, false);
+        assert.match(replayAfterRestart.error?.message ?? "", /already admitted a delegation/u);
     } finally {
         await ipc.close();
         rmSync(f.root, { recursive: true, force: true });
@@ -358,7 +444,7 @@ test("the gateway signs every admitted delegation and the real XACPX frontend ca
                     kind: "external-admitted",
                     server: "xacpx",
                     role: "orchestrator",
-                    tools: ["delegate_request", "delegate_batch", "task_watch", "task_list", "task_get"]
+                    tools: ["delegate_request", "delegate_batch", "peer_delegate", "task_watch", "task_list", "task_get"]
                 }
             }
         },
@@ -487,6 +573,26 @@ test("the gateway signs every admitted delegation and the real XACPX frontend ca
         assert.ok(second.goal && second.goal.id !== first.goal.id);
         const underSecond = await delegateThroughGateway("UNDER_SECOND_GOAL");
         const final = tasks();
+        // A peer request is signed like any other admitted delegation, and is
+        // attributed from its own context, not from its reused target worker.
+        const peerCheckpoint = readGatewayGoalCoordinatorCheckpoint(journalRoot, binding);
+        assert.ok(peerCheckpoint && peerCheckpoint !== "unavailable");
+        const targetWorker = peerCheckpoint.tasks.find((task) => task.taskId === underFirst)?.workerSession;
+        assert.ok(targetWorker);
+        const peer = await xacpx.callTool({
+            name: "peer_delegate",
+            arguments: { targetAlias: targetWorker, task: "PEER_UNDER_SECOND_GOAL", requestId: "peer-under-second" },
+            _meta: { ...meta, [EXECUTION_CONTEXT_META_KEY]: "ctx1.forged.forged" }
+        });
+        assert.notEqual(peer.isError, true, JSON.stringify(peer));
+        const peerCheckpointAfter = readGatewayGoalCoordinatorCheckpoint(journalRoot, binding);
+        assert.ok(peerCheckpointAfter && peerCheckpointAfter !== "unavailable");
+        const peerRecord = peerCheckpointAfter.peers.find((record) => record.requestId === "peer-under-second");
+        assert.partialDeepStrictEqual(peerRecord?.provenance, {
+            goal: { id: second.goal.id, revision: second.revision },
+            conversation,
+            operationIndex: 0
+        });
         assert.equal(final.get(underSecond)?.goal?.id, second.goal.id);
         assert.deepEqual(final.get(underFirst)?.goal, firstIncarnation);
         assert.equal(final.get(beforeGoal)?.goal, null);

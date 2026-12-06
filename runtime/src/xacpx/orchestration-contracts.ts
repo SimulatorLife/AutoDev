@@ -95,6 +95,7 @@ export const xacpxScopeActivitySchema = z.enum(["idle", "busy", "approval_requir
 
 export const xacpxPeerRequestStatusSchema = z.enum(["needs_confirmation", "running", "completed", "failed", "delivered", "cancelled"]);
 export type XacpxPeerRequestStatus = z.infer<typeof xacpxPeerRequestStatusSchema>;
+export const TERMINAL_XACPX_PEER_STATES: ReadonlySet<XacpxPeerRequestStatus> = new Set(["completed", "failed", "delivered", "cancelled"]);
 
 const xacpxPeerEndpointReferenceSchema = z
     .object({
@@ -129,7 +130,8 @@ export const xacpxPeerRequestRecordSchema = z
         targetTransportSession: z.string().optional(),
         result: z.string().optional(),
         resultTruncated: z.boolean().optional(),
-        error: z.string().optional()
+        error: z.string().optional(),
+        provenance: xacpxTaskProvenanceSchema.optional()
     })
     .strict();
 export type XacpxPeerRequestRecord = Readonly<z.infer<typeof xacpxPeerRequestRecordSchema>>;

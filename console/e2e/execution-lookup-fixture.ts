@@ -88,7 +88,14 @@ export const GOALS_FIXTURE: ChatgptGoalsStatus = {
             delegatedWork: {
                 totalTasks: 1,
                 unobservedTasks: 0,
-                tasks: [{ taskId: "task-9", agent: "explorer", role: "explorer", status: "waiting_for_human", updatedAt: "2026-12-02T20:55:00.000Z" }]
+                tasks: [
+                    { taskId: "task-9", agent: "explorer", role: "explorer", status: "waiting_for_human", updatedAt: "2026-12-02T20:55:00.000Z" }
+                ],
+                peers: {
+                    total: 2,
+                    unobserved: 1,
+                    requests: [{ requestId: "peer-3", target: "reviewer", status: "needs_confirmation", updatedAt: "2026-12-02T20:56:00.000Z" }]
+                }
             },
             budget: {
                 maxContinuations: 20,

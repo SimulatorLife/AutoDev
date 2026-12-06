@@ -209,7 +209,12 @@ export function createGatewayAdmission(context: GatewayAdmissionContext): Gatewa
                     task.cwd === claims.workspace &&
                     taskGoalAttribution(task, goal.id) === "associated"
             );
-            return ownsRunningTask ? { scope, goalId: goal.id } : null;
+            // A peer request runs as a turn on its target worker session.
+            const ownsRunningPeerRequest = checkpoint.peers.some(
+                (peer) =>
+                    peer.status === "running" && peer.targetTransportSession === claims.session && taskGoalAttribution(peer, goal.id) === "associated"
+            );
+            return ownsRunningTask || ownsRunningPeerRequest ? { scope, goalId: goal.id } : null;
         } catch {
             // Missing evidence must not change a worker's normal tool admission.
             return null;
