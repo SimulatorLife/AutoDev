@@ -333,7 +333,10 @@ test("all quoted trace evidence is redacted before clipping or selecting failure
             assert.match(trace.turns[1]?.detail ?? "", /PASSWORD=\[redacted\]/u);
             assert.equal(trace.turns[2]?.outcome, "aborted:TOKEN=[redacted]");
             const report = JSON.stringify(trace);
-            assert.doesNotMatch(report, /Z9Q|boundaryCredential|failureCredential|output secret value|turnErrorCredential|turnMessageCredential|abortCredential/u);
+            assert.doesNotMatch(
+                report,
+                /Z9Q|boundaryCredential|failureCredential|output secret value|turnErrorCredential|turnMessageCredential|abortCredential/u
+            );
             if (items) {
                 assert.ok(trace.items?.some((item) => item.detail.includes("Bearer [redacted]")));
             }

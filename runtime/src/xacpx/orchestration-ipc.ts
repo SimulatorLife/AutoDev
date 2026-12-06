@@ -923,7 +923,9 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
         operationIndex: unknown,
         coordinatorSession: string,
         workspace: string
-    ): { readonly provenance: XacpxTaskProvenance } | { readonly refusal: Extract<AgentLaunchRejection, "invalid_execution_context" | "duplicate_operation">; readonly message: string } {
+    ):
+        | { readonly provenance: XacpxTaskProvenance }
+        | { readonly refusal: Extract<AgentLaunchRejection, "invalid_execution_context" | "duplicate_operation">; readonly message: string } {
         const secret = executionContextSecret();
         const claims = secret ? verifyDelegationContext(secret, token) : null;
         const isOperationIndex =
