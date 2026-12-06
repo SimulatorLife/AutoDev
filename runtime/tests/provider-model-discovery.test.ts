@@ -18,6 +18,7 @@ import {
     ProviderModelDiscoveryService
 } from "../src/providers/model-discovery.ts";
 import { RouterPersistence } from "../src/router/persistence/index.ts";
+import { RoutingPolicy } from "../src/router/routing.ts";
 import { ROUTING_POLICY } from "../src/router/routing-state.ts";
 
 const AGY_MODELS = ["gemini-3.8-flash-low\tGemini 3.8 Flash (Low)", "gpt-oss-120b-medium\tGPT OSS 120B (Medium)"].join("\n");
@@ -802,4 +803,56 @@ test("a bridge listing refused for a signed-out account is reported as a sign-in
     } finally {
         service.stop();
     }
+});
+
+test("an exhaustive listing that omits a route's models is an observation, not a missing listing", async (t) => {
+    // agy 1.5.25 lists no Argon tier. The shared listing is not empty, so the
+    // Argon route's empty share is what agy actually offers.
+    let models = "gemini-4-argon-low\tGemini 4 Argon (Low)";
+    const { env, dir } = fakeAgy('cat "$0.list"');
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const write = () => writeFileSync(env.AGY_CLI_PATH + ".list", models + "\n");
+    write();
+    const adapters = createAntigravityModelDiscoveryAdapters(env);
+    didRestoreProviderModelDiscoveryPersistence(null);
+    const service = new ProviderModelDiscoveryService({
+        providerIds: () => ["antigravity-argon"],
+        adapters: { "antigravity-argon": adapters["antigravity-argon"] },
+        retryBaseMs: 60_000
+    });
+    t.after(() => {
+        service.stop();
+        didRestoreProviderModelDiscoveryPersistence(null);
+    });
+    await service.refresh();
+    models = "gemini-4-hydrogen-high\tGemini 4 Hydrogen (High)";
+    write();
+    await service.refresh();
+    const discovery = service.snapshot().providers[0]?.discovery;
+    assert.equal(discovery?.status, "observed");
+    if (discovery?.status !== "observed") assert.fail("the empty share is observed");
+    assert.deepEqual(discovery.models, []);
+    // An empty listing as a whole says nothing about any route.
+    models = "";
+    write();
+    await assert.rejects(adapters["antigravity-argon"].discover(new AbortController().signal), /listed no models/u);
+});
+
+test("allocation refuses a model a fresh exhaustive listing omits, before any launch", () => {
+    const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} });
+    for (const provider of policy.providerIds()) {
+        policy.setProviderAssignment(provider, "subagent", {
+            priority: provider === "antigravity-argon" ? 1 : "disabled",
+            model: provider === "antigravity-argon" ? "gemini-4-argon-low" : null
+        });
+    }
+    const listed = (id: string) => ({ id, displayName: null, routeability: { status: "supported" as const } });
+    assert.equal(policy.selectSessionCandidate("smart").model, "gemini-4-argon-low");
+    // A non-exhaustive or restored listing never proves a model is gone.
+    policy.setDiscoveredProviderModels("antigravity-argon", [listed("gemini-4-argon-high")]);
+    assert.equal(policy.selectSessionCandidate("smart").model, "gemini-4-argon-low");
+    policy.setDiscoveredProviderModels("antigravity-argon", [], { exhaustive: true });
+    assert.throws(() => policy.selectSessionCandidate("smart"), /gemini-4-argon-low|unavailable|no eligible/iu);
+    policy.setDiscoveredProviderModels("antigravity-argon", [listed("gemini-4-argon-low")], { exhaustive: true });
+    assert.equal(policy.selectSessionCandidate("smart").model, "gemini-4-argon-low");
 });

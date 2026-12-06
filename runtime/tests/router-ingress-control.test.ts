@@ -33,7 +33,7 @@ A worker fixture: answers readiness, echoes its generation, streams on
 /stream, exits with code 3 on /crash, reports one running delegated
 execution on /hold until /settle is called, and records SIGTERM beside itself.
 */
-function workerSource(options: { exitAfterReadiness?: boolean } = {}): string {
+function workerSource(options: { exitAfterReadiness?: boolean; startupDelayMs?: number } = {}): string {
     return [
         'import { createServer } from "node:http";',
         'import { writeFileSync } from "node:fs";',
@@ -68,7 +68,9 @@ function workerSource(options: { exitAfterReadiness?: boolean } = {}): string {
         "  res.end(id);",
         "});",
         'server.listen(0, "127.0.0.1", () => {',
-        '  process.send?.({ type:"autodev-router-worker-listening", generationId:id, port:server.address().port });',
+        options.startupDelayMs
+            ? `  setTimeout(() => process.send?.({ type:"autodev-router-worker-listening", generationId:id, port:server.address().port }), ${options.startupDelayMs});`
+            : '  process.send?.({ type:"autodev-router-worker-listening", generationId:id, port:server.address().port });',
         "});",
         'process.on("message", (message) => {',
         '  if (message?.type === "autodev-xacpx-operator-recovery") {',
@@ -1026,4 +1028,79 @@ test("a crash-looping release ends in explicit unavailability instead of restart
         await ingress.close();
         await rm(directory, { recursive: true, force: true });
     }
+});
+
+test("control API stays unavailable until initial worker startup finishes", { timeout: 15_000 }, async (t) => {
+    const directory = createShortTemporaryDirectory("adir-", DAEMON_SOCKET_RESERVED_BYTES);
+    const releases = path.join(directory, "releases");
+    await mkdir(releases);
+    const entry = publishRouterWorker(releases, workerSource({ startupDelayMs: 400 }));
+    const socket = path.join(directory, "control.sock");
+    await writeFile(path.join(directory, "control-token"), TOKEN, { mode: 0o600 });
+
+    const startupPromise = startRouterIngressProcess({
+        AUTODEV_ROUTER_INGRESS_CONTROL_SOCKET: socket,
+        AUTODEV_ROUTER_RELEASES_DIRECTORY: releases,
+        AUTODEV_ROUTER_INGRESS_DRAIN_MS: "750",
+        AUTODEV_ROUTER_INGRESS_WORKER_SHUTDOWN_MS: "1000",
+        AUTODEV_XACPX_ORCHESTRATION_SOCKET: "none",
+        AUTODEV_ROUTER_INITIAL_GENERATION_ID: "initial-slow",
+        AUTODEV_ROUTER_INITIAL_WORKER_ENTRY: entry,
+        CODEX_MODEL_ROUTER_HOST: "127.0.0.1",
+        CODEX_MODEL_ROUTER_PORT: "0"
+    });
+    t.after(async () => {
+        try {
+            let handle: Awaited<typeof startupPromise> | null = null;
+            try {
+                handle = await startupPromise;
+            } catch {
+                handle = null;
+            }
+            await handle?.close();
+        } finally {
+            await rm(directory, { recursive: true, force: true });
+        }
+    });
+
+    let didSeeUnavailable = false;
+    const startupState = { isComplete: false };
+    void startupPromise.then(
+        () => {
+            startupState.isComplete = true;
+            return undefined;
+        },
+        () => {
+            startupState.isComplete = true;
+            return undefined;
+        }
+    );
+    const deadline = performance.now() + 5000;
+    while (!startupState.isComplete && performance.now() < deadline) {
+        let response: { status: number; body: Record<string, unknown> } | null = null;
+        try {
+            response = await controlRequest(socket, "GET", "/v1/status", TOKEN);
+        } catch {
+            // Socket may not be bound yet on the first few polls.
+        }
+        if (response) {
+            if (response.status === 503 && response.body.error === "ingress_unavailable") {
+                didSeeUnavailable = true;
+                break;
+            }
+            if (!startupState.isComplete) {
+                assert.fail(
+                    `Expected 503 ingress_unavailable while initial worker is starting, got HTTP ${response.status}: ${JSON.stringify(response.body)}`
+                );
+            }
+        }
+        await delay(15);
+    }
+
+    assert.equal(didSeeUnavailable, true, "expected control socket to report 503 ingress_unavailable while initial worker is starting");
+    const started = await startupPromise;
+    assert.ok(started);
+    const status = await queryIngressStatus(socket, TOKEN);
+    assert.equal(status?.ready, true);
+    assert.equal(status?.activeGenerationId, "initial-slow");
 });

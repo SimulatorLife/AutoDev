@@ -251,6 +251,25 @@ const stopReasonSchema = z.strictObject({
 });
 export type ChatgptGoalStopReason = z.infer<typeof stopReasonSchema>;
 
+const executionIdSchema = z
+    .string()
+    .min(1)
+    .max(128)
+    .regex(/^[\w.:-]+$/u);
+/**
+An outcome no later observation of the same run can replace: the run's
+result has been delivered and classified. `pending`, `blocked`, `unknown`
+and `unavailable` record what could be observed so far and give way to it.
+*/
+const SETTLED_CHECK_OUTCOMES: ReadonlySet<ChatgptGoalVerifiedCheck["outcome"]> = new Set(["passed", "failed", "interrupted"]);
+/**
+Whether a later observation of one run replaces the check recorded for it.
+A settled outcome is final, and a `pending` snapshot never replaces a result.
+*/
+function canSupersedeRunCheck(recorded: ChatgptGoalVerifiedCheck["outcome"], observed: ChatgptGoalVerifiedCheck["outcome"]): boolean {
+    if (SETTLED_CHECK_OUTCOMES.has(recorded)) return false;
+    return observed !== "pending" || recorded === "pending";
+}
 const verifiedCheckSchema = z.strictObject({
     id: z.string().min(1).max(128),
     source: z.enum(["gateway_command", "gateway_xacpx_validator"]),
@@ -258,6 +277,13 @@ const verifiedCheckSchema = z.strictObject({
     outcome: z.enum(["passed", "failed", "pending", "interrupted", "unavailable", "unknown", "blocked"]),
     observedAt: z.iso.datetime(),
     startedAt: z.iso.datetime().optional(),
+    /**
+  The one run this check observes: the native Commands task the gateway
+  created for it. Every observation of that run (a hosted receipt, a status
+  poll, a rejoined or repeated result read) updates this one check rather than
+  adding another.
+  */
+    executionId: executionIdSchema.optional(),
     workspaceRevision: z.string().regex(RECORD_KEY_PATTERN).optional(),
     /**
   The workspace entries `workspaceRevision` leaves out. Completion compares
@@ -803,6 +829,7 @@ export interface ChatgptGoalStore {
             readonly observedAt?: string;
             readonly startedAt?: string;
             readonly expectedGoalId?: string;
+            readonly executionId?: string;
             readonly workspaceRevision?: string;
             readonly workspaceExclusions?: readonly ExcludedInput[];
             readonly stale?: boolean;
@@ -2489,6 +2516,7 @@ export function createChatgptGoalStore(
             const { conversation, scope } = goalBindingDigests(binding);
             const parsedName = checkNameSchema.safeParse(check.name);
             if (!parsedName.success) return false;
+            if (check.executionId !== undefined && !executionIdSchema.safeParse(check.executionId).success) return false;
             return withWriteLock(() => {
                 const { v2 } = inspectStore(conversation, scope);
                 if (
@@ -2501,7 +2529,18 @@ export function createChatgptGoalStore(
                     return false;
                 }
                 const observedAt = check.observedAt ?? new Date().toISOString();
-                const startedAt = check.startedAt ?? observedAt;
+                // Later observations of one run update its check in place.
+                const sameRun =
+                    check.executionId === undefined
+                        ? undefined
+                        : v2.goal.verifiedChecks.find(
+                              (prior) => prior.executionId === check.executionId && prior.source === check.source && prior.name === check.name
+                          );
+                if (sameRun && !canSupersedeRunCheck(sameRun.outcome, check.outcome)) return false;
+                const startedAt =
+                    sameRun?.startedAt && (!check.startedAt || Date.parse(sameRun.startedAt) < Date.parse(check.startedAt))
+                        ? sameRun.startedAt
+                        : (check.startedAt ?? observedAt);
                 const started = Date.parse(startedAt);
                 if (!Number.isFinite(started) || started < Date.parse(v2.goal.createdAt) || started > Date.parse(observedAt)) {
                     return false;
@@ -2525,12 +2564,13 @@ export function createChatgptGoalStore(
                 )
                     return false;
                 const entry = verifiedCheckSchema.parse({
-                    id: randomUUID(),
+                    id: sameRun?.id ?? randomUUID(),
                     source: check.source,
                     name: parsedName.data,
                     outcome: check.outcome,
                     observedAt,
                     startedAt,
+                    ...(check.executionId !== undefined && { executionId: check.executionId }),
                     ...(check.workspaceRevision && {
                         workspaceRevision: check.workspaceRevision,
                         ...(check.workspaceExclusions?.length && { workspaceExclusions: [...check.workspaceExclusions] })
@@ -2539,7 +2579,8 @@ export function createChatgptGoalStore(
                     invalidatedAt: isStale ? observedAt : null,
                     ...(check.detail && { detail: check.detail.slice(0, 240) })
                 });
-                const nextChecks = [...v2.goal.verifiedChecks, entry].sort(compareGoalChecks);
+                const priorChecks = sameRun ? v2.goal.verifiedChecks.filter((prior) => prior !== sameRun) : v2.goal.verifiedChecks;
+                const nextChecks = [...priorChecks, entry].sort(compareGoalChecks);
                 const boundedChecks = nextChecks.slice(-MAX_VERIFIED_CHECKS);
                 const validatorFailure = latestValidatorFailure(nextChecks);
                 // Preserve the most recent failure's completion barrier even if many
@@ -2547,7 +2588,7 @@ export function createChatgptGoalStore(
                 if (validatorFailure && !boundedChecks.includes(validatorFailure)) {
                     boundedChecks[0] = validatorFailure;
                 }
-                const isOlderObservation = v2.goal.verifiedChecks.some((prior) => !prior.stale && compareGoalChecks(prior, entry) > 0);
+                const isOlderObservation = priorChecks.some((prior) => !prior.stale && compareGoalChecks(prior, entry) > 0);
                 const usage = v2.goal.observedUsage;
                 let consecutiveFailures = usage.consecutiveFailures;
                 if (!isStale && !isOlderObservation) {

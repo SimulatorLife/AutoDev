@@ -2533,6 +2533,73 @@ test("confirmAcpSessionAllocation decomposes Antigravity compound models and map
         await claudeManager.closeAllSessions();
         COOLDOWNS.clear("claude");
     }
+
+    // 3. MiniMax Code encodes each model as `m:<vendor>:<model>:v:<variant>`
+    // (observed from mcode 0.8.1). The allocated model is confirmed through
+    // its encoded value instead of being rejected as unavailable.
+    const minimaxPolicy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} });
+    for (const candidate of minimaxPolicy.providerIds()) {
+        minimaxPolicy.setProviderAssignment(candidate, "subagent", {
+            priority: candidate === "minimax" ? 1 : "disabled",
+            model: null
+        });
+    }
+    const minimaxCandidateModel = minimaxPolicy.selectSessionCandidate("smart").model;
+    COOLDOWNS.clear("minimax");
+    const encoded = (model: string, variant: string) => `m:minimax:${model}:v:${variant}`;
+    let minimaxModel = encoded("MiniMax-M4", "thinking");
+    const minimaxConfigSets: Array<[string, string]> = [];
+    const minimaxConfigOptions = () => [
+        {
+            id: "model",
+            name: "Model",
+            category: "model",
+            type: "select" as const,
+            currentValue: minimaxModel,
+            options: ["MiniMax-M4", minimaxCandidateModel, "MiniMax-M3"].flatMap((model) => [
+                { value: encoded(model, ""), name: model },
+                { value: encoded(model, "thinking"), name: `${model} (thinking)` }
+            ])
+        }
+    ];
+    const minimaxManager = new XacpxSessionManager({
+        policy: minimaxPolicy,
+        acpTransportFactory: () => ({
+            target: new AgentApp({ name: "minimax-encoded-fixture" })
+                .onRequest(AGENT_METHODS.initialize, async () => ({ protocolVersion: PROTOCOL_VERSION }))
+                .onRequest(AGENT_METHODS.session_new, async () => ({
+                    sessionId: "minimax-encoded-session",
+                    configOptions: minimaxConfigOptions()
+                }))
+                .onRequest(AGENT_METHODS.session_set_config_option, async ({ params }) => {
+                    minimaxConfigSets.push([params.configId, String(params.value)]);
+                    if (params.configId === "model") minimaxModel = String(params.value);
+                    return { configOptions: minimaxConfigOptions() };
+                })
+                .onRequest(AGENT_METHODS.session_prompt, async ({ params, client }) => {
+                    await client.notify("session/update", {
+                        sessionId: params.sessionId,
+                        update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "PONG" } }
+                    });
+                    return { stopReason: "end_turn" as const };
+                }),
+            close: async () => {}
+        })
+    });
+    try {
+        const turnResult = await minimaxManager.executeTurn({
+            sessionId: "minimax-encoded-child",
+            role: "smart",
+            cwd: REPO_ROOT,
+            systemPrompt: "Smart",
+            promptOrTask: "PONG"
+        });
+        assert.equal(turnResult.outputText, "PONG");
+        assert.deepEqual(minimaxConfigSets, [["model", encoded(minimaxCandidateModel, "thinking")]]);
+    } finally {
+        await minimaxManager.closeAllSessions();
+        COOLDOWNS.clear("minimax");
+    }
 });
 
 test("XACPX ACP turns update providerTelemetry, reset failure streaks, and preserve standing auth failures", async () => {

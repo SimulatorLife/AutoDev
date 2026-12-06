@@ -2058,9 +2058,15 @@ test("SDK goal continuation fails closed when delegated work is active or unobse
         writeFileSync(withheld, "");
         const terminalWithoutResult = await getCheckStatus();
         assert.equal(terminalWithoutResult.status, "completed");
+        // Every observation of the native task is the same run: its one check
+        // is updated in place rather than joined by another.
+        const runCheck = pendingGoal.verifiedChecks.at(-1)!;
+        assert.equal(typeof runCheck.executionId, "string");
         const unknownGoal = await getGoal();
-        assert.equal(unknownGoal.verifiedChecks.length, pendingGoal.verifiedChecks.length + 1);
+        assert.equal(unknownGoal.verifiedChecks.length, pendingGoal.verifiedChecks.length);
         assert.partialDeepStrictEqual(unknownGoal.verifiedChecks.at(-1), {
+            id: runCheck.id,
+            executionId: runCheck.executionId,
             name: "test",
             outcome: "unknown",
             stale: false
@@ -2075,7 +2081,8 @@ test("SDK goal continuation fails closed when delegated work is active or unobse
         });
         const checked = await getGoal();
         const checkOutcomes = (checks: readonly { readonly outcome: string }[]) => checks.map((check) => check.outcome);
-        assert.deepEqual(checkOutcomes(checked.verifiedChecks), [...checkOutcomes(failedGoal.verifiedChecks), "pending", "unknown", "passed"]);
+        assert.deepEqual(checkOutcomes(checked.verifiedChecks), [...checkOutcomes(failedGoal.verifiedChecks), "passed"]);
+        assert.equal(checked.verifiedChecks.at(-1)!.id, runCheck.id);
         const results = await Promise.all([getNativeCheck(nativeCheck.taskId), getNativeCheck(nativeCheck.taskId)]);
         assert.partialDeepStrictEqual(
             results.map((result) => result.structuredContent),

@@ -451,6 +451,7 @@ const chatgptGoalVerifiedCheckViewSchema = z
         outcome: z.enum(["passed", "failed", "pending", "interrupted", "unavailable", "unknown", "blocked"]),
         observedAt: z.string().min(1),
         startedAt: z.iso.datetime().optional(),
+        executionId: z.string().min(1).exactOptional(),
         stale: z.boolean(),
         invalidatedAt: z.string().min(1).nullable(),
         detail: z.string().exactOptional()

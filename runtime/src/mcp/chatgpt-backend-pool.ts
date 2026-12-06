@@ -161,14 +161,68 @@ const HOSTED_RESPONSE_BUDGET_MS = 100_000;
 The `_meta` key of a hosted receipt for a command still running.
 */
 const HOSTED_COMMAND_META_KEY = "autodev/hosted-command";
+const MAX_TASK_STATUS_MESSAGE = 160;
+
+interface HostedCommandRun {
+    readonly status: "working" | "settled";
+    readonly taskId: string;
+    /** When the backend created the run's task, as epoch milliseconds. */
+    readonly createdAt: number;
+}
+
+/**
+What a hosted caller can know about a run: how long it has run and, while it
+is still in progress, its scheduling phase as the backend last reported it
+and the approved deadline that bounds how long it may legitimately run.
+*/
+interface HostedCommandProgress {
+    readonly elapsedMs: number;
+    readonly phase?: string;
+    readonly deadlineMs?: number;
+}
+
+/**
+The metadata the pool attaches to every hosted reply it serves through a
+native task, naming the one run the reply belongs to.
+*/
+function hostedCommandMeta({ status, taskId, createdAt }: HostedCommandRun, { elapsedMs, phase, deadlineMs }: HostedCommandProgress): JsonRecord {
+    return {
+        [HOSTED_COMMAND_META_KEY]: {
+            status,
+            taskId,
+            createdAt,
+            elapsedMs: Math.round(elapsedMs),
+            ...(phase !== undefined && { phase }),
+            ...(deadlineMs !== undefined && { deadlineMs })
+        }
+    };
+}
+
+/**
+The run a hosted Commands reply belongs to, read back from its metadata.
+*/
+function hostedCommandRun(result: unknown): HostedCommandRun | null {
+    const meta = isRecord(result) && isRecord(result._meta) ? result._meta[HOSTED_COMMAND_META_KEY] : null;
+    if (!isRecord(meta) || (meta.status !== "working" && meta.status !== "settled")) return null;
+    if (typeof meta.taskId !== "string" || typeof meta.createdAt !== "number" || !Number.isFinite(meta.createdAt)) return null;
+    return { status: meta.status, taskId: meta.taskId, createdAt: meta.createdAt };
+}
+
+/**
+Bind a goal command observation to the one run it observes: the native task
+and the time the backend started it, which every later observation shares.
+*/
+function observeRun(observation: GoalCommandObservation, taskId: string, createdAt: number): GoalCommandObservation {
+    return { ...observation, attempt: { ...observation.attempt, executionId: taskId, startedAt: new Date(createdAt).toISOString() } };
+}
 
 /**
 The answer to a hosted call whose command is still running: a `running`
 command result, not an error, because ChatGPT raises every `isError` result
 as an `INVALID_ARGUMENT` runtime exception.
 */
-function hostedCommandRunningResult(tool: string, taskId: string, elapsedMs: number): JsonRecord {
-    const durationMs = Math.round(elapsedMs);
+function hostedCommandRunningResult(tool: string, run: HostedCommandRun, progress: HostedCommandProgress): JsonRecord {
+    const durationMs = Math.round(progress.elapsedMs);
     const snapshot: CommandResult = {
         commandId: tool,
         status: "running",
@@ -178,18 +232,20 @@ function hostedCommandRunningResult(tool: string, taskId: string, elapsedMs: num
         stderr: "",
         outputTruncated: false
     };
+    const deadline = progress.deadlineMs === undefined ? undefined : `stops at its approved ${Math.round(progress.deadlineMs / 1000)}s deadline`;
+    const state = [`${Math.round(durationMs / 1000)}s`, `task ${run.taskId}`, progress.phase, deadline].filter(Boolean).join("; ");
     return {
         content: [
             {
                 type: "text",
                 text:
-                    `commands__${tool} is still running (${Math.round(durationMs / 1000)}s; task ${taskId}). It continues without this request. ` +
+                    `commands__${tool} is still running (${state}). It continues without this request. ` +
                     `Call commands__${tool} again with the same arguments to keep waiting for this same run and receive its result; ` +
                     "no second run is started. Do not report a result until one is returned."
             }
         ],
         structuredContent: snapshot,
-        _meta: { [HOSTED_COMMAND_META_KEY]: { status: "working", taskId, elapsedMs: durationMs } }
+        _meta: hostedCommandMeta(run, progress)
     };
 }
 
@@ -209,9 +265,6 @@ export function hostedCommandOutcome(response: JsonRecord): JsonRecord {
     return { ...response, result: { ...result, isError: false } };
 }
 
-function isHostedCommandReceipt(result: unknown): boolean {
-    return isRecord(result) && isRecord(result._meta) && isRecord(result._meta[HOSTED_COMMAND_META_KEY]);
-}
 
 export function commandRequestTimeout(ordinaryTimeoutMs: number, approvedTimeoutMs: number | undefined): number {
     return approvedTimeoutMs === undefined ? ordinaryTimeoutMs : Math.max(ordinaryTimeoutMs, approvedTimeoutMs + COMMAND_SETTLEMENT_ALLOWANCE_MS);
@@ -642,6 +695,8 @@ interface TaskPin {
     readonly createdAt: number;
     status: Task["status"] | "terminal_unknown";
     statusUpdatedAt: number;
+    /** The backend's latest bounded status message, such as its scheduling phase. */
+    statusMessage?: string;
     // Null means execution or retention is not yet known to have ended.
     expiresAt: number | null;
 }
@@ -906,6 +961,7 @@ class PooledBackendController {
         if (pin.status === "terminal_unknown" && !isTerminal(task.status)) return;
         pin.status = task.status;
         pin.statusUpdatedAt = updatedAt;
+        if (task.statusMessage !== undefined) pin.statusMessage = task.statusMessage.slice(0, MAX_TASK_STATUS_MESSAGE);
         if (isTerminal(task.status)) this.markTaskTerminal(pin);
     }
 
@@ -987,7 +1043,7 @@ class PooledBackendController {
             backend: pending.backend,
             owner: pending.taskOwner,
             invocation: pending.taskInvocation,
-            ...(pending.goalCommand && { goalCommand: pending.goalCommand }),
+            ...(pending.goalCommand && { goalCommand: observeRun(pending.goalCommand, task.taskId, createdAt) }),
             ttl,
             createdAt,
             status: task.status,
@@ -1670,13 +1726,28 @@ class PooledBackendController {
                 waitSignal,
                 pin
             );
+            const elapsedMs = Date.now() - pin.createdAt;
             if (budget.signal.aborted && !signal?.aborted) {
-                return { jsonrpc: "2.0", id, result: hostedCommandRunningResult(toolName, taskId, Date.now() - pin.createdAt) };
+                const deadlineMs = backend.commandTimeoutMs?.(toolName);
+                return {
+                    jsonrpc: "2.0",
+                    id,
+                    result: hostedCommandRunningResult(
+                        toolName,
+                        { status: "working", taskId, createdAt: pin.createdAt },
+                        { elapsedMs, ...(pin.statusMessage !== undefined && { phase: pin.statusMessage }), ...(deadlineMs !== undefined && { deadlineMs }) }
+                    )
+                };
             }
+            if (signal?.aborted || !isRecord(reply.result)) return reply;
             // A result the caller is no longer there to receive stays with the
             // task for the next identical call.
-            if (!signal?.aborted && "result" in reply) this.hostedCommandTasks.delete(key);
-            return reply;
+            this.hostedCommandTasks.delete(key);
+            const meta = isRecord(reply.result._meta) ? reply.result._meta : {};
+            return {
+                ...reply,
+                result: { ...reply.result, _meta: { ...meta, ...hostedCommandMeta({ status: "settled", taskId, createdAt: pin.createdAt }, { elapsedMs }) } }
+            };
         } finally {
             clearTimeout(timer);
         }
@@ -2737,6 +2808,8 @@ type AdmittedScope = Extract<ScopeResolution, { message: JsonRecord }>;
 type GoalToolAttempt = {
     readonly expectedGoalId: string | null;
     readonly startedAt: string;
+    /** The native Commands task whose run this call observes. */
+    readonly executionId?: string;
     readonly mutation?: {
         readonly paths: readonly string[];
         readonly before: string | null;
@@ -3095,34 +3168,27 @@ async function observeGoalToolOutcome(
             return;
         }
         if (!goalScope || !attempt.expectedGoalId) return;
-        if (server === MCP_SERVER_COMMANDS && isHostedCommandReceipt(resultObject)) {
-            // The run continues; its real outcome is recorded when an identical
-            // call returns it.
-            didRecordGoalCommandCheck(
-                workspaceControl.goals,
-                toolName,
-                {
-                    scope: goalScope,
-                    attempt: { ...attempt, expectedGoalId: attempt.expectedGoalId },
-                    isGoalWorkspaceRoot: toolWorkspace === undefined || toolWorkspace === goalScope.workspace
-                },
-                "pending",
-                `commands__${toolName}: still running past the hosted request deadline; outcome=pending.`
-            );
-            return;
-        }
         if (server === MCP_SERVER_COMMANDS) {
-            recordGoalCommandResult(
-                workspaceControl.goals,
-                toolName,
-                {
-                    scope: goalScope,
-                    attempt: { ...attempt, expectedGoalId: attempt.expectedGoalId },
-                    isGoalWorkspaceRoot: toolWorkspace === undefined || toolWorkspace === goalScope.workspace
-                },
-                structured,
-                isFailed
-            );
+            const call: GoalCommandObservation = {
+                scope: goalScope,
+                attempt: { ...attempt, expectedGoalId: attempt.expectedGoalId },
+                isGoalWorkspaceRoot: toolWorkspace === undefined || toolWorkspace === goalScope.workspace
+            };
+            // A hosted call observes the run its native task owns: a receipt,
+            // a rejoin and the delivered result all update that run's check.
+            const run = hostedCommandRun(resultObject);
+            const observation = run ? observeRun(call, run.taskId, run.createdAt) : call;
+            if (run?.status === "working") {
+                didRecordGoalCommandCheck(
+                    workspaceControl.goals,
+                    toolName,
+                    observation,
+                    "pending",
+                    `commands__${toolName}: still running past the hosted request deadline; outcome=pending.`
+                );
+                return;
+            }
+            recordGoalCommandResult(workspaceControl.goals, toolName, observation, structured, isFailed);
             return;
         }
         if (!isFailed && structured && server === MCP_SERVER_XACPX) {

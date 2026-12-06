@@ -96,6 +96,12 @@ export interface ProviderModelDiscoveryItem {
 
 export interface ProviderModelDiscoveryAdapter {
     readonly source: string;
+    /**
+  The listing names exactly the model IDs the provider's executor accepts:
+  a model it omits cannot be served, and an empty result is an observation,
+  not a missing listing. Allocation refuses an omitted model before launch.
+  */
+    readonly exhaustive?: boolean;
     discover(signal: AbortSignal): Promise<readonly ProviderModelDiscoveryItem[]>;
 }
 
@@ -262,10 +268,15 @@ export function createAntigravityModelDiscoveryAdapters(
         }
         return listing;
     };
+    // `agy models` lists the IDs `agy acp` accepts. A route none of whose
+    // models it lists offers nothing (agy 1.5.25 dropped the Argon tiers);
+    // only an empty listing as a whole says nothing about any route.
     const adapter = (provider: AntigravityProvider): ProviderModelDiscoveryAdapter => ({
         source: "agy models",
+        exhaustive: true,
         discover: async (signal) => {
             const models = await sharedListing(signal);
+            if (models.length === 0) throw new Error("agy listed no models");
             return models.filter((model) => ANTIGRAVITY_PROVIDER_PATTERNS[provider].test(model.id));
         }
     });
@@ -812,7 +823,7 @@ export class ProviderModelDiscoveryService {
                     // a provider that listed models has not lost all of them between
                     // two reads. Keep the last non-empty listing and ask again.
                     const previousModels = previous && (previous.status === "observed" || previous.status === "stale") ? previous.models : [];
-                    if (previous && models.length === 0 && previousModels.length > 0) {
+                    if (previous && models.length === 0 && previousModels.length > 0 && adapter.exhaustive !== true) {
                         unconfirmed += 1;
                         this.states.set(provider, {
                             status: "stale",
@@ -836,7 +847,7 @@ export class ProviderModelDiscoveryService {
                         lastAttemptAt: attemptedAt,
                         models
                     });
-                    ROUTING_POLICY.setDiscoveredProviderModels(provider, models);
+                    ROUTING_POLICY.setDiscoveredProviderModels(provider, models, { exhaustive: adapter.exhaustive === true });
                     this.persistCurrentState(provider);
                 } catch (error) {
                     if (this.stopped || signal.aborted) return;

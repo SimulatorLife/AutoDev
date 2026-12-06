@@ -3083,3 +3083,122 @@ test("operator inspection and recovery handles active v2, orphaned v2, and orpha
         goal: { title: "Orphaned v1 goal" }
     });
 });
+
+test("every observation of one command run updates a single goal check", () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-run-"));
+    const store = createChatgptGoalStore(root.path);
+    store.set(BINDING_A, setInput);
+    const goal = store.get(BINDING_A).goal!;
+    const createdAt = Date.parse(goal.createdAt);
+    const at = (offset: number) => new Date(createdAt + offset).toISOString();
+    const observe = (executionId: string, outcome: "pending" | "passed" | "failed" | "blocked" | "unknown", offset: number) =>
+        store.recordObservedCheck(BINDING_A, {
+            source: "gateway_command",
+            name: "test",
+            outcome,
+            executionId,
+            expectedGoalId: goal.id,
+            startedAt: at(1),
+            observedAt: at(offset)
+        });
+    const runChecks = (executionId: string) =>
+        store.get(BINDING_A).goal!.verifiedChecks.filter((check) => check.executionId === executionId);
+
+    // Hosted receipts and rejoins of one run, as a retried or coalesced caller
+    // would see them: one pending check, refreshed in place.
+    assert.equal(observe("run-a", "pending", 100), true);
+    const [first] = runChecks("run-a");
+    assert.equal(observe("run-a", "pending", 205), true);
+    assert.equal(observe("run-a", "pending", 310), true);
+    assert.deepEqual(
+        runChecks("run-a").map(({ id, outcome, observedAt, startedAt }) => ({ id, outcome, observedAt, startedAt })),
+        [{ id: first!.id, outcome: "pending", observedAt: at(310), startedAt: at(1) }]
+    );
+
+    // An unverified settlement gives way to the verified result; the result
+    // settles the same check, keeps the run's start and is then final.
+    assert.equal(observe("run-a", "blocked", 400), true);
+    assert.equal(observe("run-a", "failed", 429), true);
+    assert.equal(observe("run-a", "failed", 500), false);
+    assert.equal(observe("run-a", "pending", 600), false);
+    assert.equal(observe("run-a", "unknown", 700), false);
+    // A delayed snapshot can never replace a result either.
+    assert.deepEqual(
+        runChecks("run-a").map(({ id, outcome, startedAt }) => ({ id, outcome, startedAt })),
+        [{ id: first!.id, outcome: "failed", startedAt: at(1) }]
+    );
+    // Repeated result retrieval does not count the failure twice.
+    assert.equal(store.get(BINDING_A).goal!.observedUsage.consecutiveFailures, 1);
+
+    // A genuinely distinct run stays independently observable.
+    assert.equal(observe("run-b", "pending", 800), true);
+    assert.equal(observe("run-b", "pending", 900), true);
+    assert.equal(runChecks("run-b").length, 1);
+    assert.equal(store.get(BINDING_A).goal!.verifiedChecks.filter((check) => check.name === "test").length, 2);
+
+    // The identity survives a restart, so a rejoin after one still settles
+    // the same check rather than adding another.
+    const restarted = createChatgptGoalStore(root.path);
+    assert.equal(
+        restarted.recordObservedCheck(BINDING_A, {
+            source: "gateway_command",
+            name: "test",
+            outcome: "passed",
+            executionId: "run-b",
+            expectedGoalId: goal.id,
+            startedAt: at(1),
+            observedAt: at(1000)
+        }),
+        true
+    );
+    assert.deepEqual(
+        restarted
+            .get(BINDING_A)
+            .goal!.verifiedChecks.filter((check) => check.executionId === "run-b")
+            .map(({ outcome }) => outcome),
+        ["passed"]
+    );
+    // A malformed identity is refused rather than recorded unattributed.
+    assert.equal(
+        restarted.recordObservedCheck(BINDING_A, { source: "gateway_command", name: "test", outcome: "pending", executionId: "bad id\n" }),
+        false
+    );
+});
+
+test("a run started before a replacement goal is never attributed to it", () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-run-replace-"));
+    const store = createChatgptGoalStore(root.path);
+    const { revision } = store.set(BINDING_A, setInput);
+    const original = store.get(BINDING_A).goal!;
+    const runStart = new Date(Date.parse(original.createdAt) + 1).toISOString();
+    assert.equal(
+        store.recordObservedCheck(BINDING_A, {
+            source: "gateway_command",
+            name: "test",
+            outcome: "pending",
+            executionId: "run-old",
+            expectedGoalId: original.id,
+            startedAt: runStart
+        }),
+        true
+    );
+    store.clear(BINDING_A, { idempotencyKey: "clear-goal-key-0001", expectedRevision: revision });
+    const replacement = store.set(BINDING_A, { ...setInput, idempotencyKey: "set-goal-key-000002", expectedRevision: revision + 1 });
+    const current = store.get(BINDING_A).goal!;
+    assert.notEqual(current.id, original.id);
+    // The old run's result names the goal current at delivery, but its start
+    // predates that goal, so the evidence is not reassigned.
+    assert.equal(
+        store.recordObservedCheck(BINDING_A, {
+            source: "gateway_command",
+            name: "test",
+            outcome: "passed",
+            executionId: "run-old",
+            expectedGoalId: current.id,
+            startedAt: runStart
+        }),
+        false
+    );
+    assert.deepEqual(store.get(BINDING_A).goal!.verifiedChecks, []);
+    assert.ok(replacement.revision > revision);
+});

@@ -4286,7 +4286,10 @@ test(
                 toolCallTimeoutMs: 500,
                 // Stands in for the hosted tunnel deadline: long enough for the
                 // ordinary 1.5-second run, short enough to exercise the receipt.
-                hostedResponseBudgetMs: 4000
+                // A mutating run also waits for concurrent inspection, its
+                // recovery lease and two input observations, which together took
+                // up to 2.8 seconds on a loaded host (load average above 20).
+                hostedResponseBudgetMs: 8000
             });
             gateway = await startSupergatewayServer(
                 resolveSupergateway(path.join(repository, "runtime", "src")),
@@ -4338,6 +4341,19 @@ test(
             // A hosted call outliving its response budget answers with a typed
             // receipt; the run continues, identical calls rejoin it, a dropped
             // connection loses nothing, and only one run ever starts.
+            const goals = admission.workspaceControl!.goals;
+            goals.set(
+                deadlineBinding,
+                chatgptGoalSetInputSchema.parse({
+                    title: "Complete after hosted runs",
+                    idempotencyKey: "hosted-runs-settle",
+                    expectedRevision: 0,
+                    acceptanceCriteria: ["Tests pass"],
+                    requiredChecks: ["test"]
+                })
+            );
+            const runChecks = (executionId: string) =>
+                goals.get(deadlineBinding).goal!.verifiedChecks.filter((check) => check.name === "test" && check.executionId === executionId);
             const runLog = path.join(workspace, "runs.log");
             const runs = () => readFileSync(runLog, "utf8").split("\n").filter(Boolean).length;
             const hostedGate = path.join(workspace, ".task-gate");
@@ -4345,7 +4361,9 @@ test(
             writeFileSync(hostedGate, "");
             const runsBefore = runs();
             const receiptOf = (receipt: Awaited<ReturnType<typeof callPrimary>>) => {
-                const meta = (receipt._meta as Record<string, { status?: string; taskId?: string }> | undefined)?.["autodev/hosted-command"];
+                const meta = (
+                    receipt._meta as Record<string, { status?: string; taskId?: string; phase?: string; deadlineMs?: number }> | undefined
+                )?.["autodev/hosted-command"];
                 // ChatGPT raises every isError result as an exception, so a run
                 // still in progress is a typed `running` result, never an error.
                 assert.equal(receipt.isError ?? false, false, JSON.stringify(receipt));
@@ -4357,6 +4375,11 @@ test(
                     { commandId: "test", status: "running" }
                 );
                 assert.equal(meta?.status, "working", JSON.stringify(receipt));
+                // Bounded progress: the backend's scheduling phase and the
+                // approved deadline that bounds how long the run may continue.
+                assert.equal(typeof meta?.deadlineMs, "number", JSON.stringify(receipt));
+                assert.match(meta?.phase ?? "", /^(?:Command executing|Waiting for command admission)\.$/u, JSON.stringify(receipt));
+                assert.match(JSON.stringify(receipt.content), /approved \d+s deadline/u);
                 assert.match(JSON.stringify(receipt.content), /call commands__test again with the same arguments/iu);
                 return meta!.taskId!;
             };
@@ -4370,11 +4393,33 @@ test(
             await dropping.close();
             assert.equal(receiptOf(await callPrimary({ name: "commands__test", arguments: {} }, undefined, { timeout: 30_000 })), firstReceipt);
             assert.equal(runs(), runsBefore + 1);
+            // Every receipt for the run observes one goal check, not one per call.
+            const pendingChecks = runChecks(firstReceipt);
+            assert.deepEqual(
+                pendingChecks.map(({ outcome }) => outcome),
+                ["pending"],
+                JSON.stringify(goals.get(deadlineBinding).goal!.verifiedChecks)
+            );
             writeFileSync(hostedRelease, "");
             const recovered = await callPrimary({ name: "commands__test", arguments: {} }, undefined, { timeout: 30_000 });
             assert.notEqual(recovered.isError, true, JSON.stringify(recovered));
             assert.match(JSON.stringify(recovered), /approved-command-completed/u);
             assert.equal(runs(), runsBefore + 1);
+            // The delivered result names the same run and settles its one check
+            // in place: same record, the run's own start, no pending left.
+            assert.partialDeepStrictEqual((recovered._meta as Record<string, unknown>)["autodev/hosted-command"], {
+                status: "settled",
+                taskId: firstReceipt
+            });
+            const settled = runChecks(firstReceipt);
+            assert.equal(settled.length, 1, JSON.stringify(settled));
+            assert.notEqual(settled[0]!.outcome, "pending");
+            assert.equal(settled[0]!.id, pendingChecks[0]!.id);
+            assert.equal(settled[0]!.startedAt, pendingChecks[0]!.startedAt);
+            assert.equal(
+                goals.get(deadlineBinding).goal!.verifiedChecks.filter((check) => check.name === "test" && check.outcome === "pending").length,
+                0
+            );
             rmSync(hostedRelease);
 
             // Explicitly cancelling the call cancels the task serving it.
@@ -4397,17 +4442,6 @@ test(
             // Settled hosted runs -- delivered, and cancelled with nobody left to
             // collect the result -- are not active workspace work, so a goal whose
             // checks passed on the current revision completes.
-            const goals = admission.workspaceControl!.goals;
-            goals.set(
-                deadlineBinding,
-                chatgptGoalSetInputSchema.parse({
-                    title: "Complete after hosted runs",
-                    idempotencyKey: "hosted-runs-settle",
-                    expectedRevision: 0,
-                    acceptanceCriteria: ["Tests pass"],
-                    requiredChecks: ["test"]
-                })
-            );
             const currentRevision = await observeCommandWorkspaceRevision(workspace, undefined, true);
             assert.ok(currentRevision.revision, JSON.stringify(currentRevision));
             goals.recordObservedCheck(deadlineBinding, {

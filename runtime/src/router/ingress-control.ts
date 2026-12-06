@@ -18,7 +18,11 @@ import {
     SHARED_ROUTER_STATE_RPC_ACTIONS
 } from "../shared/router-ingress-client.ts";
 import { controlTokenFileForSocket, readControlTokenFile, replaceControlTokenFile } from "../shared/router-ingress-secret.ts";
-import { ROUTER_WORKER_SHUTDOWN_TIMEOUT_MS, ROUTER_WORKER_STARTUP_TIMEOUT_MS } from "../shared/router-shutdown-budget.ts";
+import {
+    ROUTER_WORKER_SHUTDOWN_TIMEOUT_MS,
+    ROUTER_WORKER_STARTUP_CLEANUP_TIMEOUT_MS,
+    ROUTER_WORKER_STARTUP_TIMEOUT_MS
+} from "../shared/router-shutdown-budget.ts";
 import { tryAcquireRuntimeDirectoryLease } from "../shared/runtime-directory-lease.ts";
 import {
     isRuntimeSourceGenerationName,
@@ -329,7 +333,7 @@ export class RouterIngressSupervisor {
                     error = new Error("Worker exited before readiness");
                 }
                 if (error || port === undefined) {
-                    await this.stopWorker(child);
+                    await this.stopWorker(child, Math.min(this.shutdownTimeoutMs, ROUTER_WORKER_STARTUP_CLEANUP_TIMEOUT_MS));
                     reject(error ?? new Error("Worker did not announce its listener"));
                 } else {
                     resolve({
@@ -616,7 +620,7 @@ export class RouterIngressSupervisor {
         return failedId.replace(RESTART_SUFFIX_PATTERN, "").slice(0, MAX_GENERATION_ID_LENGTH - suffix.length) + suffix;
     }
 
-    private stopWorker(child: ChildProcess): Promise<void> {
+    private stopWorker(child: ChildProcess, timeoutMs = this.shutdownTimeoutMs): Promise<void> {
         const existing = this.stoppingWorkers.get(child);
         if (existing) return existing;
         if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) {
@@ -626,7 +630,7 @@ export class RouterIngressSupervisor {
         const stopped = new Promise<void>((resolve) => {
             const timer = setTimeout(() => {
                 child.kill("SIGKILL");
-            }, this.shutdownTimeoutMs);
+            }, timeoutMs);
             timer.unref();
             child.once("exit", () => {
                 clearTimeout(timer);
@@ -827,7 +831,6 @@ export class RouterIngressSupervisor {
             await this.xacpxSocketRouter?.listen();
             await this.restoreSelection();
             if (this.ingressReleaseName) this.persistGenerationsState({ required: true });
-            this.acceptingControlRequests = true;
         } catch (error) {
             try {
                 await this.close();
@@ -855,6 +858,9 @@ export class RouterIngressSupervisor {
                 writeErrorLine(`Router could not resume generation ${selected.id}: ${String(error)}`);
             }
         });
+        if (!this.lifetime.signal.aborted && this.closeControlSocket !== null) {
+            this.acceptingControlRequests = true;
+        }
     }
 
     /**

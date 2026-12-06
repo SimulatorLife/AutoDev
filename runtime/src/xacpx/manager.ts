@@ -1013,11 +1013,26 @@ function findAcpEffortOption(list: readonly SessionConfigOption[] | null | undef
     return list?.find((candidate) => candidate.id === "reasoning_effort" || candidate.id === "effort" || candidate.category === "thought_level");
 }
 
+function acpOptionValues(candidate: SessionConfigOption | undefined): string[] {
+    if (candidate?.type !== "select") return [];
+    return candidate.options.flatMap((entry) => ("value" in entry ? [entry.value] : entry.options.map((nested) => nested.value)));
+}
+
 function hasAcpOptionValue(candidate: SessionConfigOption | undefined, value: string): boolean {
-    return (
-        candidate?.type === "select" &&
-        candidate.options.some((entry) => ("value" in entry ? entry.value === value : entry.options.some((nested) => nested.value === value)))
-    );
+    return acpOptionValues(candidate).includes(value);
+}
+
+/**
+MiniMax Code advertises each model as `m:<vendor>:<model id>:v:<variant>`
+(`m:minimax:MiniMax-M3.1-Flash:v:thinking`), not by the model id the Router
+allocates. The value for an allocated model is the one already selected when
+it names that model (the launch override selected it), otherwise its
+thinking variant, then any variant of it.
+*/
+function mcodeModelValue(candidate: SessionConfigOption | undefined, model: string): string | undefined {
+    const variants = acpOptionValues(candidate).filter((value) => /^m:[^:]+:(.+):v:[^:]*$/u.exec(value)?.[1] === model);
+    const current = candidate?.type === "select" ? candidate.currentValue : undefined;
+    return variants.find((value) => value === current) ?? variants.find((value) => value.endsWith(":v:thinking")) ?? variants[0];
 }
 
 function isAcpOptionValueSelected(candidate: SessionConfigOption | undefined, value: string): boolean {
@@ -1058,6 +1073,7 @@ async function confirmAcpSessionAllocation(
                 desiredEffort = effortSuffix;
             }
         }
+        if (launch.provider === "mcode") desiredModel = mcodeModelValue(initialModelOption, desiredModel) ?? desiredModel;
         // Claude ACP exposes family aliases (`opus`, `sonnet`, `haiku`) rather than
         // full versioned model ids in its `model` select option.
         if (launch.provider === "claude" && !hasAcpOptionValue(initialModelOption, desiredModel)) {

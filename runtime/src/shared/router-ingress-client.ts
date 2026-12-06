@@ -3,6 +3,7 @@ import { request as httpRequest } from "node:http";
 import path from "node:path";
 
 import { errorMessage } from "./error-message.ts";
+import { ROUTER_INGRESS_ACTIVATION_CLIENT_TIMEOUT_MS } from "./router-shutdown-budget.ts";
 import type { XacpxOperatorRecoveryRequest } from "./xacpx-recovery-contract.ts";
 
 // Increment when the stable ingress must be replaced to support a new
@@ -188,7 +189,7 @@ export async function activateIngressGeneration(
     controlToken: string,
     id: string,
     entry: string,
-    timeoutMs = 30_000
+    timeoutMs = ROUTER_INGRESS_ACTIVATION_CLIENT_TIMEOUT_MS
 ): Promise<IngressActivationResponse> {
     const result = await controlRequest<IngressActivationResponse & { error?: string; message?: string }>({
         controlSocket,
@@ -208,7 +209,7 @@ export async function rollbackIngressGeneration(
     controlSocket: string,
     controlToken: string,
     id: string,
-    timeoutMs = 30_000
+    timeoutMs = ROUTER_INGRESS_ACTIVATION_CLIENT_TIMEOUT_MS
 ): Promise<IngressActivationResponse> {
     const result = await controlRequest<IngressActivationResponse & { error?: string; message?: string }>({
         controlSocket,

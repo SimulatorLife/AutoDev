@@ -354,7 +354,9 @@ function checkRow(check: ChatgptGoalVerifiedCheckView): React.ReactElement {
                   " · Invalidated ",
                   React.createElement(InstantDisplay, { value: check.invalidatedAt, label: "Check invalidated" })
               )
-            : null
+            : null,
+        // The Commands task names the one run every observation of it updated.
+        check.executionId ? ` · Task ${check.executionId}` : null
     );
     const stale = check.stale ? " · stale" : "";
     return historyRow(check.id, `${check.name} · ${source} · ${check.outcome}${stale}`, metadata, check.detail);

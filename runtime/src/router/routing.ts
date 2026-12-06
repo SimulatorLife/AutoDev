@@ -606,6 +606,7 @@ export class RoutingPolicy {
     private readonly disabledProviders = new Set<string>();
     private readonly disabledModels = new Set<string>();
     private readonly discoveredProviderModels = new Map<string, Map<string, DiscoveredProviderModel>>();
+    private readonly exhaustiveModelListings = new Set<string>();
     private readonly disabledAgentRoles = new Set<string>();
     private readonly agentEnablementRevisions = new Map<string, number>();
     private readonly providerLimits = new Map<string, ProviderAgentLimits>();
@@ -771,6 +772,12 @@ export class RoutingPolicy {
                 eligible: false,
                 blocker: `cannot reach the MCP surface of role '${role}'`,
                 reason: "role_mcp_unavailable"
+            };
+        if (this.isModelNotOffered(candidate.provider, candidate.model))
+            return {
+                eligible: false,
+                blocker: `does not offer model '${candidate.model}' in its current model listing`,
+                reason: "candidate_unavailable"
             };
         const exclusion = excluded.get(providerModelKey(candidate.provider, candidate.model));
         if (exclusion !== undefined)
@@ -1403,9 +1410,17 @@ export class RoutingPolicy {
     /**
   Replace a provider's model snapshot, including published declarations.
   */
-    setDiscoveredProviderModels(provider: unknown, models: readonly ControlApiDiscoveredProviderModel[]): void {
+    setDiscoveredProviderModels(
+        provider: unknown,
+        models: readonly ControlApiDiscoveredProviderModel[],
+        { exhaustive = false }: { readonly exhaustive?: boolean } = {}
+    ): void {
         if (typeof provider !== "string" || !provider.trim()) return;
         const key = this.providerKey(provider);
+        // Only a fresh exhaustive listing proves a model is not offered; a
+        // stale, restored or partial one never does.
+        if (exhaustive) this.exhaustiveModelListings.add(key);
+        else this.exhaustiveModelListings.delete(key);
         const discovered = new Map<string, DiscoveredProviderModel>();
         for (const model of models) {
             if (typeof model.id !== "string" || model.id.trim() !== model.id) continue;
@@ -1451,6 +1466,15 @@ export class RoutingPolicy {
             Object.values(configured).some((configuredId) => configuredId.trim() === modelId) ||
             this.discoveredProviderModels.get(key)?.get(modelId)?.routeability.status === "supported"
         );
+    }
+
+    /**
+  Whether the provider's current exhaustive listing omits this model, so its
+  executor is known to refuse it before any work is submitted.
+  */
+    private isModelNotOffered(provider: string, model: string): boolean {
+        const key = this.providerKey(provider);
+        return this.exhaustiveModelListings.has(key) && this.discoveredProviderModels.get(key)?.has(model) !== true;
     }
 
     isConfiguredModel(model: unknown): model is string {
