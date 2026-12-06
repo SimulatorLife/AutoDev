@@ -1,0 +1,81 @@
+{
+  "models": [
+    {
+      "slug": "lattice-auto",
+      "display_name": "Lattice Auto",
+      "default_reasoning_level": "none",
+      "supported_reasoning_levels": [
+        {
+          "effort": "none",
+          "description": "Lattice's automatic model selection; the API exposes no reasoning-effort control"
+        }
+      ]
+    },
+    {
+      "slug": "pylon-dsv41-flash-1017-maveros",
+      "display_name": "Pylon DSv4.1 Flash 1017 (Maveros)",
+      "default_reasoning_level": "none",
+      "supported_reasoning_levels": [
+        {
+          "effort": "none",
+          "description": "Lattice exposes no reasoning-effort control for this model"
+        }
+      ]
+    },
+    {
+      "slug": "pylon-vega-gemma4",
+      "display_name": "Pylon Vega Gemma 4",
+      "default_reasoning_level": "none",
+      "supported_reasoning_levels": [
+        {
+          "effort": "none",
+          "description": "Lattice exposes no reasoning-effort control for this model"
+        }
+      ]
+    },
+    {
+      "slug": "pylon-vega-gemma4-12b",
+      "display_name": "Pylon Vega Gemma 4 12B",
+      "default_reasoning_level": "none",
+      "supported_reasoning_levels": [
+        {
+          "effort": "none",
+          "description": "Lattice exposes no reasoning-effort control for this model"
+        }
+      ]
+    },
+    {
+      "slug": "pylon-vega-gemma4-fast",
+      "display_name": "Pylon Vega Gemma 4 Fast",
+      "default_reasoning_level": "none",
+      "supported_reasoning_levels": [
+        {
+          "effort": "none",
+          "description": "Lattice exposes no reasoning-effort control for this model"
+        }
+      ]
+    },
+    {
+      "slug": "pylon-vega-qwen35-9b",
+      "display_name": "Pylon Vega Qwen 3.5 9B",
+      "default_reasoning_level": "none",
+      "supported_reasoning_levels": [
+        {
+          "effort": "none",
+          "description": "Lattice exposes no reasoning-effort control for this model"
+        }
+      ]
+    },
+    {
+      "slug": "pylon-vega-sharp-spark",
+      "display_name": "Pylon Vega Sharp Spark",
+      "default_reasoning_level": "none",
+      "supported_reasoning_levels": [
+        {
+          "effort": "none",
+          "description": "Lattice exposes no reasoning-effort control for this model"
+        }
+      ]
+    }
+  ]
+}

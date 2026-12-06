@@ -101,6 +101,22 @@ Every MiniMax model id, in MiniMax's own casing (`MiniMax-M3`, `MiniMax-M3.1-Fla
 export const MINIMAX_MODEL_PATTERN = /^MiniMax-[A-Za-z0-9][A-Za-z0-9.-]*$/;
 
 /**
+Lattice's own chat model ids: the automatic selector (`lattice-auto`) and the
+`pylon-` family (`pylon-vega-gemma4`, `pylon-vega-qwen35-9b`, ...).
+
+Lattice also publishes one embedding model (`pylon-embeddinggemma-...`). It
+answers embeddings, not chat, so it is not a routable model and no other
+provider's id pattern reaches it.
+*/
+export const LATTICE_MODEL_PATTERN = /^(?:lattice-auto|pylon-(?!embedding)[a-z0-9-]*)$/;
+
+/**
+Lattice's API base URL, including the `/v1` the API's own documentation asks
+the operator to copy.
+*/
+export const LATTICE_DEFAULT_BASE_URL = "https://chat.lewd.win/v1";
+
+/**
 Whether a lifecycle request names a model served by the given provider.
 Preserve each provider's request normalization independently of routing.
 */

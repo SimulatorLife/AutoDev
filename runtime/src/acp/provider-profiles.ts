@@ -42,6 +42,14 @@ export interface AcpProviderIsolationSurface {
 
 export interface AcpProfileOptions {
     readonly provider: AcpProviderId;
+    /**
+  The AutoDev routing provider the turn was allocated to. It names the provider
+  an operator sees and decides which credentials the executor is handed;
+  `provider` names the executor program that runs the turn. Several routing
+  providers share one executor: MiniMax and Lattice are both served by the
+  MiniMax Code executor.
+  */
+    readonly routingProvider?: string;
     readonly role: string;
     readonly model: string;
     readonly cwd: string;
@@ -54,6 +62,10 @@ export interface AcpProfileOptions {
 
 export interface AcpProviderLaunchSpec {
     readonly provider: AcpProviderId;
+    /**
+  The AutoDev routing provider this turn was allocated to.
+  */
+    readonly routingProvider: string;
     readonly role: string;
     readonly model: string;
     readonly reasoningEffort?: string | null;
@@ -199,6 +211,7 @@ export function buildAcpProviderLaunchSpec(options: AcpProfileOptions): AcpProvi
         command,
         program,
         programArgs,
+        routingProvider: options.routingProvider?.trim() || options.provider,
         role: options.role,
         model: options.model,
         reasoningEffort: options.reasoningEffort ?? null,
@@ -327,6 +340,10 @@ export function buildAcpProviderLaunchSpec(options: AcpProfileOptions): AcpProvi
         case "mcode": {
             const mcodeHome = path.join(baseEnvironment.AUTODEV_HOME!, "providers", "mcode");
             const minimaxApiKey = resolveManagedSecret("MINIMAX_API_KEY", options.env);
+            // Lattice's key belongs to the Lattice provider alone: the executor
+            // reads it from its own environment only when a Lattice model is
+            // selected, so a MiniMax turn never carries it.
+            const latticeApiKey = options.routingProvider?.trim() === "lattice" ? resolveManagedSecret("LATTICE_API_KEY", options.env) : null;
             return {
                 ...sharedFields,
                 provider: "mcode",
@@ -338,7 +355,8 @@ export function buildAcpProviderLaunchSpec(options: AcpProfileOptions): AcpProvi
                     // here.
                     MINIMAX_DATA_DIR: mcodeHome,
                     MAVIS_REGION: MCODE_MANAGED_REGION.native,
-                    ...(minimaxApiKey && { MINIMAX_API_KEY: minimaxApiKey })
+                    ...(minimaxApiKey && { MINIMAX_API_KEY: minimaxApiKey }),
+                    ...(latticeApiKey && { LATTICE_API_KEY: latticeApiKey })
                 },
                 isolation: {
                     nativeTools: "runtime_permission_guard",

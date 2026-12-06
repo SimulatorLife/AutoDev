@@ -337,6 +337,7 @@ export const RUNTIME_MODULES = [
     "runtime/src/hooks/block-ccc-cli.ts",
     "runtime/src/hooks/role-sandbox.ts",
     "runtime/src/hooks/file-surface.ts",
+    "runtime/src/acp/mcode-model-value.ts",
     "runtime/src/acp/provider-profiles.ts",
     "runtime/src/xacpx/coordinator-journal.ts",
     "runtime/src/xacpx/discovery-probe.ts",

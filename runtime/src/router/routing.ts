@@ -35,6 +35,8 @@ import {
     CODEX_MODEL_PATTERN,
     COPILOT_DECLARED_MODEL_IDS,
     COPILOT_DEFAULT_MODEL,
+    LATTICE_DEFAULT_BASE_URL,
+    LATTICE_MODEL_PATTERN,
     MINIMAX_MODEL_PATTERN,
     OPENCLI_CHATGPT_MODEL_PATTERN,
     OPENCLI_GEMINI_MODEL_PATTERN
@@ -324,6 +326,16 @@ const DEFAULT_ROUTES: readonly ProviderRoute[] = [
         pattern: MINIMAX_MODEL_PATTERN,
         baseUrl: "acp://mcode",
         envKey: "MINIMAX_API_KEY"
+    },
+    {
+        // Lattice's OpenAI-compatible API, served through the same MiniMax
+        // Code executor as MiniMax: the executor holds the Lattice credential
+        // and the Lattice endpoint, so a Lattice turn runs as an ordinary
+        // MiniMax Code session against another provider's models.
+        provider: "lattice",
+        pattern: LATTICE_MODEL_PATTERN,
+        baseUrl: LATTICE_DEFAULT_BASE_URL,
+        envKey: "LATTICE_API_KEY"
     },
     // Separate AutoDev routes for the Antigravity model families, all served by
     // the `agy` ACP executor. quota-axi retains its own `agy` identity in the UI report.

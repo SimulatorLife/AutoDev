@@ -9,6 +9,7 @@ import {
     didRestoreProviderModelDiscoveryPersistence,
     discoverBridgeModels,
     discoverCodexModels,
+    discoverLatticeModels,
     discoverMiniMaxModels,
     opencliModelSource,
     parseAntigravityModelList,
@@ -177,6 +178,60 @@ test("MiniMax model discovery uses its authenticated read-only listing endpoint"
             authorization: "Bearer model-list-fixture-token"
         }
     ]);
+});
+
+test("Lattice model discovery reads the account's listing from the configured endpoint", async () => {
+    const requests: Array<{ url: string; authorization: string | undefined }> = [];
+    const models = await discoverLatticeModels({ LATTICE_API_KEY: "lattice-fixture-token" } as NodeJS.ProcessEnv, async (input, init) => {
+        requests.push({
+            url: String(input),
+            authorization: new Headers(init?.headers).get("authorization") ?? undefined
+        });
+        return Response.json({
+            object: "list",
+            data: [
+                { id: "lattice-auto", object: "model", owned_by: "lattice-auto", route: "local", cache_policy: "disabled" },
+                { id: "pylon-vega-gemma4", object: "model", owned_by: "lattice", route: "local" },
+                {
+                    id: "pylon-embeddinggemma-2-aerodimaris-q8",
+                    object: "model",
+                    output_modalities: ["embedding"]
+                }
+            ]
+        });
+    });
+    assert.deepEqual(models, [
+        { id: "lattice-auto", displayName: null },
+        { id: "pylon-vega-gemma4", displayName: null },
+        { id: "pylon-embeddinggemma-2-aerodimaris-q8", displayName: null }
+    ]);
+    assert.deepEqual(requests, [
+        {
+            url: "https://chat.lewd.win/v1/models",
+            authorization: "Bearer lattice-fixture-token"
+        }
+    ]);
+});
+
+test("Lattice model discovery refuses a missing credential before network access", async () => {
+    let isCalled = false;
+    await assert.rejects(
+        discoverLatticeModels({} as NodeJS.ProcessEnv, async () => {
+            isCalled = true;
+            return Response.json({ object: "list", data: [] });
+        }),
+        /LATTICE_API_KEY is not configured/u
+    );
+    assert.equal(isCalled, false);
+});
+
+test("Lattice model discovery refuses a malformed listing", async () => {
+    await assert.rejects(
+        discoverLatticeModels({ LATTICE_API_KEY: "fixture-token" } as NodeJS.ProcessEnv, async () =>
+            Response.json({ object: "list", data: [{ id: "invalid/id" }] })
+        ),
+        /invalid or duplicate model ID/u
+    );
 });
 
 test("each opencli provider discovers its own site's models from the shared bridge", async () => {

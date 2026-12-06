@@ -78,6 +78,20 @@ const ANTIGRAVITY_GEMINI = "antigravity-gemini";
 const ANTIGRAVITY_CLAUDE_GPT = "antigravity-claude-gpt";
 
 /**
+The Lattice models AutoDev routes to, with the model the provider serves by
+default.
+*/
+const LATTICE_MODELS = [
+    { id: "pylon-vega-gemma4", displayName: "Pylon Vega Gemma 4", isDefault: true },
+    { id: "pylon-vega-gemma4-12b", displayName: "Pylon Vega Gemma 4 12B", isDefault: false },
+    { id: "pylon-vega-gemma4-fast", displayName: "Pylon Vega Gemma 4 Fast", isDefault: false },
+    { id: "pylon-vega-qwen35-9b", displayName: "Pylon Vega Qwen 3.5 9B", isDefault: false },
+    { id: "pylon-vega-sharp-spark", displayName: "Pylon Vega Sharp Spark", isDefault: false },
+    { id: "pylon-dsv41-flash-1017-maveros", displayName: "Pylon DSv4.1 Flash 1017 (Maveros)", isDefault: false },
+    { id: "lattice-auto", displayName: "Lattice Auto", isDefault: false }
+] as const;
+
+/**
 Canonical AutoDev providers to register into OpenLIT.
 */
 export function getAutoDevelopmentProviders(): ProviderCatalogEntry[] {
@@ -136,6 +150,14 @@ export function getAutoDevelopmentProviders(): ProviderCatalogEntry[] {
             providerId: OPENCLI_GEMINI,
             displayName: "Gemini (opencli)",
             description: "Gemini web chat driven through opencli and the signed-in browser",
+            requiresVault: false,
+            configSchema: DEFAULT_CONFIG_SCHEMA,
+            isDefault: true
+        },
+        {
+            providerId: "lattice",
+            displayName: "Lattice",
+            description: "Lattice chat models served through the local MiniMax Code executor",
             requiresVault: false,
             configSchema: DEFAULT_CONFIG_SCHEMA,
             isDefault: true
@@ -380,6 +402,24 @@ export function getAutoDevelopmentModels(): ModelCatalogEntry[] {
             capabilities: ["chat", "tools"],
             isDefault: false
         },
+
+        // Lattice: its published allowance rates are its cash rate card's
+        // rates, so every Lattice model is priced at them. Lattice's listing
+        // advertises no per-model context window, so the catalogue records the
+        // 128K window the model families it serves are published with.
+        ...LATTICE_MODELS.map((model) => ({
+            provider: "lattice",
+            modelId: model.id,
+            displayName: model.displayName,
+            modelType: "chat" as const,
+            contextWindow: 131_072,
+            inputPricePerMToken: 0.15,
+            outputPricePerMToken: 0.5,
+            cacheReadPricePerMToken: 0.03,
+            cacheCreationPricePerMToken: 0,
+            capabilities: ["chat", "tools"],
+            isDefault: model.isDefault
+        })),
 
         // Copilot
         {

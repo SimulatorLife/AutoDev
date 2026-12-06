@@ -42,6 +42,7 @@ import {
     SIGN_IN_REQUIRED_FAILURE_CLASS
 } from "@simulatorlife/autodev-core";
 import { isPathWithin } from "@simulatorlife/autodev-data/files";
+import { selectMcodeModelValue } from "@simulatorlife/autodev-runtime/acp/mcode-model-value";
 import { type AcpProviderLaunchSpec, buildAcpProviderLaunchSpec } from "@simulatorlife/autodev-runtime/acp/provider-profiles";
 import { agentActivity, type AgentActivityTracker } from "@simulatorlife/autodev-runtime/agents";
 import { evaluateOrchestratorToolCall } from "@simulatorlife/autodev-runtime/agents/orchestrator-policy";
@@ -826,7 +827,7 @@ async function defaultAcpTransportFactory(launch: AcpProviderLaunchSpec, receipt
             : null
         : resolveCommandOnPath(launch.command, launch.env ?? process.env);
     if (!resolvedExecutable) {
-        throw new ExecutorStartFailure(`ACP executor '${launch.command}' for provider '${launch.provider}' is not installed.`);
+        throw new ExecutorStartFailure(`ACP executor '${launch.command}' for provider '${launch.routingProvider}' is not installed.`);
     }
     if (receipt === undefined) {
         const executor = await startExecutor(launch);
@@ -1053,16 +1054,13 @@ function hasAcpOptionValue(candidate: SessionConfigOption | undefined, value: st
 /**
 MiniMax Code advertises each model as `m:<vendor>:<model id>:v:<variant>`
 (`m:minimax:MiniMax-M3.1-Flash:v:thinking`), not by the model id the Router
-allocates. The value for an allocated model is the one already selected when
-it names that model (the launch override selected it), otherwise its
-thinking variant, then any variant of it.
+allocates, and a model it offers without a variant as `m:<vendor>:<model id>:u`.
+The value for an allocated model is the one already selected when it names that
+model, otherwise its thinking variant, then any variant of it.
 */
-const MCODE_MODEL_VALUE_PATTERN = /^m:[^:]+:(.+):v:[^:]*$/u;
-
 function mcodeModelValue(candidate: SessionConfigOption | undefined, model: string): string | undefined {
-    const variants = acpOptionValues(candidate).filter((value) => MCODE_MODEL_VALUE_PATTERN.exec(value)?.[1] === model);
     const current = candidate?.type === "select" ? candidate.currentValue : undefined;
-    return variants.find((value) => value === current) ?? variants.find((value) => value.endsWith(":v:thinking")) ?? variants[0];
+    return selectMcodeModelValue(acpOptionValues(candidate), current, model);
 }
 
 function isAcpOptionValueSelected(candidate: SessionConfigOption | undefined, value: string): boolean {
@@ -1247,7 +1245,7 @@ async function connectLiveAcpSession(
             failureClass ??= "unavailable";
         }
         recordXacpxStartupAttempt({
-            provider: launch.provider,
+            provider: launch.routingProvider,
             model: launch.model,
             sessionId: request.sessionId,
             stage: "transport",
@@ -1329,7 +1327,7 @@ async function connectLiveAcpSession(
             await disposeAcpTransport(transport, connection, undefined, error);
         } catch (cleanupError) {
             recordXacpxStartupAttempt({
-                provider: launch.provider,
+                provider: launch.routingProvider,
                 model: launch.model,
                 sessionId: request.sessionId,
                 stage,
@@ -1343,7 +1341,7 @@ async function connectLiveAcpSession(
         // is a safe pre-work rejection, not an uncertain or replayed turn.
         if (kind === "deadline") {
             recordXacpxStartupAttempt({
-                provider: launch.provider,
+                provider: launch.routingProvider,
                 model: launch.model,
                 sessionId: request.sessionId,
                 stage,
@@ -1362,7 +1360,7 @@ async function connectLiveAcpSession(
         const isPrePromptFallback = kind !== "cancelled";
         const effectiveFailureClass = kind === "cancelled" ? "cancelled" : (diagnostic?.failureClass ?? (isPrePromptFallback ? "unavailable" : null));
         recordXacpxStartupAttempt({
-            provider: launch.provider,
+            provider: launch.routingProvider,
             model: launch.model,
             sessionId: request.sessionId,
             stage,
@@ -2237,6 +2235,7 @@ export class XacpxSessionManager {
             allocation,
             launch: buildAcpProviderLaunchSpec({
                 provider: acpProvider,
+                routingProvider: chosen.provider,
                 role,
                 model: chosen.model,
                 cwd,

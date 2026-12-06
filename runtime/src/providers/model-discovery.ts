@@ -346,18 +346,18 @@ async function boundedResponseText(response: Response, limitBytes: number): Prom
     ).toString("utf8");
 }
 
-function parseOpenAiModelList(payload: unknown): readonly ProviderModelDiscoveryItem[] {
+function parseOpenAiModelList(payload: unknown, label: string): readonly ProviderModelDiscoveryItem[] {
     if (!payload || typeof payload !== "object" || Array.isArray(payload) || !Array.isArray((payload as { data?: unknown }).data)) {
-        throw new Error("MiniMax model-list response did not contain a model list.");
+        throw new Error(`${label} model-list response did not contain a model list.`);
     }
     const entries = (payload as { data: unknown[] }).data;
     if (entries.length > MAX_DISCOVERED_MODELS) {
-        throw new Error("MiniMax model list exceeded the model-count bound.");
+        throw new Error(`${label} model list exceeded the model-count bound.`);
     }
     const seen = new Set<string>();
     return entries.map((entry) => {
         if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
-            throw new Error("MiniMax model list contained an invalid entry.");
+            throw new Error(`${label} model list contained an invalid entry.`);
         }
         const candidate = entry as Record<string, unknown>;
         const id = candidate.id;
@@ -368,7 +368,7 @@ function parseOpenAiModelList(payload: unknown): readonly ProviderModelDiscovery
             seen.has(id) ||
             (displayName !== undefined && (typeof displayName !== "string" || displayName.length > DISPLAY_NAME_LIMIT))
         ) {
-            throw new Error("MiniMax model list contained an invalid or duplicate model ID.");
+            throw new Error(`${label} model list contained an invalid or duplicate model ID.`);
         }
         seen.add(id);
         return {
@@ -404,13 +404,72 @@ export async function discoverMiniMaxModels(
         if (error instanceof Error && error.message.includes(SIZE_BOUND_MESSAGE)) throw error;
         throw new Error("MiniMax model-list API returned invalid JSON.");
     }
-    return parseOpenAiModelList(payload);
+    return parseOpenAiModelList(payload, "MiniMax");
 }
 
 function minimaxModelAdapter(environment: NodeJS.ProcessEnv = process.env, fetchImpl: typeof fetch = fetch): ProviderModelDiscoveryAdapter {
     return {
         source: "MiniMax GET /v1/models",
         discover: (signal) => discoverMiniMaxModels(environment, fetchImpl, signal)
+    };
+}
+
+/**
+The Lattice model list for the account's key.
+
+Lattice's listing is the account's own model set: `GET /models` on the
+operator's base URL answers with the models that key can run, in the same
+OpenAI-shaped `data[]` form the API documents for `/models`. The endpoint
+carries the `/v1` the base URL already ends with, so the listing is read from
+the route's own base URL rather than a second copy of it.
+*/
+export async function discoverLatticeModels(
+    environment: NodeJS.ProcessEnv = process.env,
+    fetchImpl: typeof fetch = fetch,
+    parentSignal?: AbortSignal
+): Promise<readonly ProviderModelDiscoveryItem[]> {
+    const apiKey = resolveManagedSecret("LATTICE_API_KEY", environment);
+    if (!apiKey) {
+        throw new Error("LATTICE_API_KEY is not configured for model discovery.");
+    }
+    const baseUrl = latticeRouteBaseUrl();
+    if (baseUrl === null) {
+        throw new Error("Lattice has no configured route for model discovery.");
+    }
+    const timeout = AbortSignal.timeout(PROVIDER_API_DISCOVERY_TIMEOUT_MS);
+    const signal = parentSignal === undefined ? timeout : AbortSignal.any([parentSignal, timeout]);
+    const response = await fetchImpl(`${baseUrl.replace(TRAILING_SLASH_PATTERN, "")}/models`, {
+        method: "GET",
+        headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" },
+        signal
+    });
+    if (!response.ok) {
+        throw new Error(`Lattice model-list API returned HTTP ${response.status}.`);
+    }
+    let payload: unknown;
+    try {
+        payload = JSON.parse(await boundedResponseText(response, MAX_HTTP_RESPONSE_BYTES)) as unknown;
+    } catch (error) {
+        if (error instanceof Error && error.message.includes(SIZE_BOUND_MESSAGE)) throw error;
+        throw new Error("Lattice model-list API returned invalid JSON.", { cause: error });
+    }
+    return parseOpenAiModelList(payload, "Lattice");
+}
+
+/**
+The Lattice base URL the Router routes to, or null when no Lattice route is
+configured. The routing configuration owns the endpoint, so the listing is read
+from the same place the turns go.
+*/
+export function latticeRouteBaseUrl(): string | null {
+    const route = ROUTES.find((candidate) => candidate.provider === "lattice");
+    return route ? route.baseUrl : null;
+}
+
+function latticeModelAdapter(environment: NodeJS.ProcessEnv = process.env, fetchImpl: typeof fetch = fetch): ProviderModelDiscoveryAdapter {
+    return {
+        source: "Lattice GET /models",
+        discover: (signal) => discoverLatticeModels(environment, fetchImpl, signal)
     };
 }
 
@@ -458,7 +517,7 @@ export async function discoverBridgeModels(
         if (error instanceof Error && error.message.includes(SIZE_BOUND_MESSAGE)) throw error;
         throw new Error(`${source.label} bridge model list returned invalid JSON.`);
     }
-    const models = parseOpenAiModelList(payload);
+    const models = parseOpenAiModelList(payload, source.label);
     const prefix = source.modelPrefix;
     return prefix === undefined ? models : models.filter((model) => model.id.startsWith(prefix));
 }
@@ -668,6 +727,7 @@ function defaultAdapters(): Readonly<Record<string, ProviderModelDiscoveryAdapte
     return {
         ...createAntigravityModelDiscoveryAdapters(),
         minimax: minimaxModelAdapter(),
+        lattice: latticeModelAdapter(),
         codex: codexModelAdapter(),
         claude: claudeModelAdapter(),
         ...Object.fromEntries(OPENCLI_PROVIDERS.map((provider) => [provider, bridgeModelAdapter(opencliModelSource(provider))]))

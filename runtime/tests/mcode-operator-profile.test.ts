@@ -24,6 +24,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
+import { parse } from "yaml";
+
 import {
     enrollMcodeOperatorProfile,
     MCODE_GLOBAL_INSTRUCTIONS_MAX_BYTES,
@@ -122,14 +124,14 @@ function seedOperatorProfile(fixture: Fixture): void {
     writeFileSync(path.join(profile, "hooks.json"), `${JSON.stringify({ enabled: true, hooks: { PreToolUse: [OPERATOR_HOOK] } })}\n`);
 }
 
-function enroll(fixture: Fixture, isCheck = false) {
+function enroll(fixture: Fixture, isCheck = false, artifacts: McodeProfileArtifacts = artifactsFor(fixture.home)) {
     return enrollMcodeOperatorProfile({
         repositoryRoot: REPO_ROOT,
         managedProfileDirectory: fixture.managedProfile,
         enrollmentRecord: fixture.record,
         home: fixture.home,
         check: isCheck,
-        artifacts: artifactsFor(fixture.home)
+        artifacts
     });
 }
 
@@ -187,8 +189,21 @@ test("enrollment adds the canonical projection and preserves operator state", ()
         assert.ok(Object.keys(artifacts.mcpServers).includes("xacpx"), "canonical orchestrator gateway MCPs include xacpx");
         assert.ok(!Object.hasOwn(artifacts.mcpServers, "playtest"), "run-scoped playtest MCP is never enrolled in standalone mcp.json");
 
-        // Model configuration and credentials remain untouched.
-        assert.equal(readFileSync(path.join(profile, "config.yaml"), "utf8"), "defaultModel: minimax/MiniMax-M3\n");
+        // The operator's own model configuration is preserved, and AutoDev's
+        // Lattice provider is enrolled beside it: the credential stays a
+        // reference the executor resolves, never a stored key.
+        const config = parse(readFileSync(path.join(profile, "config.yaml"), "utf8")) as Record<string, unknown>;
+        assert.equal(config.defaultModel, "minimax/MiniMax-M3");
+        const lattice = (config.custom_provider as Record<string, Record<string, unknown>>).lattice;
+        assert.ok(lattice, "the Lattice provider is enrolled");
+        assert.equal(lattice.api, "openai-completions");
+        assert.equal((lattice.options as Record<string, unknown>).baseURL, "https://chat.lewd.win/v1");
+        assert.equal((lattice.options as Record<string, unknown>).apiKey, "${LATTICE_API_KEY}");
+        assert.ok(artifacts.latticeProvider, "the canonical sources offer a Lattice provider");
+        assert.deepEqual(
+            Object.keys(lattice.models as Record<string, unknown>),
+            artifacts.latticeProvider?.models.map((model) => model.id)
+        );
         assert.equal(readFileSync(path.join(profile, "auth", "token"), "utf8"), "secret\n");
     });
 });
@@ -249,6 +264,49 @@ test("enrollment is idempotent and reports drift in check mode", () => {
             `${JSON.stringify({ enabled: true, hooks: { PreToolUse: [OPERATOR_HOOK] } })}\n`
         );
         assert.deepEqual(enroll(fixture, true).drifted, [path.join(fixture.operatorProfile, "hooks.json")]);
+    });
+});
+
+test("an operator's own Lattice provider is reported and left untouched", () => {
+    withFixture((fixture) => {
+        seedOperatorProfile(fixture);
+        const operatorLattice = [
+            "defaultModel: minimax/MiniMax-M3",
+            "custom_provider:",
+            "  lattice:",
+            "    name: My own Lattice",
+            "    kind: custom",
+            "    enabled: true",
+            "    api: openai-completions",
+            "    options:",
+            "      apiKey: operator-key",
+            "      baseURL: https://operator.example/v1",
+            "    models:",
+            "      pylon-vega-gemma4:",
+            "        reasoning: false",
+            ""
+        ].join("\n");
+        writeFileSync(path.join(fixture.operatorProfile, "config.yaml"), operatorLattice);
+        const result = enroll(fixture);
+        assert.equal(result.conflicts.length, 1);
+        assert.match(result.conflicts[0] ?? "", /lattice/iu);
+        assert.equal(readFileSync(path.join(fixture.operatorProfile, "config.yaml"), "utf8"), operatorLattice);
+    });
+});
+
+test("the Lattice provider is retired when the canonical sources no longer offer it", () => {
+    withFixture((fixture) => {
+        seedOperatorProfile(fixture);
+        enroll(fixture);
+        const configPath = path.join(fixture.operatorProfile, "config.yaml");
+        assert.ok(readFileSync(configPath, "utf8").includes("lattice:"), "the provider is enrolled first");
+
+        const withoutLattice: McodeProfileArtifacts = { ...artifactsFor(fixture.home), latticeProvider: null };
+        const result = enroll(fixture, false, withoutLattice);
+        assert.deepEqual(result.conflicts, []);
+        const retired = readFileSync(configPath, "utf8");
+        assert.ok(!retired.includes("lattice:"), "AutoDev's own provider block is retired");
+        assert.ok(retired.includes("defaultModel: minimax/MiniMax-M3"), "the operator's own configuration is kept");
     });
 });
 

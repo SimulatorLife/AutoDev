@@ -26,6 +26,11 @@ export interface ExecutorLaunch {
     readonly cwd: string;
     readonly command: string;
     readonly provider: string;
+    /**
+  The AutoDev routing provider the turn was allocated to. The executor
+  identity is `provider`; this names the provider an operator reads.
+  */
+    readonly routingProvider: string;
 }
 
 /** Optional diagnostic descriptor is separate from the settlement receipt.
@@ -124,7 +129,7 @@ export class ExecutorCleanupFailure extends Error {
 
 async function startedExecutor(launch: ExecutorLaunch): Promise<ChildProcess> {
     if (!path.isAbsolute(launch.program)) {
-        throw new ExecutorStartFailure(`ACP executor '${launch.command}' for provider '${launch.provider}' is not installed.`);
+        throw new ExecutorStartFailure(`ACP executor '${launch.command}' for provider '${launch.routingProvider}' is not installed.`);
     }
     // The gate itself runs only trusted Runtime code with no provider
     // environment. Establish ownership of its PID before it can exec the
@@ -138,8 +143,8 @@ async function startedExecutor(launch: ExecutorLaunch): Promise<ChildProcess> {
         const code = (error as NodeJS.ErrnoException).code;
         throw new ExecutorStartFailure(
             code === "ENOENT"
-                ? `ACP executor '${launch.command}' for provider '${launch.provider}' is not installed.`
-                : `ACP executor '${launch.command}' for provider '${launch.provider}' is not executable.`,
+                ? `ACP executor '${launch.command}' for provider '${launch.routingProvider}' is not installed.`
+                : `ACP executor '${launch.command}' for provider '${launch.routingProvider}' is not executable.`,
             { cause: error }
         );
     }
@@ -156,8 +161,8 @@ async function startedExecutor(launch: ExecutorLaunch): Promise<ChildProcess> {
         const code = (error as NodeJS.ErrnoException).code;
         throw new ExecutorStartFailure(
             code === "ENOENT"
-                ? `ACP executor '${launch.command}' for provider '${launch.provider}' is not installed.`
-                : `ACP executor '${launch.command}' for provider '${launch.provider}' could not start (${code ?? "unknown error"}).`,
+                ? `ACP executor '${launch.command}' for provider '${launch.routingProvider}' is not installed.`
+                : `ACP executor '${launch.command}' for provider '${launch.routingProvider}' could not start (${code ?? "unknown error"}).`,
             { cause: error }
         );
     }
@@ -186,7 +191,7 @@ export async function startExecutor(
         throw new ExecutorStartFailure("ACP launch cancelled before spawning.");
     }
     if (!path.isAbsolute(launch.program)) {
-        throw new ExecutorStartFailure(`ACP executor '${launch.command}' for provider '${launch.provider}' is not installed.`);
+        throw new ExecutorStartFailure(`ACP executor '${launch.command}' for provider '${launch.routingProvider}' is not installed.`);
     }
     let payload: string;
     try {

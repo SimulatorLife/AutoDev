@@ -23,6 +23,7 @@ Secrets managed through macOS Keychain by AutoDev.
 */
 export const KEYCHAIN_SECRET_NAMES = [
     "MINIMAX_API_KEY",
+    "LATTICE_API_KEY",
     "CONTEXT7_API_KEY",
     "GOOGLE_DEVELOPER_KNOWLEDGE_API_KEY",
     "AUTODEV_CHATGPT_TUNNEL_API_KEY"

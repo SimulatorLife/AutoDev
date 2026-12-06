@@ -69,6 +69,11 @@
       "baseUrl": "acp://copilot",
       "envKey": null
     },
+    "lattice": {
+      "pattern": "^(?:lattice-auto|pylon-(?!embedding)[a-z0-9-]*)$",
+      "baseUrl": "https://chat.lewd.win/v1",
+      "envKey": "LATTICE_API_KEY"
+    },
     "opencli-chatgpt": {
       "pattern": "^opencli-chatgpt-[a-z0-9][a-z0-9.-]*$",
       "baseUrl": "http://127.0.0.1:4004/v1",
@@ -126,6 +131,15 @@
       "links": {
         "usage": "https://platform.minimax.io/console/usage",
         "documentation": "https://platform.minimax.io/docs/guides/text-generation"
+      }
+    },
+    "lattice": {
+      "models": {
+        "smart": "pylon-dsv41-flash-1017-maveros",
+        "default": "pylon-vega-gemma4"
+      },
+      "links": {
+        "documentation": "https://chat.lewd.win/docs"
       }
     },
     "copilot": {

@@ -17,6 +17,7 @@ const PROVIDER_CATALOGUES = {
     "antigravity-gemini": "config/catalogs/antigravity-gemini-model-catalog.json",
     "antigravity-claude-gpt": "config/catalogs/antigravity-claude-gpt-model-catalog.json",
     claude: "config/catalogs/claude-model-catalog.json",
+    lattice: "config/catalogs/lattice-model-catalog.json",
     minimax: "config/catalogs/minimax-model-catalog.json",
     "opencli-chatgpt": "config/catalogs/opencli-chatgpt-model-catalog.json",
     "opencli-gemini": "config/catalogs/opencli-gemini-model-catalog.json"

@@ -643,6 +643,11 @@
       "delegation": "xacpx",
       "mcpIngress": "local"
     },
+    "lattice": {
+      "permissionMode": "upstream",
+      "delegation": "xacpx",
+      "mcpIngress": "local"
+    },
     "mcode": {
       "permissionMode": "configured",
       "delegation": "xacpx",

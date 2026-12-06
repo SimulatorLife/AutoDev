@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./acp/mcode-model-value": "./src/acp/mcode-model-value.ts",
     "./acp/provider-profiles": "./src/acp/provider-profiles.ts",
     "./agents": "./src/agents/index.ts",
     "./agents/orchestrator-policy": "./src/agents/orchestrator-policy.ts",

@@ -65,6 +65,7 @@ import path from "node:path";
 import { arePathsOverlapping, atomicWriteSync } from "@simulatorlife/autodev-data/files";
 import { MCODE_MANAGED_REGION } from "@simulatorlife/autodev-runtime/shared/acp-executors";
 import { CANONICAL_TO_MCODE_TOOL_NAMES } from "@simulatorlife/autodev-runtime/shared/tool-names";
+import { parseDocument } from "yaml";
 
 import { isRecord } from "../shared/core-contract.ts";
 import { runRulesyncGenerate } from "./runtime-files.ts";
@@ -74,6 +75,7 @@ const PROFILE_INSTRUCTIONS_FILE = "AGENTS.md";
 const PROFILE_HOOKS_FILE = "hooks.json";
 const PROFILE_PERMISSION_FILE = "permission.json";
 const PROFILE_MCP_FILE = "mcp.json";
+const PROFILE_CONFIG_FILE = "config.yaml";
 const OBSOLETE_PROFILE_FILES = ["permissions.json", "mcp.json"] as const;
 const MCODE_AUTH_DIRECTORY = "auth";
 const EXECUTION_CONTRACT_RELATIVE = path.join("config", "execution-contract.json");
@@ -133,6 +135,43 @@ export interface McodeGatewayMcpEntry {
     readonly args: readonly ["-lc", string];
 }
 
+/**
+The MiniMax Code custom provider id AutoDev enrolls Lattice under.
+*/
+const LATTICE_PROVIDER_ID = "lattice";
+
+/**
+One Lattice model, as the MiniMax Code executor is told about it.
+*/
+export interface McodeLatticeModel {
+    readonly id: string;
+    readonly displayName: string;
+    /**
+  Whether the model takes a thinking control. Lattice's chat API documents no
+  reasoning-effort parameter, so a model that offers no effort level beyond
+  "none" is declared without thinking.
+  */
+    readonly reasoning: boolean;
+}
+
+/**
+The Lattice provider the MiniMax Code executor runs Lattice models through.
+
+Lattice serves an OpenAI-compatible chat API, so the executor runs it as a
+custom provider: the endpoint, the models AutoDev routes to it, and the name of
+the environment variable that carries the key. The key itself is never written
+here: the configuration holds the `${NAME}` reference and the executor resolves
+it from its own environment when a Lattice model is selected.
+*/
+export interface McodeLatticeProvider {
+    readonly providerId: string;
+    readonly name: string;
+    readonly api: "openai-completions";
+    readonly baseUrl: string;
+    readonly apiKeyEnvironment: string;
+    readonly models: readonly McodeLatticeModel[];
+}
+
 export interface McodeProfileArtifacts {
     readonly agentsMd: string;
     /**
@@ -149,6 +188,11 @@ export interface McodeProfileArtifacts {
   ACP profile.
   */
     readonly mcpServers: Readonly<Record<string, McodeGatewayMcpEntry>>;
+    /**
+  The Lattice provider to enroll into the operator's model configuration, or
+  null when the routing configuration declares no Lattice route.
+  */
+    readonly latticeProvider: McodeLatticeProvider | null;
     readonly hooksJson: string;
     readonly permissionJson: string;
 }
@@ -360,6 +404,81 @@ function renderOperatorGatewayMcpServers(repositoryRoot: string): Readonly<Recor
 }
 
 /**
+Read one canonical JSON document from the repository, or null when it is
+absent or unreadable.
+*/
+function readCanonicalJson(repositoryRoot: string, relativePath: string): unknown {
+    const filePath = path.join(repositoryRoot, relativePath);
+    if (!existsSync(filePath)) return null;
+    try {
+        return JSON.parse(readFileSync(filePath, "utf8")) as unknown;
+    } catch {
+        return null;
+    }
+}
+
+/**
+Whether a catalogued model takes a thinking control.
+
+Lattice's API documents no reasoning-effort control, so a model is treated as
+taking one only when its catalogue entry names an effort level other than
+`none`.
+*/
+function hasReasoningControl(model: Record<string, unknown>): boolean {
+    const levels = Array.isArray(model.supported_reasoning_levels) ? model.supported_reasoning_levels : [];
+    return levels.some(
+        (level) => isRecord(level) && typeof level.effort === "string" && level.effort.trim() !== "" && level.effort.trim() !== "none"
+    );
+}
+
+/**
+The Lattice models the catalogue owns, rendered for the MiniMax Code custom
+provider block.
+*/
+function renderLatticeModels(catalog: unknown): McodeLatticeModel[] {
+    const catalogModels = isRecord(catalog) && Array.isArray(catalog.models) ? catalog.models : [];
+    const models: McodeLatticeModel[] = [];
+    for (const model of catalogModels) {
+        if (!isRecord(model)) continue;
+        const id = typeof model.slug === "string" ? model.slug.trim() : "";
+        if (!id) continue;
+        const displayName = typeof model.display_name === "string" ? model.display_name.trim() : "";
+        models.push({ id, displayName: displayName || id, reasoning: hasReasoningControl(model) });
+    }
+    return models;
+}
+
+/**
+The Lattice provider AutoDev offers, rendered from the canonical sources.
+
+The routing configuration owns the endpoint and the name of the environment
+variable that carries the key; the model catalogue owns the models, their
+display names and whether they take a thinking control. Nothing here repeats a
+model name or an endpoint that another document already owns.
+*/
+export function renderLatticeProvider(repositoryRoot: string): McodeLatticeProvider | null {
+    const routing = readCanonicalJson(repositoryRoot, path.join("config", "model-routing.json"));
+    const routes = isRecord(routing) && isRecord(routing.routes) ? routing.routes : null;
+    const route = routes && isRecord(routes.lattice) ? routes.lattice : null;
+    if (!route) return null;
+    const baseUrl = typeof route.baseUrl === "string" ? route.baseUrl.trim() : "";
+    const apiKeyEnvironment = typeof route.envKey === "string" ? route.envKey.trim() : "";
+    if (!baseUrl || !apiKeyEnvironment) return null;
+
+    const catalog = readCanonicalJson(repositoryRoot, path.join("config", "catalogs", "lattice-model-catalog.json"));
+    const models = renderLatticeModels(catalog);
+    if (models.length === 0) return null;
+    return {
+        providerId: LATTICE_PROVIDER_ID,
+        name: "Lattice",
+        api: "openai-completions",
+        baseUrl,
+        apiKeyEnvironment,
+        models
+    };
+}
+
+/**
 Render the MiniMax Code profile artifacts from the canonical `.rulesync/`
 sources through stock RuleSync targets.
 */
@@ -388,6 +507,7 @@ export function renderMcodeProfileArtifacts(options: { readonly repositoryRoot: 
             hooks: mcodeHooks,
             deny,
             mcpServers,
+            latticeProvider: renderLatticeProvider(repositoryRoot),
             hooksJson: `${JSON.stringify({ enabled: true, hooks: mcodeHooks }, null, 2)}\n`,
             permissionJson: renderPermissionDocument(deny)
         };
@@ -654,6 +774,13 @@ interface OperatorEnrollmentRecord {
     readonly hooks: Readonly<Record<string, readonly string[]>>;
     readonly deny: readonly string[];
     readonly mcpServers: Readonly<Record<string, string>>;
+    /**
+    The MiniMax Code custom provider blocks AutoDev wrote into the operator's
+    model configuration, keyed by provider id, each as the stable JSON AutoDev
+    wrote. A block that still matches its record is AutoDev's own and may be
+    updated or retired; one that does not is the operator's.
+    */
+    readonly providers: Readonly<Record<string, string>>;
 }
 
 export interface McodeOperatorEnrollmentResult {
@@ -688,7 +815,8 @@ function readEnrollmentRecord(recordPath: string): OperatorEnrollmentRecord {
         version: 1,
         hooks: {},
         deny: [],
-        mcpServers: {}
+        mcpServers: {},
+        providers: {}
     };
     const text = readOptionalText(recordPath);
     if (text === null) return empty;
@@ -698,7 +826,8 @@ function readEnrollmentRecord(recordPath: string): OperatorEnrollmentRecord {
         parsed.version !== 1 ||
         !isRecord(parsed.hooks) ||
         !Array.isArray(parsed.deny) ||
-        (parsed.mcpServers !== undefined && !isRecord(parsed.mcpServers))
+        (parsed.mcpServers !== undefined && !isRecord(parsed.mcpServers)) ||
+        (parsed.providers !== undefined && !isRecord(parsed.providers))
     ) {
         throw new Error(`The MiniMax Code operator enrollment record is not in the expected shape: ${recordPath}`);
     }
@@ -714,11 +843,18 @@ function readEnrollmentRecord(recordPath: string): OperatorEnrollmentRecord {
             if (typeof entry === "string") mcpServers[server] = entry;
         }
     }
+    const providers: Record<string, string> = {};
+    if (isRecord(parsed.providers)) {
+        for (const [provider, entry] of Object.entries(parsed.providers)) {
+            if (typeof entry === "string") providers[provider] = entry;
+        }
+    }
     return {
         version: 1,
         hooks,
         deny: parsed.deny.filter((entry) => typeof entry === "string"),
-        mcpServers
+        mcpServers,
+        providers
     };
 }
 
@@ -736,6 +872,42 @@ export function mergeOperatorInstructions(current: string | null, canonicalRules
         return current.replace(OPERATOR_RULES_BLOCK, () => block);
     }
     return `${current.trimEnd()}\n\n${block}`;
+}
+
+/**
+Enroll the canonical hooks into the operator's hook configuration.
+
+The canonical hooks are enrolled only when the operator's configuration can
+carry them: a document that disables user hooks, or one that holds operator
+hooks that are not enabled, is reported as a conflict and left alone. The
+recorded hooks are returned when the enrollment happened and null when it did
+not, so a part that was not enrolled keeps its previous record and AutoDev's
+former contribution can still be retired once the conflict is resolved.
+*/
+function mergeOperatorHooksFile(options: {
+    readonly hooksPath: string;
+    readonly hooksDocument: Record<string, unknown> | null;
+    readonly artifacts: McodeProfileArtifacts;
+    readonly record: OperatorEnrollmentRecord;
+    readonly conflicts: string[];
+    readonly files: Array<readonly [string, string]>;
+}): Readonly<Record<string, readonly string[]>> | null {
+    const { hooksDocument, hooksPath, artifacts, record, conflicts, files } = options;
+    if (hooksDocument === null) return null;
+    const hasOperatorGroups =
+        isRecord(hooksDocument.hooks) && Object.values(hooksDocument.hooks).some((groups) => Array.isArray(groups) && groups.length > 0);
+    if (hooksDocument.enabled === false) {
+        conflicts.push(`${hooksPath} disables user hooks ("enabled": false); the canonical hooks were not enrolled`);
+        return null;
+    }
+    if (hasOperatorGroups && hooksDocument.enabled !== true) {
+        conflicts.push(
+            `${hooksPath} holds operator hooks that are not enabled; enabling user hooks for the canonical hooks would also enable them, so it was left unchanged`
+        );
+        return null;
+    }
+    files.push([hooksPath, formatJson(mergeOperatorHooks(hooksDocument, artifacts.hooks, record))]);
+    return Object.fromEntries(Object.entries(artifacts.hooks).map(([event, groups]) => [event, Array.isArray(groups) ? groups.map(stableJson) : []]));
 }
 
 /**
@@ -768,6 +940,104 @@ function mergeOperatorHooks(
         if (groups.length > 0) merged[event] = groups;
     }
     return { ...current, enabled: true, hooks: merged };
+}
+
+/**
+The MiniMax Code custom provider block AutoDev writes for one provider, in the
+shape MiniMax Code reads.
+
+The credential is written as the `${NAME}` reference MiniMax Code resolves from
+its own environment at request time, so no key is ever stored in the operator's
+configuration.
+*/
+function customProviderBlock(provider: McodeLatticeProvider): Record<string, unknown> {
+    return {
+        name: provider.name,
+        kind: "custom",
+        enabled: true,
+        api: provider.api,
+        options: {
+            apiKey: `\${${provider.apiKeyEnvironment}}`,
+            baseURL: provider.baseUrl,
+            authMode: "api-key"
+        },
+        models: Object.fromEntries(
+            provider.models.map((model) => [
+                model.id,
+                {
+                    name: model.displayName,
+                    reasoning: model.reasoning,
+                    tool_call: true
+                }
+            ])
+        )
+    };
+}
+
+/**
+Reconcile AutoDev's Lattice provider with the operator's MiniMax Code model
+configuration.
+
+The operator's file is YAML and belongs to the operator, so the document is
+edited in place: every other key, comment and ordering is kept, and only
+AutoDev's own provider block is written. A block the operator owns -- one
+AutoDev did not write, or one the operator changed after AutoDev wrote it --
+is reported as a conflict and left untouched. A block AutoDev wrote and the
+routing configuration no longer offers is retired.
+*/
+function mergeOperatorLatticeProvider(
+    configPath: string,
+    current: string | null,
+    canonical: McodeLatticeProvider | null,
+    record: OperatorEnrollmentRecord,
+    conflicts: string[]
+): {
+    readonly text: string | null;
+    readonly recorded: string | null;
+} {
+    const providerId = canonical?.providerId ?? LATTICE_PROVIDER_ID;
+    const previous = record.providers[providerId] ?? null;
+    let document;
+    try {
+        document = parseDocument(current ?? "");
+    } catch {
+        conflicts.push(`${configPath} is not valid YAML; the Lattice provider was not enrolled`);
+        return { text: null, recorded: previous };
+    }
+    const customProviders = document.get("custom_provider");
+    if (customProviders !== undefined && customProviders !== null && !isRecord(customProviders)) {
+        conflicts.push(`${configPath} has a non-object "custom_provider" field; the Lattice provider was not enrolled`);
+        return { text: null, recorded: previous };
+    }
+    const existing = document.getIn(["custom_provider", providerId]);
+    const canonicalBlock = canonical === null ? null : customProviderBlock(canonical);
+
+    if (canonicalBlock === null) {
+        // AutoDev no longer offers the provider: its own block is retired, and
+        // a block the operator owns is left alone.
+        if (existing === undefined || existing === null || previous === null || stableJson(existing) !== previous) {
+            return { text: null, recorded: null };
+        }
+        document.deleteIn(["custom_provider", providerId]);
+        return { text: document.toString(), recorded: null };
+    }
+
+    const canonicalKey = stableJson(canonicalBlock);
+    if (existing !== undefined && existing !== null) {
+        const existingKey = stableJson(existing);
+        if (existingKey === canonicalKey) return { text: null, recorded: canonicalKey };
+        if (previous !== null && existingKey === previous) {
+            document.setIn(["custom_provider", providerId], canonicalBlock);
+            return { text: document.toString(), recorded: canonicalKey };
+        }
+        conflicts.push(
+            `${configPath} defines the "${providerId}" model provider outside AutoDev; remove it or reconcile it to enroll AutoDev's Lattice provider`
+        );
+        return { text: null, recorded: previous };
+    }
+
+    document.setIn(["custom_provider", providerId], canonicalBlock);
+    return { text: document.toString(), recorded: canonicalKey };
 }
 
 /**
@@ -954,6 +1224,7 @@ export function enrollMcodeOperatorProfile(options: {
     let recordedHooks = record.hooks;
     let recordedDeny = record.deny;
     let recordedMcpServers = record.mcpServers;
+    let recordedProviders = record.providers;
 
     const instructionsPath = path.join(profileDirectory, PROFILE_INSTRUCTIONS_FILE);
     const instructions = mergeOperatorInstructions(readOptionalText(instructionsPath), artifacts.agentsMd);
@@ -967,22 +1238,8 @@ export function enrollMcodeOperatorProfile(options: {
 
     const hooksPath = path.join(profileDirectory, PROFILE_HOOKS_FILE);
     const hooksDocument = parseOperatorJson(hooksPath, conflicts);
-    if (hooksDocument !== null) {
-        const hasOperatorGroups =
-            isRecord(hooksDocument.hooks) && Object.values(hooksDocument.hooks).some((groups) => Array.isArray(groups) && groups.length > 0);
-        if (hooksDocument.enabled === false) {
-            conflicts.push(`${hooksPath} disables user hooks ("enabled": false); the canonical hooks were not enrolled`);
-        } else if (hasOperatorGroups && hooksDocument.enabled !== true) {
-            conflicts.push(
-                `${hooksPath} holds operator hooks that are not enabled; enabling user hooks for the canonical hooks would also enable them, so it was left unchanged`
-            );
-        } else {
-            files.push([hooksPath, formatJson(mergeOperatorHooks(hooksDocument, artifacts.hooks, record))]);
-            recordedHooks = Object.fromEntries(
-                Object.entries(artifacts.hooks).map(([event, groups]) => [event, Array.isArray(groups) ? groups.map(stableJson) : []])
-            );
-        }
-    }
+    const enrolledHooks = mergeOperatorHooksFile({ hooksPath, hooksDocument, artifacts, record, conflicts, files });
+    if (enrolledHooks !== null) recordedHooks = enrolledHooks;
 
     const permissionPath = path.join(profileDirectory, PROFILE_PERMISSION_FILE);
     const permissionDocument = parseOperatorJson(permissionPath, conflicts);
@@ -1007,13 +1264,22 @@ export function enrollMcodeOperatorProfile(options: {
         }
     }
 
+    const configPath = path.join(profileDirectory, PROFILE_CONFIG_FILE);
+    const mergedLattice = mergeOperatorLatticeProvider(configPath, readOptionalText(configPath), artifacts.latticeProvider, record, conflicts);
+    if (mergedLattice.text !== null) files.push([configPath, mergedLattice.text]);
+    const otherProviders: Record<string, string> = Object.fromEntries(
+        Object.entries(recordedProviders).filter(([providerId]) => providerId !== LATTICE_PROVIDER_ID)
+    );
+    recordedProviders = mergedLattice.recorded === null ? otherProviders : { ...otherProviders, [LATTICE_PROVIDER_ID]: mergedLattice.recorded };
+
     const isCheck = options.check === true;
     const written = writeProfileFiles(files, { check: isCheck });
     const nextRecord: OperatorEnrollmentRecord = {
         version: 1,
         hooks: recordedHooks,
         deny: recordedDeny,
-        mcpServers: recordedMcpServers
+        mcpServers: recordedMcpServers,
+        providers: recordedProviders
     };
     const recordFiles = writeProfileFiles([[options.enrollmentRecord, formatJson(nextRecord)]], { check: isCheck });
     return {
