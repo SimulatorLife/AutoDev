@@ -109,6 +109,11 @@ case "\${1:-}" in
       echo "Cannot connect to the Docker daemon at unix:///var/run/docker.sock." >&2
       exit 1
     fi
+    # The Engine reports its platform when the caller asks for it, the way
+    # the runner reads it before it builds the image.
+    if [[ "\$*" == *"--format"* ]]; then
+      printf '%s\\n' "linux/arm64"
+    fi
     exit 0
     ;;
   image)
