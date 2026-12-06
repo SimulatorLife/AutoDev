@@ -267,7 +267,9 @@ export interface ChatgptGoalVerifiedCheckView {
     readonly outcome: "passed" | "failed" | "pending" | "interrupted" | "unavailable" | "unknown" | "blocked";
     readonly observedAt: string;
     readonly startedAt?: string | undefined;
-    /** The Commands task of the one run this check observes. */
+    /**
+  The Commands task of the one run this check observes.
+  */
     readonly executionId?: string | undefined;
     readonly stale: boolean;
     readonly invalidatedAt: string | null;

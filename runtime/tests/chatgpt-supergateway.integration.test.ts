@@ -4285,11 +4285,9 @@ test(
                 // A real test invocation lasts longer than this generic RPC deadline.
                 toolCallTimeoutMs: 500,
                 // Stands in for the hosted tunnel deadline: long enough for the
-                // ordinary 1.5-second run, short enough to exercise the receipt.
-                // A mutating run also waits for concurrent inspection, its
-                // recovery lease and two input observations, which together took
-                // up to 2.8 seconds on a loaded host (load average above 20).
-                hostedResponseBudgetMs: 8000
+                // ordinary 1.5-second run on an idle host, short enough to
+                // exercise the receipt.
+                hostedResponseBudgetMs: 4000
             });
             gateway = await startSupergatewayServer(
                 resolveSupergateway(path.join(repository, "runtime", "src")),
@@ -4315,8 +4313,19 @@ test(
             const [primary, inspector] = await Promise.all([connect(), connect()]);
             const callPrimary = inConversation(primary, "command-deadline-conv");
             const callInspector = inConversation(inspector, "command-deadline-conv");
+            // An ungated run's hosted outcome: its result, or -- on a host too
+            // loaded to settle within the budget -- the same run rejoined until
+            // it settles. The gated runs below prove the budget boundary itself.
+            const settledRun = async (pending: ReturnType<typeof callPrimary>) => {
+                let reply = await pending;
+                for (let rejoins = 0; (reply.structuredContent as { status?: string } | undefined)?.status === "running"; rejoins++) {
+                    assert.ok(rejoins < 5, JSON.stringify(reply));
+                    reply = await callPrimary({ name: "commands__test", arguments: {} }, undefined, { timeout: 30_000 });
+                }
+                return reply;
+            };
             const start = performance.now();
-            const execution = callPrimary({ name: "commands__test", arguments: {} }, undefined, { timeout: 30_000 });
+            const execution = settledRun(callPrimary({ name: "commands__test", arguments: {} }, undefined, { timeout: 30_000 }));
             void execution.catch(() => undefined);
             const status = await callInspector({
                 name: "commands__git_status",
@@ -4334,7 +4343,7 @@ test(
             assert.match(JSON.stringify(result), /approved-command-completed/u);
             assert.ok(performance.now() - start >= 1500);
             // The actual mutation guard must settle, not merely allow inspection.
-            const followup = await callPrimary({ name: "commands__test", arguments: {} }, undefined, { timeout: 30_000 });
+            const followup = await settledRun(callPrimary({ name: "commands__test", arguments: {} }, undefined, { timeout: 30_000 }));
             assert.notEqual(followup.isError, true, JSON.stringify(followup));
             assert.match(JSON.stringify(followup), /approved-command-completed/u);
 
@@ -4352,8 +4361,6 @@ test(
                     requiredChecks: ["test"]
                 })
             );
-            const runChecks = (executionId: string) =>
-                goals.get(deadlineBinding).goal!.verifiedChecks.filter((check) => check.name === "test" && check.executionId === executionId);
             const runLog = path.join(workspace, "runs.log");
             const runs = () => readFileSync(runLog, "utf8").split("\n").filter(Boolean).length;
             const hostedGate = path.join(workspace, ".task-gate");
@@ -4384,6 +4391,9 @@ test(
                 return meta!.taskId!;
             };
             const firstReceipt = receiptOf(await callPrimary({ name: "commands__test", arguments: {} }, undefined, { timeout: 30_000 }));
+            // The goal checks recorded for that one run.
+            const runChecks = () =>
+                goals.get(deadlineBinding).goal!.verifiedChecks.filter((check) => check.name === "test" && check.executionId === firstReceipt);
             const dropping = await connect();
             const dropped = inConversation(dropping, "command-deadline-conv")({ name: "commands__test", arguments: {} }, undefined, {
                 timeout: 30_000
@@ -4394,7 +4404,7 @@ test(
             assert.equal(receiptOf(await callPrimary({ name: "commands__test", arguments: {} }, undefined, { timeout: 30_000 })), firstReceipt);
             assert.equal(runs(), runsBefore + 1);
             // Every receipt for the run observes one goal check, not one per call.
-            const pendingChecks = runChecks(firstReceipt);
+            const pendingChecks = runChecks();
             assert.deepEqual(
                 pendingChecks.map(({ outcome }) => outcome),
                 ["pending"],
@@ -4411,7 +4421,7 @@ test(
                 status: "settled",
                 taskId: firstReceipt
             });
-            const settled = runChecks(firstReceipt);
+            const settled = runChecks();
             assert.equal(settled.length, 1, JSON.stringify(settled));
             assert.notEqual(settled[0]!.outcome, "pending");
             assert.equal(settled[0]!.id, pendingChecks[0]!.id);

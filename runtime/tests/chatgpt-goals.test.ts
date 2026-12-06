@@ -3101,8 +3101,7 @@ test("every observation of one command run updates a single goal check", () => {
             startedAt: at(1),
             observedAt: at(offset)
         });
-    const runChecks = (executionId: string) =>
-        store.get(BINDING_A).goal!.verifiedChecks.filter((check) => check.executionId === executionId);
+    const runChecks = (executionId: string) => store.get(BINDING_A).goal!.verifiedChecks.filter((check) => check.executionId === executionId);
 
     // Hosted receipts and rejoins of one run, as a retried or coalesced caller
     // would see them: one pending check, refreshed in place.

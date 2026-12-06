@@ -166,7 +166,9 @@ const MAX_TASK_STATUS_MESSAGE = 160;
 interface HostedCommandRun {
     readonly status: "working" | "settled";
     readonly taskId: string;
-    /** When the backend created the run's task, as epoch milliseconds. */
+    /**
+  When the backend created the run's task, as epoch milliseconds.
+  */
     readonly createdAt: number;
 }
 
@@ -264,7 +266,6 @@ export function hostedCommandOutcome(response: JsonRecord): JsonRecord {
     if (result?.isError !== true || !commandResultSchema.safeParse(result.structuredContent).success) return response;
     return { ...response, result: { ...result, isError: false } };
 }
-
 
 export function commandRequestTimeout(ordinaryTimeoutMs: number, approvedTimeoutMs: number | undefined): number {
     return approvedTimeoutMs === undefined ? ordinaryTimeoutMs : Math.max(ordinaryTimeoutMs, approvedTimeoutMs + COMMAND_SETTLEMENT_ALLOWANCE_MS);
@@ -695,7 +696,9 @@ interface TaskPin {
     readonly createdAt: number;
     status: Task["status"] | "terminal_unknown";
     statusUpdatedAt: number;
-    /** The backend's latest bounded status message, such as its scheduling phase. */
+    /**
+  The backend's latest bounded status message, such as its scheduling phase.
+  */
     statusMessage?: string;
     // Null means execution or retention is not yet known to have ended.
     expiresAt: number | null;
@@ -1735,7 +1738,11 @@ class PooledBackendController {
                     result: hostedCommandRunningResult(
                         toolName,
                         { status: "working", taskId, createdAt: pin.createdAt },
-                        { elapsedMs, ...(pin.statusMessage !== undefined && { phase: pin.statusMessage }), ...(deadlineMs !== undefined && { deadlineMs }) }
+                        {
+                            elapsedMs,
+                            ...(pin.statusMessage !== undefined && { phase: pin.statusMessage }),
+                            ...(deadlineMs !== undefined && { deadlineMs })
+                        }
                     )
                 };
             }
@@ -1746,7 +1753,10 @@ class PooledBackendController {
             const meta = isRecord(reply.result._meta) ? reply.result._meta : {};
             return {
                 ...reply,
-                result: { ...reply.result, _meta: { ...meta, ...hostedCommandMeta({ status: "settled", taskId, createdAt: pin.createdAt }, { elapsedMs }) } }
+                result: {
+                    ...reply.result,
+                    _meta: { ...meta, ...hostedCommandMeta({ status: "settled", taskId, createdAt: pin.createdAt }, { elapsedMs }) }
+                }
             };
         } finally {
             clearTimeout(timer);
