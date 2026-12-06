@@ -805,8 +805,16 @@ export async function reconcileUnleasedCoordinatorJournals(
     const reconciled: string[] = [];
     const remainingDirty: string[] = [];
     const dirtyEntries = readdirSync(root, { withFileTypes: true });
+    let scannedCount = 0;
     for (const entry of dirtyEntries) {
         if (!entry.isDirectory()) continue;
+        // Yield periodically so scanning many retained coordinator directories
+        // never starves worker startup, readiness probes, or active IPC.
+        if (scannedCount > 0 && scannedCount % 8 === 0) {
+            // eslint-disable-next-line no-await-in-loop -- intentional cooperative event-loop yield
+            await new Promise<void>((resolve) => setImmediate(resolve));
+        }
+        scannedCount += 1;
         const dir = path.join(root, entry.name);
         let snapshot: XacpxCoordinatorCheckpoint | null = null;
         try {
@@ -928,4 +936,38 @@ export async function reconcileUnleasedCoordinatorJournals(
         }
     }
     return { inspected, reconciled, remainingDirty };
+}
+
+/**
+Find the owning coordinator session for a persisted peer request ID without
+acquiring any directory lease. Used to restore peer-request routing affinity
+after an ingress restart clears in-memory routing maps.
+*/
+export function findCoordinatorForPeerRequest(root: string, requestId: string): string | null {
+    const normalizedId = requestId.trim();
+    if (!normalizedId) return null;
+    const rootStat = lstatSync(root, { throwIfNoEntry: false });
+    if (!rootStat?.isDirectory()) return null;
+    let entries;
+    try {
+        entries = readdirSync(root, { withFileTypes: true });
+    } catch {
+        return null;
+    }
+    for (const entry of entries) {
+        if (!entry.isDirectory()) continue;
+        const dir = path.join(root, entry.name);
+        try {
+            assertPrivateDirectory(dir);
+            const raw = privateRead(path.join(dir, "checkpoint.json"));
+            if (!raw || !raw.includes(normalizedId)) continue;
+            const snapshot = snapshotSchema.parse(JSON.parse(raw)) as XacpxCoordinatorCheckpoint;
+            if (snapshot.peers.some((peer) => peer.requestId === normalizedId)) {
+                return snapshot.coordinatorSession;
+            }
+        } catch {
+            continue;
+        }
+    }
+    return null;
 }

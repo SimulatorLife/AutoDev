@@ -158,7 +158,7 @@ describe("cooldown behavior", () => {
             );
             assert.equal(config.provider, "claude");
             assert.equal(config.kind, "config");
-            assert.equal(config.streak, 0);
+            assert.equal(config.streak, 1);
             assert.equal(config.durationMs, contract.constants.providerCooldownMs);
             assert.equal(config.cooldownUntil, NOW + config.durationMs);
             assert.equal(config.resetsAt, null);

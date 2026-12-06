@@ -819,6 +819,9 @@ Start the executor and wait until it is running. A child that cannot start
 turn instead of an unhandled event that would take the Runtime down.
 */
 async function defaultAcpTransportFactory(launch: AcpProviderLaunchSpec, receipt?: number, diagnostics?: number): Promise<AcpTransportConnection> {
+    if (!path.isAbsolute(launch.command) || !existsSync(launch.command)) {
+        throw new ExecutorStartFailure(`ACP executor '${launch.command}' for provider '${launch.provider}' is not installed.`);
+    }
     if (receipt === undefined) {
         const executor = await startExecutor(launch);
         return {
@@ -1344,23 +1347,29 @@ async function connectLiveAcpSession(
             });
             throw new AcpStartupRejected(`ACP startup deadline elapsed at ${stage}; executor settled.`, null, "", "timeout");
         }
-        // The task has not been submitted. Only definitive provider/config
-        // rejection is isRetryable, and only after the transport close succeeded.
+        // The task has not been submitted and transport cleanup is verified.
+        // Any non-cancelled pre-prompt startup failure (classified or generic)
+        // is a safe pre-work rejection eligible for provider fallback.
         const detail = acpErrorDetail(error);
         const diagnostic = classifyAcpError(launch.provider, error);
-        const isRetryable = Boolean(diagnostic && (diagnostic.failureClass || diagnostic.limit));
+        const isClassifiedRetryable = Boolean(diagnostic && (diagnostic.failureClass || diagnostic.limit));
+        const isPrePromptFallback = kind !== "cancelled";
+        const effectiveFailureClass = kind === "cancelled" ? "cancelled" : (diagnostic?.failureClass ?? (isPrePromptFallback ? "unavailable" : null));
         recordXacpxStartupAttempt({
             provider: launch.provider,
             model: launch.model,
             sessionId: request.sessionId,
             stage,
-            failureClass: kind === "cancelled" ? "cancelled" : (diagnostic?.failureClass ?? null),
+            failureClass: effectiveFailureClass,
             cleanup: "verified",
-            fallback: isRetryable && kind !== "cancelled" ? "eligible" : "not_eligible",
+            fallback: isPrePromptFallback ? "eligible" : "not_eligible",
             ...(error instanceof AcpConfigRejected && { configurationReason: error.reason })
         });
-        if (isRetryable && diagnostic) {
+        if (isClassifiedRetryable && diagnostic) {
             throw new AcpStartupRejected(detail, diagnostic.limit, diagnostic.partialOutput, diagnostic.failureClass);
+        }
+        if (isPrePromptFallback) {
+            throw new AcpStartupRejected(`ACP startup failed at ${stage}; executor settled: ${detail}`, null, "", "unavailable");
         }
         throw error;
     } finally {

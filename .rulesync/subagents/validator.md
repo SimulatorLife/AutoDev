@@ -23,6 +23,9 @@ autodev:
       tools:
         - typecheck
         - test
+        - test_workspace
+        - test_file
+        - test_file_name
         - git_status
         - git_diff
         - git_diff_staged

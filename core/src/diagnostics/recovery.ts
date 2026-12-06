@@ -1,0 +1,89 @@
+import { z } from "zod";
+
+export const RECOVERY_DIAGNOSTICS_PATH = "/control/diagnostics/recovery";
+
+export const xacpxRecoveryStateSchema = z.enum([
+    "none",
+    "active_cleanup",
+    "recoverable_interruption",
+    "provider_failure",
+    "missing_evidence",
+    "failed_process_observation",
+    "legacy_recovery_state",
+    "genuinely_unresolved"
+]);
+
+export type XacpxRecoveryStateContract = z.infer<typeof xacpxRecoveryStateSchema>;
+
+export const xacpxBlockingScopeSchema = z
+    .object({
+        scope: z.enum(["coordinator", "worker_and_path"]),
+        ticketId: z.string().optional(),
+        executionId: z.string().optional(),
+        workerSession: z.string().optional(),
+        taskId: z.string().nullable().optional(),
+        role: z.string().optional(),
+        provider: z.string().optional(),
+        model: z.string().optional(),
+        transport: z.enum(["acp", "opencli"]).optional(),
+        cwd: z.string().optional(),
+        readOnly: z.boolean().optional(),
+        settlementState: z.string(),
+        failureReason: z.string().optional()
+    })
+    .readonly();
+
+export type XacpxBlockingScopeContract = z.infer<typeof xacpxBlockingScopeSchema>;
+
+export const coordinatorJournalSummarySchema = z
+    .object({
+        directoryHash: z.string(),
+        coordinatorSession: z.string(),
+        workspace: z.string(),
+        liveOwner: z.boolean(),
+        mayHaveExecuted: z.boolean(),
+        terminal: z.boolean(),
+        legacyDirty: z.boolean(),
+        recoveryState: xacpxRecoveryStateSchema,
+        blockingScopes: z.array(xacpxBlockingScopeSchema).readonly(),
+        recommendedAction: z.string(),
+        recoveryTickets: z.number().int().nonnegative().nullable(),
+        settledTickets: z.number().int().nonnegative().nullable(),
+        checkpointDigest: z.string()
+    })
+    .readonly();
+
+export type CoordinatorJournalSummaryContract = z.infer<typeof coordinatorJournalSummarySchema>;
+
+export const commandLeaseReportSchema = z
+    .object({
+        workspaceKey: z.string(),
+        recoveryGuardPresent: z.boolean(),
+        state: z.enum(["held", "abandoned", "unverifiable"]),
+        supervised: z.boolean(),
+        holder: z.number().int().nullable(),
+        command: z.number().int().nullable(),
+        isHolderAlive: z.boolean(),
+        isCommandAlive: z.boolean(),
+        settlement: z.enum(["not_started", "settled", "uncertain", "unrecorded", "unreadable"])
+    })
+    .readonly();
+
+export type CommandLeaseReportContract = z.infer<typeof commandLeaseReportSchema>;
+
+export const recoveryDiagnosticsReportSchema = z
+    .object({
+        summary: z
+            .object({
+                totalCoordinators: z.number().int().nonnegative(),
+                blockedCoordinators: z.number().int().nonnegative(),
+                totalCommandLeases: z.number().int().nonnegative(),
+                blockedCommandLeases: z.number().int().nonnegative()
+            })
+            .readonly(),
+        xacpxCoordinators: z.array(coordinatorJournalSummarySchema).readonly(),
+        commandLeases: z.array(commandLeaseReportSchema).readonly()
+    })
+    .readonly();
+
+export type RecoveryDiagnosticsReportContract = z.infer<typeof recoveryDiagnosticsReportSchema>;

@@ -1104,3 +1104,59 @@ test("control API stays unavailable until initial worker startup finishes", { ti
     assert.equal(status?.ready, true);
     assert.equal(status?.activeGenerationId, "initial-slow");
 });
+
+test("transient resume failure triggers automatic background recovery once the release becomes healthy", { timeout: 25_000 }, async (t) => {
+    const directory = createShortTemporaryDirectory("adir-", DAEMON_SOCKET_RESERVED_BYTES);
+    const releases = path.join(directory, "releases");
+    await mkdir(releases);
+    const flagFile = path.join(directory, "allow-start.flag");
+    await writeFile(flagFile, "ready");
+    const entry = publishRouterWorker(
+        releases,
+        [
+            'import { existsSync } from "node:fs";',
+            `if (!existsSync(${JSON.stringify(flagFile)})) { process.stderr.write("transient startup failure\\n"); process.exit(1); }`,
+            workerSource()
+        ].join("\n")
+    );
+    const opened: Awaited<ReturnType<typeof startIngress>>[] = [];
+    t.after(async () => {
+        try {
+            await Promise.all(opened.map((server) => server.close()));
+        } finally {
+            await rm(directory, { recursive: true, force: true });
+        }
+    });
+
+    // 1. Commit the release into persisted ingress state, then stop ingress.
+    const first = await startIngress(directory, releases);
+    opened.push(first);
+    const activation = await controlRequest(first.socket, "POST", "/v1/generations", TOKEN, {
+        id: "transient-gen",
+        entry
+    });
+    assert.equal(activation.status, 200, JSON.stringify(activation.body));
+    await first.close();
+
+    // 2. Simulate transient unavailability across ingress restart (matching the Dec 5 restart).
+    await rm(flagFile, { force: true });
+    const restarted = await startIngress(directory, releases);
+    opened.push(restarted);
+
+    const initialStatus = await queryIngressStatus(restarted.socket, TOKEN);
+    assert.equal(initialStatus?.activeGenerationId, null);
+
+    // 3. Unblock worker startup; background recovery should automatically activate it.
+    await writeFile(flagFile, "ready");
+    const deadline = performance.now() + 15_000;
+    let recovered = false;
+    while (performance.now() < deadline) {
+        const current = await queryIngressStatus(restarted.socket, TOKEN);
+        if (current?.ready && typeof current.activeGenerationId === "string" && current.activeGenerationId.includes(".recover-")) {
+            recovered = true;
+            break;
+        }
+        await delay(150);
+    }
+    assert.equal(recovered, true, "expected background recovery loop to restore activeGenerationId automatically");
+});

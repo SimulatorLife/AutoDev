@@ -994,7 +994,22 @@ export class SharedRouterStateClient {
         socket.ref();
         try {
             return await new Promise<unknown>((resolve, reject) => {
-                this.pending.set(id, { resolve, reject });
+                const timer = setTimeout(() => {
+                    if (this.pending.delete(id)) {
+                        reject(new Error(`Shared state RPC "${action}" timed out`));
+                    }
+                }, 10_000);
+                timer.unref();
+                this.pending.set(id, {
+                    resolve: (value) => {
+                        clearTimeout(timer);
+                        resolve(value);
+                    },
+                    reject: (error) => {
+                        clearTimeout(timer);
+                        reject(error);
+                    }
+                });
                 socket.write(`${JSON.stringify(request)}\n`);
             });
         } finally {

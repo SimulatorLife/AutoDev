@@ -292,6 +292,22 @@ export function McpServerNativeTaskActivity({
     );
 }
 
+function renderActiveScheduledCommands(
+    activeCommands: NonNullable<NonNullable<ControlApiMcpRuntimeResponse["commandScheduler"]>["activeCommands"]> | undefined
+): React.JSX.Element | null {
+    if (!activeCommands || activeCommands.length === 0) return null;
+    const items = activeCommands.map((activeCommand, index) => {
+        const elapsedSeconds = String(Math.round(activeCommand.elapsedMs / 1000));
+        const stalledSuffix = activeCommand.possiblyStalled ? " (possibly stalled)" : "";
+        return React.createElement(
+            "li",
+            { key: `${activeCommand.commandId}-${String(index)}`, className: MUTED_META_CLASS },
+            `${activeCommand.commandId} — ${activeCommand.phase}; elapsed: ${elapsedSeconds}s; subscribers: ${String(activeCommand.subscribers)}${stalledSuffix}`
+        );
+    });
+    return React.createElement("ul", { className: FLEX_COLUMN_DETAILS_CLASS, "aria-label": "Active scheduled commands" }, ...items);
+}
+
 /**
 Real scheduler evidence, distinct from RPC counts and retained native Tasks.
 */
@@ -307,6 +323,7 @@ export function McpCommandSchedulerEvidence({ runtime }: { readonly runtime: Con
               ["Quarantined workspaces", evidence.quarantinedWorkspaces]
           ] as const)
         : [];
+    const fieldBoxes = fields.map(([label, value]) => React.createElement(FieldBox, { key: label, label }, String(value)));
     return React.createElement(
         "section",
         {
@@ -321,9 +338,10 @@ export function McpCommandSchedulerEvidence({ runtime }: { readonly runtime: Con
         ),
         evidence
             ? React.createElement(
-                  "dl",
-                  { className: "grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3" },
-                  ...fields.map(([label, value]) => React.createElement(FieldBox, { key: label, label }, String(value)))
+                  React.Fragment,
+                  null,
+                  React.createElement("dl", { className: "grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3" }, ...fieldBoxes),
+                  renderActiveScheduledCommands(evidence.activeCommands)
               )
             : React.createElement(StatusBadge, {
                   status: NOT_OBSERVED_STATUS,

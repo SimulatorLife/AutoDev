@@ -677,3 +677,85 @@ test("the probe stops at its own deadline and reports where, before its supervis
         dispose();
     }
 });
+
+test("observeWithRaceRecovery preserves input_changed and inputClass when a retry times out", async () => {
+    const raced: WorkspaceRevisionObservation = {
+        revision: null,
+        failure: "input_changed",
+        diagnostics: {
+            purpose: "goal_validation",
+            stage: "recheck",
+            classification: "filesystem_race",
+            elapsedMs: 120,
+            entriesInspected: 50,
+            bytesProcessed: 4096,
+            cacheHits: 10,
+            cacheMisses: 40,
+            inputClass: "source"
+        }
+    };
+    const timedOut: WorkspaceRevisionObservation = {
+        revision: null,
+        failure: "observation_timeout",
+        diagnostics: {
+            purpose: "goal_validation",
+            stage: "coverage",
+            classification: "capacity_limit",
+            elapsedMs: 500,
+            entriesInspected: 5,
+            bytesProcessed: 0,
+            cacheHits: 0,
+            cacheMisses: 0
+        }
+    };
+    let attempt = 0;
+    const outcome = await observeWithRaceRecovery(10_000, undefined, () => Promise.resolve(++attempt === 1 ? raced : timedOut));
+    assert.equal(outcome.revision, null);
+    assert.equal(outcome.failure, "input_changed");
+    assert.equal(outcome.diagnostics?.inputClass, "source");
+    assert.equal(outcome.diagnostics?.attempts, 2);
+});
+
+test("workspace observation cache merges entries across differing exclusion sets without dropping cached digests", () => {
+    const { root, workspace, dispose } = fixture();
+    const cacheFile = path.join(root, "revision-cache.json");
+    try {
+        writeFileSync(path.join(workspace, "a.ts"), "export const a = 1;");
+        writeFileSync(path.join(workspace, "b.ts"), "export const b = 2;");
+        const runWithCache = (excluded: readonly { path: string; kind: "file" | "directory" | "isolated" }[]) => {
+            const output = execFileSync(
+                process.execPath,
+                [
+                    "--input-type=module",
+                    "--eval",
+                    COMMAND_INPUT_PROBE,
+                    "1000",
+                    "100000",
+                    "5000",
+                    cacheFile,
+                    "[]",
+                    JSON.stringify(excluded),
+                    workspace
+                ],
+                { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }
+            );
+            return JSON.parse(output) as { revision: string; diagnostics: { cacheHits: number; cacheMisses: number } };
+        };
+        const first = runWithCache([]);
+        assert.equal(first.diagnostics.cacheHits, 0);
+        assert.equal(first.diagnostics.cacheMisses, 2);
+
+        // Command with narrower scope (excluding b.ts) writes cache but must preserve a.ts AND b.ts!
+        const second = runWithCache([{ path: "b.ts", kind: "file" }]);
+        assert.equal(second.diagnostics.cacheHits, 1);
+        assert.equal(second.diagnostics.cacheMisses, 0);
+
+        // Full observation sees BOTH a.ts and b.ts as cache hits.
+        const third = runWithCache([]);
+        assert.equal(third.revision, first.revision);
+        assert.equal(third.diagnostics.cacheHits, 2);
+        assert.equal(third.diagnostics.cacheMisses, 0);
+    } finally {
+        dispose();
+    }
+});

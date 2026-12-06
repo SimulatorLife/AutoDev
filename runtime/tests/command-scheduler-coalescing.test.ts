@@ -71,14 +71,30 @@ test("equivalent independent subscribers share one execution and no completed-re
         assert.equal(launches, 1);
         assert.equal(acquisitions, 1);
         assert.equal(releases, 0);
-        assert.deepEqual(scheduler.snapshot(), {
-            activeExecutions: 1,
-            activeSubscribers: 2,
-            queuedRequests: 0,
-            quarantinedWorkspaces: 0,
-            executionStarts: 1,
-            joinedRequests: 1
-        });
+        const liveSnapshot = scheduler.snapshot();
+        assert.deepEqual(
+            {
+                activeExecutions: liveSnapshot.activeExecutions,
+                activeSubscribers: liveSnapshot.activeSubscribers,
+                queuedRequests: liveSnapshot.queuedRequests,
+                quarantinedWorkspaces: liveSnapshot.quarantinedWorkspaces,
+                executionStarts: liveSnapshot.executionStarts,
+                joinedRequests: liveSnapshot.joinedRequests
+            },
+            {
+                activeExecutions: 1,
+                activeSubscribers: 2,
+                queuedRequests: 0,
+                quarantinedWorkspaces: 0,
+                executionStarts: 1,
+                joinedRequests: 1
+            }
+        );
+        assert.equal(liveSnapshot.activeCommands?.length, 1);
+        assert.equal(liveSnapshot.activeCommands?.[0]?.commandId, "build");
+        assert.equal(liveSnapshot.activeCommands?.[0]?.phase, "executing");
+        assert.equal(liveSnapshot.activeCommands?.[0]?.subscribers, 2);
+        assert.equal(liveSnapshot.activeCommands?.[0]?.possiblyStalled, false);
     } finally {
         finish.resolve(result());
     }
@@ -477,4 +493,71 @@ test("revocation during the final input observation cannot certify freshness", a
     assert.equal(survivor.result.status, "succeeded");
     assert.equal(survivor.result.inputFreshness, "unverified");
     assert.equal(survivor.result.inputObservationFailure, "observation_cancelled");
+});
+
+test("timeout after launch preserves captured stdout and stderr instead of discarding output", async () => {
+    const scheduler = new CommandScheduler();
+    const { inputObservation: _omitted, ...base } = request({ timeoutMs: 40 });
+    const outcome = await scheduler.submit({
+        ...base,
+        run: async (signal) =>
+            new Promise<CommandResult>((resolve) => {
+                signal.addEventListener(
+                    "abort",
+                    () => {
+                        resolve({
+                            commandId: "test",
+                            status: "timed_out",
+                            exitCode: null,
+                            durationMs: 45,
+                            stdout: "FAIL runtime/tests/foo.test.ts\npartial output kept",
+                            stderr: "Command timed out after 40ms.",
+                            outputTruncated: false
+                        });
+                    },
+                    { once: true }
+                );
+            })
+    });
+    assert.equal(outcome.result.status, "timed_out");
+    assert.match(outcome.result.stdout, /partial output kept/u);
+    assert.match(outcome.result.stderr, /Command timed out after 40ms/u);
+});
+
+test("live progress updates fan out to subscribers and surface stall status in scheduler snapshot", async () => {
+    const scheduler = new CommandScheduler();
+    const finish = Promise.withResolvers<CommandResult>();
+    const progressed = Promise.withResolvers<void>();
+    const observed: Array<{ stdoutBytes: number; possiblyStalled: boolean }> = [];
+    const { inputObservation: _omitted, ...base } = request();
+    const runPromise = scheduler.submit({
+        ...base,
+        observeProgress: (progress) => {
+            observed.push({ stdoutBytes: progress.stdoutBytes, possiblyStalled: progress.possiblyStalled });
+            progressed.resolve();
+        },
+        run: async (_signal, _lease, _cleanupUncertain, onProgress) => {
+            onProgress?.({
+                type: "progress",
+                elapsedMs: 65_000,
+                stdoutBytes: 2048,
+                stderrBytes: 0,
+                lastActivityAt: new Date().toISOString(),
+                latestOutput: "running integration tests...",
+                rootPid: 12345,
+                descendantCount: 2,
+                possiblyStalled: true
+            });
+            return finish.promise;
+        }
+    });
+    await progressed.promise;
+    const snap = scheduler.snapshot();
+    assert.equal(snap.activeCommands?.length, 1);
+    assert.equal(snap.activeCommands?.[0]?.possiblyStalled, true);
+    assert.deepEqual(observed, [{ stdoutBytes: 2048, possiblyStalled: true }]);
+    finish.resolve(result());
+    const outcome = await runPromise;
+    assert.equal(outcome.result.status, "succeeded");
+    assert.equal(scheduler.snapshot().activeCommands, undefined);
 });

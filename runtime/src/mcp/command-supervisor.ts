@@ -22,21 +22,56 @@ import type { PreparedCommand } from "./commands-execution.ts";
 
 const OUTPUT_LIMIT_BYTES = 256 * 1024;
 const OUTPUT_HEAD_BYTES = 64 * 1024;
-const OUTPUT_TRUNCATION_MARKER = "\n...[output truncated; preserving head and tail]...\n";
-const OUTPUT_TAIL_BYTES = OUTPUT_LIMIT_BYTES - OUTPUT_HEAD_BYTES - Buffer.byteLength(OUTPUT_TRUNCATION_MARKER, "utf8");
-// Commands that emit bounded multi-hundred-KB validation logs (e.g. full test
-// or lint suites) should complete and report their real exit status with head+tail
-// truncation, while runaway/infinite output floods (e.g. `yes`) are terminated.
-const RUNAWAY_OUTPUT_BYTES = 4 * 1024 * 1024;
-const OUTPUT_SETTLEMENT_GRACE_MS = 1000;
-const STARTUP_TIMEOUT_MS = 10_000;
+const OUTPUT_MARKER_RESERVE_BYTES = 96;
+const OUTPUT_TAIL_BYTES = OUTPUT_LIMIT_BYTES - OUTPUT_HEAD_BYTES - OUTPUT_MARKER_RESERVE_BYTES;
+// Commands that emit multi-MB validation logs (e.g. full monorepo test or lint
+// suites) should complete and report their real exit status with head+tail
+// truncation (fixed O(256 KiB) memory), while runaway/infinite output floods
+// (e.g. `yes`) are terminated cleanly.
+const RUNAWAY_OUTPUT_BYTES = 16 * 1024 * 1024;
+const OUTPUT_SETTLEMENT_GRACE_MS = 3000;
+const STARTUP_TIMEOUT_MS = 20_000;
+const PROGRESS_EMIT_INTERVAL_MS = 2000;
+const PROGRESS_TAIL_PREVIEW_BYTES = 2048;
+const STALL_SILENCE_MS = 60_000;
+
+/** Trim trailing incomplete UTF-8 multi-byte sequence from a sliced head buffer. */
+function trimUtf8End(buffer: Buffer): Buffer {
+    let end = buffer.length;
+    if (end === 0) return buffer;
+    let continuation = 0;
+    while (continuation < 3 && end - 1 - continuation >= 0 && (buffer[end - 1 - continuation]! & 0xc0) === 0x80) {
+        continuation += 1;
+    }
+    const leadIndex = end - 1 - continuation;
+    if (leadIndex < 0) return buffer.subarray(0, 0);
+    const lead = buffer[leadIndex]!;
+    let expected = 1;
+    if ((lead & 0xe0) === 0xc0) expected = 2;
+    else if ((lead & 0xf0) === 0xe0) expected = 3;
+    else if ((lead & 0xf8) === 0xf0) expected = 4;
+    if (continuation + 1 < expected) {
+        end = leadIndex;
+    }
+    return buffer.subarray(0, end);
+}
+
+/** Trim leading UTF-8 continuation bytes from a sliced tail buffer. */
+function trimUtf8Start(buffer: Buffer): Buffer {
+    let start = 0;
+    while (start < buffer.length && start < 3 && (buffer[start]! & 0xc0) === 0x80) {
+        start += 1;
+    }
+    return buffer.subarray(start);
+}
 
 class BoundedOutputCollector {
     private headChunks: Buffer[] = [];
     private headBytes = 0;
     private tailChunks: Buffer[] = [];
     private tailBytes = 0;
-    private totalBytes = 0;
+    private totalBytesCount = 0;
+    private lastWriteMs: number | null = null;
     private overflowed = false;
     private runawayTriggered = false;
     private readonly onRunaway: () => void;
@@ -70,16 +105,34 @@ class BoundedOutputCollector {
         return this.overflowed;
     }
 
+    get totalBytes(): number {
+        return this.totalBytesCount;
+    }
+
+    get lastWriteAt(): number | null {
+        return this.lastWriteMs;
+    }
+
+    tailPreview(maxBytes = PROGRESS_TAIL_PREVIEW_BYTES): string {
+        const source = this.overflowed ? this.tailChunks : this.headChunks;
+        const sourceBytes = this.overflowed ? this.tailBytes : this.headBytes;
+        if (sourceBytes === 0) return "";
+        const combined = Buffer.concat(source, sourceBytes);
+        const slice = combined.length > maxBytes ? trimUtf8Start(combined.subarray(combined.length - maxBytes)) : combined;
+        return slice.toString("utf8");
+    }
+
     append(raw: Buffer | string): void {
         const chunk = Buffer.isBuffer(raw) ? raw : Buffer.from(raw, "utf8");
         if (chunk.length === 0) return;
-        this.totalBytes += chunk.length;
-        if (this.totalBytes > RUNAWAY_OUTPUT_BYTES && !this.runawayTriggered) {
+        this.totalBytesCount += chunk.length;
+        this.lastWriteMs = Date.now();
+        if (this.totalBytesCount > RUNAWAY_OUTPUT_BYTES && !this.runawayTriggered) {
             this.runawayTriggered = true;
             this.overflowed = true;
             this.onRunaway();
         }
-        if (!this.overflowed && this.totalBytes <= OUTPUT_LIMIT_BYTES) {
+        if (!this.overflowed && this.totalBytesCount <= OUTPUT_LIMIT_BYTES) {
             this.headChunks.push(chunk);
             this.headBytes += chunk.length;
             return;
@@ -101,9 +154,11 @@ class BoundedOutputCollector {
         if (!this.overflowed) {
             return Buffer.concat(this.headChunks, this.headBytes).toString("utf8");
         }
-        const head = Buffer.concat(this.headChunks, this.headBytes).toString("utf8");
-        const tail = Buffer.concat(this.tailChunks, this.tailBytes).toString("utf8");
-        return `${head}${OUTPUT_TRUNCATION_MARKER}${tail}`.slice(0, OUTPUT_LIMIT_BYTES);
+        const headBuf = trimUtf8End(Buffer.concat(this.headChunks, this.headBytes));
+        const tailBuf = trimUtf8Start(Buffer.concat(this.tailChunks, this.tailBytes));
+        const omitted = Math.max(0, this.totalBytesCount - headBuf.length - tailBuf.length);
+        const marker = `\n...[output truncated: ${omitted} bytes omitted; preserving head and tail]...\n`;
+        return `${headBuf.toString("utf8")}${marker}${tailBuf.toString("utf8")}`.slice(0, OUTPUT_LIMIT_BYTES);
     }
 }
 
@@ -115,10 +170,29 @@ export interface SupervisedCommandStart {
     readonly recovery: boolean;
 }
 
+export interface SupervisedCommandProgress {
+    readonly type: "progress";
+    readonly elapsedMs: number;
+    readonly stdoutBytes: number;
+    readonly stderrBytes: number;
+    readonly lastActivityAt: string;
+    readonly latestOutput: string;
+    readonly rootPid: number | null;
+    readonly descendantCount: number;
+    readonly possiblyStalled: boolean;
+}
+
 export interface SupervisedCommandResult {
     readonly type: "result";
     readonly result: CommandResult;
     readonly cleanupVerified: boolean;
+}
+
+function appendDiagnosticNotice(existing: string, notice: string): string {
+    const trimmed = existing.trimEnd();
+    if (!trimmed) return notice.slice(0, OUTPUT_LIMIT_BYTES);
+    const combined = `${trimmed}\n[${notice}]`;
+    return combined.length <= OUTPUT_LIMIT_BYTES ? combined : `${combined.slice(0, OUTPUT_LIMIT_BYTES - notice.length - 4)}\n[${notice}]`;
 }
 
 async function executePreparedCommand(
@@ -126,9 +200,11 @@ async function executePreparedCommand(
     prepared: PreparedCommand,
     timeoutMs: number,
     signal: AbortSignal,
-    onCleanupUncertain: () => void
+    onCleanupUncertain: () => void,
+    onProgress?: (progress: SupervisedCommandProgress) => void
 ): Promise<CommandResult> {
     const started = performance.now();
+    const startedEpochMs = Date.now();
     const payload = encodeExecutorLaunch({
         program: prepared.executable,
         args: prepared.args,
@@ -206,6 +282,29 @@ async function executePreparedCommand(
     };
     const stdoutCollector = new BoundedOutputCollector(() => requestTermination("output_limit"));
     const stderrCollector = new BoundedOutputCollector(() => requestTermination("output_limit"));
+    const emitProgress = (): void => {
+        if (!onProgress || isRootExited || cleanup) return;
+        const lastWrite = Math.max(stdoutCollector.lastWriteAt ?? 0, stderrCollector.lastWriteAt ?? 0);
+        const lastActivityMs = lastWrite > 0 ? lastWrite : startedEpochMs;
+        const stdoutTail = stdoutCollector.tailPreview(PROGRESS_TAIL_PREVIEW_BYTES);
+        const stderrTail = stderrCollector.tailPreview(PROGRESS_TAIL_PREVIEW_BYTES);
+        const latestOutput =
+            stdoutTail && stderrTail ? `${stdoutTail}\n--- stderr ---\n${stderrTail}`.slice(-PROGRESS_TAIL_PREVIEW_BYTES) : stderrTail || stdoutTail;
+        const diagnostics = tree.liveDiagnostics();
+        onProgress({
+            type: "progress",
+            elapsedMs: Math.round(performance.now() - started),
+            stdoutBytes: stdoutCollector.totalBytes,
+            stderrBytes: stderrCollector.totalBytes,
+            lastActivityAt: new Date(lastActivityMs).toISOString(),
+            latestOutput,
+            rootPid: diagnostics.rootPid,
+            descendantCount: diagnostics.descendantCount,
+            possiblyStalled: Date.now() - lastActivityMs >= STALL_SILENCE_MS
+        });
+    };
+    const progressTimer = onProgress ? setInterval(emitProgress, PROGRESS_EMIT_INTERVAL_MS) : undefined;
+    progressTimer?.unref();
     child.stdout?.on("data", (chunk: Buffer | string) => {
         stdoutCollector.append(chunk);
     });
@@ -260,6 +359,7 @@ async function executePreparedCommand(
         result = await Promise.race([completed.promise, unsettled.promise]);
     } finally {
         clearTimeout(deadline);
+        clearInterval(progressTimer);
         await observer?.stop();
         signal.removeEventListener("abort", onAbort);
         // The exit listener, not promise settlement, proves root exit.
@@ -274,8 +374,11 @@ async function executePreparedCommand(
             status: "infrastructure_error",
             exitCode: child.exitCode,
             durationMs: Math.round(performance.now() - started),
-            stdout: "",
-            stderr: "Command output did not settle after process cleanup; workspace lease retained.",
+            stdout: stdoutCollector.toString().slice(0, OUTPUT_LIMIT_BYTES),
+            stderr: appendDiagnosticNotice(
+                stderrCollector.toString(),
+                "Command output did not settle after process cleanup; workspace lease retained."
+            ),
             outputTruncated: true
         };
     }
@@ -295,6 +398,7 @@ async function executePreparedCommand(
                     ? "infrastructure_error"
                     : "failed";
     const outputTruncated = stdoutCollector.truncated || stderrCollector.truncated;
+    const rawStderr = stderrCollector.toString();
     return {
         commandId,
         status,
@@ -302,10 +406,10 @@ async function executePreparedCommand(
         durationMs: Math.round(performance.now() - started),
         stdout: stdoutCollector.toString().slice(0, OUTPUT_LIMIT_BYTES),
         stderr: (isCleanupFailed
-            ? "Command descendant cleanup could not be verified."
+            ? appendDiagnosticNotice(rawStderr, "Command descendant cleanup could not be verified.")
             : isLaunchFailed || (!isLaunchReleased && termination === null)
-              ? "Command launch gate could not establish executor ownership."
-              : stderrCollector.toString()
+              ? appendDiagnosticNotice(rawStderr, "Command launch gate could not establish executor ownership.")
+              : rawStderr
         ).slice(0, OUTPUT_LIMIT_BYTES),
         outputTruncated
     };
@@ -381,9 +485,23 @@ function supervise(): void {
                 // Only the broker's fixed sandbox launcher is ever executed here.
                 if (message.recovery !== isRecovery || message.prepared.executable !== "/usr/bin/sandbox-exec")
                     throw new Error("Invalid prepared command.");
-                result = await executePreparedCommand(message.commandId, message.prepared, message.timeoutMs, controller.signal, () => {
-                    isCleanupVerified = false;
-                });
+                result = await executePreparedCommand(
+                    message.commandId,
+                    message.prepared,
+                    message.timeoutMs,
+                    controller.signal,
+                    () => {
+                        isCleanupVerified = false;
+                    },
+                    (progress) => {
+                        if (!process.connected || !process.send) return;
+                        try {
+                            process.send(progress, () => {});
+                        } catch {
+                            // Progress reporting is best effort.
+                        }
+                    }
+                );
             } catch {
                 isCleanupVerified = false;
                 result = {

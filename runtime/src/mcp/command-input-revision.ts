@@ -57,11 +57,19 @@ function revisionCache(roots: readonly string[]):
       }
     | undefined {
     try {
-        const runDirectory = autodevRunDirectory();
+        const runDirectory = autodevRunDirectory(process.env);
         mkdirSync(runDirectory, { recursive: true, mode: 0o700 });
         const parent = path.join(runDirectory, "command-input-revision-cache");
         mkdirSync(parent, { recursive: true, mode: 0o700 });
-        const key = createHash("sha256").update(JSON.stringify(roots)).digest("hex");
+        // Key the private digest cache by the physical workspace root (roots[0])
+        // so [workspace] goal scans and [workspace, cache] command scans share
+        // warm digests; every entry is keyed by full absolute path and full stat
+        // identity, so entries across roots never collide.
+        const workspaceRoot = roots[0];
+        if (!workspaceRoot) return undefined;
+        const key = createHash("sha256")
+            .update(JSON.stringify([workspaceRoot]))
+            .digest("hex");
         const directory = path.join(parent, key);
         mkdirSync(directory, { recursive: true, mode: 0o700 });
         if (
@@ -127,12 +135,21 @@ export async function observeWithRaceRecovery(
     const startedAt = performance.now();
     let observation = await pass(timeoutMs);
     let attempts = 1;
+    // Require enough remaining budget before starting another full scan on a
+    // large workspace so a doomed retry does not mask input_changed as timeout.
+    const minRetryBudgetMs = timeoutMs >= 3000 ? 1500 : 1;
     while (observation.failure === "input_changed" && attempts < OBSERVATION_MAX_ATTEMPTS && !signal?.aborted) {
         const remainingMs = Math.round(timeoutMs - (performance.now() - startedAt));
-        if (remainingMs <= 0) break;
+        if (remainingMs < minRetryBudgetMs) break;
+        const previous = observation;
         attempts++;
         // eslint-disable-next-line no-await-in-loop -- passes are sequential by definition
-        observation = await pass(remainingMs);
+        const next = await pass(remainingMs);
+        if (next.failure === "observation_timeout") {
+            observation = previous;
+            break;
+        }
+        observation = next;
     }
     return observation.diagnostics ? { ...observation, diagnostics: { ...observation.diagnostics, attempts } } : observation;
 }
@@ -301,8 +318,10 @@ function readCachedFiles() {
     const parsed = JSON.parse(gunzipSync(compressed, {
       maxOutputLength: 128 * 1024 * 1024
     }).toString("utf8"));
+    // Do not discard a cache written under a larger budget: every entry is still
+    // verified against live stat identity and recheck, and visit() enforces maxEntries.
     if (parsed?.version !== 1 || !Array.isArray(parsed.files) ||
-        parsed.files.length > maxEntries) return;
+        parsed.files.length > 500_000) return;
     for (const [file, signature, digest] of parsed.files) {
       if (typeof file === "string" && typeof signature === "string" &&
           typeof digest === "string" && /^[a-f0-9]{64}$/u.test(digest))
@@ -317,11 +336,22 @@ function writeCache() {
   if (!cacheFile || !path.isAbsolute(cacheFile)) return;
   let temporary;
   try {
-    const files = observed
-      .filter((entry) => entry.regularFile && /^[a-f0-9]{64}$/u.test(entry.contentDigest))
-      .map((entry) => [entry.file, entry.signature, entry.contentDigest]);
+    let addedOrUpdated = 0;
+    for (const entry of observed) {
+      if (!entry.regularFile || !/^[a-f0-9]{64}$/u.test(entry.contentDigest)) continue;
+      const existing = cachedFiles.get(entry.file);
+      if (existing?.signature !== entry.signature || existing?.digest !== entry.contentDigest) {
+        cachedFiles.set(entry.file, { signature: entry.signature, digest: entry.contentDigest });
+        addedOrUpdated++;
+      }
+    }
     // An unchanged cache needs no rewrite: every digest was a hit.
-    if (cacheMisses === 0 && files.length === cachedFiles.size) return;
+    if (addedOrUpdated === 0) return;
+    const files = [];
+    for (const [file, { signature, digest }] of cachedFiles) {
+      files.push([file, signature, digest]);
+      if (files.length >= 500_000) break;
+    }
     const compressed = gzipSync(JSON.stringify({ version: 1, files }), { level: 1 });
     if (compressed.length > 32 * 1024 * 1024) return;
     temporary = cacheFile + "." + process.pid + "." + Date.now() + ".tmp";
@@ -381,10 +411,10 @@ function emit(revision, failure, kind, inputPath) {
       stage,
       classification: kind,
       elapsedMs: Math.min(45_000, Math.max(0, Math.round(performance.now() - startedAt))),
-      entriesInspected,
-      bytesProcessed,
-      cacheHits,
-      cacheMisses,
+      entriesInspected: Math.min(225_000, entriesInspected),
+      bytesProcessed: Math.min(16 * 1024 ** 3, bytesProcessed),
+      cacheHits: Math.min(225_000, cacheHits),
+      cacheMisses: Math.min(225_000, cacheMisses),
       ...(inputClass && { inputClass })
     }
   }));
@@ -499,6 +529,7 @@ async function hashFile(entry) {
       const buffer = Buffer.allocUnsafe(Math.min(Number(before.size) + 1, HASH_CHUNK_BYTES));
       let length = 0;
       for (;;) {
+        checkDeadline();
         const { bytesRead } = await handle.read(buffer, 0, buffer.length, null);
         if (bytesRead === 0) break;
         bytesProcessed += bytesRead;
@@ -519,6 +550,7 @@ async function hashFile(entry) {
 }
 
 async function recheck(entry) {
+  checkDeadline();
   const { file, signature, resolvedLink, deniedLinkIdentity, unresolvedLink, directory, deniedDirectory } = entry;
   try {
     const current = await io(() => lstat(file, { bigint: true }));
@@ -600,7 +632,7 @@ try {
 } catch (error) {
   const failure = failureFor(error);
   // Every digest already computed is valid for its exact file identity.
-  if (stage === "hash") writeCache();
+  if (stage === "hash" || stage === "recheck") writeCache();
   emit(null, failure, classify(failure), error?.inputPath);
   process.exit(1);
 }
@@ -752,7 +784,7 @@ export function observeCommandWorkspaceRevision(
                         const reported = parseProbeOutput(result.stdout, purpose);
                         if (reported.failure !== "observation_failed") return reported;
                     }
-                    if (result.failure === "timeout") return failed("observation_timeout", "probe_start", "unknown");
+                    if (result.failure === "timeout") return failed("observation_timeout", "probe_start", "capacity_limit");
                     const code = (result.error as NodeJS.ErrnoException | undefined)?.code;
                     if (code === "ENOENT") return failed("sandbox_unavailable", "probe_start", "sandbox_unavailable");
                     if (code === "EMFILE" || code === "ENFILE") return failed("resource_exhausted", "probe_start", "resource_limit");
@@ -890,7 +922,7 @@ export function commandInputObservation(
         };
         const result = await runApprovedCommand("input_revision", probeDefinition, probeArgv, probeScope, signal);
         if (signal.aborted || result.status === "cancelled") return failed("observation_cancelled", "probe_start", "unknown");
-        if (result.status === "timed_out") return failed("observation_timeout", "probe_start", "unknown");
+        if (result.status === "timed_out") return failed("observation_timeout", "probe_start", "capacity_limit");
         if (effectiveKey() !== key) return failed("execution_identity_changed", "execution_identity", "filesystem_race");
         const observed = parseProbeOutput(result.stdout, purpose);
         if (observed.failure === "observation_failed" && result.status === "startup_failure") {

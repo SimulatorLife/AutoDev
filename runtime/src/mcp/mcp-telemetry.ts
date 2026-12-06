@@ -153,6 +153,8 @@ interface McpMetricInstruments {
     readonly commandCleanups: Counter;
     readonly commandScheduling: Counter;
     readonly commandSchedulingWait: Histogram;
+    readonly commandInputObservations: Counter;
+    readonly commandInputObservationDuration: Histogram;
     readonly goalBrowserDecisions: Counter;
     readonly goalBrowserDeliveryLatency: Histogram;
 }
@@ -222,6 +224,14 @@ function createMcpMetricInstruments(meter: Meter): McpMetricInstruments {
         commandCleanups: meter.createCounter("autodev.command.cleanups", {
             description: "Descendant process cleanup verification outcomes for Commands MCP.",
             unit: "{cleanup}"
+        }),
+        commandInputObservations: meter.createCounter("autodev.command.input_observations", {
+            description: "Input-freshness observation outcomes for Commands MCP.",
+            unit: "{observation}"
+        }),
+        commandInputObservationDuration: meter.createHistogram("autodev.command.input_observation.duration", {
+            description: "Elapsed time of Commands MCP input-freshness observation passes.",
+            unit: "ms"
         }),
         goalBrowserDecisions: meter.createCounter("autodev.goal.browser_continuation.decisions", {
             description: "Browser goal coordinator decisions per enrolled-tab observation, by decision and observed turn lifecycle.",
@@ -824,6 +834,41 @@ export function recordCommandCleanupOutcome(
 }
 
 /**
+Record bounded input-freshness verification outcomes and observation pass
+durations. Dimensions are strictly bounded enums; never include paths or
+digests.
+*/
+export function recordCommandInputObservation(
+    commandId: string,
+    executionClass: CommandDefinition["executionClass"],
+    result: Pick<CommandResult, "inputFreshness" | "inputObservationFailure" | "inputObservationDiagnostics">,
+    admittedContext?: { role: string; workspace: string | null }
+): void {
+    if ((!commandExecutionContext && !admittedContext) || !result.inputFreshness) return;
+    try {
+        ensureOtelInitialized();
+        const attributes: Record<string, string> = {
+            "autodev.command.id": safeTrim(commandId) ?? "_OTHER",
+            "autodev.command.class": executionClass,
+            "autodev.command.input_freshness": result.inputFreshness
+        };
+        if (result.inputObservationFailure) {
+            attributes["autodev.command.input_failure"] = result.inputObservationFailure;
+        }
+        state.instruments?.commandInputObservations.add(1, attributes);
+        const totalElapsed = (result.inputObservationDiagnostics ?? []).reduce((sum, entry) => sum + entry.elapsedMs, 0);
+        if (totalElapsed > 0) {
+            state.instruments?.commandInputObservationDuration.record(totalElapsed, {
+                "autodev.command.id": safeTrim(commandId) ?? "_OTHER",
+                "autodev.command.input_freshness": result.inputFreshness
+            });
+        }
+    } catch {
+        // Observation cannot alter command settlement.
+    }
+}
+
+/**
 Observe actual command execution once, independent of how many times its
 native MCP task is polled or its result retrieved. This internal span is
 deliberately not a tools/call span, so existing MCP counts do not double.
@@ -878,6 +923,9 @@ export async function recordCommandExecutionSpan(
                 span.setAttribute("autodev.command.duration_ms", result.durationMs);
                 if (result.exitCode !== null) span.setAttribute("autodev.command.exit_code", result.exitCode);
                 span.setAttribute("autodev.command.output_truncated", result.outputTruncated);
+                if (result.inputFreshness) span.setAttribute("autodev.command.input_freshness", result.inputFreshness);
+                if (result.inputObservationFailure) span.setAttribute("autodev.command.input_failure", result.inputObservationFailure);
+                if (result.cleanupVerified !== undefined) span.setAttribute("autodev.command.cleanup_verified", result.cleanupVerified);
             } catch {
                 /*
         observation cannot change the command result

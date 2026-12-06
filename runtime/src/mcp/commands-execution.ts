@@ -22,13 +22,14 @@ import { findExecutable } from "@simulatorlife/autodev-runtime/shared/executable
 import { findPnpmGlobalBinary, managedNode } from "@simulatorlife/autodev-runtime/shared/managed-toolchain";
 import { runCheckedCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess";
 
-import type { SupervisedCommandStart } from "./command-supervisor.ts";
+import type { SupervisedCommandProgress, SupervisedCommandStart } from "./command-supervisor.ts";
 import {
     type CommandDefinition,
     commandExecutableNameSchema,
     type CommandResult,
     commandResultSchema,
-    isPackageRegistryRequired
+    isPackageRegistryRequired,
+    isSafeWorkspaceRelativePath
 } from "./commands-catalogue.ts";
 import { REGISTRY_PROXY_MAX_ACTIVE_REQUESTS } from "./commands-registry-proxy.ts";
 
@@ -395,6 +396,33 @@ another's leftovers and nothing accumulates between runs. Callers that only
 need the command's identity or launchability pass the scratch root itself;
 the name of a per-execution directory is not part of what a command is.
 */
+const PLACEHOLDER_PATTERN = /^\{([a-z][a-z0-9_]{0,31})\}$/u;
+
+/**
+Verify that any `relativePath` parameter resolves physically within the
+authorized workspace (blocking symlink escapes and path traversal even if
+arguments bypassed schema checks).
+*/
+export function assertConfinedCommandArguments(workspace: string, definition: CommandDefinition, arguments_: readonly string[]): void {
+    const workspaceRoot = directory(workspace);
+    for (const [index, template] of definition.args.entries()) {
+        const match = PLACEHOLDER_PATTERN.exec(template);
+        if (!match) continue;
+        const name = match[1];
+        if (!name || !Object.hasOwn(definition.parameters, name)) continue;
+        const parameter = definition.parameters[name];
+        if (!parameter?.relativePath) continue;
+        const value = arguments_[index];
+        if (value === undefined || !isSafeWorkspaceRelativePath(value)) {
+            throw new Error(`Command parameter '${name}' must be a safe workspace-relative path.`);
+        }
+        const resolved = resolvePathWithExistingAncestor(path.resolve(workspaceRoot, value));
+        if (!isPathWithin(workspaceRoot, resolved)) {
+            throw new Error(`Command parameter '${name}' resolves outside the authorized workspace.`);
+        }
+    }
+}
+
 export function prepareCommand(
     scope: ApprovedCommandScope,
     definition: CommandDefinition,
@@ -409,6 +437,7 @@ export function prepareCommand(
         throw new Error("Dependency installation requires an approved package-registry boundary.");
     }
     const workspace = directory(scope.workspace);
+    assertConfinedCommandArguments(workspace, definition, arguments_);
     const scratchRoot = directory(scope.scratch);
     const scratch = directory(executionScratch);
     const cache = directory(scope.cache);
@@ -632,7 +661,8 @@ export async function runApprovedCommand(
     signal: AbortSignal,
     onStarted?: (pid: number) => void,
     onCleanupUncertain?: () => void,
-    recoveryDescriptor?: number
+    recoveryDescriptor?: number,
+    onProgress?: (progress: SupervisedCommandProgress) => void
 ): Promise<CommandResult> {
     const started = performance.now();
     // A recovery-enabled supervisor may never launch without the durable
@@ -684,9 +714,15 @@ export async function runApprovedCommand(
             execArgv: [],
             cwd: path.dirname(fileURLToPath(import.meta.url)),
             env: { PATH: "/usr/bin:/bin", LANG: "C", LC_ALL: "C" },
-            stdio: ["ignore", "ignore", "ignore", "ipc", recoveryDescriptor ?? "ignore"]
+            stdio: ["ignore", "ignore", "pipe", "ipc", recoveryDescriptor ?? "ignore"]
         }
     );
+    let supervisorStderr = "";
+    supervisor.stderr?.on("data", (chunk: Buffer | string) => {
+        if (supervisorStderr.length >= 1024) return;
+        const text = typeof chunk === "string" ? chunk : chunk.toString("utf8");
+        supervisorStderr = (supervisorStderr + text).slice(0, 1024);
+    });
     return new Promise<CommandResult>((resolve) => {
         let isFinished = false;
         let isStartedCommand = false;
@@ -758,11 +794,26 @@ export async function runApprovedCommand(
             }
         });
         supervisor.on("message", (message: unknown) => {
+            if (typeof message !== "object" || message === null || !("type" in message)) return;
+            if (message.type === "progress" && onProgress) {
+                const candidate = message as Partial<SupervisedCommandProgress>;
+                if (
+                    typeof candidate.elapsedMs === "number" &&
+                    typeof candidate.stdoutBytes === "number" &&
+                    typeof candidate.stderrBytes === "number" &&
+                    typeof candidate.lastActivityAt === "string" &&
+                    typeof candidate.latestOutput === "string"
+                ) {
+                    try {
+                        onProgress(candidate as SupervisedCommandProgress);
+                    } catch {
+                        // Progress reporting must never affect command lifecycle.
+                    }
+                }
+                return;
+            }
             if (
                 reply ||
-                typeof message !== "object" ||
-                message === null ||
-                !("type" in message) ||
                 message.type !== "result" ||
                 !("result" in message) ||
                 !("cleanupVerified" in message) ||
@@ -776,18 +827,20 @@ export async function runApprovedCommand(
                     cleanupVerified: message.cleanupVerified
                 };
         });
-        supervisor.once("exit", (code) => {
+        supervisor.once("exit", (code, exitSignal) => {
+            const detail = supervisorStderr.trim().replaceAll(/\s+/gu, " ").slice(0, 240);
+            const exitDetail = ` (code=${code ?? "null"}, signal=${exitSignal ?? "null"}${detail ? `: ${detail}` : ""})`;
             if (code === 0 && reply) {
                 finish(reply.result, reply.cleanupVerified);
             } else if (isStartedCommand) {
-                finish(failure("Independent command supervisor exited without verified settlement."), false);
+                finish(failure(`Independent command supervisor exited without verified settlement${exitDetail}.`), false);
             } else {
                 finish(
                     isRecordingFailed
                         ? failure("Command supervisor could not be recorded in the workspace lease.")
                         : signal.aborted
                           ? { ...failure(""), status: "cancelled" }
-                          : failure("Independent command supervisor failed before launch."),
+                          : failure(`Independent command supervisor failed before launch${exitDetail}.`),
                     true
                 );
             }

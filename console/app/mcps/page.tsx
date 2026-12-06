@@ -7,13 +7,15 @@ import { ChatgptTunnelPanel } from "../../src/features/mcps/ChatgptTunnelPanel.t
 import { ExternalWorkspaceAdmissionsPanel } from "../../src/features/mcps/ExternalWorkspaceAdmissionsPanel.ts";
 import { McpGatewayPanel } from "../../src/features/mcps/McpGatewayPanel.ts";
 import { McpsView } from "../../src/features/mcps/McpsView.ts";
+import { RecoveryBlockersPanel } from "../../src/features/mcps/RecoveryBlockersPanel.ts";
 import {
     controlApiFailureCode,
     fetchChatgptGoals,
     fetchChatgptTunnel,
     fetchExternalWorkspaceAdmissions,
     fetchMcpRuntime,
-    fetchMcps
+    fetchMcps,
+    fetchRecoveryDiagnostics
 } from "../../src/lib/server/control-api.ts";
 import { ConsolePageShell, controlApiCredentialUnavailable, readNodeContext } from "../_console.ts";
 
@@ -43,12 +45,13 @@ export default async function McpsPage({
     // Reads fetched together: catalog, runtime evidence, tunnel status,
     // external workspace admissions, and durable ChatGPT goals each keep their
     // own authority.
-    const [result, runtimeResult, tunnelResult, externalResult, goalsResult] = await Promise.all([
+    const [result, runtimeResult, tunnelResult, externalResult, goalsResult, recoveryResult] = await Promise.all([
         fetchMcps(config),
         fetchMcpRuntime(config),
         fetchChatgptTunnel(config),
         fetchExternalWorkspaceAdmissions(config),
-        fetchChatgptGoals(config)
+        fetchChatgptGoals(config),
+        fetchRecoveryDiagnostics(config)
     ]);
     if (result.kind !== "ok") {
         return React.createElement(
@@ -101,6 +104,9 @@ export default async function McpsPage({
         // Gateway health comes first and stands alone: the optional ChatGPT tunnel
         // is a client of the gateway, and losing it never disables local MCP access.
         React.createElement(McpGatewayPanel, { gateway: result.data.gateway }),
+        React.createElement(RecoveryBlockersPanel, {
+            report: recoveryResult.kind === "ok" ? recoveryResult.data : null
+        }),
         React.createElement(ExternalWorkspaceAdmissionsPanel, {
             admissions: externalResult.kind === "ok" ? externalResult.data : null,
             roles: result.data.gateway.roles

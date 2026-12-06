@@ -1113,6 +1113,7 @@ export function routerTelemetryTracer(): Tracer {
 const ROUTER_INGRESS_FAILURE_PHASES: ReadonlySet<RouterIngressEvent["phase"]> = new Set([
     "successor_readiness_failed",
     "generation_worker_exited",
+    "generation_worker_unhealthy",
     "generation_restart_exhausted",
     "generation_drain_deadline_expired",
     "backend_connection_failed"

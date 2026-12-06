@@ -118,6 +118,9 @@ test(
             "lint",
             "lint_fix",
             "test",
+            "test_file",
+            "test_file_name",
+            "test_workspace",
             "typecheck"
         ]);
         // The commit tool declares its parameter rather than accepting free argv.
@@ -178,6 +181,9 @@ test(
             "knip_production",
             "lint",
             "test",
+            "test_file",
+            "test_file_name",
+            "test_workspace",
             "typecheck"
         ]);
     }

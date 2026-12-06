@@ -30,6 +30,7 @@ upstreams:
 import { spawn } from "node:child_process";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { once } from "node:events";
+import { mkdirSync, readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { connect as connectUnixSocket } from "node:net";
 import path from "node:path";
@@ -57,12 +58,13 @@ import {
     TaskStatusNotificationSchema
 } from "@modelcontextprotocol/sdk/types.js";
 import { isRecord, type NativeTaskCounts } from "@simulatorlife/autodev-core";
-import { arePathsOverlapping } from "@simulatorlife/autodev-data/files";
+import { arePathsOverlapping, atomicWriteSync } from "@simulatorlife/autodev-data/files";
 import { z } from "zod";
 
 import { autodevRunDirectory } from "../shared/autodev-home.ts";
 import { didSettleWithin, didStopChild, signalChild } from "../shared/bounded-wait.ts";
 import { didVerifyCodeGraphWorkspaceListing, scopedCodeGraphArguments, verifyCodeGraphWorkspaceStats } from "../shared/code-graph-workspace.ts";
+import { errorMessage } from "../shared/error-message.ts";
 import { chatgptConversationDigest } from "../shared/native-session-observation.ts";
 import { KEYCHAIN_SECRET_NAMES, readRuntimeSecret } from "../shared/runtime-secrets.ts";
 import { EXECUTION_CONTEXT_META_KEY, type GoalIncarnation, issueDelegationContext, taskGoalAttribution } from "../shared/execution-context.ts";
@@ -76,8 +78,11 @@ import {
 } from "../shared/tool-names.ts";
 import { XACPX_WORKSPACE_RETIRE_METHOD } from "../shared/xacpx-coordinator-session.ts";
 import { resolveXacpxOrchestrationSocketPath } from "../shared/xacpx-socket-path.ts";
+import { readXacpxCoordinatorCheckpoint, XACPX_COORDINATOR_JOURNAL_ENV, xacpxCoordinatorJournalDirectory } from "../xacpx/coordinator-journal.ts";
 import {
+    TERMINAL_XACPX_PEER_STATES,
     TERMINAL_XACPX_TASK_STATES,
+    type XacpxPeerRequestRecord,
     xacpxRpcResponseSchema,
     xacpxScopeActivitySchema,
     type XacpxTaskRecord,
@@ -161,7 +166,41 @@ const HOSTED_RESPONSE_BUDGET_MS = 100_000;
 The `_meta` key of a hosted receipt for a command still running.
 */
 const HOSTED_COMMAND_META_KEY = "autodev/hosted-command";
-const MAX_TASK_STATUS_MESSAGE = 160;
+const MAX_TASK_STATUS_MESSAGE = 1200;
+const HOSTED_TERMINAL_RETENTION_MS = 15 * 60_000;
+const HOSTED_INDEX_MAX_ENTRIES = 64;
+const HOSTED_CANCEL_TIMEOUT_MS = 35_000;
+
+interface DurableHostedCommandEntry {
+    readonly key: string;
+    readonly owner: string;
+    readonly toolName: string;
+    readonly taskId: string;
+    readonly createdAt: number;
+    readonly expiresAt: number;
+    readonly status: "working" | "settled" | "cancelled";
+    readonly settledResult?: JsonRecord;
+}
+
+function canonicalJsonValue(value: unknown): unknown {
+    if (Array.isArray(value)) return value.map(canonicalJsonValue);
+    if (value !== null && typeof value === "object") {
+        const record = value as Record<string, unknown>;
+        const sorted: Record<string, unknown> = {};
+        for (const key of Object.keys(record).sort()) {
+            const entry = record[key];
+            if (entry !== undefined) sorted[key] = canonicalJsonValue(entry);
+        }
+        return sorted;
+    }
+    return value;
+}
+
+function hostedCommandRejoinKey(owner: string, toolName: string, args: unknown): string {
+    return createHash("sha256")
+        .update(JSON.stringify([owner, toolName, canonicalJsonValue(args ?? {})]))
+        .digest("hex");
+}
 
 interface HostedCommandRun {
     readonly status: "working" | "settled";
@@ -320,6 +359,128 @@ export function classifyXacpxStartupFailure(stderr: string): string {
 }
 
 const XACPX_GENERATION_LOST_PATTERN = /ORCHESTRATION_SESSION_GENERATION_LOST|The Router worker that owned this XACPX coordinator is gone\./u;
+const XACPX_UNAVAILABLE_PATTERN =
+    /Router has no live XACPX worker generation|Router XACPX orchestration(?: IPC)? is unavailable|No live router worker generation is available for XACPX orchestration\.|ORCHESTRATION_UNAVAILABLE/u;
+const XACPX_WATCH_TOOLS = new Set(["task_watch", "peer_watch"]);
+const XACPX_WATCH_POOL_TIMEOUT_MS = 75_000;
+const XACPX_OFFLINE_READ_ONLY_TOOLS = new Set(["task_list", "task_get", "peer_list", "peer_get"]);
+
+function isXacpxUnavailableText(text: string): boolean {
+    return XACPX_UNAVAILABLE_PATTERN.test(text);
+}
+
+function isXacpxUnavailableResponse(response: JsonRecord): boolean {
+    if (isRecord(response.error) && typeof response.error.message === "string" && isXacpxUnavailableText(response.error.message)) {
+        return true;
+    }
+    const result = isRecord(response.result) ? response.result : null;
+    if (!result || result.isError !== true || !Array.isArray(result.content)) {
+        return false;
+    }
+    return result.content.some((entry) => isRecord(entry) && typeof entry.text === "string" && isXacpxUnavailableText(entry.text));
+}
+
+function xacpxJournalRootForEnvironment(env: Readonly<Record<string, string>> | undefined): string {
+    const explicit = env?.[XACPX_COORDINATOR_JOURNAL_ENV]?.trim() || process.env[XACPX_COORDINATOR_JOURNAL_ENV]?.trim();
+    if (explicit) return explicit;
+    const codexHome = env?.CODEX_HOME?.trim() || process.env.CODEX_HOME?.trim();
+    if (codexHome) return xacpxCoordinatorJournalDirectory(codexHome);
+    return path.join(autodevRunDirectory(env ?? process.env), "xacpx-coordinators");
+}
+
+function buildOfflineXacpxReadOnlyResponse(
+    id: unknown,
+    toolName: string,
+    args: unknown,
+    env: Readonly<Record<string, string>> | undefined,
+    unavailableReason: string
+): JsonRecord | null {
+    if (!XACPX_OFFLINE_READ_ONLY_TOOLS.has(toolName)) return null;
+    const params = isRecord(args) ? args : {};
+    // activityOnly is an internal settlement gate for workspace switching/goals;
+    // it must fail closed when no live owner exists.
+    if (toolName === "task_list" && params.activityOnly === true) return null;
+    const coordinatorSession = env?.AUTODEV_XACPX_COORDINATOR_SESSION?.trim();
+    const workspace = (env?.AUTODEV_XACPX_WORKSPACE ?? env?.AUTODEV_MCP_WORKSPACE)?.trim();
+    if (!coordinatorSession || !workspace) return null;
+    const journalRoot = xacpxJournalRootForEnvironment(env);
+    const checkpoint = readXacpxCoordinatorCheckpoint(journalRoot, coordinatorSession, workspace);
+    if (!checkpoint || checkpoint === "unavailable") return null;
+    const notice = `Live XACPX worker execution is currently unavailable (${unavailableReason}). Showing authoritative retained coordinator journal evidence; non-terminal statuses are unverified until a live worker resumes.`;
+    const annotateTask = (task: XacpxTaskRecord) => ({
+        ...task,
+        ...(!TERMINAL_XACPX_TASK_STATES.has(task.status) && { liveStatusUnverified: true })
+    });
+    const annotatePeer = (peer: XacpxPeerRequestRecord) => ({
+        ...peer,
+        ...(!TERMINAL_XACPX_PEER_STATES.has(peer.status) && { liveStatusUnverified: true })
+    });
+    let payload: Record<string, unknown>;
+    if (toolName === "task_list") {
+        const statusFilter = typeof params.status === "string" && params.status.trim().length > 0 ? params.status.trim() : null;
+        const sort = params.sort === "createdAt" ? "createdAt" : "updatedAt";
+        const order = params.order === "asc" ? 1 : -1;
+        const tasks = checkpoint.tasks
+            .filter((task) => !statusFilter || task.status === statusFilter)
+            .sort((a, b) => a[sort].localeCompare(b[sort]) * order)
+            .map(annotateTask);
+        payload = {
+            source: "retained_coordinator_journal",
+            liveWorkerUnavailable: true,
+            reason: unavailableReason,
+            mayHaveExecuted: checkpoint.mayHaveExecuted,
+            tasks
+        };
+    } else if (toolName === "task_get") {
+        const taskId = typeof params.taskId === "string" ? params.taskId.trim() : "";
+        const task = taskId ? (checkpoint.tasks.find((entry) => entry.taskId === taskId) ?? null) : null;
+        payload = {
+            source: "retained_coordinator_journal",
+            liveWorkerUnavailable: true,
+            reason: unavailableReason,
+            task: task ? annotateTask(task) : null
+        };
+    } else if (toolName === "peer_list") {
+        const statusFilter = typeof params.status === "string" && params.status.trim().length > 0 ? params.status.trim() : null;
+        const callerAlias = typeof params.callerAlias === "string" && params.callerAlias.trim().length > 0 ? params.callerAlias.trim() : null;
+        const peers = checkpoint.peers
+            .filter((peer) => {
+                if (statusFilter && peer.status !== statusFilter) return false;
+                if (callerAlias && peer.originator.alias !== callerAlias && peer.target.alias !== callerAlias) return false;
+                return true;
+            })
+            .map(annotatePeer);
+        payload = {
+            source: "retained_coordinator_journal",
+            liveWorkerUnavailable: true,
+            reason: unavailableReason,
+            peers
+        };
+    } else {
+        const requestId = typeof params.requestId === "string" ? params.requestId.trim() : "";
+        const callerAlias = typeof params.callerAlias === "string" && params.callerAlias.trim().length > 0 ? params.callerAlias.trim() : null;
+        const peer = requestId
+            ? (checkpoint.peers.find(
+                  (entry) =>
+                      entry.requestId === requestId && (!callerAlias || entry.originator.alias === callerAlias || entry.target.alias === callerAlias)
+              ) ?? null)
+            : null;
+        payload = {
+            source: "retained_coordinator_journal",
+            liveWorkerUnavailable: true,
+            reason: unavailableReason,
+            peer: peer ? annotatePeer(peer) : null
+        };
+    }
+    return {
+        jsonrpc: "2.0",
+        id,
+        result: {
+            content: [{ type: "text", text: `${notice}\n${JSON.stringify(payload, null, 2)}` }],
+            structuredContent: payload
+        }
+    };
+}
 
 function isXacpxGenerationLostResponse(response: JsonRecord): boolean {
     if (isRecord(response.error) && typeof response.error.message === "string" && XACPX_GENERATION_LOST_PATTERN.test(response.error.message)) {
@@ -851,6 +1012,12 @@ class PooledBackendController {
   arguments, to the task that serves them.
   */
     private readonly hostedCommandTasks = new Map<string, string>();
+    private readonly hostedCommandCreations = new Map<
+        string,
+        Promise<
+            { readonly kind: "reply"; readonly response: JsonRecord } | { readonly kind: "created"; readonly taskId: string; readonly pin: TaskPin }
+        >
+    >();
     private readonly ensureCodeGraphWorkspace: ((workspace: string) => void) | undefined;
     private readonly acquireCodeGraphReadLease: ChatgptBackendPoolOptions["acquireCodeGraphReadLease"];
     private readonly ensureCocoIndexDaemon: (() => Promise<void>) | undefined;
@@ -927,11 +1094,108 @@ class PooledBackendController {
         }
     }
 
+    private hostedIndexFile(): string | null {
+        if (this.spec.kind !== "stdio" || this.spec.server !== MCP_SERVER_COMMANDS) return null;
+        try {
+            const directory = path.join(autodevRunDirectory(this.gatewayEnv), "hosted-command-index");
+            mkdirSync(directory, { recursive: true, mode: 0o700 });
+            const scopeHash = createHash("sha256").update(this.name).digest("hex").slice(0, 24);
+            return path.join(directory, `${scopeHash}.json`);
+        } catch {
+            return null;
+        }
+    }
+
+    private readHostedIndex(): Map<string, DurableHostedCommandEntry> {
+        const result = new Map<string, DurableHostedCommandEntry>();
+        const file = this.hostedIndexFile();
+        if (!file) return result;
+        try {
+            const parsed = JSON.parse(readFileSync(file, "utf8")) as unknown;
+            if (!Array.isArray(parsed)) return result;
+            const now = Date.now();
+            for (const entry of parsed) {
+                if (
+                    isRecord(entry) &&
+                    typeof entry.key === "string" &&
+                    typeof entry.owner === "string" &&
+                    typeof entry.toolName === "string" &&
+                    typeof entry.taskId === "string" &&
+                    typeof entry.createdAt === "number" &&
+                    typeof entry.expiresAt === "number" &&
+                    (entry.status === "working" || entry.status === "settled" || entry.status === "cancelled") &&
+                    entry.expiresAt > now
+                ) {
+                    result.set(entry.key, {
+                        key: entry.key,
+                        owner: entry.owner,
+                        toolName: entry.toolName,
+                        taskId: entry.taskId,
+                        createdAt: entry.createdAt,
+                        expiresAt: entry.expiresAt,
+                        status: entry.status,
+                        ...(isRecord(entry.settledResult) && { settledResult: entry.settledResult })
+                    });
+                }
+            }
+        } catch {
+            // Missing or unreadable index degrades cleanly to in-memory state.
+        }
+        return result;
+    }
+
+    private writeHostedIndex(entries: Map<string, DurableHostedCommandEntry>): void {
+        const file = this.hostedIndexFile();
+        if (!file) return;
+        try {
+            const now = Date.now();
+            const live = [...entries.values()]
+                .filter((entry) => entry.expiresAt > now)
+                .sort((a, b) => b.createdAt - a.createdAt)
+                .slice(0, HOSTED_INDEX_MAX_ENTRIES);
+            atomicWriteSync(file, JSON.stringify(live), { mode: 0o600 });
+        } catch {
+            // Best-effort durable index write.
+        }
+    }
+
+    private upsertHostedIndexEntry(entry: DurableHostedCommandEntry): void {
+        const entries = this.readHostedIndex();
+        entries.set(entry.key, entry);
+        this.writeHostedIndex(entries);
+    }
+
+    private deleteHostedIndexKey(key: string): void {
+        const entries = this.readHostedIndex();
+        if (!entries.delete(key)) return;
+        this.writeHostedIndex(entries);
+    }
+
+    private settleHostedIndexForTask(taskId: string, settledResult: JsonRecord): void {
+        const entries = this.readHostedIndex();
+        let changed = false;
+        for (const [key, entry] of entries) {
+            if (entry.taskId === taskId && entry.status === "working") {
+                entries.set(key, {
+                    ...entry,
+                    status: "settled",
+                    expiresAt: Date.now() + HOSTED_TERMINAL_RETENTION_MS,
+                    settledResult
+                });
+                changed = true;
+            }
+        }
+        if (changed) this.writeHostedIndex(entries);
+    }
+
     private pruneTaskPins(): void {
         const now = performance.now();
         for (const [id, pin] of this.taskPins) {
             if (pin.expiresAt !== null && pin.expiresAt <= now) {
                 this.taskPins.delete(id);
+                for (const [key, taskId] of this.hostedCommandTasks) {
+                    if (taskId === id) this.hostedCommandTasks.delete(key);
+                }
             }
         }
     }
@@ -947,7 +1211,12 @@ class PooledBackendController {
 
     private forgetBackendTasks(backend: LiveBackend): void {
         for (const [id, pin] of this.taskPins) {
-            if (pin.backend === backend) this.taskPins.delete(id);
+            if (pin.backend === backend) {
+                this.taskPins.delete(id);
+                for (const [key, taskId] of this.hostedCommandTasks) {
+                    if (taskId === id) this.hostedCommandTasks.delete(key);
+                }
+            }
         }
         if (this.uncertainTaskBackend === backend) this.uncertainTaskBackend = null;
     }
@@ -965,15 +1234,41 @@ class PooledBackendController {
         pin.status = task.status;
         pin.statusUpdatedAt = updatedAt;
         if (task.statusMessage !== undefined) pin.statusMessage = task.statusMessage.slice(0, MAX_TASK_STATUS_MESSAGE);
-        if (isTerminal(task.status)) this.markTaskTerminal(pin);
+        if (isTerminal(task.status)) {
+            this.markTaskTerminal(pin);
+            // If this is a hosted command that finished while no client was
+            // actively awaiting tasks/result, eagerly collect its result once
+            // so goal evidence settles and the durable recovery index keeps it.
+            const isHosted = this.hostedCommandTasks.values().toArray().includes(task.taskId);
+            const hasResultPending = this.pending.values().some((entry) => entry.method === TASK_RESULT_METHOD && entry.taskId === task.taskId);
+            if ((isHosted || pin.goalCommand) && !hasResultPending && task.status !== "cancelled") {
+                void this.sendRawRequest(
+                    backend,
+                    TASK_RESULT_METHOD,
+                    { taskId: task.taskId },
+                    `bg-settle:${task.taskId}`,
+                    null,
+                    this.requestTimeoutMs,
+                    pin.owner,
+                    undefined,
+                    pin
+                )
+                    .then((reply) => {
+                        if (isHosted && isRecord(reply.result)) {
+                            this.settleHostedIndexForTask(task.taskId, reply.result);
+                        }
+                    })
+                    .catch(() => {});
+            }
+        }
     }
 
     private markTaskTerminal(pin: TaskPin): void {
         if (pin.status !== "terminal_unknown" && !isTerminal(pin.status)) pin.status = "terminal_unknown";
         // The SDK resets its result TTL when a task becomes terminal. Measure
-        // from the first observed terminal state, not creation or repeated polls.
+        // from the first observed terminal state, capped at HOSTED_TERMINAL_RETENTION_MS.
         if (pin.expiresAt === null && pin.ttl !== null) {
-            pin.expiresAt = performance.now() + pin.ttl;
+            pin.expiresAt = performance.now() + Math.min(pin.ttl, HOSTED_TERMINAL_RETENTION_MS);
         }
     }
 
@@ -1050,6 +1345,7 @@ class PooledBackendController {
             ttl,
             createdAt,
             status: task.status,
+            ...(task.statusMessage !== undefined && { statusMessage: task.statusMessage.slice(0, MAX_TASK_STATUS_MESSAGE) }),
             statusUpdatedAt: updatedAt,
             expiresAt: null
         };
@@ -1580,6 +1876,8 @@ class PooledBackendController {
                     beginWorkspaceCommand: goals.beginWorkspaceCommand,
                     allowGoalObservation(commandId) {
                         try {
+                            const definition = resolved.catalogue.commands[commandId];
+                            if (definition?.coalescing === "verified_inputs") return true;
                             return GOAL_VERIFICATION_COMMANDS.has(commandId) && goals.hasActiveGoalForWorkspace(resolved.workspace);
                         } catch {
                             return false;
@@ -1680,38 +1978,116 @@ class PooledBackendController {
         sessionId: string | null,
         owner: string,
         signal: AbortSignal | undefined,
-        invocation: GatewayInvocation
+        invocation: GatewayInvocation,
+        goalCommand?: GoalCommandObservation
     ): Promise<JsonRecord> {
         const startedAt = performance.now();
-        const key = createHash("sha256")
-            .update(JSON.stringify([owner, toolName, parameters.arguments ?? {}]))
-            .digest("hex");
+        const key = hostedCommandRejoinKey(owner, toolName, parameters.arguments);
         this.pruneTaskPins();
         let taskId = this.hostedCommandTasks.get(key);
         let pin = taskId === undefined ? undefined : this.taskPins.get(taskId);
         if (taskId === undefined || !pin || pin.backend !== backend || pin.owner !== owner || pin.status === "cancelled") {
             this.hostedCommandTasks.delete(key);
-            // Creation is not tied to the connection: once requested, the task
-            // must be owned and retrievable whether or not this request survives.
-            const created = await this.sendRawRequest(
-                backend,
-                TOOL_CALL_METHOD,
-                { ...parameters, task: {} },
-                id,
-                sessionId,
-                this.toolCallTimeoutMs,
-                owner,
-                undefined,
-                undefined,
-                invocation
-            );
-            const receipt = CreateTaskResultSchema.safeParse(created.result);
-            if (!receipt.success) return created;
-            taskId = receipt.data.task.taskId;
-            pin = this.taskPins.get(taskId);
-            if (!pin) return errorResponse(id, "Backend task creation unavailable", -32_603);
-            this.hostedCommandTasks.set(key, taskId);
+            // Before launching a fresh run, check the durable hosted-command index
+            // for an uncollected terminal result or a restart-interrupted run from
+            // this exact owner, so reconnects and restarts never silently duplicate work.
+            const persisted = this.readHostedIndex().get(key);
+            if (persisted && persisted.owner === owner && persisted.toolName === toolName) {
+                this.deleteHostedIndexKey(key);
+                if (persisted.status === "settled" && persisted.settledResult) {
+                    const meta = isRecord(persisted.settledResult._meta) ? persisted.settledResult._meta : {};
+                    return {
+                        jsonrpc: "2.0",
+                        id,
+                        result: {
+                            ...persisted.settledResult,
+                            _meta: {
+                                ...meta,
+                                ...hostedCommandMeta(
+                                    { status: "settled", taskId: persisted.taskId, createdAt: persisted.createdAt },
+                                    { elapsedMs: Math.max(0, Date.now() - persisted.createdAt) }
+                                )
+                            }
+                        }
+                    };
+                }
+                if (persisted.status === "working") {
+                    const elapsedMs = Math.max(0, Date.now() - persisted.createdAt);
+                    const interruptedText =
+                        `Command task ${persisted.taskId} for commands__${toolName} was interrupted when the backend or gateway restarted; ` +
+                        "its outcome is unknown and the command was not automatically replayed. Call commands__" +
+                        toolName +
+                        " again to start a fresh run.";
+                    const interruptedOutcome: CommandResult = {
+                        commandId: toolName,
+                        status: "infrastructure_error",
+                        exitCode: null,
+                        durationMs: elapsedMs,
+                        stdout: "",
+                        stderr: interruptedText,
+                        outputTruncated: false
+                    };
+                    return {
+                        jsonrpc: "2.0",
+                        id,
+                        result: {
+                            isError: true,
+                            content: [{ type: "text", text: JSON.stringify(interruptedOutcome) }],
+                            structuredContent: interruptedOutcome,
+                            _meta: hostedCommandMeta({ status: "settled", taskId: persisted.taskId, createdAt: persisted.createdAt }, { elapsedMs })
+                        }
+                    };
+                }
+            }
+            // Single-flight task creation so concurrent identical hosted calls join
+            // the same native task rather than racing and duplicating execution.
+            let pendingCreation = this.hostedCommandCreations.get(key);
+            if (!pendingCreation) {
+                pendingCreation = (async (): Promise<
+                    | { readonly kind: "reply"; readonly response: JsonRecord }
+                    | { readonly kind: "created"; readonly taskId: string; readonly pin: TaskPin }
+                > => {
+                    const created = await this.sendRawRequest(
+                        backend,
+                        TOOL_CALL_METHOD,
+                        { ...parameters, task: {} },
+                        id,
+                        sessionId,
+                        this.toolCallTimeoutMs,
+                        owner,
+                        undefined,
+                        undefined,
+                        invocation,
+                        goalCommand
+                    );
+                    const receipt = CreateTaskResultSchema.safeParse(created.result);
+                    if (!receipt.success) return { kind: "reply", response: created };
+                    const newTaskId = receipt.data.task.taskId;
+                    const newPin = this.taskPins.get(newTaskId);
+                    if (!newPin) return { kind: "reply", response: errorResponse(id, "Backend task creation unavailable", -32_603) };
+                    this.hostedCommandTasks.set(key, newTaskId);
+                    const deadlineMs = backend.commandTimeoutMs?.(toolName) ?? 900_000;
+                    this.upsertHostedIndexEntry({
+                        key,
+                        owner,
+                        toolName,
+                        taskId: newTaskId,
+                        createdAt: newPin.createdAt,
+                        expiresAt: newPin.createdAt + deadlineMs + HOSTED_TERMINAL_RETENTION_MS,
+                        status: "working"
+                    });
+                    return { kind: "created", taskId: newTaskId, pin: newPin };
+                })().finally(() => {
+                    this.hostedCommandCreations.delete(key);
+                });
+                this.hostedCommandCreations.set(key, pendingCreation);
+            }
+            const createdOutcome = await pendingCreation;
+            if (createdOutcome.kind === "reply") return createdOutcome.response;
+            taskId = createdOutcome.taskId;
+            pin = createdOutcome.pin;
         }
+        if (!taskId || !pin) return errorResponse(id, "Backend task creation unavailable", -32_603);
         const budget = new AbortController();
         const remainingMs = this.hostedResponseBudgetMs - (performance.now() - startedAt);
         const timer = setTimeout(() => budget.abort(), Math.max(0, remainingMs));
@@ -1750,6 +2126,7 @@ class PooledBackendController {
             // A result the caller is no longer there to receive stays with the
             // task for the next identical call.
             this.hostedCommandTasks.delete(key);
+            this.deleteHostedIndexKey(key);
             const meta = isRecord(reply.result._meta) ? reply.result._meta : {};
             return {
                 ...reply,
@@ -2201,14 +2578,19 @@ class PooledBackendController {
         // Explicitly cancelling a hosted command call cancels the task serving it.
         const hosted = entry.method === TASK_RESULT_METHOD && entry.taskId !== undefined ? entry.taskId : undefined;
         if (hosted === undefined || entry.taskPin === undefined || !this.hostedCommandTasks.values().toArray().includes(hosted)) return;
-        for (const [key, taskId] of this.hostedCommandTasks) if (taskId === hosted) this.hostedCommandTasks.delete(key);
+        for (const [key, taskId] of this.hostedCommandTasks) {
+            if (taskId === hosted) {
+                this.hostedCommandTasks.delete(key);
+                this.deleteHostedIndexKey(key);
+            }
+        }
         void this.sendRawRequest(
             entry.backend,
             "tasks/cancel",
             { taskId: hosted },
             requestId,
             sessionId,
-            this.requestTimeoutMs,
+            Math.max(this.requestTimeoutMs, HOSTED_CANCEL_TIMEOUT_MS),
             entry.taskOwner,
             undefined,
             entry.taskPin
@@ -2448,7 +2830,25 @@ class PooledBackendController {
                         ) {
                             await this.ensureCocoIndexDaemon?.();
                         }
-                        const backend = await this.ensureStarted();
+                        let backend: LiveBackend;
+                        try {
+                            backend = await this.ensureStarted();
+                        } catch (startupError) {
+                            const message = errorMessage(startupError);
+                            if (this.spec.kind === "stdio" && this.spec.server === MCP_SERVER_XACPX && isXacpxUnavailableText(message)) {
+                                const offline = buildOfflineXacpxReadOnlyResponse(
+                                    id,
+                                    toolName,
+                                    parameters?.arguments,
+                                    { ...this.gatewayEnv, ...this.spec.env },
+                                    message
+                                );
+                                if (offline) {
+                                    return { response: offline, outcome: { status: "ok" } };
+                                }
+                            }
+                            throw startupError;
+                        }
                         if (graphWorkspace !== undefined && toolName !== "list_indexed_repositories") {
                             const preflight = (name: string) =>
                                 this.sendRawRequest(
@@ -2472,6 +2872,13 @@ class PooledBackendController {
                                 verifyCodeGraphWorkspaceStats(graphWorkspace, stats.result);
                             }
                         }
+                        const effectiveToolTimeoutMs = (targetBackend: LiveBackend): number => {
+                            if (parameters?.task !== undefined) return this.toolCallTimeoutMs;
+                            if (this.spec.kind === "stdio" && this.spec.server === MCP_SERVER_XACPX && XACPX_WATCH_TOOLS.has(toolName)) {
+                                return Math.max(this.toolCallTimeoutMs, XACPX_WATCH_POOL_TIMEOUT_MS);
+                            }
+                            return commandRequestTimeout(this.toolCallTimeoutMs, targetBackend.commandTimeoutMs?.(toolName));
+                        };
                         const sendToolCall = (targetBackend: LiveBackend) =>
                             this.sendRawRequest(
                                 targetBackend,
@@ -2479,9 +2886,7 @@ class PooledBackendController {
                                 forwardedParameters,
                                 id,
                                 sessionId,
-                                parameters?.task === undefined
-                                    ? commandRequestTimeout(this.toolCallTimeoutMs, targetBackend.commandTimeoutMs?.(toolName))
-                                    : this.toolCallTimeoutMs,
+                                effectiveToolTimeoutMs(targetBackend),
                                 owner,
                                 signal,
                                 undefined,
@@ -2498,7 +2903,17 @@ class PooledBackendController {
                             (backend.commandTimeoutMs?.(toolName) ?? 0) > this.hostedResponseBudgetMs;
                         let response =
                             isHostedCommand && forwardedParameters
-                                ? await this.hostedCommandCall(backend, toolName, forwardedParameters, id, sessionId, owner, signal, invocation)
+                                ? await this.hostedCommandCall(
+                                      backend,
+                                      toolName,
+                                      forwardedParameters,
+                                      id,
+                                      sessionId,
+                                      owner,
+                                      signal,
+                                      invocation,
+                                      goalCommand
+                                  )
                                 : await sendToolCall(backend);
                         if (
                             this.spec.kind === "stdio" &&
@@ -2522,6 +2937,18 @@ class PooledBackendController {
                             }
                             const freshBackend = await this.ensureStarted();
                             response = await sendToolCall(freshBackend);
+                        }
+                        if (this.spec.kind === "stdio" && this.spec.server === MCP_SERVER_XACPX && isXacpxUnavailableResponse(response)) {
+                            const offline = buildOfflineXacpxReadOnlyResponse(
+                                id,
+                                toolName,
+                                parameters?.arguments,
+                                { ...this.gatewayEnv, ...this.spec.env },
+                                "Router has no live XACPX worker generation"
+                            );
+                            if (offline) {
+                                response = offline;
+                            }
                         }
                         if (graphWorkspace !== undefined) {
                             if (toolName === "list_indexed_repositories") {

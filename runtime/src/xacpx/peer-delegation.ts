@@ -41,8 +41,8 @@ export const DISCOVERY_ALLOWED_PEER_RPC_METHODS = new Set<string>(["peer.list", 
 
 const PEER_STATUSES = new Set<XacpxPeerRequestStatus>(xacpxPeerRequestStatusSchema.options);
 
-const DEFAULT_PEER_WATCH_TIMEOUT_MS = 60_000;
-const MAX_PEER_WATCH_TIMEOUT_MS = 20 * 60_000;
+const DEFAULT_PEER_WATCH_TIMEOUT_MS = 25_000;
+const MAX_PEER_WATCH_TIMEOUT_MS = 45_000;
 const MAX_PEER_WATCH_POLL_INTERVAL_MS = 10_000;
 const MAX_PEER_COMPLETION_RESULT_BYTES = 16 * 1024;
 const PEER_TRUNCATION_MARKER = "\n[xacpx: result truncated]";

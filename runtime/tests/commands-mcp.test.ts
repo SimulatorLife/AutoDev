@@ -45,6 +45,7 @@ import {
 } from "../src/mcp/commands-catalogue.ts";
 import {
     type ApprovedCommandScope,
+    assertConfinedCommandArguments,
     commandSandboxProfile,
     commandWorkspaceKey,
     prepareCommand,
@@ -1994,6 +1995,10 @@ test("the installed catalogue is a valid, generic catalogue", () => {
         { path: "console/.next", kind: "directory" },
         { path: "console/next-env.d.ts", kind: "file" },
         { path: "runtime/dist/browser-types", kind: "directory" },
+        { path: "tsconfig.tsbuildinfo", kind: "file" },
+        { path: "core/tsconfig.tsbuildinfo", kind: "file" },
+        { path: "data/tsconfig.tsbuildinfo", kind: "file" },
+        { path: "runtime/tsconfig.tsbuildinfo", kind: "file" },
         { path: "console/tsconfig.tsbuildinfo", kind: "file" },
         { path: "node_modules/.pnpm-task-run-state-v1", kind: "directory" }
     ]);
@@ -2006,12 +2011,12 @@ test("the installed catalogue is a valid, generic catalogue", () => {
             definition.description
         );
     }
-    // Only the regression suite starts real local servers.
+    // Only the regression suites start real local servers.
     assert.deepEqual(
         Object.entries(parsed.commands)
             .filter(([, definition]) => definition.allowsLocalListening)
             .map(([id]) => id),
-        ["test"]
+        ["test", "test_workspace", "test_file", "test_file_name"]
     );
     const ids = Object.keys(parsed.commands);
     for (const required of [
@@ -2271,3 +2276,56 @@ test(
         }
     }
 );
+
+test("focused test commands validate workspace, path, and name arguments strictly and block symlink escapes", () => {
+    const cataloguePath = path.join(import.meta.dirname, "..", "..", "config", "commands.json");
+    const parsed = parseCommandCatalogueText(readFileSync(cataloguePath, "utf8"));
+    const testWorkspace = parsed.commands.test_workspace!;
+    const testFile = parsed.commands.test_file!;
+    const testFileName = parsed.commands.test_file_name!;
+
+    assert.deepEqual(resolveCommandArguments(testWorkspace, { workspace: "core" }), ["run", "test:workspace", "--", "core"]);
+    assert.throws(() => resolveCommandArguments(testWorkspace, { workspace: "../runtime" }), CommandCatalogueError);
+    assert.throws(() => resolveCommandArguments(testWorkspace, { workspace: "--eval=1" }), CommandCatalogueError);
+
+    assert.deepEqual(resolveCommandArguments(testFile, { path: "runtime/tests/command-task-store.test.ts" }), [
+        "run",
+        "test:file",
+        "--",
+        "runtime/tests/command-task-store.test.ts"
+    ]);
+    for (const badFile of [
+        "../runtime/tests/foo.test.ts",
+        "/etc/passwd.test.ts",
+        "-e.test.ts",
+        "package.json",
+        "runtime/src/index.ts",
+        "runtime/tests/foo.test.ts;rm -rf /"
+    ]) {
+        assert.throws(() => resolveCommandArguments(testFile, { path: badFile }), CommandCatalogueError, `should reject ${badFile}`);
+    }
+
+    assert.deepEqual(resolveCommandArguments(testFileName, { path: "core/tests/sha256.test.ts", name: "digest" }), [
+        "run",
+        "test:file:name",
+        "--",
+        "core/tests/sha256.test.ts",
+        "digest"
+    ]);
+    assert.throws(() => resolveCommandArguments(testFileName, { path: "core/tests/sha256.test.ts", name: "--test-only" }), CommandCatalogueError);
+
+    // Physical symlink escape check blocks a workspace-relative test path pointing outside the workspace.
+    const root = mkdtempSync(path.join(tmpdir(), "autodev-focused-symlink-"));
+    try {
+        const workspace = path.join(root, "ws");
+        const outside = path.join(root, "outside");
+        mkdirSync(path.join(workspace, "runtime", "tests"), { recursive: true });
+        mkdirSync(outside, { recursive: true });
+        writeFileSync(path.join(outside, "escaped.test.ts"), "export {};");
+        symlinkSync(path.join(outside, "escaped.test.ts"), path.join(workspace, "runtime", "tests", "escaped.test.ts"));
+        const argv = resolveCommandArguments(testFile, { path: "runtime/tests/escaped.test.ts" });
+        assert.throws(() => assertConfinedCommandArguments(workspace, testFile, argv), /resolves outside the authorized workspace/u);
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
+});

@@ -291,3 +291,38 @@ test("structured hard cooldown without resetsAt escalates exponentially and rese
     assert.equal(afterSuccess.streak, 1);
     assert.equal(afterSuccess.durationMs, COOLDOWN_CONFIG.hardCooldownMs);
 });
+
+test("repeated config cooldowns escalate backoff and reset on success", () => {
+    const cooldowns = new ProviderCooldowns();
+    const first = cooldowns.cooldownProvider("gemini", {
+        now: NOW,
+        failureClass: "authentication"
+    });
+    assert.equal(first.kind, "config");
+    assert.equal(first.streak, 1);
+    assert.equal(first.durationMs, COOLDOWN_CONFIG.providerCooldownMs);
+
+    const second = cooldowns.cooldownProvider("gemini", {
+        now: NOW + first.durationMs,
+        failureClass: "authentication"
+    });
+    assert.equal(second.kind, "config");
+    assert.equal(second.streak, 2);
+    assert.equal(second.durationMs, COOLDOWN_CONFIG.providerCooldownMs * 2);
+
+    const third = cooldowns.cooldownProvider("gemini", {
+        now: NOW + first.durationMs + second.durationMs,
+        failureClass: "authentication"
+    });
+    assert.equal(third.streak, 3);
+    assert.ok(third.durationMs > second.durationMs);
+    assert.ok(third.durationMs <= COOLDOWN_CONFIG.providerCooldownMaxMs);
+
+    cooldowns.clearAfterSuccess("gemini", "gemini-2.5-pro");
+    const reset = cooldowns.cooldownProvider("gemini", {
+        now: NOW + first.durationMs + second.durationMs + third.durationMs,
+        failureClass: "authentication"
+    });
+    assert.equal(reset.streak, 1);
+    assert.equal(reset.durationMs, COOLDOWN_CONFIG.providerCooldownMs);
+});

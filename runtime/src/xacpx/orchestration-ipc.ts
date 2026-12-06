@@ -143,7 +143,7 @@ export interface XacpxOrchestrationIpcHandle {
 }
 
 const ACTIVE_STATUSES = new Set<XacpxTaskStatus>(["queued", "running", "blocked", "waiting_for_human"]);
-const MAX_WATCH_TIMEOUT_MS = 60_000;
+const MAX_WATCH_TIMEOUT_MS = 45_000;
 const DEFAULT_WATCH_TIMEOUT_MS = 25_000;
 const DEFAULT_MAX_CONCURRENT_CHILDREN = 4;
 const RECOVERY_RECHECK_INITIAL_MS = 1000;
@@ -1992,22 +1992,28 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
     }
 
     if (journalRoot) {
-        // Reconcile any unleased dirty journals whose prior detached supervisors
-        // or OpenCLI executions have already settled, without blocking server start.
-        void reconcileUnleasedCoordinatorJournals(journalRoot, {
-            reconcileOpencli: async (executionId) => {
-                const lookup = await manager.reconcileOpencliExecution(executionId, { cancel: true }).catch(() => null);
-                if (lookup?.status === "found" && lookup.execution.settled) {
-                    return {
-                        settled: true,
-                        ...(lookup.execution.settlementReason && {
-                            reason: lookup.execution.settlementReason
-                        })
-                    };
+        // Defer background reconciliation off the synchronous startup critical path
+        // so worker listener announcement and readiness probes are never blocked by
+        // scanning retained coordinator directories. On-demand registration still
+        // reconciles its own coordinator synchronously before admitting work.
+        const backgroundReconcile = setImmediate(() => {
+            if (isClosing) return;
+            void reconcileUnleasedCoordinatorJournals(journalRoot, {
+                reconcileOpencli: async (executionId) => {
+                    const lookup = await manager.reconcileOpencliExecution(executionId, { cancel: true }).catch(() => null);
+                    if (lookup?.status === "found" && lookup.execution.settled) {
+                        return {
+                            settled: true,
+                            ...(lookup.execution.settlementReason && {
+                                reason: lookup.execution.settlementReason
+                            })
+                        };
+                    }
+                    return null;
                 }
-                return null;
-            }
-        }).catch(() => {});
+            }).catch(() => {});
+        });
+        backgroundReconcile.unref();
     }
 
     let closePromise: Promise<void> | undefined;

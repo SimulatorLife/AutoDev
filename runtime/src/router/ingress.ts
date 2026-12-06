@@ -88,6 +88,8 @@ export type RouterIngressEvent =
           sourceGenerationId: string;
       }
     | { phase: "generation_restart_exhausted"; generationId: string }
+    | { phase: "generation_worker_unhealthy"; generationId: string }
+    | { phase: "generation_recovery_scheduled"; generationId: string }
     | { phase: "client_disconnected"; generationId: string; requestId: string }
     | {
           phase: "backend_connection_failed";
@@ -734,6 +736,12 @@ export class RouterIngress {
         }
     }
 
+    async probeGenerationReadiness(generationId: string): Promise<boolean> {
+        const generation = this.generations.get(generationId);
+        if (!generation || generation.state !== "active") return false;
+        return this.probeReadiness(generation.endpoint);
+    }
+
     /**
   Operator management must use the existing owner, never create affinity.
   */
@@ -768,6 +776,12 @@ export class RouterIngress {
             const workspace = registeredWorkspace && path.isAbsolute(registeredWorkspace) ? realpathSync(registeredWorkspace) : undefined;
             const pinnedId = key ? this.sessionGenerations.get(key) : undefined;
             const pinned = pinnedId ? this.generations.get(pinnedId) : undefined;
+            // When no worker generation is live and this coordinator has no live
+            // pinned generation, surface ORCHESTRATION_UNAVAILABLE rather than
+            // misleadingly claiming SESSION_GENERATION_LOST and thrashing frontends.
+            if (!this.active && (!pinned || pinned.state === "retired")) {
+                return null;
+            }
             const isJournalExists = request?.journalExists === true;
             const canRestoreJournal = Boolean(
                 workspace &&

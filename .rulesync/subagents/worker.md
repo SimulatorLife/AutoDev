@@ -45,6 +45,9 @@ autodev:
         - install_dependencies
         - typecheck
         - test
+        - test_workspace
+        - test_file
+        - test_file_name
         - lint_fix
         - git_status
         - git_diff

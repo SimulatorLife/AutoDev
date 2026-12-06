@@ -17,7 +17,7 @@
       ],
       "expected": {
         "kind": "config",
-        "streak": 0,
+        "streak": 1,
         "durationMs": 30000,
         "cooldownUntilDeltaMs": 30000,
         "resetsAt": null
@@ -29,25 +29,23 @@
       ],
       "expected": {
         "kind": "config",
-        "streak": 0,
+        "streak": 1,
         "durationMs": 30000,
         "cooldownUntilDeltaMs": 30000,
         "resetsAt": null
       }
     },
-    "config_does_not_escalate_on_repeat": {
+    "config_escalates_on_repeat": {
       "setup": [
         { "provider": "claude", "args": { "failureClass": "authentication" } },
         { "provider": "claude", "args": { "failureClass": "authentication" } },
         { "provider": "claude", "args": { "failureClass": "authentication" } }
       ],
-      "expected": {
-        "kind": "config",
-        "streak": 0,
-        "durationMs": 30000,
-        "cooldownUntilDeltaMs": 30000,
-        "resetsAt": null
-      }
+      "expectedStreaks": [
+        { "kind": "config", "streak": 1, "durationMs": 30000 },
+        { "kind": "config", "streak": 2, "durationMs": 60000 },
+        { "kind": "config", "streak": 3, "durationMs": 120000 }
+      ]
     },
     "probe_ladder_first_through_fifth": {
       "setup": [

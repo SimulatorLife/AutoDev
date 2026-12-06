@@ -45,7 +45,12 @@ import { OpencliCommandError } from "../src/providers/opencli-turn.ts";
 import { COOLDOWNS } from "../src/router/cooldown/index.ts";
 import { RoutingPolicy } from "../src/router/routing.ts";
 import { ROUTING_POLICY } from "../src/router/routing-state.ts";
-import { listCoordinatorJournals, openXacpxCoordinatorJournal, reconcileUnleasedCoordinatorJournals } from "../src/xacpx/coordinator-journal.ts";
+import {
+    findCoordinatorForPeerRequest,
+    listCoordinatorJournals,
+    openXacpxCoordinatorJournal,
+    reconcileUnleasedCoordinatorJournals
+} from "../src/xacpx/coordinator-journal.ts";
 import { ACP_EXECUTOR_SETTLED, ExecutorCleanupFailure } from "../src/xacpx/executor-supervisor.ts";
 import { XacpxSessionManager } from "../src/xacpx/manager.ts";
 import { startXacpxOrchestrationIpcServer } from "../src/xacpx/orchestration-ipc.ts";
@@ -1304,4 +1309,236 @@ test("XACPX OpenCLI settled failures do not quarantine and unsettled OpenCLI tur
         COOLDOWNS.clear("opencli-chatgpt");
         rmSync(root, { recursive: true, force: true });
     }
+});
+
+test("findCoordinatorForPeerRequest recovers peer coordinator routing affinity from persisted journals", (t) => {
+    const root = makeTemporaryRoot("autodev-peer-affinity-");
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const journalDirectory = path.join(root, "xacpx-coordinators");
+    const ws = path.join(root, "ws");
+    mkdirSync(journalDirectory, { recursive: true, mode: 0o700 });
+    mkdirSync(ws);
+
+    const nowIso = new Date().toISOString();
+    const journal = openXacpxCoordinatorJournal(journalDirectory, "coord-peer-1", ws);
+    journal.save({
+        version: 1,
+        coordinatorSession: "coord-peer-1",
+        workspaceRoot: ws,
+        createdAt: nowIso,
+        mayHaveExecuted: false,
+        tasks: [],
+        groups: [],
+        peers: [
+            {
+                requestId: "peer-req-42",
+                originator: { alias: "orchestrator", workspace: ws },
+                target: { alias: "validator", workspace: ws },
+                coordinator: "coord-peer-1",
+                task: "verify diff",
+                status: "completed",
+                createdAt: nowIso,
+                updatedAt: nowIso,
+                result: "verified"
+            }
+        ]
+    });
+    journal.close();
+
+    assert.equal(findCoordinatorForPeerRequest(journalDirectory, "peer-req-42"), "coord-peer-1");
+    assert.equal(findCoordinatorForPeerRequest(journalDirectory, "peer-req-missing"), null);
+});
+
+test("offline XACPX read-only fallback serves retained journal evidence when live worker is unavailable while keeping activityOnly fail-closed", async (t) => {
+    const root = makeTemporaryRoot("autodev-xacpx-offline-fallback-");
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const codexHome = path.join(root, ".codex");
+    const journalDirectory = path.join(codexHome, "run", "xacpx-coordinators");
+    const ws = path.join(root, "ws");
+    mkdirSync(journalDirectory, { recursive: true, mode: 0o700 });
+    mkdirSync(ws);
+
+    const coordSession = "offline-coord-session";
+    const journal = openXacpxCoordinatorJournal(journalDirectory, coordSession, ws);
+    const now = Date.now();
+    journal.save({
+        version: 1,
+        coordinatorSession: coordSession,
+        workspaceRoot: ws,
+        createdAt: new Date(now).toISOString(),
+        mayHaveExecuted: true,
+        recoveryTickets: [],
+        tasks: [
+            {
+                taskId: "task-completed-1",
+                sourceHandle: coordSession,
+                sourceKind: "coordinator",
+                coordinatorSession: coordSession,
+                workerSession: "worker-1",
+                workspace: ws,
+                cwd: ws,
+                targetAgent: "validator",
+                role: "validator",
+                task: "verify build",
+                status: "completed",
+                summary: "all checks green",
+                resultText: "all checks green",
+                createdAt: new Date(now - 5000).toISOString(),
+                updatedAt: new Date(now - 1000).toISOString(),
+                eventSeq: 1,
+                events: []
+            },
+            {
+                taskId: "task-running-2",
+                sourceHandle: coordSession,
+                sourceKind: "coordinator",
+                coordinatorSession: coordSession,
+                workerSession: "worker-2",
+                workspace: ws,
+                cwd: ws,
+                targetAgent: "explorer",
+                role: "explorer",
+                task: "scan files",
+                status: "running",
+                summary: "scanning",
+                resultText: "",
+                createdAt: new Date(now - 2000).toISOString(),
+                updatedAt: new Date(now - 500).toISOString(),
+                eventSeq: 1,
+                events: []
+            }
+        ],
+        groups: [],
+        peers: []
+    });
+    journal.close();
+
+    const fakeXacpx = path.join(root, "fake-xacpx-unavailable.mjs");
+    writeFileSync(
+        fakeXacpx,
+        `import readline from "node:readline";
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") {
+    process.stdout.write(JSON.stringify({
+      jsonrpc: "2.0",
+      id: msg.id,
+      result: { protocolVersion: "2025-03-26", capabilities: { tools: {} }, serverInfo: { name: "xacpx", version: "1.0.0" } }
+    }) + "\\n");
+  } else if (msg.method === "tools/list") {
+    process.stdout.write(JSON.stringify({
+      jsonrpc: "2.0",
+      id: msg.id,
+      result: {
+        tools: [
+          { name: "task_list", description: "list", inputSchema: { type: "object" } },
+          { name: "task_get", description: "get", inputSchema: { type: "object" } }
+        ]
+      }
+    }) + "\\n");
+  } else if (msg.method === "tools/call") {
+    process.stdout.write(JSON.stringify({
+      jsonrpc: "2.0",
+      id: msg.id,
+      result: {
+        isError: true,
+        content: [{ type: "text", text: "ORCHESTRATION_UNAVAILABLE: Router has no live XACPX worker generation." }]
+      }
+    }) + "\\n");
+  }
+});
+`,
+        { mode: 0o755 }
+    );
+
+    const pool = await startChatgptBackendPool(
+        {
+            version: 1,
+            servers: {
+                xacpx: {
+                    kind: "stdio",
+                    server: "xacpx",
+                    command: process.execPath,
+                    args: [fakeXacpx],
+                    cwd: ws,
+                    tools: ["task_list", "task_get"],
+                    env: {
+                        AUTODEV_XACPX_COORDINATOR_SESSION: coordSession,
+                        AUTODEV_XACPX_WORKSPACE: ws
+                    }
+                }
+            }
+        },
+        {
+            token: "offline-fallback-token",
+            gatewayEnv: {
+                HOME: root,
+                CODEX_HOME: codexHome,
+                PATH: process.env.PATH ?? "/usr/bin:/bin"
+            }
+        }
+    );
+    t.after(() => pool.close());
+
+    const headers = {
+        authorization: `Bearer ${pool.token}`,
+        "content-type": "application/json",
+        accept: "application/json"
+    };
+    const init = await fetch(`http://127.0.0.1:${pool.port}/mcp/xacpx`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "initialize",
+            params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "test", version: "1.0" } }
+        })
+    });
+    const mcpSession = init.headers.get("mcp-session-id")!;
+
+    // task_list returns authoritative retained checkpoint data with liveWorkerUnavailable & liveStatusUnverified.
+    const listRes = await fetch(`http://127.0.0.1:${pool.port}/mcp/xacpx`, {
+        method: "POST",
+        headers: { ...headers, "mcp-session-id": mcpSession },
+        body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 2,
+            method: "tools/call",
+            params: { name: "task_list", arguments: {} }
+        })
+    });
+    const listBody = (await listRes.json()) as {
+        result?: {
+            isError?: boolean;
+            structuredContent?: {
+                source: string;
+                liveWorkerUnavailable: boolean;
+                tasks: Array<{ taskId: string; status: string; liveStatusUnverified?: boolean }>;
+            };
+        };
+    };
+    assert.notEqual(listBody.result?.isError, true);
+    const listData = listBody.result!.structuredContent!;
+    assert.equal(listData.source, "retained_coordinator_journal");
+    assert.equal(listData.liveWorkerUnavailable, true);
+    assert.equal(listData.tasks.find((task) => task.taskId === "task-completed-1")?.liveStatusUnverified, undefined);
+    assert.equal(listData.tasks.find((task) => task.taskId === "task-running-2")?.liveStatusUnverified, true);
+
+    // task_list with activityOnly: true must remain fail-closed when no live worker exists.
+    const activeRes = await fetch(`http://127.0.0.1:${pool.port}/mcp/xacpx`, {
+        method: "POST",
+        headers: { ...headers, "mcp-session-id": mcpSession },
+        body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 3,
+            method: "tools/call",
+            params: { name: "task_list", arguments: { activityOnly: true } }
+        })
+    });
+    const activeBody = (await activeRes.json()) as { result?: { isError?: boolean; content?: Array<{ text?: string }> } };
+    assert.equal(activeBody.result?.isError, true);
+    assert.match(activeBody.result?.content?.[0]?.text ?? "", /ORCHESTRATION_UNAVAILABLE/u);
 });

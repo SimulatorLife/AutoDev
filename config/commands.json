@@ -24,7 +24,8 @@
       "concurrency": "exclusive",
       "coalescing": "verified_inputs",
       "isolatedPaths": [
-        "tmp"
+        "tmp",
+        ".cocoindex_code"
       ],
       "generatedOutputs": [
         {
@@ -38,6 +39,22 @@
         {
           "path": "runtime/dist/browser-types",
           "kind": "directory"
+        },
+        {
+          "path": "tsconfig.tsbuildinfo",
+          "kind": "file"
+        },
+        {
+          "path": "core/tsconfig.tsbuildinfo",
+          "kind": "file"
+        },
+        {
+          "path": "data/tsconfig.tsbuildinfo",
+          "kind": "file"
+        },
+        {
+          "path": "runtime/tsconfig.tsbuildinfo",
+          "kind": "file"
         },
         {
           "path": "console/tsconfig.tsbuildinfo",
@@ -60,9 +77,122 @@
       "concurrency": "exclusive",
       "coalescing": "verified_inputs",
       "isolatedPaths": [
-        "tmp"
+        "tmp",
+        ".cocoindex_code"
       ],
       "requiresPackageRegistry": true,
+      "allowsLocalListening": true,
+      "generatedOutputs": [
+        {
+          "path": "node_modules/.pnpm-task-run-state-v1",
+          "kind": "directory"
+        }
+      ]
+    },
+    "test_workspace": {
+      "description": "Run focused confined regression tests for one workspace package (does not substitute for full-suite `test`).",
+      "executable": "pnpm",
+      "args": [
+        "run",
+        "test:workspace",
+        "--",
+        "{workspace}"
+      ],
+      "parameters": {
+        "workspace": {
+          "description": "Workspace package name (for example root, core, data, runtime, or console).",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-z][a-z0-9._-]{0,63}$",
+          "forbidLeadingDash": true
+        }
+      },
+      "timeoutMs": 300000,
+      "executionClass": "validation",
+      "concurrency": "exclusive",
+      "coalescing": "verified_inputs",
+      "isolatedPaths": [
+        "tmp",
+        ".cocoindex_code"
+      ],
+      "allowsLocalListening": true,
+      "generatedOutputs": [
+        {
+          "path": "node_modules/.pnpm-task-run-state-v1",
+          "kind": "directory"
+        }
+      ]
+    },
+    "test_file": {
+      "description": "Run one focused confined test file inside the authorized workspace (does not substitute for full-suite `test`).",
+      "executable": "pnpm",
+      "args": [
+        "run",
+        "test:file",
+        "--",
+        "{path}"
+      ],
+      "parameters": {
+        "path": {
+          "description": "Workspace-relative test file path under tests/ (for example runtime/tests/command-task-store.test.ts).",
+          "minLength": 1,
+          "maxLength": 512,
+          "pattern": "^(?:[A-Za-z0-9._-]+/)*tests/[A-Za-z0-9._/-]+\\.test\\.[cm]?[jt]sx?$",
+          "forbidLeadingDash": true,
+          "relativePath": true
+        }
+      },
+      "timeoutMs": 300000,
+      "executionClass": "validation",
+      "concurrency": "exclusive",
+      "coalescing": "verified_inputs",
+      "isolatedPaths": [
+        "tmp",
+        ".cocoindex_code"
+      ],
+      "allowsLocalListening": true,
+      "generatedOutputs": [
+        {
+          "path": "node_modules/.pnpm-task-run-state-v1",
+          "kind": "directory"
+        }
+      ]
+    },
+    "test_file_name": {
+      "description": "Run tests matching a name pattern inside one focused test file (does not substitute for full-suite `test`).",
+      "executable": "pnpm",
+      "args": [
+        "run",
+        "test:file:name",
+        "--",
+        "{path}",
+        "{name}"
+      ],
+      "parameters": {
+        "path": {
+          "description": "Workspace-relative test file path under tests/ (for example runtime/tests/command-task-store.test.ts).",
+          "minLength": 1,
+          "maxLength": 512,
+          "pattern": "^(?:[A-Za-z0-9._-]+/)*tests/[A-Za-z0-9._/-]+\\.test\\.[cm]?[jt]sx?$",
+          "forbidLeadingDash": true,
+          "relativePath": true
+        },
+        "name": {
+          "description": "Test name filter passed to --test-name-pattern (non-option string, max 200 chars).",
+          "minLength": 1,
+          "maxLength": 200,
+          "pattern": "^[^\\u0000-\\u001F\\u007F]+$",
+          "forbidLeadingDash": true
+        }
+      },
+      "timeoutMs": 300000,
+      "executionClass": "validation",
+      "concurrency": "exclusive",
+      "coalescing": "verified_inputs",
+      "isolatedPaths": [
+        "tmp",
+        ".cocoindex_code"
+      ],
       "allowsLocalListening": true,
       "generatedOutputs": [
         {
@@ -377,7 +507,8 @@
       "concurrency": "exclusive",
       "coalescing": "verified_inputs",
       "isolatedPaths": [
-        "tmp"
+        "tmp",
+        ".cocoindex_code"
       ],
       "generatedOutputs": [
         {
@@ -398,7 +529,8 @@
       "concurrency": "exclusive",
       "coalescing": "verified_inputs",
       "isolatedPaths": [
-        "tmp"
+        "tmp",
+        ".cocoindex_code"
       ],
       "generatedOutputs": [
         {
@@ -418,6 +550,10 @@
       "executionClass": "validation",
       "concurrency": "exclusive",
       "coalescing": "verified_inputs",
+      "isolatedPaths": [
+        "tmp",
+        ".cocoindex_code"
+      ],
       "generatedOutputs": [
         {
           "path": "node_modules/.pnpm-task-run-state-v1",
@@ -436,6 +572,10 @@
       "executionClass": "validation",
       "concurrency": "exclusive",
       "coalescing": "verified_inputs",
+      "isolatedPaths": [
+        "tmp",
+        ".cocoindex_code"
+      ],
       "generatedOutputs": [
         {
           "path": "node_modules/.pnpm-task-run-state-v1",
@@ -455,7 +595,8 @@
       "concurrency": "exclusive",
       "coalescing": "verified_inputs",
       "isolatedPaths": [
-        "tmp"
+        "tmp",
+        ".cocoindex_code"
       ],
       "generatedOutputs": [
         {

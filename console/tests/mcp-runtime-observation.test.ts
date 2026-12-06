@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import type { ControlApiMcpRuntimeResponse } from "@simulatorlife/autodev-core";
+import type { ControlApiMcpRuntimeResponse, RecoveryDiagnosticsReportContract } from "@simulatorlife/autodev-core";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
+import { RecoveryBlockersPanel } from "../src/features/mcps/RecoveryBlockersPanel.ts";
 import {
     McpCommandSchedulerEvidence,
     McpNativeTaskEvidence,
@@ -14,7 +15,7 @@ import {
     mcpPendingCallsLabel,
     McpServerNativeTaskActivity
 } from "../src/features/mcps/runtime-evidence.ts";
-import { fetchMcpRuntime } from "../src/lib/server/control-api.ts";
+import { fetchMcpRuntime, fetchRecoveryDiagnostics } from "../src/lib/server/control-api.ts";
 
 /**
 The MCP runtime observation, exactly as the Runtime publishes it.
@@ -401,4 +402,104 @@ test("MCP list and detail views mount LiveCountRefresh for five-second visible p
         const source = readFileSync(new URL(relativePath, import.meta.url), "utf8");
         assert.match(source, /React\.createElement\(LiveCountRefresh\)/u);
     }
+});
+
+test("command scheduler evidence renders activeCommands phase and stall indicator", () => {
+    const runtime: ControlApiMcpRuntimeResponse = {
+        ...RUNTIME_PUBLISHED,
+        publishedAt: "2026-12-05T22:00:00.000Z",
+        commandScheduler: {
+            activeExecutions: 1,
+            activeSubscribers: 2,
+            queuedRequests: 0,
+            quarantinedWorkspaces: 0,
+            executionStarts: 1,
+            joinedRequests: 1,
+            activeCommands: [
+                {
+                    commandId: "test",
+                    phase: "executing",
+                    elapsedMs: 75_000,
+                    subscribers: 2,
+                    possiblyStalled: true
+                }
+            ]
+        }
+    };
+    const html = renderToStaticMarkup(React.createElement(McpCommandSchedulerEvidence, { runtime }));
+    assert.match(html, /test — executing; elapsed: 75s; subscribers: 2 \(possibly stalled\)/u);
+});
+
+test("fetchRecoveryDiagnostics validates contract and RecoveryBlockersPanel renders unavailable, clean, and blocked states", async () => {
+    const config = { baseUrl: "http://127.0.0.1:4101", serviceToken: "t" };
+    const cleanReport: RecoveryDiagnosticsReportContract = {
+        summary: {
+            totalCoordinators: 2,
+            blockedCoordinators: 0,
+            totalCommandLeases: 1,
+            blockedCommandLeases: 0
+        },
+        xacpxCoordinators: [],
+        commandLeases: []
+    };
+    const blockedReport: RecoveryDiagnosticsReportContract = {
+        summary: {
+            totalCoordinators: 2,
+            blockedCoordinators: 1,
+            totalCommandLeases: 1,
+            blockedCommandLeases: 1
+        },
+        xacpxCoordinators: [
+            {
+                directoryHash: "abc123",
+                coordinatorSession: "chatgpt-conv-1",
+                workspace: "/workspace/autodev",
+                liveOwner: false,
+                mayHaveExecuted: true,
+                terminal: false,
+                legacyDirty: false,
+                recoveryState: "failed_process_observation",
+                blockingScopes: [],
+                recommendedAction: "Inspect coordinator checkpoint and reconcile.",
+                recoveryTickets: 1,
+                settledTickets: 0,
+                checkpointDigest: "deadbeef"
+            }
+        ],
+        commandLeases: [
+            {
+                workspaceKey: "ws-key-1",
+                recoveryGuardPresent: true,
+                state: "unverifiable",
+                supervised: true,
+                holder: 1234,
+                command: 5678,
+                isHolderAlive: false,
+                isCommandAlive: false,
+                settlement: "uncertain"
+            }
+        ]
+    };
+
+    const ok = await fetchRecoveryDiagnostics(config, {
+        fetchImpl: async () => Response.json(blockedReport)
+    });
+    assert.equal(ok.kind, "ok");
+    const bad = await fetchRecoveryDiagnostics(config, {
+        fetchImpl: async () => Response.json({ invalid: true })
+    });
+    assert.equal(bad.kind, "invalid-response");
+
+    const unavailableHtml = renderToStaticMarkup(React.createElement(RecoveryBlockersPanel, { report: null }));
+    assert.match(unavailableHtml, /Not observed/u);
+    assert.match(unavailableHtml, /could not be read/u);
+
+    const cleanHtml = renderToStaticMarkup(React.createElement(RecoveryBlockersPanel, { report: cleanReport }));
+    assert.match(cleanHtml, /No recovery blockers/u);
+
+    const blockedHtml = renderToStaticMarkup(React.createElement(RecoveryBlockersPanel, { report: blockedReport }));
+    assert.match(blockedHtml, /2 recovery blockers/u);
+    assert.match(blockedHtml, /chatgpt-conv-1/u);
+    assert.match(blockedHtml, /failed_process_observation/u);
+    assert.match(blockedHtml, /ws-key-1/u);
 });

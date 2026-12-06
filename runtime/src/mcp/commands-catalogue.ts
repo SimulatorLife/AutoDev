@@ -41,10 +41,25 @@ The execution classes the runtime knows how to confine.
 */
 const commandExecutionClasses = ["validation", "workspace_mutation", "dependency_install"] as const;
 
+const CONTROL_CHAR_PATTERN = /[\u0000-\u001F\u007F]/u;
+
+export function isSafeWorkspaceRelativePath(value: string): boolean {
+    if (value.length === 0 || value.startsWith("/") || value.startsWith("~") || value.startsWith("-") || value.includes("\\")) {
+        return false;
+    }
+    if (CONTROL_CHAR_PATTERN.test(value)) return false;
+    const segments = value.split("/");
+    return segments.every((segment) => segment.length > 0 && segment !== "." && segment !== "..");
+}
+
 const commandParameterSchema = z.strictObject({
     description: z.string().trim().min(1).max(300),
     minLength: z.number().int().min(0).max(4096),
-    maxLength: z.number().int().min(1).max(4096)
+    maxLength: z.number().int().min(1).max(4096),
+    enum: z.array(z.string().min(1).max(256)).min(1).max(32).optional(),
+    pattern: z.string().min(1).max(512).optional(),
+    forbidLeadingDash: z.boolean().optional(),
+    relativePath: z.boolean().optional()
 });
 
 /**
@@ -213,6 +228,32 @@ const commandDefinitionSchema = z
                     path: ["parameters", name],
                     message: "minLength must not exceed maxLength"
                 });
+            }
+            if (parameter.pattern !== undefined) {
+                try {
+                    // eslint-disable-next-line security/detect-non-literal-regexp -- operator-approved catalogue pattern validation
+                    new RegExp(parameter.pattern, "u");
+                } catch {
+                    context.addIssue({
+                        code: "custom",
+                        path: ["parameters", name, "pattern"],
+                        message: "pattern must be a valid regular expression"
+                    });
+                }
+            }
+            if (parameter.enum !== undefined) {
+                const seen = new Set<string>();
+                for (const option of parameter.enum) {
+                    if (seen.has(option) || option.includes("\0") || option.length < parameter.minLength || option.length > parameter.maxLength) {
+                        context.addIssue({
+                            code: "custom",
+                            path: ["parameters", name, "enum"],
+                            message: "enum values must be unique, NUL-free, and within minLength/maxLength"
+                        });
+                        break;
+                    }
+                    seen.add(option);
+                }
             }
         }
         const declared = new Set(Object.keys(definition.parameters));
@@ -387,16 +428,39 @@ export function resolveCommandArguments(definition: CommandDefinition, input: Re
 One source for the MCP input schema and parameter validation.
 */
 export function commandInputSchema(definition: CommandDefinition) {
-    const shape: Record<string, z.ZodString> = {};
+    const shape: Record<string, z.ZodType<string>> = {};
     for (const [name, parameter] of Object.entries(definition.parameters)) {
-        shape[name] = z
+        let field: z.ZodType<string> = z
             .string()
             .min(parameter.minLength)
             .max(parameter.maxLength)
             .refine((value) => !value.includes("\0"), {
                 message: "A parameter must not contain a NUL byte"
-            })
-            .describe(parameter.description);
+            });
+        if (parameter.forbidLeadingDash) {
+            field = field.refine((value) => !value.startsWith("-"), {
+                message: "A parameter must not start with '-'"
+            });
+        }
+        if (parameter.relativePath) {
+            field = field.refine((value) => isSafeWorkspaceRelativePath(value), {
+                message: "A parameter must be a safe workspace-relative path"
+            });
+        }
+        if (parameter.pattern !== undefined) {
+            // eslint-disable-next-line security/detect-non-literal-regexp -- operator-approved catalogue pattern
+            const regex = new RegExp(parameter.pattern, "u");
+            field = field.refine((value) => regex.test(value), {
+                message: "A parameter must match its approved pattern"
+            });
+        }
+        if (parameter.enum !== undefined) {
+            const allowed = new Set(parameter.enum);
+            field = field.refine((value) => allowed.has(value), {
+                message: "A parameter must be one of the approved values"
+            });
+        }
+        shape[name] = field.describe(parameter.description);
     }
     return z.strictObject(shape);
 }

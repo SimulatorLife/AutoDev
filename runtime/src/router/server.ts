@@ -133,7 +133,10 @@ export function createControlApiServer(): Server {
 }
 
 export function startRouterServer(port = PORT, host = HOST): Server {
-    didLoadRouterState();
+    const isManagedWorker = Boolean(process.env.AUTODEV_ROUTER_WORKER_GENERATION);
+    if (!isManagedWorker || !process.env.AUTODEV_ROUTER_SHARED_STATE_SOCKET?.trim()) {
+        didLoadRouterState();
+    }
     const server = createServer((request, response) => {
         void handle(request, response);
     });
@@ -151,7 +154,6 @@ export function startRouterServer(port = PORT, host = HOST): Server {
     let xacpxIpcShutdown: Promise<void> | null = null;
     let xacpxShutdown: Promise<void> | null = null;
     let processShutdown: Promise<void> | null = null;
-    const isManagedWorker = Boolean(process.env.AUTODEV_ROUTER_WORKER_GENERATION);
     const modelDiscovery = IS_MAIN
         ? createProviderModelDiscoveryService({
               onSnapshotChanged: scheduleRouterStatePersist,
@@ -428,7 +430,19 @@ export function startRouterServer(port = PORT, host = HOST): Server {
                 try {
                     const workerGenerationId = process.env.AUTODEV_ROUTER_WORKER_GENERATION?.trim();
                     const workerXacpxSocket = process.env.AUTODEV_WORKER_XACPX_SOCKET?.trim();
+                    const reportWorkerStage = (stage: string) => {
+                        if (!workerGenerationId || !process.connected || !process.send) return;
+                        process.send(
+                            {
+                                type: "autodev-router-worker-stage",
+                                generationId: workerGenerationId,
+                                stage
+                            },
+                            () => {}
+                        );
+                    };
                     if (workerGenerationId) {
+                        reportWorkerStage("shared_state");
                         sharedStateClient = await initializeWorkerSharedState();
                     }
                     const bound = server.address();
@@ -439,6 +453,7 @@ export function startRouterServer(port = PORT, host = HOST): Server {
                     const configuredXacpxSocket = process.env.AUTODEV_XACPX_ORCHESTRATION_SOCKET?.trim();
                     let startedXacpxSocket: string | null = null;
                     if (workerXacpxSocket) {
+                        reportWorkerStage("xacpx_ipc");
                         const handle = await startXacpxOrchestrationIpcServer({
                             socketPath: workerXacpxSocket,
                             manager: SHARED_XACPX_SESSION_MANAGER,

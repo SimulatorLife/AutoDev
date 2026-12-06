@@ -34,7 +34,9 @@ import { atomicWriteSync } from "@simulatorlife/autodev-data/files";
 /**
 The most tasks one scope may hold at once.
 */
-const MAX_RETAINED_TASKS = 32;
+const MAX_RETAINED_TASKS = 64;
+const MAX_TERMINAL_RETENTION_MS = 15 * 60_000;
+const COMMAND_ID_PATTERN = /^[a-z][a-z0-9_]{0,63}$/u;
 /**
 How many tasks one listing page returns.
 */
@@ -60,7 +62,9 @@ interface TaskRecord {
   interrupted, and is reconciled as failed rather than left running.
   */
     readonly ownerPid: number;
+    readonly commandId?: string;
     readonly result?: Result;
+    readonly resultDeliveredAt?: number;
     /**
   When the record may be dropped, or null when it never expires.
   */
@@ -84,6 +88,11 @@ export interface DurableCommandTaskStoreOptions {
   second command could start against the same workspace.
   */
     readonly cancel?: (taskId: string) => Promise<void>;
+    /**
+  Notified whenever the store itself transitions a task (for example,
+  `interrupt`) so listeners such as the gateway backend pool release pins.
+  */
+    readonly onStatusChange?: (task: Task) => void;
     /**
   The most tasks this scope may hold at once.
   */
@@ -124,7 +133,10 @@ function readRecord(value: unknown): TaskRecord | null {
         task,
         sessionKey: record.sessionKey,
         ownerPid: record.ownerPid,
+        ...(typeof record.commandId === "string" && COMMAND_ID_PATTERN.test(record.commandId) && { commandId: record.commandId }),
         ...(record.result !== undefined && { result: record.result }),
+        ...(typeof record.resultDeliveredAt === "number" &&
+            Number.isFinite(record.resultDeliveredAt) && { resultDeliveredAt: record.resultDeliveredAt }),
         expiresAt: typeof record.expiresAt === "number" ? record.expiresAt : null
     };
 }
@@ -141,16 +153,34 @@ It is an ordinary tool result that says what happened. The command's own
 output is not reconstructed: the outcome of an interrupted command is
 unknown, and is reported as unknown.
 */
-function interruptedResult(taskId: string): Result {
+function interruptedResult(taskId: string, commandId?: string): Result {
+    const message = `Command task ${taskId} was interrupted before it produced a result; its outcome is unknown and the command was not replayed.`;
     return {
         content: [
             {
                 type: "text",
-                text: `Command task ${taskId} was interrupted before it produced a result; its outcome is unknown and the command was not replayed.`
+                text: message
             }
         ],
+        ...(commandId &&
+            COMMAND_ID_PATTERN.test(commandId) && {
+                structuredContent: {
+                    commandId,
+                    status: "infrastructure_error",
+                    exitCode: null,
+                    durationMs: 0,
+                    stdout: "",
+                    stderr: message,
+                    outputTruncated: false
+                }
+            }),
         isError: true
     };
+}
+
+function terminalExpiry(ttl: number | null): number | null {
+    if (ttl === null) return null;
+    return Date.now() + Math.min(ttl, MAX_TERMINAL_RETENTION_MS);
 }
 
 /**
@@ -171,6 +201,7 @@ export class DurableCommandTaskStore implements TaskStore {
     private readonly directory: string;
     private readonly authorize: () => void;
     private readonly cancel: ((taskId: string) => Promise<void>) | undefined;
+    private readonly onStatusChange: ((task: Task) => void) | undefined;
     private readonly maxTasks: number;
     // A sibling backend may read durable records, but only this store's
     // own invocations may publish results or acknowledge cancellation.
@@ -180,6 +211,7 @@ export class DurableCommandTaskStore implements TaskStore {
         this.directory = path.resolve(options.directory);
         this.authorize = options.authorize;
         this.cancel = options.cancel;
+        this.onStatusChange = options.onStatusChange;
         this.maxTasks = options.maxTasks ?? MAX_RETAINED_TASKS;
         mkdirSync(this.directory, { recursive: true, mode: 0o700 });
         this.reconcile();
@@ -318,8 +350,8 @@ export class DurableCommandTaskStore implements TaskStore {
             this.write({
                 ...record,
                 task,
-                result: interruptedResult(record.task.taskId),
-                expiresAt: task.ttl === null ? null : Date.now() + task.ttl
+                result: interruptedResult(record.task.taskId, record.commandId),
+                expiresAt: terminalExpiry(task.ttl)
             });
         }
     }
@@ -328,26 +360,47 @@ export class DurableCommandTaskStore implements TaskStore {
         if (record.ownerPid !== process.pid || !this.ownedTasks.has(taskId)) throw new Error("Command task belongs to another backend.");
     }
 
-    createTask(taskParameters: CreateTaskOptions, _requestId: RequestId, _request: Request, sessionId?: string): Promise<Task> {
+    createTask(taskParameters: CreateTaskOptions, _requestId: RequestId, request: Request, sessionId?: string): Promise<Task> {
         return asPromise(() => {
             this.authorize();
-            if (this.records().length >= this.maxTasks) {
+            let current = this.records();
+            if (current.length >= this.maxTasks) {
+                // Evict the oldest already-delivered terminal record so routine short
+                // commands (such as repeated git_status calls) do not exhaust task
+                // retention capacity, while preserving active and uncollected tasks.
+                const evictable = current
+                    .filter((entry) => isTerminal(entry.task.status) && entry.resultDeliveredAt !== undefined)
+                    .sort((a, b) => (a.resultDeliveredAt ?? 0) - (b.resultDeliveredAt ?? 0));
+                for (const victim of evictable) {
+                    if (current.length < this.maxTasks) break;
+                    rmSync(this.recordPath(victim.task.taskId), { force: true });
+                    this.ownedTasks.delete(victim.task.taskId);
+                    current = current.filter((entry) => entry.task.taskId !== victim.task.taskId);
+                }
+            }
+            if (current.length >= this.maxTasks) {
                 throw new Error("Command task retention limit reached.");
             }
             const createdAt = new Date().toISOString();
             const ttl = taskParameters.ttl ?? null;
+            const rawName =
+                request.params && typeof request.params === "object" && "name" in request.params && typeof request.params.name === "string"
+                    ? request.params.name
+                    : undefined;
+            const commandId = rawName && COMMAND_ID_PATTERN.test(rawName) ? rawName : undefined;
             const task: Task = {
                 taskId: randomBytes(16).toString("hex"),
                 status: "working",
                 ttl,
                 createdAt,
                 lastUpdatedAt: createdAt,
-                pollInterval: taskParameters.pollInterval ?? 1000
+                pollInterval: taskParameters.pollInterval ?? 150
             };
             this.write({
                 task,
                 sessionKey: this.sessionKey(sessionId),
                 ownerPid: process.pid,
+                ...(commandId && { commandId }),
                 expiresAt: ttl === null ? null : Date.now() + ttl
             });
             this.ownedTasks.add(task.taskId);
@@ -369,6 +422,16 @@ export class DurableCommandTaskStore implements TaskStore {
             const record = this.find(taskId, sessionId);
             if (!record) throw new Error(`Task ${taskId} not found`);
             if (!record.result) throw new Error(`Task ${taskId} has no result stored`);
+            if (isTerminal(record.task.status) && record.resultDeliveredAt === undefined) {
+                try {
+                    this.write({
+                        ...record,
+                        resultDeliveredAt: Date.now()
+                    });
+                } catch {
+                    // Best-effort delivery mark; never fail result retrieval.
+                }
+            }
             return record.result;
         });
     }
@@ -394,7 +457,7 @@ export class DurableCommandTaskStore implements TaskStore {
                 ...record,
                 task,
                 result,
-                expiresAt: task.ttl === null ? null : Date.now() + task.ttl
+                expiresAt: terminalExpiry(task.ttl)
             });
             this.ownedTasks.delete(taskId);
         });
@@ -462,10 +525,15 @@ export class DurableCommandTaskStore implements TaskStore {
         this.write({
             ...record,
             task,
-            result: interruptedResult(taskId),
-            expiresAt: task.ttl === null ? null : Date.now() + task.ttl
+            result: interruptedResult(taskId, record.commandId),
+            expiresAt: terminalExpiry(task.ttl)
         });
         this.ownedTasks.delete(taskId);
+        try {
+            this.onStatusChange?.(task);
+        } catch {
+            // Notification is best effort; disk state is already durable.
+        }
     }
 
     listTasks(cursor?: string, sessionId?: string): Promise<{ tasks: Task[]; nextCursor?: string }> {

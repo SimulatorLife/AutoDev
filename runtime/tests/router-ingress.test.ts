@@ -795,3 +795,24 @@ test("ACP, provider, and MCP session affinity survives cutover and refuses lost 
         await Promise.all([close(ingress.server), close(acpFirstServer.server), close(acpSecondServer.server)]);
     }
 });
+
+test("admitXacpxRequest returns null (orchestration unavailable) rather than SESSION_GENERATION_LOST when no live generation exists", async () => {
+    const ingress = new RouterIngress({ retirementDrainTimeoutMs: 50 });
+    const first = await worker("first");
+    try {
+        await ingress.listen(0, "127.0.0.1");
+        await ingress.activateGeneration(first.endpoint);
+        const admitted = ingress.admitXacpxRequest("coord-1", false, { readOnly: true });
+        assert.ok(admitted && typeof admitted !== "symbol");
+        admitted.finish();
+
+        // Fail the only generation with no replacement active.
+        ingress.failGeneration("first");
+        assert.equal(ingress.getStatus().activeGenerationId, null);
+        // Should return null (ORCHESTRATION_UNAVAILABLE) so recovery/offline fallback can act,
+        // NOT SESSION_GENERATION_LOST (which permanently claims a live replacement lost the session).
+        assert.equal(ingress.admitXacpxRequest("coord-1", false, { readOnly: true }), null);
+    } finally {
+        await Promise.all([close(ingress.server), close(first.server)]);
+    }
+});

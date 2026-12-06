@@ -15,7 +15,7 @@ import { commandFailureMessage, type CommandOptions, type CommandOutcome, runChe
 
 const PROCESS_LIST = "/bin/ps";
 const SNAPSHOT_TIMEOUT_MS = 4000;
-const CLEANUP_BUDGET_MS = 5000;
+export const CLEANUP_BUDGET_MS = 15_000;
 const FREEZE_ROUNDS = 8;
 const FREEZE_INTERVAL_MS = 25;
 export const PROCESS_OBSERVATION_INTERVAL_MS = 1000;
@@ -108,12 +108,19 @@ record. No command/provider code can run during these retries. A failed
 observation after release still requires uncertain-cleanup handling.
 */
 export async function observeExecutorGate(tree: CommandProcessTree, canObserve: () => boolean): Promise<void> {
+    const retryDelaysMs = [50, 150];
     for (let attempt = 0; attempt < 3 && canObserve(); attempt++) {
         try {
+            // eslint-disable-next-line no-await-in-loop -- bounded sequential pre-launch observation
             await tree.observe();
             if (tree.hasObservedIndependentRoot) return;
         } catch {
             // The gate is still closed; retrying observation is not replaying work.
+        }
+        const waitMs = retryDelaysMs[attempt];
+        if (waitMs !== undefined && canObserve()) {
+            // eslint-disable-next-line no-await-in-loop -- brief backoff between pre-launch snapshots
+            await delay(waitMs);
         }
     }
     if (canObserve()) throw new Error("Executor launch gate could not establish process ownership.");
@@ -352,6 +359,15 @@ export class CommandProcessLedger {
         return this.rootStarted !== undefined && this.rootGroup !== undefined;
     }
 
+    trackedSummary(rootPid: number | undefined): { readonly liveProcessCount: number; readonly descendantCount: number } {
+        const liveProcessCount = this.tracked.size;
+        const hasRoot = rootPid !== undefined && this.tracked.has(rootPid);
+        return {
+            liveProcessCount,
+            descendantCount: Math.max(0, liveProcessCount - (hasRoot ? 1 : 0))
+        };
+    }
+
     observe(
         processes: ReadonlyMap<number, ProcessRecord>,
         rootPid: number | undefined,
@@ -471,6 +487,14 @@ export class CommandProcessTree {
 
     get hasObservedIndependentRoot(): boolean {
         return this.ledger.hasObservedIndependentRoot;
+    }
+
+    liveDiagnostics(): { readonly rootPid: number | null; readonly descendantCount: number; readonly liveProcessCount: number } {
+        const summary = this.ledger.trackedSummary(this.rootPid);
+        return {
+            rootPid: this.rootPid ?? null,
+            ...summary
+        };
     }
 
     get observedIdentities() {

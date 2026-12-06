@@ -20,6 +20,7 @@ import {
     delegatedTaskLookupSchema,
     exactTaskId,
     parseChatgptConversationReference,
+    RECOVERY_DIAGNOSTICS_PATH,
     renderFleetScanReport,
     renderHookDenialsReport,
     renderRecentSessions,
@@ -57,7 +58,7 @@ export const CONTROL_API_DIAGNOSTICS_PATH = "/control/diagnostics";
 const RECENT_PATH = `${CONTROL_API_DIAGNOSTICS_PATH}/sessions/recent`;
 const SCAN_PATH = `${CONTROL_API_DIAGNOSTICS_PATH}/sessions/scan`;
 const HOOKS_PATH = `${CONTROL_API_DIAGNOSTICS_PATH}/hooks`;
-const RECOVERY_PATH = `${CONTROL_API_DIAGNOSTICS_PATH}/recovery`;
+const RECOVERY_PATH = RECOVERY_DIAGNOSTICS_PATH;
 const SESSIONS_PATH = `${CONTROL_API_DIAGNOSTICS_PATH}/sessions`;
 
 const CONTROL_VARY_HEADER = "Authorization, X-AutoDev-Actor";

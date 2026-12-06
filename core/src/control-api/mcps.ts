@@ -256,8 +256,21 @@ export function areNativeTaskScopesReconciled(nativeTasks: NativeTaskCounts | nu
 }
 
 /**
-Scheduler-owned counts, not inferred from MCP requests or retained Tasks.
+Scheduler-owned counts and bounded active-execution status, not inferred from
+MCP requests or retained Tasks. Never carries arguments, output, or raw paths.
 */
+export const commandSchedulerActiveCommandSchema = z
+    .strictObject({
+        commandId: z.string().min(1).max(64),
+        phase: z.enum(["observing_inputs", "executing", "cleaning_up"]),
+        elapsedMs: z.number().int().nonnegative(),
+        subscribers: z.number().int().positive(),
+        possiblyStalled: z.boolean()
+    })
+    .readonly();
+
+export type CommandSchedulerActiveCommand = z.infer<typeof commandSchedulerActiveCommandSchema>;
+
 export const commandSchedulerEvidenceSchema = z
     .strictObject({
         activeExecutions: z.number().int().nonnegative(),
@@ -265,7 +278,8 @@ export const commandSchedulerEvidenceSchema = z
         queuedRequests: z.number().int().nonnegative(),
         quarantinedWorkspaces: z.number().int().nonnegative(),
         executionStarts: z.number().int().nonnegative(),
-        joinedRequests: z.number().int().nonnegative()
+        joinedRequests: z.number().int().nonnegative(),
+        activeCommands: z.array(commandSchedulerActiveCommandSchema).max(16).readonly().optional()
     })
     .refine((value) => value.activeSubscribers >= value.activeExecutions, "Each active execution has at least one subscriber")
     .readonly();

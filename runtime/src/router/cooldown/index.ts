@@ -354,7 +354,9 @@ export class ProviderCooldowns {
         };
 
         if (failureClass !== null && ["authentication", SIGN_IN_REQUIRED_FAILURE_CLASS, "invalid_model"].includes(failureClass)) {
-            return record("config", this.config.providerCooldownMs);
+            const streak = this.failureStreak(provider) + 1;
+            this.failureStreaks.set(provider, streak);
+            return record("config", Math.min(this.config.providerCooldownMaxMs, this.config.providerCooldownMs * 2 ** (streak - 1)), streak);
         }
         if (failureClass === PROBE_FAILURE_CLASS) {
             const streak = this.probeFailureStreak(provider) + 1;

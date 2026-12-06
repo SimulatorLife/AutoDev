@@ -4,6 +4,7 @@ import { once } from "node:events";
 import test from "node:test";
 
 import {
+    CLEANUP_BUDGET_MS,
     CommandProcessLedger,
     CommandProcessTree,
     didReleaseObservedExecutor,
@@ -87,7 +88,7 @@ function cleanupFixture() {
     let time = 0;
     let snapshots = 0;
     let onPause = () => {
-        time += 6000;
+        time += CLEANUP_BUDGET_MS + 1000;
     };
     let onSnapshot = () => {};
     const tree = new CommandProcessTree(root, {
@@ -120,7 +121,7 @@ function cleanupFixture() {
             onSnapshot = callback;
         },
         exhaustBudget: () => {
-            time += 6000;
+            time += CLEANUP_BUDGET_MS + 1000;
         },
         record
     };

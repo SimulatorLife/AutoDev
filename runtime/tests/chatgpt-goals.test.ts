@@ -3201,3 +3201,53 @@ test("a run started before a replacement goal is never attributed to it", () => 
     assert.deepEqual(store.get(BINDING_A).goal!.verifiedChecks, []);
     assert.ok(replacement.revision > revision);
 });
+
+test("goal update surfaces unavailableChecks and pendingChecks, and focused tests never satisfy full-suite test", () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-focused-checks-"));
+    const store = createChatgptGoalStore(root.path);
+    const { revision } = store.set(BINDING_A, {
+        ...setInput,
+        acceptanceCriteria: ["Typecheck and tests pass"],
+        requiredChecks: ["typecheck", "test"]
+    });
+    // Passing focused test commands are NOT full-suite `test` checks.
+    assert.equal(
+        store.recordObservedCheck(BINDING_A, {
+            source: "gateway_command",
+            name: "test_file",
+            outcome: "passed"
+        }),
+        true
+    );
+    assert.equal(
+        store.recordObservedCheck(BINDING_A, {
+            source: "gateway_command",
+            name: "typecheck",
+            outcome: "unavailable"
+        }),
+        true
+    );
+    assert.equal(
+        store.recordObservedCheck(BINDING_A, {
+            source: "gateway_command",
+            name: "test",
+            outcome: "pending"
+        }),
+        true
+    );
+    const updated = store.update(
+        BINDING_A,
+        {
+            expectedRevision: revision,
+            idempotencyKey: "goal-update-checks-visibility",
+            evidence: ["Ran focused test_file"],
+            status: "completion_requested"
+        },
+        { hasActiveWork: false }
+    );
+    assert.equal(updated.status, "updated");
+    assert.equal(store.get(BINDING_A).goal?.status, "completion_requested");
+    assert.deepEqual(updated.unavailableChecks, ["typecheck"]);
+    assert.deepEqual(updated.pendingChecks, ["test"]);
+    assert.deepEqual(updated.missingChecks, []);
+});

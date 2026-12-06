@@ -54,17 +54,20 @@ export class XacpxOrchestrationSocketRouter {
     private readonly upstreamSockets = new Set<Socket>();
     private readonly admitRequest: AdmitXacpxRequest;
     private readonly onCoordinatorClosed: ((coordinatorSession: string, generationId: string) => void) | undefined;
+    private readonly resolvePeerCoordinator: ((requestId: string) => string | null) | undefined;
 
     readonly socketPath: string;
 
     constructor(
         socketPath: string,
         admitRequest: AdmitXacpxRequest,
-        onCoordinatorClosed?: (coordinatorSession: string, generationId: string) => void
+        onCoordinatorClosed?: (coordinatorSession: string, generationId: string) => void,
+        resolvePeerCoordinator?: (requestId: string) => string | null
     ) {
         this.socketPath = socketPath;
         this.admitRequest = admitRequest;
         this.onCoordinatorClosed = onCoordinatorClosed;
+        this.resolvePeerCoordinator = resolvePeerCoordinator;
     }
 
     private rememberPeerRequest(requestId: string, coordinatorSession: string): void {
@@ -117,7 +120,21 @@ export class XacpxOrchestrationSocketRouter {
 
         const explicitCoordinator = orchestrationCoordinatorSession(parsed.method, parsed.params);
         const peerRequestId = orchestrationPeerRequestId(parsed.method, parsed.params);
-        const coordinatorSession = explicitCoordinator ?? (peerRequestId ? (this.peerRequestCoordinators.get(peerRequestId) ?? null) : null);
+        let peerCoordinator: string | null = null;
+        if (!explicitCoordinator && peerRequestId) {
+            peerCoordinator = this.peerRequestCoordinators.get(peerRequestId) ?? null;
+            if (!peerCoordinator && this.resolvePeerCoordinator) {
+                try {
+                    peerCoordinator = this.resolvePeerCoordinator(peerRequestId);
+                } catch {
+                    peerCoordinator = null;
+                }
+                if (peerCoordinator) {
+                    this.rememberPeerRequest(peerRequestId, peerCoordinator);
+                }
+            }
+        }
+        const coordinatorSession = explicitCoordinator ?? peerCoordinator;
         const isCloseMethod =
             typeof parsed.method === "string" &&
             ["coordinator.close", "coordinator.unregister_external", XACPX_WORKSPACE_RETIRE_METHOD].includes(parsed.method);

@@ -25,6 +25,7 @@ import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
 import { roleContract } from "../shared/execution-contract.ts";
 import { commandInputObservation } from "./command-input-revision.ts";
 import { CommandScheduler, type CommandSchedulingEvent, type SettleWorkspaceCommand } from "./command-scheduler.ts";
+import type { SupervisedCommandProgress } from "./command-supervisor.ts";
 import { DurableCommandTaskStore } from "./command-task-store.ts";
 import {
     type CommandCatalogue,
@@ -36,8 +37,14 @@ import {
     parseCommandCatalogue,
     resolveCommandArguments
 } from "./commands-catalogue.ts";
-import { type ApprovedCommandScope, prepareCommand, runApprovedCommand } from "./commands-execution.ts";
-import { recordCommandCleanupOutcome, recordCommandDenial, recordCommandExecutionSpan, recordCommandScheduling } from "./mcp-telemetry.ts";
+import { type ApprovedCommandScope, assertConfinedCommandArguments, prepareCommand, runApprovedCommand } from "./commands-execution.ts";
+import {
+    recordCommandCleanupOutcome,
+    recordCommandDenial,
+    recordCommandExecutionSpan,
+    recordCommandInputObservation,
+    recordCommandScheduling
+} from "./mcp-telemetry.ts";
 
 /**
 How long a finished task's result is kept before the store drops it.
@@ -53,9 +60,30 @@ Only scheduler-owned lifecycle facts; no output or other task identity.
 */
 const COMMAND_PROGRESS: Partial<Record<CommandSchedulingEvent, { progress: number; message: string }>> = {
     queued: { progress: 1, message: "Waiting for command admission." },
+    observing_inputs: { progress: 1, message: "Verifying workspace input freshness." },
     execute: { progress: 2, message: "Command executing." },
     join: { progress: 2, message: "Following an equivalent in-flight command." }
 };
+const LIVE_PROGRESS_UPDATE_INTERVAL_MS = 3000;
+const MAX_PROGRESS_TAIL_CHARS = 700;
+
+function formatLiveProgressMessage(progress: SupervisedCommandProgress): string {
+    const parts = [
+        `Command executing (${Math.round(progress.elapsedMs / 1000)}s`,
+        `stdout=${progress.stdoutBytes}B`,
+        `stderr=${progress.stderrBytes}B`,
+        `lastActivity=${progress.lastActivityAt}`
+    ];
+    if (progress.rootPid !== null) {
+        parts.push(`pid=${progress.rootPid}`);
+        parts.push(`descendants=${progress.descendantCount}`);
+    }
+    const header = `${parts.join(", ")})${progress.possiblyStalled ? " [no output for >60s; possibly stalled]" : ""}.`;
+    const tail = progress.latestOutput.trim();
+    if (!tail) return header;
+    const boundedTail = tail.length > MAX_PROGRESS_TAIL_CHARS ? `...${tail.slice(-MAX_PROGRESS_TAIL_CHARS)}` : tail;
+    return `${header} Latest output:\n${boundedTail}`;
+}
 
 interface ActiveCommand {
     readonly controller: AbortController;
@@ -194,12 +222,21 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
     const scheduler = grant.scheduler ?? new CommandScheduler();
     const catalogueRevision = grant.catalogueRevision ?? createHash("sha256").update(JSON.stringify(grant.catalogue)).digest("hex");
     const admittedContext = grant.scheduler ? { role: grant.role, workspace: grant.workspaceId } : undefined;
+    let consecutiveAuthErrors = 0;
     const isAuthorized = (): boolean => {
         if (!isRevoked) {
             try {
-                isRevoked = !grant.isAuthorized();
+                const allowedNow = grant.isAuthorized();
+                consecutiveAuthErrors = 0;
+                isRevoked = !allowedNow;
             } catch {
-                isRevoked = true;
+                // Tolerate one transient I/O hiccup (for example EMFILE under host
+                // load) before permanently latching revocation; explicit false always
+                // revokes immediately.
+                consecutiveAuthErrors += 1;
+                if (consecutiveAuthErrors >= 2) {
+                    isRevoked = true;
+                }
             }
             if (isRevoked) {
                 for (const execution of active.values()) execution.controller.abort();
@@ -215,9 +252,18 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
     authorize();
     const effective = effectiveCommands(grant);
     const commandIds: string[] = [];
+    let mcpServer: McpServer | undefined;
     const store = new DurableCommandTaskStore({
         directory: grant.taskDirectory,
         authorize,
+        onStatusChange: (task) => {
+            void mcpServer?.server
+                .notification({
+                    method: "notifications/tasks/status",
+                    params: task
+                })
+                .catch(() => {});
+        },
         cancel: async (taskId: string): Promise<void> => {
             const execution = active.get(taskId);
             if (!execution) throw new Error("Command is not active in this backend.");
@@ -241,6 +287,7 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
             maxToolInputElements: 16
         }
     );
+    mcpServer = server;
     for (const [commandId, definition] of effective) {
         const inputSchema = commandInputSchema(definition);
         // Do not advertise a tool the scope cannot actually launch.
@@ -279,6 +326,7 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
                     let argv: string[];
                     try {
                         argv = resolveCommandArguments(definition, arguments_ as Record<string, unknown>);
+                        assertConfinedCommandArguments(grant.scope.workspace, definition, argv);
                     } catch (error) {
                         recordCommandDenial(commandId, definition.executionClass, "invalid_arguments", admittedContext);
                         throw error;
@@ -286,10 +334,16 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
                     let createdTaskId: string | undefined;
                     try {
                         authorize();
-                        const task = await extra.taskStore.createTask({
-                            ttl: definition.timeoutMs + RETENTION_MS,
-                            pollInterval: 1000
-                        });
+                        let task;
+                        try {
+                            task = await extra.taskStore.createTask({
+                                ttl: definition.timeoutMs + RETENTION_MS,
+                                pollInterval: 150
+                            });
+                        } catch (error) {
+                            recordCommandDenial(commandId, definition.executionClass, "task_store_rejected", admittedContext);
+                            throw error;
+                        }
                         createdTaskId = task.taskId;
                         // Closing/revocation may have interleaved with task creation.
                         // Never start an invocation after its admission has ended.
@@ -341,7 +395,7 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
                                     ...(grant.reconcileWorkspaceLease && {
                                         reconcileSettled: grant.reconcileWorkspaceLease
                                     }),
-                                    run: (signal, lease, cleanupUncertain) =>
+                                    run: (signal, lease, cleanupUncertain, onProgress) =>
                                         recordCommandExecutionSpan(
                                             commandId,
                                             definition.executionClass,
@@ -354,13 +408,28 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
                                                     signal,
                                                     (pid) => lease.noteCommand(pid),
                                                     cleanupUncertain,
-                                                    lease.supervisorDescriptor
+                                                    lease.supervisorDescriptor,
+                                                    onProgress
                                                 ),
                                             extra._meta,
                                             admittedContext
                                         ),
+                                    observeProgress: (() => {
+                                        let lastUpdateAt = 0;
+                                        return (progress: SupervisedCommandProgress) => {
+                                            if (execution.controller.signal.aborted || !isAuthorized()) return;
+                                            const now = performance.now();
+                                            if (now - lastUpdateAt < LIVE_PROGRESS_UPDATE_INTERVAL_MS) return;
+                                            lastUpdateAt = now;
+                                            const message = formatLiveProgressMessage(progress);
+                                            void extra.taskStore.updateTaskStatus(task.taskId, "working", message).catch(() => {});
+                                        };
+                                    })(),
                                     observeScheduling: (event, elapsedMs) => {
                                         recordCommandScheduling(commandId, definition.executionClass, event, elapsedMs, admittedContext);
+                                        if (event === "reject") {
+                                            recordCommandDenial(commandId, definition.executionClass, "workspace_busy", admittedContext);
+                                        }
                                         const phase = COMMAND_PROGRESS[event];
                                         if (!phase || execution.controller.signal.aborted || !isAuthorized()) return;
                                         // Keep native Task status useful even for clients that
@@ -387,6 +456,7 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
                                 });
                                 const isCleanupVerified = outcome.cleanupVerified;
                                 const result = outcome.result;
+                                recordCommandInputObservation(commandId, definition.executionClass, result, admittedContext);
                                 if (execution.cancelling) {
                                     if (!isCleanupVerified) {
                                         store.interrupt(task.taskId, "Command cleanup is uncertain; workspace lease retained.");

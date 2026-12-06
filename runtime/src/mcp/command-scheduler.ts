@@ -6,6 +6,7 @@ verified settlement. Never use caller-supplied equivalence keys.
 import type { CommandSchedulerEvidence } from "@simulatorlife/autodev-core";
 import { arePathsOverlapping } from "@simulatorlife/autodev-data/files";
 
+import type { SupervisedCommandProgress } from "./command-supervisor.ts";
 import { workspaceDigestFromRevision } from "./command-input-revision.ts";
 import {
     type CommandInputObservationDiagnostics,
@@ -36,7 +37,7 @@ export interface CommandInputObservation {
     diagnostics?(): CommandInputObservationDiagnostics | undefined;
 }
 
-export type CommandSchedulingEvent = "queued" | "execute" | "join" | "reject" | "detach" | "settle";
+export type CommandSchedulingEvent = "queued" | "observing_inputs" | "execute" | "join" | "reject" | "detach" | "settle";
 
 export type SettleWorkspaceCommand = (result: { readonly mayHaveChanged: boolean; readonly cleanupVerified: boolean }) => void;
 
@@ -52,9 +53,15 @@ export interface ScheduledCommand {
     readonly describeBlock?: () => string;
     readonly reconcileSettled?: () => boolean;
     readonly beginWorkspaceCommand?: (workspace: string) => SettleWorkspaceCommand;
-    readonly run: (signal: AbortSignal, lease: CommandWorkspaceLease, cleanupUncertain: () => void) => Promise<CommandResult>;
+    readonly run: (
+        signal: AbortSignal,
+        lease: CommandWorkspaceLease,
+        cleanupUncertain: () => void,
+        onProgress?: (progress: SupervisedCommandProgress) => void
+    ) => Promise<CommandResult>;
     readonly observeCleanup?: (isVerified: boolean) => void;
     readonly observeScheduling?: (event: CommandSchedulingEvent, elapsedMs: number) => void;
+    readonly observeProgress?: (progress: SupervisedCommandProgress) => void;
 }
 
 export interface ScheduledCommandOutcome {
@@ -84,6 +91,8 @@ interface RunningCommand {
     readonly controller: AbortController;
     revision: string | null;
     accepting: boolean;
+    phase: "observing_inputs" | "executing" | "cleaning_up";
+    lastProgress?: SupervisedCommandProgress;
 }
 
 /**
@@ -347,7 +356,8 @@ export class CommandScheduler {
                     members: new Set([pending]),
                     controller: new AbortController(),
                     revision: null,
-                    accepting: false
+                    accepting: false,
+                    phase: request.inputObservation ? "observing_inputs" : "executing"
                 };
                 pending.execution = execution;
                 this.running.add(execution);
@@ -380,6 +390,10 @@ export class CommandScheduler {
                         isDeadlineExpired = true;
                         controller.abort();
                     }, remaining);
+                    if (request.inputObservation) {
+                        execution.phase = "observing_inputs";
+                        observe(request, "observing_inputs", started);
+                    }
                     const initialRevision = await readRevision(request, controller.signal);
                     const initialDiagnostics = request.inputObservation?.diagnostics?.();
                     setExecutionRevision(execution, initialRevision);
@@ -391,14 +405,30 @@ export class CommandScheduler {
                     } else {
                         if (!request.readOnly) settleWorkspaceCommand = request.beginWorkspaceCommand?.(request.workspace);
                         isCommandStarted = true;
+                        execution.phase = "executing";
                         this.executionStarts++;
                         observe(request, "execute", started);
                         execution.accepting = initialRevision !== null;
                         this.drain();
-                        let result = await request.run(controller.signal, lease, () => {
-                            isCleanupVerified = false;
-                            stopAcceptingMembers(execution);
-                        });
+                        let result = await request.run(
+                            controller.signal,
+                            lease,
+                            () => {
+                                isCleanupVerified = false;
+                                stopAcceptingMembers(execution);
+                            },
+                            (progress) => {
+                                execution.lastProgress = progress;
+                                for (const member of execution.members) {
+                                    try {
+                                        member.request.observeProgress?.(progress);
+                                    } catch {
+                                        // Progress reporting must never affect execution ownership.
+                                    }
+                                }
+                            }
+                        );
+                        execution.phase = "cleaning_up";
                         stopAcceptingMembers(execution);
                         if (request.inputObservation) {
                             // A failed initial observation cannot be repaired by an end
@@ -411,8 +441,12 @@ export class CommandScheduler {
                                 initialRevision === null || controller.signal.aborted
                                     ? undefined
                                     : [...execution.members].find((member) => isAuthorizedMember(execution, member));
+                            // Give post-run input verification its own abort scope tied to
+                            // subscriber cancellation/revocation and scheduler shutdown rather
+                            // than the command's execution deadline, so a command finishing
+                            // close to its deadline still gets trustworthy freshness proof.
                             const observationSignal = observer
-                                ? AbortSignal.any([controller.signal, observer.observation.signal])
+                                ? AbortSignal.any([observer.observation.signal, ...(this.closing ? [AbortSignal.abort()] : [])])
                                 : controller.signal;
                             const observed = observer && !observationSignal.aborted ? await readRevision(observer.request, observationSignal) : null;
                             const finalDiagnostics = observer?.request.inputObservation?.diagnostics?.();
@@ -421,10 +455,11 @@ export class CommandScheduler {
                                 after === null || initialRevision === null ? "unverified" : initialRevision === after ? "unchanged" : "changed";
                             const inputObservationFailure =
                                 inputFreshness === "unverified"
-                                    ? (initialFailure ??
-                                      (!observer || observationSignal.aborted
+                                    ? initialRevision === null
+                                        ? (initialFailure ?? (controller.signal.aborted ? "observation_cancelled" : "observation_failed"))
+                                        : !observer || observationSignal.aborted
                                           ? "observation_cancelled"
-                                          : (observer.request.inputObservation?.failure?.() ?? "observation_failed")))
+                                          : (observer.request.inputObservation?.failure?.() ?? "observation_failed")
                                     : undefined;
                             const workspaceRevision = inputFreshness === "unchanged" && after ? workspaceDigestFromRevision(after) : undefined;
                             result = {
@@ -491,11 +526,42 @@ export class CommandScheduler {
             this.running.delete(execution);
         }
         for (const pending of execution.members) {
-            const result = pending.cancellation
-                ? failure(pending.request, pending.cancellation, "Command subscription ended.", pending.started)
-                : canAuthorize(pending.request)
-                  ? outcome
-                  : failure(pending.request, "infrastructure_error", "Command authorization is unavailable.", pending.started);
+            let result: ScheduledCommandOutcome;
+            if (!canAuthorize(pending.request)) {
+                result = failure(pending.request, "infrastructure_error", "Command authorization is unavailable.", pending.started);
+            } else if (pending.cancellation) {
+                // Preserve real subprocess diagnostic output captured before timeout
+                // or cancellation rather than discarding it as a bare subscription notice.
+                const hasCapturedOutcome =
+                    isCommandStarted &&
+                    (outcome.result.stdout.length > 0 ||
+                        outcome.result.stderr.length > 0 ||
+                        outcome.result.status === "infrastructure_error" ||
+                        outcome.result.status === "output_limit" ||
+                        outcome.result.status === pending.cancellation);
+                if (hasCapturedOutcome) {
+                    const preservedStatus =
+                        outcome.result.status === "infrastructure_error" || outcome.result.status === "output_limit"
+                            ? outcome.result.status
+                            : pending.cancellation;
+                    result = {
+                        cleanupVerified: isCleanupVerified,
+                        result: {
+                            ...outcome.result,
+                            status: preservedStatus
+                        }
+                    };
+                } else {
+                    result = failure(
+                        pending.request,
+                        pending.cancellation,
+                        pending.cancellation === "timed_out" ? "Command timed out before completing." : "Command subscription ended.",
+                        pending.started
+                    );
+                }
+            } else {
+                result = outcome;
+            }
             this.finish(pending, { ...result, cleanupVerified: isCleanupVerified });
         }
         this.drain();
@@ -517,13 +583,25 @@ export class CommandScheduler {
     }
 
     snapshot(): CommandSchedulerEvidence {
+        const now = performance.now();
+        const activeCommands = [...this.running]
+            .map((execution) => ({
+                commandId: execution.first.request.commandId,
+                phase: execution.phase,
+                elapsedMs: Math.max(0, Math.round(now - execution.first.started)),
+                subscribers: execution.members.size,
+                possiblyStalled: Boolean(execution.lastProgress?.possiblyStalled)
+            }))
+            .sort((left, right) => right.elapsedMs - left.elapsedMs)
+            .slice(0, 16);
         return {
             activeExecutions: this.running.size,
             activeSubscribers: [...this.running].reduce((count, execution) => count + execution.members.size, 0),
             queuedRequests: this.queued.length,
             quarantinedWorkspaces: this.uncertain.size,
             executionStarts: this.executionStarts,
-            joinedRequests: this.joinedRequests
+            joinedRequests: this.joinedRequests,
+            ...(activeCommands.length > 0 && { activeCommands })
         };
     }
 

@@ -12,4 +12,5 @@ export * from "./client-surface.ts";
 export * from "./execution-ids.ts";
 export * from "./execution-lookup.ts";
 export * from "./format.ts";
+export * from "./recovery.ts";
 export * from "./types.ts";

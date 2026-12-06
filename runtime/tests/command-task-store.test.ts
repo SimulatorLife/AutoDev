@@ -15,6 +15,7 @@ import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { DurableCommandTaskStore } from "../src/mcp/command-task-store.ts";
+import { commandResultSchema } from "../src/mcp/commands-catalogue.ts";
 
 const STORE = path.resolve(import.meta.dirname, "..", "src", "mcp", "command-task-store.ts");
 
@@ -323,6 +324,61 @@ test("the task store's records are private to their scope", async () => {
         const recordFile = path.join(directory, files[0]!);
         assert.ok(existsSync(recordFile));
         assert.equal(statSync(recordFile).mode & 0o777, 0o600);
+    } finally {
+        rmSync(directory, { recursive: true, force: true });
+    }
+});
+
+test("delivered terminal records are evicted before rejecting new tasks while active and uncollected tasks are kept", async () => {
+    const directory = directoryFixture();
+    try {
+        const notifications: Array<{ taskId: string; status: string }> = [];
+        const store = new DurableCommandTaskStore({
+            directory,
+            authorize: () => {},
+            maxTasks: 2,
+            onStatusChange: (task) => {
+                notifications.push({ taskId: task.taskId, status: task.status });
+            }
+        });
+        const first = await store.createTask({ ttl: 600_000 }, 1, {
+            method: "tools/call",
+            params: { name: "git_status", arguments: {} }
+        });
+        await store.storeTaskResult(first.taskId, "completed", {
+            content: [{ type: "text", text: "clean" }]
+        });
+        // Uncollected terminal task still occupies capacity against new tasks.
+        const second = await store.createTask({ ttl: 600_000 }, 2, {
+            method: "tools/call",
+            params: { name: "typecheck", arguments: {} }
+        });
+        await assert.rejects(
+            store.createTask({ ttl: 600_000 }, 3, {
+                method: "tools/call",
+                params: { name: "git_status", arguments: {} }
+            }),
+            /retention limit/u
+        );
+        // Once the first terminal result is delivered, a new task evicts it cleanly.
+        await store.getTaskResult(first.taskId);
+        const third = await store.createTask({ ttl: 600_000 }, 3, {
+            method: "tools/call",
+            params: { name: "git_status", arguments: {} }
+        });
+        assert.equal(await store.getTask(first.taskId), null);
+        assert.equal((await store.getTask(second.taskId))?.status, "working");
+        assert.equal((await store.getTask(third.taskId))?.status, "working");
+
+        // Interrupt emits status change and writes valid commandResultSchema structuredContent.
+        store.interrupt(second.taskId, "Interrupted during backend shutdown.");
+        assert.ok(notifications.some((entry) => entry.taskId === second.taskId && entry.status === "failed"));
+        const interrupted = (await store.getTaskResult(second.taskId)) as { structuredContent?: unknown };
+        const parsed = commandResultSchema.parse(interrupted.structuredContent);
+        assert.equal(parsed.commandId, "typecheck");
+        assert.equal(parsed.status, "infrastructure_error");
+        assert.match(parsed.stderr, /interrupted before it produced a result/u);
+        assert.equal((await store.getTask(second.taskId))?.statusMessage, "Interrupted during backend shutdown.");
     } finally {
         rmSync(directory, { recursive: true, force: true });
     }

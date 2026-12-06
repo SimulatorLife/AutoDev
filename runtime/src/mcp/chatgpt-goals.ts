@@ -2466,6 +2466,11 @@ export function createChatgptGoalStore(
                             missingChecks: [...verification.missingChecks],
                             failedChecks: [...verification.failedChecks],
                             staleChecks: [...verification.staleChecks],
+                            pendingChecks: [...verification.pendingChecks],
+                            interruptedChecks: [...verification.interruptedChecks],
+                            unavailableChecks: [...verification.unavailableChecks],
+                            unknownChecks: [...verification.unknownChecks],
+                            blockedChecks: [...verification.blockedChecks],
                             remediatedValidatorFailures: [...verification.remediatedValidatorFailures]
                         }),
                         ...(completionHeldBy && { completionHeldBy })

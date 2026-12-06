@@ -50,6 +50,8 @@ export {
     chatgptGoalProbeAmbiguitySchema,
     chatgptGoalsStatusSchema,
     chatgptTunnelStatusSchema,
+    type CommandSchedulerActiveCommand,
+    commandSchedulerActiveCommandSchema,
     type CommandSchedulerEvidence,
     commandSchedulerEvidenceSchema,
     CONTROL_API_MCP_APPLIED_SCHEMA_ID,

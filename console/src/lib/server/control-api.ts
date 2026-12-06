@@ -123,6 +123,9 @@ import {
     LOCAL_CONTROL_API_ACTOR,
     type ProviderRole,
     type ProviderRolePriority,
+    RECOVERY_DIAGNOSTICS_PATH,
+    type RecoveryDiagnosticsReportContract,
+    recoveryDiagnosticsReportSchema,
     type SessionDiagnosticsReport,
     type SessionFleetScanResponse,
     type SessionHookDenialsResponse,
@@ -1792,6 +1795,19 @@ export async function fetchChatgptGoals(config: ControlApiConfig, options?: Fetc
     const parsed = chatgptGoalsStatusSchema.safeParse(result.data);
     if (!parsed.success) {
         return invalidResponse("ChatgptGoals", CHATGPT_GOALS_SCHEMA_ID);
+    }
+    return { kind: "ok", data: parsed.data };
+}
+
+export async function fetchRecoveryDiagnostics(
+    config: ControlApiConfig,
+    options?: FetchControlApiOptions
+): Promise<ControlApiResult<RecoveryDiagnosticsReportContract>> {
+    const result = await fetchControlApi<unknown>(`${RECOVERY_DIAGNOSTICS_PATH}?dirtyOnly=1`, config, options);
+    if (result.kind !== "ok") return result;
+    const parsed = recoveryDiagnosticsReportSchema.safeParse(result.data);
+    if (!parsed.success) {
+        return invalidResponse("RecoveryDiagnostics", "autodev-recovery-diagnostics-v1");
     }
     return { kind: "ok", data: parsed.data };
 }

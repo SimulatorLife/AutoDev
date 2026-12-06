@@ -4385,7 +4385,11 @@ test(
                 // Bounded progress: the backend's scheduling phase and the
                 // approved deadline that bounds how long the run may continue.
                 assert.equal(typeof meta?.deadlineMs, "number", JSON.stringify(receipt));
-                assert.match(meta?.phase ?? "", /^(?:Command executing|Waiting for command admission)\.$/u, JSON.stringify(receipt));
+                assert.match(
+                    meta?.phase ?? "",
+                    /^(?:Command executing(?:\.| \([\s\S]+)|Waiting for command admission\.|Verifying command workspace inputs\.)$/u,
+                    JSON.stringify(receipt)
+                );
                 assert.match(JSON.stringify(receipt.content), /approved \d+s deadline/u);
                 assert.match(JSON.stringify(receipt.content), /call commands__test again with the same arguments/iu);
                 return meta!.taskId!;
