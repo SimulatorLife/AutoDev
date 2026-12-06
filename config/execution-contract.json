@@ -629,11 +629,6 @@
       "delegation": "xacpx",
       "mcpIngress": "local"
     },
-    "antigravity-argon": {
-      "permissionMode": "configured",
-      "delegation": "xacpx",
-      "mcpIngress": "local"
-    },
     "minimax": {
       "permissionMode": "upstream",
       "delegation": "xacpx",

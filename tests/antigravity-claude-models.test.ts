@@ -39,7 +39,7 @@ test("an effort-suffixed Claude id routes to antigravity-claude-gpt, not the Cla
     }
 });
 
-// agy meters Gemini, Argon, and Claude/GPT-OSS separately, and each is its own
+// agy meters Gemini and Claude/GPT-OSS separately, and each is its own
 // provider, so every agy id names exactly one of them -- and a `gpt-oss-` id is
 // agy's, never Codex's.
 test("each agy model id routes to the Antigravity provider that meters it", () => {
@@ -47,8 +47,7 @@ test("each agy model id routes to the Antigravity provider that meters it", () =
         ["gemini-3.8-flash-medium", "antigravity-gemini"],
         ["gemini-3.8-flash-high", "antigravity-gemini"],
         ["gemini-2.5-pro", "antigravity-gemini"],
-        ["gemini-4-argon-low", "antigravity-argon"],
-        ["gemini-4-argon-high", "antigravity-argon"],
+        ["gemini-pro-orchestrator-argon", "antigravity-gemini"],
         ["claude-opus-5-5-high", "antigravity-claude-gpt"],
         ["gpt-oss-120b-medium", "antigravity-claude-gpt"]
     ] as const) {
@@ -141,7 +140,7 @@ test("antigravity-claude-gpt exposes the Claude 5.5 families as selectable model
 });
 
 test("every model the routing config assigns to an Antigravity provider has a catalog entry", () => {
-    for (const provider of ["antigravity-gemini", "antigravity-argon", "antigravity-claude-gpt"]) {
+    for (const provider of ["antigravity-gemini", "antigravity-claude-gpt"]) {
         const catalog = JSON.parse(readFileSync(new URL(`../config/catalogs/${provider}-model-catalog.json`, import.meta.url), "utf8")) as {
             models: Array<{ slug: string; display_name: string }>;
         };

@@ -275,6 +275,74 @@ test("secrets are redacted before they are quoted", () => {
     assert.match(redacted, /\[redacted\]/u);
 });
 
+test("secret assignments in JSON and quoted shell values are redacted", () => {
+    const value = JSON.stringify({ api_key: "fixture-json-key", password: 'fixture"quoted password' });
+    const redacted = redactSecrets(`${value} TOKEN=Bearer fixtureBearerToken PASSWORD='fixture shell password'`);
+    assert.doesNotMatch(redacted, /fixture/u);
+    assert.match(redacted, /api_key/u);
+    assert.match(redacted, /password/u);
+    assert.match(redacted, /\[redacted\]/u);
+});
+
+test("all quoted trace evidence is redacted before clipping or selecting failure context", () => {
+    const { home, cleanup } = fixture();
+    try {
+        const input = `${"x".repeat(385)} Bearer Z9QboundaryCredential123456789`;
+        const failure = `Bearer ${"failureCredential".repeat(6)} tool call failed: PASSWORD="output secret value"`;
+        const file = promptRollout(home, [
+            rolloutLine("2026-09-18T21:20:01.000Z", "event_msg", {
+                type: "task_started",
+                turn_id: "turn-1"
+            }),
+            execCall("2026-09-18T21:20:02.000Z", "c1", input),
+            rolloutLine("2026-09-18T21:20:03.000Z", "response_item", {
+                type: "custom_tool_call_output",
+                call_id: "c1",
+                output: failure
+            }),
+            rolloutLine("2026-09-18T21:20:04.000Z", "event_msg", {
+                type: "task_complete",
+                turn_id: "turn-1",
+                error: { message: "TOKEN=turnErrorCredential" }
+            }),
+            rolloutLine("2026-09-18T21:20:05.000Z", "event_msg", {
+                type: "task_started",
+                turn_id: "turn-2"
+            }),
+            rolloutLine("2026-09-18T21:20:06.000Z", "event_msg", {
+                type: "task_complete",
+                turn_id: "turn-2",
+                last_agent_message: "PASSWORD=turnMessageCredential"
+            }),
+            rolloutLine("2026-09-18T21:20:07.000Z", "event_msg", {
+                type: "task_started",
+                turn_id: "turn-3"
+            }),
+            rolloutLine("2026-09-18T21:20:08.000Z", "event_msg", {
+                type: "turn_aborted",
+                turn_id: "turn-3",
+                reason: "TOKEN=abortCredential"
+            })
+        ]);
+        for (const items of [false, true]) {
+            const trace = traceThread(file, { items });
+            assert.equal(trace.toolFailures.length, 1);
+            assert.match(trace.toolFailures[0]?.input ?? "", /Bearer \[redac/u);
+            assert.match(trace.toolFailures[0]?.detail ?? "", /tool call failed/u);
+            assert.match(trace.turns[0]?.detail ?? "", /TOKEN=\[redacted\]/u);
+            assert.match(trace.turns[1]?.detail ?? "", /PASSWORD=\[redacted\]/u);
+            assert.equal(trace.turns[2]?.outcome, "aborted:TOKEN=[redacted]");
+            const report = JSON.stringify(trace);
+            assert.doesNotMatch(report, /Z9Q|boundaryCredential|failureCredential|output secret value|turnErrorCredential|turnMessageCredential|abortCredential/u);
+            if (items) {
+                assert.ok(trace.items?.some((item) => item.detail.includes("Bearer [redacted]")));
+            }
+        }
+    } finally {
+        cleanup();
+    }
+});
+
 test("a quoted tool failure keeps the secret out of the report", () => {
     const { home, cleanup } = fixture();
     try {

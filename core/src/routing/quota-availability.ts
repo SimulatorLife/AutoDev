@@ -44,16 +44,15 @@ export function authoritativeExhaustion(entry: QuotaAxiProvider, availability: Q
 /**
 The AutoDev route each Antigravity quota scope belongs to.
 
-quota-axi interprets Antigravity's Gemini, Claude/GPT and Gemini Argon quotas
-as three separate scopes and names the windows that bound each one. Which
+quota-axi interprets Antigravity's Gemini and Claude/GPT quotas as separate
+scopes and names the windows that bound each one. Which
 AutoDev route a scope serves is AutoDev's own routing vocabulary, so that
 mapping stays here; the window ids that bound a scope do not, because quota-axi
 already publishes them as the scope's `boundedBy`.
 */
 const ANTIGRAVITY_SCOPE_ROUTES: Readonly<Record<string, string>> = Object.freeze({
     gemini: "antigravity-gemini",
-    claude_gpt: "antigravity-claude-gpt",
-    gemini_argon: "antigravity-argon"
+    claude_gpt: "antigravity-claude-gpt"
 });
 
 export function antigravityRouteForScope(scope: string): string | null {

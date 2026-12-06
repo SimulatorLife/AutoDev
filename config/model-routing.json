@@ -5,7 +5,6 @@
         "claude",
         "antigravity-gemini",
         "antigravity-claude-gpt",
-        "antigravity-argon",
         "minimax"
       ],
       ["copilot"],
@@ -16,8 +15,7 @@
         "claude",
         "minimax",
         "antigravity-gemini",
-        "antigravity-claude-gpt",
-        "antigravity-argon"
+        "antigravity-claude-gpt"
       ],
       ["copilot"],
       ["codex"]
@@ -27,7 +25,6 @@
         "claude",
         "antigravity-gemini",
         "antigravity-claude-gpt",
-        "antigravity-argon",
         "minimax"
       ],
       ["codex"]
@@ -38,7 +35,7 @@
     "orchestrator": [
       ["codex"],
       ["claude", "antigravity-claude-gpt"],
-      ["antigravity-gemini", "antigravity-argon"]
+      ["antigravity-gemini"]
     ]
   },
   "routes": {
@@ -53,12 +50,7 @@
       "envKey": "MINIMAX_API_KEY"
     },
     "antigravity-gemini": {
-      "pattern": "^gemini-(?![0-9][0-9.]*-argon(?:-|$))[A-Za-z0-9][A-Za-z0-9.-]*$",
-      "baseUrl": "acp://agy",
-      "envKey": null
-    },
-    "antigravity-argon": {
-      "pattern": "^gemini-[0-9][0-9.]*-argon-(?:low|medium|high)$",
+      "pattern": "^gemini-[A-Za-z0-9][A-Za-z0-9.-]*$",
       "baseUrl": "acp://agy",
       "envKey": null
     },
@@ -109,17 +101,6 @@
         "smart": "claude-opus-5-5-high",
         "orchestrator": "claude-opus-5-5-high",
         "default": "claude-sonnet-5-5-medium"
-      },
-      "links": {
-        "usage": "https://gemini.google.com/u/1/usage?pli=1",
-        "documentation": "https://ai.google.dev/gemini-api/docs"
-      }
-    },
-    "antigravity-argon": {
-      "models": {
-        "smart": "gemini-4-argon-high",
-        "orchestrator": "gemini-4-argon-high",
-        "default": "gemini-4-argon-medium"
       },
       "links": {
         "usage": "https://gemini.google.com/u/1/usage?pli=1",
@@ -229,8 +210,7 @@
       "claude": "high",
       "minimax": "high",
       "antigravity-gemini": "high",
-      "antigravity-claude-gpt": "high",
-      "antigravity-argon": "high"
+      "antigravity-claude-gpt": "high"
     }
   }
 }

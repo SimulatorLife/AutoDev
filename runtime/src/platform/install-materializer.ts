@@ -1152,11 +1152,22 @@ installs a dependency, and the tree builder refuses it again before it
 publishes.
 */
 export function assertRuntimeManifestClosed(repositoryRoot: string, modules: readonly string[] = RUNTIME_MODULES): void {
+    const canCache = modules === RUNTIME_MODULES;
+    const fingerprint = canCache ? computeRepositoryPathsFingerprint(repositoryRoot, modules) : undefined;
+    if (fingerprint !== undefined && readRepositoryInstallCache(repositoryRoot).runtimeManifestClosed === fingerprint) {
+        return;
+    }
     const gaps = runtimeManifestGaps(repositoryRoot, modules);
     if (gaps.length > 0)
         throw new Error(
             `RUNTIME_MODULES is not closed under its imports, so the installed Runtime would fail to load; add these entries to runtime/src/platform/install-materializer.ts:\n${gaps.join("\n")}`
         );
+    if (fingerprint === undefined) return;
+    const latestCache = readRepositoryInstallCache(repositoryRoot);
+    writeRepositoryInstallCache(repositoryRoot, {
+        ...latestCache,
+        runtimeManifestClosed: fingerprint
+    });
 }
 
 /**
@@ -1727,14 +1738,6 @@ const STALE_ORCHESTRATOR_DEFAULTS: Record<
     "antigravity-gemini": {
         applies: (entry) => entry.priority === 2 && (entry.model === null || entry.model === "gemini-3.8-flash-high"),
         patch: { priority: 3 }
-    },
-    "antigravity-argon": {
-        applies: (entry) => entry.priority === 2 && (entry.model === "gemini-4-argon-medium" || entry.model === null),
-        patch: {
-            priority: 3,
-            model: "gemini-4-argon-high",
-            reasoningEffort: "high"
-        }
     }
 };
 

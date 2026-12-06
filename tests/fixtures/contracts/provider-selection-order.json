@@ -3,18 +3,24 @@
     "default_seed_coffee_first_eight": [
       [
         "minimax",
-        "antigravity-gemini",
-        "antigravity-argon",
         "antigravity-claude-gpt",
+        "antigravity-gemini",
         "claude",
         "copilot",
         "codex"
       ],
       [
+        "minimax",
         "antigravity-gemini",
-        "antigravity-argon",
+        "claude",
+        "antigravity-claude-gpt",
+        "copilot",
+        "codex"
+      ],
+      [
         "minimax",
         "antigravity-claude-gpt",
+        "antigravity-gemini",
         "claude",
         "copilot",
         "codex"
@@ -24,124 +30,102 @@
         "claude",
         "minimax",
         "antigravity-gemini",
-        "antigravity-argon",
-        "copilot",
-        "codex"
-      ],
-      [
-        "antigravity-gemini",
-        "antigravity-argon",
-        "claude",
-        "antigravity-claude-gpt",
-        "minimax",
-        "copilot",
-        "codex"
-      ],
-      [
-        "antigravity-gemini",
-        "minimax",
-        "claude",
-        "antigravity-argon",
-        "antigravity-claude-gpt",
-        "copilot",
-        "codex"
-      ],
-      [
-        "claude",
-        "minimax",
-        "antigravity-gemini",
-        "antigravity-argon",
-        "antigravity-claude-gpt",
         "copilot",
         "codex"
       ],
       [
         "antigravity-claude-gpt",
-        "antigravity-argon",
-        "antigravity-gemini",
         "claude",
+        "antigravity-gemini",
         "minimax",
         "copilot",
         "codex"
       ],
       [
+        "claude",
+        "antigravity-claude-gpt",
         "minimax",
-        "antigravity-argon",
+        "antigravity-gemini",
+        "copilot",
+        "codex"
+      ],
+      [
+        "claude",
+        "antigravity-claude-gpt",
+        "minimax",
+        "antigravity-gemini",
+        "copilot",
+        "codex"
+      ],
+      [
         "claude",
         "antigravity-claude-gpt",
         "antigravity-gemini",
+        "minimax",
         "copilot",
         "codex"
       ]
     ],
     "default_seed_coffee_next_eight": [
       [
-        "antigravity-argon",
-        "claude",
-        "minimax",
-        "antigravity-claude-gpt",
-        "antigravity-gemini",
-        "copilot",
-        "codex"
-      ],
-      [
-        "minimax",
         "antigravity-claude-gpt",
         "antigravity-gemini",
         "claude",
-        "antigravity-argon",
-        "copilot",
-        "codex"
-      ],
-      [
-        "antigravity-claude-gpt",
-        "claude",
-        "antigravity-argon",
-        "minimax",
-        "antigravity-gemini",
-        "copilot",
-        "codex"
-      ],
-      [
-        "claude",
-        "antigravity-argon",
-        "minimax",
-        "antigravity-gemini",
-        "antigravity-claude-gpt",
-        "copilot",
-        "codex"
-      ],
-      [
-        "antigravity-claude-gpt",
-        "claude",
-        "antigravity-gemini",
-        "antigravity-argon",
         "minimax",
         "copilot",
         "codex"
       ],
       [
         "antigravity-claude-gpt",
-        "claude",
-        "antigravity-argon",
-        "antigravity-gemini",
         "minimax",
+        "claude",
+        "antigravity-gemini",
         "copilot",
         "codex"
       ],
       [
+        "antigravity-gemini",
         "antigravity-claude-gpt",
-        "antigravity-argon",
         "minimax",
-        "antigravity-gemini",
         "claude",
         "copilot",
         "codex"
       ],
       [
-        "antigravity-argon",
         "minimax",
         "claude",
+        "antigravity-gemini",
+        "antigravity-claude-gpt",
+        "copilot",
+        "codex"
+      ],
+      [
+        "minimax",
+        "antigravity-gemini",
+        "claude",
+        "antigravity-claude-gpt",
+        "copilot",
+        "codex"
+      ],
+      [
+        "antigravity-gemini",
+        "minimax",
+        "claude",
+        "antigravity-claude-gpt",
+        "copilot",
+        "codex"
+      ],
+      [
+        "antigravity-gemini",
+        "minimax",
+        "claude",
+        "antigravity-claude-gpt",
+        "copilot",
+        "codex"
+      ],
+      [
+        "claude",
+        "minimax",
         "antigravity-claude-gpt",
         "antigravity-gemini",
         "copilot",
@@ -153,73 +137,70 @@
         "codex",
         "antigravity-claude-gpt",
         "claude",
-        "antigravity-gemini",
-        "antigravity-argon"
-      ],
-      [
-        "codex",
-        "claude",
-        "antigravity-claude-gpt",
-        "antigravity-gemini",
-        "antigravity-argon"
-      ],
-      [
-        "codex",
-        "antigravity-claude-gpt",
-        "claude",
-        "antigravity-gemini",
-        "antigravity-argon"
-      ],
-      [
-        "codex",
-        "antigravity-claude-gpt",
-        "claude",
-        "antigravity-argon",
         "antigravity-gemini"
       ],
       [
         "codex",
         "claude",
         "antigravity-claude-gpt",
-        "antigravity-argon",
-        "antigravity-gemini"
-      ],
-      [
-        "codex",
-        "antigravity-claude-gpt",
-        "claude",
-        "antigravity-argon",
         "antigravity-gemini"
       ],
       [
         "codex",
         "claude",
         "antigravity-claude-gpt",
-        "antigravity-gemini",
-        "antigravity-argon"
+        "antigravity-gemini"
+      ],
+      [
+        "codex",
+        "claude",
+        "antigravity-claude-gpt",
+        "antigravity-gemini"
       ],
       [
         "codex",
         "antigravity-claude-gpt",
         "claude",
-        "antigravity-argon",
+        "antigravity-gemini"
+      ],
+      [
+        "codex",
+        "claude",
+        "antigravity-claude-gpt",
+        "antigravity-gemini"
+      ],
+      [
+        "codex",
+        "antigravity-claude-gpt",
+        "claude",
+        "antigravity-gemini"
+      ],
+      [
+        "codex",
+        "antigravity-claude-gpt",
+        "claude",
         "antigravity-gemini"
       ]
     ],
     "smart_seed_coffee_first_eight": [
       [
         "minimax",
-        "antigravity-gemini",
-        "antigravity-argon",
         "antigravity-claude-gpt",
+        "antigravity-gemini",
         "claude",
         "codex"
       ],
       [
+        "minimax",
         "antigravity-gemini",
-        "antigravity-argon",
+        "claude",
+        "antigravity-claude-gpt",
+        "codex"
+      ],
+      [
         "minimax",
         "antigravity-claude-gpt",
+        "antigravity-gemini",
         "claude",
         "codex"
       ],
@@ -228,47 +209,34 @@
         "claude",
         "minimax",
         "antigravity-gemini",
-        "antigravity-argon",
-        "codex"
-      ],
-      [
-        "antigravity-gemini",
-        "antigravity-argon",
-        "claude",
-        "antigravity-claude-gpt",
-        "minimax",
-        "codex"
-      ],
-      [
-        "antigravity-gemini",
-        "minimax",
-        "claude",
-        "antigravity-argon",
-        "antigravity-claude-gpt",
-        "codex"
-      ],
-      [
-        "claude",
-        "minimax",
-        "antigravity-gemini",
-        "antigravity-argon",
-        "antigravity-claude-gpt",
         "codex"
       ],
       [
         "antigravity-claude-gpt",
-        "antigravity-argon",
-        "antigravity-gemini",
         "claude",
+        "antigravity-gemini",
         "minimax",
         "codex"
       ],
       [
+        "claude",
+        "antigravity-claude-gpt",
         "minimax",
-        "antigravity-argon",
+        "antigravity-gemini",
+        "codex"
+      ],
+      [
+        "claude",
+        "antigravity-claude-gpt",
+        "minimax",
+        "antigravity-gemini",
+        "codex"
+      ],
+      [
         "claude",
         "antigravity-claude-gpt",
         "antigravity-gemini",
+        "minimax",
         "codex"
       ]
     ]
@@ -281,7 +249,6 @@
       "claude",
       "antigravity-gemini",
       "antigravity-claude-gpt",
-      "antigravity-argon",
       "minimax",
       "copilot",
       "codex"
@@ -290,14 +257,12 @@
       "codex",
       "claude",
       "antigravity-claude-gpt",
-      "antigravity-gemini",
-      "antigravity-argon"
+      "antigravity-gemini"
     ],
     "smart": [
       "claude",
       "antigravity-gemini",
       "antigravity-claude-gpt",
-      "antigravity-argon",
       "minimax",
       "codex"
     ]

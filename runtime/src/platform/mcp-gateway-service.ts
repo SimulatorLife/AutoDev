@@ -1041,14 +1041,14 @@ async function resolveLocalSurfaces(
     gatewayEnvironment: Record<string, string>,
     environment: NodeJS.ProcessEnv,
     dependencies: McpGatewayDependencies,
-    reviewedCache: ReviewedCache
+    reviewedCache: ReviewedCache,
+    discovered: Map<string, Promise<string[]>> = new Map(),
+    discoveredRemote: Map<string, Promise<DiscoveredToolEntry[]>> = new Map()
 ): Promise<{
     readonly surfaces: ChatgptRoleSurface[];
     readonly updatedCache: ReviewedCache;
     readonly cacheChanged: boolean;
 }> {
-    const discovered = new Map<string, Promise<string[]>>();
-    const discoveredRemote = new Map<string, Promise<DiscoveredToolEntry[]>>();
     const updatedCache: ReviewedCache = { ...reviewedCache };
     let isCacheChanged = false;
     const resolved = await Promise.all(
@@ -1270,17 +1270,59 @@ async function reconcileGateway(
     const servicePath = serviceSearchPath(paths.home, [node, supergateway]);
     const gatewayEnvironment = chatgptSupergatewayEnvironment(paths, workspace, node, servicePath, { role });
     const policyOverride = environment[MCP_GATEWAY_POLICY_FILE_ENV]?.trim();
-    const canonical = await resolveReviewedFromRoleContract(
-        paths,
-        catalogue,
-        role,
-        workspace,
-        node,
-        gatewayEnvironment,
-        environment,
-        dependencies,
-        prior
-    );
+    const discovered = new Map<string, Promise<string[]>>();
+    const discoveredRemote = new Map<string, Promise<DiscoveredToolEntry[]>>();
+    const reviewedCache = readReviewedCache(paths.codexHome);
+    const [canonical, additionalPublishedEntries, localResolution] = await Promise.all([
+        resolveReviewedFromRoleContract(
+            paths,
+            catalogue,
+            role,
+            workspace,
+            node,
+            gatewayEnvironment,
+            environment,
+            dependencies,
+            prior,
+            discovered,
+            discoveredRemote
+        ),
+        Promise.all(
+            roles
+                .filter((publishedRole) => publishedRole !== role)
+                .map(async (publishedRole) => {
+                    const cached = reviewedCache[publishedRole];
+                    const resolved = await resolveReviewedFromRoleContract(
+                        paths,
+                        catalogue,
+                        publishedRole,
+                        workspace,
+                        node,
+                        gatewayEnvironment,
+                        environment,
+                        dependencies,
+                        cached ? { ...cached, role: publishedRole } : undefined,
+                        discovered,
+                        discoveredRemote
+                    );
+                    return [publishedRole, resolved] as const;
+                })
+        ),
+        resolveLocalSurfaces(
+            paths,
+            catalogue,
+            roles.map((publishedRole) => ({ role: publishedRole, grants: {}, reviewed: {} })),
+            workspace,
+            node,
+            gatewayEnvironment,
+            environment,
+            dependencies,
+            reviewedCache,
+            discovered,
+            discoveredRemote
+        )
+    ]);
+    const additionalPublishedMap = new Map(additionalPublishedEntries);
     const policyFile = policyOverride ? path.resolve(policyOverride) : canonical.policyFile;
     const policyDigest = policyOverride
         ? createHash("sha256").update(readFileSync(policyFile, "utf8")).update("\n").update(canonical.policyDigest).digest("hex")
@@ -1299,44 +1341,28 @@ async function reconcileGateway(
     const grants = chatgptGrantsSchema.parse(
         grantSelection ? (config_ || policyOverride ? grantSelection : availableGrantSelection(grantSelection, reviewed)) : reviewed
     );
-    const reviewedCache = readReviewedCache(paths.codexHome);
-    const additionalPublished = await Promise.all(
-        roles.map(async (publishedRole): Promise<ChatgptRoleSurface> => {
-            if (publishedRole === role) {
-                return { role, grants, reviewed };
-            }
-            const cached = reviewedCache[publishedRole];
-            const resolved = await resolveReviewedFromRoleContract(
-                paths,
-                catalogue,
-                publishedRole,
-                workspace,
-                node,
-                gatewayEnvironment,
-                environment,
-                dependencies,
-                cached ? { ...cached, role: publishedRole } : undefined
-            );
-            return {
-                role: publishedRole,
-                grants: resolved.reviewed,
-                reviewed: resolved.reviewed
-            };
-        })
-    );
-    const surfaces: ChatgptRoleSurface[] = additionalPublished;
-    const localResolution = await resolveLocalSurfaces(
-        paths,
-        catalogue,
-        surfaces,
-        workspace,
-        node,
-        gatewayEnvironment,
-        environment,
-        dependencies,
-        reviewedCache
-    );
-    const local = localResolution.surfaces;
+    const surfaces: ChatgptRoleSurface[] = roles.map((publishedRole) => {
+        if (publishedRole === role) {
+            return { role, grants, reviewed };
+        }
+        const resolved = additionalPublishedMap.get(publishedRole)!;
+        return {
+            role: publishedRole,
+            grants: resolved.reviewed,
+            reviewed: resolved.reviewed
+        };
+    });
+    const publishedByRole = new Map(surfaces.map((surface) => [surface.role, surface] as const));
+    const local = localResolution.surfaces.map((surface) => {
+        const publishedSurface = publishedByRole.get(surface.role);
+        return publishedSurface
+            ? {
+                  role: surface.role,
+                  grants: publishedSurface.reviewed,
+                  reviewed: publishedSurface.reviewed
+              }
+            : surface;
+    });
     if (localResolution.cacheChanged) {
         writeReviewedCache(paths.codexHome, localResolution.updatedCache);
     }

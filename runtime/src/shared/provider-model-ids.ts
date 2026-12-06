@@ -20,8 +20,8 @@ order. The same holds for GPT: agy's open-weight GPT ids are
 Codex pattern excludes that prefix.
 
 The one Antigravity service (the `agy` CLI behind its bridge on :4002) has
-separate AutoDev routes for its Gemini, Argon, and effort-suffixed
-Claude/GPT-OSS model families. These route ids are not quota identities:
+separate AutoDev routes for its Gemini and effort-suffixed Claude/GPT-OSS
+model families, matching its two quota pools. These route ids are not quota identities:
 quota-axi reports the service as `agy`; the Console shows that shared usage
 beneath each matching route while leaving the report identity unchanged.
 */
@@ -29,14 +29,9 @@ beneath each matching route while leaving the report identity unchanged.
 import { ANTIGRAVITY_PROVIDERS, type AntigravityProvider } from "@simulatorlife/autodev-core";
 
 /**
-agy's Gemini ids other than Argon (`gemini-3.8-flash-medium`).
+agy's Gemini ids (`gemini-3.8-flash-medium`, `gemini-pro-orchestrator-argon`).
 */
-export const ANTIGRAVITY_GEMINI_MODEL_PATTERN = /^gemini-(?![0-9][0-9.]*-argon(?:-|$))[A-Za-z0-9][A-Za-z0-9.-]*$/;
-
-/**
-agy's Argon ids (`gemini-4-argon-high`).
-*/
-export const ANTIGRAVITY_ARGON_MODEL_PATTERN = /^gemini-[0-9][0-9.]*-argon-(?:low|medium|high)$/;
+export const ANTIGRAVITY_GEMINI_MODEL_PATTERN = /^gemini-[A-Za-z0-9][A-Za-z0-9.-]*$/;
 
 /**
 agy's effort-suffixed Claude and GPT-OSS ids.
@@ -49,7 +44,6 @@ The model ids each Antigravity provider serves. Core owns the provider ids
 */
 export const ANTIGRAVITY_PROVIDER_PATTERNS: Readonly<Record<AntigravityProvider, RegExp>> = Object.freeze({
     "antigravity-gemini": ANTIGRAVITY_GEMINI_MODEL_PATTERN,
-    "antigravity-argon": ANTIGRAVITY_ARGON_MODEL_PATTERN,
     "antigravity-claude-gpt": ANTIGRAVITY_CLAUDE_GPT_MODEL_PATTERN
 });
 

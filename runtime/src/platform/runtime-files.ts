@@ -161,6 +161,7 @@ export interface RepositoryInstallCache {
   */
     rulesyncGenerate?: string;
     rulesyncGitignore?: string;
+    runtimeManifestClosed?: string;
     [key: string]: unknown;
 }
 
@@ -192,6 +193,9 @@ function readDiskInstallCache(cachePath: string | null): RepositoryInstallCache 
                 }),
                 ...(typeof parsed.rulesyncGitignore === "string" && {
                     rulesyncGitignore: parsed.rulesyncGitignore
+                }),
+                ...(typeof parsed.runtimeManifestClosed === "string" && {
+                    runtimeManifestClosed: parsed.runtimeManifestClosed
                 })
             };
         }
@@ -239,6 +243,9 @@ export function writeRepositoryInstallCache(repositoryRoot: string, cache: Repos
         }),
         ...(cache.rulesyncGitignore !== undefined && {
             rulesyncGitignore: cache.rulesyncGitignore
+        }),
+        ...(cache.runtimeManifestClosed !== undefined && {
+            runtimeManifestClosed: cache.runtimeManifestClosed
         })
     };
     memoryRepositoryInstallCache.set(resolved, next);

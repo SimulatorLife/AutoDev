@@ -61,7 +61,6 @@ function antigravityWindowsByRoute(entry: QuotaAxiProvider): ReadonlyMap<string,
     return antigravityRouteWindows(entry);
 }
 
-const GEMINI_ARGON_PREFIX_RE = /^gemini\s+argon\s+/iu;
 const GEMINI_PREFIX_RE = /^gemini\s+/iu;
 const CLAUDE_GPT_PREFIX_RE = /^claude\/gpt\s+/iu;
 
@@ -123,7 +122,7 @@ function shortQuotaWindowLabel(window: QuotaAxiWindow): string {
         return "Monthly";
     }
     const base = rawLabel || window.id || window.kind || "Quota";
-    const stripped = base.replace(GEMINI_ARGON_PREFIX_RE, "").replace(GEMINI_PREFIX_RE, "").replace(CLAUDE_GPT_PREFIX_RE, "").trim();
+    const stripped = base.replace(GEMINI_PREFIX_RE, "").replace(CLAUDE_GPT_PREFIX_RE, "").trim();
     return stripped.length > 0 ? stripped : base.trim();
 }
 

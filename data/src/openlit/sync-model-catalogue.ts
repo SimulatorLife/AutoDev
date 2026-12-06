@@ -75,7 +75,6 @@ const OPENCLI_GEMINI = "opencli-gemini";
 The Antigravity providers, one per agy subscription quota.
 */
 const ANTIGRAVITY_GEMINI = "antigravity-gemini";
-const ANTIGRAVITY_ARGON = "antigravity-argon";
 const ANTIGRAVITY_CLAUDE_GPT = "antigravity-claude-gpt";
 
 /**
@@ -97,14 +96,6 @@ export function getAutoDevelopmentProviders(): ProviderCatalogEntry[] {
             providerId: ANTIGRAVITY_GEMINI,
             displayName: "Antigravity Gemini",
             description: "Google Gemini models bridged via Antigravity CLI",
-            requiresVault: false,
-            configSchema: DEFAULT_CONFIG_SCHEMA,
-            isDefault: true
-        },
-        {
-            providerId: ANTIGRAVITY_ARGON,
-            displayName: "Antigravity Argon",
-            description: "Google Gemini Argon models bridged via Antigravity CLI",
             requiresVault: false,
             configSchema: DEFAULT_CONFIG_SCHEMA,
             isDefault: true
@@ -302,23 +293,6 @@ export function getAutoDevelopmentModels(): ModelCatalogEntry[] {
             capabilities: ["chat", "tools"],
             isDefault: false
         },
-
-        // Gemini Argon has its own Antigravity quota. Google publishes no API
-        // price for it, so, like the other subscription-only web models, it is
-        // priced at zero rather than at a guessed rate.
-        ...(["low", "medium", "high"] as const).map((effort) => ({
-            provider: ANTIGRAVITY_ARGON,
-            modelId: `gemini-4-argon-${effort}`,
-            displayName: `Gemini 4 Argon ${effort[0]!.toUpperCase()}${effort.slice(1)}`,
-            modelType: "chat" as const,
-            contextWindow: 1_000_000,
-            inputPricePerMToken: 0,
-            outputPricePerMToken: 0,
-            cacheReadPricePerMToken: 0,
-            cacheCreationPricePerMToken: 0,
-            capabilities: ["chat", "tools", "reasoning"],
-            isDefault: effort === "medium"
-        })),
 
         // Claude families and GPT-OSS share one Antigravity quota. agy encodes
         // reasoning depth in the model id, so each effort is its own model.

@@ -1020,14 +1020,25 @@ export async function restartServices(
         return 1;
     }
     if (!isConsolePortSafeToPublish(options, dependencies)) return 1;
+    // Start Usage stack reconciliation before the synchronous Console build so
+    // `scripts/openlit/up.sh` runs in its own OS process concurrently with
+    // `next build` instead of waiting until the build finishes.
+    const usageStackPromise = MANAGED_SERVICE_LABELS.includes(CONSOLE_SERVICE_LABEL) ? dependencies.ensureUsageStack() : undefined;
     try {
         dependencies.buildConsole();
     } catch (error) {
+        if (usageStackPromise) {
+            try {
+                await usageStackPromise;
+            } catch {
+                // Preserve the Console build failure as the primary error.
+            }
+        }
         writeErrorLine(`Console production build failed; the currently served build was preserved: ${errorText(error)}`);
         return 1;
     }
     const logOffsets = new Map<ManagedServiceLabel, number>();
-    const results = await reloadLabels(dependencies, options, 0, [], logOffsets);
+    const results = await reloadLabels(dependencies, options, 0, [], logOffsets, usageStackPromise);
     if (results.includes("build-failed") || results.includes(ACTIVATION_FAILED)) return 1;
     const blockedLabels = MANAGED_SERVICE_LABELS.filter((_label, index) => results[index] === "blocked");
     if (blockedLabels.length > 0) {

@@ -249,8 +249,7 @@ One model-discovery adapter per Antigravity provider, all answered by one
 `agy models` listing.
 
 `agy models` lists every model the subscription serves; each Antigravity
-provider (`antigravity-gemini`, `antigravity-argon`,
-`antigravity-claude-gpt`) offers the ones its route owns. A refresh asks
+provider (`antigravity-gemini`, `antigravity-claude-gpt`) offers the ones its route owns. A refresh asks
 every provider, so the providers asking while a listing is running share it
 rather than each spawning the CLI.
 */
@@ -269,8 +268,8 @@ export function createAntigravityModelDiscoveryAdapters(
         return listing;
     };
     // `agy models` lists the IDs `agy acp` accepts. A route none of whose
-    // models it lists offers nothing (agy 1.5.25 dropped the Argon tiers);
-    // only an empty listing as a whole says nothing about any route.
+    // models it lists offers nothing; only an empty listing as a whole says
+    // nothing about any route.
     const adapter = (provider: AntigravityProvider): ProviderModelDiscoveryAdapter => ({
         source: "agy models",
         exhaustive: true,
@@ -282,7 +281,6 @@ export function createAntigravityModelDiscoveryAdapters(
     });
     return {
         "antigravity-gemini": adapter("antigravity-gemini"),
-        "antigravity-argon": adapter("antigravity-argon"),
         "antigravity-claude-gpt": adapter("antigravity-claude-gpt")
     };
 }

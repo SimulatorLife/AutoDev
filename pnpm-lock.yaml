@@ -228,7 +228,7 @@ overrides:
 patchedDependencies:
   '@ganglion/xacpx@0.24.10': befd3d0f9a73036d4b041b3bb65a0a7d9d08e96715b9ba14a27bb01ecc514d3d
   '@jackwener/opencli@2.0.3': 414ee12be2a8db783d4e91c623067ea1fe7254b30f4955018b0432c5a9a0aa96
-  quota-axi@0.1.70: 1360c378d3c720eb0e6ee20377fab2874748f972d31c5a7e28b782238651b685
+  quota-axi@0.1.70: dc3f33cd9a62efd1c0f02900932efdba90f16c5009f39cf938bb9c52b93eeb14
   supergateway@4.4.0: c691f92e17f3eba9a0265c8dbca589515810f33a418234c6c92ef95a45965856
 
 importers:
@@ -534,7 +534,7 @@ importers:
         version: 1.65.2
       quota-axi:
         specifier: 0.1.70
-        version: 0.1.70(patch_hash=1360c378d3c720eb0e6ee20377fab2874748f972d31c5a7e28b782238651b685)
+        version: 0.1.70(patch_hash=dc3f33cd9a62efd1c0f02900932efdba90f16c5009f39cf938bb9c52b93eeb14)
       semver:
         specifier: 7.8.6
         version: 7.8.6
@@ -8909,7 +8909,7 @@ snapshots:
 
   queue-microtask@1.2.3: {}
 
-  quota-axi@0.1.70(patch_hash=1360c378d3c720eb0e6ee20377fab2874748f972d31c5a7e28b782238651b685):
+  quota-axi@0.1.70(patch_hash=dc3f33cd9a62efd1c0f02900932efdba90f16c5009f39cf938bb9c52b93eeb14):
     dependencies:
       '@toon-format/toon': 2.3.1
       axi-sdk-js: 0.1.14

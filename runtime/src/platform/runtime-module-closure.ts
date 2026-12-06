@@ -18,6 +18,7 @@ import type { RuntimeSourceTree } from "../shared/runtime-source-release.ts";
 import { compareStrings } from "../shared/sorting.ts";
 
 const PATH_ORDER = new Intl.Collator("en");
+const DYNAMIC_IMPORT_PATTERN = /\bimport\s*\(/u;
 
 /**
 Find repository-relative runtime dependencies in a module's source. Include
@@ -26,7 +27,7 @@ static imports and re-exports that survive type erasure, and dynamic
 type-only declarations. Deferred imports still require their target modules.
 */
 function runtimeImportSpecifiers(modulePath: string, source: string): { specifiers: string[]; hasComputedImport: boolean } {
-    const file = ts.createSourceFile(modulePath, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+    const file = ts.createSourceFile(modulePath, source, ts.ScriptTarget.Latest, false, ts.ScriptKind.TS);
     const specifiers: string[] = [];
     let hasComputedImport = false;
     const addSpecifier = (specifier: ts.Expression | undefined): void => {
@@ -46,13 +47,15 @@ function runtimeImportSpecifiers(modulePath: string, source: string): { specifie
         }
     }
 
-    const visit = (node: ts.Node): void => {
-        if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
-            addSpecifier(node.arguments[0]);
-        }
-        ts.forEachChild(node, visit);
-    };
-    visit(file);
+    if (DYNAMIC_IMPORT_PATTERN.test(source)) {
+        const visit = (node: ts.Node): void => {
+            if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+                addSpecifier(node.arguments[0]);
+            }
+            ts.forEachChild(node, visit);
+        };
+        visit(file);
+    }
     return { specifiers, hasComputedImport };
 }
 

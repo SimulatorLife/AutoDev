@@ -1,7 +1,8 @@
-import { accessSync, constants as fsConstants, existsSync, mkdtempSync, rmSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { accessSync, constants as fsConstants, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 
+import { atomicWriteSync } from "@simulatorlife/autodev-data/files";
 import { parseCliVersion } from "@simulatorlife/autodev-runtime/shared/cli-version";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
@@ -221,17 +222,82 @@ export function installPythonLanguageServer(options = resolveDependencyOptions()
     return dependencies.run(pipx, ["install", options.pythonLanguageServerPackage]);
 }
 
+interface AgyVersionCacheEntry {
+    readonly realpath: string;
+    readonly ino: number;
+    readonly size: number;
+    readonly mtimeMs: number;
+    readonly version: string;
+}
+
+function agyVersionCachePath(environment: NodeJS.ProcessEnv): string {
+    const home = environment.HOME?.trim() || homedir();
+    const codexHome = environment.CODEX_HOME?.trim() || path.join(home, ".codex");
+    return path.join(codexHome, ".agy-version-cache.json");
+}
+
+function readCachedAgyVersion(binary: string, environment: NodeJS.ProcessEnv): string | null {
+    try {
+        const resolved = realpathSync(binary);
+        const stat = statSync(resolved);
+        const raw = readFileSync(agyVersionCachePath(environment), "utf8");
+        const parsed = JSON.parse(raw) as Partial<AgyVersionCacheEntry>;
+        if (
+            parsed.realpath === resolved &&
+            parsed.ino === stat.ino &&
+            parsed.size === stat.size &&
+            parsed.mtimeMs === stat.mtimeMs &&
+            typeof parsed.version === "string" &&
+            parsed.version.length > 0
+        ) {
+            return parsed.version;
+        }
+    } catch {
+        // Cache miss or unreadable cache is non-fatal.
+    }
+    return null;
+}
+
+function writeCachedAgyVersion(binary: string, version: string, environment: NodeJS.ProcessEnv): void {
+    try {
+        const resolved = realpathSync(binary);
+        const stat = statSync(resolved);
+        const entry: AgyVersionCacheEntry = {
+            realpath: resolved,
+            ino: stat.ino,
+            size: stat.size,
+            mtimeMs: stat.mtimeMs,
+            version
+        };
+        atomicWriteSync(agyVersionCachePath(environment), `${JSON.stringify(entry)}\n`, { mode: 0o600, skipUnchanged: true });
+    } catch {
+        // Cache persistence failure is non-fatal.
+    }
+}
+
 /**
 Probe the resolved native executable without starting its background updater.
 */
-function agyVersion(binary: string, dependencies: DependencyDependencies, environment: NodeJS.ProcessEnv): string | null {
+function agyVersion(
+    binary: string,
+    dependencies: DependencyDependencies,
+    environment: NodeJS.ProcessEnv,
+    shouldReadCache = false,
+    shouldWriteCache = shouldReadCache
+): string | null {
     if (!dependencies.fileExists(binary)) return null;
-    return parseCliVersion(
+    if (shouldReadCache) {
+        const cached = readCachedAgyVersion(binary, environment);
+        if (cached) return cached;
+    }
+    const parsed = parseCliVersion(
         dependencies.capture(binary, ["--version"], {
             ...environment,
             AGY_CLI_DISABLE_AUTO_UPDATE: "true"
         }) ?? ""
     );
+    if (shouldWriteCache && parsed) writeCachedAgyVersion(binary, parsed, environment);
+    return parsed;
 }
 
 /**
@@ -241,15 +307,17 @@ operator-owned and is never installed over or upgraded by AutoDev.
 */
 export function installAntigravity(
     options = resolveDependencyOptions(),
-    dependencies = defaultDependencies(),
+    dependencies?: DependencyDependencies,
     environment: NodeJS.ProcessEnv = process.env
 ): number {
     if (options.skipAntigravity) {
         writeErrorLine("skipping Antigravity CLI installation (AUTODEV_SKIP_AGY_INSTALL=1)");
         return 0;
     }
+    const shouldUseCache = dependencies === undefined;
+    const resolvedDependencies = dependencies ?? defaultDependencies();
     const binary = resolveAgyBinary(environment);
-    const version = agyVersion(binary, dependencies, environment);
+    const version = agyVersion(binary, resolvedDependencies, environment, shouldUseCache && !options.updateAntigravity, shouldUseCache);
     if (environment.AGY_CLI_PATH?.trim()) {
         if (!version) fail(`Antigravity CLI override is not runnable: ${binary}`);
         writeErrorLine(`ok Antigravity CLI ${version} (${binary}; operator override)`);
@@ -261,19 +329,19 @@ export function installAntigravity(
     }
     if (version) {
         writeErrorLine(`updating Antigravity CLI (${version})`);
-        if (dependencies.run(binary, ["update"], environment, AGY_INSTALL_TIMEOUT_MS) !== 0) fail("Antigravity CLI update failed");
+        if (resolvedDependencies.run(binary, ["update"], environment, AGY_INSTALL_TIMEOUT_MS) !== 0) fail("Antigravity CLI update failed");
     } else {
-        if (dependencies.platform !== "darwin" && dependencies.platform !== "linux")
+        if (resolvedDependencies.platform !== "darwin" && resolvedDependencies.platform !== "linux")
             fail("automatic Antigravity CLI installation supports macOS and Linux");
-        const curl = dependencies.commandPath("curl");
-        const bash = dependencies.commandPath("bash");
+        const curl = resolvedDependencies.commandPath("curl");
+        const bash = resolvedDependencies.commandPath("bash");
         if (!curl || !bash) fail("Antigravity CLI installation requires curl and bash");
         const directory = mkdtempSync(path.join(tmpdir(), "autodev-agy-install-"));
         try {
             const script = path.join(directory, "install.sh");
             writeErrorLine("installing Antigravity CLI from Google's official installer");
             if (
-                dependencies.run(
+                resolvedDependencies.run(
                     curl,
                     [
                         "--fail",
@@ -297,12 +365,12 @@ export function installAntigravity(
                 ) !== 0
             )
                 fail("Antigravity CLI installer download failed");
-            if (dependencies.run(bash, [script], environment, AGY_INSTALL_TIMEOUT_MS) !== 0) fail("Antigravity CLI installation failed");
+            if (resolvedDependencies.run(bash, [script], environment, AGY_INSTALL_TIMEOUT_MS) !== 0) fail("Antigravity CLI installation failed");
         } finally {
             rmSync(directory, { recursive: true, force: true });
         }
     }
-    const installed = agyVersion(binary, dependencies, environment);
+    const installed = agyVersion(binary, resolvedDependencies, environment, false, shouldUseCache);
     if (!installed) fail(`Antigravity CLI installation did not produce a runnable executable: ${binary}`);
     writeErrorLine(`ok Antigravity CLI ${installed} (${binary})`);
     return 0;
@@ -310,15 +378,17 @@ export function installAntigravity(
 
 export function checkAntigravity(
     options = resolveDependencyOptions(),
-    dependencies = defaultDependencies(),
+    dependencies?: DependencyDependencies,
     environment: NodeJS.ProcessEnv = process.env
 ): number {
     if (options.skipAntigravity) {
         writeLine("skipping Antigravity CLI check (AUTODEV_SKIP_AGY_INSTALL=1)");
         return 0;
     }
+    const shouldUseCache = dependencies === undefined;
+    const resolvedDependencies = dependencies ?? defaultDependencies();
     const binary = resolveAgyBinary(environment);
-    const version = agyVersion(binary, dependencies, environment);
+    const version = agyVersion(binary, resolvedDependencies, environment, shouldUseCache);
     if (!version) {
         writeLine(`missing or unreadable Antigravity CLI at ${binary}; run the AutoDev installer`);
         return 1;

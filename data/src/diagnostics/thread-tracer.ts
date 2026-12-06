@@ -8,9 +8,8 @@ inside it, the tools it called, the calls that failed and why, how much it
 investigated before it first edited a file, and what its tokens, compactions
 and prompt overhead cost.
 
-The excerpt of a failure is redacted before it leaves this module: a
-failing tool call's own arguments are the one place a credential can reach
-a report.
+Quoted rollout evidence is redacted before it is shortened or leaves this
+module, including failure inputs, outputs, turn details and optional items.
 */
 
 import { createHash } from "node:crypto";
@@ -167,7 +166,7 @@ const BEARER_TOKEN_REGEX = /\b(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/giu;
 const PROVIDER_KEY_REGEX =
     /\b(?:sk-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{8,}|AKIA[0-9A-Z]{16}|AIza[A-Za-z0-9_-]{20,})\b/gu;
 const SECRET_ASSIGNMENT_REGEX =
-    /([A-Za-z0-9_]*(?:API[_-]?KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL)[A-Za-z0-9_]*\s*[=:]\s*)("[^"]*"|'[^']*'|\S+)/giu;
+    /\b([A-Za-z0-9_]*(?:API[_-]?KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL)[A-Za-z0-9_]*["']?\s*[=:]\s*)("(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\S+)/giu;
 const REDACTED = "[redacted]";
 
 /**
@@ -178,15 +177,23 @@ The assignment form keeps the variable's name -- the name is the diagnostic
 */
 export function redactSecrets(text: string): string {
     return text
-        .replaceAll(BEARER_TOKEN_REGEX, `$1${REDACTED}`)
-        .replaceAll(PROVIDER_KEY_REGEX, REDACTED)
-        .replaceAll(SECRET_ASSIGNMENT_REGEX, `$1${REDACTED}`);
+        .replaceAll(BEARER_TOKEN_REGEX, (_match, prefix: string) => `${prefix}${REDACTED}`)
+        .replaceAll(SECRET_ASSIGNMENT_REGEX, (_match, prefix: string) => `${prefix}${REDACTED}`)
+        .replaceAll(PROVIDER_KEY_REGEX, () => REDACTED);
+}
+
+/**
+Shorten only already-redacted text. Cutting the raw text can remove the
+credential prefix or leave too few characters for a redaction pattern.
+*/
+function boundedExcerpt(text: string, maxLength: number): string {
+    const flat = text.replaceAll(/\s+/gu, " ").trim();
+    return flat.length > maxLength ? `${flat.slice(0, maxLength)}…` : flat;
 }
 
 function excerpt(value: unknown, maxLength = EXCERPT): string {
     const text = typeof value === "string" ? value : JSON.stringify(value ?? "");
-    const flat = text.replaceAll(/\s+/gu, " ").trim();
-    return flat.length > maxLength ? `${flat.slice(0, maxLength)}…` : flat;
+    return boundedExcerpt(redactSecrets(text), maxLength);
 }
 
 function parseTurnContextPayload(raw: unknown): TurnContextPayload {
@@ -595,7 +602,7 @@ function callInputText(payload: ResponseItemPayload): string | null {
     if (payload.type !== "custom_tool_call" && payload.type !== "function_call") return null;
     const raw = payload.input ?? payload.arguments;
     if (raw === undefined || raw === null) return null;
-    return redactSecrets(excerpt(raw, FAILURE_EXCERPT));
+    return excerpt(raw, FAILURE_EXCERPT);
 }
 
 function recordTagOnlyAssistantMessage(payload: ResponseItemPayload, accumulator: ThreadTraceAccumulator): void {
@@ -622,10 +629,10 @@ function recordToolCallOutput(
     if (!failure) return;
     const callId = typeof payload.call_id === "string" ? payload.call_id : "";
     const input = callId ? accumulator.callInputs.get(callId) : undefined;
-    const start = Math.max(0, failure.index - 40);
-    const failureText = text.slice(start);
-    const failureExcerpt = excerpt(failureText);
-    const detail = redactSecrets(failureExcerpt);
+    const redacted = redactSecrets(text);
+    const redactedFailure = TOOL_FAILURE.exec(redacted);
+    const start = Math.max(0, (redactedFailure?.index ?? 0) - 40);
+    const detail = boundedExcerpt(redacted.slice(start), EXCERPT);
     accumulator.toolFailures.push({
         at: at ?? "",
         tool: (callId && accumulator.callTools.get(callId)) || "?",
@@ -840,7 +847,7 @@ function recordFilesystemInvestigation(item: Record<string, unknown>, accumulato
 }
 
 function turnOutcome(payload: EventMessagePayload): string {
-    if (payload.type === "turn_aborted") return `aborted:${typeof payload.reason === "string" ? payload.reason : "?"}`;
+    if (payload.type === "turn_aborted") return `aborted:${typeof payload.reason === "string" ? excerpt(payload.reason) : "?"}`;
     return payload.error === undefined ? "completed" : "failed";
 }
 

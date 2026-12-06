@@ -54,10 +54,12 @@ if ! command -v docker >/dev/null 2>&1; then
 	echo "up.sh: docker is required" >&2
 	exit 1
 fi
-if ! docker info >/dev/null 2>&1; then
+DOCKER_PLATFORM="$(docker info --format '{{.OSType}}/{{.Architecture}}' 2>/dev/null || true)"
+if [[ -z "$DOCKER_PLATFORM" ]]; then
 	echo "up.sh: Docker Engine is not reachable; start Docker Desktop or the Docker service, then retry" >&2
 	exit 1
 fi
+export AUTODEV_OPENLIT_DOCKER_PLATFORM="$DOCKER_PLATFORM"
 if ! command -v curl >/dev/null 2>&1; then
 	echo "up.sh: curl is required to verify OpenLIT readiness" >&2
 	exit 1

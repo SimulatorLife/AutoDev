@@ -149,7 +149,8 @@ export async function runInstallCommand(arguments_: readonly string[] = [], over
                 installPythonLanguageServer(dependencyOptions) !== 0 ||
                 installAntigravity(dependencyOptions, undefined, {
                     ...process.env,
-                    HOME: home
+                    HOME: home,
+                    CODEX_HOME: codexHome
                 }) !== 0 ||
                 installGitHubMcpServer(dependencyOptions) !== 0 ||
                 installOpencliBrowser({ repositoryRoot, codexHome }) !== 0
