@@ -403,10 +403,11 @@ export function getAutoDevelopmentModels(): ModelCatalogEntry[] {
             isDefault: false
         },
 
-        // Lattice: its published allowance rates are its cash rate card's
-        // rates, so every Lattice model is priced at them. Lattice's listing
-        // advertises no per-model context window, so the catalogue records the
-        // 128K window the model families it serves are published with.
+        // Lattice: its published allowance rates are the same numeric token
+        // rates its cash rate card uses, so every Lattice model is priced at
+        // them. Lattice publishes no per-model context window (its
+        // documentation states only a per-model configured context bound), so
+        // the catalogue accounts for these families at 128K.
         ...LATTICE_MODELS.map((model) => ({
             provider: "lattice",
             modelId: model.id,
