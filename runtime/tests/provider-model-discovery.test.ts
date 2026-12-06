@@ -839,20 +839,19 @@ test("an exhaustive listing that omits a route's models is an observation, not a
 });
 
 test("allocation refuses a model a fresh exhaustive listing omits, before any launch", () => {
+    // The rule is the provider's own listing contract, not a provider name.
+    const provider = "minimax";
     const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} });
-    for (const provider of policy.providerIds()) {
-        policy.setProviderAssignment(provider, "subagent", {
-            priority: provider === "antigravity-argon" ? 1 : "disabled",
-            model: provider === "antigravity-argon" ? "gemini-4-argon-low" : null
-        });
+    for (const candidate of policy.providerIds()) {
+        policy.setProviderAssignment(candidate, "subagent", { priority: candidate === provider ? 1 : "disabled", model: null });
     }
+    const model = policy.selectSessionCandidate("smart").model;
     const listed = (id: string) => ({ id, displayName: null, routeability: { status: "supported" as const } });
-    assert.equal(policy.selectSessionCandidate("smart").model, "gemini-4-argon-low");
     // A non-exhaustive or restored listing never proves a model is gone.
-    policy.setDiscoveredProviderModels("antigravity-argon", [listed("gemini-4-argon-high")]);
-    assert.equal(policy.selectSessionCandidate("smart").model, "gemini-4-argon-low");
-    policy.setDiscoveredProviderModels("antigravity-argon", [], { exhaustive: true });
-    assert.throws(() => policy.selectSessionCandidate("smart"), /gemini-4-argon-low|unavailable|no eligible/iu);
-    policy.setDiscoveredProviderModels("antigravity-argon", [listed("gemini-4-argon-low")], { exhaustive: true });
-    assert.equal(policy.selectSessionCandidate("smart").model, "gemini-4-argon-low");
+    policy.setDiscoveredProviderModels(provider, [listed("MiniMax-M4")]);
+    assert.equal(policy.selectSessionCandidate("smart").model, model);
+    policy.setDiscoveredProviderModels(provider, [listed("MiniMax-M4")], { exhaustive: true });
+    assert.throws(() => policy.selectSessionCandidate("smart"), /No eligible provider candidate/u);
+    policy.setDiscoveredProviderModels(provider, [listed(model)], { exhaustive: true });
+    assert.equal(policy.selectSessionCandidate("smart").model, model);
 });

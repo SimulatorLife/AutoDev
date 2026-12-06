@@ -139,7 +139,7 @@
     },
     "minimax": {
       "models": {
-        "smart": "MiniMax-M3.1-Flash-Preview",
+        "smart": "MiniMax-M3.1-Flash",
         "default": "MiniMax-M3"
       },
       "links": {

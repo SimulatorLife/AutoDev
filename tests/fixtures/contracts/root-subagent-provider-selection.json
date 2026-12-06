@@ -98,7 +98,7 @@
     "smart": [
       {
         "provider": "minimax",
-        "model": "MiniMax-M3.1-Flash-Preview"
+        "model": "MiniMax-M3.1-Flash"
       },
       {
         "provider": "antigravity-gemini",

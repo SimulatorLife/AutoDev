@@ -1210,7 +1210,17 @@ export interface XacpxStartupAttemptEvent {
     readonly failureClass?: string | null;
     readonly cleanup: "verified" | "failed" | "unverified";
     readonly fallback: "eligible" | "not_eligible";
+    /**
+  Which allocated setting the adapter would not apply, for a configuration-stage rejection.
+  */
+    readonly configurationReason?: AcpConfigRejection;
 }
+
+/**
+Why an ACP adapter's session configuration refused the allocation: the
+setting it does not offer, did not confirm, or changed.
+*/
+export type AcpConfigRejection = "model_not_offered" | "effort_not_offered" | "model_not_confirmed" | "effort_not_confirmed" | "model_changed";
 
 /**
 Record a failed ACP startup with the executor's observed settlement state.
@@ -1226,7 +1236,8 @@ export function recordXacpxStartupAttempt(event: XacpxStartupAttemptEvent): void
         "autodev.xacpx.startup.stage": event.stage,
         "autodev.xacpx.startup.failure_class": boundedXacpxStartupFailureClass(event.failureClass),
         "autodev.xacpx.startup.cleanup": event.cleanup,
-        "autodev.xacpx.startup.fallback": event.fallback
+        "autodev.xacpx.startup.fallback": event.fallback,
+        ...(event.configurationReason && { "autodev.xacpx.startup.configuration_reason": event.configurationReason })
     };
     if (provider) attributes[ATTR_GEN_AI_PROVIDER_NAME] = provider;
     if (model) attributes[ATTR_GEN_AI_REQUEST_MODEL] = model;

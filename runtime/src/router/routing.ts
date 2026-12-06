@@ -744,6 +744,15 @@ export class RoutingPolicy {
         );
     }
 
+    /**
+  Whether the provider's current exhaustive listing omits this model, so its
+  executor is known to refuse it before any work is submitted.
+  */
+    private isModelNotOffered(provider: string, model: string): boolean {
+        const key = this.providerKey(provider);
+        return this.exhaustiveModelListings.has(key) && this.discoveredProviderModels.get(key)?.has(model) !== true;
+    }
+
     private evaluateAllocationCandidate(
         candidate: Candidate,
         role: string,
@@ -1466,15 +1475,6 @@ export class RoutingPolicy {
             Object.values(configured).some((configuredId) => configuredId.trim() === modelId) ||
             this.discoveredProviderModels.get(key)?.get(modelId)?.routeability.status === "supported"
         );
-    }
-
-    /**
-  Whether the provider's current exhaustive listing omits this model, so its
-  executor is known to refuse it before any work is submitted.
-  */
-    private isModelNotOffered(provider: string, model: string): boolean {
-        const key = this.providerKey(provider);
-        return this.exhaustiveModelListings.has(key) && this.discoveredProviderModels.get(key)?.has(model) !== true;
     }
 
     isConfiguredModel(model: unknown): model is string {

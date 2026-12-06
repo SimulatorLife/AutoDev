@@ -369,7 +369,7 @@ nothing is rendered into `$CODEX_HOME/agents/`; the installer removes role files
 an older installation left there. Provider identity remains configured in the
 provider profiles/catalogs, while role names stay stable and codebase-agnostic.
 Roles do not pin a reasoning effort; the Router's allocation supplies it, which
-keeps MiniMax-M3 (`none` or `high`) and MiniMax-M3.1-Flash-Preview (`low`
+keeps MiniMax-M3 (`none` or `high`) and MiniMax-M3.1-Flash (`low`
 through `max`) compatible. A role names servers by their `.rulesync/mcp.jsonc`
 names, and the root orchestrator may only be granted servers that file declares.
 

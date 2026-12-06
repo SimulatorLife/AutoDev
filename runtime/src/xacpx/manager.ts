@@ -61,7 +61,12 @@ import {
     type RoutingPolicy
 } from "@simulatorlife/autodev-runtime/router/routing";
 import { ROUTING_POLICY } from "@simulatorlife/autodev-runtime/router/routing-state";
-import { type AgentLaunchStage, recordAgentLaunchStage, recordXacpxStartupAttempt } from "@simulatorlife/autodev-runtime/router/telemetry";
+import {
+    type AcpConfigRejection,
+    type AgentLaunchStage,
+    recordAgentLaunchStage,
+    recordXacpxStartupAttempt
+} from "@simulatorlife/autodev-runtime/router/telemetry";
 import { type AcpProviderId, resolveAcpProviderId } from "@simulatorlife/autodev-runtime/shared/acp-executors";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { runtimeBinDirectory } from "@simulatorlife/autodev-runtime/shared/executables";
@@ -455,6 +460,20 @@ export class AcpTurnFailure extends Error {
         this.limit = limit;
         this.partialOutput = partialOutput;
         this.failureClass = failureClass;
+    }
+}
+
+/**
+The adapter would not apply the allocated model or effort. It names which,
+so diagnostics distinguish a missing option from an unconfirmed one.
+*/
+class AcpConfigRejected extends AcpTurnFailure {
+    readonly reason: AcpConfigRejection;
+
+    constructor(message: string, reason: AcpConfigRejection) {
+        super(message, null, "", "invalid_model");
+        this.name = "AcpConfigRejected";
+        this.reason = reason;
     }
 }
 
@@ -1029,8 +1048,10 @@ allocates. The value for an allocated model is the one already selected when
 it names that model (the launch override selected it), otherwise its
 thinking variant, then any variant of it.
 */
+const MCODE_MODEL_VALUE_PATTERN = /^m:[^:]+:(.+):v:[^:]*$/u;
+
 function mcodeModelValue(candidate: SessionConfigOption | undefined, model: string): string | undefined {
-    const variants = acpOptionValues(candidate).filter((value) => /^m:[^:]+:(.+):v:[^:]*$/u.exec(value)?.[1] === model);
+    const variants = acpOptionValues(candidate).filter((value) => MCODE_MODEL_VALUE_PATTERN.exec(value)?.[1] === model);
     const current = candidate?.type === "select" ? candidate.currentValue : undefined;
     return variants.find((value) => value === current) ?? variants.find((value) => value.endsWith(":v:thinking")) ?? variants[0];
 }
@@ -1090,7 +1111,7 @@ async function confirmAcpSessionAllocation(
     if (!shouldCheckModel && !shouldCheckEffort) return;
 
     const confirm = async (
-        label: string,
+        label: "model" | "reasoning_effort",
         findOption: (list: readonly SessionConfigOption[] | null | undefined) => SessionConfigOption | undefined,
         desired: string,
         currentOptions: SessionConfigOption[] | null | undefined
@@ -1098,8 +1119,9 @@ async function confirmAcpSessionAllocation(
         const option = findOption(currentOptions);
 
         if (isAcpOptionValueSelected(option, desired)) return currentOptions;
+        const setting = label === "model" ? "model" : "effort";
         if (!option || !hasAcpOptionValue(option, desired)) {
-            throw new AcpTurnFailure(`${launch.provider} ACP cannot select allocated ${label} '${desired}'.`, null, "", "invalid_model");
+            throw new AcpConfigRejected(`${launch.provider} ACP cannot select allocated ${label} '${desired}'.`, `${setting}_not_offered`);
         }
         const response = await connection.agent.request(
             AGENT_METHODS.session_set_config_option,
@@ -1112,7 +1134,7 @@ async function confirmAcpSessionAllocation(
         );
         const updatedOptions = response.configOptions;
         if (!isAcpOptionValueSelected(findOption(updatedOptions), desired)) {
-            throw new AcpTurnFailure(`${launch.provider} ACP did not confirm allocated ${label} '${desired}'.`, null, "", "invalid_model");
+            throw new AcpConfigRejected(`${launch.provider} ACP did not confirm allocated ${label} '${desired}'.`, `${setting}_not_confirmed`);
         }
         return updatedOptions;
     };
@@ -1127,7 +1149,7 @@ async function confirmAcpSessionAllocation(
     if (shouldCheckModel) {
         const model = findAcpModelOption(options);
         if (model?.type !== "select" || model.currentValue !== desiredModel) {
-            throw new AcpTurnFailure(`${launch.provider} ACP changed the allocated model during configuration.`, null, "", "invalid_model");
+            throw new AcpConfigRejected(`${launch.provider} ACP changed the allocated model during configuration.`, "model_changed");
         }
     }
 }
@@ -1334,7 +1356,8 @@ async function connectLiveAcpSession(
             stage,
             failureClass: kind === "cancelled" ? "cancelled" : (diagnostic?.failureClass ?? null),
             cleanup: "verified",
-            fallback: isRetryable && kind !== "cancelled" ? "eligible" : "not_eligible"
+            fallback: isRetryable && kind !== "cancelled" ? "eligible" : "not_eligible",
+            ...(error instanceof AcpConfigRejected && { configurationReason: error.reason })
         });
         if (isRetryable && diagnostic) {
             throw new AcpStartupRejected(detail, diagnostic.limit, diagnostic.partialOutput, diagnostic.failureClass);

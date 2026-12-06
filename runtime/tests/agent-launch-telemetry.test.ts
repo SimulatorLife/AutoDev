@@ -294,3 +294,46 @@ test("XACPX startup diagnostics retain safe attempt facts and bound failure clas
     assert.equal(span.attributes["autodev.xacpx.startup.fallback"], "eligible");
     assert.equal(JSON.stringify(span.attributes).includes("private provider diagnostic"), false);
 });
+
+test("a configuration-stage rejection names the setting the adapter would not apply", async () => {
+    await withIsolatedAdmissionHome(async () => {
+        // The adapter offers a model list without the allocated model.
+        const manager = new XacpxSessionManager({
+            acpTransportFactory: () => ({
+                target: new AgentApp({ name: "model-less-agent" })
+                    .onRequest(AGENT_METHODS.initialize, async () => ({ protocolVersion: PROTOCOL_VERSION }))
+                    .onRequest(AGENT_METHODS.session_new, async () => ({
+                        sessionId: "acp-model-less",
+                        configOptions: [
+                            {
+                                id: "model",
+                                name: "Model",
+                                category: "model",
+                                type: "select" as const,
+                                currentValue: "some-other-model",
+                                options: [{ value: "some-other-model", name: "Other" }]
+                            }
+                        ]
+                    }))
+                    .onRequest(AGENT_METHODS.session_close, async () => ({})),
+                close: async () => {}
+            })
+        });
+        try {
+            await assert.rejects(manager.executeTurn(turn("launch-config-child", { parentSessionId: "launch-coordinator" })));
+        } finally {
+            await manager.closeAllSessions();
+        }
+        const attempts = spanExporter
+            .getFinishedSpans()
+            .filter((span) => span.name === "autodev.xacpx.startup_attempt" && span.attributes["autodev.session.id"] === "launch-config-child");
+        assert.ok(attempts.length > 0);
+        assert.partialDeepStrictEqual(attempts[0]!.attributes, {
+            "autodev.xacpx.startup.stage": "configuration",
+            "autodev.xacpx.startup.failure_class": "invalid_model",
+            "autodev.xacpx.startup.configuration_reason": "model_not_offered",
+            "autodev.xacpx.startup.cleanup": "verified",
+            "autodev.xacpx.startup.fallback": "eligible"
+        });
+    });
+});
