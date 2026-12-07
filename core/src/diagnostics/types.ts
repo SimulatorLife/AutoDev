@@ -498,14 +498,86 @@ export interface SessionDiagnosticsAggregates {
 }
 
 /**
+Content-free native ChatGPT turn observed through an explicitly enrolled browser
+tab's OpenCLI turn journal. Never fabricated from MCP tool calls or idle gaps.
+*/
+export interface NativeObservedTurn {
+    readonly turnKey: string;
+    readonly startedAt: string;
+    readonly endedAt: string;
+    readonly durationMs: number;
+    readonly interTurnMs: number | null;
+    readonly outcome: "completed" | "cancelled";
+    readonly goalId: string | null;
+    readonly continuationDispatchId: string | null;
+    readonly observedAt: string;
+}
+
+/**
 Bounded lifecycle evidence; no claim of native transcript or token coverage.
 */
 export interface NativeSessionEvidence {
+    readonly firstObservedAt?: string | null;
     readonly startedAt: string | null;
     readonly lastObservedAt: string;
     readonly endedAt: string | null;
+    readonly lastEvent?: string | null;
     readonly model: string | null;
     readonly workspace: string | null;
+    readonly workspaceHistory?: readonly string[];
+    readonly observedTurns?: readonly NativeObservedTurn[];
+}
+
+/**
+Redacted XACPX delegated task metadata joined via authoritative coordinator
+handle or immutable admission provenance. Never carries prompts or output.
+*/
+export interface SessionDelegatedTaskEvidence {
+    readonly taskId: string;
+    readonly coordinatorSession: string;
+    readonly groupId: string | null;
+    readonly role: string;
+    readonly agent: string | null;
+    readonly status: string;
+    readonly workspace: string | null;
+    readonly workerSession: string | null;
+    readonly createdAt: string;
+    readonly updatedAt: string;
+    readonly goalId: string | null;
+    readonly allocationUnavailable?: boolean;
+    readonly allocationLimited?: boolean;
+}
+
+/**
+Redacted XACPX peer request metadata joined via authoritative coordinator
+handle or immutable admission provenance. Never carries prompts or output.
+*/
+export interface SessionPeerRequestEvidence {
+    readonly requestId: string;
+    readonly coordinatorSession: string;
+    readonly originatorAlias: string;
+    readonly targetAlias: string;
+    readonly status: string;
+    readonly targetTransportSession: string | null;
+    readonly createdAt: string;
+    readonly updatedAt: string;
+    readonly goalId: string | null;
+}
+
+/**
+Read-only summary of a ChatGPT goal linked to this conversation via its
+authoritative conversation digest. Never carries tokens or private receipts.
+*/
+export interface SessionLinkedGoalEvidence {
+    readonly goalId: string;
+    readonly status: string;
+    readonly title: string;
+    readonly workspace: string | null;
+    readonly progressPercent: number;
+    readonly continuationsDispatched: number;
+    readonly stopCode: string | null;
+    readonly createdAt: string;
+    readonly updatedAt: string;
 }
 
 /**
@@ -532,6 +604,9 @@ export interface SessionDiagnosticsReport {
     readonly clientSurface: ClientSurface | null;
     readonly nativeSession?: NativeSessionEvidence;
     readonly acpPins?: readonly AcpPinRecord[];
+    readonly delegatedTasks?: readonly SessionDelegatedTaskEvidence[];
+    readonly peerRequests?: readonly SessionPeerRequestEvidence[];
+    readonly linkedGoals?: readonly SessionLinkedGoalEvidence[];
     readonly threads: readonly SessionThreadTrace[];
     readonly router: readonly SessionRouterSummary[];
     readonly logs: readonly SessionLogFileSummary[];
@@ -1067,12 +1142,68 @@ const sessionBridgeLogAlertSchema = z.object({
     samples: stringListSchema
 });
 
+const nativeObservedTurnSchema = z.object({
+    turnKey: z.string(),
+    startedAt: z.string(),
+    endedAt: z.string(),
+    durationMs: finiteNumberSchema,
+    interTurnMs: nullableFiniteNumberSchema,
+    outcome: z.enum(["completed", "cancelled"]),
+    goalId: nullableStringSchema,
+    continuationDispatchId: nullableStringSchema,
+    observedAt: z.string()
+});
+
 const nativeSessionEvidenceSchema = z.object({
+    firstObservedAt: nullableStringSchema.optional(),
     startedAt: nullableStringSchema,
     lastObservedAt: z.string(),
     endedAt: nullableStringSchema,
+    lastEvent: nullableStringSchema.optional(),
     model: nullableStringSchema,
-    workspace: nullableStringSchema
+    workspace: nullableStringSchema,
+    workspaceHistory: stringListSchema.optional(),
+    observedTurns: z.array(nativeObservedTurnSchema).optional()
+});
+
+const sessionDelegatedTaskEvidenceSchema = z.object({
+    taskId: z.string(),
+    coordinatorSession: z.string(),
+    groupId: nullableStringSchema,
+    role: z.string(),
+    agent: nullableStringSchema,
+    status: z.string(),
+    workspace: nullableStringSchema,
+    workerSession: nullableStringSchema,
+    createdAt: z.string(),
+    updatedAt: z.string(),
+    goalId: nullableStringSchema,
+    allocationUnavailable: z.boolean().optional(),
+    allocationLimited: z.boolean().optional()
+});
+
+const sessionPeerRequestEvidenceSchema = z.object({
+    requestId: z.string(),
+    coordinatorSession: z.string(),
+    originatorAlias: z.string(),
+    targetAlias: z.string(),
+    status: z.string(),
+    targetTransportSession: nullableStringSchema,
+    createdAt: z.string(),
+    updatedAt: z.string(),
+    goalId: nullableStringSchema
+});
+
+const sessionLinkedGoalEvidenceSchema = z.object({
+    goalId: z.string(),
+    status: z.string(),
+    title: z.string(),
+    workspace: nullableStringSchema,
+    progressPercent: finiteNumberSchema,
+    continuationsDispatched: finiteNumberSchema,
+    stopCode: nullableStringSchema,
+    createdAt: z.string(),
+    updatedAt: z.string()
 });
 
 /**
@@ -1087,6 +1218,9 @@ export const sessionDiagnosticsReportSchema = z.object({
     clientSurface: nullableClientSurfaceSchema,
     nativeSession: nativeSessionEvidenceSchema.optional(),
     acpPins: z.array(acpPinRecordSchema).optional(),
+    delegatedTasks: z.array(sessionDelegatedTaskEvidenceSchema).optional(),
+    peerRequests: z.array(sessionPeerRequestEvidenceSchema).optional(),
+    linkedGoals: z.array(sessionLinkedGoalEvidenceSchema).optional(),
     threads: z.array(sessionThreadTraceSchema),
     router: z.array(sessionRouterSummarySchema),
     logs: z.array(sessionLogFileSummarySchema),

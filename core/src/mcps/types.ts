@@ -256,6 +256,27 @@ Never carries raw platform session tokens, signed grants, or permit secrets.
 */
 export const CHATGPT_GOALS_CONTROL_PATH = "/control/mcp-gateway/goals";
 
+/**
+Operator-initiated diagnostics-only ChatGPT conversation identity verification.
+Issues a single-use challenge bound strictly to one browser conversation UUID;
+never creates a goal-tab enrollment or authorizes browser mutations.
+*/
+export const CHATGPT_CONVERSATION_VERIFICATION_CONTROL_PATH = "/control/mcp-gateway/conversation-verification";
+export const CHATGPT_CONVERSATION_VERIFICATION_SCHEMA_ID = "autodev-chatgpt-conversation-verification-v1" as const;
+
+export interface ChatgptConversationVerificationRequest {
+    readonly conversationId: string;
+}
+
+export interface ChatgptConversationVerificationResponse {
+    readonly schema: typeof CHATGPT_CONVERSATION_VERIFICATION_SCHEMA_ID;
+    readonly verificationId: string;
+    readonly browserConversationId: string;
+    readonly challenge: string;
+    readonly expiresAt: string;
+    readonly prompt: string;
+}
+
 export type ChatgptGoalStatusView = "open" | "paused" | "blocked" | "completion_requested" | "completed" | "cancelled";
 
 export type ChatgptGoalVerificationStatusView = "verified" | "failed" | "stale" | "unverified";
@@ -424,7 +445,9 @@ export interface ChatgptGoalOperatorView {
     readonly clearBlockedReason: string | null;
     readonly delegatedWork: {
         readonly totalTasks: number;
-        /** Coordinator tasks whose goal association was never observed (legacy or unattested). */
+        /**
+        Coordinator tasks whose goal association was never observed (legacy or unattested).
+        */
         readonly unobservedTasks: number;
         readonly tasks: readonly {
             readonly taskId: string;

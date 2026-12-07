@@ -11,6 +11,9 @@ implementation of the reading and not two.
 */
 
 import {
+    CHATGPT_CONVERSATION_LOOKUP_PATH,
+    isChatgptConversationLookup,
+    parseChatgptConversationReference,
     renderFleetScanReport,
     renderHookDenialsReport,
     renderRecentSessions,
@@ -31,6 +34,8 @@ import {
 import { fetchRouterStatus } from "@simulatorlife/autodev-runtime/cli/router-status-client";
 import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { readRuntimeSecret } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
+
+import { resolveChatgptConversationAlias } from "../mcp/chatgpt-conversation-aliases.ts";
 
 const DEFAULT_CONTROL_API_BASE_URL = "http://127.0.0.1:4101";
 const LOCAL_CONTROL_API_ACTOR = "autodev-local";
@@ -275,7 +280,7 @@ async function runLocalEngine(options: DiagnosticsCliOptions): Promise<string> {
         return options.json ? JSON.stringify(body, null, 2) : renderFleetScanReport(body);
     }
     if (options.recent !== null) {
-        const body = listRecentSessionsResponse(rolloutRoots(options.codexHome), options.recent, options.routerLog);
+        const body = listRecentSessionsResponse(rolloutRoots(options.codexHome), options.recent, options.routerLog, options.codexHome);
         return options.json ? JSON.stringify(body, null, 2) : renderRecentSessions(body);
     }
     const report = await buildSessionDiagnosticsReport({
@@ -305,6 +310,98 @@ async function runLocalEngine(options: DiagnosticsCliOptions): Promise<string> {
           });
 }
 
+async function readControlApiChatgptLookup(options: DiagnosticsCliOptions, uuid: string) {
+    const token = readRuntimeSecret("AUTODEV_CONTROL_API_TOKEN");
+    if (!token) return null;
+    try {
+        const response = await fetch(`${options.controlApiUrl}${CHATGPT_CONVERSATION_LOOKUP_PATH}?conversationId=${encodeURIComponent(uuid)}`, {
+            method: "GET",
+            headers: {
+                Authorization: `Bearer ${token}`,
+                "X-AutoDev-Actor": LOCAL_CONTROL_API_ACTOR,
+                Accept: "application/json"
+            },
+            signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+        });
+        if (response.status === 503) return { status: "unavailable" as const };
+        if (!response.ok) return null;
+        const parsed: unknown = await response.json();
+        return isChatgptConversationLookup(parsed) ? parsed : null;
+    } catch {
+        return null;
+    }
+}
+
+async function resolveDiagnosticsTargetId(
+    options: DiagnosticsCliOptions
+): Promise<{ readonly ok: true; readonly id: string } | { readonly ok: false; readonly exitCode: number; readonly message: string }> {
+    const rawId = options.id.trim();
+    const reference = parseChatgptConversationReference(rawId);
+    if (reference?.kind === "rejected") {
+        return {
+            ok: false,
+            exitCode: 2,
+            message:
+                reference.reason === "foreign-url"
+                    ? "autodev diagnostics: URL is not a canonical https://chatgpt.com/c/<uuid> conversation link."
+                    : "autodev diagnostics: URL is not a valid ChatGPT conversation URL (https://chatgpt.com/c/<uuid>)."
+        };
+    }
+    const directId = safeAutoDevelopmentSessionId(rawId);
+    if (directId === null && reference?.kind !== "conversation") {
+        return { ok: false, exitCode: 2, message: "autodev diagnostics: not a valid session identity." };
+    }
+    if (directId !== null && reference?.kind !== "conversation") {
+        return { ok: true, id: directId };
+    }
+    // Preserve exact observed internal session ID precedence for bare UUIDs.
+    if (directId !== null) {
+        const exactReport = await buildSessionDiagnosticsReport({
+            id: directId,
+            codexHome: options.codexHome,
+            routerLog: options.routerLog,
+            offline: true,
+            includeEfficiency: false,
+            includeEvents: false,
+            eventsLimit: 1,
+            eventsOffset: 0,
+            includeItems: false,
+            itemsLimit: 1,
+            itemsOffset: 0
+        });
+        if (exactReport.found) return { ok: true, id: directId };
+    }
+    const uuid = reference!.uuid;
+    let lookup = requiresLocalEngine(options) ? null : await readControlApiChatgptLookup(options, uuid);
+    if (lookup === null) {
+        try {
+            lookup = resolveChatgptConversationAlias(options.codexHome, uuid);
+        } catch {
+            lookup = { status: "unavailable" };
+        }
+    }
+    if (lookup.status === "resolved") return { ok: true, id: lookup.sessionId };
+    if (lookup.status === "conflict") {
+        return {
+            ok: false,
+            exitCode: 1,
+            message: `autodev diagnostics: conflicting verified ChatGPT conversation mappings match ${uuid}.`
+        };
+    }
+    if (lookup.status === "unavailable") {
+        return {
+            ok: false,
+            exitCode: 1,
+            message: "autodev diagnostics: verified ChatGPT conversation alias history is unreadable or unavailable."
+        };
+    }
+    return {
+        ok: false,
+        exitCode: 1,
+        message: `autodev diagnostics: no verified ChatGPT conversation mapping matches ${uuid}. Run 'pnpm autodev -- gateway conversations verify --conversation ${uuid}' to verify its read-only diagnostics identity.`
+    };
+}
+
 /**
 Run the diagnostics command.
 
@@ -316,20 +413,25 @@ export async function runDiagnosticsCommand(argv: readonly string[]): Promise<nu
         usage();
         return 2;
     }
-    if (options.id && !safeAutoDevelopmentSessionId(options.id)) {
-        writeErrorLine("autodev diagnostics: not a valid session identity.");
-        return 2;
+    let effectiveOptions = options;
+    if (options.id) {
+        const resolved = await resolveDiagnosticsTargetId(options);
+        if (!resolved.ok) {
+            writeErrorLine(resolved.message);
+            return resolved.exitCode;
+        }
+        effectiveOptions = { ...options, id: resolved.id };
     }
-    if (!requiresLocalEngine(options)) {
-        const path = controlApiQueryPath(options);
+    if (!requiresLocalEngine(effectiveOptions)) {
+        const path = controlApiQueryPath(effectiveOptions);
         if (path) {
-            const answer = await readControlApi(options, path);
+            const answer = await readControlApi(effectiveOptions, path);
             if (answer !== null) {
                 writeLine(answer);
                 return 0;
             }
         }
     }
-    writeLine(await runLocalEngine(options));
+    writeLine(await runLocalEngine(effectiveOptions));
     return 0;
 }

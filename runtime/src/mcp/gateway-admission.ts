@@ -27,6 +27,8 @@ import { MCP_FILESYSTEM_READ_ONLY_ENV, MCP_SERVER_XACPX } from "../shared/tool-n
 import { readXacpxCoordinatorCheckpoint, xacpxCoordinatorJournalDirectory } from "../xacpx/coordinator-journal.ts";
 import type { GatewayAdmission } from "./chatgpt-backend-pool.ts";
 import { createBrowserEnrollmentStore } from "./chatgpt-browser-enrollments.ts";
+import { createBrowserTurnHistoryStore } from "./chatgpt-browser-turns.ts";
+import { createChatgptConversationAliasStore, syncVerifiedEnrollmentsToAliases } from "./chatgpt-conversation-aliases.ts";
 import { externalMcpBackend } from "./chatgpt-filesystem-sandbox.ts";
 import { createChatgptGoalStore } from "./chatgpt-goals.ts";
 import { createExternalProjectPolicy } from "./external-project-policy.ts";
@@ -221,6 +223,14 @@ export function createGatewayAdmission(context: GatewayAdmissionContext): Gatewa
         }
     };
 
+    const gatewayDirectory = mcpGatewayDirectory(context.codexHome);
+    const conversationAliases = createChatgptConversationAliasStore(gatewayDirectory);
+    try {
+        syncVerifiedEnrollmentsToAliases(context.codexHome);
+    } catch {
+        // Startup backfill is best effort and never alters corrupt enrollment stores.
+    }
+
     // The separate catalogue controller cannot execute client tool calls.
     // Reuse the reviewed policy-discovery workspace: the gateway's own
     // private directory is explicitly inaccessible to confined backends.
@@ -238,7 +248,16 @@ export function createGatewayAdmission(context: GatewayAdmissionContext): Gatewa
             resolve: (nomination) => selection.policy.resolve(nomination),
             get: resolveExternal,
             goals,
-            browserTabs: createBrowserEnrollmentStore(path.join(mcpGatewayDirectory(context.codexHome), "goals")),
+            conversationAliases,
+            turnHistory: createBrowserTurnHistoryStore(path.join(gatewayDirectory, "goals")),
+            browserTabs: createBrowserEnrollmentStore(path.join(gatewayDirectory, "goals"), {
+                onVerified(entry) {
+                    conversationAliases.recordVerified({
+                        ...entry,
+                        provenance: "browser_enrollment"
+                    });
+                }
+            }),
             select(conversationKey, role, nomination, change, canChange) {
                 return selectExternalWorkspace(selection, {
                     conversationKey,

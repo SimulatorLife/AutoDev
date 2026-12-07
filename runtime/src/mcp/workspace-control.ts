@@ -12,6 +12,8 @@ import { z } from "zod";
 
 import { MCP_SERVER_CODEGRAPHCONTEXT, MCP_SERVER_FILESYSTEM, MCP_SERVER_LSP, MCP_SERVER_XACPX } from "../shared/tool-names.ts";
 import type { BrowserEnrollmentStore, BrowserTabEnrollment, GoalEnrollmentRequest } from "./chatgpt-browser-enrollments.ts";
+import type { BrowserTurnHistoryStore } from "./chatgpt-browser-turns.ts";
+import type { ChatgptConversationAliasStore } from "./chatgpt-conversation-aliases.ts";
 import {
     createGoalContinuationPermits,
     createGoalProbePermits,
@@ -85,6 +87,15 @@ export interface WorkspaceControl {
   Verified browser tab enrollments for automatic ordinary Chat continuation.
   */
     readonly browserTabs?: BrowserEnrollmentStore;
+    /**
+  Durable diagnostics-only conversation identity alias store (independent of
+  goal-tab enrollment and browser continuation authority).
+  */
+    readonly conversationAliases?: ChatgptConversationAliasStore;
+    /**
+  Content-free durable journal of browser-observed terminal native turns.
+  */
+    readonly turnHistory?: BrowserTurnHistoryStore;
     select(
         conversationKey: string,
         role: string,
@@ -883,7 +894,7 @@ export function createWorkspaceControlServer(options: {
         conversationKey: string,
         challenge: string,
         meta: unknown
-    ): GoalEnrollmentStatus | undefined => {
+    ): { readonly isIdentityVerified: true; readonly goalEnrollment: GoalEnrollmentStatus | undefined } => {
         const conversationIdentity = options.conversationIdentity?.(meta);
         const confirmedTab =
             conversationIdentity && options.control.browserTabs?.confirm(challenge, { conversationKey, role: options.role, conversationIdentity });
@@ -894,9 +905,12 @@ export function createWorkspaceControlServer(options: {
                       message: "Verified; the /goal registers once the workspace change settles."
                   })
                 : undefined;
-            return goalEnrollment;
+            return { isIdentityVerified: true, goalEnrollment };
         }
-        throw new Error("The browser enrollment challenge is unknown, expired, or already used.");
+        if (!options.control.conversationAliases?.confirmVerification(challenge, { conversationKey, role: options.role })) {
+            throw new Error("The verification or enrollment challenge is unknown, expired, or already used.");
+        }
+        return { isIdentityVerified: true, goalEnrollment: undefined };
     };
 
     if (allowed.has("get_goal"))
@@ -921,9 +935,9 @@ export function createWorkspaceControlServer(options: {
                         if (enrollmentChallenge !== undefined && dispatchId !== undefined) {
                             throw new Error("Pass either dispatchId or enrollmentChallenge, not both.");
                         }
-                        const goalEnrollment =
+                        const { isIdentityVerified, goalEnrollment } =
                             enrollmentChallenge === undefined
-                                ? pendingGoalEnrollment(conversationKey)
+                                ? { isIdentityVerified: false, goalEnrollment: pendingGoalEnrollment(conversationKey) }
                                 : confirmConversationChallenge(conversationKey, enrollmentChallenge, extra._meta);
                         const binding = options.control.get(conversationKey, options.role);
                         const transport = {
@@ -931,6 +945,7 @@ export function createWorkspaceControlServer(options: {
                                 ? ("enrolled_browser_tab" as const)
                                 : ("unqualified" as const),
                             userConfirmedContinuation: continuationWidget ? "configured" : "unavailable",
+                            ...(isIdentityVerified && { identityVerified: true }),
                             ...(goalEnrollment && { goalEnrollment })
                         };
                         const scope = binding && {

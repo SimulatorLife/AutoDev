@@ -497,7 +497,7 @@ test("explicit ChatGPT lookup distinguishes unresolved, conflict and unavailable
     try {
         const uuid = "6a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
         for (const [result, expected] of [
-            [Response.json({ status: "unresolved" }), /No retained verified enrollment/u],
+            [Response.json({ status: "unresolved" }), /No retained verified ChatGPT conversation mapping/u],
             [Response.json({ status: "conflict" }), /Conflicting verified enrollment/u],
             [Response.json({ status: "resolved", sessionId: "untrusted" }), /lookup is unavailable/u],
             [Response.json({}, { status: 503 }), /lookup is unavailable/u]
@@ -516,6 +516,280 @@ test("explicit ChatGPT lookup distinguishes unresolved, conflict and unavailable
             assert.match(requests[0] ?? "", /resolve-chatgpt/u);
             assert.match(markup, expected);
         }
+    } finally {
+        restoreControl();
+        restore();
+    }
+});
+
+test("native ChatGPT session with delegated ACP child pins renders full diagnostics tabs and native disclaimer", async (t) => {
+    const restore = withUsageConfig();
+    const restoreControl = withControlApiConfig();
+    try {
+        const nativeId = "native:chatgpt:0123456789abcdef01234567";
+        t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
+            const url = String(input);
+            if (url.includes("/control/diagnostics/sessions/")) {
+                return Response.json({
+                    ...diagnosticsReport,
+                    found: true,
+                    requestedId: nativeId,
+                    rootSessionId: nativeId,
+                    clientSurface: "chatgpt",
+                    threads: [],
+                    router: [],
+                    nativeSession: {
+                        startedAt: null,
+                        lastObservedAt: "2026-12-07T15:38:47.724Z",
+                        endedAt: null,
+                        model: null,
+                        workspace: "AutoDev"
+                    },
+                    acpPins: [
+                        {
+                            sessionId: "child-worker-e5403b0b",
+                            parentSessionId: "chatgpt:orchestrator:AutoDev:jB-se0R9fFtLm_NvWrtnPcZx",
+                            acpSessionId: "2975879b-f2d8-4704-b86c-b4b4bab0c6d6",
+                            role: "worker",
+                            provider: "antigravity-gemini",
+                            model: "gemini-4-neon-medium",
+                            reasoningEffort: null,
+                            transport: "acp",
+                            cwd: "/workspace/AutoDev",
+                            createdAt: "2026-12-07T15:36:44.000Z",
+                            updatedAt: "2026-12-07T15:38:00.000Z",
+                            closedAt: null
+                        }
+                    ]
+                });
+            }
+            return Response.json(sessionUsageResponse);
+        });
+        const markup = renderToStaticMarkup(
+            await UsagePage({
+                searchParams: Promise.resolve({ sessionId: nativeId, range: "24H" })
+            })
+        );
+        assert.match(markup, /ACP session pins/u);
+        assert.match(markup, /child-worker-e5403b0b/u);
+        assert.match(markup, /antigravity-gemini/u);
+        assert.match(markup, /Native session transcript, host model usage and turn completion are not observed/u);
+    } finally {
+        restoreControl();
+        restore();
+    }
+});
+
+test("unresolved ChatGPT UUID renders truthful unresolved notice and diagnostics-only verification action", async (t) => {
+    const restore = withUsageConfig();
+    const restoreControl = withControlApiConfig();
+    try {
+        const uuid = "6b16ca76-a258-83ea-bf02-179343a1e025";
+        t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
+            const url = String(input);
+            if (url.includes("/control/diagnostics/sessions/resolve-chatgpt")) {
+                return Response.json({ status: "unresolved" });
+            }
+            if (url.includes("/control/diagnostics/sessions/")) {
+                return Response.json({ ...diagnosticsReport, found: false, threads: [], router: [] });
+            }
+            return Response.json({ ...sessionUsageResponse, total: 0, spans: [] });
+        });
+        const markup = renderToStaticMarkup(
+            await UsagePage({
+                searchParams: Promise.resolve({ sessionId: uuid, range: "24H" })
+            })
+        );
+        assert.match(markup, /No retained verified ChatGPT conversation mapping/u);
+        assert.match(markup, /Verify conversation identity/u);
+        assert.match(markup, /gateway conversations verify --conversation 6b16ca76-a258-83ea-bf02-179343a1e025/u);
+    } finally {
+        restoreControl();
+        restore();
+    }
+});
+
+test("native ChatGPT session renders direct MCP activity, measured child usage, delegated tasks, linked goals, browser turns, and custom date bounds", async (t) => {
+    const restore = withUsageConfig();
+    const restoreControl = withControlApiConfig();
+    try {
+        const nativeId = "native:chatgpt:0123456789abcdef01234567";
+        const goalId = "11111111-2222-4333-8444-555555555555";
+        t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+            const url = String(input);
+            if (url.includes("/control/diagnostics/sessions/")) {
+                return Response.json({
+                    ...diagnosticsReport,
+                    found: true,
+                    requestedId: nativeId,
+                    rootSessionId: nativeId,
+                    clientSurface: "chatgpt",
+                    threads: [],
+                    router: [],
+                    nativeSession: {
+                        firstObservedAt: "2026-12-07T15:00:00.000Z",
+                        startedAt: null,
+                        lastObservedAt: "2026-12-07T15:38:47.724Z",
+                        endedAt: null,
+                        model: null,
+                        workspace: "ProjectB",
+                        workspaceHistory: ["ProjectA", "ProjectB"],
+                        observedTurns: [
+                            {
+                                turnKey: "inst-1:1:prompt-1",
+                                startedAt: "2026-12-07T15:01:00.000Z",
+                                endedAt: "2026-12-07T15:01:12.000Z",
+                                durationMs: 12_000,
+                                interTurnMs: null,
+                                outcome: "completed",
+                                goalId,
+                                continuationDispatchId: null,
+                                observedAt: "2026-12-07T15:01:18.000Z"
+                            }
+                        ]
+                    },
+                    acpPins: [
+                        {
+                            sessionId: "child-worker-e5403b0b",
+                            parentSessionId: "chatgpt:orchestrator:ProjectA:jB-se0R9fFtLm_NvWrtnPcZx",
+                            acpSessionId: "2975879b-f2d8-4704-b86c-b4b4bab0c6d6",
+                            role: "worker",
+                            provider: "antigravity-gemini",
+                            model: "gemini-4-neon-medium",
+                            reasoningEffort: null,
+                            transport: "acp",
+                            cwd: "/workspace/ProjectA",
+                            createdAt: "2026-12-07T15:36:44.000Z",
+                            updatedAt: "2026-12-07T15:38:00.000Z",
+                            closedAt: null
+                        }
+                    ],
+                    delegatedTasks: [
+                        {
+                            taskId: "task-5bd04a9a-74e",
+                            coordinatorSession: "chatgpt:orchestrator:ProjectA:jB-se0R9fFtLm_NvWrtnPcZx",
+                            groupId: null,
+                            role: "worker",
+                            agent: null,
+                            status: "completed",
+                            workspace: "ProjectA",
+                            workerSession: "child-worker-e5403b0b",
+                            createdAt: "2026-12-07T15:36:44.000Z",
+                            updatedAt: "2026-12-07T15:38:00.000Z",
+                            goalId
+                        }
+                    ],
+                    peerRequests: [
+                        {
+                            requestId: "peer-1",
+                            coordinatorSession: "chatgpt:orchestrator:ProjectA:jB-se0R9fFtLm_NvWrtnPcZx",
+                            originatorAlias: "orchestrator",
+                            targetAlias: "validator",
+                            status: "completed",
+                            targetTransportSession: null,
+                            createdAt: "2026-12-07T15:37:00.000Z",
+                            updatedAt: "2026-12-07T15:37:30.000Z",
+                            goalId
+                        }
+                    ],
+                    linkedGoals: [
+                        {
+                            goalId,
+                            status: "completed",
+                            title: "Ship ChatGPT diagnostics",
+                            workspace: "ProjectA",
+                            progressPercent: 100,
+                            continuationsDispatched: 1,
+                            stopCode: null,
+                            createdAt: "2026-12-07T15:01:00.000Z",
+                            updatedAt: "2026-12-07T15:38:00.000Z"
+                        }
+                    ]
+                });
+            }
+            const parsedBody = init?.body ? (JSON.parse(String(init.body)) as { sessionId?: string }) : {};
+            if (parsedBody.sessionId === "child-worker-e5403b0b") {
+                return Response.json({
+                    schema: "autodev-openlit-session-usage-v3",
+                    status: "observed",
+                    partial: false,
+                    total: 1,
+                    limit: 200,
+                    offset: 0,
+                    hasMore: false,
+                    estimatedCostUsd: 0.12,
+                    spans: [
+                        {
+                            ...sessionUsageResponse.spans[0],
+                            operationName: "chat",
+                            provider: "antigravity-gemini",
+                            inputTokens: 12_000,
+                            outputTokens: 3400,
+                            cacheReadInputTokens: 6000,
+                            costUsd: 0.12
+                        }
+                    ]
+                });
+            }
+            return Response.json({
+                schema: "autodev-openlit-session-usage-v3",
+                status: "observed",
+                partial: false,
+                total: 1,
+                limit: 50,
+                offset: 0,
+                hasMore: false,
+                estimatedCostUsd: null,
+                spans: [
+                    {
+                        ...sessionUsageResponse.spans[0],
+                        spanId: "aaaaaaaaaaaaaaaa",
+                        operationName: "execute_tool",
+                        toolName: "orchestrator.commands__test",
+                        goalId,
+                        provider: null,
+                        requestedModel: null,
+                        inputTokens: null,
+                        outputTokens: null,
+                        cacheReadInputTokens: null,
+                        costUsd: null
+                    }
+                ]
+            });
+        });
+        const overviewMarkup = renderToStaticMarkup(
+            await UsagePage({
+                searchParams: Promise.resolve({
+                    sessionId: nativeId,
+                    range: "CUSTOM",
+                    startDate: "2026-12-01",
+                    endDate: "2026-12-07"
+                })
+            })
+        );
+        assert.match(overviewMarkup, /Direct AutoDev MCP activity/u);
+        assert.match(overviewMarkup, /orchestrator\.commands__test/u);
+        assert.match(overviewMarkup, /Delegated child model usage/u);
+        assert.match(overviewMarkup, /\$0\.12/u);
+        assert.match(overviewMarkup, /Delegated tasks/u);
+        assert.match(overviewMarkup, /task-5bd04a9a-74e/u);
+        assert.match(overviewMarkup, /Peer requests/u);
+        assert.match(overviewMarkup, /Associated goals/u);
+        assert.match(overviewMarkup, /ProjectA → ProjectB/u);
+        assert.match(overviewMarkup, /startDate=2026-12-01/u);
+        assert.doesNotMatch(overviewMarkup, /Session tokens/u);
+
+        const threadsMarkup = renderToStaticMarkup(
+            await UsagePage({
+                searchParams: Promise.resolve({
+                    sessionId: nativeId,
+                    range: "24H",
+                    tab: "threads"
+                })
+            })
+        );
+        assert.match(threadsMarkup, /Browser-observed native turns/u);
+        assert.match(threadsMarkup, /inst-1:1:prompt-1/u);
     } finally {
         restoreControl();
         restore();

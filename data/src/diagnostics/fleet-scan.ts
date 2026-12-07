@@ -134,11 +134,10 @@ function accumulateFleetThread(
         const category = failure.category ?? classifyToolFailure(failure.detail, failure.input);
         accumulator.failureCounts.set(category, (accumulator.failureCounts.get(category) ?? 0) + 1);
         totals.toolFailuresByCategory[category] = (totals.toolFailuresByCategory[category] ?? 0) + 1;
-        if (category === "pretooluse-hook") {
-            accumulator.row.preToolUseBlocks += 1;
-            const reason = extractPreToolUseReason(failure.detail) ?? failure.detail;
-            preToolReasons.set(reason, (preToolReasons.get(reason) ?? 0) + 1);
-        }
+        if (category !== "pretooluse-hook") continue;
+        accumulator.row.preToolUseBlocks += 1;
+        const reason = extractPreToolUseReason(failure.detail) ?? failure.detail;
+        preToolReasons.set(reason, (preToolReasons.get(reason) ?? 0) + 1);
     }
     accumulator.row.routerRequests += router.requests;
     accumulator.row.routerFailures += router.failures.length;
@@ -270,7 +269,7 @@ export function scanRecentSessions(options: FleetScanOptions): SessionFleetScanR
             .map(([key, count]) => ({ key, count }))
     };
 
-    const recentSessions = mergeNativeRecentSessions(recent, options.limit, options.routerLog);
+    const recentSessions = mergeNativeRecentSessions(recent, options.limit, options.routerLog, options.codexHome);
     const rolloutIds = new Set(recent.map((session) => session.id));
     return {
         schema: SESSION_FLEET_SCAN_SCHEMA,

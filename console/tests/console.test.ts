@@ -16130,6 +16130,10 @@ test("client behavior stays in explicitly approved interaction islands", () => {
             "Polls Data-owned schema readiness, and offers an operator-only retry, while every page read remains server-owned."
         ],
         [
+            join("src", "features", "usage", "ChatgptVerificationAction.ts"),
+            "Posts an operator-initiated diagnostics-only verification challenge through the same-origin proxy and displays the single-use copyable prompt in place; never reads telemetry or writes goal enrollments."
+        ],
+        [
             join("src", "features", "playtesting", "active-runs", "use-active-runs.ts"),
             "Polls the workspace-scoped active-runs read on an interval with backoff so live batch progress reflects the typed run owner without moving that read server-side."
         ],

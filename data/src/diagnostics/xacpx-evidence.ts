@@ -1,0 +1,423 @@
+/**
+Read-only, bounded projection of authoritative XACPX coordinator checkpoints,
+linked ChatGPT goals, and browser-observed native turns for session diagnostics.
+
+Joins ONLY via:
+1. Exact verified coordinator session handles (`chatgpt:...`, `local:...:<session>`),
+2. Cryptographic `provenance.conversation === sha256(conversationKey)` on tasks/peers,
+3. Transitive child worker session handles for nested delegations,
+4. Exact `conversationDigest === sha256(conversationKey)` on retained goal records,
+5. Exact `conversationKey` on content-free browser-observed turn history.
+
+Never leaks task prompts, outputs, worker handles beyond safe session IDs,
+secrets, or continuation tokens. Fails closed to empty on missing, symlinked,
+world-readable, oversized, or malformed files.
+*/
+import { createHash } from "node:crypto";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+
+import {
+    compareStrings,
+    extractCoordinatorThreadId,
+    isRecord,
+    type NativeObservedTurn,
+    safeAutoDevelopmentSessionId,
+    type SessionDelegatedTaskEvidence,
+    type SessionLinkedGoalEvidence,
+    type SessionPeerRequestEvidence
+} from "@simulatorlife/autodev-core";
+
+import { chatgptDigestFromNativeSessionId } from "./chatgpt-bindings.ts";
+
+const MAX_COORDINATOR_DIRS = 512;
+const MAX_CHECKPOINT_BYTES = 2 * 1024 * 1024;
+const MAX_GOAL_FILES = 256;
+const MAX_GOAL_FILE_BYTES = 512 * 1024;
+const MAX_TURN_HISTORY_BYTES = 512 * 1024;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
+const GOAL_FILE_PATTERN = /^[0-9a-f]{64}\.json$/u;
+
+function readPrivateJsonFile(file: string, maxBytes: number): unknown {
+    let descriptor: number;
+    try {
+        descriptor = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    } catch {
+        return null;
+    }
+    try {
+        const stat = fstatSync(descriptor);
+        if (!stat.isFile() || stat.nlink !== 1 || (stat.mode & 0o077) !== 0 || stat.size > maxBytes) {
+            return null;
+        }
+        return JSON.parse(readFileSync(descriptor, "utf8")) as unknown;
+    } catch {
+        return null;
+    } finally {
+        closeSync(descriptor);
+    }
+}
+
+function isPrivateDirectory(directory: string): boolean {
+    try {
+        const stat = lstatSync(directory);
+        return stat.isDirectory() && (stat.mode & 0o077) === 0;
+    } catch {
+        return false;
+    }
+}
+
+function goalConversationHash(conversationKey: string): string {
+    return createHash("sha256").update(conversationKey, "utf8").digest("hex");
+}
+
+function safeWorkspaceLabel(workspace: unknown): string | null {
+    if (typeof workspace !== "string" || !workspace.trim()) return null;
+    const base = path.isAbsolute(workspace) ? path.basename(workspace) : workspace.trim();
+    return base.length > 0 && base.length <= 128 ? base : null;
+}
+
+function safeIso(value: unknown): string | null {
+    return typeof value === "string" && Number.isFinite(Date.parse(value)) ? new Date(value).toISOString() : null;
+}
+
+function extractProvenance(raw: unknown): { readonly conversation: string | null; readonly goalId: string | null } {
+    if (!isRecord(raw)) return { conversation: null, goalId: null };
+    const conversation = typeof raw.conversation === "string" ? raw.conversation.trim().toLowerCase() : null;
+    const goal = isRecord(raw.goal) ? raw.goal : null;
+    const goalId = typeof goal?.id === "string" && UUID_PATTERN.test(goal.id) ? goal.id.toLowerCase() : null;
+    return { conversation, goalId };
+}
+
+interface ParsedCheckpoint {
+    readonly coordinatorSession: string;
+    readonly workspaceLabel: string | null;
+    readonly tasks: readonly (SessionDelegatedTaskEvidence & { readonly provenanceConversation: string | null })[];
+    readonly peers: readonly (SessionPeerRequestEvidence & { readonly provenanceConversation: string | null })[];
+}
+
+function parseCheckpointTask(
+    item: unknown,
+    coordinatorSession: string,
+    rootWorkspaceLabel: string | null
+): (SessionDelegatedTaskEvidence & { readonly provenanceConversation: string | null }) | null {
+    if (!isRecord(item) || typeof item.taskId !== "string" || !item.taskId.trim()) return null;
+    const createdAt = safeIso(item.createdAt);
+    const updatedAt = safeIso(item.updatedAt);
+    if (!createdAt || !updatedAt) return null;
+    const role = typeof item.role === "string" && item.role.trim() ? item.role.trim() : "unknown";
+    const status = typeof item.status === "string" && item.status.trim() ? item.status.trim() : "unknown";
+    const provenance = extractProvenance(item.provenance);
+    const workerSession = safeAutoDevelopmentSessionId(item.workerSession ?? item.workerSessionId);
+    return {
+        taskId: item.taskId.trim(),
+        coordinatorSession,
+        groupId: typeof item.groupId === "string" && item.groupId.trim() ? item.groupId.trim() : null,
+        role,
+        agent: typeof item.agent === "string" && item.agent.trim() ? item.agent.trim() : null,
+        status,
+        workspace: safeWorkspaceLabel(item.workspace) ?? safeWorkspaceLabel(item.cwd) ?? rootWorkspaceLabel,
+        workerSession,
+        createdAt,
+        updatedAt,
+        goalId: provenance.goalId,
+        ...(item.allocationUnavailable === true && { allocationUnavailable: true }),
+        ...(item.allocationLimited === true && { allocationLimited: true }),
+        provenanceConversation: provenance.conversation
+    };
+}
+
+function parseCheckpointPeer(
+    item: unknown,
+    coordinatorSession: string
+): (SessionPeerRequestEvidence & { readonly provenanceConversation: string | null }) | null {
+    if (!isRecord(item) || typeof item.requestId !== "string" || !item.requestId.trim()) return null;
+    const createdAt = safeIso(item.createdAt);
+    const updatedAt = safeIso(item.updatedAt);
+    if (!createdAt || !updatedAt) return null;
+    const originator = isRecord(item.originator) && typeof item.originator.alias === "string" ? item.originator.alias.trim() : "unknown";
+    const target = isRecord(item.target) && typeof item.target.alias === "string" ? item.target.alias.trim() : "unknown";
+    const status = typeof item.status === "string" && item.status.trim() ? item.status.trim() : "unknown";
+    const provenance = extractProvenance(item.provenance);
+    const targetTransportSession = safeAutoDevelopmentSessionId(item.targetTransportSession);
+    return {
+        requestId: item.requestId.trim(),
+        coordinatorSession,
+        originatorAlias: originator,
+        targetAlias: target,
+        status,
+        targetTransportSession,
+        createdAt,
+        updatedAt,
+        goalId: provenance.goalId,
+        provenanceConversation: provenance.conversation
+    };
+}
+
+function parseCheckpoint(raw: unknown): ParsedCheckpoint | null {
+    if (!isRecord(raw) || raw.version !== 1 || typeof raw.coordinatorSession !== "string" || !raw.coordinatorSession.trim()) {
+        return null;
+    }
+    const coordinatorSession = raw.coordinatorSession.trim();
+    const rootWorkspaceLabel = safeWorkspaceLabel(raw.workspaceRoot);
+    const tasks: (SessionDelegatedTaskEvidence & { readonly provenanceConversation: string | null })[] = [];
+    const rawTasks = Array.isArray(raw.tasks) ? raw.tasks : [];
+    for (const item of rawTasks) {
+        const parsed = parseCheckpointTask(item, coordinatorSession, rootWorkspaceLabel);
+        if (parsed) tasks.push(parsed);
+    }
+    const peers: (SessionPeerRequestEvidence & { readonly provenanceConversation: string | null })[] = [];
+    const rawPeers = Array.isArray(raw.peers) ? raw.peers : [];
+    for (const item of rawPeers) {
+        const parsed = parseCheckpointPeer(item, coordinatorSession);
+        if (parsed) peers.push(parsed);
+    }
+    return { coordinatorSession, workspaceLabel: rootWorkspaceLabel, tasks, peers };
+}
+
+function readAllCoordinatorCheckpoints(codexHome: string): ParsedCheckpoint[] {
+    const root = path.join(codexHome, "run", "xacpx-coordinators");
+    if (!isPrivateDirectory(root)) return [];
+    let entries: string[];
+    try {
+        entries = readdirSync(root).slice(0, MAX_COORDINATOR_DIRS);
+    } catch {
+        return [];
+    }
+    const checkpoints: ParsedCheckpoint[] = [];
+    for (const entry of entries) {
+        const directory = path.join(root, entry);
+        if (!isPrivateDirectory(directory)) continue;
+        const parsed = parseCheckpoint(readPrivateJsonFile(path.join(directory, "checkpoint.json"), MAX_CHECKPOINT_BYTES));
+        if (parsed) checkpoints.push(parsed);
+    }
+    return checkpoints;
+}
+
+interface XacpxTraversalState {
+    readonly expectedProvenanceConversation: string | null;
+    readonly knownSessions: Set<string>;
+    readonly matchedCoordinators: Set<string>;
+    readonly tasksById: Map<string, SessionDelegatedTaskEvidence>;
+    readonly peersById: Map<string, SessionPeerRequestEvidence>;
+    readonly childSessionIds: Set<string>;
+}
+
+function didDiscoverChild(state: XacpxTraversalState, sessionId: string | null): boolean {
+    if (!sessionId) return false;
+    state.childSessionIds.add(sessionId);
+    if (state.knownSessions.has(sessionId)) return false;
+    state.knownSessions.add(sessionId);
+    return true;
+}
+
+function collectCheckpointTasks(
+    tasks: ParsedCheckpoint["tasks"],
+    isCoordinatorOwned: boolean,
+    state: XacpxTraversalState
+): { readonly hasChanged: boolean; readonly hasProvenanceMatch: boolean } {
+    let hasChanged = false;
+    let hasProvenanceMatch = false;
+    for (const task of tasks) {
+        const isProvenanceMatch =
+            state.expectedProvenanceConversation !== null && task.provenanceConversation === state.expectedProvenanceConversation;
+        const isMatched = isCoordinatorOwned || isProvenanceMatch || (task.workerSession !== null && state.knownSessions.has(task.workerSession));
+        if (!isMatched) continue;
+        if (isProvenanceMatch) hasProvenanceMatch = true;
+        if (!state.tasksById.has(task.taskId)) {
+            const { provenanceConversation: _conv, ...evidence } = task;
+            state.tasksById.set(task.taskId, evidence);
+            hasChanged = true;
+        }
+        if (didDiscoverChild(state, task.workerSession)) hasChanged = true;
+    }
+    return { hasChanged, hasProvenanceMatch };
+}
+
+function collectCheckpointPeers(
+    peers: ParsedCheckpoint["peers"],
+    isCoordinatorOwned: boolean,
+    state: XacpxTraversalState
+): { readonly hasChanged: boolean; readonly hasProvenanceMatch: boolean } {
+    let hasChanged = false;
+    let hasProvenanceMatch = false;
+    for (const peer of peers) {
+        const isProvenanceMatch =
+            state.expectedProvenanceConversation !== null && peer.provenanceConversation === state.expectedProvenanceConversation;
+        const isMatched =
+            isCoordinatorOwned || isProvenanceMatch || (peer.targetTransportSession !== null && state.knownSessions.has(peer.targetTransportSession));
+        if (!isMatched) continue;
+        if (isProvenanceMatch) hasProvenanceMatch = true;
+        if (!state.peersById.has(peer.requestId)) {
+            const { provenanceConversation: _conv, ...evidence } = peer;
+            state.peersById.set(peer.requestId, evidence);
+            hasChanged = true;
+        }
+        if (didDiscoverChild(state, peer.targetTransportSession)) hasChanged = true;
+    }
+    return { hasChanged, hasProvenanceMatch };
+}
+
+function didCollectCheckpointEvidence(checkpoint: ParsedCheckpoint, state: XacpxTraversalState): boolean {
+    const extractedThread = extractCoordinatorThreadId(checkpoint.coordinatorSession);
+    const isCoordinatorOwned =
+        state.knownSessions.has(checkpoint.coordinatorSession) || (extractedThread !== null && state.knownSessions.has(extractedThread));
+    const taskResult = collectCheckpointTasks(checkpoint.tasks, isCoordinatorOwned, state);
+    const peerResult = collectCheckpointPeers(checkpoint.peers, isCoordinatorOwned, state);
+    let hasChanged = taskResult.hasChanged || peerResult.hasChanged;
+    const hasProvenanceMatch = taskResult.hasProvenanceMatch || peerResult.hasProvenanceMatch;
+
+    if ((isCoordinatorOwned || hasProvenanceMatch) && !state.matchedCoordinators.has(checkpoint.coordinatorSession)) {
+        state.matchedCoordinators.add(checkpoint.coordinatorSession);
+        if (!state.knownSessions.has(checkpoint.coordinatorSession)) {
+            state.knownSessions.add(checkpoint.coordinatorSession);
+            hasChanged = true;
+        }
+    }
+    return hasChanged;
+}
+
+export interface SessionXacpxEvidence {
+    readonly delegatedTasks: readonly SessionDelegatedTaskEvidence[];
+    readonly peerRequests: readonly SessionPeerRequestEvidence[];
+    readonly discoveredChildSessionIds: readonly string[];
+    readonly matchedCoordinatorSessions: readonly string[];
+}
+
+/**
+Collect authoritative delegated tasks and peer requests belonging to a session
+(including transitive nested child delegations).
+*/
+export function readSessionXacpxEvidence(
+    codexHome: string,
+    seedIds: ReadonlySet<string>,
+    nativeChatgptSessionId: string | null
+): SessionXacpxEvidence {
+    const checkpoints = readAllCoordinatorCheckpoints(codexHome);
+    if (checkpoints.length === 0) {
+        return { delegatedTasks: [], peerRequests: [], discoveredChildSessionIds: [], matchedCoordinatorSessions: [] };
+    }
+    const conversationDigest = nativeChatgptSessionId ? chatgptDigestFromNativeSessionId(nativeChatgptSessionId) : null;
+    const state: XacpxTraversalState = {
+        expectedProvenanceConversation: conversationDigest ? goalConversationHash(conversationDigest) : null,
+        knownSessions: new Set<string>(seedIds),
+        matchedCoordinators: new Set<string>(),
+        tasksById: new Map<string, SessionDelegatedTaskEvidence>(),
+        peersById: new Map<string, SessionPeerRequestEvidence>(),
+        childSessionIds: new Set<string>()
+    };
+
+    let hasChanged = true;
+    while (hasChanged) {
+        hasChanged = false;
+        for (const checkpoint of checkpoints) {
+            if (didCollectCheckpointEvidence(checkpoint, state)) hasChanged = true;
+        }
+    }
+
+    return {
+        delegatedTasks: state.tasksById
+            .values()
+            .toArray()
+            .sort((a, b) => compareStrings(a.createdAt, b.createdAt)),
+        peerRequests: state.peersById
+            .values()
+            .toArray()
+            .sort((a, b) => compareStrings(a.createdAt, b.createdAt)),
+        discoveredChildSessionIds: [...state.childSessionIds].sort(compareStrings),
+        matchedCoordinatorSessions: [...state.matchedCoordinators].sort(compareStrings)
+    };
+}
+
+function parseLinkedGoalFile(raw: unknown, expectedConversation: string): SessionLinkedGoalEvidence | null {
+    if (!isRecord(raw) || raw.conversationDigest !== expectedConversation || !isRecord(raw.goal)) return null;
+    const goal = raw.goal;
+    if (typeof goal.id !== "string" || !UUID_PATTERN.test(goal.id)) return null;
+    const createdAt = safeIso(goal.createdAt);
+    const updatedAt = safeIso(goal.updatedAt);
+    if (!createdAt || !updatedAt) return null;
+    const observedUsage = isRecord(goal.observedUsage) ? goal.observedUsage : null;
+    const stopReason = isRecord(goal.stopReason) ? goal.stopReason : null;
+    return {
+        goalId: goal.id.toLowerCase(),
+        status: typeof goal.status === "string" ? goal.status : "unknown",
+        title: typeof goal.title === "string" && goal.title.trim() ? goal.title.trim().slice(0, 160) : "Goal",
+        workspace: safeWorkspaceLabel(raw.workspaceLabel ?? raw.workspace),
+        progressPercent: typeof goal.progressPercent === "number" && Number.isFinite(goal.progressPercent) ? goal.progressPercent : 0,
+        continuationsDispatched:
+            typeof observedUsage?.continuationsDispatched === "number" && Number.isFinite(observedUsage.continuationsDispatched)
+                ? observedUsage.continuationsDispatched
+                : 0,
+        stopCode: typeof stopReason?.code === "string" ? stopReason.code : null,
+        createdAt,
+        updatedAt
+    };
+}
+
+/**
+Read linked ChatGPT goal summaries for a `native:chatgpt:<digest>` session from
+the gateway's private goal directory.
+*/
+export function readLinkedChatgptGoals(codexHome: string, nativeChatgptSessionId: string | null): SessionLinkedGoalEvidence[] {
+    const digest = nativeChatgptSessionId ? chatgptDigestFromNativeSessionId(nativeChatgptSessionId) : null;
+    if (!digest) return [];
+    const expectedConversation = goalConversationHash(digest);
+    const goalsDirectory = path.join(codexHome, "mcp-gateway", "goals");
+    if (!isPrivateDirectory(goalsDirectory)) return [];
+    let files: string[];
+    try {
+        files = readdirSync(goalsDirectory)
+            .filter((name) => GOAL_FILE_PATTERN.test(name))
+            .slice(0, MAX_GOAL_FILES);
+    } catch {
+        return [];
+    }
+    const linked: SessionLinkedGoalEvidence[] = [];
+    for (const name of files) {
+        const parsed = parseLinkedGoalFile(readPrivateJsonFile(path.join(goalsDirectory, name), MAX_GOAL_FILE_BYTES), expectedConversation);
+        if (parsed) linked.push(parsed);
+    }
+    return linked.sort((a, b) => compareStrings(b.updatedAt, a.updatedAt));
+}
+
+function parseObservedTurnEntry(entry: unknown, digest: string): NativeObservedTurn | null {
+    if (!isRecord(entry) || entry.conversationKey !== digest || typeof entry.turnKey !== "string" || !entry.turnKey) return null;
+    const startedAt = safeIso(entry.startedAt);
+    const endedAt = safeIso(entry.endedAt);
+    const observedAt = safeIso(entry.observedAt);
+    const outcome = entry.outcome === "completed" || entry.outcome === "cancelled" ? entry.outcome : null;
+    if (!startedAt || !endedAt || !observedAt || !outcome) return null;
+    return {
+        turnKey: entry.turnKey,
+        startedAt,
+        endedAt,
+        durationMs: typeof entry.durationMs === "number" && Number.isFinite(entry.durationMs) && entry.durationMs >= 0 ? entry.durationMs : 0,
+        interTurnMs: typeof entry.interTurnMs === "number" && Number.isFinite(entry.interTurnMs) && entry.interTurnMs >= 0 ? entry.interTurnMs : null,
+        outcome,
+        goalId: typeof entry.goalId === "string" && UUID_PATTERN.test(entry.goalId) ? entry.goalId.toLowerCase() : null,
+        continuationDispatchId:
+            typeof entry.continuationDispatchId === "string" && UUID_PATTERN.test(entry.continuationDispatchId)
+                ? entry.continuationDispatchId.toLowerCase()
+                : null,
+        observedAt
+    };
+}
+
+/**
+Read content-free browser-observed terminal native ChatGPT turns for a
+`native:chatgpt:<digest>` session from `goals/browser-turn-history.json`.
+*/
+export function readObservedChatgptTurns(codexHome: string, nativeChatgptSessionId: string | null): NativeObservedTurn[] {
+    const digest = nativeChatgptSessionId ? chatgptDigestFromNativeSessionId(nativeChatgptSessionId) : null;
+    if (!digest) return [];
+    const goalsDirectory = path.join(codexHome, "mcp-gateway", "goals");
+    if (!isPrivateDirectory(goalsDirectory)) return [];
+    const raw = readPrivateJsonFile(path.join(goalsDirectory, "browser-turn-history.json"), MAX_TURN_HISTORY_BYTES);
+    if (!isRecord(raw) || raw.version !== 1 || !Array.isArray(raw.turns)) return [];
+    const turns: NativeObservedTurn[] = [];
+    for (const entry of raw.turns) {
+        const parsed = parseObservedTurnEntry(entry, digest);
+        if (parsed) turns.push(parsed);
+    }
+    return turns.sort((a, b) => compareStrings(a.startedAt, b.startedAt));
+}

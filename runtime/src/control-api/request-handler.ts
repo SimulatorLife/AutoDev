@@ -7,9 +7,12 @@ import path from "node:path";
 import { SpanStatusCode } from "@opentelemetry/api";
 import {
     buildReconciliationView,
+    CHATGPT_CONVERSATION_VERIFICATION_CONTROL_PATH,
+    CHATGPT_CONVERSATION_VERIFICATION_SCHEMA_ID,
     CHATGPT_GOALS_CONTROL_PATH,
     CHATGPT_GOALS_SCHEMA_ID,
     CHATGPT_TUNNEL_CONTROL_PATH,
+    chatgptConversationVerificationRequestSchema,
     chatgptGoalOperatorMutationSchema,
     type ChatgptGoalsStatus,
     CONTROL_API_CONTRACT,
@@ -164,6 +167,7 @@ import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/
 import { runCommand } from "@simulatorlife/autodev-runtime/shared/subprocess";
 import { MCP_SERVER_COMMANDS, WEB_FETCH_TOOL, WEB_SEARCH_TOOL } from "@simulatorlife/autodev-runtime/shared/tool-names";
 
+import { createChatgptConversationAliasStore, diagnosticsVerificationPrompt } from "../mcp/chatgpt-conversation-aliases.ts";
 import {
     applyGatewayOperatorGoalAction,
     GoalWorkSettlementError,
@@ -180,6 +184,7 @@ import { getDefaultPlaytestRunControl } from "../playtesting/run-control-service
 import { errorBody, ROUTER_INSTANCE_ID, sendJson } from "../router/proxy.ts";
 import { routerTelemetryTracer } from "../router/telemetry.ts";
 import { executionContractFile, getDefaultExecutionContract, isExecutionContractObserved } from "../shared/execution-contract.ts";
+import { mcpGatewayDirectory } from "../shared/local-admission.ts";
 import { createSerialQueue } from "../shared/serial-queue.ts";
 import { compareStrings } from "../shared/sorting.ts";
 import { githubWorkflowsView } from "./github.ts";
@@ -6223,6 +6228,72 @@ async function isChatgptGoalsRoute(
     return true;
 }
 
+async function isChatgptConversationVerificationRoute(
+    request: IncomingMessage,
+    response: ServerResponse,
+    actor: ControlApiActor,
+    method: string,
+    options: ControlApiRequestOptions
+): Promise<boolean> {
+    if (method !== "POST") {
+        response.setHeader("allow", "POST");
+        sendControlError(response, 405, "autodev_control_api_method_not_allowed", "ChatGPT conversation identity verification requires POST.");
+        return true;
+    }
+    const audit = (outcome: "ok" | "denied" | "error", reason?: string): void =>
+        auditMutation({
+            actor: actor.actor,
+            actorVerified: true,
+            role: actor.role,
+            action: "begin_chatgpt_conversation_verification",
+            resource: CHATGPT_CONVERSATION_VERIFICATION_CONTROL_PATH,
+            outcome,
+            changes: null,
+            ...(reason && { reason })
+        });
+    if (actor.role !== "operator") {
+        audit("denied", "operator_required");
+        sendControlError(response, 403, "autodev_control_api_forbidden", "ChatGPT conversation identity verification requires an operator.");
+        return true;
+    }
+    const parsed = await readControlApiJsonObject(request, 8192);
+    if (!parsed.ok) {
+        audit("error", parsed.code);
+        sendControlError(response, parsed.status, parsed.code, parsed.message);
+        return true;
+    }
+    const input = chatgptConversationVerificationRequestSchema.safeParse(parsed.body);
+    if (!input.success) {
+        audit("error", "invalid_body");
+        sendControlError(response, 400, "autodev_control_api_invalid_body", "A valid ChatGPT conversation UUID is required.");
+        return true;
+    }
+    const home = process.env.HOME?.trim() || homedir();
+    const codexHome = options.codexHome ?? process.env.CODEX_HOME ?? path.join(home, ".codex");
+    try {
+        const verification = createChatgptConversationAliasStore(mcpGatewayDirectory(codexHome)).beginVerification(input.data.conversationId);
+        audit("ok");
+        sendJson(
+            response,
+            200,
+            {
+                schema: CHATGPT_CONVERSATION_VERIFICATION_SCHEMA_ID,
+                verificationId: verification.verificationId,
+                browserConversationId: verification.browserConversationId,
+                challenge: verification.challenge,
+                expiresAt: verification.expiresAt,
+                prompt: diagnosticsVerificationPrompt(verification.challenge)
+            },
+            { "cache-control": "no-store", vary: CONTROL_VARY_HEADER }
+        );
+    } catch (error) {
+        const message = error instanceof Error ? error.message : "ChatGPT conversation identity verification store is unavailable.";
+        audit("error", "verification_store_unavailable");
+        sendControlError(response, 503, "autodev_chatgpt_verification_unavailable", message);
+    }
+    return true;
+}
+
 export async function didHandleControlApiRequest(
     request: IncomingMessage,
     response: ServerResponse,
@@ -6236,6 +6307,9 @@ export async function didHandleControlApiRequest(
     if (pathname === CHATGPT_TUNNEL_CONTROL_PATH) return isChatgptTunnelRoute(request, response, actor, method, options);
     if (pathname === EXTERNAL_WORKSPACE_ADMISSION_CONTROL_PATH) return isExternalWorkspaceAdmissionsRoute(request, response, actor, method, options);
     if (pathname === CHATGPT_GOALS_CONTROL_PATH) return isChatgptGoalsRoute(request, response, actor, method, options);
+    if (pathname === CHATGPT_CONVERSATION_VERIFICATION_CONTROL_PATH) {
+        return isChatgptConversationVerificationRoute(request, response, actor, method, options);
+    }
     if (
         (await isWorkspaceVisualPlaytestTargetsRoute(request, response, pathname, actor, options)) ||
         (await isWorkspacePlaytestingApprovalRoute(request, response, pathname, actor, options)) ||

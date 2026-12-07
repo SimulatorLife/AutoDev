@@ -37,6 +37,7 @@ import {
 
 const EXTERNAL_WORKSPACES_FILENAME = "external-workspaces.json";
 const MAX_ACTIVE_EXTERNAL_BINDINGS = 256;
+const MAX_HISTORICAL_EXTERNAL_BINDINGS = 1024;
 const MAX_PENDING_EXTERNAL_REQUESTS = 64;
 const PENDING_EXTERNAL_REQUEST_TTL_MS = 30 * 60 * 1000;
 
@@ -97,12 +98,29 @@ const revokedBindingSchema = z
     })
     .strict();
 
+const historicalExternalBindingSchema = z
+    .object({
+        bindingId: z.string().uuid(),
+        conversationKey: conversationKeySchema,
+        role: roleSchema,
+        workspace: z.string().refine(path.isAbsolute),
+        workspaceLabel: z.string().min(1).max(128),
+        session: z.string().regex(/^[A-Za-z0-9_.:-]{8,128}$/u),
+        admittedAt: z.iso.datetime(),
+        endedAt: z.iso.datetime(),
+        endReason: z.enum(["rebound", "revoked", "expired"])
+    })
+    .strict();
+
+export type HistoricalExternalWorkspaceBinding = z.infer<typeof historicalExternalBindingSchema>;
+
 const externalWorkspacesStoreSchema = z
     .object({
         version: z.literal(1),
         bindings: z.array(externalWorkspaceBindingSchema),
         pending: z.array(pendingExternalWorkspaceRequestSchema),
-        revoked: z.array(revokedBindingSchema).default([])
+        revoked: z.array(revokedBindingSchema).default([]),
+        history: z.array(historicalExternalBindingSchema).default([])
     })
     .strict();
 
@@ -133,19 +151,52 @@ function revisionDigest(raw: string): string {
     return createHash("sha256").update(raw, "utf8").digest("hex");
 }
 
+function archiveBinding(
+    history: readonly HistoricalExternalWorkspaceBinding[],
+    binding: ExternalWorkspaceBinding,
+    endedAt: string,
+    endReason: HistoricalExternalWorkspaceBinding["endReason"]
+): HistoricalExternalWorkspaceBinding[] {
+    const entry: HistoricalExternalWorkspaceBinding = {
+        bindingId: binding.bindingId,
+        conversationKey: binding.conversationKey,
+        role: binding.role,
+        workspace: binding.workspace,
+        workspaceLabel: binding.workspaceLabel,
+        session: binding.session,
+        admittedAt: binding.admittedAt,
+        endedAt,
+        endReason
+    };
+    const deduped = history.filter((candidate) => candidate.bindingId !== binding.bindingId);
+    const merged = [...deduped, entry];
+    return merged.slice(Math.max(0, merged.length - MAX_HISTORICAL_EXTERNAL_BINDINGS));
+}
+
 function pruneExpired(store: ExternalWorkspacesStore, now: number): ExternalWorkspacesStore {
+    const bindings: ExternalWorkspaceBinding[] = [];
+    let history = [...store.history];
+    for (const binding of store.bindings) {
+        if (binding.admittedBy === SELF_SERVICE_ACTOR) {
+            bindings.push(binding);
+            continue;
+        }
+        const expires = Date.parse(binding.expiresAt);
+        if (Number.isFinite(expires) && expires > now) {
+            bindings.push(binding);
+        } else {
+            history = archiveBinding(history, binding, binding.expiresAt, "expired");
+        }
+    }
     return {
         version: 1,
-        bindings: store.bindings.filter((binding) => {
-            if (binding.admittedBy === SELF_SERVICE_ACTOR) return true;
-            const expires = Date.parse(binding.expiresAt);
-            return Number.isFinite(expires) && expires > now;
-        }),
+        bindings,
         pending: store.pending.filter((request) => {
             const expires = Date.parse(request.expiresAt);
             return Number.isFinite(expires) && expires > now;
         }),
-        revoked: store.revoked
+        revoked: store.revoked,
+        history
     };
 }
 
@@ -176,6 +227,7 @@ export function readExternalWorkspaceState(
     readonly bindings: readonly ExternalWorkspaceBinding[];
     readonly pending: readonly PendingExternalWorkspaceRequest[];
     readonly revoked: readonly z.infer<typeof revokedBindingSchema>[];
+    readonly history: readonly HistoricalExternalWorkspaceBinding[];
 } {
     const directory = mcpGatewayDirectory(codexHome);
     const file = externalWorkspacesFile(codexHome);
@@ -188,7 +240,8 @@ export function readExternalWorkspaceState(
                 revision: revisionDigest(""),
                 bindings: [],
                 pending: [],
-                revoked: []
+                revoked: [],
+                history: []
             };
         }
         throw new ExternalWorkspaceAdmissionError("store_unreadable", "The MCP gateway directory failed private ownership verification.");
@@ -203,7 +256,8 @@ export function readExternalWorkspaceState(
             revision: revisionDigest(""),
             bindings: [],
             pending: [],
-            revoked: []
+            revoked: [],
+            history: []
         };
     }
     try {
@@ -213,7 +267,8 @@ export function readExternalWorkspaceState(
             revision: revisionDigest(raw),
             bindings: active.bindings,
             pending: active.pending,
-            revoked: active.revoked
+            revoked: active.revoked,
+            history: active.history
         };
     } catch {
         throw new ExternalWorkspaceAdmissionError("store_unreadable", "The external workspace admission store is unreadable or invalid.");
@@ -334,7 +389,8 @@ function recordPendingExternalAdmissionLocked(codexHome: string, options: Parame
             version: 1,
             bindings: [...current.bindings],
             pending,
-            revoked: [...current.revoked]
+            revoked: [...current.revoked],
+            history: [...current.history]
         });
     } catch {
         // Best effort: observation/initiation failure must never grant authority.
@@ -453,11 +509,13 @@ export function admitExternalWorkspaceLocked(options: AdmitExternalWorkspaceOpti
 
     const nextBindings = [...current.bindings.filter((entry) => entry.conversationKey !== conversationKey || entry.role !== role), binding];
     const nextPending = current.pending.filter((entry) => entry.conversationKey !== conversationKey || entry.role !== role);
+    const nextHistory = existing ? archiveBinding(current.history, existing, binding.admittedAt, "rebound") : [...current.history];
     const revision = writeStore(options.codexHome, {
         version: 1,
         bindings: nextBindings,
         pending: nextPending,
-        revoked: current.revoked.filter((entry) => entry.conversationKey !== conversationKey || entry.role !== role)
+        revoked: current.revoked.filter((entry) => entry.conversationKey !== conversationKey || entry.role !== role),
+        history: nextHistory
     });
     return {
         revision,
@@ -491,17 +549,24 @@ export function revokeExternalWorkspaceLocked(options: {
     if (options.expectedRevision !== undefined && options.expectedRevision !== current.revision) {
         throw new ExternalWorkspaceAdmissionError("revision_mismatch", "External workspace admission state changed; refresh and retry.");
     }
+    const removedBindings = current.bindings.filter((entry) => entry.conversationKey === conversationKey && entry.role === role);
     const nextBindings = current.bindings.filter((entry) => entry.conversationKey !== conversationKey || entry.role !== role);
     const nextPending = current.pending.filter((entry) => entry.conversationKey !== conversationKey || entry.role !== role);
-    const isRevoked = nextBindings.length !== current.bindings.length;
+    const isRevoked = removedBindings.length > 0;
     const alreadyRevoked = current.revoked.some((entry) => entry.conversationKey === conversationKey && entry.role === role);
     const isChanged = isRevoked || nextPending.length !== current.pending.length || !alreadyRevoked;
+    const nowIso = new Date(now).toISOString();
+    let nextHistory = [...current.history];
+    for (const removed of removedBindings) {
+        nextHistory = archiveBinding(nextHistory, removed, nowIso, "revoked");
+    }
     const revision = isChanged
         ? writeStore(options.codexHome, {
               version: 1,
               bindings: nextBindings,
               pending: nextPending,
-              revoked: alreadyRevoked ? [...current.revoked] : [...current.revoked, { conversationKey, role }]
+              revoked: alreadyRevoked ? [...current.revoked] : [...current.revoked, { conversationKey, role }],
+              history: nextHistory
           })
         : current.revision;
     return { revision, revoked: isRevoked };
@@ -627,7 +692,8 @@ function renewSelection(
         version: 1,
         bindings: state.bindings.map((entry) => (entry.bindingId === binding.bindingId ? updated : entry)),
         pending: [...state.pending],
-        revoked: [...state.revoked]
+        revoked: [...state.revoked],
+        history: [...state.history]
     });
     return updated;
 }

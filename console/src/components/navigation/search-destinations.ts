@@ -5,7 +5,8 @@ import {
     type ControlApiWorkspacesResponse,
     exactGoalId,
     exactTaskId,
-    parseChatgptConversationReference
+    parseChatgptConversationReference,
+    safeAutoDevelopmentSessionId
 } from "@simulatorlife/autodev-core";
 
 import { modelPath, providerPath } from "../../lib/provider-paths.ts";
@@ -97,7 +98,8 @@ export function isSearchDestinationMatch(result: SearchableDestination, query: s
 }
 
 export function executionLookupResults(query: string): readonly SearchableLookup[] {
-    const taskId = exactTaskId(query);
+    const trimmed = query.trim();
+    const taskId = exactTaskId(trimmed);
     if (taskId)
         return [
             {
@@ -107,17 +109,30 @@ export function executionLookupResults(query: string): readonly SearchableLookup
                 path: `/usage?${new URLSearchParams({ taskId })}`
             }
         ];
-    const goalId = exactGoalId(query);
-    return goalId
-        ? [
-              {
-                  id: `goal-lookup:${goalId}`,
-                  title: "Look up goal",
-                  detail: goalId,
-                  path: `/usage?${new URLSearchParams({ goalId })}`
-              }
-          ]
-        : [];
+    const goalId = exactGoalId(trimmed);
+    if (goalId) {
+        return [
+            {
+                id: `goal-lookup:${goalId}`,
+                title: "Look up goal",
+                detail: goalId,
+                path: `/usage?${new URLSearchParams({ goalId })}`
+            }
+        ];
+    }
+    const internalSessionId =
+        (trimmed.startsWith("native:") || trimmed.startsWith("child-")) && safeAutoDevelopmentSessionId(trimmed) === trimmed ? trimmed : null;
+    if (internalSessionId) {
+        return [
+            {
+                id: `session-lookup:${internalSessionId}`,
+                title: "Look up AutoDev session",
+                detail: internalSessionId,
+                path: `/usage?${new URLSearchParams({ sessionId: internalSessionId })}`
+            }
+        ];
+    }
+    return [];
 }
 
 interface SearchableLookup {

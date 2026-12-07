@@ -13,8 +13,14 @@ text is read, stored or exported. Submission reuses OpenCLI's composer path
 (`sendChatGPTMessage`). Neither decides whether to continue a goal: the gateway
 goal coordinator alone owns eligibility, reservation and settlement.
 */
-import type { CHATGPT_GOAL_BROWSER_LIFECYCLES } from "@simulatorlife/autodev-core";
+import { lstatSync } from "node:fs";
+import path from "node:path";
+
+import { type CHATGPT_GOAL_BROWSER_LIFECYCLES, isChatgptConversationDigest } from "@simulatorlife/autodev-core";
 import { z } from "zod";
+
+import { privateRead, privateWrite } from "../shared/private-service-files.ts";
+import { withGoalStoreWriteLock } from "./chatgpt-goals.ts";
 
 /**
 Seconds a settled page must stay unchanged before its turn counts as finished.
@@ -372,6 +378,127 @@ export function createOpenCliChatgptTabDriver(): ChatgptBrowserTabDriver {
                 session: openCliSession,
                 surface: "browser",
                 ...(contextId && { contextId })
+            });
+        }
+    };
+}
+
+const BROWSER_TURN_HISTORY_FILE = "browser-turn-history.json";
+const MAX_BROWSER_TURN_RECORDS = 512;
+const MAX_BROWSER_TURN_FILE_BYTES = 512 * 1024;
+
+const browserObservedTurnRecordSchema = z.strictObject({
+    turnKey: z.string().min(1).max(400),
+    conversationKey: z.string().refine(isChatgptConversationDigest, "Expected 24-hex conversation digest."),
+    browserConversationId: z.string().uuid(),
+    journalInstanceId: z.string().uuid(),
+    startedAt: z.iso.datetime(),
+    endedAt: z.iso.datetime(),
+    durationMs: z.number().int().nonnegative(),
+    interTurnMs: z.number().int().nonnegative().nullable(),
+    outcome: z.enum(["completed", "cancelled"]),
+    goalId: z.string().uuid().nullable(),
+    continuationDispatchId: z.string().uuid().nullable(),
+    observedAt: z.iso.datetime()
+});
+type BrowserObservedTurnRecord = z.infer<typeof browserObservedTurnRecordSchema>;
+
+const browserTurnHistoryFileSchema = z.strictObject({
+    version: z.literal(1),
+    turns: z.array(browserObservedTurnRecordSchema).max(MAX_BROWSER_TURN_RECORDS)
+});
+
+export interface BrowserTurnHistoryStore {
+    list(conversationKey?: string): readonly BrowserObservedTurnRecord[];
+    record(input: {
+        readonly turnKey: string;
+        readonly conversationKey: string;
+        readonly browserConversationId: string;
+        readonly journalInstanceId: string;
+        readonly startedAt: string;
+        readonly endedAt: string;
+        readonly outcome: "completed" | "cancelled";
+        readonly goalId: string | null;
+        readonly continuationDispatchId: string | null;
+        readonly observedAt: string;
+    }): BrowserObservedTurnRecord | null;
+}
+
+/**
+Content-free durable journal of terminal native ChatGPT turns observed through
+the existing OpenCLI turn detector on explicitly enrolled tabs. Never stores
+message text, prompts, or credentials; deduplicates by `turnKey`.
+*/
+export function createBrowserTurnHistoryStore(directory: string): BrowserTurnHistoryStore {
+    const root = path.resolve(directory);
+    const file = path.join(root, BROWSER_TURN_HISTORY_FILE);
+
+    function readLocked(): BrowserObservedTurnRecord[] {
+        const stat = lstatSync(file, { throwIfNoEntry: false });
+        if (!stat || stat.size > MAX_BROWSER_TURN_FILE_BYTES) return [];
+        const raw = privateRead(file, MAX_BROWSER_TURN_FILE_BYTES);
+        if (!raw) return [];
+        const parsed = browserTurnHistoryFileSchema.safeParse(JSON.parse(raw));
+        return parsed.success ? parsed.data.turns : [];
+    }
+
+    function writeLocked(turns: readonly BrowserObservedTurnRecord[]): void {
+        const kept = turns.slice(Math.max(0, turns.length - MAX_BROWSER_TURN_RECORDS));
+        const encoded = JSON.stringify(browserTurnHistoryFileSchema.parse({ version: 1, turns: kept }));
+        if (Buffer.byteLength(encoded, "utf8") > MAX_BROWSER_TURN_FILE_BYTES) return;
+        privateWrite(file, encoded);
+    }
+
+    return {
+        list(conversationKey) {
+            return withGoalStoreWriteLock(root, () => {
+                const turns = readLocked();
+                return conversationKey ? turns.filter((entry) => entry.conversationKey === conversationKey) : turns;
+            });
+        },
+        record(input) {
+            const startedMs = Date.parse(input.startedAt);
+            const endedMs = Date.parse(input.endedAt);
+            if (!Number.isFinite(startedMs) || !Number.isFinite(endedMs)) return null;
+            return withGoalStoreWriteLock(root, () => {
+                const turns = readLocked();
+                const existingIndex = turns.findIndex((entry) => entry.conversationKey === input.conversationKey && entry.turnKey === input.turnKey);
+                if (existingIndex !== -1) {
+                    const existing = turns[existingIndex]!;
+                    // Allow attaching continuationDispatchId or goalId once observed without duplicating the turn.
+                    const isNeedsUpdate =
+                        (existing.continuationDispatchId === null && input.continuationDispatchId !== null) ||
+                        (existing.goalId === null && input.goalId !== null);
+                    if (!isNeedsUpdate) return existing;
+                    const updated: BrowserObservedTurnRecord = {
+                        ...existing,
+                        goalId: existing.goalId ?? input.goalId,
+                        continuationDispatchId: existing.continuationDispatchId ?? input.continuationDispatchId
+                    };
+                    writeLocked(turns.map((entry, index) => (index === existingIndex ? updated : entry)));
+                    return updated;
+                }
+                const previousSameInstance = turns.findLast(
+                    (entry) => entry.conversationKey === input.conversationKey && entry.journalInstanceId === input.journalInstanceId
+                );
+                const previousEndedMs = previousSameInstance ? Date.parse(previousSameInstance.endedAt) : NaN;
+                const interTurnMs = Number.isFinite(previousEndedMs) && startedMs >= previousEndedMs ? Math.round(startedMs - previousEndedMs) : null;
+                const record = browserObservedTurnRecordSchema.parse({
+                    turnKey: input.turnKey,
+                    conversationKey: input.conversationKey,
+                    browserConversationId: input.browserConversationId.toLowerCase(),
+                    journalInstanceId: input.journalInstanceId,
+                    startedAt: new Date(startedMs).toISOString(),
+                    endedAt: new Date(Math.max(startedMs, endedMs)).toISOString(),
+                    durationMs: Math.max(0, Math.round(endedMs - startedMs)),
+                    interTurnMs,
+                    outcome: input.outcome,
+                    goalId: input.goalId,
+                    continuationDispatchId: input.continuationDispatchId,
+                    observedAt: input.observedAt
+                });
+                writeLocked([...turns, record]);
+                return record;
             });
         }
     };

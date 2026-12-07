@@ -37,6 +37,7 @@ import {
     type GoalEnrollmentRequest
 } from "./chatgpt-browser-enrollments.ts";
 import {
+    type BrowserTurnHistoryStore,
     type ChatgptBrowserTabDriver,
     chatgptEnrollmentWait,
     chatgptHumanActivity,
@@ -71,6 +72,7 @@ interface BrowserContinuationEvent {
 export interface BrowserContinuationDependencies {
     readonly goals: ChatgptGoalStore;
     readonly enrollments: BrowserEnrollmentStore;
+    readonly turnHistory?: BrowserTurnHistoryStore | undefined;
     readonly driver: ChatgptBrowserTabDriver;
     /**
   The conversation's current, stable workspace binding, or null.
@@ -169,7 +171,7 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
             return;
         }
         const settle = (
-            outcome: "acknowledged" | "cancelled" | "ambiguous",
+            outcome: "acknowledged" | "cancelled" | "ambiguous" | "denied",
             reason: string,
             decision: BrowserContinuationDecision,
             extra: Partial<BrowserContinuationEvent> = {}
@@ -194,7 +196,9 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
             return;
         }
         if (isSameConversation && inFlight.sendResult === "not_sent" && !state.generating && state.lastUserPromptId === inFlight.baselinePromptId) {
-            settle("cancelled", "The composer did not submit the continuation.", "not_sent");
+            // Atomically settle the definite refusal and record a transport
+            // blocker; do not strand this turn behind lastContinuedTurnKey.
+            settle("denied", "The composer did not submit the continuation.", "not_sent");
             return;
         }
         // Measured from the claim, like the store's own settlement window.
@@ -248,6 +252,24 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
         if (!current || current.status === "revoked") return;
         const settled = settleClosedTabDispatch(current);
         if (!settled) return;
+        // A closed page cannot resume the wait after delegated work settles.
+        // Persist the transport blocker before discarding its enrollment.
+        // Do not replace an ambiguous dispatch's reconciliation requirement.
+        const scope = settled.conversationKey && settled.role ? dependencies.resolveScope(settled.conversationKey, settled.role) : null;
+        if (scope && dependencies.enrollments.verifiedFor(scope.conversationKey, scope.role)?.id === settled.id) {
+            const { goal, revision } = dependencies.goals.get(scope);
+            if (goal && (goal.status === "open" || goal.status === "completion_requested") && !goal.inFlightDispatch) {
+                const stopped = dependencies.goals.stopForBrowserEvent(scope, {
+                    expectedRevision: revision,
+                    code: "transport_unavailable",
+                    message: "The enrolled ChatGPT tab closed. Re-enroll the conversation and resume the goal.",
+                    now: now()
+                });
+                // A competing revision may have won; retry from durable state
+                // on the next tick instead of orphaning an active goal.
+                if (!stopped.stopped) return;
+            }
+        }
         note(settled, "tab_closed", null, BROWSER_TAB_CLOSED_REASON);
         dependencies.enrollments.revoke(settled.id, BROWSER_TAB_CLOSED_REASON, now());
     }
@@ -308,8 +330,9 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
         observed: ChatgptTabLifecycleObservation,
         turnKey: string
     ): void {
-        const stop = dependencies.goals.pauseForBrowserStop(scope, {
+        const stop = dependencies.goals.stopForBrowserEvent(scope, {
             expectedRevision: revision,
+            code: "browser_turn_cancelled",
             message: "A ChatGPT response was stopped in the enrolled tab; resume the goal to continue.",
             now: now()
         });
@@ -325,6 +348,35 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
         }
     }
 
+    const recordObservedTurn = (
+        enrollment: BrowserTabEnrollment,
+        state: ChatgptTurnState | null,
+        observed: ChatgptTabLifecycleObservation | null,
+        attribution: { readonly goalId?: string | null; readonly continuationDispatchId?: string | null } = {}
+    ): void => {
+        if (!state || !observed || !dependencies.turnHistory || !enrollment.conversationKey || !observed.turnKey) return;
+        if (observed.lifecycle !== "completed" && observed.lifecycle !== "cancelled") return;
+        const startedMs = state.journal.generationStartedAt;
+        if (startedMs === null) return;
+        const endedMs = state.journal.generationEndedAt ?? state.observedAt;
+        try {
+            dependencies.turnHistory.record({
+                turnKey: observed.turnKey,
+                conversationKey: enrollment.conversationKey,
+                browserConversationId: enrollment.browserConversationId,
+                journalInstanceId: state.journal.instanceId,
+                startedAt: new Date(startedMs).toISOString(),
+                endedAt: new Date(Math.max(startedMs, endedMs)).toISOString(),
+                outcome: observed.lifecycle,
+                goalId: attribution.goalId ?? null,
+                continuationDispatchId: attribution.continuationDispatchId ?? null,
+                observedAt: new Date(state.observedAt || now()).toISOString()
+            });
+        } catch {
+            // Turn history recording is observational and never disrupts continuation.
+        }
+    };
+
     async function continueEnrollment(enrollment: BrowserTabEnrollment): Promise<void> {
         const { conversationKey, role, conversationIdentity } = enrollment;
         if (!conversationKey || !role || !conversationIdentity) return;
@@ -335,8 +387,11 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
         }
         const state = result;
         const observed = state ? classifyChatgptTurn(state, enrollment.browserConversationId, now()) : null;
+        const currentScope = dependencies.resolveScope(conversationKey, role);
+        const currentGoalId = currentScope ? (dependencies.goals.get(currentScope).goal?.id ?? null) : null;
+        recordObservedTurn(enrollment, state, observed, { goalId: currentGoalId });
         if (enrollment.inFlight) {
-            settleInFlight(enrollment, enrollment.inFlight, dependencies.resolveScope(conversationKey, role), state, observed);
+            settleInFlight(enrollment, enrollment.inFlight, currentScope, state, observed);
             return;
         }
         const ready = continuationReadiness(enrollment, state, observed);
@@ -359,6 +414,10 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
             note(enrollment, isWorkActive ? "work_active" : "dispatch_refused", observed, outcome.message);
             return;
         }
+        recordObservedTurn(enrollment, state, observed, {
+            goalId: currentGoalId,
+            continuationDispatchId: outcome.dispatchId
+        });
         const claim = dependencies.goals.settleContinuationDispatch(scope, {
             dispatchId: outcome.dispatchId,
             outcome: "claimed",
@@ -413,6 +472,15 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
             release("The browser tab enrollment was revoked before submission.");
             return;
         }
+        // Work can be admitted while the turn is being reserved. Keep the
+        // settled-turn wait eligible if that happens; never type over it.
+        const activity = await inspectActivity(scope, persisted.conversationIdentity!);
+        if (activity.busy || activity.requiresHumanInput || activity.providerBlocker) {
+            release("Workspace work or approval became active before submission.");
+            setInFlight(persisted, null, enrollment.lastContinuedTurnKey);
+            note(persisted, "work_active", observed, activity.summary ?? "Workspace work or approval became active before submission.");
+            return;
+        }
         // Readiness can change between observation and typing: check again.
         const latestResult = await observe(persisted);
         if (isChatgptTabGone(latestResult)) {
@@ -425,6 +493,19 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
             release("Turn readiness changed before submission.");
             setInFlight(persisted, null, enrollment.lastContinuedTurnKey);
             note(persisted, "human_activity", recheck, "Turn readiness changed before submission.");
+            return;
+        }
+        const current = dependencies.goals.get(scope);
+        if (
+            current.revision !== inFlight.revision ||
+            current.goal?.status !== "open" ||
+            current.goal.inFlightDispatch?.dispatchId !== inFlight.dispatchId ||
+            current.goal.inFlightDispatch.status !== "claimed" ||
+            dependencies.enrollments.verifiedFor(scope.conversationKey, scope.role)?.id !== persisted.id
+        ) {
+            release("The goal or enrollment changed before submission.");
+            setInFlight(persisted, null, enrollment.lastContinuedTurnKey);
+            note(persisted, "dispatch_refused", recheck, "The goal or enrollment changed before submission.");
             return;
         }
         let sendResult: BrowserInFlightDispatch["sendResult"];

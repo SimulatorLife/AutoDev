@@ -8,12 +8,15 @@ report the Console, the CLI and the skill wrapper all read.
 */
 
 import {
+    type AcpPinRecord,
     classifyToolFailure,
     compareStrings,
     extractCoordinatorThreadId,
+    type NativeObservedTurn,
     SESSION_DIAGNOSTICS_SCHEMA,
     type SessionDiagnosticsAggregates,
     type SessionDiagnosticsReport,
+    type SessionLinkedGoalEvidence,
     type SessionPagedSlice,
     type SessionRouterEventRow,
     type SessionRouterProviderStats,
@@ -25,11 +28,22 @@ import {
 } from "@simulatorlife/autodev-core";
 
 import { linkedAcpPinsForSession, matchThreadAcpPin, readAcpPinLedger } from "./acp-pins.ts";
+import {
+    bindingTimestampsForNativeChatgpt,
+    chatgptDigestFromNativeSessionId,
+    type ChatgptWorkspaceBindingEvidence,
+    coordinatorSessionsForNativeChatgpt,
+    nativeChatgptSessionForCoordinator,
+    readChatgptWorkspaceBindings,
+    workspaceHistoryForNativeChatgpt,
+    workspaceLabelForNativeChatgpt
+} from "./chatgpt-bindings.ts";
 import { buildEfficiencySummary, collectLiveDiagnostics, readBridgeLogAlerts, readLogSummaries } from "./live-context.ts";
-import { readNativeSessionEvidence } from "./native-session-evidence.ts";
+import { type ObservedNativeSession, readNativeSessionEvidence } from "./native-session-evidence.ts";
 import { findSessionRollouts, rolloutRoots } from "./rollout-discovery.ts";
-import { readRouterEvents, routerEventsForThread, shift, summarizeRouter } from "./router-events.ts";
+import { readRouterEvents, routerEventsForPin, routerEventsForThread, shift, summarizeRouter, summarizeRouterForPin } from "./router-events.ts";
 import { traceThread } from "./thread-tracer.ts";
+import { readLinkedChatgptGoals, readObservedChatgptTurns, readSessionXacpxEvidence, type SessionXacpxEvidence } from "./xacpx-evidence.ts";
 
 const COLLATOR = new Intl.Collator();
 
@@ -342,17 +356,23 @@ function paginate<T>(items: readonly T[], limit: number, offset: number): Sessio
 /**
 The router events of the whole session, de-duplicated and in order.
 */
-function sessionRouterEvents(threads: readonly SessionThreadTrace[], rows: readonly SessionRouterEventRow[]): SessionRouterEventRow[] {
+function sessionRouterEvents(
+    threads: readonly SessionThreadTrace[],
+    standalonePins: readonly AcpPinRecord[],
+    rows: readonly SessionRouterEventRow[]
+): SessionRouterEventRow[] {
     const seen = new Set<string>();
     const events: SessionRouterEventRow[] = [];
-    for (const thread of threads) {
-        for (const event of routerEventsForThread(thread, rows)) {
+    const addEvents = (list: readonly SessionRouterEventRow[]) => {
+        for (const event of list) {
             const key = `${event.at}\0${event.requestId}\0${event.phase}`;
             if (seen.has(key)) continue;
             seen.add(key);
             events.push(event);
         }
-    }
+    };
+    for (const thread of threads) addEvents(routerEventsForThread(thread, rows));
+    for (const pin of standalonePins) addEvents(routerEventsForPin(pin, rows));
     return events.sort((a, b) => COLLATOR.compare(a.at, b.at));
 }
 
@@ -363,27 +383,231 @@ The report answers for a session that does not exist as well as for one that
 does: `found` is false when no rollout matched, which is a fact about the
 machine and not a failure of the read.
 */
+interface ResolvedLineageSeeds {
+    readonly initialSeeds: Set<string>;
+    readonly initialPins: readonly AcpPinRecord[];
+    readonly resolvedNativeParentId: string | null;
+    readonly xacpxEvidence: SessionXacpxEvidence;
+}
+
+function resolveLineageSeeds(
+    codexHome: string,
+    requestedId: string,
+    ledgerPins: readonly AcpPinRecord[],
+    chatgptBindings: readonly ChatgptWorkspaceBindingEvidence[]
+): ResolvedLineageSeeds {
+    const initialSeeds = new Set<string>([requestedId, ...coordinatorSessionsForNativeChatgpt(requestedId, chatgptBindings)]);
+    let initialPins = linkedAcpPinsForSession(initialSeeds, ledgerPins);
+    let resolvedNativeParentId: string | null = chatgptDigestFromNativeSessionId(requestedId) === null ? null : requestedId;
+    for (const pin of initialPins) {
+        const nativeParent = nativeChatgptSessionForCoordinator(pin.parentSessionId, chatgptBindings);
+        if (nativeParent === null) continue;
+        resolvedNativeParentId ??= nativeParent;
+        initialSeeds.add(nativeParent);
+        for (const handle of coordinatorSessionsForNativeChatgpt(nativeParent, chatgptBindings)) {
+            initialSeeds.add(handle);
+        }
+    }
+    if (initialSeeds.size > 1) initialPins = linkedAcpPinsForSession(initialSeeds, ledgerPins);
+    const xacpxSeedIds = new Set<string>(initialSeeds);
+    for (const pin of initialPins) {
+        xacpxSeedIds.add(pin.sessionId);
+        if (pin.acpSessionId) xacpxSeedIds.add(pin.acpSessionId);
+        if (pin.parentSessionId) xacpxSeedIds.add(pin.parentSessionId);
+    }
+    const xacpxEvidence = readSessionXacpxEvidence(codexHome, xacpxSeedIds, resolvedNativeParentId);
+    for (const coordinator of xacpxEvidence.matchedCoordinatorSessions) {
+        initialSeeds.add(coordinator);
+        const nativeParent = nativeChatgptSessionForCoordinator(coordinator, chatgptBindings);
+        if (nativeParent === null) continue;
+        resolvedNativeParentId ??= nativeParent;
+        initialSeeds.add(nativeParent);
+    }
+    for (const childId of xacpxEvidence.discoveredChildSessionIds) {
+        initialSeeds.add(childId);
+    }
+    if (initialSeeds.size > 1) initialPins = linkedAcpPinsForSession(initialSeeds, ledgerPins);
+    return { initialSeeds, initialPins, resolvedNativeParentId, xacpxEvidence };
+}
+
+interface ResolvedNativeContext {
+    readonly native: (ObservedNativeSession & { readonly observedTurns?: readonly NativeObservedTurn[] }) | undefined;
+    readonly linkedGoals: readonly SessionLinkedGoalEvidence[];
+    readonly hasNativeChatgptEvidence: boolean;
+}
+
+function resolveNativeContext(input: {
+    readonly codexHome: string;
+    readonly routerLog: string;
+    readonly requestedId: string;
+    readonly resolvedNativeParentId: string | null;
+    readonly chatgptBindings: readonly ChatgptWorkspaceBindingEvidence[];
+    readonly threads: readonly SessionThreadTrace[];
+    readonly acpPins: readonly AcpPinRecord[];
+    readonly xacpxEvidence: SessionXacpxEvidence;
+}): ResolvedNativeContext {
+    const nativeLookupId = input.resolvedNativeParentId ?? (input.requestedId.startsWith("native:") ? input.requestedId : null);
+    const observedNative =
+        nativeLookupId === null ? undefined : readNativeSessionEvidence(input.routerLog).find((session) => session.id === nativeLookupId);
+    const bindingWorkspace = nativeLookupId === null ? null : workspaceLabelForNativeChatgpt(nativeLookupId, input.chatgptBindings);
+    const bindingWorkspaceHistory = nativeLookupId === null ? [] : workspaceHistoryForNativeChatgpt(nativeLookupId, input.chatgptBindings);
+    const bindingStamps = nativeLookupId === null ? null : bindingTimestampsForNativeChatgpt(nativeLookupId, input.chatgptBindings);
+    const linkedGoals = readLinkedChatgptGoals(input.codexHome, nativeLookupId);
+    const observedTurns = readObservedChatgptTurns(input.codexHome, nativeLookupId);
+    const mergedWorkspaceHistory = [...new Set([...(observedNative?.workspaceHistory ?? []), ...bindingWorkspaceHistory])];
+    const fallbackLastObservedAt =
+        [
+            bindingStamps?.latestActivityAt,
+            ...input.xacpxEvidence.delegatedTasks.map((task) => task.updatedAt),
+            ...input.xacpxEvidence.peerRequests.map((peer) => peer.updatedAt),
+            ...input.acpPins.map((pin) => pin.updatedAt),
+            ...linkedGoals.map((goal) => goal.updatedAt),
+            ...observedTurns.map((turn) => turn.observedAt)
+        ]
+            .filter((value): value is string => typeof value === "string" && value.length > 0)
+            .sort(compareStrings)
+            .at(-1) ?? null;
+    const fallbackFirstObservedAt =
+        [
+            observedNative?.firstObservedAt,
+            bindingStamps?.firstAdmittedAt,
+            ...input.xacpxEvidence.delegatedTasks.map((task) => task.createdAt),
+            ...input.acpPins.map((pin) => pin.createdAt),
+            ...linkedGoals.map((goal) => goal.createdAt),
+            ...observedTurns.map((turn) => turn.startedAt)
+        ]
+            .filter((value): value is string => typeof value === "string" && value.length > 0)
+            .sort(compareStrings)[0] ?? null;
+    const hasNativeChatgptEvidence =
+        input.resolvedNativeParentId !== null &&
+        (observedNative !== undefined ||
+            input.threads.length > 0 ||
+            input.acpPins.length > 0 ||
+            input.xacpxEvidence.delegatedTasks.length > 0 ||
+            input.xacpxEvidence.peerRequests.length > 0 ||
+            linkedGoals.length > 0 ||
+            observedTurns.length > 0 ||
+            bindingWorkspace !== null);
+    let native: ResolvedNativeContext["native"];
+    if (observedNative) {
+        native = {
+            ...observedNative,
+            firstObservedAt: fallbackFirstObservedAt ?? observedNative.firstObservedAt ?? null,
+            workspace: observedNative.workspace ?? bindingWorkspace,
+            ...(mergedWorkspaceHistory.length > 0 && { workspaceHistory: mergedWorkspaceHistory }),
+            ...(observedTurns.length > 0 && { observedTurns })
+        };
+    } else if (hasNativeChatgptEvidence && fallbackLastObservedAt !== null && input.resolvedNativeParentId !== null) {
+        native = {
+            id: input.resolvedNativeParentId,
+            clientSurface: "chatgpt" as const,
+            firstObservedAt: fallbackFirstObservedAt,
+            startedAt: null,
+            lastObservedAt: fallbackLastObservedAt,
+            endedAt: null,
+            lastEvent: null,
+            model: null,
+            workspace: bindingWorkspace,
+            ...(mergedWorkspaceHistory.length > 0 && { workspaceHistory: mergedWorkspaceHistory }),
+            ...(observedTurns.length > 0 && { observedTurns })
+        };
+    }
+    return { native, linkedGoals, hasNativeChatgptEvidence };
+}
+
+function resolveRootIdentity(input: {
+    readonly requestedId: string;
+    readonly native: ResolvedNativeContext["native"];
+    readonly hasNativeChatgptEvidence: boolean;
+    readonly resolvedNativeParentId: string | null;
+    readonly threads: readonly SessionThreadTrace[];
+    readonly acpPins: readonly AcpPinRecord[];
+    readonly chatgptBindings: readonly ChatgptWorkspaceBindingEvidence[];
+}): {
+    readonly rootSessionId: string | null;
+    readonly isMatchedByThreadId: boolean;
+    readonly clientSurface: SessionDiagnosticsReport["clientSurface"];
+} {
+    const confirmedNativeParentId = input.hasNativeChatgptEvidence ? input.resolvedNativeParentId : null;
+    const pinRootId =
+        confirmedNativeParentId ??
+        input.acpPins.map((pin) => extractCoordinatorThreadId(pin.parentSessionId)).find((id): id is string => id !== null) ??
+        input.acpPins[0]?.sessionId ??
+        null;
+    const childPinThreadIds = new Set(
+        input.acpPins
+            .filter(
+                (pin) =>
+                    extractCoordinatorThreadId(pin.parentSessionId) !== null ||
+                    nativeChatgptSessionForCoordinator(pin.parentSessionId, input.chatgptBindings) !== null
+            )
+            .flatMap((pin) => (pin.acpSessionId ? [pin.sessionId, pin.acpSessionId] : [pin.sessionId]))
+    );
+    const rootThread =
+        input.threads.find((thread) => thread.parentId === null && !childPinThreadIds.has(thread.id)) ??
+        input.threads.find((thread) => thread.parentId === null);
+    const rootSessionId =
+        input.native?.id ?? confirmedNativeParentId ?? rootThread?.sessionId ?? rootThread?.id ?? input.threads[0]?.sessionId ?? pinRootId;
+    const isMatchedByThreadId = rootSessionId !== null && input.requestedId !== rootSessionId;
+    const clientSurface = input.native?.clientSurface ?? (input.hasNativeChatgptEvidence ? "chatgpt" : (rootThread?.clientSurface ?? null));
+    return { rootSessionId, isMatchedByThreadId, clientSurface };
+}
+
+function serializeNativeSession(native: ResolvedNativeContext["native"]): SessionDiagnosticsReport["nativeSession"] | null {
+    if (!native) return null;
+    return {
+        ...(native.firstObservedAt !== undefined && { firstObservedAt: native.firstObservedAt }),
+        startedAt: native.startedAt,
+        lastObservedAt: native.lastObservedAt,
+        endedAt: native.endedAt,
+        ...(native.lastEvent !== undefined && { lastEvent: native.lastEvent }),
+        model: native.model,
+        workspace: native.workspace,
+        ...(native.workspaceHistory && native.workspaceHistory.length > 0 && { workspaceHistory: native.workspaceHistory }),
+        ...(native.observedTurns && native.observedTurns.length > 0 && { observedTurns: native.observedTurns })
+    };
+}
+
 export async function buildSessionDiagnosticsReport(options: SessionDiagnosticsOptions): Promise<SessionDiagnosticsReport> {
     const ledgerPins = readAcpPinLedger(options.codexHome);
-    const initialPins = linkedAcpPinsForSession(new Set([options.id]), ledgerPins);
+    const chatgptBindings = readChatgptWorkspaceBindings(options.codexHome);
+    const { initialSeeds, initialPins, resolvedNativeParentId, xacpxEvidence } = resolveLineageSeeds(
+        options.codexHome,
+        options.id,
+        ledgerPins,
+        chatgptBindings
+    );
     const pinExtraIds = initialPins.flatMap((pin) => {
         const coordinatorId = extractCoordinatorThreadId(pin.parentSessionId);
         return [pin.sessionId, ...(pin.acpSessionId ? [pin.acpSessionId] : []), ...(coordinatorId ? [coordinatorId] : [])];
     });
-    const rollouts = findSessionRollouts(rolloutRoots(options.codexHome), options.id, pinExtraIds);
+    const rollouts = findSessionRollouts(rolloutRoots(options.codexHome), options.id, [...pinExtraIds, ...xacpxEvidence.discoveredChildSessionIds]);
     const threads = rollouts.map((file) => traceThread(file, { items: options.includeItems }));
-    const seedIds = new Set<string>([options.id]);
+    const seedIds = new Set<string>(initialSeeds);
     for (const thread of threads) {
         seedIds.add(thread.id);
         if (thread.sessionId) seedIds.add(thread.sessionId);
     }
     const acpPins = linkedAcpPinsForSession(seedIds, ledgerPins);
-    const stamps = threads
-        .flatMap((thread) => [thread.start, thread.end])
-        .filter((value): value is string => typeof value === "string")
+    const matchedPinIds = new Set<string>();
+    for (const thread of threads) {
+        const matchedPin = matchThreadAcpPin(thread, acpPins);
+        if (matchedPin) matchedPinIds.add(matchedPin.sessionId);
+    }
+    const standalonePins = acpPins.filter((pin) => !matchedPinIds.has(pin.sessionId));
+
+    const stamps = [
+        ...threads.flatMap((thread) => [thread.start, thread.end]),
+        ...acpPins.flatMap((pin) => [pin.createdAt, pin.updatedAt, pin.closedAt]),
+        ...xacpxEvidence.delegatedTasks.flatMap((task) => [task.createdAt, task.updatedAt])
+    ]
+        .filter((value): value is string => typeof value === "string" && Number.isFinite(Date.parse(value)))
         .sort(compareStrings);
     const rows = stamps.length > 0 ? readRouterEvents(options.routerLog, shift(stamps[0]!, -5), shift(stamps.at(-1)!, 60)) : [];
-    const router = threads.map((thread) => summarizeRouter(thread, rows, options.includeEvents, matchThreadAcpPin(thread, acpPins)));
+    const router = [
+        ...threads.map((thread) => summarizeRouter(thread, rows, options.includeEvents, matchThreadAcpPin(thread, acpPins))),
+        ...standalonePins.map((pin) => summarizeRouterForPin(pin, rows, options.includeEvents))
+    ];
     const bridgeAlerts = readBridgeLogAlerts(options.codexHome);
     const liveResult = await collectLiveDiagnostics({
         codexHome: options.codexHome,
@@ -394,48 +618,50 @@ export async function buildSessionDiagnosticsReport(options: SessionDiagnosticsO
         })
     });
     const efficiency = options.includeEfficiency ? buildEfficiencySummary(options.codexHome, liveResult.status) : null;
+    const { native, linkedGoals, hasNativeChatgptEvidence } = resolveNativeContext({
+        codexHome: options.codexHome,
+        routerLog: options.routerLog,
+        requestedId: options.id,
+        resolvedNativeParentId,
+        chatgptBindings,
+        threads,
+        acpPins,
+        xacpxEvidence
+    });
+    const { rootSessionId, isMatchedByThreadId, clientSurface } = resolveRootIdentity({
+        requestedId: options.id,
+        native,
+        hasNativeChatgptEvidence,
+        resolvedNativeParentId,
+        threads,
+        acpPins,
+        chatgptBindings
+    });
+    const nativeSession = serializeNativeSession(native);
 
-    const native =
-        threads.length === 0 && options.id.startsWith("native:")
-            ? readNativeSessionEvidence(options.routerLog).find((session) => session.id === options.id)
-            : undefined;
-    const pinRootId =
-        acpPins.map((pin) => extractCoordinatorThreadId(pin.parentSessionId)).find((id): id is string => id !== null) ??
-        acpPins[0]?.sessionId ??
-        null;
-    const childPinThreadIds = new Set(
-        acpPins
-            .filter((pin) => extractCoordinatorThreadId(pin.parentSessionId) !== null)
-            .flatMap((pin) => (pin.acpSessionId ? [pin.sessionId, pin.acpSessionId] : [pin.sessionId]))
-    );
-    const rootThread =
-        threads.find((thread) => thread.parentId === null && !childPinThreadIds.has(thread.id)) ?? threads.find((thread) => thread.parentId === null);
-    const rootSessionId = rootThread?.sessionId ?? rootThread?.id ?? threads[0]?.sessionId ?? native?.id ?? pinRootId;
-    const isMatchedByThreadId = rootSessionId !== null && options.id !== rootSessionId;
-    const clientSurface = rootThread?.clientSurface ?? native?.clientSurface ?? null;
-
-    const allEvents = sessionRouterEvents(threads, rows);
+    const allEvents = sessionRouterEvents(threads, standalonePins, rows);
     const events = options.threadId ? allEvents.filter((event) => event.thread === options.threadId) : allEvents;
     const allItems: SessionThreadItem[] = threads.flatMap((thread) => (thread.items ?? []).map((item) => ({ ...item, threadId: thread.id })));
     const items = options.threadId ? allItems.filter((item) => item.threadId === options.threadId) : allItems;
 
     return {
         schema: SESSION_DIAGNOSTICS_SCHEMA,
-        found: threads.length > 0 || native !== undefined || acpPins.length > 0,
+        found:
+            threads.length > 0 ||
+            native !== undefined ||
+            acpPins.length > 0 ||
+            xacpxEvidence.delegatedTasks.length > 0 ||
+            xacpxEvidence.peerRequests.length > 0 ||
+            hasNativeChatgptEvidence,
         requestedId: options.id,
         rootSessionId,
         matchedByThreadId: isMatchedByThreadId,
         clientSurface,
-        ...(native && {
-            nativeSession: {
-                startedAt: native.startedAt,
-                lastObservedAt: native.lastObservedAt,
-                endedAt: native.endedAt,
-                model: native.model,
-                workspace: native.workspace
-            }
-        }),
+        ...(nativeSession && { nativeSession }),
         ...(acpPins.length > 0 && { acpPins }),
+        ...(xacpxEvidence.delegatedTasks.length > 0 && { delegatedTasks: xacpxEvidence.delegatedTasks }),
+        ...(xacpxEvidence.peerRequests.length > 0 && { peerRequests: xacpxEvidence.peerRequests }),
+        ...(linkedGoals.length > 0 && { linkedGoals }),
         threads,
         router,
         logs: readLogSummaries(options.codexHome),

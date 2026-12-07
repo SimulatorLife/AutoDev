@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { parseChatgptConversationReference as parse } from "../src/usage/chatgpt-conversation-reference.ts";
+import { extractCoordinatorThreadId } from "../src/diagnostics/acp-pins.ts";
+import { isChatgptConversationLookup, parseChatgptConversationReference as parse } from "../src/usage/chatgpt-conversation-reference.ts";
 
 const UUID = "6a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
 
@@ -38,4 +39,18 @@ test("leaves ordinary session ids and digests to exact lookup", () => {
     assert.equal(parse("native:chatgpt:0123456789abcdef01234567"), null);
     assert.equal(parse("session-fixture-a"), null);
     assert.equal(parse(""), null);
+});
+
+test("ChatGPT lookup validation accepts verified native digests and managed UUIDs only", () => {
+    assert.equal(isChatgptConversationLookup({ status: "resolved", sessionId: "native:chatgpt:0123456789abcdef01234567" }), true);
+    assert.equal(isChatgptConversationLookup({ status: "resolved", sessionId: UUID }), true);
+    assert.equal(isChatgptConversationLookup({ status: "resolved", sessionId: "untrusted" }), false);
+    assert.equal(isChatgptConversationLookup({ status: "unresolved" }), true);
+    assert.equal(isChatgptConversationLookup({ status: "conflict" }), true);
+});
+
+test("extractCoordinatorThreadId extracts native:chatgpt digest from unbound coordinator handles", () => {
+    const digest = "9c8588db9b39cd239509826c";
+    assert.equal(extractCoordinatorThreadId(`chatgpt:orchestrator:AutoDev:conversation-${digest}`), `native:chatgpt:${digest}`);
+    assert.equal(extractCoordinatorThreadId("chatgpt:orchestrator:AutoDev:jB-se0R9fFtLm_NvWrtnPcZx"), null);
 });

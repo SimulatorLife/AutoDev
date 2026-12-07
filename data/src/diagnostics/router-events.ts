@@ -454,3 +454,74 @@ export function summarizeRouter(
         ...(shouldIncludeEvents && { events: mine })
     };
 }
+
+/**
+Exact router events for a delegated ACP session pin that has no Codex rollout
+file (for example Antigravity, Claude, Copilot, or MiniMax ACP workers).
+*/
+export function routerEventsForPin(pin: AcpPinRecord, rows: readonly SessionRouterEventRow[]): SessionRouterEventRow[] {
+    return rows.filter(
+        (row) => row.thread !== null && (row.thread === pin.sessionId || (pin.acpSessionId !== null && row.thread === pin.acpSessionId))
+    );
+}
+
+/**
+Summarize exact router events recorded for an ACP session pin without a rollout.
+*/
+export function summarizeRouterForPin(pin: AcpPinRecord, rows: readonly SessionRouterEventRow[], shouldIncludeEvents: boolean): SessionRouterSummary {
+    const mine = routerEventsForPin(pin, rows);
+    if (mine.length === 0) {
+        return {
+            thread: pin.sessionId,
+            model: pin.model,
+            matchedBy: "acp-pin",
+            pinSessionId: pin.sessionId,
+            pinRole: pin.role,
+            pinTransport: pin.transport,
+            requests: 0,
+            byProvider: {},
+            failures: [],
+            providerSequence: [pin.provider],
+            modelSequence: [pin.model],
+            ...(shouldIncludeEvents && { events: [] })
+        };
+    }
+    const accumulator: RouterSummaryAccumulator = {
+        requests: new Set<string>(),
+        providerSequence: [],
+        modelSequence: [],
+        byProvider: {},
+        failures: [],
+        skipped: [],
+        retries: 0,
+        exhaustionWaitCount: 0,
+        exhaustionWaitMs: 0,
+        transportErrors: 0
+    };
+    for (const row of mine) recordRouterEvent(row, accumulator);
+    return {
+        thread: pin.sessionId,
+        model: pin.model,
+        matchedBy: "thread",
+        pinSessionId: pin.sessionId,
+        pinRole: pin.role,
+        pinTransport: pin.transport,
+        requests: accumulator.requests.size,
+        byProvider: accumulator.byProvider,
+        failures: accumulator.failures,
+        providerSequence: accumulator.providerSequence.length > 0 ? accumulator.providerSequence : [pin.provider],
+        modelSequence: accumulator.modelSequence.length > 0 ? accumulator.modelSequence : [pin.model],
+        ...(accumulator.skipped.length > 0 && { skipped: accumulator.skipped }),
+        ...(accumulator.retries > 0 && { retries: accumulator.retries }),
+        ...(accumulator.exhaustionWaitCount > 0 && {
+            exhaustionWaits: {
+                count: accumulator.exhaustionWaitCount,
+                totalMs: accumulator.exhaustionWaitMs
+            }
+        }),
+        ...(accumulator.transportErrors > 0 && {
+            transportErrors: accumulator.transportErrors
+        }),
+        ...(shouldIncludeEvents && { events: mine })
+    };
+}

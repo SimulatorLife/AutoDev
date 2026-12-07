@@ -17,6 +17,12 @@ import { enrollFocusedChatgptTab } from "../mcp/chatgpt-browser-continuation.ts"
 import { type BrowserTabEnrollmentView, createBrowserEnrollmentStore, toBrowserTabEnrollmentView } from "../mcp/chatgpt-browser-enrollments.ts";
 import { createOpenCliChatgptTabDriver } from "../mcp/chatgpt-browser-turns.ts";
 import {
+    createChatgptConversationAliasStore,
+    diagnosticsVerificationPrompt,
+    type VerifiedChatgptConversationAlias,
+    verifyFocusedChatgptConversation
+} from "../mcp/chatgpt-conversation-aliases.ts";
+import {
     applyGatewayOperatorGoalAction,
     type GatewayOperatorGoal,
     listGatewayOperatorGoalProbes,
@@ -31,9 +37,17 @@ import {
     toBindingView
 } from "../mcp/external-workspace-state.ts";
 import { mcpGatewayDirectory } from "../shared/local-admission.ts";
+import { nativeSessionIdentity } from "../shared/native-session-observation.ts";
 import { isChoice, unsupportedChoice } from "./command-choice.ts";
 
-export const GATEWAY_COMMANDS = ["check-tasks", "check-tools", "check-xacpx", "external", "goals", "goal-tabs"] as const;
+export const GATEWAY_COMMANDS = ["check-tasks", "check-tools", "check-xacpx", "conversations", "external", "goals", "goal-tabs"] as const;
+
+export const CONVERSATIONS_SUBCOMMANDS = ["list", "verify"] as const;
+
+export const CONVERSATIONS_SUBCOMMAND_USAGE: Readonly<Record<(typeof CONVERSATIONS_SUBCOMMANDS)[number], string>> = {
+    list: "conversations list",
+    verify: "conversations verify [--conversation <uuid>]   (read-only diagnostics identity; does not enable /goal continuation)"
+};
 
 export const GOAL_TABS_SUBCOMMANDS = ["list", "enroll", "revoke"] as const;
 
@@ -102,6 +116,24 @@ export interface GatewayCommandBackend {
     goalTabsList?(): readonly BrowserTabEnrollmentView[];
     goalTabsEnroll?(): Promise<{ readonly enrollment: BrowserTabEnrollmentView; readonly submitted: boolean }>;
     goalTabsRevoke?(enrollmentId: string, reason: string): BrowserTabEnrollmentView | null;
+    conversationsList?(): readonly (VerifiedChatgptConversationAlias & { readonly sessionId: string | null })[];
+    conversationsVerify?(options: { readonly conversationId?: string | undefined }): Promise<
+        | {
+              readonly mode: "manual";
+              readonly verificationId: string;
+              readonly browserConversationId: string;
+              readonly challenge: string;
+              readonly expiresAt: string;
+              readonly prompt: string;
+          }
+        | {
+              readonly mode: "focused_tab";
+              readonly verificationId: string;
+              readonly browserConversationId: string;
+              readonly expiresAt: string;
+              readonly submitted: boolean;
+          }
+    >;
     goalsAction?(action: ChatgptGoalOperatorAction): {
         readonly recordKey: string;
         readonly revision: number;
@@ -171,8 +203,82 @@ const defaultGatewayBackend: GatewayCommandBackend = {
                 .catch(() => {});
         }
         return revoked && toBrowserTabEnrollmentView(revoked);
+    },
+    conversationsList: () =>
+        createChatgptConversationAliasStore(mcpGatewayDirectory(runtimeHome()))
+            .list()
+            .map((entry) => ({
+                ...entry,
+                sessionId: nativeSessionIdentity({ client: "chatgpt", sessionId: entry.conversationKey })
+            })),
+    conversationsVerify: async ({ conversationId }) => {
+        const aliases = createChatgptConversationAliasStore(mcpGatewayDirectory(runtimeHome()));
+        if (conversationId !== undefined) {
+            const verification = aliases.beginVerification(conversationId);
+            return {
+                mode: "manual" as const,
+                ...verification,
+                prompt: diagnosticsVerificationPrompt(verification.challenge)
+            };
+        }
+        const driver = createOpenCliChatgptTabDriver();
+        const result = await verifyFocusedChatgptConversation({ aliases, driver });
+        return {
+            mode: "focused_tab" as const,
+            ...result
+        };
     }
 };
+
+async function dispatchConversationsCommand(arguments_: readonly string[], backend: GatewayCommandBackend): Promise<number> {
+    const [subcommand, ...rest] = arguments_;
+    if (!subcommand || !isChoice(subcommand, CONVERSATIONS_SUBCOMMANDS)) {
+        throw unsupportedChoice("gateway conversations subcommand", subcommand ?? "", CONVERSATIONS_SUBCOMMANDS);
+    }
+    if (subcommand === "list") {
+        if (rest.length > 0) throw new ConfigError("gateway conversations list does not accept arguments");
+        const conversations = (backend.conversationsList ?? defaultGatewayBackend.conversationsList!)();
+        writeLine(JSON.stringify({ ok: true, conversations }, null, 2));
+        return 0;
+    }
+    let conversationId: string | undefined;
+    for (let index = 0; index < rest.length; index += 2) {
+        const [flag, value] = [rest[index], rest[index + 1]];
+        if (flag !== "--conversation" || value === undefined) {
+            throw new ConfigError(`Unsupported or incomplete flag for gateway conversations verify: ${flag ?? ""}`);
+        }
+        conversationId = value;
+    }
+    const result = await (backend.conversationsVerify ?? defaultGatewayBackend.conversationsVerify!)({ conversationId });
+    if (result.mode === "manual") {
+        writeLine(
+            JSON.stringify(
+                {
+                    ok: true,
+                    ...result,
+                    next: "Send the prompt above once in that ChatGPT conversation to verify its read-only diagnostics identity (does not enroll the tab for /goal continuation)."
+                },
+                null,
+                2
+            )
+        );
+        return 0;
+    }
+    writeLine(
+        JSON.stringify(
+            {
+                ok: result.submitted,
+                ...result,
+                next: result.submitted
+                    ? "The read-only verification challenge was submitted and the browser tab was immediately unbound; the alias is recorded once ChatGPT confirms it via workspace__get_goal."
+                    : "The verification prompt could not be submitted; the browser tab was unbound."
+            },
+            null,
+            2
+        )
+    );
+    return result.submitted ? 0 : 1;
+}
 
 async function dispatchGoalTabsCommand(arguments_: readonly string[], backend: GatewayCommandBackend): Promise<number> {
     const [subcommand, ...rest] = arguments_;
@@ -419,6 +525,9 @@ export function dispatchGatewayCommand(
     backend: GatewayCommandBackend = defaultGatewayBackend
 ): Promise<number> {
     if (!isChoice(command, GATEWAY_COMMANDS)) throw unsupportedChoice("gateway command", command, GATEWAY_COMMANDS);
+    if (command === "conversations") {
+        return dispatchConversationsCommand(arguments_, backend);
+    }
     if (command === "external") {
         return Promise.resolve(dispatchExternalCommand(arguments_, backend));
     }

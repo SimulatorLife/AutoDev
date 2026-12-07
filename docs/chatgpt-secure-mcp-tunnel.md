@@ -48,7 +48,7 @@ When required checks fail or become stale, retain the goal and remaining work. I
 
 A caller-requested `blocked` status needs a concrete external or approval obstacle: `blockerEvidence` supplies a kind, attempted recovery and required external action. A native ChatGPT quota report needs `stopMessage`; the gateway cannot independently observe that account's quota. A premature blocked request instead commits an open recovery checkpoint and returns `recoveryRequired` and the resulting `goalStatus`. Reported external evidence is not independently verified. A fresh, distinct, goal-owned workspace mutation after a failed check resets the repeated-failure streak; duplicate or unrelated edits do not. An unchanged sequence of failures still trips the existing circuit breaker. Only a verified completion sets progress to 100%; all other progress is capped at 99%.
 
-The enrolled-tab coordinator or user-confirmed continuation uses the same persisted goal, revision fences and original budget for remediation. An unqualified tab cannot receive unattended follow-ups; this does not authorize a replacement transport or automatic replay of uncertain work.
+The enrolled-tab coordinator or user-confirmed continuation uses the same persisted goal, revision fences and original budget for remediation. The enrolled coordinator polls a completed turn while delegated work or commands remain active, persists its wait observation, and retries after settlement even across a coordinator restart. It rechecks activity and the goal/claim/enrollment before submission; a wait neither consumes the turn nor spends continuation budget. Definite tab closure or confirmed failure to submit persists a transport blocker without charging a continuation. Unknown delivery still requires reconciliation. An unqualified tab cannot receive unattended follow-ups; this does not authorize a replacement transport or automatic replay of uncertain work.
 
 ### User-confirmed goal continuation
 
@@ -246,6 +246,18 @@ After the repository dependencies are installed, run `AUTODEV_TEST_SUPERGATEWAY=
 - authorized filesystem mutations (`write_file`, `edit_file`, `create_directory`) under writable roles and strict write denial under read-only roles, with workspace/symlink/secret confinement and truthful tool annotations;
 - end-to-end `xacpx` child delegation scoped to the calling conversation (`_meta["openai/session"]`), task watching/listing/messaging/cancellation, delegated role isolation (read-only vs. writable child permissions), role-escalation denial, workspace-escape denial, and cross-session coordinator isolation;
 - Seatbelt-confined LSP and CocoIndex semantic search plus authenticated remote documentation MCPs with credential isolation.
+
+## Session registration, identity verification and diagnostics
+
+Every authenticated ChatGPT web conversation calling AutoDev through the tunnel automatically registers as a first-class observed native session (`native:chatgpt:<24-hex-digest>` derived from `_meta["openai/session"]`) in ordinary Chat mode without `/goal`, Work mode, subagent delegation, or browser enrollment. Direct MCP tool calls (including denied or failed calls) emit redacted OpenTelemetry spans attributed to that session ID, workspace switches archive prior bindings in `external-workspaces.json` (`history`, omitting grant tokens) so historical XACPX coordinator handles remain joinable, and `browser-turn-history.json` retains content-free terminal browser turn timings when observed.
+
+**Platform identity boundary:** OpenAI's ChatGPT MCP connector sends only anonymized `_meta["openai/session"]` metadata and never exposes the browser URL UUID (`https://chatgpt.com/c/<uuid>`) to the MCP server or cross-origin widget sandbox. AutoDev therefore keeps browser UUID lookup strictly verified and never guesses by timestamp, workspace proximity, or prompt text:
+
+- **Durable alias store:** Verified `(browserConversationId, conversationKey)` pairs persist in `$CODEX_HOME/mcp-gateway/conversation-aliases.json` (mode `0600`, up to 1,024 entries, automatically backfilled from verified `goals/browser-tabs.json` records on gateway startup). Closing, reloading, or revoking a browser tab or switching workspaces never erases a verified historical alias.
+- **Diagnostics-only verification (separate from `/goal`):** Operators can verify a ChatGPT browser UUID for read-only diagnostics without enrolling the tab for `/goal` continuation or granting browser/workspace mutations:
+  - **Console:** Open `/usage?sessionId=<uuid>` (or paste the `https://chatgpt.com/c/<uuid>` URL into Global Search or Usage) and click **Verify conversation identity** to generate a single-use `[AutoDev session verification]` prompt via `POST /control/mcp-gateway/conversation-verification`.
+  - **CLI:** Run `pnpm autodev -- gateway conversations verify --conversation <uuid>` (submits the single-use challenge to the matching focused tab and immediately unbinds it) or list retained aliases with `pnpm autodev -- gateway conversations list`.
+- **Diagnostics inspection:** Query by bare UUID, canonical `https://chatgpt.com/c/<uuid>` URL, or internal `native:chatgpt:<digest>` ID in the Console (`/usage?sessionId=...`) or CLI (`pnpm autodev -- diagnostics <uuid|url|native:chatgpt:...>`). Direct MCP activity, delegated XACPX tasks, peer requests, ACP child pins, child Router requests, and measured delegated child tokens/cost are reported separately while unobserved native ChatGPT host tokens, cost, and transcripts remain explicitly `Not observed`.
 
 ## Console controls
 

@@ -8,6 +8,7 @@ import test from "node:test";
 import { didHandleControlApiDiagnosticsRequest, setControlApiDiagnosticsRouterStatusSource } from "../src/control-api/diagnostics.ts";
 import { didHandleControlApiRequest, setControlApiDiagnosticsHandler } from "../src/control-api/request-handler.ts";
 import { createBrowserEnrollmentStore } from "../src/mcp/chatgpt-browser-enrollments.ts";
+import { createChatgptConversationAliasStore } from "../src/mcp/chatgpt-conversation-aliases.ts";
 import { mcpGatewayDirectory } from "../src/shared/local-admission.ts";
 import { chatgptConversationDigest } from "../src/shared/native-session-observation.ts";
 import { makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
@@ -352,6 +353,45 @@ test("the live router status is read in-process, not over loopback", async () =>
         assert.equal(live?.router.canonicalLiveCount, 3);
     } finally {
         setControlApiDiagnosticsRouterStatusSource(null);
+        cleanup();
+    }
+});
+
+test("ChatGPT lookup uses durable verified aliases independently of goal-tab enrollments and supports managed OpenCLI mappings", async () => {
+    const { codexHome, cleanup } = fixture();
+    try {
+        const lookup = (uuid: string) => withToken(() => call(`${CHATGPT_LOOKUP}?conversationId=${uuid}`, codexHome));
+        const gatewayDir = mcpGatewayDirectory(codexHome);
+        const aliases = createChatgptConversationAliasStore(gatewayDir);
+        const key = chatgptConversationDigest("ordinary-chatgpt-session-identity");
+
+        // Diagnostics-only challenge verification persists an alias without creating any goal-tab enrollment.
+        const verification = aliases.beginVerification(BROWSER_A);
+        assert.deepEqual(responseBody(await lookup(BROWSER_A)), { status: "unresolved" });
+        const confirmed = aliases.confirmVerification(verification.challenge, { conversationKey: key, role: "orchestrator" });
+        assert.ok(confirmed);
+        assert.equal(confirmed.provenance, "diagnostics_verification");
+        assert.deepEqual(responseBody(await lookup(BROWSER_A)), { status: "resolved", sessionId: `native:chatgpt:${key}` });
+        assert.equal(createBrowserEnrollmentStore(path.join(gatewayDir, "goals")).list().length, 0);
+
+        // Verified managed OpenCLI ChatGPT conversation mappings also resolve cleanly.
+        const runDir = path.join(codexHome, "run");
+        mkdirSync(runDir, { recursive: true, mode: 0o700 });
+        const managedSessionId = "01a1b8f6-4440-7213-aec6-9d0f72acb3a7";
+        writeFileSync(
+            path.join(runDir, "opencli-conversations.json"),
+            JSON.stringify({
+                schema: "autodev-opencli-conversations-v1",
+                entries: [[`chatgpt:${managedSessionId}:${"b".repeat(64)}`, BROWSER_B]]
+            }),
+            { mode: 0o600 }
+        );
+        assert.deepEqual(responseBody(await lookup(BROWSER_B)), { status: "resolved", sessionId: managedSessionId });
+
+        // Corrupt alias store fails closed with 503 unavailable rather than unresolved.
+        writeFileSync(path.join(gatewayDir, "conversation-aliases.json"), "{invalid", { mode: 0o600 });
+        assert.equal((await lookup(BROWSER_A)).statusCode, 503);
+    } finally {
         cleanup();
     }
 });

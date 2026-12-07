@@ -574,6 +574,7 @@ export const chatgptGoalLookupOutputSchema = z.strictObject({
     remainingBudget: goalRemainingBudgetSchema.optional(),
     continuationTransport: z.enum(["unqualified", "enrolled_browser_tab"]),
     userConfirmedContinuation: z.enum(["configured", "unavailable"]),
+    identityVerified: z.boolean().optional(),
     /**
   The conversation's `/goal` request held for browser tab verification, or
   the activation outcome when this call presented the enrollment challenge.
@@ -910,14 +911,14 @@ export interface ChatgptGoalStore {
         readonly settlementToken?: string;
     };
     /**
-  Pause an open goal because the human stopped a response in its enrolled
-  browser tab. Revision-fenced; never touches an in-flight dispatch (settle it
-  first).
+  Record a definite browser stop or transport loss for an active goal.
+  Revision-fenced; never touches an in-flight dispatch (settle it first).
   */
-    pauseForBrowserStop(
+    stopForBrowserEvent(
         binding: ChatgptGoalScope,
         stop: {
             readonly expectedRevision: number;
+            readonly code: "browser_turn_cancelled" | "transport_unavailable";
             readonly message: string;
             readonly now?: number;
         }
@@ -1641,7 +1642,7 @@ function continuationSettlementStop(
         status: "blocked",
         reason: {
             code: "transport_unavailable",
-            message: "The widget reported that ChatGPT rejected the continuation. Resolve the host rejection before resuming.",
+            message: "The continuation transport did not submit the message. Resolve the host or composer refusal before resuming.",
             recordedAt: new Date(now).toISOString()
         }
     };
@@ -2470,8 +2471,8 @@ export function createChatgptGoalStore(
                                   reason: stopMessage ?? `Reconciled as ${reconcileOutcome} on update`
                               })
                             : current.goal;
-                    const recoveryRequired = callerBlockNeedsRecovery(reconciledGoal, input);
-                    const requestedStatus = recoveryRequired ? "open" : (patch.status ?? current.goal.status);
+                    const isRecoveryRequired = callerBlockNeedsRecovery(reconciledGoal, input);
+                    const requestedStatus = isRecoveryRequired ? "open" : (patch.status ?? current.goal.status);
                     const isStopped = current.goal.status === "paused" || current.goal.status === "blocked";
                     const isReopening = current.goal.status !== "open" && requestedStatus === "open";
                     if (isReopening) {
@@ -2498,9 +2499,13 @@ export function createChatgptGoalStore(
                             verifiedChecks: invalidateGoalChecks(current.goal.verifiedChecks, nowIso)
                         }),
                         status: requestedStatus,
-                        ...(recoveryRequired && {
+                        ...(isRecoveryRequired && {
                             continuationRequest: "requested",
-                            progressSummary: `Recovery required: ${(patch.progressSummary ?? stopMessage ?? current.goal.progressSummary).replace(/^Recovery required: /u, "")}`.slice(0, 500)
+                            progressSummary:
+                                `Recovery required: ${(patch.progressSummary ?? stopMessage ?? current.goal.progressSummary).replace(/^Recovery required: /u, "")}`.slice(
+                                    0,
+                                    500
+                                )
                         }),
                         observedUsage:
                             isReopening && isStopped ? { ...nextObservedUsage, consecutiveNoProgress: 0, consecutiveFailures: 0 } : nextObservedUsage,
@@ -2542,7 +2547,7 @@ export function createChatgptGoalStore(
                         }),
                         ...(completionHeldBy && { completionHeldBy }),
                         ...(input.status === "blocked" && { goalStatus: goal.status, stopReason: goal.stopReason }),
-                        ...(recoveryRequired && { recoveryRequired: RECOVERY_REQUIRED_MESSAGE })
+                        ...(isRecoveryRequired && { recoveryRequired: RECOVERY_REQUIRED_MESSAGE })
                     };
                     return {
                         record: {
@@ -2733,8 +2738,8 @@ export function createChatgptGoalStore(
                         // is a remediation attempt, not another identical retry.
                         observedUsage:
                             isNewOperation &&
-                            !v2.goal.verifiedChecks.some(
-                                (check) => check.outcome === "failed" && !isGoalCheckStale(check) && check.observedAt >= timestamp
+                            v2.goal.verifiedChecks.every(
+                                (check) => !(check.outcome === "failed" && !isGoalCheckStale(check) && check.observedAt >= timestamp)
                             )
                                 ? { ...v2.goal.observedUsage, consecutiveFailures: 0 }
                                 : v2.goal.observedUsage
@@ -3052,7 +3057,7 @@ export function createChatgptGoalStore(
             });
         },
 
-        pauseForBrowserStop(binding, { expectedRevision, message, now = Date.now() }) {
+        stopForBrowserEvent(binding, { expectedRevision, code, message, now = Date.now() }) {
             const { conversation, scope } = goalBindingDigests(binding);
             return withWriteLock(() => {
                 const { v2 } = inspectStore(conversation, scope);
@@ -3067,11 +3072,12 @@ export function createChatgptGoalStore(
                 }
                 const revision = Math.min(v2.revision + 1, Number.MAX_SAFE_INTEGER);
                 const stopReason: ChatgptGoalStopReason = {
-                    code: "browser_turn_cancelled",
+                    code,
                     message: message.slice(0, 300),
                     recordedAt: new Date(now).toISOString()
                 };
-                write({ ...v2, revision, goal: stopGoalBeforeDispatch(v2.goal, "paused", stopReason, now, revision) });
+                const status = code === "browser_turn_cancelled" ? "paused" : "blocked";
+                write({ ...v2, revision, goal: stopGoalBeforeDispatch(v2.goal, status, stopReason, now, revision) });
                 return { stopped: true, revision };
             });
         },

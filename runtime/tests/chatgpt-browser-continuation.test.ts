@@ -341,6 +341,7 @@ function harness() {
     const metadata: unknown[] = [];
     const decisions: string[] = [];
     let activity: WorkspaceScopeActivity = { busy: false };
+    const queuedActivity: WorkspaceScopeActivity[] = [];
     const coordinator = () =>
         createBrowserContinuationCoordinator({
             goals,
@@ -349,7 +350,7 @@ function harness() {
             resolveScope: (key) => (bindings.has(key) ? (scopes.get(key) ?? null) : null),
             inspectActivity: (_scope, meta) => {
                 metadata.push(meta);
-                return activity;
+                return queuedActivity.shift() ?? activity;
             },
             conversationMetadata: (identity) => ({ "openai/session": identity }),
             record: (event) => {
@@ -402,6 +403,7 @@ function harness() {
         coordinator,
         addTab,
         completeTurn,
+        queuedActivity,
         setActivity: (next: WorkspaceScopeActivity) => {
             activity = next;
         }
@@ -422,7 +424,7 @@ test("a completed turn receives exactly one continuation, delivery is observed a
     assert.equal(attempt?.status, "claimed");
     assert.equal(attempt?.mode, "automatic");
     assert.ok(tab.sent[0]!.includes(attempt.dispatchId));
-    assert.deepEqual(h.metadata, [{ "openai/session": "raw-session-alpha" }]);
+    assert.deepEqual(h.metadata, [{ "openai/session": "raw-session-alpha" }, { "openai/session": "raw-session-alpha" }]);
 
     // The page has not yet accepted the prompt: no resend, no settlement.
     await coordinator.tick();
@@ -492,6 +494,62 @@ test("human drafts, active work and unavailable bindings hold the continuation w
     assert.deepEqual(h.decisions, ["human_activity", "human_activity", "work_active", "work_active", "binding_unavailable", "observation_failed"]);
 });
 
+test("a settled native turn resumes after its delegated work finishes, including a coordinator restart", async () => {
+    const h = harness();
+    using _root = h.root;
+    setGoal(h.goals, SCOPE_A);
+    const tab = h.addTab("autodev-goal-00000000000a", BROWSER_A);
+    verify(h.enrollments, BROWSER_A, SCOPE_A, "autodev-goal-00000000000a");
+    const initial = h.goals.get(SCOPE_A);
+    h.setActivity({ busy: true, summary: "Delegated task running" });
+    await h.coordinator().tick();
+    assert.equal(tab.sent.length, 0);
+    assert.equal(h.enrollments.list()[0]?.observation?.decision, "work_active");
+    assert.equal(h.enrollments.list()[0]?.lastContinuedTurnKey, null);
+    assert.deepEqual(h.goals.get(SCOPE_A), initial);
+
+    // Recreate the coordinator from the same durable store. No model tool
+    // request, new user turn, or new readiness key is required.
+    const restarted = h.coordinator();
+    await restarted.tick();
+    assert.equal(tab.sent.length, 0);
+    h.setActivity({ busy: false });
+    h.clock.now += 2000;
+    tab.state = { ...tab.state, observedAt: h.clock.now };
+    await restarted.tick();
+    assert.equal(tab.sent.length, 1);
+    assert.equal(h.goals.get(SCOPE_A).goal?.inFlightDispatch?.mode, "automatic");
+    await restarted.tick();
+    assert.equal(tab.sent.length, 1);
+    h.completeTurn(tab, "prompt-2");
+    await restarted.tick();
+    assert.equal(h.goals.get(SCOPE_A).goal?.observedUsage.continuationsDispatched, 1);
+});
+
+test("work admitted during reservation defers the same turn until it settles", async () => {
+    const h = harness();
+    using _root = h.root;
+    setGoal(h.goals, SCOPE_A);
+    const tab = h.addTab("autodev-goal-00000000000a", BROWSER_A);
+    verify(h.enrollments, BROWSER_A, SCOPE_A, "autodev-goal-00000000000a");
+    h.queuedActivity.push({ busy: false }, { busy: true, summary: "Delegated task admitted during reservation" });
+    h.setActivity({ busy: true });
+    const coordinator = h.coordinator();
+    await coordinator.tick();
+    assert.equal(tab.sent.length, 0);
+    assert.equal(h.goals.get(SCOPE_A).goal?.inFlightDispatch, null);
+    assert.equal(h.goals.get(SCOPE_A).goal?.observedUsage.continuationsDispatched, 0);
+    assert.equal(h.enrollments.list()[0]?.lastContinuedTurnKey, null);
+    await coordinator.tick();
+    assert.equal(tab.sent.length, 0);
+
+    h.setActivity({ busy: false });
+    await coordinator.tick();
+    assert.equal(tab.sent.length, 1);
+    await coordinator.tick();
+    assert.equal(tab.sent.length, 1);
+});
+
 test("a stopped turn pauses the goal once; a turn without a final response only waits", async () => {
     const h = harness();
     using _root = h.root;
@@ -558,7 +616,10 @@ test("a closed tab revokes its enrollment once; an unreachable bridge does not",
         observation: { decision: "tab_closed", lifecycle: null, reason: BROWSER_TAB_CLOSED_REASON }
     });
     assert.deepEqual(h.decisions, ["observation_failed", "tab_closed"]);
-    assert.equal(h.goals.get(SCOPE_A).goal?.status, "open");
+    assert.partialDeepStrictEqual(h.goals.get(SCOPE_A).goal, {
+        status: "blocked",
+        stopReason: { code: "transport_unavailable" }
+    });
     assert.deepEqual(tab.sent, []);
 });
 
@@ -625,8 +686,12 @@ test("a submission the composer refused is released without charging the budget"
         if (sendResult === false) {
             // A definite refusal is released at once.
             assert.equal(goal?.inFlightDispatch, null);
-            assert.equal(goal?.recentDispatches.at(-1)?.status, "cancelled");
+            assert.equal(goal?.recentDispatches.at(-1)?.status, "denied");
             assert.equal(goal?.observedUsage.continuationsDispatched, 0);
+            assert.partialDeepStrictEqual(goal, {
+                status: "blocked",
+                stopReason: { code: "transport_unavailable" }
+            });
         } else {
             // An exception leaves the outcome unknown until the window passes.
             assert.equal(goal?.inFlightDispatch?.status, "claimed");

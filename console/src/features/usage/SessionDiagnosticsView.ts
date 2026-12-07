@@ -18,7 +18,11 @@ import {
     type AcpPinRecord,
     compareStrings,
     formatClientSurface,
+    type NativeObservedTurn,
+    type SessionDelegatedTaskEvidence,
     type SessionDiagnosticsReport,
+    type SessionLinkedGoalEvidence,
+    type SessionPeerRequestEvidence,
     type SessionRouterEventRow,
     type SessionRouterSummary,
     type SessionThreadItem,
@@ -104,12 +108,41 @@ export interface SessionDiagnosticsFailure {
     readonly message: string;
 }
 
+export interface SessionChildUsageEntry {
+    readonly sessionId: string;
+    readonly role: string | null;
+    readonly provider: string | null;
+    readonly model: string | null;
+    readonly available: boolean;
+    readonly partial: boolean;
+    readonly spanCount: number | null;
+    readonly modelRequests: number | null;
+    readonly inputTokens: number | null;
+    readonly outputTokens: number | null;
+    readonly cacheReadInputTokens: number | null;
+    readonly estimatedCostUsd: number | null;
+}
+
+export interface SessionChildUsageSummary {
+    readonly totalChildren: number;
+    readonly observedChildren: number;
+    readonly unavailableChildren: number;
+    readonly partial: boolean;
+    readonly modelRequests: number | null;
+    readonly inputTokens: number | null;
+    readonly outputTokens: number | null;
+    readonly cacheReadInputTokens: number | null;
+    readonly estimatedCostUsd: number | null;
+    readonly children: readonly SessionChildUsageEntry[];
+}
+
 export interface SessionDiagnosticsViewProperties {
     readonly state: SessionDiagnosticsViewState;
     readonly report: SessionDiagnosticsReport | null;
     readonly diagnosticsFailure: SessionDiagnosticsFailure | null;
     readonly spans: UsageSessionEvidence | null;
     readonly spansFailure: SessionDiagnosticsFailure | null;
+    readonly childUsage?: SessionChildUsageSummary | null;
     readonly spanHrefFor: (offset: number) => string;
 }
 
@@ -603,9 +636,134 @@ function contextPromptToolStats(aggregates: SessionDiagnosticsReport["aggregates
     );
 }
 
+function childSessionHref(state: SessionDiagnosticsViewState, childSessionId: string, tab: "overview" | "spans" = "overview"): string {
+    return usageSessionHref({ ...state, sessionId: childSessionId }, { tab, spanOffset: 0, eventsOffset: 0, itemsOffset: 0 });
+}
+
+const FIRST_OBSERVED_LABEL = "First observed";
+const LAST_OBSERVED_LABEL = "Last observed";
+
+function renderNativeSummaryGrid(native: NonNullable<SessionDiagnosticsReport["nativeSession"]>): React.JSX.Element {
+    const workspaceValue =
+        native.workspaceHistory && native.workspaceHistory.length > 1
+            ? native.workspaceHistory.join(" → ")
+            : (native.workspace ?? NOT_OBSERVED_LABEL);
+    const firstObservedValue = native.firstObservedAt
+        ? React.createElement(InstantDisplay, { value: native.firstObservedAt, label: FIRST_OBSERVED_LABEL })
+        : NOT_OBSERVED_LABEL;
+    const lastObservedValue = React.createElement(InstantDisplay, { value: native.lastObservedAt, label: LAST_OBSERVED_LABEL });
+    return React.createElement(
+        DetailGrid,
+        { columns: 4 },
+        React.createElement(DetailValue, { label: "Model" }, native.model ?? NOT_OBSERVED_LABEL),
+        React.createElement(DetailValue, { label: "Workspace" }, workspaceValue),
+        React.createElement(DetailValue, { label: FIRST_OBSERVED_LABEL }, firstObservedValue),
+        React.createElement(DetailValue, { label: LAST_OBSERVED_LABEL }, lastObservedValue)
+    );
+}
+
+function renderDirectMcpActivityPanel(spans: UsageSessionEvidence | null, spansFailure: SessionDiagnosticsFailure | null): React.JSX.Element | null {
+    if (spansFailure !== null) {
+        return panel(
+            "Direct AutoDev MCP activity",
+            React.createElement("p", { className: CALLOUT_WARNING_CLASS, role: "status" }, spansFailure.message)
+        );
+    }
+    if (spans === null) return null;
+    const mcpSpans = spans.spans.filter((span) => span.operationName === "execute_tool");
+    if (mcpSpans.length === 0 && (spans.total ?? 0) === 0) {
+        return panel(
+            "Direct AutoDev MCP activity",
+            React.createElement("p", { className: MUTED_BODY_CLASS }, "No direct MCP tool call was recorded in the selected date range.")
+        );
+    }
+    const countsByTool: Record<string, number> = {};
+    let errorCount = 0;
+    for (const span of mcpSpans) {
+        const name = span.toolName ?? span.operationName;
+        countsByTool[name] = (countsByTool[name] ?? 0) + 1;
+        if (span.statusCode === "ERROR") errorCount += 1;
+    }
+    const totalCalls = spans.total ?? mcpSpans.length;
+    const isSampled = spans.partial || spans.hasMore || mcpSpans.length < totalCalls;
+    const topTools = chartData(countsByTool).slice(0, 10);
+    const callsCard = React.createElement(StatCard, {
+        title: "MCP tool calls",
+        value: count(totalCalls),
+        subtitle: isSampled ? `Top tools from ${count(mcpSpans.length)} loaded span(s)` : "In selected date range"
+    });
+    const errorsCard = React.createElement(StatCard, {
+        title: "MCP call errors",
+        value: count(errorCount),
+        subtitle: isSampled ? "In loaded span page" : "Failed or denied calls"
+    });
+    const distinctCard = React.createElement(StatCard, {
+        title: "Distinct tools",
+        value: count(Object.keys(countsByTool).length),
+        subtitle: "Observed MCP tools"
+    });
+    const statsGrid = React.createElement(StatGrid, { columns: 3 }, callsCard, errorsCard, distinctCard);
+    const toolsChart =
+        topTools.length > 0
+            ? React.createElement(BarChart, {
+                  data: topTools,
+                  label: "Direct MCP tools",
+                  notObservedMessage: "No direct MCP tool call was observed.",
+                  emptyMessage: "No direct MCP tool call was observed.",
+                  barClass: CHART_PALETTE.series3.bar
+              })
+            : null;
+    return panel("Direct AutoDev MCP activity", React.createElement("div", { className: PANEL_CONTENT_STACK_CLASS }, statsGrid, toolsChart));
+}
+
+function renderChildUsagePanel(childUsage: SessionChildUsageSummary | null | undefined): React.JSX.Element | null {
+    if (!childUsage || childUsage.totalChildren === 0) return null;
+    const scopeNote =
+        childUsage.unavailableChildren > 0 || childUsage.partial
+            ? `Observed ${childUsage.observedChildren}/${childUsage.totalChildren} delegated child session(s) in the selected date range${childUsage.partial ? " (partial)" : ""}. Native ChatGPT host tokens and cost remain unobserved.`
+            : `Measured across ${childUsage.observedChildren} delegated child session(s) in the selected date range. Native ChatGPT host tokens and cost remain unobserved.`;
+    const isTotalTokensObserved = childUsage.inputTokens !== null || childUsage.outputTokens !== null;
+    const totalTokens = isTotalTokensObserved ? (childUsage.inputTokens ?? 0) + (childUsage.outputTokens ?? 0) : null;
+    const cacheSubtitle = childUsage.cacheReadInputTokens === null ? "Cache reads not observed" : `${tokens(childUsage.cacheReadInputTokens)} cached`;
+    const totalSubtitle = totalTokens === null ? NOT_OBSERVED_LABEL : `${tokens(totalTokens)} total`;
+    const costValue = childUsage.estimatedCostUsd === null ? NOT_OBSERVED_LABEL : COST_FORMATTER.format(childUsage.estimatedCostUsd);
+    const requestsCard = React.createElement(StatCard, {
+        title: "Child model requests",
+        value: count(childUsage.modelRequests),
+        subtitle: `${count(childUsage.observedChildren)} child session(s)`
+    });
+    const inputCard = React.createElement(StatCard, {
+        title: "Child input tokens",
+        value: tokens(childUsage.inputTokens),
+        subtitle: cacheSubtitle
+    });
+    const outputCard = React.createElement(StatCard, {
+        title: "Child output tokens",
+        value: tokens(childUsage.outputTokens),
+        subtitle: totalSubtitle
+    });
+    const costCard = React.createElement(StatCard, {
+        title: "Child estimated cost",
+        value: costValue,
+        subtitle: "Excludes native host cost"
+    });
+    const statsGrid = React.createElement(StatGrid, { columns: 4 }, requestsCard, inputCard, outputCard, costCard);
+    return panel(
+        "Delegated child model usage",
+        React.createElement(
+            "div",
+            { className: PANEL_CONTENT_STACK_CLASS },
+            statsGrid,
+            React.createElement("p", { className: MUTED_META_CLASS }, scopeNote)
+        )
+    );
+}
+
 function renderOverview(
     report: SessionDiagnosticsReport,
     spans: UsageSessionEvidence | null,
+    spansFailure: SessionDiagnosticsFailure | null,
+    childUsage: SessionChildUsageSummary | null | undefined,
     state: SessionDiagnosticsViewState
 ): React.JSX.Element[] {
     const aggregates = report.aggregates;
@@ -617,14 +775,250 @@ function renderOverview(
     const turns = chartData(aggregates.turnsByOutcome);
 
     const acpPins = report.acpPins ?? [];
+    const delegatedTasks = report.delegatedTasks ?? [];
+    const peerRequests = report.peerRequests ?? [];
+    const linkedGoals = report.linkedGoals ?? [];
+    const childUsageById = new Map((childUsage?.children ?? []).map((entry) => [entry.sessionId, entry]));
     const sessionThreadColumns = threadColumns(state, report.router);
     const skillRows = sessionSkillUsage(report);
     const sessionSkillColumns = skillUsageColumns(state);
+    const isNativeWithoutRollouts = report.nativeSession !== undefined && report.threads.length === 0;
+
+    const nativeSessionPanel = report.nativeSession
+        ? panel(
+              "Native session",
+              React.createElement(
+                  "div",
+                  { className: PANEL_CONTENT_STACK_CLASS },
+                  renderNativeSummaryGrid(report.nativeSession),
+                  React.createElement(
+                      "p",
+                      { className: MUTED_BODY_CLASS },
+                      "Native session transcript, host model usage and turn completion are not observed. Direct AutoDev MCP calls and linked delegated child sessions are reported separately below."
+                  )
+              )
+          )
+        : null;
+
+    const delegatedTasksPanel =
+        delegatedTasks.length > 0
+            ? panel(
+                  "Delegated tasks",
+                  React.createElement<DataTableProperties<SessionDelegatedTaskEvidence>>(DataTable, {
+                      data: delegatedTasks,
+                      columns: [
+                          {
+                              id: "taskId",
+                              header: "Task",
+                              cell: ({ row: { original: task } }) =>
+                                  React.createElement(
+                                      NavigationLink,
+                                      {
+                                          href: `/usage?${new URLSearchParams({ taskId: task.taskId })}`,
+                                          className: ACTION_LINK_CLASS
+                                      },
+                                      task.taskId
+                                  ),
+                              meta: { weight: 180, align: "tokens" }
+                          },
+                          {
+                              id: "role",
+                              header: "Role",
+                              cell: ({ row: { original: task } }) => task.role,
+                              meta: { weight: 100, align: "tokens" }
+                          },
+                          {
+                              id: "status",
+                              header: "Status",
+                              cell: ({ row: { original: task } }) =>
+                                  React.createElement(
+                                      "span",
+                                      { className: "flex flex-wrap gap-1" },
+                                      React.createElement(Tag, { children: task.status.replaceAll("_", " ") }),
+                                      task.allocationLimited
+                                          ? React.createElement(Tag, { children: "quota limited" })
+                                          : task.allocationUnavailable
+                                            ? React.createElement(Tag, { children: "provider unavailable" })
+                                            : null
+                                  ),
+                              meta: { weight: 150, align: "tokens" }
+                          },
+                          {
+                              id: "workspace",
+                              header: "Workspace",
+                              cell: ({ row: { original: task } }) => task.workspace ?? NOT_OBSERVED_LABEL,
+                              meta: { weight: 120, align: "tokens" }
+                          },
+                          {
+                              id: "worker",
+                              header: "Child session",
+                              cell: ({ row: { original: task } }) =>
+                                  task.workerSession
+                                      ? React.createElement(
+                                            NavigationLink,
+                                            {
+                                                href: childSessionHref(state, task.workerSession),
+                                                className: ACTION_LINK_CLASS
+                                            },
+                                            task.workerSession
+                                        )
+                                      : NOT_OBSERVED_LABEL,
+                              meta: { weight: 200, align: "tokens" }
+                          },
+                          {
+                              id: "goal",
+                              header: "Goal",
+                              cell: ({ row: { original: task } }) =>
+                                  task.goalId
+                                      ? React.createElement(
+                                            NavigationLink,
+                                            {
+                                                href: `/usage?${new URLSearchParams({ goalId: task.goalId })}`,
+                                                className: ACTION_LINK_CLASS
+                                            },
+                                            task.goalId.slice(0, 8)
+                                        )
+                                      : NOT_OBSERVED_LABEL,
+                              meta: { weight: 110, align: "tokens" }
+                          },
+                          {
+                              id: "updated",
+                              header: "Updated",
+                              cell: ({ row: { original: task } }) => React.createElement(InstantDisplay, { value: task.updatedAt, label: "Updated" }),
+                              meta: { weight: 160, align: "tokens" }
+                          }
+                      ],
+                      keyExtractor: (task) => task.taskId,
+                      emptyMessage: "No delegated task was observed.",
+                      label: "Delegated tasks"
+                  })
+              )
+            : null;
+
+    const peerRequestsPanel =
+        peerRequests.length > 0
+            ? panel(
+                  "Peer requests",
+                  React.createElement<DataTableProperties<SessionPeerRequestEvidence>>(DataTable, {
+                      data: peerRequests,
+                      columns: [
+                          {
+                              id: "requestId",
+                              header: "Request",
+                              cell: ({ row: { original: peer } }) => peer.requestId,
+                              meta: { weight: 180, align: "tokens" }
+                          },
+                          {
+                              id: "route",
+                              header: "Originator → Target",
+                              cell: ({ row: { original: peer } }) => `${peer.originatorAlias} → ${peer.targetAlias}`,
+                              meta: { weight: 180, align: "tokens" }
+                          },
+                          {
+                              id: "status",
+                              header: "Status",
+                              cell: ({ row: { original: peer } }) => React.createElement(Tag, { children: peer.status.replaceAll("_", " ") }),
+                              meta: { weight: 120, align: "tokens" }
+                          },
+                          {
+                              id: "goal",
+                              header: "Goal",
+                              cell: ({ row: { original: peer } }) =>
+                                  peer.goalId
+                                      ? React.createElement(
+                                            NavigationLink,
+                                            {
+                                                href: `/usage?${new URLSearchParams({ goalId: peer.goalId })}`,
+                                                className: ACTION_LINK_CLASS
+                                            },
+                                            peer.goalId.slice(0, 8)
+                                        )
+                                      : NOT_OBSERVED_LABEL,
+                              meta: { weight: 110, align: "tokens" }
+                          },
+                          {
+                              id: "updated",
+                              header: "Updated",
+                              cell: ({ row: { original: peer } }) => React.createElement(InstantDisplay, { value: peer.updatedAt, label: "Updated" }),
+                              meta: { weight: 160, align: "tokens" }
+                          }
+                      ],
+                      keyExtractor: (peer) => peer.requestId,
+                      emptyMessage: "No peer request was observed.",
+                      label: "Peer requests"
+                  })
+              )
+            : null;
+
+    const linkedGoalsPanel =
+        linkedGoals.length > 0
+            ? panel(
+                  "Associated goals",
+                  React.createElement<DataTableProperties<SessionLinkedGoalEvidence>>(DataTable, {
+                      data: linkedGoals,
+                      columns: [
+                          {
+                              id: "goalId",
+                              header: "Goal",
+                              cell: ({ row: { original: goal } }) =>
+                                  React.createElement(
+                                      NavigationLink,
+                                      {
+                                          href: `/usage?${new URLSearchParams({ goalId: goal.goalId })}`,
+                                          className: ACTION_LINK_CLASS
+                                      },
+                                      goal.goalId
+                                  ),
+                              meta: { weight: 220, align: "tokens" }
+                          },
+                          {
+                              id: "title",
+                              header: "Title",
+                              cell: ({ row: { original: goal } }) => goal.title,
+                              meta: { weight: 220, align: "tokens" }
+                          },
+                          {
+                              id: "status",
+                              header: "Status",
+                              cell: ({ row: { original: goal } }) => React.createElement(Tag, { children: goal.status.replaceAll("_", " ") }),
+                              meta: { weight: 120, align: "tokens" }
+                          },
+                          {
+                              id: "progress",
+                              header: "Progress",
+                              cell: ({ row: { original: goal } }) => `${goal.progressPercent}%`,
+                              meta: { weight: 90, align: "tokens" }
+                          },
+                          {
+                              id: "continuations",
+                              header: "Continuations",
+                              cell: ({ row: { original: goal } }) => String(goal.continuationsDispatched),
+                              meta: { weight: 110, align: "tokens" }
+                          },
+                          {
+                              id: "updated",
+                              header: "Updated",
+                              cell: ({ row: { original: goal } }) => React.createElement(InstantDisplay, { value: goal.updatedAt, label: "Updated" }),
+                              meta: { weight: 160, align: "tokens" }
+                          }
+                      ],
+                      keyExtractor: (goal) => goal.goalId,
+                      emptyMessage: "No associated goal was observed.",
+                      label: "Associated goals"
+                  })
+              )
+            : null;
 
     return [
         React.createElement(
             "div",
             { className: PAGE_SECTION_STACK_CLASS },
+            nativeSessionPanel,
+            report.nativeSession ? renderDirectMcpActivityPanel(spans, spansFailure) : null,
+            renderChildUsagePanel(childUsage),
+            delegatedTasksPanel,
+            peerRequestsPanel,
+            linkedGoalsPanel,
             acpPins.length > 0
                 ? panel(
                       "ACP session pins",
@@ -634,14 +1028,22 @@ function renderOverview(
                               {
                                   id: "session",
                                   header: "Pin session",
-                                  cell: ({ row: { original: pin } }) => pin.sessionId,
+                                  cell: ({ row: { original: pin } }) =>
+                                      React.createElement(
+                                          NavigationLink,
+                                          {
+                                              href: childSessionHref(state, pin.sessionId, "spans"),
+                                              className: ACTION_LINK_CLASS
+                                          },
+                                          pin.sessionId
+                                      ),
                                   meta: { weight: 210, align: "tokens" }
                               },
                               {
                                   id: "role",
                                   header: "Role",
                                   cell: ({ row: { original: pin } }) => pin.role,
-                                  meta: { weight: 120, align: "tokens" }
+                                  meta: { weight: 110, align: "tokens" }
                               },
                               {
                                   id: "provider",
@@ -653,7 +1055,18 @@ function renderOverview(
                                   id: "model",
                                   header: "Model",
                                   cell: ({ row: { original: pin } }) => pin.model,
-                                  meta: { weight: 190, align: "tokens" }
+                                  meta: { weight: 180, align: "tokens" }
+                              },
+                              {
+                                  id: "tokens",
+                                  header: "Measured tokens",
+                                  cell: ({ row: { original: pin } }) => {
+                                      const usage = childUsageById.get(pin.sessionId);
+                                      if (!usage || !usage.available) return NOT_OBSERVED_LABEL;
+                                      if (usage.inputTokens === null && usage.outputTokens === null) return NOT_OBSERVED_LABEL;
+                                      return `${tokens(usage.inputTokens)} in / ${tokens(usage.outputTokens)} out`;
+                                  },
+                                  meta: { weight: 150, align: "tokens" }
                               },
                               {
                                   id: "transport",
@@ -665,7 +1078,7 @@ function renderOverview(
                                   id: "acpSession",
                                   header: "ACP session ID",
                                   cell: ({ row: { original: pin } }) => pin.acpSessionId ?? NOT_OBSERVED_LABEL,
-                                  meta: { weight: 220, align: "tokens" }
+                                  meta: { weight: 200, align: "tokens" }
                               },
                               {
                                   id: "status",
@@ -682,9 +1095,11 @@ function renderOverview(
                       })
                   )
                 : null,
-            panel("Session tokens", sessionTokenStats(aggregates)),
-            panel("Router and turns", routerTurnStats(aggregates, spans?.estimatedCostUsd ?? null)),
-            panel("Context, prompts and tools", contextPromptToolStats(aggregates)),
+            isNativeWithoutRollouts ? null : panel("Session tokens", sessionTokenStats(aggregates)),
+            !isNativeWithoutRollouts || aggregates.routerRequests > 0
+                ? panel("Router and turns", routerTurnStats(aggregates, spans?.estimatedCostUsd ?? null))
+                : null,
+            isNativeWithoutRollouts ? null : panel("Context, prompts and tools", contextPromptToolStats(aggregates)),
             panel(
                 "Requests by provider",
                 React.createElement(BarChart, {
@@ -695,36 +1110,42 @@ function renderOverview(
                     barClass: CHART_PALETTE.series1.bar
                 })
             ),
-            panel(
-                "Turns by outcome",
-                React.createElement(BarChart, {
-                    data: turns,
-                    label: "Turns by outcome",
-                    notObservedMessage: "No turn outcome was observed.",
-                    emptyMessage: "No turn outcome was observed.",
-                    barClass: CHART_PALETTE.series2.bar
-                })
-            ),
-            panel(
-                "Top tool calls",
-                React.createElement(BarChart, {
-                    data: topTools,
-                    label: "Top tool calls",
-                    notObservedMessage: "No tool call was observed.",
-                    emptyMessage: "No tool call was observed.",
-                    barClass: CHART_PALETTE.series3.bar
-                })
-            ),
-            panel(
-                "Tool failures by category",
-                React.createElement(BarChart, {
-                    data: failuresByCategory,
-                    label: "Tool failures by category",
-                    notObservedMessage: NO_FAILURES_MESSAGE,
-                    emptyMessage: NO_FAILURES_MESSAGE,
-                    barClass: CHART_PALETTE.series4.bar
-                })
-            ),
+            isNativeWithoutRollouts
+                ? null
+                : panel(
+                      "Turns by outcome",
+                      React.createElement(BarChart, {
+                          data: turns,
+                          label: "Turns by outcome",
+                          notObservedMessage: "No turn outcome was observed.",
+                          emptyMessage: "No turn outcome was observed.",
+                          barClass: CHART_PALETTE.series2.bar
+                      })
+                  ),
+            isNativeWithoutRollouts
+                ? null
+                : panel(
+                      "Top tool calls",
+                      React.createElement(BarChart, {
+                          data: topTools,
+                          label: "Top tool calls",
+                          notObservedMessage: "No tool call was observed.",
+                          emptyMessage: "No tool call was observed.",
+                          barClass: CHART_PALETTE.series3.bar
+                      })
+                  ),
+            isNativeWithoutRollouts
+                ? null
+                : panel(
+                      "Tool failures by category",
+                      React.createElement(BarChart, {
+                          data: failuresByCategory,
+                          label: "Tool failures by category",
+                          notObservedMessage: NO_FAILURES_MESSAGE,
+                          emptyMessage: NO_FAILURES_MESSAGE,
+                          barClass: CHART_PALETTE.series4.bar
+                      })
+                  ),
             skippedByReason.length > 0
                 ? panel(
                       "Router skips by reason",
@@ -737,26 +1158,30 @@ function renderOverview(
                       })
                   )
                 : React.createElement("div"),
-            panel(
-                "Threads",
-                React.createElement<DataTableProperties<SessionThreadTrace>>(DataTable, {
-                    data: report.threads,
-                    columns: sessionThreadColumns,
-                    keyExtractor: (thread) => thread.id,
-                    emptyMessage: "No thread was observed for this session.",
-                    label: "Session threads"
-                })
-            ),
-            panel(
-                "Skill usage",
-                React.createElement<DataTableProperties<SessionSkillUsage>>(DataTable, {
-                    data: skillRows,
-                    columns: sessionSkillColumns,
-                    keyExtractor: (usage) => usage.skill,
-                    emptyMessage: "No thread read a SKILL.md in this session.",
-                    label: "Session skill usage"
-                })
-            )
+            isNativeWithoutRollouts
+                ? null
+                : panel(
+                      "Threads",
+                      React.createElement<DataTableProperties<SessionThreadTrace>>(DataTable, {
+                          data: report.threads,
+                          columns: sessionThreadColumns,
+                          keyExtractor: (thread) => thread.id,
+                          emptyMessage: "No thread was observed for this session.",
+                          label: "Session threads"
+                      })
+                  ),
+            isNativeWithoutRollouts
+                ? null
+                : panel(
+                      "Skill usage",
+                      React.createElement<DataTableProperties<SessionSkillUsage>>(DataTable, {
+                          data: skillRows,
+                          columns: sessionSkillColumns,
+                          keyExtractor: (usage) => usage.skill,
+                          emptyMessage: "No thread read a SKILL.md in this session.",
+                          label: "Session skill usage"
+                      })
+                  )
         )
     ];
 }
@@ -989,6 +1414,83 @@ function renderSelectedThreadPanels(
     return React.createElement("div", { className: PAGE_SECTION_STACK_CLASS }, threadDetailPanel, turnsPanel, gapsPanel, rolloutItemsPanel);
 }
 
+function renderNativeObservedTurnsPanel(turns: readonly NativeObservedTurn[] | undefined): React.JSX.Element {
+    if (!turns || turns.length === 0) {
+        return panel(
+            "Native turns",
+            React.createElement(
+                "p",
+                { className: MUTED_BODY_CLASS },
+                "Native assistant turns were not observed for this session. Turn timing is recorded only when an authorized browser lifecycle observer is active; MCP tool calls are not equated to assistant turns."
+            )
+        );
+    }
+    return panel(
+        "Browser-observed native turns",
+        React.createElement<DataTableProperties<NativeObservedTurn>>(DataTable, {
+            data: turns,
+            columns: [
+                {
+                    id: "turnKey",
+                    header: "Turn",
+                    cell: ({ row: { original: turn } }) => turn.turnKey,
+                    meta: { weight: 210, align: "tokens" }
+                },
+                {
+                    id: "started",
+                    header: "Started",
+                    cell: ({ row: { original: turn } }) => React.createElement(InstantDisplay, { value: turn.startedAt, label: "Started" }),
+                    meta: { weight: 160, align: "tokens" }
+                },
+                {
+                    id: "ended",
+                    header: "Ended",
+                    cell: ({ row: { original: turn } }) => React.createElement(InstantDisplay, { value: turn.endedAt, label: "Ended" }),
+                    meta: { weight: 160, align: "tokens" }
+                },
+                {
+                    id: "duration",
+                    header: "Duration",
+                    cell: ({ row: { original: turn } }) => `${Math.round(turn.durationMs / 100) / 10}s`,
+                    meta: { weight: 90, align: "tokens" }
+                },
+                {
+                    id: "interTurn",
+                    header: "Inter-turn",
+                    cell: ({ row: { original: turn } }) =>
+                        turn.interTurnMs === null ? NOT_OBSERVED_LABEL : `${Math.round(turn.interTurnMs / 100) / 10}s`,
+                    meta: { weight: 100, align: "tokens" }
+                },
+                {
+                    id: "outcome",
+                    header: "Outcome",
+                    cell: ({ row: { original: turn } }) => React.createElement(Tag, { children: turn.outcome }),
+                    meta: { weight: 110, align: "tokens" }
+                },
+                {
+                    id: "goal",
+                    header: "Goal",
+                    cell: ({ row: { original: turn } }) =>
+                        turn.goalId
+                            ? React.createElement(
+                                  NavigationLink,
+                                  {
+                                      href: `/usage?${new URLSearchParams({ goalId: turn.goalId })}`,
+                                      className: ACTION_LINK_CLASS
+                                  },
+                                  turn.goalId.slice(0, 8)
+                              )
+                            : NOT_OBSERVED_LABEL,
+                    meta: { weight: 100, align: "tokens" }
+                }
+            ],
+            keyExtractor: (turn) => turn.turnKey,
+            emptyMessage: "No browser-observed native turn was recorded.",
+            label: "Browser-observed native turns"
+        })
+    );
+}
+
 function renderThreads(report: SessionDiagnosticsReport, state: SessionDiagnosticsViewState): React.JSX.Element {
     const selected = state.threadId ? report.threads.filter((thread) => thread.id === state.threadId) : report.threads;
     const thread = selected[0] ?? null;
@@ -1018,12 +1520,21 @@ function renderThreads(report: SessionDiagnosticsReport, state: SessionDiagnosti
     ];
     const threadContent =
         thread === null
-            ? React.createElement("p", { className: MUTED_BODY_CLASS }, "No thread was observed for this session.")
+            ? React.createElement(
+                  "p",
+                  { className: MUTED_BODY_CLASS },
+                  report.acpPins && report.acpPins.length > 0
+                      ? "No Codex rollout thread was observed; delegated ACP child sessions are listed on Overview and Router Requests."
+                      : "No thread was observed for this session."
+              )
             : renderSelectedThreadPanels(thread, report, state);
     return React.createElement(
         "div",
         { className: PAGE_SECTION_STACK_CLASS },
-        React.createElement("nav", { "aria-label": "Thread filter", className: "flex flex-wrap gap-3" }, ...threadLinks),
+        report.nativeSession ? renderNativeObservedTurnsPanel(report.nativeSession.observedTurns) : null,
+        report.threads.length > 0
+            ? React.createElement("nav", { "aria-label": "Thread filter", className: "flex flex-wrap gap-3" }, ...threadLinks)
+            : null,
         threadContent
     );
 }
@@ -1174,7 +1685,7 @@ function bridgeAlertsPanel(bridgeAlerts: SessionDiagnosticsReport["bridgeAlerts"
     return panel("Bridge log alerts", content);
 }
 
-function renderFailures(report: SessionDiagnosticsReport, state: SessionDiagnosticsViewState): React.JSX.Element {
+function renderFailures(report: SessionDiagnosticsReport, spans: UsageSessionEvidence | null, state: SessionDiagnosticsViewState): React.JSX.Element {
     const allRows = failureRows(report);
     const rows = state.failureCategory ? allRows.filter((row) => row.category === state.failureCategory) : allRows;
     const categoryLinks = [
@@ -1211,6 +1722,10 @@ function renderFailures(report: SessionDiagnosticsReport, state: SessionDiagnost
             failureClass: failure.failureClass ?? NOT_OBSERVED_LABEL
         }))
     );
+    const mcpErrorSpans = (spans?.spans ?? []).filter((span) => span.operationName === "execute_tool" && span.statusCode === "ERROR");
+    const failedTasks = (report.delegatedTasks ?? []).filter(
+        (task) => task.status === "failed" || task.status === "cancelled" || task.allocationUnavailable || task.allocationLimited
+    );
     const toolFailureTable = React.createElement<DataTableProperties<FailureRow>>(DataTable, {
         data: rows,
         columns: failureColumns(),
@@ -1238,6 +1753,88 @@ function renderFailures(report: SessionDiagnosticsReport, state: SessionDiagnost
             },
             ...categoryLinks
         ),
+        mcpErrorSpans.length > 0
+            ? panel(
+                  "Direct MCP call failures",
+                  React.createElement<DataTableProperties<UsageSessionSpanSummary>>(DataTable, {
+                      data: mcpErrorSpans,
+                      columns: [
+                          {
+                              id: "time",
+                              header: TIME_UTC_HEADER,
+                              cell: ({ row: { original: span } }) => React.createElement(InstantDisplay, { value: span.timestamp, label: "Time" }),
+                              meta: { weight: 170, align: "tokens" }
+                          },
+                          {
+                              id: "tool",
+                              header: "Tool",
+                              cell: ({ row: { original: span } }) => span.toolName ?? span.operationName,
+                              meta: { weight: 220, align: "tokens" }
+                          },
+                          {
+                              id: "role",
+                              header: "Role",
+                              cell: ({ row: { original: span } }) => span.role ?? NOT_OBSERVED_LABEL,
+                              meta: { weight: 100, align: "tokens" }
+                          },
+                          {
+                              id: "status",
+                              header: "Status",
+                              cell: ({ row: { original: span } }) => React.createElement(Tag, { children: span.statusCode }),
+                              meta: { weight: 100, align: "tokens" }
+                          }
+                      ],
+                      keyExtractor: (span) => span.spanId,
+                      emptyMessage: "No direct MCP call failed.",
+                      label: "Direct MCP call failures"
+                  })
+              )
+            : null,
+        failedTasks.length > 0
+            ? panel(
+                  "Failed or blocked delegated tasks",
+                  React.createElement<DataTableProperties<SessionDelegatedTaskEvidence>>(DataTable, {
+                      data: failedTasks,
+                      columns: [
+                          {
+                              id: "taskId",
+                              header: "Task",
+                              cell: ({ row: { original: task } }) =>
+                                  React.createElement(
+                                      NavigationLink,
+                                      {
+                                          href: `/usage?${new URLSearchParams({ taskId: task.taskId })}`,
+                                          className: ACTION_LINK_CLASS
+                                      },
+                                      task.taskId
+                                  ),
+                              meta: { weight: 180, align: "tokens" }
+                          },
+                          {
+                              id: "role",
+                              header: "Role",
+                              cell: ({ row: { original: task } }) => task.role,
+                              meta: { weight: 100, align: "tokens" }
+                          },
+                          {
+                              id: "status",
+                              header: "Status",
+                              cell: ({ row: { original: task } }) => React.createElement(Tag, { children: task.status.replaceAll("_", " ") }),
+                              meta: { weight: 120, align: "tokens" }
+                          },
+                          {
+                              id: "updated",
+                              header: "Updated",
+                              cell: ({ row: { original: task } }) => React.createElement(InstantDisplay, { value: task.updatedAt, label: "Updated" }),
+                              meta: { weight: 170, align: "tokens" }
+                          }
+                      ],
+                      keyExtractor: (task) => task.taskId,
+                      emptyMessage: "No delegated task failed.",
+                      label: "Failed delegated tasks"
+                  })
+              )
+            : null,
         panel("Tool failures", toolFailureTable),
         panel("Router failures", routerFailureTable),
         bridgeAlerts
@@ -1420,7 +2017,17 @@ function spanColumns(): readonly ColumnDef<DataTableFeatures, UsageSessionSpanSu
         {
             id: "goal",
             header: "Goal",
-            cell: ({ row: { original: span } }) => span.goalId ?? NOT_OBSERVED_LABEL,
+            cell: ({ row: { original: span } }) =>
+                span.goalId
+                    ? React.createElement(
+                          NavigationLink,
+                          {
+                              href: `/usage?${new URLSearchParams({ goalId: span.goalId })}`,
+                              className: ACTION_LINK_CLASS
+                          },
+                          span.goalId
+                      )
+                    : NOT_OBSERVED_LABEL,
             meta: { weight: 180, align: "tokens" }
         },
         {
@@ -1460,19 +2067,50 @@ function renderSpans(
     state: SessionDiagnosticsViewState,
     spans: UsageSessionEvidence | null,
     spansFailure: SessionDiagnosticsFailure | null,
+    childUsage: SessionChildUsageSummary | null | undefined,
     spanHrefFor: (offset: number) => string
 ): React.JSX.Element {
+    const childLinks =
+        childUsage && childUsage.children.length > 0
+            ? React.createElement(
+                  "div",
+                  { className: "flex flex-wrap items-center gap-3" },
+                  React.createElement("span", { className: MUTED_META_CLASS }, "Delegated child spans:"),
+                  ...childUsage.children.map((child) =>
+                      React.createElement(
+                          NavigationLink,
+                          {
+                              key: child.sessionId,
+                              href: childSessionHref(state, child.sessionId, "spans"),
+                              className: ACTION_LINK_CLASS
+                          },
+                          `${child.sessionId} (${child.spanCount === null ? NOT_OBSERVED_LABEL : count(child.spanCount)})`
+                      )
+                  )
+              )
+            : null;
     if (spansFailure !== null) {
-        return React.createElement("p", { className: CALLOUT_ERROR_CLASS, role: "status" }, spansFailure.message);
+        return React.createElement(
+            "div",
+            { className: "flex flex-col gap-4" },
+            childLinks,
+            React.createElement("p", { className: CALLOUT_ERROR_CLASS, role: "status" }, spansFailure.message)
+        );
     }
     if (spans === null) {
-        return React.createElement("p", { className: MUTED_BODY_CLASS }, "The telemetry store reported no span evidence for this session.");
+        return React.createElement(
+            "div",
+            { className: "flex flex-col gap-4" },
+            childLinks,
+            React.createElement("p", { className: MUTED_BODY_CLASS }, "The telemetry store reported no span evidence for this session.")
+        );
     }
     const total = spans.total ?? spans.spans.length;
     const columns = spanColumns();
     return React.createElement(
         "div",
         { className: "flex flex-col gap-4" },
+        childLinks,
         React.createElement(
             "div",
             { className: "flex flex-wrap items-center gap-3" },
@@ -1543,6 +2181,7 @@ export function SessionDiagnosticsView({
     diagnosticsFailure,
     spans,
     spansFailure,
+    childUsage,
     spanHrefFor
 }: SessionDiagnosticsViewProperties): React.JSX.Element {
     const body = ((): React.JSX.Element => {
@@ -1552,20 +2191,20 @@ export function SessionDiagnosticsView({
         if (report === null) {
             return React.createElement("p", { className: MUTED_BODY_CLASS }, "The session diagnostics could not be read.");
         }
-        if (report.nativeSession && state.tab !== "spans") {
-            const lastObserved = React.createElement(InstantDisplay, {
-                value: report.nativeSession.lastObservedAt,
-                label: "Last observed"
-            });
+        const hasExtendedEvidence =
+            report.threads.length > 0 ||
+            (report.acpPins?.length ?? 0) > 0 ||
+            (report.delegatedTasks?.length ?? 0) > 0 ||
+            (report.peerRequests?.length ?? 0) > 0 ||
+            (report.linkedGoals?.length ?? 0) > 0 ||
+            (report.nativeSession?.observedTurns?.length ?? 0) > 0 ||
+            report.router.length > 0 ||
+            (spans !== null && ((spans.total ?? spans.spans.length) > 0 || spans.spans.length > 0));
+        if (!hasExtendedEvidence && state.tab !== "spans" && report.nativeSession) {
             return React.createElement(
                 "div",
                 { className: PANEL_CONTENT_STACK_CLASS },
-                React.createElement(
-                    DetailGrid,
-                    { columns: 2 },
-                    React.createElement(DetailValue, { label: "Model" }, report.nativeSession.model ?? NOT_OBSERVED_LABEL),
-                    React.createElement(DetailValue, { label: "Last observed" }, lastObserved)
-                ),
+                renderNativeSummaryGrid(report.nativeSession),
                 React.createElement(
                     "p",
                     { className: MUTED_BODY_CLASS },
@@ -1578,16 +2217,20 @@ export function SessionDiagnosticsView({
                 return renderThreads(report, state);
             }
             case "failures": {
-                return renderFailures(report, state);
+                return renderFailures(report, spans, state);
             }
             case "requests": {
                 return renderRequests(report, state);
             }
             case "spans": {
-                return renderSpans(state, spans, spansFailure, spanHrefFor);
+                return renderSpans(state, spans, spansFailure, childUsage, spanHrefFor);
             }
             default: {
-                return React.createElement("div", { className: PAGE_SECTION_STACK_CLASS }, ...renderOverview(report, spans, state));
+                return React.createElement(
+                    "div",
+                    { className: PAGE_SECTION_STACK_CLASS },
+                    ...renderOverview(report, spans, spansFailure, childUsage, state)
+                );
             }
         }
     })();

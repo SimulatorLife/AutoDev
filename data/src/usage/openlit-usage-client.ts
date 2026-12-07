@@ -447,6 +447,105 @@ export function normalizeSessionSpanPagination(pagination: UsageSessionSpanPagin
     return { limit, offset, sortDirection };
 }
 
+function isValidSessionUsagePageBounds(
+    value: Record<string, unknown>,
+    requestedPage: ReturnType<typeof normalizeSessionSpanPagination>,
+    total: number | null | undefined,
+    limit: number | null | undefined,
+    offset: number | null | undefined,
+    estimatedCostUsd: number | null | undefined
+): boolean {
+    if (
+        estimatedCostUsd === undefined ||
+        offset === null ||
+        offset === undefined ||
+        total === undefined ||
+        limit === undefined ||
+        limit === null ||
+        limit !== requestedPage.limit ||
+        limit < 1 ||
+        limit > MAX_SESSION_SPANS ||
+        offset !== requestedPage.offset ||
+        offset > MAX_SESSION_SPAN_OFFSET ||
+        !Array.isArray(value.spans) ||
+        value.spans.length > limit
+    ) {
+        return false;
+    }
+    if (total === null) return true;
+    const end = offset + value.spans.length;
+    if (end > total) return false;
+    const isHasMoreExpected = end < total;
+    return value.partial === true || value.hasMore === isHasMoreExpected;
+}
+
+function parseOpenLITSessionSpan(candidate: unknown, spanIds: Set<string>): UsageSessionSpanSummary | null {
+    if (
+        !isRecord(candidate) ||
+        Object.keys(candidate).some((key) => !SESSION_SPAN_KEYS.has(key) && !OPTIONAL_SESSION_SPAN_KEYS.has(key)) ||
+        [...SESSION_SPAN_KEYS].some((key) => !Object.hasOwn(candidate, key)) ||
+        (Object.hasOwn(candidate, "toolName") && (typeof candidate.toolName !== "string" || !SESSION_TOOL_NAME_PATTERN.test(candidate.toolName))) ||
+        (Object.hasOwn(candidate, "goalId") && (typeof candidate.goalId !== "string" || !SESSION_GOAL_ID_PATTERN.test(candidate.goalId))) ||
+        typeof candidate.spanId !== "string" ||
+        !isOpenTelemetrySpanId(candidate.spanId) ||
+        spanIds.has(candidate.spanId) ||
+        typeof candidate.traceId !== "string" ||
+        !isOpenTelemetryTraceId(candidate.traceId) ||
+        (candidate.parentSpanId !== null && (typeof candidate.parentSpanId !== "string" || !isOpenTelemetrySpanId(candidate.parentSpanId))) ||
+        typeof candidate.timestamp !== "string" ||
+        !Number.isFinite(Date.parse(candidate.timestamp)) ||
+        typeof candidate.statusCode !== "string" ||
+        !TRACE_STATUS_CODES.has(candidate.statusCode as UsageTraceStatus)
+    )
+        return null;
+
+    const labels = Object.fromEntries(SESSION_SPAN_LABEL_KEYS.map((key) => [key, safeSessionLabel(candidate[key])])) as Record<
+        (typeof SESSION_SPAN_LABEL_KEYS)[number],
+        string | null | undefined
+    >;
+    const counts = Object.fromEntries(SESSION_SPAN_INTEGER_KEYS.map((key) => [key, sessionNumber(candidate[key], true)])) as Record<
+        (typeof SESSION_SPAN_INTEGER_KEYS)[number],
+        number | null | undefined
+    >;
+    const costUsd = sessionNumber(candidate.costUsd, false);
+    if (
+        costUsd === undefined ||
+        Object.values(labels).includes(undefined) ||
+        typeof labels.operationName !== "string" ||
+        Object.values(counts).includes(undefined) ||
+        typeof counts.durationNs !== "number"
+    )
+        return null;
+
+    spanIds.add(candidate.spanId);
+    return {
+        spanId: candidate.spanId.toLowerCase(),
+        traceId: candidate.traceId.toLowerCase(),
+        parentSpanId: typeof candidate.parentSpanId === "string" ? candidate.parentSpanId.toLowerCase() : null,
+        operationName: labels.operationName,
+        ...(typeof candidate.toolName === "string" && { toolName: candidate.toolName }),
+        ...(typeof candidate.goalId === "string" && { goalId: candidate.goalId }),
+        timestamp: new Date(candidate.timestamp).toISOString(),
+        durationNs: counts.durationNs,
+        statusCode: candidate.statusCode as UsageTraceStatus,
+        provider: labels.provider ?? null,
+        conversationId: labels.conversationId ?? null,
+        requestedModel: labels.requestedModel ?? null,
+        role: labels.role ?? null,
+        workspace: labels.workspace ?? null,
+        inputTokens: counts.inputTokens ?? null,
+        outputTokens: counts.outputTokens ?? null,
+        cacheReadInputTokens: counts.cacheReadInputTokens ?? null,
+        costUsd,
+        requestKind: labels.requestKind ?? null,
+        compactionProvider: labels.compactionProvider ?? null,
+        hopRoute: labels.hopRoute ?? null,
+        hopFrom: labels.hopFrom ?? null,
+        hopTo: labels.hopTo ?? null,
+        hopReason: labels.hopReason ?? null
+    };
+}
+
 function parseOpenLITSessionUsage(value: unknown, requestedPage: ReturnType<typeof normalizeSessionSpanPagination>): ParsedSessionUsage | null {
     if (
         !isRecord(value) ||
@@ -474,101 +573,34 @@ function parseOpenLITSessionUsage(value: unknown, requestedPage: ReturnType<type
     const limit = sessionNumber(value.limit, true);
     const offset = sessionNumber(value.offset, true);
     const estimatedCostUsd = sessionNumber(value.estimatedCostUsd, false);
-    if (
-        estimatedCostUsd === undefined ||
-        offset === null ||
-        offset === undefined ||
-        total === undefined ||
-        limit === undefined ||
-        limit === null ||
-        limit !== requestedPage.limit ||
-        limit < 1 ||
-        limit > MAX_SESSION_SPANS ||
-        offset !== requestedPage.offset ||
-        offset > MAX_SESSION_SPAN_OFFSET ||
-        value.spans.length > limit ||
-        (total !== null && (offset + value.spans.length > total || (!value.partial && value.hasMore !== offset + value.spans.length < total)))
-    )
-        return null;
+    if (!isValidSessionUsagePageBounds(value, requestedPage, total, limit, offset, estimatedCostUsd)) return null;
+    const validTotal = total as number | null;
+    const validLimit = limit as number;
+    const validOffset = offset as number;
+    const validEstimatedCostUsd = estimatedCostUsd as number | null;
 
     const spans: UsageSessionSpanSummary[] = [];
     const spanIds = new Set<string>();
     for (const candidate of value.spans) {
-        if (
-            !isRecord(candidate) ||
-            Object.keys(candidate).some((key) => !SESSION_SPAN_KEYS.has(key) && !OPTIONAL_SESSION_SPAN_KEYS.has(key)) ||
-            [...SESSION_SPAN_KEYS].some((key) => !Object.hasOwn(candidate, key)) ||
-            (Object.hasOwn(candidate, "toolName") &&
-                (typeof candidate.toolName !== "string" || !SESSION_TOOL_NAME_PATTERN.test(candidate.toolName))) ||
-            (Object.hasOwn(candidate, "goalId") && (typeof candidate.goalId !== "string" || !SESSION_GOAL_ID_PATTERN.test(candidate.goalId))) ||
-            typeof candidate.spanId !== "string" ||
-            !isOpenTelemetrySpanId(candidate.spanId) ||
-            spanIds.has(candidate.spanId) ||
-            typeof candidate.traceId !== "string" ||
-            !isOpenTelemetryTraceId(candidate.traceId) ||
-            (candidate.parentSpanId !== null && (typeof candidate.parentSpanId !== "string" || !isOpenTelemetrySpanId(candidate.parentSpanId))) ||
-            typeof candidate.timestamp !== "string" ||
-            !Number.isFinite(Date.parse(candidate.timestamp)) ||
-            typeof candidate.statusCode !== "string" ||
-            !TRACE_STATUS_CODES.has(candidate.statusCode as UsageTraceStatus)
-        )
-            return null;
-
-        const labels = Object.fromEntries(SESSION_SPAN_LABEL_KEYS.map((key) => [key, safeSessionLabel(candidate[key])])) as Record<
-            (typeof SESSION_SPAN_LABEL_KEYS)[number],
-            string | null | undefined
-        >;
-        const counts = Object.fromEntries(SESSION_SPAN_INTEGER_KEYS.map((key) => [key, sessionNumber(candidate[key], true)])) as Record<
-            (typeof SESSION_SPAN_INTEGER_KEYS)[number],
-            number | null | undefined
-        >;
-        const costUsd = sessionNumber(candidate.costUsd, false);
-        if (
-            costUsd === undefined ||
-            Object.values(labels).includes(undefined) ||
-            typeof labels.operationName !== "string" ||
-            Object.values(counts).includes(undefined) ||
-            typeof counts.durationNs !== "number"
-        )
-            return null;
-
-        spanIds.add(candidate.spanId);
-        spans.push({
-            spanId: candidate.spanId.toLowerCase(),
-            traceId: candidate.traceId.toLowerCase(),
-            parentSpanId: typeof candidate.parentSpanId === "string" ? candidate.parentSpanId.toLowerCase() : null,
-            operationName: labels.operationName,
-            ...(typeof candidate.toolName === "string" && { toolName: candidate.toolName }),
-            ...(typeof candidate.goalId === "string" && { goalId: candidate.goalId }),
-            timestamp: new Date(candidate.timestamp).toISOString(),
-            durationNs: counts.durationNs,
-            statusCode: candidate.statusCode as UsageTraceStatus,
-            provider: labels.provider ?? null,
-            conversationId: labels.conversationId ?? null,
-            requestedModel: labels.requestedModel ?? null,
-            role: labels.role ?? null,
-            workspace: labels.workspace ?? null,
-            inputTokens: counts.inputTokens ?? null,
-            outputTokens: counts.outputTokens ?? null,
-            cacheReadInputTokens: counts.cacheReadInputTokens ?? null,
-            costUsd,
-            requestKind: labels.requestKind ?? null,
-            compactionProvider: labels.compactionProvider ?? null,
-            hopRoute: labels.hopRoute ?? null,
-            hopFrom: labels.hopFrom ?? null,
-            hopTo: labels.hopTo ?? null,
-            hopReason: labels.hopReason ?? null
-        });
+        const parsed = parseOpenLITSessionSpan(candidate, spanIds);
+        if (!parsed) return null;
+        spans.push(parsed);
     }
+    // ClickHouse SUM() over zero matching rows or rows with no cost attribute
+    // returns 0. Never report an unobserved cost aggregate as a measured $0.
+    const isCompleteSinglePage = validOffset === 0 && !value.hasMore && !value.partial;
+    const hasObservedSpanCost = spans.some((span) => span.costUsd !== null);
+    const sanitizedCost =
+        validEstimatedCostUsd === 0 && (validTotal === 0 || (isCompleteSinglePage && !hasObservedSpanCost)) ? null : validEstimatedCostUsd;
     return {
         status: "observed",
         data: {
-            total,
-            limit,
-            offset,
+            total: validTotal,
+            limit: validLimit,
+            offset: validOffset,
             hasMore: value.hasMore,
             partial: value.partial,
-            estimatedCostUsd,
+            estimatedCostUsd: sanitizedCost,
             spans
         }
     };

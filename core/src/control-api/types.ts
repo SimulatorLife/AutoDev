@@ -78,6 +78,8 @@ export {
     areNativeTaskScopesReconciled,
     CHATGPT_GOALS_SCHEMA_ID,
     CHATGPT_TUNNEL_SCHEMA_ID,
+    chatgptConversationVerificationRequestSchema,
+    chatgptConversationVerificationResponseSchema,
     chatgptGoalOperatorMutationSchema,
     chatgptGoalProbeAmbiguitySchema,
     chatgptGoalsStatusSchema,

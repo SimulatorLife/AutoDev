@@ -65,9 +65,9 @@ import { autodevRunDirectory } from "../shared/autodev-home.ts";
 import { didSettleWithin, didStopChild, signalChild } from "../shared/bounded-wait.ts";
 import { didVerifyCodeGraphWorkspaceListing, scopedCodeGraphArguments, verifyCodeGraphWorkspaceStats } from "../shared/code-graph-workspace.ts";
 import { errorMessage } from "../shared/error-message.ts";
+import { EXECUTION_CONTEXT_META_KEY, type GoalIncarnation, issueDelegationContext, taskGoalAttribution } from "../shared/execution-context.ts";
 import { chatgptConversationDigest } from "../shared/native-session-observation.ts";
 import { KEYCHAIN_SECRET_NAMES, readRuntimeSecret } from "../shared/runtime-secrets.ts";
-import { EXECUTION_CONTEXT_META_KEY, type GoalIncarnation, issueDelegationContext, taskGoalAttribution } from "../shared/execution-context.ts";
 import {
     MCP_SERVER_COCOINDEX,
     MCP_SERVER_CODEGRAPHCONTEXT,
@@ -197,9 +197,9 @@ function canonicalJsonValue(value: unknown): unknown {
     return value;
 }
 
-function hostedCommandRejoinKey(owner: string, toolName: string, args: unknown): string {
+function hostedCommandRejoinKey(owner: string, toolName: string, arguments_: unknown): string {
     return createHash("sha256")
-        .update(JSON.stringify([owner, toolName, canonicalJsonValue(args ?? {})]))
+        .update(JSON.stringify([owner, toolName, canonicalJsonValue(arguments_ ?? {})]))
         .digest("hex");
 }
 
@@ -384,30 +384,30 @@ function isXacpxUnavailableResponse(response: JsonRecord): boolean {
     return result.content.some((entry) => isRecord(entry) && typeof entry.text === "string" && isXacpxUnavailableText(entry.text));
 }
 
-function xacpxJournalRootForEnvironment(env: Readonly<Record<string, string>> | undefined): string {
-    const explicit = env?.[XACPX_COORDINATOR_JOURNAL_ENV]?.trim() || process.env[XACPX_COORDINATOR_JOURNAL_ENV]?.trim();
+function xacpxJournalRootForEnvironment(environment: Readonly<Record<string, string>> | undefined): string {
+    const explicit = environment?.[XACPX_COORDINATOR_JOURNAL_ENV]?.trim() || process.env[XACPX_COORDINATOR_JOURNAL_ENV]?.trim();
     if (explicit) return explicit;
-    const codexHome = env?.CODEX_HOME?.trim() || process.env.CODEX_HOME?.trim();
+    const codexHome = environment?.CODEX_HOME?.trim() || process.env.CODEX_HOME?.trim();
     if (codexHome) return xacpxCoordinatorJournalDirectory(codexHome);
-    return path.join(autodevRunDirectory(env ?? process.env), "xacpx-coordinators");
+    return path.join(autodevRunDirectory(environment ?? process.env), "xacpx-coordinators");
 }
 
 function buildOfflineXacpxReadOnlyResponse(
     id: unknown,
     toolName: string,
-    args: unknown,
-    env: Readonly<Record<string, string>> | undefined,
+    arguments_: unknown,
+    environment: Readonly<Record<string, string>> | undefined,
     unavailableReason: string
 ): JsonRecord | null {
     if (!XACPX_OFFLINE_READ_ONLY_TOOLS.has(toolName)) return null;
-    const params = isRecord(args) ? args : {};
+    const parameters = isRecord(arguments_) ? arguments_ : {};
     // activityOnly is an internal settlement gate for workspace switching/goals;
     // it must fail closed when no live owner exists.
-    if (toolName === "task_list" && params.activityOnly === true) return null;
-    const coordinatorSession = env?.AUTODEV_XACPX_COORDINATOR_SESSION?.trim();
-    const workspace = (env?.AUTODEV_XACPX_WORKSPACE ?? env?.AUTODEV_MCP_WORKSPACE)?.trim();
+    if (toolName === "task_list" && parameters.activityOnly === true) return null;
+    const coordinatorSession = environment?.AUTODEV_XACPX_COORDINATOR_SESSION?.trim();
+    const workspace = (environment?.AUTODEV_XACPX_WORKSPACE ?? environment?.AUTODEV_MCP_WORKSPACE)?.trim();
     if (!coordinatorSession || !workspace) return null;
-    const journalRoot = xacpxJournalRootForEnvironment(env);
+    const journalRoot = xacpxJournalRootForEnvironment(environment);
     const checkpoint = readXacpxCoordinatorCheckpoint(journalRoot, coordinatorSession, workspace);
     if (!checkpoint || checkpoint === "unavailable") return null;
     const notice = `Live XACPX worker execution is currently unavailable (${unavailableReason}). Showing authoritative retained coordinator journal evidence; non-terminal statuses are unverified until a live worker resumes.`;
@@ -421,9 +421,9 @@ function buildOfflineXacpxReadOnlyResponse(
     });
     let payload: Record<string, unknown>;
     if (toolName === "task_list") {
-        const statusFilter = typeof params.status === "string" && params.status.trim().length > 0 ? params.status.trim() : null;
-        const sort = params.sort === "createdAt" ? "createdAt" : "updatedAt";
-        const order = params.order === "asc" ? 1 : -1;
+        const statusFilter = typeof parameters.status === "string" && parameters.status.trim().length > 0 ? parameters.status.trim() : null;
+        const sort = parameters.sort === "createdAt" ? "createdAt" : "updatedAt";
+        const order = parameters.order === "asc" ? 1 : -1;
         const tasks = checkpoint.tasks
             .filter((task) => !statusFilter || task.status === statusFilter)
             .sort((a, b) => a[sort].localeCompare(b[sort]) * order)
@@ -436,7 +436,7 @@ function buildOfflineXacpxReadOnlyResponse(
             tasks
         };
     } else if (toolName === "task_get") {
-        const taskId = typeof params.taskId === "string" ? params.taskId.trim() : "";
+        const taskId = typeof parameters.taskId === "string" ? parameters.taskId.trim() : "";
         const task = taskId ? (checkpoint.tasks.find((entry) => entry.taskId === taskId) ?? null) : null;
         payload = {
             source: "retained_coordinator_journal",
@@ -445,8 +445,9 @@ function buildOfflineXacpxReadOnlyResponse(
             task: task ? annotateTask(task) : null
         };
     } else if (toolName === "peer_list") {
-        const statusFilter = typeof params.status === "string" && params.status.trim().length > 0 ? params.status.trim() : null;
-        const callerAlias = typeof params.callerAlias === "string" && params.callerAlias.trim().length > 0 ? params.callerAlias.trim() : null;
+        const statusFilter = typeof parameters.status === "string" && parameters.status.trim().length > 0 ? parameters.status.trim() : null;
+        const callerAlias =
+            typeof parameters.callerAlias === "string" && parameters.callerAlias.trim().length > 0 ? parameters.callerAlias.trim() : null;
         const peers = checkpoint.peers
             .filter((peer) => {
                 if (statusFilter && peer.status !== statusFilter) return false;
@@ -461,8 +462,9 @@ function buildOfflineXacpxReadOnlyResponse(
             peers
         };
     } else {
-        const requestId = typeof params.requestId === "string" ? params.requestId.trim() : "";
-        const callerAlias = typeof params.callerAlias === "string" && params.callerAlias.trim().length > 0 ? params.callerAlias.trim() : null;
+        const requestId = typeof parameters.requestId === "string" ? parameters.requestId.trim() : "";
+        const callerAlias =
+            typeof parameters.callerAlias === "string" && parameters.callerAlias.trim().length > 0 ? parameters.callerAlias.trim() : null;
         const peer = requestId
             ? (checkpoint.peers.find(
                   (entry) =>
@@ -1179,29 +1181,33 @@ class PooledBackendController {
 
     private settleHostedIndexForTask(taskId: string, settledResult: JsonRecord): void {
         const entries = this.readHostedIndex();
-        let changed = false;
+        let isChanged = false;
         for (const [key, entry] of entries) {
-            if (entry.taskId === taskId && entry.status === "working") {
-                entries.set(key, {
-                    ...entry,
-                    status: "settled",
-                    expiresAt: Date.now() + HOSTED_TERMINAL_RETENTION_MS,
-                    settledResult
-                });
-                changed = true;
+            if (entry.taskId !== taskId || entry.status !== "working") {
+                continue;
             }
+
+            entries.set(key, {
+                ...entry,
+                status: "settled",
+                expiresAt: Date.now() + HOSTED_TERMINAL_RETENTION_MS,
+                settledResult
+            });
+            isChanged = true;
         }
-        if (changed) this.writeHostedIndex(entries);
+        if (isChanged) this.writeHostedIndex(entries);
     }
 
     private pruneTaskPins(): void {
         const now = performance.now();
         for (const [id, pin] of this.taskPins) {
-            if (pin.expiresAt !== null && pin.expiresAt <= now) {
-                this.taskPins.delete(id);
-                for (const [key, taskId] of this.hostedCommandTasks) {
-                    if (taskId === id) this.hostedCommandTasks.delete(key);
-                }
+            if (pin.expiresAt === null || !(pin.expiresAt <= now)) {
+                continue;
+            }
+
+            this.taskPins.delete(id);
+            for (const [key, taskId] of this.hostedCommandTasks) {
+                if (taskId === id) this.hostedCommandTasks.delete(key);
             }
         }
     }
@@ -1217,11 +1223,13 @@ class PooledBackendController {
 
     private forgetBackendTasks(backend: LiveBackend): void {
         for (const [id, pin] of this.taskPins) {
-            if (pin.backend === backend) {
-                this.taskPins.delete(id);
-                for (const [key, taskId] of this.hostedCommandTasks) {
-                    if (taskId === id) this.hostedCommandTasks.delete(key);
-                }
+            if (pin.backend !== backend) {
+                continue;
+            }
+
+            this.taskPins.delete(id);
+            for (const [key, taskId] of this.hostedCommandTasks) {
+                if (taskId === id) this.hostedCommandTasks.delete(key);
             }
         }
         if (this.uncertainTaskBackend === backend) this.uncertainTaskBackend = null;
@@ -2608,10 +2616,12 @@ class PooledBackendController {
         const hosted = entry.method === TASK_RESULT_METHOD && entry.taskId !== undefined ? entry.taskId : undefined;
         if (hosted === undefined || entry.taskPin === undefined || !this.hostedCommandTasks.values().toArray().includes(hosted)) return;
         for (const [key, taskId] of this.hostedCommandTasks) {
-            if (taskId === hosted) {
-                this.hostedCommandTasks.delete(key);
-                this.deleteHostedIndexKey(key);
+            if (taskId !== hosted) {
+                continue;
             }
+
+            this.hostedCommandTasks.delete(key);
+            this.deleteHostedIndexKey(key);
         }
         void this.sendRawRequest(
             entry.backend,
@@ -2774,7 +2784,27 @@ class PooledBackendController {
         if (method === TOOL_CALL_METHOD) {
             const parameters = isRecord(message.params) ? message.params : null;
             const toolName = parameters?.name;
+            const conversation = this.chatgptSessions ? chatgptConversationKey(parameters?._meta) : null;
             if (typeof toolName !== "string" || !this.allowed.has(toolName)) {
+                if (conversation && typeof toolName === "string") {
+                    const deniedObserved = this.chatgptSessions?.begin(conversation, correlation?.workspace ?? null);
+                    try {
+                        const telemetry = await loadSharedTelemetryOrNull();
+                        const deniedCorrelation: McpToolCallCorrelation = {
+                            ...correlation,
+                            server: correlation?.server ?? ("server" in this.spec ? this.spec.server : this.name),
+                            ...(deniedObserved && { sessionId: deniedObserved.sessionId })
+                        };
+                        await telemetry?.recordToolCallSpan(
+                            `${this.name}__${toolName}`,
+                            () => Promise.resolve({ status: "error", errorType: "denied" }),
+                            parameters?._meta,
+                            deniedCorrelation
+                        );
+                    } finally {
+                        deniedObserved?.finish();
+                    }
+                }
                 return errorResponse(id, "Tool is not enabled for this role");
             }
             let forwardedParameters = parameters;
@@ -2794,7 +2824,6 @@ class PooledBackendController {
             }
             // External routes are distinct from locally admitted routes. Correlation
             // is observation only: never turn platform metadata into an execution grant.
-            const conversation = this.chatgptSessions ? chatgptConversationKey(parameters?._meta) : null;
             const isGoalMutation = this.spec.kind === WORKSPACE_CONTROL_BACKEND_KIND && GOAL_MUTATION_TOOLS.has(toolName);
             if (this.spec.kind === WORKSPACE_CONTROL_BACKEND_KIND) {
                 correlation = { ...correlation, server: WORKSPACE_CONTROL_SERVER, role: this.spec.role };
@@ -3025,6 +3054,25 @@ class PooledBackendController {
                 } catch (error) {
                     return errorResponse(id, error instanceof Error ? error.message : "External MCP call failed");
                 }
+                // After a workspace assignment/switch succeeds, immediately publish
+                // the newly bound workspace label to the native-session observer.
+                if (
+                    conversation &&
+                    this.spec.kind === WORKSPACE_CONTROL_BACKEND_KIND &&
+                    (toolName === "set_workspace" || toolName === "change_workspace") &&
+                    callResult &&
+                    !callResult.error &&
+                    (!isRecord(callResult.result) || callResult.result.isError !== true)
+                ) {
+                    try {
+                        const updatedBinding = this.workspaceControl?.get(conversation, this.spec.role);
+                        if (updatedBinding) {
+                            this.chatgptSessions?.begin(conversation, path.basename(updatedBinding.workspace))?.finish();
+                        }
+                    } catch {
+                        // Best-effort workspace observation refresh.
+                    }
+                }
                 return callResult ?? errorResponse(id, "External MCP call returned no reply");
             } finally {
                 observed?.finish();
@@ -3044,6 +3092,8 @@ class PooledBackendController {
             requestedPin = named === undefined ? undefined : this.taskPins.get(named);
             if (!requestedPin || requestedPin.owner !== owner) return errorResponse(id, TASK_NOT_FOUND_MESSAGE);
         }
+        const taskConversation = this.chatgptSessions && isRecord(message.params) ? chatgptConversationKey(message.params._meta) : null;
+        const taskObserved = taskConversation ? this.chatgptSessions?.begin(taskConversation, correlation?.workspace ?? null) : undefined;
         this.activeCalls += 1;
         this.clearIdleTimer();
         try {
@@ -3074,6 +3124,7 @@ class PooledBackendController {
         } catch (error) {
             return errorResponse(id, error instanceof Error ? error.message : "External MCP request failed");
         } finally {
+            taskObserved?.finish();
             this.activeCalls = Math.max(0, this.activeCalls - 1);
             this.armIdleTimer();
         }
@@ -3275,7 +3326,9 @@ type AdmittedScope = Extract<ScopeResolution, { message: JsonRecord }>;
 type GoalToolAttempt = {
     readonly expectedGoalId: string | null;
     readonly startedAt: string;
-    /** The native Commands task whose run this call observes. */
+    /**
+    The native Commands task whose run this call observes.
+    */
     readonly executionId?: string;
     readonly mutation?: {
         readonly paths: readonly string[];
@@ -3840,8 +3893,34 @@ class ScopedController {
         const id = typeof rawId === "string" || typeof rawId === "number" ? rawId : null;
         if (signal?.aborted) return id === null ? null : errorResponse(id, EXTERNAL_MCP_REQUEST_CANCELLED_MESSAGE);
         const resolved = this.resolve(message, isSettlementProbe);
-        if (typeof resolved === "string") return id === null ? null : errorResponse(id, resolved);
-        if ("refusal" in resolved) return id === null ? null : errorResponse(id, resolved.refusal, resolved.code);
+        if (typeof resolved === "string" || "refusal" in resolved) {
+            if (method === TOOL_CALL_METHOD && !this.name.startsWith("local.") && this.options.chatgptSessions) {
+                const deniedParameters = isRecord(message.params) ? message.params : null;
+                const deniedTool = typeof deniedParameters?.name === "string" ? deniedParameters.name : null;
+                const deniedConversation = chatgptConversationKey(deniedParameters?._meta);
+                if (deniedConversation && deniedTool) {
+                    const deniedObserved = this.options.chatgptSessions.begin(deniedConversation, null);
+                    try {
+                        const telemetry = await loadSharedTelemetryOrNull();
+                        await telemetry?.recordToolCallSpan(
+                            `${this.name}__${deniedTool}`,
+                            () => Promise.resolve({ status: "error", errorType: "denied" }),
+                            deniedParameters?._meta,
+                            {
+                                server: this.name.includes(".") ? this.name.slice(this.name.indexOf(".") + 1) : this.name,
+                                role: this.name.includes(".") ? this.name.slice(0, this.name.indexOf(".")) : null,
+                                workspace: null,
+                                sessionId: deniedObserved?.sessionId ?? null
+                            }
+                        );
+                    } finally {
+                        deniedObserved?.finish();
+                    }
+                }
+            }
+            if (typeof resolved === "string") return id === null ? null : errorResponse(id, resolved);
+            return id === null ? null : errorResponse(id, resolved.refusal, resolved.code);
+        }
         let resolution = resolved;
         const controller = this.scope(resolution.key, resolution.spec);
         if (!controller)
@@ -4472,6 +4551,7 @@ export async function startChatgptBackendPool(
             ? createBrowserContinuationCoordinator({
                   goals: workspaceControl.goals,
                   enrollments: browserTabs,
+                  turnHistory: workspaceControl.turnHistory,
                   driver: options.browserContinuation.driver,
                   resolveScope(conversationKey, role) {
                       if (switching.has(externalSwitchKey(conversationKey, role))) return null;

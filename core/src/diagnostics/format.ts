@@ -371,6 +371,87 @@ The rendering is deterministic: the same report always produces the same
 text, so the CLI's output and the Control API's `?format=text` response are
 byte-identical for the same evidence.
 */
+function renderNativeSessionLines(report: SessionDiagnosticsReport): string[] {
+    const native = report.nativeSession;
+    if (!native) return [];
+    const workspaces = native.workspaceHistory && native.workspaceHistory.length > 0 ? native.workspaceHistory.join(",") : (native.workspace ?? DASH);
+    const lines = [
+        `Native session ${report.rootSessionId ?? report.requestedId} client=${report.clientSurface ?? DASH} model=${native.model ?? DASH} workspace=${workspaces}`,
+        `first-observed=${native.firstObservedAt ?? DASH} started=${native.startedAt ?? DASH} last-observed=${native.lastObservedAt} ended=${native.endedAt ?? DASH}`,
+        native.observedTurns && native.observedTurns.length > 0
+            ? `Browser-observed native turns: ${native.observedTurns.length} (native transcript and host model usage not observed).`
+            : "Native transcript and per-turn diagnostics not observed."
+    ];
+    const observedTurns = native.observedTurns ?? [];
+    for (const turn of observedTurns) {
+        const interTurn = turn.interTurnMs === null ? DASH : `${Math.round(turn.interTurnMs)}ms`;
+        lines.push(
+            `${INDENT}turn=${turn.turnKey} outcome=${turn.outcome} duration=${Math.round(turn.durationMs)}ms inter-turn=${interTurn} goal=${turn.goalId ?? DASH}`
+        );
+    }
+    return lines;
+}
+
+function renderStandaloneRouterSection(report: SessionDiagnosticsReport): string[] {
+    const threadIds = new Set(report.threads.map((thread) => thread.id));
+    const standaloneRouter = report.router.filter((entry) => !threadIds.has(entry.thread));
+    if (standaloneRouter.length === 0) return [];
+    const lines = ["Router summaries (delegated sessions):"];
+    for (const summary of standaloneRouter) {
+        const providers = Object.entries(summary.byProvider)
+            .map(([provider, stats]) => `${provider}:${stats.requests}(fail=${stats.failures})`)
+            .join(",");
+        const providerList = providers || summary.providerSequence.join(",") || DASH;
+        lines.push(
+            `${INDENT}${summary.thread} role=${summary.pinRole ?? DASH} req=${summary.requests} fail=${summary.failures.length} providers=${providerList}`
+        );
+    }
+    return lines;
+}
+
+function renderDelegatedLineageSections(report: SessionDiagnosticsReport): string[] {
+    const lines: string[] = [];
+    if (report.acpPins && report.acpPins.length > 0) {
+        lines.push(...renderAcpPinsSection(report.acpPins));
+    }
+    if (report.delegatedTasks && report.delegatedTasks.length > 0) {
+        lines.push("Delegated tasks:");
+        for (const task of report.delegatedTasks) {
+            lines.push(
+                `${INDENT}${task.taskId} role=${task.role} status=${task.status} worker=${task.workerSession ?? DASH} goal=${task.goalId ?? DASH} updated=${task.updatedAt}`
+            );
+        }
+    }
+    if (report.peerRequests && report.peerRequests.length > 0) {
+        lines.push("Peer requests:");
+        for (const peer of report.peerRequests) {
+            lines.push(
+                `${INDENT}${peer.requestId} ${peer.originatorAlias}->${peer.targetAlias} status=${peer.status} goal=${peer.goalId ?? DASH} updated=${peer.updatedAt}`
+            );
+        }
+    }
+    if (report.linkedGoals && report.linkedGoals.length > 0) {
+        lines.push("Linked goals:");
+        for (const goal of report.linkedGoals) {
+            lines.push(
+                `${INDENT}${goal.goalId} status=${goal.status} progress=${goal.progressPercent}% continuations=${goal.continuationsDispatched} workspace=${goal.workspace ?? DASH}`
+            );
+        }
+    }
+    return lines;
+}
+
+function hasNativeChildEvidence(report: SessionDiagnosticsReport): boolean {
+    return (
+        report.threads.length > 0 ||
+        (report.acpPins?.length ?? 0) > 0 ||
+        (report.delegatedTasks?.length ?? 0) > 0 ||
+        (report.peerRequests?.length ?? 0) > 0 ||
+        (report.linkedGoals?.length ?? 0) > 0 ||
+        report.router.length > 0
+    );
+}
+
 export function renderSessionDiagnosticsReport(report: SessionDiagnosticsReport, options: SessionDiagnosticsTextOptions = {}): string {
     const showEfficiency = options.efficiency ?? report.efficiency !== null;
     const out: string[] = [];
@@ -378,13 +459,10 @@ export function renderSessionDiagnosticsReport(report: SessionDiagnosticsReport,
         out.push("No rollout or retained native lifecycle observation found for that id. Try --recent.");
     }
     if (report.nativeSession) {
-        const native = report.nativeSession;
-        out.push(
-            `Native session ${report.rootSessionId ?? report.requestedId} client=${report.clientSurface ?? DASH} model=${native.model ?? DASH} workspace=${native.workspace ?? DASH}`,
-            `started=${native.startedAt ?? DASH} last-observed=${native.lastObservedAt} ended=${native.endedAt ?? DASH}`,
-            "Native transcript and per-turn diagnostics not observed."
-        );
-        return out.join("\n");
+        out.push(...renderNativeSessionLines(report));
+        if (!hasNativeChildEvidence(report)) {
+            return out.join("\n");
+        }
     }
     for (const thread of report.threads) {
         const router = report.router.find((entry) => entry.thread === thread.id);
@@ -395,9 +473,7 @@ export function renderSessionDiagnosticsReport(report: SessionDiagnosticsReport,
             })
         );
     }
-    if (report.acpPins && report.acpPins.length > 0) {
-        out.push(...renderAcpPinsSection(report.acpPins));
-    }
+    out.push(...renderStandaloneRouterSection(report), ...renderDelegatedLineageSections(report));
     if (options.events) {
         for (const event of report.eventsPage.items) out.push(renderRouterEventLine(event));
     }

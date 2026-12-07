@@ -272,6 +272,7 @@ export const RUNTIME_MODULES = [
     "runtime/src/mcp/chatgpt-goal-operator.ts",
     "runtime/src/mcp/chatgpt-browser-turns.ts",
     "runtime/src/mcp/chatgpt-browser-enrollments.ts",
+    "runtime/src/mcp/chatgpt-conversation-aliases.ts",
     "runtime/src/mcp/chatgpt-browser-continuation.ts",
     "runtime/src/mcp/chatgpt-goal-ui.ts",
     "runtime/src/mcp/gateway-observations.ts",

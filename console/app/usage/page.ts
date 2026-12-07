@@ -4,8 +4,10 @@ import {
     exactGoalId,
     exactTaskId,
     isHistoricalUsageSelection,
+    type SessionDiagnosticsReport,
     type UsageFilterSelection,
     type UsageHistoricalTimeRange,
+    type UsageSessionEvidence,
     type UsageSessionQuerySelection
 } from "@simulatorlife/autodev-core";
 import type { Metadata } from "next";
@@ -17,7 +19,10 @@ import { DetailGrid, DetailValue } from "../../src/components/panels/DetailGrid.
 import { ResourceUnavailable } from "../../src/components/status/ResourceUnavailable.ts";
 import { ACTION_LINK_CLASS } from "../../src/components/ui/text-classes.ts";
 import { ChatgptGoalDetail } from "../../src/features/mcps/ChatgptGoalsPanel.ts";
+import { ChatgptVerificationAction } from "../../src/features/usage/ChatgptVerificationAction.ts";
 import {
+    type SessionChildUsageEntry,
+    type SessionChildUsageSummary,
     type SessionDiagnosticsFailure,
     SessionDiagnosticsView,
     type SessionDiagnosticsViewState
@@ -221,7 +226,7 @@ function rejectedChatgptLookupMessage(reference: Extract<ChatgptConversationRefe
         : "That looks like a ChatGPT link but not a conversation URL (https://chatgpt.com/c/<uuid>), so it was not looked up.";
 }
 
-type ChatgptAliasResolution = { readonly sessionId: string } | { readonly message: string };
+type ChatgptAliasResolution = { readonly sessionId: string } | { readonly message: string; readonly unresolvedUuid?: string };
 
 async function resolveChatgptAlias(
     reference: Extract<ChatgptConversationReference, { kind: "conversation" }>,
@@ -233,19 +238,32 @@ async function resolveChatgptAlias(
         return { message: "ChatGPT conversation lookup is unavailable: " + controlApiFailure(result).message };
     }
     if (result.data.status === "resolved") return { sessionId: result.data.sessionId };
+    if (result.data.status === "conflict") {
+        return {
+            message: "Conflicting verified enrollment identities match this ChatGPT conversation. No session was selected."
+        };
+    }
     return {
         message:
-            result.data.status === "conflict"
-                ? "Conflicting verified enrollment identities match this ChatGPT conversation. No session was selected."
-                : "No retained verified enrollment matches this ChatGPT conversation. It is unresolved, not an empty session. Open an observed session from Active sessions or enroll the browser conversation."
+            "No retained verified ChatGPT conversation mapping matches this UUID. It is unresolved, not an empty session. Open an observed native:chatgpt session from Active sessions or verify the browser conversation identity.",
+        unresolvedUuid: reference.uuid
     };
 }
 
-function renderSessionLookupFailure(state: ReturnType<typeof usageViewStateFromSearchParameters>, message: string): React.JSX.Element {
+function renderSessionLookupFailure(
+    state: ReturnType<typeof usageViewStateFromSearchParameters>,
+    message: string,
+    unresolvedUuid?: string
+): React.JSX.Element {
     return React.createElement(UsageView, {
         selection: state.selection,
         sessionScope: { sessionId: null, invalid: true, rawSessionId: state.rawSessionId },
-        sessionView: React.createElement("p", { className: "text-sm text-warning", role: "status" }, message)
+        sessionView: React.createElement(
+            "div",
+            { className: "flex flex-col gap-4" },
+            React.createElement("p", { className: "text-sm text-warning", role: "status" }, message),
+            unresolvedUuid ? React.createElement(ChatgptVerificationAction, { conversationUuid: unresolvedUuid }) : null
+        )
     });
 }
 
@@ -634,8 +652,166 @@ parallel and degrade independently: a session whose spans the telemetry
 store does not have still shows its rollouts, its router requests and its
 failures.
 */
+const MAX_LINKED_CHILD_USAGE_QUERIES = 12;
+
+function collectLinkedChildMetadata(
+    report: SessionDiagnosticsReport,
+    sessionId: string
+): Map<string, { role: string | null; provider: string | null; model: string | null }> {
+    const childMeta = new Map<string, { role: string | null; provider: string | null; model: string | null }>();
+    const acpPins = report.acpPins ?? [];
+    for (const pin of acpPins) {
+        if (pin.sessionId === sessionId) continue;
+        childMeta.set(pin.sessionId, { role: pin.role, provider: pin.provider, model: pin.model });
+    }
+    const delegatedTasks = report.delegatedTasks ?? [];
+    for (const task of delegatedTasks) {
+        if (!task.workerSession || task.workerSession === sessionId || childMeta.has(task.workerSession)) continue;
+        childMeta.set(task.workerSession, { role: task.role, provider: null, model: null });
+    }
+    return childMeta;
+}
+
+function summarizeChildSpans(
+    childId: string,
+    meta: { role: string | null; provider: string | null; model: string | null },
+    data: UsageSessionEvidence
+): SessionChildUsageEntry {
+    let inputTokens = 0;
+    let outputTokens = 0;
+    let cacheReadInputTokens = 0;
+    let hasInput = false;
+    let hasOutput = false;
+    let hasCache = false;
+    let modelRequests = 0;
+    for (const span of data.spans) {
+        if (span.operationName === "chat") modelRequests += 1;
+        if (span.inputTokens !== null) {
+            inputTokens += span.inputTokens;
+            hasInput = true;
+        }
+        if (span.outputTokens !== null) {
+            outputTokens += span.outputTokens;
+            hasOutput = true;
+        }
+        if (span.cacheReadInputTokens === null) continue;
+        cacheReadInputTokens += span.cacheReadInputTokens;
+        hasCache = true;
+    }
+    return {
+        sessionId: childId,
+        role: meta.role,
+        provider: meta.provider,
+        model: meta.model,
+        available: true,
+        partial: data.partial || data.hasMore,
+        spanCount: data.total ?? data.spans.length,
+        modelRequests,
+        inputTokens: hasInput ? inputTokens : null,
+        outputTokens: hasOutput ? outputTokens : null,
+        cacheReadInputTokens: hasCache ? cacheReadInputTokens : null,
+        estimatedCostUsd: data.estimatedCostUsd
+    };
+}
+
+function unavailableChildUsageEntry(
+    childId: string,
+    meta: { role: string | null; provider: string | null; model: string | null }
+): SessionChildUsageEntry {
+    return {
+        sessionId: childId,
+        role: meta.role,
+        provider: meta.provider,
+        model: meta.model,
+        available: false,
+        partial: false,
+        spanCount: null,
+        modelRequests: null,
+        inputTokens: null,
+        outputTokens: null,
+        cacheReadInputTokens: null,
+        estimatedCostUsd: null
+    };
+}
+
+async function loadLinkedChildUsage(
+    report: SessionDiagnosticsReport,
+    sessionId: string,
+    querySelection: UsageSessionQuerySelection
+): Promise<SessionChildUsageSummary | null> {
+    const childMeta = collectLinkedChildMetadata(report, sessionId);
+    const allChildIds = childMeta.keys().toArray();
+    if (allChildIds.length === 0) return null;
+    const isTruncated = allChildIds.length > MAX_LINKED_CHILD_USAGE_QUERIES;
+    const queriedIds = allChildIds.slice(0, MAX_LINKED_CHILD_USAGE_QUERIES);
+    const results = await Promise.all(
+        queriedIds.map(async (childId): Promise<SessionChildUsageEntry> => {
+            const meta = childMeta.get(childId)!;
+            const response = await loadOpenLITSessionUsage(childId, querySelection, {
+                limit: 200,
+                offset: 0,
+                sortDirection: "desc"
+            });
+            return response.kind === "ok" ? summarizeChildSpans(childId, meta, response.data) : unavailableChildUsageEntry(childId, meta);
+        })
+    );
+
+    let observedChildren = 0;
+    let unavailableChildren = 0;
+    let isPartial = isTruncated;
+    let totalModelRequests = 0;
+    let totalInputTokens = 0;
+    let totalOutputTokens = 0;
+    let totalCacheReadInputTokens = 0;
+    let hasInputTokens = false;
+    let hasOutputTokens = false;
+    let hasCacheReadTokens = false;
+    let totalCost = 0;
+    let hasCost = false;
+    for (const child of results) {
+        if (!child.available) {
+            unavailableChildren += 1;
+            continue;
+        }
+        observedChildren += 1;
+        if (child.partial) isPartial = true;
+        totalModelRequests += child.modelRequests ?? 0;
+        if (child.inputTokens !== null) {
+            totalInputTokens += child.inputTokens;
+            hasInputTokens = true;
+        }
+        if (child.outputTokens !== null) {
+            totalOutputTokens += child.outputTokens;
+            hasOutputTokens = true;
+        }
+        if (child.cacheReadInputTokens !== null) {
+            totalCacheReadInputTokens += child.cacheReadInputTokens;
+            hasCacheReadTokens = true;
+        }
+        if (child.estimatedCostUsd === null) {
+            continue;
+        }
+
+        totalCost += child.estimatedCostUsd;
+        hasCost = true;
+    }
+    return {
+        totalChildren: allChildIds.length,
+        observedChildren,
+        unavailableChildren,
+        partial: isPartial,
+        modelRequests: observedChildren > 0 ? totalModelRequests : null,
+        inputTokens: hasInputTokens ? totalInputTokens : null,
+        outputTokens: hasOutputTokens ? totalOutputTokens : null,
+        cacheReadInputTokens: hasCacheReadTokens ? totalCacheReadInputTokens : null,
+        estimatedCostUsd: hasCost ? totalCost : null,
+        children: results
+    };
+}
+
 async function readSessionScope(state: ReturnType<typeof usageViewStateFromSearchParameters>, sessionId: string, config: ControlApiConfig | null) {
     const viewState = sessionViewState(state, sessionId);
+    const querySelection = sessionQuerySelection(state.selection);
     // Diagnostics and the requested span page are independent and degrade
     // separately. Thread provider attribution comes
     // from the Runtime's per-thread router summary in the diagnostics report.
@@ -670,7 +846,7 @@ async function readSessionScope(state: ReturnType<typeof usageViewStateFromSearc
                       ? { kind: "ok" as const, report: result.data }
                       : { kind: "failed" as const, failure: controlApiFailure(result) };
               })(),
-        loadOpenLITSessionUsage(sessionId, sessionQuerySelection(state.selection), {
+        loadOpenLITSessionUsage(sessionId, querySelection, {
             limit: viewState.spanLimit,
             offset: viewState.spanOffset,
             sortDirection: viewState.spanSort
@@ -681,11 +857,12 @@ async function readSessionScope(state: ReturnType<typeof usageViewStateFromSearc
     const diagnosticsFailureValue = diagnosticsResult.kind === "ok" ? null : diagnosticsResult.failure;
     const spansEvidence = spansResult.kind === "ok" ? spansResult.data : null;
     const spansFailureValue = spansResult.kind === "ok" ? null : spansFailureFor(spansResult);
+    const childUsage = report === null || report.nativeSession === undefined ? null : await loadLinkedChildUsage(report, sessionId, querySelection);
 
-    return { state, sessionId, viewState, report, diagnosticsFailureValue, spansEvidence, spansFailureValue };
+    return { state, sessionId, viewState, report, diagnosticsFailureValue, spansEvidence, spansFailureValue, childUsage };
 }
 
-type SessionScopeResolution = Awaited<ReturnType<typeof readSessionScope>> | { readonly message: string };
+type SessionScopeResolution = Awaited<ReturnType<typeof readSessionScope>> | { readonly message: string; readonly unresolvedUuid?: string };
 
 async function readAliasScope(
     state: ReturnType<typeof usageViewStateFromSearchParameters>,
@@ -727,8 +904,8 @@ async function renderSessionScopedPage(
     state: ReturnType<typeof usageViewStateFromSearchParameters>,
     scope: SessionScopeResolution
 ): Promise<React.JSX.Element> {
-    if ("message" in scope) return renderSessionLookupFailure(state, scope.message);
-    const { state: resolvedState, sessionId, viewState, report, diagnosticsFailureValue, spansEvidence, spansFailureValue } = scope;
+    if ("message" in scope) return renderSessionLookupFailure(state, scope.message, scope.unresolvedUuid);
+    const { state: resolvedState, sessionId, viewState, report, diagnosticsFailureValue, spansEvidence, spansFailureValue, childUsage } = scope;
     const selectedSpanId = selectedUsageSpanId(parameters);
     const traceResult = selectedSpanId === undefined ? undefined : await loadOpenLITTrace(selectedSpanId);
 
@@ -764,6 +941,7 @@ async function renderSessionScopedPage(
                 diagnosticsFailure: diagnosticsFailureValue,
                 spans: spansEvidence,
                 spansFailure: spansFailureValue,
+                childUsage,
                 spanHrefFor
             })
         ),

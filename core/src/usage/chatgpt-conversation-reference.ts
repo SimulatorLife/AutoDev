@@ -22,7 +22,11 @@ export type ChatgptConversationLookup = { readonly status: "resolved"; readonly 
 export function isChatgptConversationLookup(value: unknown): value is ChatgptConversationLookup {
     if (typeof value !== "object" || value === null || !("status" in value)) return false;
     if (value.status === "resolved") {
-        return "sessionId" in value && typeof value.sessionId === "string" && NATIVE_CHATGPT_SESSION_ID_PATTERN.test(value.sessionId);
+        return (
+            "sessionId" in value &&
+            typeof value.sessionId === "string" &&
+            (NATIVE_CHATGPT_SESSION_ID_PATTERN.test(value.sessionId) || UUID_PATTERN.test(value.sessionId))
+        );
     }
     return value.status === "unresolved" || value.status === "conflict";
 }

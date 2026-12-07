@@ -25,6 +25,7 @@ import {
     type SessionRecentListResponse
 } from "@simulatorlife/autodev-core";
 
+import { bindingTimestampsForNativeChatgpt, readChatgptWorkspaceBindings, workspaceLabelForNativeChatgpt } from "./chatgpt-bindings.ts";
 import type { MutableRecentSession } from "./mutable-session-types.ts";
 import { readNativeSessionEvidence } from "./native-session-evidence.ts";
 
@@ -288,19 +289,41 @@ Merge bounded native lifecycle evidence without inventing rollout metrics.
 export function mergeNativeRecentSessions(
     rolloutSessions: readonly RecentSessionSummary[],
     limit: number,
-    routerLog?: string
+    routerLog?: string,
+    codexHome?: string
 ): RecentSessionSummary[] {
     const sessions = [...rolloutSessions];
+    const seenIds = new Set(sessions.map((session) => session.id));
     if (routerLog) {
         for (const native of readNativeSessionEvidence(routerLog)) {
-            if (sessions.some((session) => session.id === native.id)) continue;
+            if (seenIds.has(native.id)) continue;
+            seenIds.add(native.id);
             sessions.push({
                 id: native.id,
                 clientSurface: native.clientSurface,
-                started: native.startedAt ?? "",
+                started: native.startedAt ?? native.firstObservedAt ?? "",
                 lastWrite: native.lastObservedAt,
                 threads: 0,
-                cwd: null
+                cwd: native.workspace
+            });
+        }
+    }
+    if (codexHome) {
+        const bindings = readChatgptWorkspaceBindings(codexHome);
+        const digests = new Set(bindings.map((binding) => binding.conversationKey));
+        for (const digest of digests) {
+            const id = `native:chatgpt:${digest}`;
+            if (seenIds.has(id)) continue;
+            const stamps = bindingTimestampsForNativeChatgpt(id, bindings);
+            if (!stamps.latestActivityAt) continue;
+            seenIds.add(id);
+            sessions.push({
+                id,
+                clientSurface: "chatgpt",
+                started: stamps.firstAdmittedAt ?? "",
+                lastWrite: stamps.latestActivityAt,
+                threads: 0,
+                cwd: workspaceLabelForNativeChatgpt(id, bindings)
             });
         }
     }
@@ -310,10 +333,15 @@ export function mergeNativeRecentSessions(
 /**
 The recent-sessions listing, in the shape the Control API publishes.
 */
-export function listRecentSessionsResponse(sessionsRoot: string | readonly string[], limit: number, routerLog?: string): SessionRecentListResponse {
+export function listRecentSessionsResponse(
+    sessionsRoot: string | readonly string[],
+    limit: number,
+    routerLog?: string,
+    codexHome?: string
+): SessionRecentListResponse {
     return {
         schema: SESSION_RECENT_LIST_SCHEMA,
         limit,
-        sessions: mergeNativeRecentSessions(listRecentSessions(sessionsRoot, limit), limit, routerLog)
+        sessions: mergeNativeRecentSessions(listRecentSessions(sessionsRoot, limit), limit, routerLog, codexHome)
     };
 }

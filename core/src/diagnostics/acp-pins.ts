@@ -39,12 +39,18 @@ export function parseAcpPinLedger(value: unknown): AcpPinLedger | null {
     return parsed.success ? parsed.data : null;
 }
 
+const CHATGPT_CONVERSATION_DIGEST_PATTERN = /^[0-9a-f]{24}$/u;
+
 /**
 Extract a source-confirmed thread or session identity from a coordinator pin.
 
 Local gateway coordinator handles use `local:<role>:<workspace>:<session>`,
 where `<session>` is checked with `validateSessionId` rather than inferred from
-role or workspace names; other handles must pass `validateSessionId` directly.
+role or workspace names. Unbound ChatGPT coordinator handles use
+`chatgpt:<role>:<workspace>:conversation-<24hex>`, which maps directly to
+`native:chatgpt:<24hex>`. Bound ChatGPT handles use an opaque binding session
+and are linked separately through verified external-workspace bindings; other
+handles must pass `validateSessionId` directly.
 */
 export function extractCoordinatorThreadId(parentSessionId: string | null | undefined): string | null {
     if (!parentSessionId) return null;
@@ -57,6 +63,18 @@ export function extractCoordinatorThreadId(parentSessionId: string | null | unde
         }
         const candidate = parentSessionId.slice(lastColon + 1);
         return candidate === "catalogue" ? null : validateSessionId(candidate);
+    }
+    if (parentSessionId.startsWith("chatgpt:")) {
+        const firstColon = parentSessionId.indexOf(":");
+        const secondColon = parentSessionId.indexOf(":", firstColon + 1);
+        const lastColon = parentSessionId.lastIndexOf(":");
+        if (secondColon <= firstColon + 1 || lastColon <= secondColon + 1 || lastColon >= parentSessionId.length - 1) {
+            return null;
+        }
+        const candidate = parentSessionId.slice(lastColon + 1);
+        if (!candidate.startsWith("conversation-")) return null;
+        const digest = candidate.slice("conversation-".length);
+        return CHATGPT_CONVERSATION_DIGEST_PATTERN.test(digest) ? validateSessionId(`native:chatgpt:${digest}`) : null;
     }
     return validateSessionId(parentSessionId);
 }

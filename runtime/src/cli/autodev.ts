@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 
+import { SUBAGENTS_SOURCE } from "@simulatorlife/autodev-data/rulesync-subagents";
 import {
     ConfigError,
     parseArgs,
@@ -9,7 +10,6 @@ import {
     runBridgeMcpCatalogue,
     runExecutionContract
 } from "@simulatorlife/autodev-runtime/config";
-import { SUBAGENTS_SOURCE } from "@simulatorlife/autodev-data/rulesync-subagents";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
@@ -19,6 +19,8 @@ import { requireSupportedNodeRuntime } from "../config/node-runtime.ts";
 import { unsupportedChoice } from "./command-choice.ts";
 import { runDiagnosticsCommand } from "./diagnostics.ts";
 import {
+    CONVERSATIONS_SUBCOMMAND_USAGE,
+    CONVERSATIONS_SUBCOMMANDS,
     dispatchGatewayCommand,
     EXTERNAL_SUBCOMMAND_USAGE,
     EXTERNAL_SUBCOMMANDS,
@@ -186,6 +188,7 @@ function usage(): void {
             'Gateway arguments (after "gateway"):',
             "    check-tasks, check-tools, check-xacpx",
             ...EXTERNAL_SUBCOMMANDS.map((subcommand) => `    ${EXTERNAL_SUBCOMMAND_USAGE[subcommand]}`),
+            ...CONVERSATIONS_SUBCOMMANDS.map((subcommand) => `    ${CONVERSATIONS_SUBCOMMAND_USAGE[subcommand]}`),
             ...GOALS_SUBCOMMANDS.map((subcommand) => `    ${GOALS_SUBCOMMAND_USAGE[subcommand]}`),
             ...GOAL_TABS_SUBCOMMANDS.map((subcommand) => `    ${GOAL_TABS_SUBCOMMAND_USAGE[subcommand]}`),
             "",

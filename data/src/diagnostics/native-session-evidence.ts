@@ -1,7 +1,7 @@
 /**
 Native lifecycle evidence from the existing rotated router event log.
 */
-import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
+import { statSync } from "node:fs";
 
 import {
     type ClientSurface,
@@ -12,10 +12,11 @@ import {
     safeAutoDevelopmentSessionId
 } from "@simulatorlife/autodev-core";
 
+import { type AppendedLinesCursor, fileIdentity, readAppendedLines } from "./appended-lines.ts";
 import { routerLogFiles } from "./router-events.ts";
 
 const MAX_LOG_FILES = 4;
-const MAX_LOG_TAIL_BYTES = 1024 * 1024;
+const NATIVE_LOG_SERIES_LIMIT = 8;
 const MODEL_NAME_PATTERN = /^[A-Za-z0-9_.:/-]{1,128}$/u;
 const WORKSPACE_NAME_PATTERN = /^[A-Za-z0-9_. -]{1,128}$/u;
 
@@ -24,30 +25,23 @@ export interface ObservedNativeSession extends NativeSessionEvidence {
     readonly clientSurface: ClientSurface;
 }
 
-function readLogTail(file: string): string[] {
-    let fd: number;
-    try {
-        fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-    } catch {
-        return [];
-    }
-    try {
-        const stat = fstatSync(fd);
-        if (!stat.isFile()) return [];
-        const start = Math.max(0, stat.size - MAX_LOG_TAIL_BYTES);
-        const buffer = Buffer.alloc(stat.size - start);
-        const bytes = readSync(fd, buffer, 0, buffer.length, start);
-        const lines = buffer.subarray(0, bytes).toString("utf8").split("\n");
-        if (start > 0) lines.shift(); // The tail can start inside an event.
-        return lines;
-    } catch {
-        return [];
-    } finally {
-        closeSync(fd);
-    }
+interface ParsedNativeEvent {
+    readonly id: string;
+    readonly client: ClientSurface;
+    readonly event: "start" | "prompt" | "stop" | "end" | "tool_start" | "tool_stop";
+    readonly at: string;
+    readonly model: string | null;
+    readonly workspace: string | null;
 }
 
-function nativeEvent(line: string) {
+interface CachedNativeLog {
+    readonly cursor: AppendedLinesCursor;
+    readonly events: readonly ParsedNativeEvent[];
+}
+
+const nativeLogCache = new Map<string, Map<string, CachedNativeLog>>();
+
+function nativeEvent(line: string): ParsedNativeEvent | null {
     if (!line.includes('"phase":"native_session"')) return null;
     try {
         const raw: unknown = JSON.parse(line);
@@ -62,36 +56,114 @@ function nativeEvent(line: string) {
         const at = new Date(raw.timestamp).toISOString();
         const model = typeof raw.model === "string" && MODEL_NAME_PATTERN.test(raw.model) ? raw.model : null;
         const workspace = typeof raw.workspace === "string" && WORKSPACE_NAME_PATTERN.test(raw.workspace) ? raw.workspace : null;
-        return { id, client, event, at, model, workspace } as const;
+        return { id, client, event, at, model, workspace };
     } catch {
         return null;
     }
 }
 
+function readNativeLogEvents(
+    file: string,
+    previous: ReadonlyMap<string, CachedNativeLog>,
+    next: Map<string, CachedNativeLog>
+): readonly ParsedNativeEvent[] {
+    let cached: CachedNativeLog | undefined;
+    try {
+        cached = previous.get(fileIdentity(statSync(file)));
+    } catch {
+        return [];
+    }
+    const appended: ParsedNativeEvent[] = [];
+    const read = readAppendedLines(file, cached?.cursor ?? null, (line) => {
+        const parsed = nativeEvent(line);
+        if (parsed) appended.push(parsed);
+    });
+    if (!read) return [];
+    const events = cached && read.wasResumed ? (appended.length > 0 ? [...cached.events, ...appended] : cached.events) : appended;
+    next.set(read.cursor.identity, { cursor: read.cursor, events });
+    if (read.tail === null) return events;
+    const tail = nativeEvent(read.tail);
+    return tail ? [...events, tail] : events;
+}
+
 /**
-A bounded historical window, not the live-session authority. The first
-observed event in the tail need not be the session's start.
+A bounded historical window across the rotated router event logs (never
+truncated to a 1 MiB tail). Distinguishes first observation from explicit
+session creation (`startedAt` stays null when only tool activity was observed).
 */
+interface MutableObservedNativeSession {
+    id: string;
+    clientSurface: ClientSurface;
+    firstObservedAt: string;
+    startedAt: string | null;
+    lastObservedAt: string;
+    endedAt: string | null;
+    lastEvent: string;
+    model: string | null;
+    workspace: string | null;
+    workspaceHistory: string[];
+}
+
+function applyObservedNativeEvent(sessions: Map<string, MutableObservedNativeSession>, observed: ParsedNativeEvent): void {
+    const previousSession = sessions.get(observed.id);
+    const firstObservedAt =
+        previousSession === undefined || observed.at < previousSession.firstObservedAt ? observed.at : previousSession.firstObservedAt;
+    const workspaceHistory = previousSession ? [...previousSession.workspaceHistory] : [];
+    if (observed.workspace && !workspaceHistory.includes(observed.workspace)) {
+        workspaceHistory.push(observed.workspace);
+    }
+    if (previousSession && observed.at < previousSession.lastObservedAt) {
+        previousSession.firstObservedAt = firstObservedAt;
+        previousSession.workspaceHistory = workspaceHistory;
+        return;
+    }
+    const isOpening = observed.event === "start";
+    const isResumed = observed.event === "prompt";
+    const endedAt = observed.event === "end" ? observed.at : isOpening || isResumed ? null : (previousSession?.endedAt ?? null);
+    sessions.set(observed.id, {
+        id: observed.id,
+        clientSurface: observed.client,
+        firstObservedAt,
+        startedAt: isOpening ? observed.at : (previousSession?.startedAt ?? null),
+        lastObservedAt: observed.at,
+        endedAt,
+        lastEvent: observed.event,
+        model: observed.model ?? previousSession?.model ?? null,
+        workspace: observed.workspace ?? previousSession?.workspace ?? null,
+        workspaceHistory
+    });
+}
+
 export function readNativeSessionEvidence(routerLog: string): ObservedNativeSession[] {
-    const sessions = new Map<string, ObservedNativeSession>();
-    for (const file of routerLogFiles(routerLog).slice(0, MAX_LOG_FILES).reverse()) {
-        for (const line of readLogTail(file)) {
-            const observed = nativeEvent(line);
-            if (!observed) continue;
-            const previous = sessions.get(observed.id);
-            if (previous && observed.at < previous.lastObservedAt) continue;
-            const isOpening = observed.event === "start";
-            const isResumed = observed.event === "prompt";
-            sessions.set(observed.id, {
-                id: observed.id,
-                clientSurface: observed.client,
-                startedAt: isOpening ? observed.at : (previous?.startedAt ?? null),
-                lastObservedAt: observed.at,
-                endedAt: observed.event === "end" ? observed.at : isOpening || isResumed ? null : (previous?.endedAt ?? null),
-                model: observed.model ?? previous?.model ?? null,
-                workspace: observed.workspace ?? previous?.workspace ?? null
-            });
+    const previous = nativeLogCache.get(routerLog) ?? new Map<string, CachedNativeLog>();
+    const next = new Map<string, CachedNativeLog>();
+    const sessions = new Map<string, MutableObservedNativeSession>();
+    const files = routerLogFiles(routerLog).slice(0, MAX_LOG_FILES).reverse();
+    for (const file of files) {
+        for (const observed of readNativeLogEvents(file, previous, next)) {
+            applyObservedNativeEvent(sessions, observed);
         }
     }
-    return sessions.values().toArray();
+    nativeLogCache.delete(routerLog);
+    nativeLogCache.set(routerLog, next);
+    while (nativeLogCache.size > NATIVE_LOG_SERIES_LIMIT) {
+        const oldest = nativeLogCache.keys().next();
+        if (oldest.done) break;
+        nativeLogCache.delete(oldest.value);
+    }
+    return sessions
+        .values()
+        .map((entry) => ({
+            id: entry.id,
+            clientSurface: entry.clientSurface,
+            firstObservedAt: entry.firstObservedAt,
+            startedAt: entry.startedAt,
+            lastObservedAt: entry.lastObservedAt,
+            endedAt: entry.endedAt,
+            lastEvent: entry.lastEvent,
+            model: entry.model,
+            workspace: entry.workspace,
+            ...(entry.workspaceHistory.length > 0 && { workspaceHistory: entry.workspaceHistory })
+        }))
+        .toArray();
 }

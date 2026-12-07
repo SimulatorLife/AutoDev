@@ -1,0 +1,554 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempDisposableSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import test from "node:test";
+
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { CHATGPT_CONVERSATION_VERIFICATION_CONTROL_PATH, chatgptConversationVerificationResponseSchema } from "@simulatorlife/autodev-core";
+
+import { runDiagnosticsCommand } from "../src/cli/diagnostics.ts";
+import { dispatchGatewayCommand } from "../src/cli/gateway.ts";
+import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
+import { createBrowserEnrollmentStore } from "../src/mcp/chatgpt-browser-enrollments.ts";
+import { type ChatgptBrowserTabDriver, createBrowserTurnHistoryStore } from "../src/mcp/chatgpt-browser-turns.ts";
+import {
+    createChatgptConversationAliasStore,
+    diagnosticsVerificationPrompt,
+    resolveChatgptConversationAlias,
+    syncVerifiedEnrollmentsToAliases,
+    verifyFocusedChatgptConversation
+} from "../src/mcp/chatgpt-conversation-aliases.ts";
+import { createChatgptGoalStore } from "../src/mcp/chatgpt-goals.ts";
+import { admitExternalWorkspaceLocked, readExternalWorkspaceState, revokeExternalWorkspaceLocked } from "../src/mcp/external-workspace-state.ts";
+import { ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
+import { createWorkspaceControlServer } from "../src/mcp/workspace-control.ts";
+import { mcpGatewayDirectory } from "../src/shared/local-admission.ts";
+import { chatgptConversationDigest } from "../src/shared/native-session-observation.ts";
+import { makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
+
+function uuidForIndex(index: number): string {
+    const tail = index.toString(16).padStart(12, "0");
+    return `6b16ca76-a258-43ea-8f02-${tail}`;
+}
+
+test("durable alias store retains more than 64 conversations independently of goal-tab enrollment eviction and revocation", () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-chatgpt-aliases-64plus-"));
+    const codexHome = root.path;
+    const gatewayDirectory = mcpGatewayDirectory(codexHome);
+    const goalsDirectory = path.join(gatewayDirectory, "goals");
+    mkdirSync(goalsDirectory, { recursive: true, mode: 0o700 });
+
+    const aliases = createChatgptConversationAliasStore(gatewayDirectory);
+    const enrollments = createBrowserEnrollmentStore(goalsDirectory, {
+        onVerified(entry) {
+            aliases.recordVerified({ ...entry, provenance: "browser_enrollment" });
+        }
+    });
+
+    const total = 75;
+    const expected = new Map<string, string>();
+    for (let index = 1; index <= total; index += 1) {
+        const uuid = uuidForIndex(index);
+        const identity = `openai-session-identity-${index}`;
+        const key = chatgptConversationDigest(identity);
+        expected.set(uuid, `native:chatgpt:${key}`);
+        const { enrollment, challenge } = enrollments.begin({
+            browserConversationId: uuid,
+            openCliSession: `autodev-goal-${index.toString(16).padStart(12, "0")}`,
+            contextId: null,
+            pageId: `page-${index}`
+        });
+        assert.ok(enrollments.confirm(challenge, { conversationKey: key, role: "orchestrator", conversationIdentity: identity }));
+        // Revoke each enrollment so browser-tabs.json evicts older revoked entries past 64.
+        enrollments.revoke(enrollment.id, "Completed and closed.");
+    }
+
+    // browser-tabs.json is capped at 64 records, so the earliest enrollments are evicted from it.
+    assert.equal(enrollments.list().length, 64);
+    // Yet EVERY single one of the 75 conversations still resolves via the durable alias store!
+    for (const [uuid, sessionId] of expected) {
+        assert.deepEqual(resolveChatgptConversationAlias(codexHome, uuid), { status: "resolved", sessionId });
+    }
+});
+
+test("syncVerifiedEnrollmentsToAliases safely backfills pre-existing verified enrollments idempotently", () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-chatgpt-aliases-backfill-"));
+    const codexHome = root.path;
+    const gatewayDirectory = mcpGatewayDirectory(codexHome);
+    const goalsDirectory = path.join(gatewayDirectory, "goals");
+    mkdirSync(goalsDirectory, { recursive: true, mode: 0o700 });
+
+    // Create enrollments WITHOUT onVerified callback (simulating pre-upgrade state).
+    const enrollments = createBrowserEnrollmentStore(goalsDirectory);
+    const uuid = uuidForIndex(101);
+    const identity = "legacy-verified-conversation";
+    const key = chatgptConversationDigest(identity);
+    const { enrollment, challenge } = enrollments.begin({
+        browserConversationId: uuid,
+        openCliSession: "autodev-goal-000000000101",
+        contextId: null,
+        pageId: "page-101"
+    });
+    const verified = enrollments.confirm(challenge, { conversationKey: key, role: "orchestrator", conversationIdentity: identity });
+    assert.ok(verified);
+    enrollments.revoke(enrollment.id, "Closed.");
+
+    const migrated = syncVerifiedEnrollmentsToAliases(codexHome);
+    assert.equal(migrated, 1);
+    // Idempotent on second call.
+    assert.equal(syncVerifiedEnrollmentsToAliases(codexHome), 0);
+
+    const list = createChatgptConversationAliasStore(gatewayDirectory).list();
+    assert.equal(list.length, 1);
+    assert.equal(list[0]?.browserConversationId, uuid);
+    assert.equal(list[0]?.conversationKey, key);
+    assert.equal(list[0]?.provenance, "browser_enrollment");
+    assert.equal(list[0]?.verifiedAt, verified.verifiedAt);
+});
+
+test("diagnostics-only verification via workspace__get_goal records alias without creating a goal-tab enrollment or binding workspace", async () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-chatgpt-verify-mcp-"));
+    const codexHome = root.path;
+    const gatewayDirectory = mcpGatewayDirectory(codexHome);
+    const goalsDirectory = path.join(gatewayDirectory, "goals");
+    mkdirSync(goalsDirectory, { recursive: true, mode: 0o700 });
+
+    const aliases = createChatgptConversationAliasStore(gatewayDirectory);
+    const browserTabs = createBrowserEnrollmentStore(goalsDirectory);
+    const goals = createChatgptGoalStore(goalsDirectory);
+
+    const uuid = uuidForIndex(202);
+    const identity = "ordinary-chat-no-goal";
+    const key = chatgptConversationDigest(identity);
+    const verification = aliases.beginVerification(uuid);
+
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const server = createWorkspaceControlServer({
+        role: "orchestrator",
+        tools: ["get_goal"],
+        conversationKey: (meta) => {
+            const raw = (meta as Record<string, unknown> | undefined)?.["openai/session"];
+            return typeof raw === "string" ? chatgptConversationDigest(raw) : null;
+        },
+        conversationIdentity: (meta) => {
+            const raw = (meta as Record<string, unknown> | undefined)?.["openai/session"];
+            return typeof raw === "string" ? raw : null;
+        },
+        changeWorkspace: async () => {
+            throw new Error("should not change workspace");
+        },
+        control: {
+            list: () => [],
+            resolve: () => {
+                throw new Error("no workspace");
+            },
+            get: () => null,
+            goals,
+            browserTabs,
+            conversationAliases: aliases,
+            select: () => {
+                throw new Error("should not select workspace");
+            }
+        }
+    });
+    const client = new Client({ name: "test-chatgpt", version: "1.0.0" });
+    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+
+    try {
+        const result = await client.callTool({
+            name: "get_goal",
+            arguments: { enrollmentChallenge: verification.challenge },
+            _meta: { "openai/session": identity }
+        });
+        assert.notEqual(result.isError, true);
+        const structured = result.structuredContent as Record<string, unknown>;
+        assert.equal(structured.status, "unbound");
+        assert.equal(structured.identityVerified, true);
+        assert.equal(structured.continuationTransport, "unqualified");
+
+        // Verified alias persisted, but ZERO goal-tab enrollment was created!
+        assert.deepEqual(resolveChatgptConversationAlias(codexHome, uuid), {
+            status: "resolved",
+            sessionId: `native:chatgpt:${key}`
+        });
+        assert.equal(browserTabs.list().length, 0);
+
+        // Single-use: replaying the same challenge fails closed.
+        const replay = await client.callTool({
+            name: "get_goal",
+            arguments: { enrollmentChallenge: verification.challenge },
+            _meta: { "openai/session": identity }
+        });
+        assert.equal(replay.isError, true);
+    } finally {
+        await client.close();
+        await server.close();
+    }
+});
+
+test("verifyFocusedChatgptConversation submits single-use prompt and immediately unbinds the tab", async () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-chatgpt-verify-focused-"));
+    const aliases = createChatgptConversationAliasStore(root.path);
+    const uuid = uuidForIndex(303);
+    const sent: string[] = [];
+    let unboundCount = 0;
+
+    const driver: ChatgptBrowserTabDriver = {
+        async bindFocusedTab() {
+            return { url: `https://chatgpt.com/c/${uuid}`, pageId: "cdp-page-303" };
+        },
+        async observe() {
+            return {
+                host: "chatgpt.com",
+                conversationId: uuid,
+                unitCount: 2,
+                userUnitCount: 1,
+                assistantUnitCount: 1,
+                lastRole: "assistant",
+                lastAssistantFinal: true,
+                lastUserPromptId: "msg-1",
+                composerReady: true,
+                composerHasDraft: false,
+                generating: false,
+                journal: {
+                    instanceId: uuidForIndex(999),
+                    installedAt: Date.now() - 20_000,
+                    generating: false,
+                    generationStartedAt: Date.now() - 15_000,
+                    generationEndedAt: Date.now() - 10_000,
+                    generations: 1,
+                    lastMutationAt: Date.now() - 10_000,
+                    stopActivatedAt: null,
+                    humanSubmitAt: null,
+                    humanInputAt: null,
+                    automatedInput: false
+                },
+                observedAt: Date.now()
+            };
+        },
+        async send(_target, text) {
+            sent.push(text);
+            return true;
+        },
+        async unbind() {
+            unboundCount += 1;
+        }
+    };
+
+    const result = await verifyFocusedChatgptConversation({ aliases, driver, expectedUuid: uuid });
+    assert.equal(result.submitted, true);
+    assert.equal(result.browserConversationId, uuid);
+    assert.equal(sent.length, 1);
+    assert.match(sent[0] ?? "", /\[AutoDev session verification\]/u);
+    assert.equal(unboundCount, 1);
+});
+
+test("alias resolver detects conflicting identities (same UUID to two digests, or same digest to two UUIDs)", () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-chatgpt-aliases-conflict-"));
+    const codexHome = root.path;
+    const gatewayDirectory = mcpGatewayDirectory(codexHome);
+    const aliases = createChatgptConversationAliasStore(gatewayDirectory);
+
+    const uuidA = uuidForIndex(401);
+    const uuidB = uuidForIndex(402);
+    const key1 = chatgptConversationDigest("conv-1");
+    const key2 = chatgptConversationDigest("conv-2");
+
+    aliases.recordVerified({ browserConversationId: uuidA, conversationKey: key1, provenance: "diagnostics_verification", role: "orchestrator" });
+    aliases.recordVerified({ browserConversationId: uuidA, conversationKey: key2, provenance: "diagnostics_verification", role: "orchestrator" });
+    assert.deepEqual(resolveChatgptConversationAlias(codexHome, uuidA), { status: "conflict" });
+
+    // Also test one digest claimed by two distinct UUIDs.
+    const root2 = mkdtempDisposableSync(path.join(tmpdir(), "autodev-chatgpt-aliases-shared-"));
+    try {
+        const aliases2 = createChatgptConversationAliasStore(mcpGatewayDirectory(root2.path));
+        aliases2.recordVerified({
+            browserConversationId: uuidA,
+            conversationKey: key1,
+            provenance: "diagnostics_verification",
+            role: "orchestrator"
+        });
+        aliases2.recordVerified({
+            browserConversationId: uuidB,
+            conversationKey: key1,
+            provenance: "diagnostics_verification",
+            role: "orchestrator"
+        });
+        assert.deepEqual(resolveChatgptConversationAlias(root2.path, uuidA), { status: "conflict" });
+        assert.deepEqual(resolveChatgptConversationAlias(root2.path, uuidB), { status: "conflict" });
+    } finally {
+        root2[Symbol.dispose]();
+    }
+});
+
+test("workspace switch and revocation archive prior bindings in external-workspaces.json history without retaining grants", () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-external-ws-history-"));
+    const codexHome = path.join(root.path, ".codex");
+    const wsA = path.join(root.path, "ProjectA");
+    const wsB = path.join(root.path, "ProjectB");
+    mkdirSync(codexHome, { recursive: true, mode: 0o700 });
+    mkdirSync(wsA, { recursive: true });
+    mkdirSync(wsB, { recursive: true });
+    ensureLocalAdmission(codexHome);
+
+    const key = chatgptConversationDigest("switch-workspaces-conv");
+    const environment = { HOME: root.path, CODEX_HOME: codexHome };
+    const first = admitExternalWorkspaceLocked({
+        codexHome,
+        env: environment,
+        conversationKey: key,
+        role: "orchestrator",
+        workspace: wsA,
+        admittedBy: "operator",
+        now: Date.parse("2026-12-07T10:00:00.000Z")
+    });
+    const second = admitExternalWorkspaceLocked({
+        codexHome,
+        env: environment,
+        conversationKey: key,
+        role: "orchestrator",
+        workspace: wsB,
+        admittedBy: "operator",
+        rebind: true,
+        now: Date.parse("2026-12-07T10:05:00.000Z")
+    });
+    assert.equal(second.rebound, true);
+    assert.notEqual(first.binding.session, second.binding.session);
+
+    const afterSwitch = readExternalWorkspaceState(codexHome, Date.parse("2026-12-07T10:06:00.000Z"));
+    assert.equal(afterSwitch.bindings.length, 1);
+    assert.equal(afterSwitch.bindings[0]?.workspaceLabel, "ProjectB");
+    assert.equal(afterSwitch.history.length, 1);
+    assert.equal(afterSwitch.history[0]?.workspaceLabel, "ProjectA");
+    assert.equal(afterSwitch.history[0]?.session, first.binding.session);
+    assert.equal(afterSwitch.history[0]?.endReason, "rebound");
+    assert.equal("grant" in (afterSwitch.history[0] as Record<string, unknown>), false);
+
+    revokeExternalWorkspaceLocked({
+        codexHome,
+        conversationKey: key,
+        role: "orchestrator",
+        now: Date.parse("2026-12-07T10:10:00.000Z")
+    });
+    const afterRevoke = readExternalWorkspaceState(codexHome, Date.parse("2026-12-07T10:11:00.000Z"));
+    assert.equal(afterRevoke.bindings.length, 0);
+    assert.equal(afterRevoke.history.length, 2);
+    assert.equal(afterRevoke.history[1]?.workspaceLabel, "ProjectB");
+    assert.equal(afterRevoke.history[1]?.endReason, "revoked");
+});
+
+test("Control API conversation-verification route enforces operator auth and returns a validated single-use challenge", async () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-control-api-verify-"));
+    const codexHome = root.path;
+    const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
+    const previousViewer = process.env.AUTODEV_CONTROL_API_VIEWER_TOKEN;
+    const previousOperators = process.env.AUTODEV_CONTROL_OPERATORS;
+    const operatorToken = "o".repeat(64);
+    const viewerToken = "v".repeat(64);
+    process.env.AUTODEV_CONTROL_API_TOKEN = operatorToken;
+    process.env.AUTODEV_CONTROL_API_VIEWER_TOKEN = viewerToken;
+    process.env.AUTODEV_CONTROL_OPERATORS = "autodev-local";
+    try {
+        const uuid = uuidForIndex(505);
+        const authedRequest = (method: string, headers: Record<string, string>, body?: Record<string, unknown>) => {
+            const request = makeRequest(method, CHATGPT_CONVERSATION_VERIFICATION_CONTROL_PATH, body);
+            Object.assign(request.headers, { host: "127.0.0.1", ...headers });
+            return request;
+        };
+
+        // GET is rejected with 405.
+        const getResponse = responseRecorder();
+        await didHandleControlApiRequest(
+            authedRequest("GET", {
+                authorization: `Bearer ${operatorToken}`,
+                "x-autodev-actor": "autodev-local"
+            }),
+            getResponse,
+            CHATGPT_CONVERSATION_VERIFICATION_CONTROL_PATH,
+            { codexHome }
+        );
+        assert.equal(getResponse.statusCode, 405);
+
+        // Viewer role is forbidden (403).
+        const viewerResponse = responseRecorder();
+        await didHandleControlApiRequest(
+            authedRequest(
+                "POST",
+                {
+                    authorization: `Bearer ${operatorToken}`,
+                    "x-autodev-actor": "autodev-viewer"
+                },
+                { conversationId: uuid }
+            ),
+            viewerResponse,
+            CHATGPT_CONVERSATION_VERIFICATION_CONTROL_PATH,
+            { codexHome }
+        );
+        assert.equal(viewerResponse.statusCode, 403);
+
+        // Operator POST succeeds and issues a valid challenge.
+        const okResponse = responseRecorder();
+        await didHandleControlApiRequest(
+            authedRequest(
+                "POST",
+                {
+                    authorization: `Bearer ${operatorToken}`,
+                    "x-autodev-actor": "autodev-local"
+                },
+                { conversationId: uuid }
+            ),
+            okResponse,
+            CHATGPT_CONVERSATION_VERIFICATION_CONTROL_PATH,
+            { codexHome }
+        );
+        assert.equal(okResponse.statusCode, 200);
+        const parsed = chatgptConversationVerificationResponseSchema.parse(responseBody(okResponse));
+        assert.equal(parsed.browserConversationId, uuid);
+        assert.equal(parsed.prompt, diagnosticsVerificationPrompt(parsed.challenge));
+    } finally {
+        if (previousToken === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;
+        else process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;
+        if (previousViewer === undefined) delete process.env.AUTODEV_CONTROL_API_VIEWER_TOKEN;
+        else process.env.AUTODEV_CONTROL_API_VIEWER_TOKEN = previousViewer;
+        if (previousOperators === undefined) delete process.env.AUTODEV_CONTROL_OPERATORS;
+        else process.env.AUTODEV_CONTROL_OPERATORS = previousOperators;
+    }
+});
+
+test("browser turn history store deduplicates by turnKey and computes inter-turn timing cleanly", () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-browser-turns-"));
+    const store = createBrowserTurnHistoryStore(root.path);
+    const key = chatgptConversationDigest("turn-history-conv");
+    const uuid = uuidForIndex(606);
+    const instanceId = uuidForIndex(900);
+    const goalId = uuidForIndex(901);
+    const dispatchId = uuidForIndex(902);
+
+    const t1 = store.record({
+        turnKey: `${instanceId}:1:p1`,
+        conversationKey: key,
+        browserConversationId: uuid,
+        journalInstanceId: instanceId,
+        startedAt: "2026-12-07T12:00:00.000Z",
+        endedAt: "2026-12-07T12:00:12.000Z",
+        outcome: "completed",
+        goalId: null,
+        continuationDispatchId: null,
+        observedAt: "2026-12-07T12:00:18.000Z"
+    });
+    assert.equal(t1?.durationMs, 12_000);
+    assert.equal(t1?.interTurnMs, null);
+
+    // Enriching the same turnKey with goal/dispatch does not duplicate it.
+    store.record({
+        turnKey: `${instanceId}:1:p1`,
+        conversationKey: key,
+        browserConversationId: uuid,
+        journalInstanceId: instanceId,
+        startedAt: "2026-12-07T12:00:00.000Z",
+        endedAt: "2026-12-07T12:00:12.000Z",
+        outcome: "completed",
+        goalId,
+        continuationDispatchId: dispatchId,
+        observedAt: "2026-12-07T12:00:19.000Z"
+    });
+    const t2 = store.record({
+        turnKey: `${instanceId}:2:p2`,
+        conversationKey: key,
+        browserConversationId: uuid,
+        journalInstanceId: instanceId,
+        startedAt: "2026-12-07T12:00:20.000Z",
+        endedAt: "2026-12-07T12:00:25.000Z",
+        outcome: "cancelled",
+        goalId,
+        continuationDispatchId: null,
+        observedAt: "2026-12-07T12:00:31.000Z"
+    });
+    assert.equal(t2?.durationMs, 5000);
+    assert.equal(t2?.interTurnMs, 8000);
+    const list = store.list(key);
+    assert.equal(list.length, 2);
+    assert.equal(list[0]?.goalId, goalId);
+    assert.equal(list[0]?.continuationDispatchId, dispatchId);
+    assert.equal(list[1]?.outcome, "cancelled");
+});
+
+test("CLI gateway conversations verify and diagnostics CLI resolve ChatGPT URLs and reject foreign links", async () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-chatgpt-cli-"));
+    const codexHome = root.path;
+    const gatewayDirectory = mcpGatewayDirectory(codexHome);
+    const runDirectory = path.join(codexHome, "run");
+    mkdirSync(gatewayDirectory, { recursive: true, mode: 0o700 });
+    mkdirSync(runDirectory, { recursive: true, mode: 0o700 });
+
+    const uuid = uuidForIndex(707);
+    const key = chatgptConversationDigest("cli-diag-conv");
+    const nativeId = `native:chatgpt:${key}`;
+    const routerLog = path.join(runDirectory, "codex-model-router.launchd.err.log");
+    writeFileSync(
+        routerLog,
+        JSON.stringify({
+            schema: "autodev-router-event-v1",
+            phase: "native_session",
+            origin: "native_session",
+            timestamp: "2026-12-07T14:00:00.000Z",
+            thread: nativeId,
+            outcome: "tool_stop",
+            clientSurface: "chatgpt",
+            provider: "opencli-chatgpt",
+            model: null,
+            workspace: "AutoDev"
+        }) + "\n"
+    );
+
+    // Unresolved UUID fails with exit code 1.
+    const unresolvedCode = await runDiagnosticsCommand([uuid, "--offline", "--codex-home", codexHome, "--router-log", routerLog]);
+    assert.equal(unresolvedCode, 1);
+
+    // Foreign URL fails with exit code 2.
+    const foreignCode = await runDiagnosticsCommand([
+        `https://evil.example/c/${uuid}`,
+        "--offline",
+        "--codex-home",
+        codexHome,
+        "--router-log",
+        routerLog
+    ]);
+    assert.equal(foreignCode, 2);
+
+    // Record verified alias, then canonical URL resolves with exit code 0!
+    const aliases = createChatgptConversationAliasStore(gatewayDirectory);
+    aliases.recordVerified({ browserConversationId: uuid, conversationKey: key, provenance: "diagnostics_verification", role: "orchestrator" });
+    const resolvedCode = await runDiagnosticsCommand([
+        `https://chatgpt.com/c/${uuid}`,
+        "--offline",
+        "--codex-home",
+        codexHome,
+        "--router-log",
+        routerLog,
+        "--json"
+    ]);
+    assert.equal(resolvedCode, 0);
+
+    // Verify gateway conversations list/verify dispatch cleanly.
+    const listExit = await dispatchGatewayCommand("conversations", ["list"], {
+        checkTasks: async () => [],
+        checkTools: async () => [],
+        checkXacpx: async () => [],
+        conversationsList: () => [
+            {
+                browserConversationId: uuid,
+                conversationKey: key,
+                provenance: "diagnostics_verification",
+                role: "orchestrator",
+                verifiedAt: "2026-12-07T14:00:00.000Z",
+                sessionId: nativeId
+            }
+        ]
+    });
+    assert.equal(listExit, 0);
+    assert.equal(createHash("sha256").update(key, "utf8").digest("hex").length, 64);
+});

@@ -279,7 +279,21 @@ export interface BrowserEnrollmentStore {
     revoke(id: string, reason: string, now?: number): BrowserTabEnrollment | null;
 }
 
-export function createBrowserEnrollmentStore(directory: string): BrowserEnrollmentStore {
+export interface BrowserEnrollmentStoreOptions {
+    /**
+  Called after a challenge-verified enrollment is durably committed, so an
+  independent historical alias store can persist the verified mapping beyond
+  the bounded live tab-enrollment lifecycle.
+  */
+    readonly onVerified?: (entry: {
+        readonly browserConversationId: string;
+        readonly conversationKey: string;
+        readonly role: string;
+        readonly verifiedAt: string;
+    }) => void;
+}
+
+export function createBrowserEnrollmentStore(directory: string, options: BrowserEnrollmentStoreOptions = {}): BrowserEnrollmentStore {
     const root = path.resolve(directory);
     const file = path.join(root, FILE_NAME);
 
@@ -458,6 +472,16 @@ export function createBrowserEnrollmentStore(directory: string): BrowserEnrollme
                             : entry;
                     })
                 );
+                try {
+                    options.onVerified?.({
+                        browserConversationId: verified.browserConversationId,
+                        conversationKey,
+                        role,
+                        verifiedAt: nowIso
+                    });
+                } catch {
+                    // Alias persistence is best-effort relative to the already-committed enrollment.
+                }
                 return verified;
             });
         },

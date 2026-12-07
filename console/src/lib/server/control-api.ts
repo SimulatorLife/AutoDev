@@ -19,16 +19,21 @@ import nodePath from "node:path";
 
 import {
     CHATGPT_CONVERSATION_LOOKUP_PATH,
+    CHATGPT_CONVERSATION_VERIFICATION_CONTROL_PATH,
     CHATGPT_GOALS_CONTROL_PATH,
     CHATGPT_GOALS_SCHEMA_ID,
     CHATGPT_TUNNEL_CONTROL_PATH,
     type ChatgptConversationLookup,
+    type ChatgptConversationVerificationResponse,
+    chatgptConversationVerificationResponseSchema,
     type ChatgptGoalsStatus,
     chatgptGoalsStatusSchema,
     type ChatgptTunnelStatus,
     chatgptTunnelStatusSchema,
     CONTROL_API_EVALUATIONS_SCHEMA_ID,
+    CONTROL_API_GITHUB_MANAGED_JOB_PATCH_SCHEMA_ID,
     CONTROL_API_GITHUB_SCHEMA_ID,
+    CONTROL_API_GITHUB_WORKFLOW_ENABLEMENT_SCHEMA_ID,
     CONTROL_API_MCP_RUNTIME_SCHEMA_ID,
     CONTROL_API_MODEL_PATCH_SCHEMA_ID,
     CONTROL_API_TOOLS_SCHEMA_ID,
@@ -1715,6 +1720,25 @@ export async function fetchChatgptConversationLookup(
         kind: INVALID_RESPONSE_KIND,
         code: "autodev_control_api_invalid_chatgpt_lookup_response",
         message: "The Control API returned an invalid ChatGPT conversation lookup result."
+    };
+}
+
+export async function postChatgptConversationVerification(
+    uuid: string,
+    config: ControlApiConfig,
+    options: FetchControlApiOptions = {}
+): Promise<ControlApiResult<ChatgptConversationVerificationResponse>> {
+    const result = await postControlApi<unknown>(CHATGPT_CONVERSATION_VERIFICATION_CONTROL_PATH, { conversationId: uuid }, config, {
+        timeoutMs: DIAGNOSTICS_CONTROL_API_TIMEOUT_MS,
+        ...options
+    });
+    if (result.kind !== "ok") return result;
+    const parsed = chatgptConversationVerificationResponseSchema.safeParse(result.data);
+    if (parsed.success) return { kind: "ok", data: parsed.data };
+    return {
+        kind: INVALID_RESPONSE_KIND,
+        code: "autodev_control_api_invalid_chatgpt_verification_response",
+        message: "The Control API returned an invalid ChatGPT conversation verification response."
     };
 }
 
