@@ -1,30 +1,46 @@
 /**
 The Control API GitHub contract, as one schema.
 
-The Runtime produces this response and the Console reads it. The Console used
-to spell the contract with hand-written guards beside a hand-written
-interface, and the guards checked less than the interface promised: a
-workflow row's observed Actions fields and every recent run reached the view
-unchecked. One schema, owned here, is now the only statement of it -- the
-producer names its schema id, the reader validates against it, and the types
-are read out of it.
+The Runtime produces this response and the Console reads it. One schema,
+owned here, is the only statement of the contract -- the producer names its
+schema id, the reader validates against it, and the types are read out of it.
 */
 import { z } from "zod";
+
+import { controlApiRevisionSchema } from "./shared.ts";
 
 /**
 The contract revision the Runtime and the Console must agree on.
 */
-export const CONTROL_API_GITHUB_SCHEMA_ID = "autodev-control-github-v1" as const;
+export const CONTROL_API_GITHUB_SCHEMA_ID = "autodev-control-github-v2" as const;
+export const CONTROL_API_GITHUB_WORKFLOW_ENABLEMENT_SCHEMA_ID = "autodev-control-github-workflow-enablement-v1" as const;
+export const CONTROL_API_GITHUB_MANAGED_JOB_PATCH_SCHEMA_ID = "autodev-control-github-managed-job-patch-v1" as const;
+
+export const githubWorkflowMutableStateSchema = z.enum(["active", "disabled_manually", "disabled_inactivity"]);
+
+export const controlApiGithubWriteCapabilitySchema = z
+    .object({
+        supported: z.boolean(),
+        available: z.boolean(),
+        reason: z.string().nullable()
+    })
+    .readonly();
+
+export const controlApiGithubCapabilitiesSchema = z
+    .object({
+        workflowEnablement: controlApiGithubWriteCapabilitySchema,
+        managedJobEnablement: controlApiGithubWriteCapabilitySchema,
+        dispatch: z.literal(false),
+        cancel: z.literal(false),
+        rerun: z.literal(false),
+        scheduleMutation: z.literal(false),
+        definitionEdits: z.literal(false)
+    })
+    .readonly();
 
 /**
 Aggregated statistics computed strictly over the returned bounded/time-filtered
 recent run sample.
-
-Every count is required, and the rate is null rather than absent when no run
-completed: the view does `Math.round(stats.successRate * 100)`, so a missing
-rate would render `NaN%`, and a missing count draws an empty stat card. A
-drifted projection fails closed instead of publishing arithmetic on
-`undefined`.
 */
 export const controlApiGithubRunStatsSchema = z
     .object({
@@ -39,11 +55,6 @@ export const controlApiGithubRunStatsSchema = z
 
 /**
 One workflow definition row, with its optional observed Actions state.
-
-The catalog column and the scheduled count are both derived from `events`
-and `schedules`, so a row without them is not a row the view can render --
-`workflows.filter((w) => w.schedules.length > 0)` would throw rather than
-fail closed.
 */
 export const controlApiGithubWorkflowRowSchema = z
     .object({
@@ -103,18 +114,108 @@ export const controlApiGithubWorkflowRunSchema = z
     })
     .readonly();
 
-/**
-The whole response.
+export const controlApiGithubSharedSchedulerSchema = z
+    .object({
+        workflowId: z.string(),
+        workflowPath: z.string(),
+        schedules: z.array(z.string()).readonly(),
+        /**
+    Minutes between shared ticks when the scheduler workflow declares a single
+    fixed-interval cron expression (for example every 15 minutes); null when
+    absent or not a fixed interval.
+    */
+        tickIntervalMinutes: z.number().positive().nullable(),
+        /**
+    Shared scheduler ticks per day derived from `tickIntervalMinutes`; null
+    when `tickIntervalMinutes` is null.
+    */
+        ticksPerDay: z.number().positive().nullable(),
+        selectionMode: z.literal("weighted_shared_tick")
+    })
+    .readonly();
 
-GitHub's page is explicitly about unobserved state: a catalog that cannot be
-read reports that through `catalogStatus` rather than presenting an empty
-workflow list as "this repository has no workflows".
+export const controlApiGithubAgentCadenceSchema = z
+    .object({
+        name: z.string(),
+        weight: z.number(),
+        cadenceTicks: z.number().int().positive(),
+        eligible: z.boolean(),
+        categories: z.array(z.string()).readonly()
+    })
+    .readonly();
+
+export const controlApiGithubApplicableScheduleSchema = z
+    .object({
+        workflowId: z.string(),
+        workflowName: z.string().nullable(),
+        cron: z.string(),
+        mode: z.enum(["shared_weighted_tick", "all_positive_weight_workspaces", "all_enabled_workspaces", "all_registered_workspaces"])
+    })
+    .readonly();
+
+export const controlApiGithubRepositoryScheduleSchema = z
+    .object({
+        workspaceId: z.string(),
+        workspaceEnabled: z.boolean(),
+        weightStatus: z.enum(["configured", "zero_weight", "missing_policy"]),
+        /**
+    Configured scheduler weight from `.github/workflows/weights.json`.
+    `0` (or non-positive) when explicitly configured as disabled; `null` when
+    the workspace has no entry in `weights.json`.
+    */
+        weight: z.number().nullable(),
+        eligibility: z.enum(["eligible", "disabled_workspace", "disabled_zero_weight", "missing_policy", "no_eligible_candidates"]),
+        eligibilityReason: z.string(),
+        /**
+    Relative weighted selection share across eligible repositories on active
+    shared scheduler ticks (0..1); null when ineligible.
+    */
+        relativeWeightShare: z.number().min(0).max(1).nullable(),
+        /**
+    Derived expected scheduler selections per day based on the shared tick
+    interval, active agent cadences, and weighted candidate slots. Clearly
+    derived rather than a fixed per-repository cron interval; null when
+    ineligible or tick interval is not a fixed cadence.
+    */
+        derivedExpectedRunsPerDay: z.number().min(0).nullable(),
+        applicableSchedules: z.array(controlApiGithubApplicableScheduleSchema).readonly()
+    })
+    .readonly();
+
+export const controlApiGithubManagedJobSchema = z
+    .object({
+        id: z.string(),
+        workflowId: z.string(),
+        jobId: z.string(),
+        name: z.string(),
+        description: z.string().nullable(),
+        enabled: z.boolean(),
+        source: z.literal(".github/workflows/weights.json")
+    })
+    .readonly();
+
+export const controlApiGithubSchedulingPolicySchema = z
+    .object({
+        status: z.enum(["valid", "invalid", "unavailable"]),
+        source: z.literal(".github/workflows/weights.json"),
+        revision: controlApiRevisionSchema.nullable(),
+        message: z.string().nullable(),
+        sharedScheduler: controlApiGithubSharedSchedulerSchema.nullable(),
+        agents: z.array(controlApiGithubAgentCadenceSchema).readonly(),
+        repositories: z.array(controlApiGithubRepositoryScheduleSchema).readonly(),
+        managedJobs: z.array(controlApiGithubManagedJobSchema).readonly()
+    })
+    .readonly();
+
+/**
+The whole GET /control/github response.
 */
 export const controlApiGithubResponseSchema = z
     .object({
         schema: z.literal(CONTROL_API_GITHUB_SCHEMA_ID),
         source: z.string(),
-        readOnly: z.boolean(),
+        readOnly: z.literal(false),
+        capabilities: controlApiGithubCapabilitiesSchema,
         catalogStatus: z.enum(["valid", "invalid", "unavailable"]),
         totalWorkflows: z.number().nullable(),
         workflows: z.array(controlApiGithubWorkflowRowSchema).readonly(),
@@ -126,20 +227,83 @@ export const controlApiGithubResponseSchema = z
         /**
     The runs the Actions API returned for the workflows on this page.
 
-    Null when the Actions read did not happen -- the token was missing, the
-    repository was not trusted, the request ran out of its deadline. An empty
-    list there would say the workflows have never run, which is a claim about
-    the repository rather than about this read, and `runtimeFactsAvailable`
-    already says the read did not happen.
-
-    An empty list beside an available read is a measured zero and stays a
-    list: the workflows were asked and none had run.
+    Null when the Actions read did not happen; an empty list beside an
+    available read is a measured zero and stays a list.
     */
-        recentRuns: z.array(controlApiGithubWorkflowRunSchema).readonly().nullable()
+        recentRuns: z.array(controlApiGithubWorkflowRunSchema).readonly().nullable(),
+        scheduling: controlApiGithubSchedulingPolicySchema
     })
     .readonly();
 
+/**
+Request body for `PATCH /control/github/workflows/{workflowId}`.
+*/
+export const controlApiGithubWorkflowEnablementPatchRequestSchema = z
+    .object({
+        enabled: z.boolean(),
+        expectedState: githubWorkflowMutableStateSchema
+    })
+    .strict()
+    .readonly();
+
+/**
+Response body for `PATCH /control/github/workflows/{workflowId}`.
+*/
+export const controlApiGithubWorkflowEnablementPatchResponseSchema = z
+    .object({
+        schema: z.literal(CONTROL_API_GITHUB_WORKFLOW_ENABLEMENT_SCHEMA_ID),
+        repository: z.string(),
+        workflowId: z.string(),
+        actionsWorkflowId: z.number(),
+        enabled: z.boolean(),
+        previousState: githubWorkflowMutableStateSchema,
+        observedState: z.enum(["active", "disabled_manually", "disabled_inactivity", "deleted", "unknown"]),
+        confirmed: z.boolean(),
+        actor: z.string().min(1)
+    })
+    .readonly();
+
+/**
+Request body for `PATCH /control/github/jobs/{jobId}`.
+*/
+export const controlApiGithubManagedJobPatchRequestSchema = z
+    .object({
+        enabled: z.boolean(),
+        expectedRevision: controlApiRevisionSchema
+    })
+    .strict()
+    .readonly();
+
+/**
+Response body for `PATCH /control/github/jobs/{jobId}`.
+*/
+export const controlApiGithubManagedJobPatchResponseSchema = z
+    .object({
+        schema: z.literal(CONTROL_API_GITHUB_MANAGED_JOB_PATCH_SCHEMA_ID),
+        jobId: z.string(),
+        workflowId: z.string(),
+        enabled: z.boolean(),
+        previous: z.boolean(),
+        revision: controlApiRevisionSchema,
+        observedEnabled: z.boolean(),
+        confirmed: z.boolean(),
+        actor: z.string().min(1)
+    })
+    .readonly();
+
+export type ControlApiGithubWriteCapability = z.infer<typeof controlApiGithubWriteCapabilitySchema>;
+export type ControlApiGithubCapabilities = z.infer<typeof controlApiGithubCapabilitiesSchema>;
 export type ControlApiGithubRunStats = z.infer<typeof controlApiGithubRunStatsSchema>;
 export type ControlApiGithubWorkflowRow = z.infer<typeof controlApiGithubWorkflowRowSchema>;
 export type ControlApiGithubWorkflowRun = z.infer<typeof controlApiGithubWorkflowRunSchema>;
+export type ControlApiGithubSharedScheduler = z.infer<typeof controlApiGithubSharedSchedulerSchema>;
+export type ControlApiGithubAgentCadence = z.infer<typeof controlApiGithubAgentCadenceSchema>;
+export type ControlApiGithubApplicableSchedule = z.infer<typeof controlApiGithubApplicableScheduleSchema>;
+export type ControlApiGithubRepositorySchedule = z.infer<typeof controlApiGithubRepositoryScheduleSchema>;
+export type ControlApiGithubManagedJob = z.infer<typeof controlApiGithubManagedJobSchema>;
+export type ControlApiGithubSchedulingPolicy = z.infer<typeof controlApiGithubSchedulingPolicySchema>;
 export type ControlApiGithubResponse = z.infer<typeof controlApiGithubResponseSchema>;
+export type ControlApiGithubWorkflowEnablementPatchRequest = z.infer<typeof controlApiGithubWorkflowEnablementPatchRequestSchema>;
+export type ControlApiGithubWorkflowEnablementPatchResponse = z.infer<typeof controlApiGithubWorkflowEnablementPatchResponseSchema>;
+export type ControlApiGithubManagedJobPatchRequest = z.infer<typeof controlApiGithubManagedJobPatchRequestSchema>;
+export type ControlApiGithubManagedJobPatchResponse = z.infer<typeof controlApiGithubManagedJobPatchResponseSchema>;

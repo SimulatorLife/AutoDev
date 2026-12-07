@@ -19,13 +19,45 @@ export {
     controlApiAgentsResponseSchema
 } from "./agents.ts";
 export { CONTROL_API_EVALUATIONS_SCHEMA_ID, type ControlApiEvaluationsResponse, controlApiEvaluationsResponseSchema } from "./evaluations.ts";
-export type { ControlApiGithubResponse, ControlApiGithubRunStats, ControlApiGithubWorkflowRow, ControlApiGithubWorkflowRun } from "./github.ts";
+export type {
+    ControlApiGithubAgentCadence,
+    ControlApiGithubApplicableSchedule,
+    ControlApiGithubCapabilities,
+    ControlApiGithubManagedJob,
+    ControlApiGithubManagedJobPatchRequest,
+    ControlApiGithubManagedJobPatchResponse,
+    ControlApiGithubRepositorySchedule,
+    ControlApiGithubResponse,
+    ControlApiGithubRunStats,
+    ControlApiGithubSchedulingPolicy,
+    ControlApiGithubSharedScheduler,
+    ControlApiGithubWorkflowEnablementPatchRequest,
+    ControlApiGithubWorkflowEnablementPatchResponse,
+    ControlApiGithubWorkflowRow,
+    ControlApiGithubWorkflowRun,
+    ControlApiGithubWriteCapability
+} from "./github.ts";
 export {
+    CONTROL_API_GITHUB_MANAGED_JOB_PATCH_SCHEMA_ID,
     CONTROL_API_GITHUB_SCHEMA_ID,
+    CONTROL_API_GITHUB_WORKFLOW_ENABLEMENT_SCHEMA_ID,
+    controlApiGithubAgentCadenceSchema,
+    controlApiGithubApplicableScheduleSchema,
+    controlApiGithubCapabilitiesSchema,
+    controlApiGithubManagedJobPatchRequestSchema,
+    controlApiGithubManagedJobPatchResponseSchema,
+    controlApiGithubManagedJobSchema,
+    controlApiGithubRepositoryScheduleSchema,
     controlApiGithubResponseSchema,
     controlApiGithubRunStatsSchema,
+    controlApiGithubSchedulingPolicySchema,
+    controlApiGithubSharedSchedulerSchema,
+    controlApiGithubWorkflowEnablementPatchRequestSchema,
+    controlApiGithubWorkflowEnablementPatchResponseSchema,
     controlApiGithubWorkflowRowSchema,
-    controlApiGithubWorkflowRunSchema
+    controlApiGithubWorkflowRunSchema,
+    controlApiGithubWriteCapabilitySchema,
+    githubWorkflowMutableStateSchema
 } from "./github.ts";
 export {
     CONTROL_API_HOOKS_APPLIED_SCHEMA_ID,

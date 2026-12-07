@@ -22,6 +22,7 @@ const MAX_WORKFLOWS = 100;
 const MAX_BOUNDED_RUNS = 100;
 const DEFAULT_RUNS_LIMIT = 30;
 const REPO_SEGMENT_PATTERN = /^[a-zA-Z0-9_.-]+$/u;
+const WORKFLOW_ENABLEMENT_PATH_PATTERN = /^\/repos\/[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+\/actions\/workflows\/[1-9]\d*\/(?:enable|disable)$/u;
 const GITHUB_WORKFLOW_RECORD = "workflow";
 const GITHUB_WORKFLOW_RUN_RECORD = "workflow run";
 
@@ -465,7 +466,18 @@ export class GithubActionsAdapter {
         return { owner, repo: repository };
     }
 
-    private async withOctokit<T>(token: string | undefined, operation: (octokit: Octokit) => Promise<T>): Promise<T> {
+    private validateWorkflowId(workflowId: number): number {
+        if (typeof workflowId !== "number" || !Number.isSafeInteger(workflowId) || workflowId <= 0) {
+            throw new GithubActionsApiError("GitHub Actions workflow ID must be a positive integer", 400, "invalid_workflow_id");
+        }
+        return workflowId;
+    }
+
+    private async withOctokit<T>(
+        token: string | undefined,
+        operation: (octokit: Octokit) => Promise<T>,
+        allowedWritePath?: string
+    ): Promise<T> {
         const controller = new AbortController();
         const startedAt = performance.now();
         let isTimedOut = false;
@@ -480,9 +492,18 @@ export class GithubActionsAdapter {
             if (url.origin !== GITHUB_API_ORIGIN) {
                 throw new GithubActionsApiError("GitHub Actions API pagination attempted to leave the fixed API origin", 502, "invalid_pagination");
             }
-            const method = init?.method ?? (input instanceof Request ? input.method : "GET");
-            if (method.toUpperCase() !== "GET") {
-                throw new GithubActionsApiError("GitHub Actions API adapter only permits GET requests", 502, "invalid_request");
+            const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+            const isAllowedWrite =
+                method === "PUT" &&
+                allowedWritePath !== undefined &&
+                url.pathname === allowedWritePath &&
+                WORKFLOW_ENABLEMENT_PATH_PATTERN.test(url.pathname);
+            if (method !== "GET" && !isAllowedWrite) {
+                throw new GithubActionsApiError(
+                    "GitHub Actions API adapter only permits GET and allowlisted workflow enable/disable PUT requests",
+                    502,
+                    "invalid_request"
+                );
             }
 
             assertRequestWithinTimeout(controller, startedAt, this.timeoutMs);
@@ -516,14 +537,25 @@ export class GithubActionsAdapter {
             const paginationError = paginationConflictResponse(response);
             if (paginationError) return paginationError;
 
-            if (response.ok) {
-                const collectionField = url.pathname.endsWith("/actions/workflows") ? "workflows" : "workflow_runs";
-                const invalidPayload = invalidSuccessPayload(body.bytes, collectionField);
-                if (invalidPayload === "invalid_json") {
-                    return internalErrorResponse(invalidPayload, "GitHub Actions API returned invalid JSON");
-                }
-                if (invalidPayload) {
-                    return internalErrorResponse(invalidPayload, "GitHub Actions API returned an invalid JSON object");
+            if (response.ok && method === "GET" && response.status !== 204) {
+                if (url.pathname.endsWith("/actions/workflows") || url.pathname.endsWith("/actions/runs")) {
+                    const collectionField = url.pathname.endsWith("/actions/workflows") ? "workflows" : "workflow_runs";
+                    const invalidPayload = invalidSuccessPayload(body.bytes, collectionField);
+                    if (invalidPayload === "invalid_json") {
+                        return internalErrorResponse(invalidPayload, "GitHub Actions API returned invalid JSON");
+                    }
+                    if (invalidPayload) {
+                        return internalErrorResponse(invalidPayload, "GitHub Actions API returned an invalid JSON object");
+                    }
+                } else {
+                    try {
+                        const parsed: unknown = JSON.parse(new TextDecoder().decode(body.bytes));
+                        if (!isRecord(parsed)) {
+                            return internalErrorResponse("invalid_payload", "GitHub Actions API returned an invalid JSON object");
+                        }
+                    } catch {
+                        return internalErrorResponse("invalid_json", "GitHub Actions API returned invalid JSON");
+                    }
                 }
             }
             return responseWithBody(response, body.bytes, url.href);
@@ -627,5 +659,48 @@ export class GithubActionsAdapter {
             runs,
             stats
         };
+    }
+
+    async getWorkflow(owner: string, repository_: string, workflowId: number, token?: string): Promise<GithubApiWorkflow> {
+        const repository = this.validateRepository(owner, repository_);
+        const validWorkflowId = this.validateWorkflowId(workflowId);
+        return this.withOctokit(token, async (octokit) => {
+            const response = await octokit.rest.actions.getWorkflow({
+                ...repository,
+                workflow_id: validWorkflowId,
+                headers: GITHUB_API_HEADERS
+            });
+            return parseApiWorkflow(response.data, 0);
+        });
+    }
+
+    async setWorkflowEnabled(owner: string, repository_: string, workflowId: number, enabled: boolean, token: string | undefined): Promise<void> {
+        const repository = this.validateRepository(owner, repository_);
+        const validWorkflowId = this.validateWorkflowId(workflowId);
+        const trimmedToken = token?.trim();
+        if (!trimmedToken) {
+            throw new GithubActionsApiError("GitHub workflow enablement requires an authenticated server-side token", 401, "missing_token");
+        }
+        const action = enabled ? "enable" : "disable";
+        const allowedWritePath = `/repos/${repository.owner}/${repository.repo}/actions/workflows/${validWorkflowId}/${action}`;
+        await this.withOctokit(
+            trimmedToken,
+            async (octokit) => {
+                if (enabled) {
+                    await octokit.rest.actions.enableWorkflow({
+                        ...repository,
+                        workflow_id: validWorkflowId,
+                        headers: GITHUB_API_HEADERS
+                    });
+                } else {
+                    await octokit.rest.actions.disableWorkflow({
+                        ...repository,
+                        workflow_id: validWorkflowId,
+                        headers: GITHUB_API_HEADERS
+                    });
+                }
+            },
+            allowedWritePath
+        );
     }
 }

@@ -1,16 +1,19 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { CONTROL_API_GITHUB_SCHEMA_ID, controlApiGithubResponseSchema } from "../src/control-api/github.ts";
+import {
+    CONTROL_API_GITHUB_MANAGED_JOB_PATCH_SCHEMA_ID,
+    CONTROL_API_GITHUB_SCHEMA_ID,
+    CONTROL_API_GITHUB_WORKFLOW_ENABLEMENT_SCHEMA_ID,
+    controlApiGithubManagedJobPatchRequestSchema,
+    controlApiGithubManagedJobPatchResponseSchema,
+    controlApiGithubResponseSchema,
+    controlApiGithubWorkflowEnablementPatchRequestSchema,
+    controlApiGithubWorkflowEnablementPatchResponseSchema
+} from "../src/control-api/github.ts";
 
-/**
-The Control API GitHub contract.
+const REVISION = "a".repeat(64);
 
-The Runtime produces this response and the Console reads it. One schema,
-owned by Core, answers for both -- so these tests are the contract: every
-shape the Console's old hand-written guards refused is still refused here,
-and the rows those guards let through unchecked are now checked too.
-*/
 const WORKFLOW_ROW = {
     id: "_scheduler.yml",
     name: "Scheduler",
@@ -56,11 +59,96 @@ const STATS = {
     successRate: 1
 };
 
+const CAPABILITIES = {
+    workflowEnablement: {
+        supported: true,
+        available: false,
+        reason: "AUTODEV_GITHUB_TOKEN is not configured."
+    },
+    managedJobEnablement: {
+        supported: true,
+        available: true,
+        reason: null
+    },
+    dispatch: false,
+    cancel: false,
+    rerun: false,
+    scheduleMutation: false,
+    definitionEdits: false
+};
+
+const SCHEDULING = {
+    status: "valid",
+    source: ".github/workflows/weights.json",
+    revision: REVISION,
+    message: null,
+    sharedScheduler: {
+        workflowId: "_scheduler.yml",
+        workflowPath: ".github/workflows/_scheduler.yml",
+        schedules: ["*/15 * * * *"],
+        tickIntervalMinutes: 15,
+        ticksPerDay: 96,
+        selectionMode: "weighted_shared_tick"
+    },
+    agents: [
+        {
+            name: "mini-max",
+            weight: 5,
+            cadenceTicks: 1,
+            eligible: true,
+            categories: ["code"]
+        }
+    ],
+    repositories: [
+        {
+            workspaceId: "SimulatorLife/AutoDev",
+            workspaceEnabled: true,
+            weightStatus: "zero_weight",
+            weight: 0,
+            eligibility: "disabled_zero_weight",
+            eligibilityReason: "Configured scheduler weight is 0.",
+            relativeWeightShare: null,
+            derivedExpectedRunsPerDay: null,
+            applicableSchedules: []
+        },
+        {
+            workspaceId: "SimulatorLife/RacingGame",
+            workspaceEnabled: true,
+            weightStatus: "configured",
+            weight: 1,
+            eligibility: "eligible",
+            eligibilityReason: "Eligible for shared weighted scheduler selection.",
+            relativeWeightShare: 1,
+            derivedExpectedRunsPerDay: 96,
+            applicableSchedules: [
+                {
+                    workflowId: "_scheduler.yml",
+                    workflowName: "Scheduler",
+                    cron: "*/15 * * * *",
+                    mode: "shared_weighted_tick"
+                }
+            ]
+        }
+    ],
+    managedJobs: [
+        {
+            id: "scheduler:plan-and-dispatch",
+            workflowId: "_scheduler.yml",
+            jobId: "plan-and-dispatch",
+            name: "Scheduled Prompt Dispatch",
+            description: "Plans and dispatches scheduled prompt runs.",
+            enabled: true,
+            source: ".github/workflows/weights.json"
+        }
+    ]
+};
+
 function unavailableResponse(overrides: Record<string, unknown> = {}): Record<string, unknown> {
     return {
         schema: CONTROL_API_GITHUB_SCHEMA_ID,
         source: ".github/workflows",
-        readOnly: true,
+        readOnly: false,
+        capabilities: CAPABILITIES,
         catalogStatus: "valid",
         totalWorkflows: 1,
         workflows: [WORKFLOW_ROW],
@@ -70,12 +158,17 @@ function unavailableResponse(overrides: Record<string, unknown> = {}): Record<st
         repository: null,
         stats: null,
         recentRuns: null,
+        scheduling: SCHEDULING,
         ...overrides
     };
 }
 
 function observedResponse(overrides: Record<string, unknown> = {}): Record<string, unknown> {
     return unavailableResponse({
+        capabilities: {
+            ...CAPABILITIES,
+            workflowEnablement: { supported: true, available: true, reason: null }
+        },
         workflows: [OBSERVED_ROW],
         runtimeFactsAvailable: true,
         runtimeStatus: "available",
@@ -94,10 +187,8 @@ function isAccepted(value: unknown): boolean {
 test("the GitHub contract accepts both the observed and the unavailable read", () => {
     assert.equal(isAccepted(unavailableResponse()), true);
     assert.equal(isAccepted(observedResponse()), true);
-    // A read that happened and found no runs is a measured zero, not absence.
     assert.equal(isAccepted(observedResponse({ recentRuns: [] })), true);
     assert.equal(isAccepted(observedResponse({ stats: { ...STATS, successRate: null } })), true);
-    // A catalog that cannot be read says so instead of listing nothing.
     assert.equal(
         isAccepted(
             unavailableResponse({
@@ -109,15 +200,33 @@ test("the GitHub contract accepts both the observed and the unavailable read", (
         ),
         true
     );
-    // A workflow without a declared `name:` is still a row.
     assert.equal(isAccepted(unavailableResponse({ workflows: [{ ...WORKFLOW_ROW, name: null }] })), true);
+    assert.equal(
+        isAccepted(
+            unavailableResponse({
+                scheduling: {
+                    ...SCHEDULING,
+                    status: "unavailable",
+                    revision: null,
+                    message: "weights.json is unreadable.",
+                    sharedScheduler: null,
+                    agents: [],
+                    repositories: [],
+                    managedJobs: []
+                }
+            })
+        ),
+        true
+    );
 });
 
 test("the GitHub contract refuses a drifted envelope", () => {
     const refused: readonly [string, Record<string, unknown>][] = [
-        ["another schema", { schema: "autodev-control-github-v2" }],
+        ["legacy v1 schema", { schema: "autodev-control-github-v1" }],
         ["a non-string source", { source: 1 }],
-        ["a non-boolean readOnly", { readOnly: "true" }],
+        ["readOnly true", { readOnly: true }],
+        ["a non-boolean readOnly", { readOnly: "false" }],
+        ["dispatch advertised true", { capabilities: { ...CAPABILITIES, dispatch: true } }],
         ["an unknown catalog status", { catalogStatus: "partial" }],
         ["a string total", { totalWorkflows: "1" }],
         ["an unknown runtime status", { runtimeStatus: "degraded" }],
@@ -129,7 +238,7 @@ test("the GitHub contract refuses a drifted envelope", () => {
     for (const [label, overrides] of refused) {
         assert.equal(isAccepted(unavailableResponse(overrides)), false, label);
     }
-    for (const field of ["runtimeFactsAvailable", "recentRuns", "stats"]) {
+    for (const field of ["runtimeFactsAvailable", "recentRuns", "stats", "capabilities", "scheduling"]) {
         const response = unavailableResponse();
         delete response[field];
         assert.equal(isAccepted(response), false, `missing ${field}`);
@@ -137,7 +246,6 @@ test("the GitHub contract refuses a drifted envelope", () => {
 });
 
 test("the GitHub contract refuses unreadable run statistics", () => {
-    // An empty record rendered `NaN%` and an empty stat card.
     assert.equal(isAccepted(observedResponse({ stats: {} })), false);
     for (const field of Object.keys(STATS)) {
         const stats: Record<string, unknown> = { ...STATS };
@@ -162,7 +270,6 @@ test("the GitHub contract refuses a workflow row the view cannot render", () => 
         ),
         false
     );
-    // An optional observed field is absent or a value, never explicitly undefined.
     assert.equal(
         isAccepted(
             unavailableResponse({
@@ -176,4 +283,73 @@ test("the GitHub contract refuses a workflow row the view cannot render", () => 
 test("the GitHub contract refuses a recent run the view cannot render", () => {
     assert.equal(isAccepted(observedResponse({ recentRuns: [{}] })), false);
     assert.equal(isAccepted(observedResponse({ recentRuns: [{ ...RUN, id: "7" }] })), false);
+});
+
+test("workflow and managed job enablement patch schemas enforce strict payloads", () => {
+    assert.equal(
+        controlApiGithubWorkflowEnablementPatchRequestSchema.safeParse({
+            enabled: false,
+            expectedState: "active"
+        }).success,
+        true
+    );
+    assert.equal(
+        controlApiGithubWorkflowEnablementPatchRequestSchema.safeParse({
+            enabled: false,
+            expectedState: "active",
+            ref: "main"
+        }).success,
+        false
+    );
+    assert.equal(
+        controlApiGithubWorkflowEnablementPatchResponseSchema.safeParse({
+            schema: CONTROL_API_GITHUB_WORKFLOW_ENABLEMENT_SCHEMA_ID,
+            repository: "SimulatorLife/AutoDev",
+            workflowId: "_scheduler.yml",
+            actionsWorkflowId: 42,
+            enabled: false,
+            previousState: "active",
+            observedState: "disabled_manually",
+            confirmed: true,
+            actor: "operator"
+        }).success,
+        true
+    );
+
+    assert.equal(
+        controlApiGithubManagedJobPatchRequestSchema.safeParse({
+            enabled: false,
+            expectedRevision: REVISION
+        }).success,
+        true
+    );
+    assert.equal(
+        controlApiGithubManagedJobPatchRequestSchema.safeParse({
+            enabled: false,
+            expectedRevision: "not-a-sha256"
+        }).success,
+        false
+    );
+    assert.equal(
+        controlApiGithubManagedJobPatchRequestSchema.safeParse({
+            enabled: false,
+            expectedRevision: REVISION,
+            weight: 2
+        }).success,
+        false
+    );
+    assert.equal(
+        controlApiGithubManagedJobPatchResponseSchema.safeParse({
+            schema: CONTROL_API_GITHUB_MANAGED_JOB_PATCH_SCHEMA_ID,
+            jobId: "scheduler:plan-and-dispatch",
+            workflowId: "_scheduler.yml",
+            enabled: false,
+            previous: true,
+            revision: "b".repeat(64),
+            observedEnabled: false,
+            confirmed: true,
+            actor: "operator"
+        }).success,
+        true
+    );
 });

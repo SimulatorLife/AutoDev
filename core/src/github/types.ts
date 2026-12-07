@@ -2,10 +2,14 @@
 Canonical AutoDev GitHub Actions workflow domain contracts.
 
 These types describe workflow *definitions* as declared in `.github/workflows/*.yml`
-source files (name, path, trigger events, cron schedules) along with authoritative
+source files (name, path, trigger events, cron schedules), authoritative
 GitHub Actions runtime state and recent run statistics read via the GitHub
-Actions API. Dispatch, cancel, rerun, and schedule mutation controls remain
-explicitly unimplemented; this module defines read-only contracts only.
+Actions API, and per-repository scheduling policy read from
+`.github/workflows/weights.json` and `config/workspaces.json`.
+
+Operator enablement controls are scoped to native GitHub workflow enable/disable
+and AutoDev-managed job policy enablement. Dispatch, cancel, rerun, arbitrary
+YAML edits, and schedule mutation controls remain explicitly unimplemented.
 */
 
 export type GithubWorkflowCatalogStatus = "valid" | "invalid" | "unavailable";
@@ -13,6 +17,25 @@ export type GithubWorkflowCatalogStatus = "valid" | "invalid" | "unavailable";
 export type GithubActionsRuntimeStatus = "available" | "unavailable" | "invalid";
 
 export type GithubWorkflowState = "active" | "disabled_manually" | "disabled_inactivity" | "deleted" | "unknown";
+
+export type GithubWorkflowMutableState = "active" | "disabled_manually" | "disabled_inactivity";
+
+export type GithubSchedulerPolicyStatus = "valid" | "invalid" | "unavailable";
+
+export type GithubRepositoryWeightStatus = "configured" | "zero_weight" | "missing_policy";
+
+export type GithubRepositoryScheduleEligibility =
+    | "eligible"
+    | "disabled_workspace"
+    | "disabled_zero_weight"
+    | "missing_policy"
+    | "no_eligible_candidates";
+
+export type GithubApplicableWorkflowScheduleMode =
+    | "shared_weighted_tick"
+    | "all_positive_weight_workspaces"
+    | "all_enabled_workspaces"
+    | "all_registered_workspaces";
 
 export type GithubRunStatus = "completed" | "in_progress" | "queued" | "requested" | "waiting" | "pending";
 

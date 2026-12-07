@@ -640,3 +640,77 @@ test("GithubActionsAdapter handles errors without leaking secrets or tokens", as
     // Case 4: Invalid repo coordinates are rejected immediately
     await assert.rejects(async () => adapterEmpty.listWorkflows("invalid/owner", "AutoDev", "token"), { code: "invalid_repository" });
 });
+
+test("GithubActionsAdapter enables/disables workflows via typed Octokit PUT and re-reads state", async () => {
+    const calls: Array<{ method: string; url: string; auth: string | null }> = [];
+    let currentState = "active";
+
+    const mockFetch: typeof fetch = async (input, init) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+        const auth = new Headers(init?.headers).get("authorization");
+        calls.push({ method, url, auth });
+
+        if (method === "PUT" && url === "https://api.github.com/repos/SimulatorLife/AutoDev/actions/workflows/101/disable") {
+            currentState = "disabled_manually";
+            return new Response(null, { status: 204 });
+        }
+        if (method === "PUT" && url === "https://api.github.com/repos/SimulatorLife/AutoDev/actions/workflows/101/enable") {
+            currentState = "active";
+            return new Response(null, { status: 204 });
+        }
+        if (method === "GET" && url === "https://api.github.com/repos/SimulatorLife/AutoDev/actions/workflows/101") {
+            return Response.json(
+                {
+                    id: 101,
+                    name: "Scheduler",
+                    path: ".github/workflows/_scheduler.yml",
+                    state: currentState,
+                    html_url: "https://github.com/SimulatorLife/AutoDev/actions/workflows/_scheduler.yml",
+                    created_at: "2026-01-01T00:00:00Z",
+                    updated_at: "2026-01-02T00:00:00Z"
+                },
+                { status: 200, headers: { "Content-Type": "application/json" } }
+            );
+        }
+        return new Response("Not Found", { status: 404 });
+    };
+
+    const adapter = new GithubActionsAdapter({ fetchFn: mockFetch });
+    await adapter.setWorkflowEnabled("SimulatorLife", "AutoDev", 101, false, "ghp_write_token");
+    const afterDisable = await adapter.getWorkflow("SimulatorLife", "AutoDev", 101, "ghp_write_token");
+    assert.equal(afterDisable.state, "disabled_manually");
+
+    await adapter.setWorkflowEnabled("SimulatorLife", "AutoDev", 101, true, "ghp_write_token");
+    const afterEnable = await adapter.getWorkflow("SimulatorLife", "AutoDev", 101, "ghp_write_token");
+    assert.equal(afterEnable.state, "active");
+
+    assert.equal(calls[0]?.method, "PUT");
+    assert.equal(calls[0]?.auth, "token ghp_write_token");
+    assert.equal(calls[1]?.method, "GET");
+    assert.equal(calls[2]?.method, "PUT");
+});
+
+test("GithubActionsAdapter refuses anonymous workflow enablement and invalid workflow IDs", async () => {
+    let networkCalled = false;
+    const adapter = new GithubActionsAdapter({
+        fetchFn: async () => {
+            networkCalled = true;
+            return new Response(null, { status: 204 });
+        }
+    });
+
+    await assert.rejects(async () => adapter.setWorkflowEnabled("SimulatorLife", "AutoDev", 101, false, undefined), {
+        code: "missing_token",
+        status: 401
+    });
+    await assert.rejects(async () => adapter.setWorkflowEnabled("SimulatorLife", "AutoDev", 101, false, "   "), {
+        code: "missing_token",
+        status: 401
+    });
+    await assert.rejects(async () => adapter.setWorkflowEnabled("SimulatorLife", "AutoDev", 0, false, "token"), {
+        code: "invalid_workflow_id",
+        status: 400
+    });
+    assert.equal(networkCalled, false);
+});

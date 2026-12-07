@@ -172,11 +172,16 @@ enabling per-server, tool, role, workspace and session Task presentation.
 v47: the published client surface vocabulary adds `chatgpt`, the client AutoDev
 publishes its ChatGPT surface for, so a session that surface started carries
 the client it was started from instead of reading as an unrecognised one.
+v48: `GET /control/github` (`autodev-control-github-v2`) publishes explicit
+operator enablement capabilities (`workflowEnablement`, `managedJobEnablement`)
+and read-only per-repository scheduling policy (`scheduling`) alongside observed
+Actions state, and adds operator-only `PATCH /control/github/workflows/{workflowId}`
+and `PATCH /control/github/jobs/{jobId}` enablement writes.
 */
 export const CONTROL_API_CONTRACT = {
     path: "/control/contracts",
     schema: "autodev-control-api-contract-v1",
-    version: 47
+    version: 48
 } as const;
 
 export const controlApiContractResponseSchema = z

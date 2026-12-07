@@ -30,6 +30,7 @@ export * from "./evaluations/index.ts";
 export * from "./execution-contract.ts";
 export * from "./github/github-actions-adapter.ts";
 export * from "./github/github-run-stats.ts";
+export * from "./github/github-scheduler-policy.ts";
 export * from "./github/github-workflow-repository.ts";
 export * as openlit from "./openlit/index.ts";
 export * from "./playtesting/index.ts";

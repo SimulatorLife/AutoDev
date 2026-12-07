@@ -38,6 +38,13 @@ jobs:
               pathToFileURL(path.join(process.env.GITHUB_WORKSPACE, 'data', 'src', 'config', 'workspace-catalog.ts')).href
             );
             const cfg = JSON.parse(process.env.CFG_JSON || '{}');
+            const managedJob = Array.isArray(cfg.jobs)
+              ? cfg.jobs.find((entry) => entry && entry.id === 'scheduler:plan-and-dispatch')
+              : null;
+            if (managedJob && managedJob.enabled === false) {
+              core.info('Managed job scheduler:plan-and-dispatch is disabled by weights.json policy.');
+              return null;
+            }
             const catalog = loadWorkspaceCatalog(path.join(process.env.GITHUB_WORKSPACE, 'config/workspaces.json'));
             const workspaces = catalog.workspaces;
             const WEIGHT_SCALE = 1000;

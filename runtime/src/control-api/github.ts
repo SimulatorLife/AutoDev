@@ -1,11 +1,20 @@
 import path from "node:path";
 
 import {
+    CONTROL_API_GITHUB_MANAGED_JOB_PATCH_SCHEMA_ID,
     CONTROL_API_GITHUB_SCHEMA_ID,
+    CONTROL_API_GITHUB_WORKFLOW_ENABLEMENT_SCHEMA_ID,
+    type ControlApiGithubCapabilities,
+    type ControlApiGithubManagedJobPatchRequest,
+    type ControlApiGithubManagedJobPatchResponse,
     type ControlApiGithubResponse,
+    type ControlApiGithubSchedulingPolicy,
+    type ControlApiGithubWorkflowEnablementPatchRequest,
+    type ControlApiGithubWorkflowEnablementPatchResponse,
     type GithubActionsRuntimeStatus,
     type GithubWorkflowCatalogStatus,
     type GithubWorkflowDefinition,
+    type GithubWorkflowMutableState,
     type GithubWorkflowRun,
     type GithubWorkflowState
 } from "@simulatorlife/autodev-core";
@@ -15,7 +24,12 @@ import {
     GithubActionsApiError,
     type GithubActionsRuntimeSnapshot,
     type GithubApiWorkflow,
-    GithubWorkflowRepository
+    GithubManagedJobConflictError,
+    GithubManagedJobPolicyError,
+    GithubManagedJobUnknownError,
+    GithubWorkflowRepository,
+    readGithubSchedulingPolicy,
+    updateGithubManagedJobEnablement
 } from "@simulatorlife/autodev-data";
 
 import { errorMessage } from "../shared/error-message.ts";
@@ -45,7 +59,17 @@ export interface GithubWorkflowsViewOptions {
     readonly actionsAdapter?: GithubActionsAdapter;
     readonly token?: string;
     readonly repository?: string;
+    readonly actorRole?: "viewer" | "operator";
 }
+
+export type GithubMutationResult<T> =
+    | { readonly ok: true; readonly data: T }
+    | {
+          readonly ok: false;
+          readonly status: number;
+          readonly code: string;
+          readonly message: string;
+      };
 
 interface GithubUnavailableResponseOptions {
     readonly catalogStatus: GithubWorkflowCatalogStatus;
@@ -54,13 +78,76 @@ interface GithubUnavailableResponseOptions {
     readonly runtimeStatus: GithubActionsRuntimeStatus;
     readonly runtimeMessage: string;
     readonly repository: string | null;
+    readonly scheduling: ControlApiGithubSchedulingPolicy;
+    readonly capabilities: ControlApiGithubCapabilities;
+}
+
+function buildGithubCapabilities({
+    actorRole,
+    catalogValid,
+    runtimeFactsAvailable,
+    runtimeMessage,
+    hasToken,
+    scheduling
+}: {
+    readonly actorRole: "viewer" | "operator";
+    readonly catalogValid: boolean;
+    readonly runtimeFactsAvailable: boolean;
+    readonly runtimeMessage: string | null;
+    readonly hasToken: boolean;
+    readonly scheduling: ControlApiGithubSchedulingPolicy;
+}): ControlApiGithubCapabilities {
+    let workflowAvailable = false;
+    let workflowReason: string | null = null;
+    if (actorRole !== "operator") {
+        workflowReason = "Operator role is required to change GitHub workflow enablement.";
+    } else if (!catalogValid) {
+        workflowReason = "Workflow definitions under .github/workflows are unavailable or invalid.";
+    } else if (!runtimeFactsAvailable) {
+        workflowReason = runtimeMessage ?? "GitHub Actions runtime state is unavailable.";
+    } else if (!hasToken) {
+        workflowReason = "AUTODEV_GITHUB_TOKEN is not configured; workflow enablement requires a server-side token with Actions write permission.";
+    } else {
+        workflowAvailable = true;
+    }
+
+    let managedJobAvailable = false;
+    let managedJobReason: string | null = null;
+    if (actorRole !== "operator") {
+        managedJobReason = "Operator role is required to change managed job enablement.";
+    } else if (scheduling.status !== "valid") {
+        managedJobReason = scheduling.message ?? "Scheduler policy .github/workflows/weights.json is unavailable or invalid.";
+    } else if (scheduling.managedJobs.length === 0) {
+        managedJobReason = "No managed jobs are declared in .github/workflows/weights.json.";
+    } else {
+        managedJobAvailable = true;
+    }
+
+    return {
+        workflowEnablement: {
+            supported: true,
+            available: workflowAvailable,
+            reason: workflowReason
+        },
+        managedJobEnablement: {
+            supported: true,
+            available: managedJobAvailable,
+            reason: managedJobReason
+        },
+        dispatch: false,
+        cancel: false,
+        rerun: false,
+        scheduleMutation: false,
+        definitionEdits: false
+    };
 }
 
 function unavailableGithubResponse(options: GithubUnavailableResponseOptions): ControlApiGithubResponse {
     return {
         schema: CONTROL_API_GITHUB_SCHEMA_ID,
         source: GITHUB_WORKFLOW_YAML_SOURCE,
-        readOnly: true,
+        readOnly: false,
+        capabilities: options.capabilities,
         catalogStatus: options.catalogStatus,
         totalWorkflows: options.totalWorkflows,
         workflows: options.workflows,
@@ -72,7 +159,8 @@ function unavailableGithubResponse(options: GithubUnavailableResponseOptions): C
         // The Actions read did not happen, so the runs were never asked for. An
         // empty list here would say the workflows have never run, which is a claim
         // about the repository rather than about this read.
-        recentRuns: null
+        recentRuns: null,
+        scheduling: options.scheduling
     };
 }
 
@@ -101,7 +189,10 @@ type GithubRuntimeBindingResolution =
       }
     | {
           readonly available: false;
-          readonly response: ControlApiGithubResponse;
+          readonly runtimeStatus: GithubActionsRuntimeStatus;
+          readonly runtimeMessage: string;
+          readonly repository: string | null;
+          readonly unavailableWorkflows: readonly GithubWorkflowDefinition[];
       };
 
 function resolveGithubRuntimeBinding(
@@ -116,14 +207,10 @@ function resolveGithubRuntimeBinding(
 
     const unavailable = (runtimeStatus: GithubActionsRuntimeStatus, runtimeMessage: string): GithubRuntimeBindingResolution => ({
         available: false,
-        response: unavailableGithubResponse({
-            catalogStatus: "valid",
-            totalWorkflows: workflows.length,
-            workflows: unavailableWorkflows,
-            runtimeStatus,
-            runtimeMessage,
-            repository
-        })
+        runtimeStatus,
+        runtimeMessage,
+        repository,
+        unavailableWorkflows
     });
 
     if (!repository) {
@@ -164,17 +251,22 @@ function addToIndex<Key, Value>(index: Map<Key, Value[]>, key: Key, value: Value
     }
 }
 
+const KNOWN_GITHUB_WORKFLOW_STATES: ReadonlySet<string> = new Set(["active", "disabled_manually", "disabled_inactivity", "deleted"]);
+const MUTABLE_GITHUB_WORKFLOW_STATES: ReadonlySet<string> = new Set(["active", "disabled_manually", "disabled_inactivity"]);
+
+function isKnownGithubWorkflowState(state: string | undefined): state is GithubWorkflowState {
+    return state !== undefined && KNOWN_GITHUB_WORKFLOW_STATES.has(state);
+}
+
+function isMutableGithubWorkflowState(state: string | undefined): state is GithubWorkflowMutableState {
+    return state !== undefined && MUTABLE_GITHUB_WORKFLOW_STATES.has(state);
+}
+
 function githubWorkflowState(state: string | undefined): GithubWorkflowState {
     if (isKnownGithubWorkflowState(state)) {
         return state;
     }
     return "unknown";
-}
-
-const KNOWN_GITHUB_WORKFLOW_STATES: ReadonlySet<string> = new Set(["active", "disabled_manually", "disabled_inactivity", "deleted"]);
-
-function isKnownGithubWorkflowState(state: string | undefined): state is GithubWorkflowState {
-    return state !== undefined && KNOWN_GITHUB_WORKFLOW_STATES.has(state);
 }
 
 interface ProjectedGithubWorkflows {
@@ -224,37 +316,59 @@ function projectGithubWorkflows(definitions: readonly GithubWorkflowDefinition[]
 
 /**
 Observed GitHub Actions workflow *definitions* parsed from
-`.github/workflows/*.yml` along with authoritative read-only GitHub Actions
-runtime state and bounded recent run statistics.
-
-Runtime Control API owns authentication and validates configured
-AUTODEV_GITHUB_REPOSITORY (or standard runner GITHUB_REPOSITORY). Public
-repositories may be read without a GitHub token; private repositories need
-a server-side AUTODEV_GITHUB_TOKEN with read-only Actions permission.
-Returns an explicit unavailable/invalid state when configuration or API
-access is absent/invalid.
+`.github/workflows/*.yml`, authoritative GitHub Actions runtime state and
+bounded recent run statistics, operator enablement capabilities, and read-only
+per-repository scheduling policy from `.github/workflows/weights.json`.
 */
 export async function githubWorkflowsView(repositoryRoot?: string, options: GithubWorkflowsViewOptions = {}): Promise<ControlApiGithubResponse> {
     const root = repositoryRoot ?? DEFAULT_REPO_ROOT;
+    const actorRole = options.actorRole ?? "operator";
     const catalog = new GithubWorkflowRepository(root).readWorkflowCatalog();
+    const scheduling = readGithubSchedulingPolicy(root, catalog.workflows);
 
     if (catalog.status !== "valid") {
+        const runtimeMessage =
+            catalog.status === "invalid"
+                ? "Workflow YAML definitions under .github/workflows could not be parsed."
+                : ".github/workflows directory is missing or unreadable.";
         return unavailableGithubResponse({
             catalogStatus: catalog.status,
             totalWorkflows: null,
             workflows: [],
             runtimeStatus: catalog.status === "invalid" ? "invalid" : "unavailable",
-            runtimeMessage:
-                catalog.status === "invalid"
-                    ? "Workflow YAML definitions under .github/workflows could not be parsed."
-                    : ".github/workflows directory is missing or unreadable.",
-            repository: null
+            runtimeMessage,
+            repository: null,
+            scheduling,
+            capabilities: buildGithubCapabilities({
+                actorRole,
+                catalogValid: false,
+                runtimeFactsAvailable: false,
+                runtimeMessage,
+                hasToken: false,
+                scheduling
+            })
         });
     }
 
     const binding = resolveGithubRuntimeBinding(root, catalog.workflows, options);
     if (!binding.available) {
-        return binding.response;
+        return unavailableGithubResponse({
+            catalogStatus: "valid",
+            totalWorkflows: catalog.workflows.length,
+            workflows: binding.unavailableWorkflows,
+            runtimeStatus: binding.runtimeStatus,
+            runtimeMessage: binding.runtimeMessage,
+            repository: binding.repository,
+            scheduling,
+            capabilities: buildGithubCapabilities({
+                actorRole,
+                catalogValid: true,
+                runtimeFactsAvailable: false,
+                runtimeMessage: binding.runtimeMessage,
+                hasToken: false,
+                scheduling
+            })
+        });
     }
 
     const adapter = options.actionsAdapter ?? githubActionsAdapterOverride ?? new GithubActionsAdapter();
@@ -271,8 +385,6 @@ export async function githubWorkflowsView(repositoryRoot?: string, options: Gith
         } else {
             snapshot = await adapter.fetchRuntimeSnapshot(binding.owner, binding.repo, binding.token, { limit: 30 });
             if (!isTestOverride) {
-                // A slow external Actions read must not age out its own cache entry
-                // before the snapshot is available to the next Console request.
                 GITHUB_SNAPSHOT_CACHE.set(cacheKey, {
                     timestamp: Date.now(),
                     snapshot
@@ -284,7 +396,15 @@ export async function githubWorkflowsView(repositoryRoot?: string, options: Gith
         return {
             schema: CONTROL_API_GITHUB_SCHEMA_ID,
             source: GITHUB_WORKFLOW_YAML_SOURCE,
-            readOnly: true,
+            readOnly: false,
+            capabilities: buildGithubCapabilities({
+                actorRole,
+                catalogValid: true,
+                runtimeFactsAvailable: true,
+                runtimeMessage: null,
+                hasToken: Boolean(binding.token),
+                scheduling
+            }),
             catalogStatus: "valid",
             totalWorkflows: catalog.workflows.length,
             workflows: projected.workflows,
@@ -293,19 +413,243 @@ export async function githubWorkflowsView(repositoryRoot?: string, options: Gith
             runtimeMessage: null,
             repository: binding.repository,
             stats: snapshot.stats,
-            recentRuns: snapshot.runs
+            recentRuns: snapshot.runs,
+            scheduling
         } satisfies ControlApiGithubResponse;
     } catch (error: unknown) {
         const rawMessage = errorMessage(error);
         const isAuthFailure = error instanceof GithubActionsApiError && error.status === 401;
+        const runtimeMessage = `GitHub Actions API error: ${rawMessage}`;
 
         return unavailableGithubResponse({
             catalogStatus: "valid",
             totalWorkflows: binding.unavailableWorkflows.length,
             workflows: binding.unavailableWorkflows,
             runtimeStatus: isAuthFailure ? "invalid" : "unavailable",
-            runtimeMessage: `GitHub Actions API error: ${rawMessage}`,
-            repository: binding.repository
+            runtimeMessage,
+            repository: binding.repository,
+            scheduling,
+            capabilities: buildGithubCapabilities({
+                actorRole,
+                catalogValid: true,
+                runtimeFactsAvailable: false,
+                runtimeMessage,
+                hasToken: Boolean(binding.token),
+                scheduling
+            })
         });
+    }
+}
+
+function invalidateSnapshotCacheForRepository(owner: string, repo: string): void {
+    GITHUB_SNAPSHOT_CACHE.delete(`${owner}/${repo}:auth`);
+    GITHUB_SNAPSHOT_CACHE.delete(`${owner}/${repo}:anon`);
+}
+
+/**
+Operator-only workflow enable/disable write against the GitHub Actions API
+with server-resolved workflow identity, pre-write compare-and-swap on
+`expectedState`, and independent post-write re-read confirmation.
+*/
+export async function updateGithubWorkflowEnablement(
+    repositoryRoot: string | undefined,
+    workflowId: string,
+    request: ControlApiGithubWorkflowEnablementPatchRequest,
+    actorId: string,
+    options: GithubWorkflowsViewOptions = {}
+): Promise<GithubMutationResult<ControlApiGithubWorkflowEnablementPatchResponse>> {
+    const root = repositoryRoot ?? DEFAULT_REPO_ROOT;
+    const catalog = new GithubWorkflowRepository(root).readWorkflowCatalog();
+    if (catalog.status !== "valid") {
+        return {
+            ok: false,
+            status: 503,
+            code: "autodev_control_github_catalog_unavailable",
+            message: "Workflow catalog under .github/workflows is unavailable or invalid."
+        };
+    }
+
+    const definition = catalog.workflows.find((entry) => entry.id === workflowId);
+    if (!definition) {
+        return {
+            ok: false,
+            status: 404,
+            code: "autodev_control_github_unknown_workflow",
+            message: `Workflow "${workflowId}" is not declared under .github/workflows.`
+        };
+    }
+
+    const binding = resolveGithubRuntimeBinding(root, catalog.workflows, options);
+    if (!binding.available) {
+        return {
+            ok: false,
+            status: binding.runtimeStatus === "invalid" ? 422 : 503,
+            code: "autodev_control_github_runtime_unavailable",
+            message: binding.runtimeMessage
+        };
+    }
+
+    if (!binding.token) {
+        return {
+            ok: false,
+            status: 403,
+            code: "autodev_control_github_token_required",
+            message: "AUTODEV_GITHUB_TOKEN is required for GitHub workflow enablement writes; anonymous access is read-only."
+        };
+    }
+
+    const adapter = options.actionsAdapter ?? githubActionsAdapterOverride ?? new GithubActionsAdapter();
+
+    try {
+        const apiWorkflows = await adapter.listWorkflows(binding.owner, binding.repo, binding.token);
+        const apiWorkflow = apiWorkflows.find((entry) => entry.path === definition.path || path.basename(entry.path) === definition.id);
+        if (!apiWorkflow) {
+            return {
+                ok: false,
+                status: 404,
+                code: "autodev_control_github_workflow_not_observed",
+                message: `Workflow "${definition.id}" was not observed in GitHub Actions for ${binding.repository}.`
+            };
+        }
+
+        if (!isMutableGithubWorkflowState(apiWorkflow.state)) {
+            return {
+                ok: false,
+                status: 409,
+                code: "autodev_control_github_state_not_mutable",
+                message: `Workflow "${definition.id}" is in non-mutable GitHub Actions state "${apiWorkflow.state}".`
+            };
+        }
+
+        if (apiWorkflow.state !== request.expectedState) {
+            return {
+                ok: false,
+                status: 409,
+                code: "autodev_control_github_state_conflict",
+                message: `Workflow "${definition.id}" is currently "${apiWorkflow.state}" (expected "${request.expectedState}"); reload and retry.`
+            };
+        }
+
+        await adapter.setWorkflowEnabled(binding.owner, binding.repo, apiWorkflow.id, request.enabled, binding.token);
+        invalidateSnapshotCacheForRepository(binding.owner, binding.repo);
+
+        // Independently re-read the workflow from GitHub Actions to confirm the write.
+        const reobserved = await adapter.getWorkflow(binding.owner, binding.repo, apiWorkflow.id, binding.token);
+        const observedState = githubWorkflowState(reobserved.state);
+        const confirmed = request.enabled
+            ? observedState === "active"
+            : observedState === "disabled_manually" || observedState === "disabled_inactivity";
+
+        if (!confirmed) {
+            return {
+                ok: false,
+                status: 502,
+                code: "autodev_control_github_unconfirmed",
+                message: `GitHub Actions reported state "${observedState}" after requesting ${request.enabled ? "enable" : "disable"} for "${definition.id}".`
+            };
+        }
+
+        return {
+            ok: true,
+            data: {
+                schema: CONTROL_API_GITHUB_WORKFLOW_ENABLEMENT_SCHEMA_ID,
+                repository: binding.repository,
+                workflowId: definition.id,
+                actionsWorkflowId: apiWorkflow.id,
+                enabled: request.enabled,
+                previousState: apiWorkflow.state,
+                observedState,
+                confirmed: true,
+                actor: actorId
+            }
+        };
+    } catch (error: unknown) {
+        if (error instanceof GithubActionsApiError) {
+            const status = error.status === 401 || error.status === 403 || error.status === 404 || error.status === 429 ? error.status : 502;
+            return {
+                ok: false,
+                status,
+                code: `autodev_control_github_${error.code}`,
+                message: error.message
+            };
+        }
+        return {
+            ok: false,
+            status: 502,
+            code: "autodev_control_github_api_error",
+            message: `GitHub Actions API error: ${errorMessage(error)}`
+        };
+    }
+}
+
+/**
+Operator-only managed job enablement write against `.github/workflows/weights.json`
+with compare-and-swap on `expectedRevision` and independent post-write re-read.
+*/
+export function updateGithubManagedJobPolicy(
+    repositoryRoot: string | undefined,
+    jobId: string,
+    request: ControlApiGithubManagedJobPatchRequest,
+    actorId: string
+): GithubMutationResult<ControlApiGithubManagedJobPatchResponse> {
+    const root = repositoryRoot ?? DEFAULT_REPO_ROOT;
+    try {
+        const result = updateGithubManagedJobEnablement(root, jobId, {
+            enabled: request.enabled,
+            expectedRevision: request.expectedRevision
+        });
+        if (!result.confirmed) {
+            return {
+                ok: false,
+                status: 502,
+                code: "autodev_control_github_unconfirmed",
+                message: `Managed job "${jobId}" did not confirm requested state after writing .github/workflows/weights.json.`
+            };
+        }
+        return {
+            ok: true,
+            data: {
+                schema: CONTROL_API_GITHUB_MANAGED_JOB_PATCH_SCHEMA_ID,
+                jobId: result.jobId,
+                workflowId: result.workflowId,
+                enabled: result.enabled,
+                previous: result.previous,
+                revision: result.revision,
+                observedEnabled: result.observedEnabled,
+                confirmed: result.confirmed,
+                actor: actorId
+            }
+        };
+    } catch (error: unknown) {
+        if (error instanceof GithubManagedJobConflictError) {
+            return {
+                ok: false,
+                status: 409,
+                code: "autodev_control_github_job_revision_conflict",
+                message: error.message
+            };
+        }
+        if (error instanceof GithubManagedJobUnknownError) {
+            return {
+                ok: false,
+                status: 404,
+                code: "autodev_control_github_unknown_job",
+                message: error.message
+            };
+        }
+        if (error instanceof GithubManagedJobPolicyError) {
+            return {
+                ok: false,
+                status: 422,
+                code: "autodev_control_github_policy_invalid",
+                message: error.message
+            };
+        }
+        return {
+            ok: false,
+            status: 500,
+            code: "autodev_control_github_policy_error",
+            message: errorMessage(error)
+        };
     }
 }

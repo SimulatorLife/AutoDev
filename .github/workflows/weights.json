@@ -1,44 +1,78 @@
 {
+  "jobs": [
+    {
+      "id": "scheduler:plan-and-dispatch",
+      "workflowId": "_scheduler.yml",
+      "jobId": "plan-and-dispatch",
+      "name": "Scheduled Prompt Dispatch",
+      "description": "Plans and dispatches weighted prompt runs across eligible repositories on the shared scheduler tick.",
+      "enabled": true
+    },
+    {
+      "id": "target-automerge:plan",
+      "workflowId": "target-automerge.yml",
+      "jobId": "plan",
+      "name": "Target Auto-merge Plan",
+      "description": "Scans enabled positive-weight repositories for auto-mergeable agent PRs.",
+      "enabled": true
+    }
+  ],
   "agents": [
     {
       "name": "copilot",
       "weight": 0,
       "cadenceTicks": 4,
-      "category": ["code", "merging", "regressions"]
+      "category": [
+        "code",
+        "merging",
+        "regressions"
+      ]
     },
     {
       "name": "codex",
       "weight": 1,
       "cadenceTicks": 2,
-      "category": ["code"],
+      "category": [
+        "code"
+      ],
       "minComplexity": 3
     },
     {
       "name": "qwen",
       "weight": 0,
       "cadenceTicks": 2,
-      "category": ["code"],
+      "category": [
+        "code"
+      ],
       "maxComplexity": 2
     },
     {
       "name": "gemini",
       "weight": 0,
       "cadenceTicks": 4,
-      "category": ["code"],
+      "category": [
+        "code"
+      ],
       "maxComplexity": 2
     },
     {
       "name": "mini-max",
       "weight": 5,
       "cadenceTicks": 1,
-      "category": ["code"],
+      "category": [
+        "code"
+      ],
       "maxComplexity": 2
     },
     {
       "name": "claude",
       "weight": 2,
       "cadenceTicks": 2,
-      "category": ["code", "merging", "regressions"],
+      "category": [
+        "code",
+        "merging",
+        "regressions"
+      ],
       "minComplexity": 2
     }
   ],
@@ -209,14 +243,6 @@
       "path": ".rulesync/commands/lint-fix.md",
       "title": "Agent: Lint Fix",
       "weight": 0.33,
-      "category": "code",
-      "complexity": 2
-    },
-    {
-      "name": "duplicate-report",
-      "path": ".rulesync/commands/duplicate-report.md",
-      "title": "Agent: Duplicate Report",
-      "weight": 0.3,
       "category": "code",
       "complexity": 2
     },

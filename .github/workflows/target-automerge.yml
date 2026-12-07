@@ -50,6 +50,15 @@ jobs:
               pathToFileURL(path.join(process.env.GITHUB_WORKSPACE, 'data', 'src', 'config', 'workspace-catalog.ts')).href
             );
             const cfg = JSON.parse(fs.readFileSync('.github/workflows/weights.json', 'utf8'));
+            const managedJob = Array.isArray(cfg.jobs)
+              ? cfg.jobs.find((entry) => entry && entry.id === 'target-automerge:plan')
+              : null;
+            if (managedJob && managedJob.enabled === false) {
+              core.setOutput('matrix', JSON.stringify({ include: [] }));
+              core.setOutput('has_targets', 'false');
+              core.info('Managed job target-automerge:plan is disabled by weights.json policy.');
+              return;
+            }
             const catalog = loadWorkspaceCatalog(path.join(process.env.GITHUB_WORKSPACE, 'config/workspaces.json'));
             const schedulerWeights = new Map();
             for (const entry of cfg.repositories || []) {
