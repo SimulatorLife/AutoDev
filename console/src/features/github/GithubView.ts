@@ -1,15 +1,25 @@
-import type { GithubActionsRunStats, GithubActionsRuntimeStatus, GithubWorkflowDefinition, GithubWorkflowRun } from "@simulatorlife/autodev-core";
+import type {
+    ControlApiGithubApplicableSchedule,
+    ControlApiGithubCapabilities,
+    ControlApiGithubManagedJob,
+    ControlApiGithubRepositorySchedule,
+    ControlApiGithubSchedulingPolicy,
+    GithubActionsRunStats,
+    GithubActionsRuntimeStatus,
+    GithubWorkflowDefinition,
+    GithubWorkflowRun
+} from "@simulatorlife/autodev-core";
 import { type ColumnDef } from "@tanstack/react-table";
 import React from "react";
 
 import { StatCard } from "../../components/cards/StatCard.ts";
 import { FILTER_SUMMARY_CLASS } from "../../components/filters/FilterBar.ts";
-import { CALLOUT_WARNING_CLASS } from "../../components/layout/Callout.ts";
+import { CALLOUT_ACCENT_CLASS, CALLOUT_ERROR_CLASS, CALLOUT_WARNING_CLASS } from "../../components/layout/Callout.ts";
 import { SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { PageBody } from "../../components/layout/PageBody.ts";
 import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
 import { StatGrid } from "../../components/panels/DetailGrid.ts";
-import { NOT_OBSERVED_LABEL, NOT_OBSERVED_STATUS, StatusBadge } from "../../components/status/StatusBadge.ts";
+import { NOT_OBSERVED_LABEL, StatusBadge } from "../../components/status/StatusBadge.ts";
 import { Tag } from "../../components/status/Tag.ts";
 import { CHIP_TONE_CLASS } from "../../components/tables/Chips.ts";
 import { DataTable, type DataTableFeatures, type DataTableProperties } from "../../components/tables/DataTable.ts";
@@ -31,6 +41,7 @@ import {
     filterWorkflows,
     type GithubListFilters,
     githubListHref,
+    type GithubMutationNotice,
     RUN_OUTCOME_FILTERS,
     RUN_OUTCOME_LABELS,
     type RunOutcomeFilter,
@@ -38,6 +49,7 @@ import {
     WORKFLOW_STATE_LABELS,
     type WorkflowStateFilter
 } from "./github-list-url.ts";
+import { GithubManagedJobEnablementControl, GithubWorkflowEnablementControl } from "./GithubEnablementControl.ts";
 
 /**
 GitHub resource view.
@@ -59,6 +71,8 @@ unimplemented; this view never renders mutation affordances.
 
 export interface GithubViewProperties {
     readonly workflows: readonly GithubWorkflowDefinition[];
+    readonly capabilities?: ControlApiGithubCapabilities;
+    readonly scheduling?: ControlApiGithubSchedulingPolicy;
     readonly runtimeFactsAvailable?: boolean;
     readonly runtimeStatus?: GithubActionsRuntimeStatus;
     readonly runtimeMessage?: string | null;
@@ -86,6 +100,7 @@ export interface GithubViewProperties {
   Optional, and `undefined` means every state.
   */
     readonly state?: WorkflowStateFilter | undefined;
+    readonly mutationNotice?: GithubMutationNotice | null;
 }
 
 /**
@@ -253,11 +268,357 @@ function runtimeFactsNotice(repository: string | null | undefined): React.ReactE
             React.createElement(
                 "span",
                 { className: "min-w-0 break-words" },
-                "Authoritative read-only runtime state observed for ",
+                "Authoritative runtime state observed for ",
                 repositoryLabel,
-                ". Dispatch, cancel, rerun, and schedule mutation controls remain unimplemented."
+                ". Disabling future execution does not cancel in-progress runs. Dispatch, cancel, rerun, and schedule mutation controls remain unimplemented."
             )
         )
+    );
+}
+
+const WEIGHTS_POLICY_SOURCE = ".github/workflows/weights.json";
+
+function mutationFeedbackBanner(notice: GithubMutationNotice | null | undefined): React.ReactNode {
+    if (!notice) return null;
+    const subject = notice.kind === "workflow" ? `workflow ${notice.target}` : `managed job ${notice.target}`;
+    switch (notice.outcome) {
+        case "updated": {
+            const message =
+                notice.kind === "workflow"
+                    ? `Updated ${subject} and independently confirmed the new state in GitHub Actions (remote). Disabling future execution does not cancel runs already in progress.`
+                    : `Updated ${subject} in the local checkout (${WEIGHTS_POLICY_SOURCE}) and independently re-read the local policy file. Local checkout edits do not apply to GitHub-hosted runs until committed and pushed to the remote repository.`;
+            return React.createElement(
+                "div",
+                {
+                    className: CALLOUT_ACCENT_CLASS,
+                    role: "status",
+                    "data-github-mutation-notice": "updated"
+                },
+                message
+            );
+        }
+        case "conflict": {
+            return React.createElement(
+                "div",
+                {
+                    className: CALLOUT_WARNING_CLASS,
+                    role: "alert",
+                    "data-github-mutation-notice": "conflict"
+                },
+                `Could not update ${subject}: its state or policy revision changed since this page loaded. Review the reloaded state and retry.`
+            );
+        }
+        case "forbidden": {
+            return React.createElement(
+                "div",
+                {
+                    className: CALLOUT_ERROR_CLASS,
+                    role: "alert",
+                    "data-github-mutation-notice": "forbidden"
+                },
+                `Update for ${subject} was rejected: operator authorization and sufficient server-side write permission are required.`
+            );
+        }
+        case "unavailable": {
+            return React.createElement(
+                "div",
+                {
+                    className: CALLOUT_WARNING_CLASS,
+                    role: "alert",
+                    "data-github-mutation-notice": "unavailable"
+                },
+                `Update for ${subject} could not be completed because the owning service or server credential is currently unavailable.`
+            );
+        }
+        default: {
+            return React.createElement(
+                "div",
+                {
+                    className: CALLOUT_ERROR_CLASS,
+                    role: "alert",
+                    "data-github-mutation-notice": "failed"
+                },
+                `Update for ${subject} failed or could not be independently confirmed. No state change was assumed.`
+            );
+        }
+    }
+}
+
+const APPLICABLE_SCHEDULE_MODE_LABELS: Readonly<Record<ControlApiGithubApplicableSchedule["mode"], string>> = {
+    shared_weighted_tick: "Shared weighted tick",
+    all_positive_weight_workspaces: "Positive-weight repos",
+    all_enabled_workspaces: "Enabled repos",
+    all_registered_workspaces: "All registered repos"
+};
+
+function eligibilityBadge(entry: ControlApiGithubRepositorySchedule): React.JSX.Element {
+    switch (entry.eligibility) {
+        case "eligible": {
+            return React.createElement(StatusBadge, { status: "ready", label: "Eligible" });
+        }
+        case "disabled_workspace": {
+            return React.createElement(StatusBadge, { status: "disabled", label: "Workspace disabled" });
+        }
+        case "disabled_zero_weight": {
+            return React.createElement(StatusBadge, { status: "disabled", label: "Disabled (weight 0)" });
+        }
+        case "missing_policy": {
+            return React.createElement(StatusBadge, { status: "unavailable", label: "Missing policy" });
+        }
+        default: {
+            return React.createElement(StatusBadge, { status: "unavailable", label: "No eligible candidates" });
+        }
+    }
+}
+
+function managedJobsSection({
+    scheduling,
+    capabilities,
+    returnTo
+}: {
+    readonly scheduling: ControlApiGithubSchedulingPolicy | undefined;
+    readonly capabilities: ControlApiGithubCapabilities | undefined;
+    readonly returnTo: string;
+}): React.JSX.Element | null {
+    if (!scheduling) return null;
+    if (scheduling.status !== "valid") {
+        return React.createElement(
+            "div",
+            { className: "flex flex-col gap-3", "data-github-managed-jobs": "unavailable" },
+            React.createElement("h2", { className: SECTION_HEADING_CLASS }, "Managed Jobs"),
+            React.createElement(
+                "div",
+                { className: CALLOUT_WARNING_CLASS, role: "note" },
+                `AutoDev-managed job policy (${scheduling.source}) is ${scheduling.status}: ${scheduling.message ?? "unable to read policy."}`
+            )
+        );
+    }
+
+    const columns: ColumnDef<DataTableFeatures, ControlApiGithubManagedJob>[] = [
+        {
+            id: "job",
+            header: "Managed Job",
+            cell: ({ row: { original: job } }) =>
+                React.createElement(
+                    "div",
+                    { className: "flex flex-col gap-0.5" },
+                    React.createElement("span", { className: "font-semibold text-fg" }, job.name),
+                    React.createElement("span", { className: MONO_META_CLASS }, job.id),
+                    job.description ? React.createElement("span", { className: MUTED_META_CLASS }, job.description) : null
+                ),
+            meta: { align: "tokens", weight: 180 }
+        },
+        {
+            id: "workflow",
+            header: "Owning Workflow",
+            cell: ({ row: { original: job } }) =>
+                React.createElement(
+                    "div",
+                    { className: "flex flex-col" },
+                    React.createElement("span", { className: MONO_VALUE_CLASS }, job.workflowId),
+                    React.createElement("span", { className: MUTED_META_CLASS }, `job: ${job.jobId}`)
+                ),
+            meta: { align: "tokens", weight: 140 }
+        },
+        {
+            id: "policySource",
+            header: "Local Policy Source",
+            cell: ({ row: { original: job } }) =>
+                React.createElement(
+                    "div",
+                    { className: "flex flex-col items-start gap-1" },
+                    React.createElement("span", { className: MONO_META_CLASS }, job.source),
+                    React.createElement(Tag, {
+                        className: `${CHIP_TONE_CLASS} font-mono`,
+                        children: "Local checkout (not pushed)"
+                    })
+                ),
+            meta: { align: "tokens", weight: 160 }
+        },
+        {
+            id: "enablement",
+            header: "Local Policy Enablement",
+            cell: ({ row: { original: job } }) =>
+                React.createElement(GithubManagedJobEnablementControl, {
+                    job,
+                    revision: scheduling.revision,
+                    capability: capabilities?.managedJobEnablement,
+                    returnTo
+                }),
+            meta: { weight: 130 }
+        }
+    ];
+
+    return React.createElement(
+        "div",
+        { className: "flex flex-col gap-3", "data-github-managed-jobs": "valid" },
+        React.createElement("h2", { className: SECTION_HEADING_CLASS }, "Managed Jobs"),
+        React.createElement(
+            "p",
+            { className: MUTED_META_CLASS },
+            "AutoDev-managed job switches edit the local checkout's .github/workflows/weights.json (distinct from remote GitHub Actions workflow enablement). Local checkout policy changes do not apply to GitHub-hosted runs until committed and pushed to the remote repository."
+        ),
+        React.createElement<DataTableProperties<ControlApiGithubManagedJob>>(DataTable, {
+            data: scheduling.managedJobs,
+            columns,
+            keyExtractor: (job: ControlApiGithubManagedJob) => job.id,
+            emptyMessage: "No managed jobs are declared in .github/workflows/weights.json."
+        })
+    );
+}
+
+function perRepositorySchedulingSection(scheduling: ControlApiGithubSchedulingPolicy | undefined): React.JSX.Element | null {
+    if (!scheduling) return null;
+    if (scheduling.status !== "valid") {
+        return React.createElement(
+            "div",
+            { className: "flex flex-col gap-3", "data-github-scheduling": "unavailable" },
+            React.createElement("h2", { className: SECTION_HEADING_CLASS }, "Per-Repository Scheduling"),
+            React.createElement(
+                "div",
+                { className: CALLOUT_WARNING_CLASS, role: "note" },
+                `Per-repository scheduling policy (${scheduling.source}) is ${scheduling.status}: ${scheduling.message ?? "unable to read policy."}`
+            )
+        );
+    }
+
+    const shared = scheduling.sharedScheduler;
+    const sharedSummary =
+        shared && shared.schedules.length > 0
+            ? `Shared scheduler (${shared.workflowId}): ${shared.schedules.join(", ")}${
+                  shared.tickIntervalMinutes === null
+                      ? " (weighted single-candidate selection per tick)"
+                      : ` (shared tick every ${shared.tickIntervalMinutes} min / ${shared.ticksPerDay} ticks/day; picks one weighted candidate per tick, not a fixed per-repository interval)`
+              }.`
+            : "Shared scheduler cron trigger is not observed in .github/workflows/_scheduler.yml.";
+
+    const columns: ColumnDef<DataTableFeatures, ControlApiGithubRepositorySchedule>[] = [
+        {
+            id: "workspaceId",
+            header: "Repository",
+            cell: ({ row: { original: entry } }) =>
+                React.createElement("span", { className: `${MONO_VALUE_CLASS} font-semibold text-fg` }, entry.workspaceId),
+            meta: { align: "tokens", weight: 160 }
+        },
+        {
+            id: "workspaceEnabled",
+            header: "Workspace",
+            cell: ({ row: { original: entry } }) =>
+                React.createElement(StatusBadge, {
+                    status: entry.workspaceEnabled ? "enabled" : "disabled",
+                    label: entry.workspaceEnabled ? "Enabled" : "Disabled"
+                }),
+            meta: { weight: 100 }
+        },
+        {
+            id: "weight",
+            header: "Configured Weight",
+            cell: ({ row: { original: entry } }) => {
+                if (entry.weightStatus === "missing_policy") {
+                    return React.createElement("span", { className: MUTED_META_CLASS }, "Missing policy");
+                }
+                if (entry.weightStatus === "zero_weight") {
+                    return React.createElement(
+                        "div",
+                        { className: "flex flex-col" },
+                        React.createElement("span", { className: MONO_VALUE_CLASS }, String(entry.weight ?? 0)),
+                        React.createElement("span", { className: MUTED_META_CLASS }, "Zero weight (disabled)")
+                    );
+                }
+                return React.createElement("span", { className: MONO_VALUE_CLASS }, String(entry.weight));
+            },
+            meta: { align: "tokens", weight: 120 }
+        },
+        {
+            id: "eligibility",
+            header: "Scheduler Eligibility",
+            cell: ({ row: { original: entry } }) =>
+                React.createElement(
+                    "div",
+                    { className: "flex flex-col items-start gap-1" },
+                    eligibilityBadge(entry),
+                    React.createElement("span", { className: MUTED_META_CLASS }, entry.eligibilityReason)
+                ),
+            meta: { align: "tokens", weight: 160 }
+        },
+        {
+            id: "schedules",
+            header: "Applicable Schedules",
+            cell: ({ row: { original: entry } }) =>
+                entry.applicableSchedules.length === 0
+                    ? React.createElement("span", { className: MUTED_META_CLASS }, "None")
+                    : React.createElement(
+                          "div",
+                          { className: "flex flex-col gap-1" },
+                          ...entry.applicableSchedules.map((schedule) =>
+                              React.createElement(
+                                  "div",
+                                  { key: `${schedule.workflowId}:${schedule.cron}`, className: "flex flex-wrap items-center gap-1.5" },
+                                  React.createElement("span", { className: MONO_VALUE_CLASS }, schedule.cron),
+                                  React.createElement(
+                                      "span",
+                                      { className: MUTED_META_CLASS },
+                                      `${schedule.workflowName ?? schedule.workflowId} (${APPLICABLE_SCHEDULE_MODE_LABELS[schedule.mode]})`
+                                  )
+                              )
+                          )
+                      ),
+            meta: { align: "tokens", weight: 200 }
+        },
+        {
+            id: "derivedCadence",
+            header: "Derived Cadence",
+            cell: ({ row: { original: entry } }) => {
+                if (entry.eligibility !== "eligible" || entry.relativeWeightShare === null) {
+                    return React.createElement("span", { className: MUTED_META_CLASS }, "Not scheduled");
+                }
+                const sharePercent = `${(entry.relativeWeightShare * 100).toFixed(1)}% weighted share`;
+                const expectedText =
+                    entry.derivedExpectedRunsPerDay === null
+                        ? "Derived rate unavailable"
+                        : `~${entry.derivedExpectedRunsPerDay}/day (derived, not fixed)`;
+                return React.createElement(
+                    "div",
+                    { className: "flex flex-col" },
+                    React.createElement("span", { className: MONO_VALUE_CLASS }, sharePercent),
+                    React.createElement("span", { className: MUTED_META_CLASS }, expectedText)
+                );
+            },
+            meta: { align: "tokens", weight: 150 }
+        }
+    ];
+
+    return React.createElement(
+        "div",
+        { className: "flex flex-col gap-3", "data-github-scheduling": "valid" },
+        React.createElement("h2", { className: SECTION_HEADING_CLASS }, "Per-Repository Scheduling"),
+        React.createElement(
+            "p",
+            { className: MUTED_META_CLASS },
+            `Read-only projection from ${scheduling.source}, config/workspaces.json, and workflow definitions. ${sharedSummary}`
+        ),
+        scheduling.agents.length > 0
+            ? React.createElement(
+                  "div",
+                  { className: "flex flex-wrap items-center gap-2", "data-github-agent-cadence": "true" },
+                  React.createElement("span", { className: `${MUTED_META_CLASS} font-medium` }, "Agent cadence:"),
+                  ...scheduling.agents.map((agent) =>
+                      React.createElement(Tag, {
+                          key: agent.name,
+                          className: `${CHIP_TONE_CLASS} font-mono`,
+                          children: agent.eligible
+                              ? `${agent.name} (w=${agent.weight}, every ${agent.cadenceTicks} tick${agent.cadenceTicks === 1 ? "" : "s"})`
+                              : `${agent.name} (w=${agent.weight}, disabled)`
+                      })
+                  )
+              )
+            : null,
+        React.createElement<DataTableProperties<ControlApiGithubRepositorySchedule>>(DataTable, {
+            data: scheduling.repositories,
+            columns,
+            keyExtractor: (entry: ControlApiGithubRepositorySchedule) => entry.workspaceId,
+            emptyMessage: "No registered repositories found in config/workspaces.json."
+        })
     );
 }
 
@@ -329,6 +690,8 @@ function workflowDefinitionsSection({
 
 export function GithubView({
     workflows,
+    capabilities,
+    scheduling,
     runtimeFactsAvailable = false,
     runtimeStatus,
     runtimeMessage,
@@ -336,7 +699,8 @@ export function GithubView({
     outcome = "all",
     state = "all",
     stats,
-    recentRuns
+    recentRuns,
+    mutationNotice
 }: GithubViewProperties): React.JSX.Element {
     // The runs are null when the Actions read did not happen. The page renders
     // the run table only when the facts are available, so a null list and an
@@ -357,6 +721,7 @@ export function GithubView({
     // returned, and they must not shrink because the operator narrowed the
     // table to the failures.
     const listFilters: GithubListFilters = { outcome, state };
+    const returnTo = githubListHref(listFilters);
     const narrowedRuns = filterRuns(runs, listFilters);
     const isNarrowed = listFilters.outcome !== "all";
     // The workflow definitions are narrowed by state, on the vocabulary the
@@ -461,41 +826,13 @@ export function GithubView({
         {
             id: "actionsState",
             header: "GitHub Actions State",
-            cell: ({ row: { original: workflow } }) => {
-                if (!runtimeFactsAvailable || !workflow.actionsState || workflow.actionsState === "unavailable") {
-                    return React.createElement(StatusBadge, {
-                        status: "unavailable",
-                        label: "Unavailable"
-                    });
-                }
-                if (workflow.actionsState === "active") {
-                    return React.createElement(StatusBadge, {
-                        status: "ready",
-                        label: "Active"
-                    });
-                }
-                if (workflow.actionsState === "disabled_manually") {
-                    return React.createElement(StatusBadge, {
-                        status: NOT_OBSERVED_STATUS,
-                        label: "Disabled (Manual)"
-                    });
-                }
-                if (workflow.actionsState === "disabled_inactivity") {
-                    return React.createElement(StatusBadge, {
-                        status: NOT_OBSERVED_STATUS,
-                        label: "Disabled (Inactivity)"
-                    });
-                }
-                if (workflow.actionsState === "deleted") {
-                    return React.createElement(StatusBadge, {
-                        status: "error",
-                        label: "Deleted"
-                    });
-                }
-                return React.createElement(StatusBadge, {
-                    status: NOT_OBSERVED_STATUS
-                });
-            },
+            cell: ({ row: { original: workflow } }) =>
+                React.createElement(GithubWorkflowEnablementControl, {
+                    workflow,
+                    runtimeFactsAvailable,
+                    capability: capabilities?.workflowEnablement,
+                    returnTo
+                }),
             meta: {
                 // Wide enough for "Actions", the longest word in the header. At the
                 // default share this column was 68px of content and the word needed 70,
@@ -701,6 +1038,7 @@ export function GithubView({
             })
         ),
         runtimeStatsGrid,
+        mutationFeedbackBanner(mutationNotice),
         runtimeNotice,
         workflowDefinitionsSection({
             listFilters,
@@ -711,6 +1049,12 @@ export function GithubView({
             columns,
             emptyMessage: workflowEmptyMessage
         }),
+        managedJobsSection({
+            scheduling,
+            capabilities,
+            returnTo
+        }),
+        perRepositorySchedulingSection(scheduling),
         runtimeFactsAvailable && runs.length > 0
             ? recentRunsSection({
                   listFilters,

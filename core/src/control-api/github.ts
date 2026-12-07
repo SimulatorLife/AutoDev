@@ -190,7 +190,13 @@ export const controlApiGithubManagedJobSchema = z
         name: z.string(),
         description: z.string().nullable(),
         enabled: z.boolean(),
-        source: z.literal(".github/workflows/weights.json")
+        source: z.literal(".github/workflows/weights.json"),
+        /**
+    Explicitly states that `.github/workflows/weights.json` is edited in the
+    local repository checkout and is NOT automatically applied to GitHub-hosted
+    runs until committed and pushed.
+    */
+        policyScope: z.literal("local_checkout")
     })
     .readonly();
 
@@ -287,6 +293,8 @@ export const controlApiGithubManagedJobPatchResponseSchema = z
         revision: controlApiRevisionSchema,
         observedEnabled: z.boolean(),
         confirmed: z.boolean(),
+        policyScope: z.literal("local_checkout"),
+        remoteApplied: z.literal(false),
         actor: z.string().min(1)
     })
     .readonly();

@@ -19,7 +19,8 @@ test("ESLint ignores generated artifacts without hiding browser source", async (
         path.join(repositoryRoot, ".probe", `lint-check-${suffix}`, "ignored.ts"),
         path.join(repositoryRoot, `.scratch-lint-${suffix}`, "ignored.ts"),
         path.join(repositoryRoot, "console", `.next-staging-${suffix}`, "ignored.ts"),
-        path.join(repositoryRoot, "runtime", "dist", "browser-types", "ignored.ts")
+        path.join(repositoryRoot, "runtime", "dist", "browser-types", "ignored.ts"),
+        path.join(repositoryRoot, "runtime", "dist", "ignored.ts")
     ];
 
     const eslint = new ESLint({ cwd: repositoryRoot });

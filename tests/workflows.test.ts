@@ -672,6 +672,30 @@ test("the scheduler plans against the catalog the owner reads", async () => {
         assert.equal(plan.base_branch, workspace.baseBranch, "the dispatched branch is the one the canonical catalog declares");
         assert.equal(plan.prompt_repository, "SimulatorLife/AutoDev");
         assert.ok(plan.agent_name);
+
+        // When the canonical managed job is disabled in weights.json, the
+        // scheduler skips planning and returns null without dispatching.
+        const disabledConfig = {
+            ...(config_ as Record<string, unknown>),
+            jobs: [
+                {
+                    id: "scheduler:plan-and-dispatch",
+                    workflowId: "_scheduler.yml",
+                    jobId: "plan-and-dispatch",
+                    name: "Weighted Prompt Planner",
+                    enabled: false
+                }
+            ]
+        };
+        const disabledPlan = await runGithubScriptBody(planBlock!.body, {
+            env: {
+                GITHUB_WORKSPACE: root,
+                CFG_JSON: JSON.stringify(disabledConfig),
+                GITHUB_RUN_NUMBER: "1"
+            },
+            core: { info: () => {} }
+        });
+        assert.equal(disabledPlan, null, "disabling scheduler:plan-and-dispatch in weights.json prevents dispatch planning");
     } finally {
         process.chdir(previousCwd);
     }

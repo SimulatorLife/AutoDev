@@ -26,7 +26,70 @@ narrowed list is a URL state like every other filtered view.
 /**
 The route the GitHub page lives at.
 */
-const GITHUB_LIST_PATH = "/github";
+export const GITHUB_LIST_PATH = "/github";
+
+export type GithubMutationOutcome = "updated" | "conflict" | "forbidden" | "unavailable" | "failed";
+
+export interface GithubMutationNotice {
+    readonly outcome: GithubMutationOutcome;
+    readonly kind: "workflow" | "job";
+    readonly target: string;
+}
+
+const GITHUB_MUTATION_OUTCOMES: ReadonlySet<string> = new Set(["updated", "conflict", "forbidden", "unavailable", "failed"]);
+
+/**
+Whether a submitted `returnTo` path is a bounded `/github` path.
+*/
+export function isGithubReturnPath(value: string | null): value is string {
+    if (!value || !value.startsWith(GITHUB_LIST_PATH)) return false;
+    if (value === GITHUB_LIST_PATH) return true;
+    if (!value.startsWith(`${GITHUB_LIST_PATH}?`)) return false;
+    try {
+        const parsed = new URL(value, "http://localhost");
+        return parsed.pathname === GITHUB_LIST_PATH;
+    } catch {
+        return false;
+    }
+}
+
+/**
+Build a `/github` redirect path preserving current filters while attaching
+bounded mutation feedback.
+*/
+export function withGithubMutationOutcome(returnTo: string, notice: GithubMutationNotice): string {
+    const base = isGithubReturnPath(returnTo) ? returnTo : GITHUB_LIST_PATH;
+    const parsed = new URL(base, "http://localhost");
+    const parameters = new URLSearchParams();
+    const outcomeFilter = parsed.searchParams.get("outcome");
+    const stateFilter = parsed.searchParams.get("state");
+    if (outcomeFilter && outcomeFilter !== "all" && RUN_OUTCOME_FILTERS.includes(outcomeFilter as RunOutcomeFilter)) {
+        parameters.set("outcome", outcomeFilter);
+    }
+    if (stateFilter && stateFilter !== "all" && WORKFLOW_STATE_FILTERS.includes(stateFilter as WorkflowStateFilter)) {
+        parameters.set("state", stateFilter);
+    }
+    parameters.set("mutation", notice.outcome);
+    parameters.set("mutationKind", notice.kind);
+    parameters.set("mutationTarget", notice.target);
+    return `${GITHUB_LIST_PATH}?${parameters.toString()}`;
+}
+
+export function readGithubMutationNotice(
+    parameters: Readonly<Record<string, string | readonly string[] | undefined>>
+): GithubMutationNotice | null {
+    const outcome = firstValue(parameters.mutation).trim();
+    if (!GITHUB_MUTATION_OUTCOMES.has(outcome)) return null;
+    const kind = firstValue(parameters.mutationKind).trim();
+    if (kind !== "workflow" && kind !== "job") return null;
+    const target = firstValue(parameters.mutationTarget).trim();
+    if (!target || target.length > 160) return null;
+    return {
+        outcome: outcome as GithubMutationOutcome,
+        kind,
+        target
+    };
+}
 
 /**
 The outcome a run can be narrowed to.

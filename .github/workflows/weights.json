@@ -4,7 +4,7 @@
       "id": "scheduler:plan-and-dispatch",
       "workflowId": "_scheduler.yml",
       "jobId": "plan-and-dispatch",
-      "name": "Scheduled Prompt Dispatch",
+      "name": "Weighted Prompt Planner",
       "description": "Plans and dispatches weighted prompt runs across eligible repositories on the shared scheduler tick.",
       "enabled": true
     },

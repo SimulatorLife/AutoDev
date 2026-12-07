@@ -138,7 +138,8 @@ const SCHEDULING = {
             name: "Scheduled Prompt Dispatch",
             description: "Plans and dispatches scheduled prompt runs.",
             enabled: true,
-            source: ".github/workflows/weights.json"
+            source: ".github/workflows/weights.json",
+            policyScope: "local_checkout"
         }
     ]
 };
@@ -348,8 +349,26 @@ test("workflow and managed job enablement patch schemas enforce strict payloads"
             revision: "b".repeat(64),
             observedEnabled: false,
             confirmed: true,
+            policyScope: "local_checkout",
+            remoteApplied: false,
             actor: "operator"
         }).success,
         true
+    );
+    assert.equal(
+        controlApiGithubManagedJobPatchResponseSchema.safeParse({
+            schema: CONTROL_API_GITHUB_MANAGED_JOB_PATCH_SCHEMA_ID,
+            jobId: "scheduler:plan-and-dispatch",
+            workflowId: "_scheduler.yml",
+            enabled: false,
+            previous: true,
+            revision: "b".repeat(64),
+            observedEnabled: false,
+            confirmed: true,
+            policyScope: "local_checkout",
+            remoteApplied: true,
+            actor: "operator"
+        }).success,
+        false
     );
 });

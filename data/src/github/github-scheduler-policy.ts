@@ -288,7 +288,8 @@ function parseSchedulerPolicyDocument(raw: unknown): ParsedSchedulerPolicyDocume
                 name,
                 description,
                 enabled: entry.enabled,
-                source: GITHUB_SCHEDULER_POLICY_SOURCE
+                source: GITHUB_SCHEDULER_POLICY_SOURCE,
+                policyScope: "local_checkout"
             });
         }
     }

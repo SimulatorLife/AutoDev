@@ -473,6 +473,7 @@ test("submitting only /goal enrolls the tab, registers the exact request and con
         assert.partialDeepStrictEqual(confirmed, {
             status: "set",
             continuationTransport: "enrolled_browser_tab",
+            identityVerified: true,
             goalEnrollment: { state: "activated" },
             goal: { title: `Goal ${A}`, objective: `Ship feature ${A}\nwith a multiline objective`, status: "open" }
         });

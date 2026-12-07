@@ -50,8 +50,14 @@ import {
     type ControlApiError,
     type ControlApiEvaluationsResponse,
     controlApiEvaluationsResponseSchema,
+    type ControlApiGithubManagedJobPatchRequest,
+    type ControlApiGithubManagedJobPatchResponse,
+    controlApiGithubManagedJobPatchResponseSchema,
     type ControlApiGithubResponse,
     controlApiGithubResponseSchema,
+    type ControlApiGithubWorkflowEnablementPatchRequest,
+    type ControlApiGithubWorkflowEnablementPatchResponse,
+    controlApiGithubWorkflowEnablementPatchResponseSchema,
     type ControlApiHooksAppliedResponse,
     controlApiHooksAppliedResponseSchema,
     type ControlApiHooksResponse,
@@ -1580,6 +1586,60 @@ export async function fetchGithubWorkflows(
     // repository has no workflows".
     const parsed = controlApiGithubResponseSchema.safeParse(result.data);
     return parsed.success ? { kind: "ok", data: parsed.data } : invalidResponse("GitHub", CONTROL_API_GITHUB_SCHEMA_ID);
+}
+
+/**
+Server-only typed mutation for GitHub workflow enablement.
+*/
+export async function patchGithubWorkflowEnablement(
+    workflowId: string,
+    request: ControlApiGithubWorkflowEnablementPatchRequest,
+    config: ControlApiConfig,
+    options: FetchControlApiOptions = {}
+): Promise<ControlApiResult<ControlApiGithubWorkflowEnablementPatchResponse>> {
+    const result = await mutateControlApi<unknown>(
+        "PATCH",
+        `${CONTROL_API_PATHS.github}/workflows/${encodeURIComponent(workflowId)}`,
+        { enabled: request.enabled, expectedState: request.expectedState },
+        config,
+        {
+            ...options,
+            timeoutMs: options.timeoutMs ?? GITHUB_CONTROL_API_TIMEOUT_MS
+        }
+    );
+    if (result.kind !== "ok") return result;
+    const parsed = controlApiGithubWorkflowEnablementPatchResponseSchema.safeParse(result.data);
+    if (parsed.success && parsed.data.workflowId === workflowId) {
+        return { kind: "ok", data: parsed.data };
+    }
+    return invalidResponse("GitHub workflow enablement", CONTROL_API_GITHUB_WORKFLOW_ENABLEMENT_SCHEMA_ID);
+}
+
+/**
+Server-only typed mutation for AutoDev-managed job enablement in weights.json.
+*/
+export async function patchGithubManagedJobEnablement(
+    jobId: string,
+    request: ControlApiGithubManagedJobPatchRequest,
+    config: ControlApiConfig,
+    options: FetchControlApiOptions = {}
+): Promise<ControlApiResult<ControlApiGithubManagedJobPatchResponse>> {
+    const result = await mutateControlApi<unknown>(
+        "PATCH",
+        `${CONTROL_API_PATHS.github}/jobs/${encodeURIComponent(jobId)}`,
+        { enabled: request.enabled, expectedRevision: request.expectedRevision },
+        config,
+        {
+            ...options,
+            timeoutMs: options.timeoutMs ?? GITHUB_CONTROL_API_TIMEOUT_MS
+        }
+    );
+    if (result.kind !== "ok") return result;
+    const parsed = controlApiGithubManagedJobPatchResponseSchema.safeParse(result.data);
+    if (parsed.success && parsed.data.jobId === jobId) {
+        return { kind: "ok", data: parsed.data };
+    }
+    return invalidResponse("GitHub managed job enablement", CONTROL_API_GITHUB_MANAGED_JOB_PATCH_SCHEMA_ID);
 }
 
 export async function fetchRuntime(

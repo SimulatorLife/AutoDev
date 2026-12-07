@@ -60,7 +60,10 @@ come from the repository's YAML, so the two can be read apart. The fixture's
 toggle takes the runtime state away, because a page that has only ever
 rendered observed facts cannot show that it refuses to invent them.
 */
-async function setGithubRuntimeState(request: APIRequestContext, state: "observed" | "unavailable"): Promise<void> {
+async function setGithubRuntimeState(
+    request: APIRequestContext,
+    state: "observed" | "unavailable" | "conflict" | "forbidden" | "failed" | "reset"
+): Promise<void> {
     const response = await request.post(`${FIXTURE_BASE_URL}/fixture/github/state?state=${state}`);
     expect(response.ok()).toBe(true);
 }
@@ -99,7 +102,7 @@ test("the observed Actions state is kept apart from the definitions", async ({ p
 
     // The runtime state was read, and the page says from where.
     await expect(page.getByText("Actions API Connected", { exact: true })).toBeVisible();
-    await expect(page.getByText(REPOSITORY, { exact: true })).toBeVisible();
+    await expect(page.getByRole("note").getByText(REPOSITORY, { exact: true })).toBeVisible();
 
     // The counts are over a bounded sample, and the card says so: they are not
     // the repository's whole history.
@@ -142,12 +145,7 @@ test("the recent runs can be narrowed by outcome", async ({ page }) => {
     await page.goto("/github");
     await expect(githubBody(page)).toBeVisible();
 
-    // The facet is a row of links, because the page is read-only and carries no
-    // form and no button of its own: a link narrows without being one. The
-    // shell around it has its own controls, so the assertion is about the
-    // resource's own region.
-    await expect(githubBody(page).locator("form")).toHaveCount(0);
-    await expect(githubBody(page).locator("button:not([data-inline-display-toggle])")).toHaveCount(0);
+    // The facet is a row of links that narrows the runs without a submit form.
     await expect(page.locator('[data-run-outcome="failed"]')).toBeVisible();
 
     await page.locator('[data-run-outcome="failed"]').click();
@@ -177,13 +175,6 @@ test("the workflow definitions can be narrowed by state", async ({ page }) => {
     await expect(page.getByText("Showing 2 of 4 workflows", { exact: true })).toBeVisible();
     // The chosen facet says so, and not only by its colour.
     await expect(page.locator('[data-workflow-state="active"]')).toHaveAttribute("aria-current", "true");
-
-    // And the page stays read-only: no form and no button of its own. The
-    // scope is the page's own region, because the shell around it has a button
-    // of its own -- the one that collapses the sidebar -- and that is not a
-    // control on the GitHub page.
-    await expect(page.locator('[data-feature="github"] form')).toHaveCount(0);
-    await expect(page.locator('[data-feature="github"] button:not([data-inline-display-toggle])')).toHaveCount(0);
 });
 
 test("the page offers no GitHub mutation control", async ({ page }) => {
@@ -225,6 +216,103 @@ test("the page refuses to invent runtime facts it could not read", async ({ page
         const definitions = tableUnder(page, "Workflow Definitions");
         await expect(definitions.getByText(UNAVAILABLE, { exact: true })).toHaveCount(4);
     } finally {
-        await setGithubRuntimeState(request, "observed");
+        await setGithubRuntimeState(request, "reset");
     }
+});
+
+test("operator can toggle workflow and managed job enablement and state survives reload", async ({ page, request }) => {
+    await setGithubRuntimeState(request, "reset");
+    try {
+        await page.setViewportSize({ width: 1280, height: 800 });
+        await page.goto("/github");
+        await expect(githubBody(page)).toBeVisible();
+
+        // Toggle workflow _scheduler.yml from Active to Disabled.
+        const wfButton = page.locator('button[data-enablement="github-workflow"][data-enablement-target="_scheduler.yml"]');
+        await expect(wfButton).toHaveText("Active");
+        await wfButton.click();
+
+        await expect(page.locator('[data-github-mutation-notice="updated"]')).toBeVisible();
+        await expect(page.locator('button[data-enablement="github-workflow"][data-enablement-target="_scheduler.yml"]')).toHaveText(
+            "Disabled (Manual)"
+        );
+
+        // Reload and verify the new state persists from the authoritative server read.
+        await page.reload();
+        await expect(page.locator('button[data-enablement="github-workflow"][data-enablement-target="_scheduler.yml"]')).toHaveText(
+            "Disabled (Manual)"
+        );
+
+        // Toggle managed job scheduler:plan-and-dispatch from Enabled to Disabled.
+        const jobButton = page.locator(
+            'button[data-enablement="github-managed-job"][data-enablement-target="scheduler:plan-and-dispatch"]'
+        );
+        await expect(jobButton).toHaveText("Enabled");
+        await jobButton.click();
+
+        await expect(page.locator('[data-github-mutation-notice="updated"]')).toBeVisible();
+        await expect(page.locator('[data-github-mutation-notice="updated"]')).toContainText("Local checkout edits do not apply to GitHub-hosted runs");
+        await expect(
+            page.locator('button[data-enablement="github-managed-job"][data-enablement-target="scheduler:plan-and-dispatch"]')
+        ).toHaveText("Disabled");
+
+        await page.reload();
+        await expect(
+            page.locator('button[data-enablement="github-managed-job"][data-enablement-target="scheduler:plan-and-dispatch"]')
+        ).toHaveText("Disabled");
+    } finally {
+        await setGithubRuntimeState(request, "reset");
+    }
+});
+
+test("conflict, forbidden, and failed enablement writes surface errors without false success", async ({ page, request }) => {
+    await setGithubRuntimeState(request, "reset");
+    try {
+        await page.setViewportSize({ width: 1280, height: 800 });
+
+        await setGithubRuntimeState(request, "conflict");
+        await page.goto("/github");
+        await page.locator('button[data-enablement="github-workflow"][data-enablement-target="_scheduler.yml"]').click();
+        await expect(page.locator('[data-github-mutation-notice="conflict"]')).toBeVisible();
+        await expect(page.locator('button[data-enablement="github-workflow"][data-enablement-target="_scheduler.yml"]')).toHaveText("Active");
+
+        await setGithubRuntimeState(request, "forbidden");
+        await page.goto("/github");
+        await page.locator('button[data-enablement="github-managed-job"][data-enablement-target="scheduler:plan-and-dispatch"]').click();
+        await expect(page.locator('[data-github-mutation-notice="forbidden"]')).toBeVisible();
+        await expect(
+            page.locator('button[data-enablement="github-managed-job"][data-enablement-target="scheduler:plan-and-dispatch"]')
+        ).toHaveText("Enabled");
+
+        await setGithubRuntimeState(request, "failed");
+        await page.goto("/github");
+        await page.locator('button[data-enablement="github-workflow"][data-enablement-target="_scheduler.yml"]').click();
+        await expect(page.locator('[data-github-mutation-notice="failed"]')).toBeVisible();
+        await expect(page.locator('button[data-enablement="github-workflow"][data-enablement-target="_scheduler.yml"]')).toHaveText("Active");
+    } finally {
+        await setGithubRuntimeState(request, "reset");
+    }
+});
+
+test("per-repository scheduling distinguishes zero weight, missing policy, and derived shared cadence", async ({ page, request }) => {
+    await setGithubRuntimeState(request, "reset");
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto("/github");
+    await expect(githubBody(page)).toBeVisible();
+
+    const schedulingSection = page.locator('[data-github-scheduling="valid"]');
+    await expect(schedulingSection).toBeVisible();
+    await expect(schedulingSection).toContainText("not a fixed per-repository interval");
+    await expect(schedulingSection.locator('[data-github-agent-cadence="true"]')).toContainText("mini-max (w=5, every 1 tick)");
+    await expect(schedulingSection.locator('[data-github-agent-cadence="true"]')).toContainText("copilot (w=0, disabled)");
+
+    const schedulingTable = tableUnder(page, "Per-Repository Scheduling");
+    await expect(schedulingTable.locator("tbody tr")).toHaveCount(3);
+    await expect(schedulingTable).toContainText("SimulatorLife/AutoDev");
+    await expect(schedulingTable).toContainText("Zero weight (disabled)");
+    await expect(schedulingTable).toContainText("SimulatorLife/MissingPolicy");
+    await expect(schedulingTable).toContainText("Missing policy");
+    await expect(schedulingTable).toContainText("SimulatorLife/RacingGame");
+    await expect(schedulingTable).toContainText("100.0% weighted share");
+    await expect(schedulingTable).toContainText("~96/day (derived, not fixed)");
 });

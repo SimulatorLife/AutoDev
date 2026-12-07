@@ -3785,6 +3785,39 @@ active in GitHub and one that was disabled by hand, one whose runtime state
 was never loaded, one that declares no trigger event and one that declares
 no schedule.
 */
+const GITHUB_WORKFLOW_PATCH_ROUTE = /^\/control\/github\/workflows\/([^/]+)$/u;
+const GITHUB_JOB_PATCH_ROUTE = /^\/control\/github\/jobs\/([^/]+)$/u;
+
+interface GithubFixtureState {
+    workflowStates: Record<string, string>;
+    jobStates: Record<string, boolean>;
+    policyRevisionCounter: number;
+    mutationMode: "ok" | "conflict" | "forbidden" | "failed";
+}
+
+function initialGithubFixtureState(): GithubFixtureState {
+    return {
+        workflowStates: {
+            "_scheduler.yml": "active",
+            "ci.yml": "disabled_manually",
+            "release.yml": "unavailable",
+            "nightly.yml": "active"
+        },
+        jobStates: {
+            "scheduler:plan-and-dispatch": true,
+            "target-automerge:plan": true
+        },
+        policyRevisionCounter: 1,
+        mutationMode: "ok"
+    };
+}
+
+let githubFixtureState: GithubFixtureState = initialGithubFixtureState();
+
+function githubPolicyRevision(): string {
+    return String(githubFixtureState.policyRevisionCounter).padStart(64, "0");
+}
+
 function githubWorkflows(): readonly Record<string, unknown>[] {
     return [
         {
@@ -3793,7 +3826,7 @@ function githubWorkflows(): readonly Record<string, unknown>[] {
             path: ".github/workflows/_scheduler.yml",
             events: ["push", "schedule", "workflow_dispatch"],
             schedules: ["0 3 * * *"],
-            actionsState: "active",
+            actionsState: githubFixtureState.workflowStates["_scheduler.yml"] ?? "active",
             actionsWorkflowId: 101,
             actionsHtmlUrl: "https://github.com/SimulatorLife/AutoDev/actions/workflows/101",
             recentRunsCount: 12,
@@ -3808,7 +3841,7 @@ function githubWorkflows(): readonly Record<string, unknown>[] {
             path: ".github/workflows/ci.yml",
             events: ["pull_request", "push"],
             schedules: [],
-            actionsState: "disabled_manually",
+            actionsState: githubFixtureState.workflowStates["ci.yml"] ?? "disabled_manually",
             actionsWorkflowId: 102,
             actionsHtmlUrl: "https://github.com/SimulatorLife/AutoDev/actions/workflows/102",
             recentRunsCount: 7,
@@ -3824,7 +3857,7 @@ function githubWorkflows(): readonly Record<string, unknown>[] {
             events: ["release"],
             schedules: ["0 0 1 * *"],
             // The definition was read; this workflow's runtime state was not.
-            actionsState: "unavailable",
+            actionsState: githubFixtureState.workflowStates["release.yml"] ?? "unavailable",
             actionsWorkflowId: null,
             actionsHtmlUrl: null,
             recentRunsCount: null,
@@ -3839,7 +3872,7 @@ function githubWorkflows(): readonly Record<string, unknown>[] {
             path: ".github/workflows/nightly.yml",
             events: [],
             schedules: [],
-            actionsState: "active",
+            actionsState: githubFixtureState.workflowStates["nightly.yml"] ?? "active",
             actionsWorkflowId: 104,
             actionsHtmlUrl: "https://github.com/SimulatorLife/AutoDev/actions/workflows/104",
             recentRunsCount: 0,
@@ -3849,6 +3882,99 @@ function githubWorkflows(): readonly Record<string, unknown>[] {
             lastRunHtmlUrl: null
         }
     ];
+}
+
+function githubSchedulingFixture(): Record<string, unknown> {
+    return {
+        status: "valid",
+        source: ".github/workflows/weights.json",
+        revision: githubPolicyRevision(),
+        message: null,
+        sharedScheduler: {
+            workflowId: "_scheduler.yml",
+            workflowPath: ".github/workflows/_scheduler.yml",
+            schedules: ["*/15 * * * *"],
+            tickIntervalMinutes: 15,
+            ticksPerDay: 96,
+            selectionMode: "weighted_shared_tick"
+        },
+        agents: [
+            { name: "mini-max", weight: 5, cadenceTicks: 1, eligible: true, categories: ["code"] },
+            { name: "claude", weight: 2, cadenceTicks: 2, eligible: true, categories: ["code", "merging"] },
+            { name: "copilot", weight: 0, cadenceTicks: 4, eligible: false, categories: ["code"] }
+        ],
+        repositories: [
+            {
+                workspaceId: "SimulatorLife/AutoDev",
+                workspaceEnabled: true,
+                weightStatus: "zero_weight",
+                weight: 0,
+                eligibility: "disabled_zero_weight",
+                eligibilityReason: "Configured weight is 0 in .github/workflows/weights.json (disabled by policy).",
+                relativeWeightShare: null,
+                derivedExpectedRunsPerDay: null,
+                applicableSchedules: [
+                    {
+                        workflowId: "target-pr-janitor.yml",
+                        workflowName: "Target PR Janitor",
+                        cron: "0 * * * *",
+                        mode: "all_enabled_workspaces"
+                    }
+                ]
+            },
+            {
+                workspaceId: "SimulatorLife/RacingGame",
+                workspaceEnabled: true,
+                weightStatus: "configured",
+                weight: 1,
+                eligibility: "eligible",
+                eligibilityReason: "Eligible for shared weighted scheduler selection.",
+                relativeWeightShare: 1,
+                derivedExpectedRunsPerDay: 96,
+                applicableSchedules: [
+                    {
+                        workflowId: "_scheduler.yml",
+                        workflowName: "Scheduler",
+                        cron: "*/15 * * * *",
+                        mode: "shared_weighted_tick"
+                    }
+                ]
+            },
+            {
+                workspaceId: "SimulatorLife/MissingPolicy",
+                workspaceEnabled: true,
+                weightStatus: "missing_policy",
+                weight: null,
+                eligibility: "missing_policy",
+                eligibilityReason: "No entry in .github/workflows/weights.json (unconfigured).",
+                relativeWeightShare: null,
+                derivedExpectedRunsPerDay: null,
+                applicableSchedules: []
+            }
+        ],
+        managedJobs: [
+            {
+                id: "scheduler:plan-and-dispatch",
+                workflowId: "_scheduler.yml",
+                jobId: "plan-and-dispatch",
+                name: "Weighted Prompt Planner",
+                description: "Plans and dispatches weighted prompt runs on the shared scheduler tick.",
+                enabled: githubFixtureState.jobStates["scheduler:plan-and-dispatch"] ?? true,
+                source: ".github/workflows/weights.json",
+                policyScope: "local_checkout"
+            },
+            {
+                id: "target-automerge:plan",
+                workflowId: "target-automerge.yml",
+                jobId: "plan",
+                name: "Target Auto-merge Plan",
+                description: "Scans enabled positive-weight repositories for auto-mergeable agent PRs.",
+                enabled: githubFixtureState.jobStates["target-automerge:plan"] ?? true,
+                source: ".github/workflows/weights.json",
+                policyScope: "local_checkout"
+            }
+        ]
+    };
 }
 
 /**
@@ -3926,15 +4052,128 @@ The read is read-only in the product as well as here: dispatch, cancel,
 rerun and schedule controls are unimplemented, so the fixture answers no
 mutation of its own.
 */
+async function didHandleGithubMutations(request: IncomingMessage, response: ServerResponse, url: URL): Promise<boolean> {
+    const wfMatch = GITHUB_WORKFLOW_PATCH_ROUTE.exec(url.pathname);
+    if (wfMatch) {
+        if (request.method !== "PATCH") {
+            response.writeHead(405).end();
+            return true;
+        }
+        const workflowId = decodeURIComponent(wfMatch[1]!);
+        const body = await readJsonBody(request);
+        if (!body || typeof body.enabled !== "boolean" || typeof body.expectedState !== "string") {
+            sendJson(response, { error: { code: "autodev_control_api_invalid_body", message: "Invalid body.", status: 400 } }, 400);
+            return true;
+        }
+        if (githubFixtureState.mutationMode === "forbidden") {
+            sendJson(response, { error: { code: "autodev_control_api_forbidden", message: "Operator authorization required.", status: 403 } }, 403);
+            return true;
+        }
+        if (githubFixtureState.mutationMode === "conflict") {
+            sendJson(response, { error: { code: "autodev_control_github_state_conflict", message: "Workflow state changed.", status: 409 } }, 409);
+            return true;
+        }
+        if (githubFixtureState.mutationMode === "failed") {
+            sendJson(response, { error: { code: "autodev_control_github_unconfirmed", message: "State unconfirmed.", status: 502 } }, 502);
+            return true;
+        }
+        const currentState = githubFixtureState.workflowStates[workflowId];
+        if (!currentState) {
+            sendJson(response, { error: { code: "autodev_control_github_unknown_workflow", message: "Unknown workflow.", status: 404 } }, 404);
+            return true;
+        }
+        if (currentState !== body.expectedState) {
+            sendJson(response, { error: { code: "autodev_control_github_state_conflict", message: "Stale expectedState.", status: 409 } }, 409);
+            return true;
+        }
+        const nextState = body.enabled ? "active" : "disabled_manually";
+        githubFixtureState.workflowStates[workflowId] = nextState;
+        sendJson(response, {
+            schema: "autodev-control-github-workflow-enablement-v1",
+            repository: "SimulatorLife/AutoDev",
+            workflowId,
+            actionsWorkflowId: workflowId === "_scheduler.yml" ? 101 : 102,
+            enabled: body.enabled,
+            previousState: currentState,
+            observedState: nextState,
+            confirmed: true,
+            actor: "operator"
+        });
+        return true;
+    }
+
+    const jobMatch = GITHUB_JOB_PATCH_ROUTE.exec(url.pathname);
+    if (jobMatch) {
+        if (request.method !== "PATCH") {
+            response.writeHead(405).end();
+            return true;
+        }
+        const jobId = decodeURIComponent(jobMatch[1]!);
+        const body = await readJsonBody(request);
+        if (!body || typeof body.enabled !== "boolean" || typeof body.expectedRevision !== "string") {
+            sendJson(response, { error: { code: "autodev_control_api_invalid_body", message: "Invalid body.", status: 400 } }, 400);
+            return true;
+        }
+        if (githubFixtureState.mutationMode === "forbidden") {
+            sendJson(response, { error: { code: "autodev_control_api_forbidden", message: "Operator authorization required.", status: 403 } }, 403);
+            return true;
+        }
+        if (githubFixtureState.mutationMode === "conflict" || body.expectedRevision !== githubPolicyRevision()) {
+            sendJson(response, { error: { code: "autodev_control_github_job_revision_conflict", message: "Policy revision conflict.", status: 409 } }, 409);
+            return true;
+        }
+        if (githubFixtureState.mutationMode === "failed") {
+            sendJson(response, { error: { code: "autodev_control_github_unconfirmed", message: "Job write unconfirmed.", status: 502 } }, 502);
+            return true;
+        }
+        const previous = githubFixtureState.jobStates[jobId];
+        if (previous === undefined) {
+            sendJson(response, { error: { code: "autodev_control_github_unknown_job", message: "Unknown managed job.", status: 404 } }, 404);
+            return true;
+        }
+        githubFixtureState.jobStates[jobId] = body.enabled;
+        githubFixtureState.policyRevisionCounter += 1;
+        sendJson(response, {
+            schema: "autodev-control-github-managed-job-patch-v1",
+            jobId,
+            workflowId: jobId === "scheduler:plan-and-dispatch" ? "_scheduler.yml" : "target-automerge.yml",
+            enabled: body.enabled,
+            previous,
+            revision: githubPolicyRevision(),
+            observedEnabled: body.enabled,
+            confirmed: true,
+            policyScope: "local_checkout",
+            remoteApplied: false,
+            actor: "operator"
+        });
+        return true;
+    }
+
+    return false;
+}
+
 function didHandleGithubRead(request: IncomingMessage, response: ServerResponse, url: URL): boolean {
     if (url.pathname === "/fixture/github/state") {
         if (request.method !== "POST") {
             response.writeHead(405).end();
             return true;
         }
-        runtimeState.isGithubUnavailable = url.searchParams.get("state") === "unavailable";
+        const state = url.searchParams.get("state") ?? "observed";
+        if (state === "reset") {
+            githubFixtureState = initialGithubFixtureState();
+            runtimeState.isGithubUnavailable = false;
+        } else if (state === "unavailable") {
+            runtimeState.isGithubUnavailable = true;
+            githubFixtureState.mutationMode = "ok";
+        } else if (state === "conflict" || state === "forbidden" || state === "failed") {
+            runtimeState.isGithubUnavailable = false;
+            githubFixtureState.mutationMode = state;
+        } else {
+            runtimeState.isGithubUnavailable = false;
+            githubFixtureState.mutationMode = "ok";
+        }
         sendJson(response, {
-            state: runtimeState.isGithubUnavailable ? "unavailable" : "observed"
+            state: runtimeState.isGithubUnavailable ? "unavailable" : githubFixtureState.mutationMode === "ok" ? "observed" : githubFixtureState.mutationMode
         });
         return true;
     }
@@ -3945,9 +4184,26 @@ function didHandleGithubRead(request: IncomingMessage, response: ServerResponse,
     }
     const workflows = githubWorkflows();
     sendJson(response, {
-        schema: "autodev-control-github-v1",
+        schema: "autodev-control-github-v2",
         source: ".github/workflows",
-        readOnly: true,
+        readOnly: false,
+        capabilities: {
+            workflowEnablement: {
+                supported: true,
+                available: !runtimeState.isGithubUnavailable,
+                reason: runtimeState.isGithubUnavailable ? "GitHub Actions API is unavailable." : null
+            },
+            managedJobEnablement: {
+                supported: true,
+                available: true,
+                reason: null
+            },
+            dispatch: false,
+            cancel: false,
+            rerun: false,
+            scheduleMutation: false,
+            definitionEdits: false
+        },
         catalogStatus: "valid",
         totalWorkflows: workflows.length,
         workflows,
@@ -3965,7 +4221,8 @@ function didHandleGithubRead(request: IncomingMessage, response: ServerResponse,
                   cancelledRuns: 2,
                   successRate: 0.7
               },
-        recentRuns: runtimeState.isGithubUnavailable ? null : githubRecentRuns()
+        recentRuns: runtimeState.isGithubUnavailable ? null : githubRecentRuns(),
+        scheduling: githubSchedulingFixture()
     });
     return true;
 }
@@ -5018,6 +5275,7 @@ const server = createServer(async (request: IncomingMessage, response: ServerRes
         didConfigureReadinessFixture(url, response) ||
         didHandleSyntheticReadFailureConfig(url, response) ||
         (await didHandleSyntheticMutationRoutes(request, response, url)) ||
+        (await didHandleGithubMutations(request, response, url)) ||
         didHandleFixtureCatalogRoutes(request, response, url)
     )
         return;

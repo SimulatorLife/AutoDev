@@ -501,16 +501,27 @@ export async function updateGithubWorkflowEnablement(
     const adapter = options.actionsAdapter ?? githubActionsAdapterOverride ?? new GithubActionsAdapter();
 
     try {
+        // Fresh uncached read from GitHub Actions; match strictly by exact
+        // canonical workflow path (never basename fallback).
         const apiWorkflows = await adapter.listWorkflows(binding.owner, binding.repo, binding.token);
-        const apiWorkflow = apiWorkflows.find((entry) => entry.path === definition.path || path.basename(entry.path) === definition.id);
-        if (!apiWorkflow) {
+        const matchingWorkflows = apiWorkflows.filter((entry) => entry.path === definition.path);
+        if (matchingWorkflows.length === 0) {
             return {
                 ok: false,
                 status: 404,
                 code: "autodev_control_github_workflow_not_observed",
-                message: `Workflow "${definition.id}" was not observed in GitHub Actions for ${binding.repository}.`
+                message: `Workflow "${definition.path}" was not observed in GitHub Actions for ${binding.repository}.`
             };
         }
+        if (matchingWorkflows.length > 1) {
+            return {
+                ok: false,
+                status: 409,
+                code: "autodev_control_github_ambiguous_workflow",
+                message: `Multiple GitHub Actions workflows matched canonical path "${definition.path}" for ${binding.repository}.`
+            };
+        }
+        const apiWorkflow = matchingWorkflows[0]!;
 
         if (!isMutableGithubWorkflowState(apiWorkflow.state)) {
             return {
@@ -531,10 +542,18 @@ export async function updateGithubWorkflowEnablement(
         }
 
         await adapter.setWorkflowEnabled(binding.owner, binding.repo, apiWorkflow.id, request.enabled, binding.token);
-        invalidateSnapshotCacheForRepository(binding.owner, binding.repo);
 
-        // Independently re-read the workflow from GitHub Actions to confirm the write.
+        // Independently re-read the workflow via uncached GitHub Actions API
+        // call and verify canonical identity as well as resulting state.
         const reobserved = await adapter.getWorkflow(binding.owner, binding.repo, apiWorkflow.id, binding.token);
+        if (reobserved.id !== apiWorkflow.id || reobserved.path !== definition.path) {
+            return {
+                ok: false,
+                status: 502,
+                code: "autodev_control_github_unconfirmed",
+                message: `Post-write GitHub Actions re-read returned mismatched workflow identity "${reobserved.path}" (expected "${definition.path}").`
+            };
+        }
         const observedState = githubWorkflowState(reobserved.state);
         const confirmed = request.enabled
             ? observedState === "active"
@@ -579,6 +598,11 @@ export async function updateGithubWorkflowEnablement(
             code: "autodev_control_github_api_error",
             message: `GitHub Actions API error: ${errorMessage(error)}`
         };
+    } finally {
+        // Always invalidate cached snapshots on any mutation attempt — including
+        // ambiguous, conflicted, unconfirmed, or failed writes — so the next
+        // GET /control/github performs a fresh uncached read.
+        invalidateSnapshotCacheForRepository(binding.owner, binding.repo);
     }
 }
 
@@ -617,6 +641,8 @@ export function updateGithubManagedJobPolicy(
                 revision: result.revision,
                 observedEnabled: result.observedEnabled,
                 confirmed: result.confirmed,
+                policyScope: "local_checkout",
+                remoteApplied: false,
                 actor: actorId
             }
         };

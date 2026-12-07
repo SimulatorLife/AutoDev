@@ -8,9 +8,18 @@ const CONFIG = {
     serviceToken: "test-control-token"
 };
 const RESPONSE = {
-    schema: "autodev-control-github-v1",
+    schema: "autodev-control-github-v2",
     source: ".github/workflows",
-    readOnly: true,
+    readOnly: false,
+    capabilities: {
+        workflowEnablement: { supported: true, available: false, reason: "Actions runtime state is unavailable." },
+        managedJobEnablement: { supported: true, available: false, reason: "Scheduler policy unavailable." },
+        dispatch: false,
+        cancel: false,
+        rerun: false,
+        scheduleMutation: false,
+        definitionEdits: false
+    },
     catalogStatus: "valid",
     totalWorkflows: 0,
     workflows: [],
@@ -21,7 +30,17 @@ const RESPONSE = {
     stats: null,
     // The Actions read did not happen, so the runs are not observed rather than
     // empty: an empty list would say the workflows had never run.
-    recentRuns: null
+    recentRuns: null,
+    scheduling: {
+        status: "unavailable",
+        source: ".github/workflows/weights.json",
+        revision: null,
+        message: "Scheduler policy unavailable.",
+        sharedScheduler: null,
+        agents: [],
+        repositories: [],
+        managedJobs: []
+    }
 };
 
 test("GitHub Control API read allows a cold bounded Actions snapshot to finish", { timeout: 15_000 }, async () => {

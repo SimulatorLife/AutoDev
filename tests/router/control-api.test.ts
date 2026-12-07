@@ -2883,9 +2883,12 @@ test("Control API surfaces all 13 typed resource families", async () => {
             actor: "viewer-a"
         });
         assert.equal(github.response.statusCode, 200);
-        assert.equal(github.body.schema, "autodev-control-github-v1");
+        assert.equal(github.body.schema, "autodev-control-github-v2");
         assert.equal(github.body.source, ".github/workflows");
-        assert.equal(github.body.readOnly, true);
+        assert.equal(github.body.readOnly, false);
+        assert.equal(github.body.capabilities.workflowEnablement.available, false);
+        assert.equal(github.body.capabilities.managedJobEnablement.available, false);
+        assert.equal(github.body.scheduling.status, "valid");
         assert.equal(github.body.catalogStatus, "valid");
         assert.equal(github.body.runtimeFactsAvailable, false);
         assert.ok(Array.isArray(github.body.workflows));
@@ -3437,8 +3440,10 @@ test("Control API /control/github surfaces authoritative read-only GitHub Action
             actor: "viewer-a"
         });
         assert.equal(result.response.statusCode, 200);
-        assert.equal(result.body.schema, "autodev-control-github-v1");
-        assert.equal(result.body.readOnly, true);
+        assert.equal(result.body.schema, "autodev-control-github-v2");
+        assert.equal(result.body.readOnly, false);
+        assert.equal(result.body.capabilities.workflowEnablement.available, false);
+        assert.equal(result.body.scheduling.status, "valid");
         assert.equal(result.body.catalogStatus, "valid");
         assert.equal(result.body.runtimeFactsAvailable, true);
         assert.equal(result.body.runtimeStatus, "available");

@@ -10164,9 +10164,18 @@ test("fetchGithubWorkflows issues authenticated GET to /control/github", async (
         assert.equal(headers.get("authorization"), "Bearer test-token-123");
         assert.equal(headers.get("x-autodev-actor"), LOCAL_CONTROL_API_ACTOR);
         return Response.json({
-            schema: "autodev-control-github-v1",
+            schema: "autodev-control-github-v2",
             source: ".github/workflows",
-            readOnly: true,
+            readOnly: false,
+            capabilities: {
+                workflowEnablement: { supported: true, available: false, reason: "AUTODEV_GITHUB_TOKEN is not configured." },
+                managedJobEnablement: { supported: true, available: false, reason: "Scheduler policy unavailable." },
+                dispatch: false,
+                cancel: false,
+                rerun: false,
+                scheduleMutation: false,
+                definitionEdits: false
+            },
             catalogStatus: "valid",
             totalWorkflows: 1,
             runtimeFactsAvailable: false,
@@ -10180,6 +10189,16 @@ test("fetchGithubWorkflows issues authenticated GET to /control/github", async (
             // The Actions read did not happen, so the runs are not observed rather
             // than empty: an empty list would say the workflows had never run.
             recentRuns: null,
+            scheduling: {
+                status: "unavailable",
+                source: ".github/workflows/weights.json",
+                revision: null,
+                message: "Scheduler policy unavailable.",
+                sharedScheduler: null,
+                agents: [],
+                repositories: [],
+                managedJobs: []
+            },
             workflows: [
                 {
                     id: "_scheduler.yml",
@@ -14524,9 +14543,18 @@ test("a catalog row missing the fields its view reads fails closed instead of th
         schedules: ["0 * * * *"]
     };
     const githubEnvelope = (workflows: unknown[]) => ({
-        schema: "autodev-control-github-v1",
+        schema: "autodev-control-github-v2",
         source: ".github/workflows",
-        readOnly: true,
+        readOnly: false,
+        capabilities: {
+            workflowEnablement: { supported: true, available: false, reason: "Actions runtime state is unavailable." },
+            managedJobEnablement: { supported: true, available: false, reason: "Scheduler policy unavailable." },
+            dispatch: false,
+            cancel: false,
+            rerun: false,
+            scheduleMutation: false,
+            definitionEdits: false
+        },
         catalogStatus: "valid",
         totalWorkflows: 1,
         runtimeFactsAvailable: false,
@@ -14537,7 +14565,17 @@ test("a catalog row missing the fields its view reads fails closed instead of th
         workflows,
         // The Actions read did not happen, so the runs are not observed rather
         // than empty.
-        recentRuns: null
+        recentRuns: null,
+        scheduling: {
+            status: "unavailable",
+            source: ".github/workflows/weights.json",
+            revision: null,
+            message: "Scheduler policy unavailable.",
+            sharedScheduler: null,
+            agents: [],
+            repositories: [],
+            managedJobs: []
+        }
     });
     const githubAccept = await fetchGithubWorkflows(config, serve(githubEnvelope([workflowRow])));
     assert.equal(githubAccept.kind, "ok");

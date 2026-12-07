@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import React from "react";
 
 import { ResourceUnavailable } from "../../src/components/status/ResourceUnavailable.ts";
-import { readGithubFilters } from "../../src/features/github/github-list-url.ts";
+import { readGithubFilters, readGithubMutationNotice } from "../../src/features/github/github-list-url.ts";
 import { GithubView } from "../../src/features/github/GithubView.ts";
 import { controlApiFailureCode, fetchGithubWorkflows } from "../../src/lib/server/control-api.ts";
 import { ConsolePageShell, controlApiCredentialUnavailable, readNodeContext } from "../_console.ts";
@@ -55,6 +55,7 @@ export default async function GithubPage({
     }
     const workflows = result.data.workflows;
     const listFilters = readGithubFilters(resolvedSearch);
+    const mutationNotice = readGithubMutationNotice(resolvedSearch);
     return React.createElement(
         ConsolePageShell,
         {
@@ -63,6 +64,8 @@ export default async function GithubPage({
         },
         React.createElement(GithubView, {
             workflows,
+            capabilities: result.data.capabilities,
+            scheduling: result.data.scheduling,
             runtimeFactsAvailable: result.data.runtimeFactsAvailable,
             runtimeStatus: result.data.runtimeStatus,
             runtimeMessage: result.data.runtimeMessage,
@@ -70,7 +73,8 @@ export default async function GithubPage({
             stats: result.data.stats,
             recentRuns: result.data.recentRuns,
             outcome: listFilters.outcome,
-            state: listFilters.state
+            state: listFilters.state,
+            mutationNotice
         })
     );
 }

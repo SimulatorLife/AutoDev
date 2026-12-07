@@ -30,6 +30,8 @@ import {
     controlApiConcurrencyPatchRequestSchema,
     type ControlApiContractResponse,
     type ControlApiEvaluationsResponse,
+    controlApiGithubManagedJobPatchRequestSchema,
+    controlApiGithubWorkflowEnablementPatchRequestSchema,
     type ControlApiHookDeclaration,
     type ControlApiHookEvent,
     type ControlApiHooksResponse,
@@ -187,7 +189,7 @@ import { executionContractFile, getDefaultExecutionContract, isExecutionContract
 import { mcpGatewayDirectory } from "../shared/local-admission.ts";
 import { createSerialQueue } from "../shared/serial-queue.ts";
 import { compareStrings } from "../shared/sorting.ts";
-import { githubWorkflowsView } from "./github.ts";
+import { githubWorkflowsView, updateGithubManagedJobPolicy, updateGithubWorkflowEnablement } from "./github.ts";
 import { readControlApiJsonObject } from "./json-request-body.ts";
 import { didHandlePlaytestingControlApiRequest, type PlaytestingControlRepository } from "./playtesting.ts";
 import { didHandlePlaytestingHumanStudyControlApiRequest, type PlaytestingHumanStudyRepository } from "./playtesting-human-studies.ts";
@@ -282,6 +284,8 @@ const PROVIDER_PATH = /^\/control\/providers\/([a-zA-Z0-9._-]+)$/u;
 const UNKNOWN_PROVIDER_ERROR = "autodev_control_api_unknown_provider";
 const UNKNOWN_PROVIDER_MESSAGE = "Unknown provider.";
 const PROVIDER_CHECK_PATH = /^\/control\/providers\/([a-zA-Z0-9._-]+)\/check$/u;
+const GITHUB_WORKFLOW_ENABLEMENT_PATH = /^\/control\/github\/workflows\/([^/]+)$/u;
+const GITHUB_MANAGED_JOB_PATH = /^\/control\/github\/jobs\/([^/]+)$/u;
 const DEFAULT_REPO_ROOT = resolveRuntimeSourceRoot(import.meta.dirname, process.env.AUTODEV_REPO_ROOT);
 
 const MODEL_EFFORT_SUFFIX = /-(low|medium|high)$/;
@@ -4861,7 +4865,7 @@ const READ_ONLY_COLLECTIONS: ReadonlyMap<string, ReadOnlyCollectionRenderer> = n
     [CONTROL_API_PATHS.routing, () => routingView(Date.now())],
     [CONTROL_API_PATHS.runtime, () => runtimeView(Date.now())],
     [CONTROL_API_PATHS.evaluations, () => evaluationsView()],
-    [CONTROL_API_PATHS.github, (_actor, root) => githubWorkflowsView(root)]
+    [CONTROL_API_PATHS.github, (actor, root) => githubWorkflowsView(root, { actorRole: actor.role })]
 ]);
 
 async function isReadOnlyCollection(
@@ -6294,6 +6298,198 @@ async function isChatgptConversationVerificationRoute(
     return true;
 }
 
+async function isGithubMutationRoute(
+    request: IncomingMessage,
+    response: ServerResponse,
+    actor: ControlApiActor,
+    method: string,
+    pathname: string,
+    options: ControlApiRequestOptions
+): Promise<boolean> {
+    const workflowMatch = GITHUB_WORKFLOW_ENABLEMENT_PATH.exec(pathname);
+    if (workflowMatch) {
+        if (method !== "PATCH") {
+            rejectUnsupportedMethod(request, response, method, pathname, actor, "PATCH", "GitHub workflow enablement is mutated via PATCH only.");
+            return true;
+        }
+        if (actor.role !== "operator") {
+            auditMutation({
+                actor: actor.actor,
+                actorVerified: true,
+                role: actor.role,
+                action: "patch_github_workflow_enablement",
+                resource: pathname,
+                outcome: "denied",
+                changes: null,
+                reason: "operator_role_required"
+            });
+            sendControlError(response, 403, "autodev_control_api_forbidden", "Changing GitHub workflow enablement requires an operator.");
+            return true;
+        }
+        let workflowId: string;
+        try {
+            workflowId = decodeURIComponent(workflowMatch[1]!);
+        } catch {
+            sendControlError(response, 400, "autodev_control_api_invalid_path", "Invalid workflow identifier encoding.");
+            return true;
+        }
+        const bodyResult = await readControlApiJsonObject(request);
+        if (!bodyResult.ok) {
+            auditMutation({
+                actor: actor.actor,
+                actorVerified: true,
+                role: actor.role,
+                action: "patch_github_workflow_enablement",
+                resource: pathname,
+                outcome: "denied",
+                changes: null,
+                reason: bodyResult.code
+            });
+            sendControlError(response, bodyResult.status, bodyResult.code, bodyResult.message);
+            return true;
+        }
+        const parsed = controlApiGithubWorkflowEnablementPatchRequestSchema.safeParse(bodyResult.body);
+        if (!parsed.success) {
+            auditMutation({
+                actor: actor.actor,
+                actorVerified: true,
+                role: actor.role,
+                action: "patch_github_workflow_enablement",
+                resource: pathname,
+                outcome: "denied",
+                changes: null,
+                reason: "invalid_body"
+            });
+            sendControlError(response, 400, "autodev_control_api_invalid_body", "Workflow enablement requires boolean enabled and expectedState.");
+            return true;
+        }
+        const result = await updateGithubWorkflowEnablement(options.repositoryRoot, workflowId, parsed.data, actor.actor);
+        if (!result.ok) {
+            auditMutation({
+                actor: actor.actor,
+                actorVerified: true,
+                role: actor.role,
+                action: "patch_github_workflow_enablement",
+                resource: pathname,
+                outcome: result.status === 409 ? "denied" : "error",
+                changes: null,
+                reason: result.code
+            });
+            sendControlError(response, result.status, result.code, result.message);
+            return true;
+        }
+        auditMutation({
+            actor: actor.actor,
+            actorVerified: true,
+            role: actor.role,
+            action: "patch_github_workflow_enablement",
+            resource: pathname,
+            outcome: "ok",
+            changes: { workflowId, enabled: parsed.data.enabled, observedState: result.data.observedState }
+        });
+        sendJson(response, 200, result.data, {
+            "cache-control": "no-store",
+            vary: CONTROL_VARY_HEADER
+        });
+        return true;
+    }
+
+    const jobMatch = GITHUB_MANAGED_JOB_PATH.exec(pathname);
+    if (jobMatch) {
+        if (method !== "PATCH") {
+            rejectUnsupportedMethod(request, response, method, pathname, actor, "PATCH", "Managed job enablement is mutated via PATCH only.");
+            return true;
+        }
+        if (actor.role !== "operator") {
+            auditMutation({
+                actor: actor.actor,
+                actorVerified: true,
+                role: actor.role,
+                action: "patch_github_managed_job_enablement",
+                resource: pathname,
+                outcome: "denied",
+                changes: null,
+                reason: "operator_role_required"
+            });
+            sendControlError(response, 403, "autodev_control_api_forbidden", "Changing managed job enablement requires an operator.");
+            return true;
+        }
+        let jobId: string;
+        try {
+            jobId = decodeURIComponent(jobMatch[1]!);
+        } catch {
+            sendControlError(response, 400, "autodev_control_api_invalid_path", "Invalid managed job identifier encoding.");
+            return true;
+        }
+        const bodyResult = await readControlApiJsonObject(request);
+        if (!bodyResult.ok) {
+            auditMutation({
+                actor: actor.actor,
+                actorVerified: true,
+                role: actor.role,
+                action: "patch_github_managed_job_enablement",
+                resource: pathname,
+                outcome: "denied",
+                changes: null,
+                reason: bodyResult.code
+            });
+            sendControlError(response, bodyResult.status, bodyResult.code, bodyResult.message);
+            return true;
+        }
+        const parsed = controlApiGithubManagedJobPatchRequestSchema.safeParse(bodyResult.body);
+        if (!parsed.success) {
+            auditMutation({
+                actor: actor.actor,
+                actorVerified: true,
+                role: actor.role,
+                action: "patch_github_managed_job_enablement",
+                resource: pathname,
+                outcome: "denied",
+                changes: null,
+                reason: "invalid_body"
+            });
+            sendControlError(
+                response,
+                400,
+                "autodev_control_api_invalid_body",
+                "Managed job enablement requires boolean enabled and sha256 expectedRevision."
+            );
+            return true;
+        }
+        const result = updateGithubManagedJobPolicy(options.repositoryRoot, jobId, parsed.data, actor.actor);
+        if (!result.ok) {
+            auditMutation({
+                actor: actor.actor,
+                actorVerified: true,
+                role: actor.role,
+                action: "patch_github_managed_job_enablement",
+                resource: pathname,
+                outcome: result.status === 409 ? "denied" : "error",
+                changes: null,
+                reason: result.code
+            });
+            sendControlError(response, result.status, result.code, result.message);
+            return true;
+        }
+        auditMutation({
+            actor: actor.actor,
+            actorVerified: true,
+            role: actor.role,
+            action: "patch_github_managed_job_enablement",
+            resource: pathname,
+            outcome: "ok",
+            changes: { jobId, enabled: parsed.data.enabled, revision: result.data.revision }
+        });
+        sendJson(response, 200, result.data, {
+            "cache-control": "no-store",
+            vary: CONTROL_VARY_HEADER
+        });
+        return true;
+    }
+
+    return false;
+}
+
 export async function didHandleControlApiRequest(
     request: IncomingMessage,
     response: ServerResponse,
@@ -6323,7 +6519,7 @@ export async function didHandleControlApiRequest(
         await isProviderRoleRoute(request, response, actor, method, pathname, providerMatch);
         return true;
     }
-    if (await isHandleMutationOnlyRoute(request, response, method, pathname, actor)) {
+    if ((await isHandleMutationOnlyRoute(request, response, method, pathname, actor)) || (await isGithubMutationRoute(request, response, actor, method, pathname, options))) {
         return true;
     }
     const modelMatch = MODEL_PATH.exec(pathname);
