@@ -52,7 +52,9 @@ inside a browser page (the visual playtest driver's `page.evaluate` callbacks
 in `runtime/src/playtesting/visual-browser-page.ts`) is its own DOM-typed
 project, `runtime/tsconfig.browser.json`; the root and Runtime projects
 reference it and see only its emitted declarations, so `typecheck` builds it
-first. The aggregate command still checks all workspaces. The target-aware runner requires pnpm for JavaScript target repositories
+first. The generated `runtime/dist/browser-types/` directory is ignored by Git
+and removed by `pnpm run clean`; its source remains tracked. The aggregate
+command still checks all workspaces. The target-aware runner requires pnpm for JavaScript target repositories
 and refuses a target without a `pnpm@<version>` package-manager declaration
 instead of falling back to npm. Run `pnpm autodev -- --help` to list the typed CLI commands;
 the help output uses this canonical pnpm invocation. Existing native role MCP entries must use a complete transport shape. The [mandatory shared MCP gateway](docs/autodev-console-target-state.md#mandatory-shared-mcp-gateway) target replaces provider-direct backend launches with gateway endpoints for every provider; see

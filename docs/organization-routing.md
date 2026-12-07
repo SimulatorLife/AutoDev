@@ -1,15 +1,15 @@
 # Organization routing
 
-## `weights.json`
+## `.github/workflows/weights.json`
 
 The policy file has four routing concerns:
 
 - `agents`: scheduled agent eligibility, cadence, and weight.
 - `agentPools.followUps`: weighted fallback routing for PR follow-up work.
 - `prompts`: scheduled generic prompt weights and task metadata.
-- `repositories`: target repositories in `owner/name` form and their scheduled-PR weights.
+- `repositories`: canonical workspace IDs (`workspaceId`, in `owner/name` form) and their scheduled-PR weights.
 
-Repository names must be unique and must not contain whitespace. Repository weights, like prompt and agent weights, are finite numbers; values less than or equal to zero disable selection. The scheduler rejects malformed names, duplicate records, invalid categories, invalid complexity, and non-finite weights before dispatching anything.
+Repository weights must reference unique workspace IDs registered in `config/workspaces.json`. Repository weights, like prompt and agent weights, are finite numbers; values less than or equal to zero disable selection. An omitted repository weight is unconfigured and has an effective weight of zero. Disabled workspaces and agents outside a workspace's declared role scope are not eligible. The scheduler rejects malformed names, duplicate records, invalid categories, invalid complexity, and non-finite weights before dispatching anything.
 
 A scheduled candidate has effective weight:
 
@@ -17,7 +17,7 @@ A scheduled candidate has effective weight:
 repository.weight × prompt.weight × agent.weight
 ```
 
-Agent cadence and category/complexity eligibility are applied before the weighted cycle is built. Scheduled prompts are repository-agnostic and live in AutoDev; repository-specific prompts are selected through `run-prompt.yml` by choosing their owning repository. Selection is deterministic for a given scheduler run number, which makes routing auditable and testable.
+Agent cadence and category/complexity eligibility are applied before the weighted cycle is built. Scheduled prompts are repository-agnostic and live in AutoDev; repository-specific prompts are selected through `run-prompt.yml` by choosing their owning repository. Selection is deterministic for a given scheduler run number, which makes routing auditable and testable. The cron in `.github/workflows/_scheduler.yml` defines a shared scheduling tick, not a separate schedule for each repository. Agent cadence is measured in scheduler run-number ticks. Repository weights are relative selection inputs, not guaranteed execution intervals; eligibility also depends on prompt and agent policy. The [GitHub Console target contract](autodev-console-target-state.md#github) defines the read-only projection of these facts and the separate operator enablement controls.
 
 ## PAT boundary
 
@@ -27,7 +27,7 @@ The provider workflows are also dispatchable from AutoDev. A new PR's provider r
 
 ## Adding a repository
 
-1. Add `{ "name": "SimulatorLife/Example", "weight": 1 }` to `repositories`.
+1. Register `SimulatorLife/Example` in `config/workspaces.json` and add `{ "workspaceId": "SimulatorLife/Example", "weight": 1 }` to `repositories`.
 2. Grant the AutoDev `GH_USER_TOKEN` write access to that repository.
 3. Confirm the target's default branch and set a workflow's `base_branch` only when it is not `main`.
 4. Run `pnpm test` and manually dispatch one small workflow with the target repository before enabling a larger weight.

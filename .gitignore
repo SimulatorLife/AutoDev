@@ -91,7 +91,8 @@ playwright-report/
 !/rulesync.lock
 !/rulesync-npm.lock.json
 
-# TypeScript incremental build caches
+# TypeScript-generated browser project declarations and incremental build caches
+/runtime/dist/browser-types/
 *.tsbuildinfo
 
 !.cgcignore

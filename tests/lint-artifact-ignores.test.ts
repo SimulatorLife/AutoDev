@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -7,7 +10,7 @@ import { ESLint } from "eslint";
 
 const repositoryRoot = fileURLToPath(new URL("../", import.meta.url));
 
-test("ESLint ignores generated probe, scratch, and staged Next artifacts", async () => {
+test("ESLint ignores generated artifacts without hiding browser source", async () => {
     const suffix = String(process.pid);
     // ESLint evaluates ignore rules against normalized paths without requiring
     // those files to exist; do not mutate the repository tree during test runs
@@ -15,7 +18,8 @@ test("ESLint ignores generated probe, scratch, and staged Next artifacts", async
     const sources = [
         path.join(repositoryRoot, ".probe", `lint-check-${suffix}`, "ignored.ts"),
         path.join(repositoryRoot, `.scratch-lint-${suffix}`, "ignored.ts"),
-        path.join(repositoryRoot, "console", `.next-staging-${suffix}`, "ignored.ts")
+        path.join(repositoryRoot, "console", `.next-staging-${suffix}`, "ignored.ts"),
+        path.join(repositoryRoot, "runtime", "dist", "browser-types", "ignored.ts")
     ];
 
     const eslint = new ESLint({ cwd: repositoryRoot });
@@ -25,6 +29,37 @@ test("ESLint ignores generated probe, scratch, and staged Next artifacts", async
     for (const source of sources) {
         assert.equal(await eslint.isPathIgnored(source), true, source);
     }
+    assert.equal(
+        await eslint.isPathIgnored(path.join(repositoryRoot, "runtime", "src", "playtesting", "visual-browser-page.ts")),
+        false
+    );
+});
+
+test("root clean removes browser declarations without removing source or unrelated dist files", (context) => {
+    const root = mkdtempSync(path.join(tmpdir(), "autodev-clean-browser-"));
+    context.after(() => rmSync(root, { recursive: true, force: true }));
+    const generated = path.join(root, "runtime", "dist", "browser-types");
+    const declaration = path.join(generated, "visual-browser-page.d.ts");
+    const cache = path.join(generated, "tsconfig.browser.tsbuildinfo");
+    const unrelated = path.join(root, "runtime", "dist", "unrelated.txt");
+    const source = path.join(root, "runtime", "src", "playtesting", "visual-browser-page.ts");
+    mkdirSync(generated, { recursive: true });
+    mkdirSync(path.dirname(source), { recursive: true });
+    for (const file of [declaration, cache, unrelated, source]) {
+        writeFileSync(file, "fixture");
+    }
+
+    const manifest = JSON.parse(readFileSync(path.join(repositoryRoot, "package.json"), "utf8"));
+    // Run the actual clean script only inside the fixture, without pruning the
+    // operator's shared pnpm store.
+    const result = spawnSync("sh", ["-c", 'pnpm() { test "$*" = "store prune"; }\n' + manifest.scripts.clean], {
+        cwd: root,
+        encoding: "utf8"
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(existsSync(generated), false);
+    assert.equal(existsSync(source), true);
+    assert.equal(existsSync(unrelated), true);
 });
 
 test("ESLint enforces the renamed Unicorn naming rule", async () => {
