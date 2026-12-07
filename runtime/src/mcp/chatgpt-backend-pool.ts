@@ -89,7 +89,7 @@ import {
     xacpxTaskRecordSchema,
     xacpxTaskStatusSchema
 } from "../xacpx/orchestration-contracts.ts";
-import { createBrowserContinuationCoordinator } from "./chatgpt-browser-continuation.ts";
+import { createBrowserContinuationCoordinator, requestGoalTabEnrollment } from "./chatgpt-browser-continuation.ts";
 import type { ChatgptBrowserTabDriver } from "./chatgpt-browser-turns.ts";
 import { observeGoalFilesystemPaths } from "./chatgpt-filesystem-sandbox.ts";
 import { GOAL_CONTINUE_BRIDGE_TOOL, GOAL_CONTINUE_TOOL, GOAL_UI_HTML, GOAL_UI_MIME, GOAL_UI_URI, hasGoalUiResource } from "./chatgpt-goal-ui.ts";
@@ -120,6 +120,7 @@ import type { McpToolCallCorrelation, ToolCallOutcome } from "./mcp-telemetry.ts
 import { createRemoteMcpTransport, publicRemoteMcpMessage, remoteTransportErrorMessage } from "./remote-transport.ts";
 import { SESSION_GRANT_META_KEY, type SessionGrantClaims, verifySessionGrant } from "./session-grant.ts";
 import {
+    activateEnrolledGoal,
     continuationBridgeOutputSchema,
     createWorkspaceControlServer,
     goalControlCorrelationId,
@@ -997,6 +998,7 @@ class PooledBackendController {
     private readonly changeExternalWorkspace: ChatgptBackendPoolOptions["changeExternalWorkspace"];
     private readonly isExternalSwitching: ChatgptBackendPoolOptions["isExternalSwitching"];
     private readonly inspectScopeActivity: ChatgptBackendPoolOptions["inspectScopeActivity"];
+    private readonly browserDriver: ChatgptBrowserTabDriver | undefined;
     private readonly allowed: Set<string>;
     private readonly gatewayEnv: Record<string, string>;
     private readonly commandsScheduler: CommandScheduler | undefined;
@@ -1063,6 +1065,7 @@ class PooledBackendController {
         this.changeExternalWorkspace = options.changeExternalWorkspace;
         this.isExternalSwitching = options.isExternalSwitching;
         this.inspectScopeActivity = options.inspectScopeActivity;
+        this.browserDriver = options.browserContinuation?.driver;
         this.allowed = new Set(spec.tools);
         this.gatewayEnv = options.gatewayEnv;
         this.commandsScheduler = options.commandsScheduler;
@@ -1796,7 +1799,14 @@ class PooledBackendController {
                     observeWorkspaceRevision: (workspace, signal, excludedInputs) =>
                         observeCommandWorkspaceRevision(workspace, signal, true, excludedInputs)
                 }),
-                changeWorkspace: this.changeExternalWorkspace ?? (() => Promise.reject(new Error("Workspace switching is unavailable.")))
+                changeWorkspace: this.changeExternalWorkspace ?? (() => Promise.reject(new Error("Workspace switching is unavailable."))),
+                ...(this.browserDriver &&
+                    this.workspaceControl.browserTabs && {
+                        requestGoalEnrollment: requestGoalTabEnrollment.bind(undefined, {
+                            enrollments: this.workspaceControl.browserTabs,
+                            driver: this.browserDriver
+                        })
+                    })
             });
             await server.connect(transport);
             return this.inMemoryBackend(client, () => server.close(), "Workspace control transport closed");
@@ -4469,6 +4479,9 @@ export async function startChatgptBackendPool(
                       return binding && { conversationKey, role, workspace: binding.workspace, session: binding.session };
                   },
                   inspectActivity: inspectScopeActivity,
+                  activateGoal: (enrollment) => {
+                      activateEnrolledGoal(workspaceControl, enrollment, (key, role) => switching.has(externalSwitchKey(key, role)));
+                  },
                   conversationMetadata: (identity) => ({ [CHATGPT_CONVERSATION_META_KEY]: identity }),
                   record: (event) => {
                       void (async () => {

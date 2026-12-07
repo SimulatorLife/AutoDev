@@ -34,6 +34,7 @@ import {
     chatgptGoalLookupInputSchema,
     chatgptGoalLookupOutputSchema,
     chatgptGoalMutationOutputSchema,
+    chatgptGoalStartOutputSchema,
     chatgptGoalStartToolInputSchema,
     chatgptGoalUpdateToolInputSchema
 } from "../src/mcp/chatgpt-goals.ts";
@@ -212,6 +213,7 @@ test("advertised bridge schemas require the fields of exactly one action", () =>
 });
 
 test("installer inventory verifies the advertised lifecycle schemas", async () => {
+    const advertisedOutputs: Partial<Record<string, z.ZodObject>> = { get_goal: chatgptGoalLookupOutputSchema, set_goal: chatgptGoalStartOutputSchema };
     const { tools } = await fixture().listTools();
     for (const [shortName, input] of [
         ["get_goal", chatgptGoalLookupInputSchema],
@@ -220,7 +222,7 @@ test("installer inventory verifies the advertised lifecycle schemas", async () =
         ["clear_goal", chatgptGoalClearToolInputSchema]
     ] as const) {
         const name = workspacePrefix + shortName;
-        const output = shortName === "get_goal" ? chatgptGoalLookupOutputSchema : chatgptGoalMutationOutputSchema;
+        const output = advertisedOutputs[shortName] ?? chatgptGoalMutationOutputSchema;
         const descriptor: Tool = {
             name,
             inputSchema: advertisedInput(input),

@@ -10,6 +10,7 @@ import { resolveRuntimeSourcePath, resolveRuntimeSourceRoot } from "@simulatorli
 import { runCheckedCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess";
 
 import { requireSupportedNodeRuntime } from "../config/node-runtime.ts";
+import { checkChatgptBrowserBridgeReadiness } from "../mcp/chatgpt-browser-turns.ts";
 import { CHATGPT_TUNNEL_API_KEY_ENV, type ChatgptTunnelMode } from "./chatgpt-tunnel-install.ts";
 import { createCodexMcpSource } from "./codex-mcp-source.ts";
 import { APPROVE_COMMAND_CATALOGUE_FLAG } from "./command-catalogue-approval.ts";
@@ -182,6 +183,7 @@ export async function runInstallCommand(arguments_: readonly string[] = [], over
             // before treating the installation as operational.
             runNodeModule(resolveRuntimeSourcePath(repositoryRoot, "platform/service-restart.ts"), [], environment);
             await requireGatewayXacpxReady(codexHome, home);
+            await reportChatgptBrowserBridgeReadiness();
             runNodeModule(
                 resolveRuntimeSourcePath(repositoryRoot, "platform/chatgpt-tunnel-install.ts"),
                 [flags.chatgptTunnel, repositoryRoot, home, codexHome],
@@ -199,4 +201,20 @@ export async function runInstallCommand(arguments_: readonly string[] = [], over
             if (value !== undefined) process.env[key] = value;
         }
     }
+}
+
+/**
+Validate the machine-level browser integration automatic `/goal` enrollment
+relies on. Incompatible components fail the install; a closed Chrome only
+warns, because the gateway re-checks at every `/goal` and fails it closed with
+the same guidance. Existing enrollments are never touched here.
+*/
+async function reportChatgptBrowserBridgeReadiness(): Promise<void> {
+    const readiness = await checkChatgptBrowserBridgeReadiness();
+    if (readiness.state === "incompatible") {
+        throw new ConfigError(`ChatGPT /goal browser integration is incompatible: ${readiness.detail}`);
+    }
+    const line = `ChatGPT /goal browser integration: ${readiness.state} (${readiness.detail})`;
+    if (readiness.state === "not_connected") writeErrorLine(`Warning: ${line}`);
+    else writeErrorLine(line);
 }

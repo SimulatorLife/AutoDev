@@ -330,8 +330,19 @@ export const CHATGPT_GOAL_BROWSER_DECISIONS = [
     "not_sent",
     "turn_cancelled",
     "observation_failed",
-    "tab_closed"
+    "tab_closed",
+    "enrollment_pending",
+    "challenge_submitted",
+    "enrollment_failed",
+    "goal_activated"
 ] as const;
+
+/**
+Where an enrollment came from: the operator's diagnostics/recovery command, or
+an explicit `/goal` request from the conversation itself.
+*/
+export const CHATGPT_GOAL_BROWSER_ORIGINS = ["operator", "goal_request"] as const;
+export const CHATGPT_GOAL_ENROLLMENT_ACTIVATION_STATES = ["awaiting_turn_end", "challenge_submitted", "activated", "failed"] as const;
 
 /**
 An operator-enrolled ChatGPT browser tab and its verified conversation. Never
@@ -353,6 +364,18 @@ export interface ChatgptGoalBrowserTabView {
         readonly lifecycle: (typeof CHATGPT_GOAL_BROWSER_LIFECYCLES)[number] | null;
         readonly reason: string;
         readonly observedAt: string;
+    } | null;
+    readonly origin: (typeof CHATGPT_GOAL_BROWSER_ORIGINS)[number];
+    /**
+  The `/goal` request held until this tab's identity was verified. Never
+  carries the request itself.
+  */
+    readonly activation: {
+        readonly state: (typeof CHATGPT_GOAL_ENROLLMENT_ACTIVATION_STATES)[number];
+        readonly requestedAt: string;
+        readonly expiresAt: string;
+        readonly settledAt: string | null;
+        readonly outcome: string | null;
     } | null;
 }
 

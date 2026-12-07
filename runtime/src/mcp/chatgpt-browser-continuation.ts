@@ -1,6 +1,6 @@
 /**
-Automatic `/goal` continuation for ordinary ChatGPT Chat conversations in an
-operator-enrolled browser tab.
+Automatic `/goal` enrollment and continuation for ordinary ChatGPT Chat
+conversations in a challenge-verified browser tab.
 
 This is the gateway goal coordinator's browser transport, not a second goal
 engine: every eligibility decision, budget, revision fence, reservation,
@@ -33,17 +33,20 @@ import {
     type BrowserContinuationDecision,
     type BrowserEnrollmentStore,
     type BrowserInFlightDispatch,
-    type BrowserTabEnrollment
+    type BrowserTabEnrollment,
+    type GoalEnrollmentRequest
 } from "./chatgpt-browser-enrollments.ts";
 import {
     type ChatgptBrowserTabDriver,
+    chatgptEnrollmentWait,
     chatgptHumanActivity,
     type ChatgptTabGoneResult,
     type ChatgptTabLifecycle,
     type ChatgptTabLifecycleObservation,
     type ChatgptTurnState,
     classifyChatgptTurn,
-    isChatgptTabGone
+    isChatgptTabGone,
+    isChatgptTurnInProgress
 } from "./chatgpt-browser-turns.ts";
 import { type ChatgptGoalScope, type ChatgptGoalStore, CONTINUATION_SETTLEMENT_WINDOW_MS } from "./chatgpt-goals.ts";
 import type { InspectWorkspaceScopeActivity, WorkspaceScopeActivity } from "./workspace-control.ts";
@@ -79,6 +82,11 @@ export interface BrowserContinuationDependencies {
   */
     conversationMetadata(conversationIdentity: string): unknown;
     record?(event: BrowserContinuationEvent): void;
+    /**
+  Register the goal a verified `/goal` enrollment was holding and settle its
+  activation. Idempotent: the stored request replays under its own key.
+  */
+    activateGoal?(enrollment: BrowserTabEnrollment): void;
     now?(): number;
 }
 
@@ -435,16 +443,99 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
         note(sent ?? persisted, "dispatched", observed, `Continuation submitted (${sendResult}).`);
     }
 
+    const failGoalEnrollment = (enrollment: BrowserTabEnrollment, decision: BrowserContinuationDecision, reason: string) => {
+        note(enrollment, decision, null, reason);
+        dependencies.enrollments.revoke(enrollment.id, reason, now());
+    };
+
+    /**
+  Drive a `/goal` request's candidate tab to verification: wait for its
+  `/goal` turn to finish, then issue and type exactly one challenge. The
+  requesting conversation verifies it through `workspace__get_goal`; expiry,
+  closure or a definite failure revoke the candidate and fail the request.
+  */
+    async function advanceGoalEnrollment(enrollment: BrowserTabEnrollment): Promise<void> {
+        const { activation } = enrollment;
+        if (!activation) return;
+        const isExpired =
+            now() >= Date.parse(activation.expiresAt) ||
+            (activation.state === "challenge_submitted" &&
+                enrollment.challengeExpiresAt !== null &&
+                now() >= Date.parse(enrollment.challengeExpiresAt));
+        if (isExpired) {
+            failGoalEnrollment(
+                enrollment,
+                "enrollment_failed",
+                "The requesting conversation did not confirm its browser tab in time; resubmit the /goal with its tab focused."
+            );
+            return;
+        }
+        if (activation.state !== "awaiting_turn_end") {
+            note(enrollment, "challenge_submitted", null, "Waiting for the conversation to present its enrollment challenge.");
+            return;
+        }
+        const result = await observe(enrollment);
+        if (isChatgptTabGone(result)) {
+            failGoalEnrollment(enrollment, "tab_closed", "The candidate tab closed before its /goal enrollment was confirmed.");
+            return;
+        }
+        if (!result) {
+            note(enrollment, "observation_failed", null, "The candidate tab could not be observed.");
+            return;
+        }
+        const wait = chatgptEnrollmentWait(result, enrollment.browserConversationId, now());
+        if (wait) {
+            note(enrollment, "enrollment_pending", null, wait);
+            return;
+        }
+        const issued = dependencies.enrollments.issueChallenge(enrollment.id, now());
+        if (!issued) return;
+        let sendResult: Awaited<ReturnType<ChatgptBrowserTabDriver["send"]>> | "error";
+        try {
+            sendResult = await dependencies.driver.send(issued.enrollment, browserEnrollmentPrompt(issued.challenge));
+        } catch {
+            // Delivery is unknown: never type a second challenge; expiry settles it.
+            sendResult = "error";
+        }
+        if (isChatgptTabGone(sendResult)) {
+            failGoalEnrollment(issued.enrollment, "tab_closed", "The candidate tab closed before its /goal enrollment was confirmed.");
+            return;
+        }
+        if (sendResult === false) {
+            // Definitely not submitted: the next settled observation may retry.
+            const withdrawn = dependencies.enrollments.withdrawChallenge(enrollment.id);
+            note(withdrawn ?? issued.enrollment, "enrollment_pending", null, "The composer did not accept the enrollment challenge; retrying.");
+            return;
+        }
+        note(
+            issued.enrollment,
+            "challenge_submitted",
+            null,
+            sendResult === true ? "Enrollment challenge submitted." : "Enrollment challenge submission outcome is unknown."
+        );
+    }
+
     async function tick(): Promise<void> {
         let enrollments: readonly BrowserTabEnrollment[];
         try {
-            enrollments = dependencies.enrollments.list().filter((entry) => entry.status === "verified");
+            enrollments = dependencies.enrollments.list().filter((entry) => entry.status !== "revoked");
         } catch {
             return;
         }
         for (const enrollment of enrollments) {
             try {
                 // Sequential: one browser and one goal store, no interleaved claims.
+                if (enrollment.status === "challenging") {
+                    // eslint-disable-next-line no-await-in-loop -- enrollments share the tab bridge and store lease
+                    if (enrollment.activation) await advanceGoalEnrollment(enrollment);
+                    continue;
+                }
+                const state = enrollment.activation?.state;
+                if (state === "awaiting_turn_end" || state === "challenge_submitted") {
+                    // Verification committed but the goal was not yet registered
+                    // (for example a restart between the two): finish it first.
+                    dependencies.activateGoal?.(enrollment);
+                }
                 // eslint-disable-next-line no-await-in-loop -- enrollments share the tab bridge and store lease
                 await continueEnrollment(enrollment);
             } catch {
@@ -490,22 +581,22 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
 
 const enrollableUrlSchema = z.string().url();
 
-/**
-Enroll the operator's focused ChatGPT tab: bind it, check that it shows a
-saved conversation that is idle with an empty composer, record a challenge
-and submit the challenge message into that tab only. The gateway verifies the
-binding when the conversation presents the challenge.
-*/
-export async function enrollFocusedChatgptTab(dependencies: {
+interface FocusedTabDependencies {
     readonly enrollments: BrowserEnrollmentStore;
     readonly driver: ChatgptBrowserTabDriver;
-}): Promise<{ readonly enrollment: BrowserTabEnrollment; readonly submitted: boolean }> {
+}
+
+/**
+Bind the operator's focused Chrome tab to a fresh OpenCLI session and observe
+it. The binding is released again whenever `refuse` is called.
+*/
+async function bindFocusedChatgptTab(driver: ChatgptBrowserTabDriver) {
     const openCliSession = `autodev-goal-${randomBytes(6).toString("hex")}`;
-    const { url, pageId } = await dependencies.driver.bindFocusedTab(openCliSession);
+    const { url, pageId } = await driver.bindFocusedTab(openCliSession);
     const target = { openCliSession, contextId: null, pageId };
     const unbind = async () => {
         try {
-            await dependencies.driver.unbind(target);
+            await driver.unbind(target);
         } catch {
             // The binding is a lease: an unreachable bridge drops it anyway.
         }
@@ -515,11 +606,21 @@ export async function enrollFocusedChatgptTab(dependencies: {
         throw new Error(message);
     };
     const parsed = new URL(enrollableUrlSchema.parse(url));
-    const result = parsed.hostname === "chatgpt.com" ? await dependencies.driver.observe(target) : null;
-    if (isChatgptTabGone(result)) {
-        return refuse("The focused browser tab closed before it could be enrolled.");
-    }
-    const state = result;
+    const result = parsed.hostname === "chatgpt.com" ? await driver.observe(target) : null;
+    if (isChatgptTabGone(result)) return refuse("The focused browser tab closed before it could be enrolled.");
+    return { target, state: result, unbind, refuse };
+}
+
+/**
+Enroll the operator's focused ChatGPT tab (diagnostics and recovery): bind it,
+check that it shows a saved conversation that is idle with an empty composer,
+record a challenge and submit the challenge message into that tab only. The
+gateway verifies the binding when the conversation presents the challenge.
+*/
+export async function enrollFocusedChatgptTab(
+    dependencies: FocusedTabDependencies
+): Promise<{ readonly enrollment: BrowserTabEnrollment; readonly submitted: boolean }> {
+    const { target, state, unbind, refuse } = await bindFocusedChatgptTab(dependencies.driver);
     if (!state?.conversationId) {
         return refuse("Focus a saved ChatGPT conversation (https://chatgpt.com/c/<id>) in Chrome, then enroll again.");
     }
@@ -527,9 +628,9 @@ export async function enrollFocusedChatgptTab(dependencies: {
     if (state.composerHasDraft) return refuse("The conversation composer holds a draft; send or clear it first.");
     const { enrollment, challenge } = dependencies.enrollments.begin({
         browserConversationId: state.conversationId,
-        openCliSession,
+        openCliSession: target.openCliSession,
         contextId: null,
-        pageId
+        pageId: target.pageId
     });
     let isSubmitted: boolean;
     try {
@@ -543,4 +644,68 @@ export async function enrollFocusedChatgptTab(dependencies: {
         await unbind();
     }
     return { enrollment, submitted: isSubmitted };
+}
+
+/**
+How long a `/goal` request waits for a brand-new conversation's saved URL.
+*/
+const NEW_CONVERSATION_URL_WAIT_MS = 6000;
+const NEW_CONVERSATION_URL_POLL_MS = 500;
+
+/**
+Hold an explicit `/goal` request from an unenrolled conversation and bind its
+candidate tab. Called while that conversation's turn is running the tool, so
+the candidate is the focused Chrome tab, and only if it is a ChatGPT
+conversation in the middle of a turn: an idle tab cannot be the caller. The
+candidate is never trusted: the coordinator types a challenge once the turn
+ends and only the requesting conversation can present it. Retrying the same
+request reuses its pending enrollment instead of binding again.
+*/
+export async function requestGoalTabEnrollment(
+    dependencies: FocusedTabDependencies & { readonly sleep?: (ms: number) => Promise<void> },
+    activation: GoalEnrollmentRequest
+): Promise<{ readonly enrollment: BrowserTabEnrollment; readonly reused: boolean }> {
+    const pending = dependencies.enrollments.pendingActivationFor(activation.conversationKey, activation.role);
+    if (pending) {
+        if (pending.activation?.input.idempotencyKey !== activation.input.idempotencyKey) {
+            throw new Error("A different /goal request from this conversation is already waiting for its browser tab enrollment.");
+        }
+        return { enrollment: pending, reused: true };
+    }
+    const sleep =
+        dependencies.sleep ??
+        ((ms: number) =>
+            new Promise<void>((resolve) => {
+                setTimeout(resolve, ms);
+            }));
+    const { target, state: initial, unbind, refuse } = await bindFocusedChatgptTab(dependencies.driver);
+    const wrongTab =
+        "The focused Chrome tab is not a ChatGPT conversation that is running this /goal request. Keep the requesting conversation's tab focused and resubmit the /goal.";
+    if (initial?.host !== "chatgpt.com" || !isChatgptTurnInProgress(initial)) return refuse(wrongTab);
+    let state = initial;
+    // A new conversation receives its saved URL shortly after its first prompt.
+    for (let waited = 0; !state.conversationId && waited < NEW_CONVERSATION_URL_WAIT_MS; waited += NEW_CONVERSATION_URL_POLL_MS) {
+        // eslint-disable-next-line no-await-in-loop -- sequential polling of one tab
+        await sleep(NEW_CONVERSATION_URL_POLL_MS);
+        // eslint-disable-next-line no-await-in-loop -- sequential polling of one tab
+        const next = await dependencies.driver.observe(target);
+        if (isChatgptTabGone(next)) return refuse("The focused browser tab closed before it could be enrolled.");
+        state = next;
+    }
+    if (!state.conversationId) return refuse("The focused ChatGPT conversation has no saved URL yet; resubmit the /goal once it does.");
+    let begun: { readonly enrollment: BrowserTabEnrollment; readonly reused: boolean };
+    try {
+        begun = dependencies.enrollments.beginForGoal({
+            browserConversationId: state.conversationId,
+            openCliSession: target.openCliSession,
+            contextId: null,
+            pageId: target.pageId,
+            activation
+        });
+    } catch (error) {
+        return refuse(error instanceof Error ? error.message : "The /goal enrollment could not be recorded.");
+    }
+    // A concurrent retry of the same request won: keep its binding only.
+    if (begun.reused) await unbind();
+    return begun;
 }

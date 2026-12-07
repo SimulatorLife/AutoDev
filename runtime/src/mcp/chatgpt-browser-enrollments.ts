@@ -9,24 +9,46 @@ message carrying a random challenge into exactly that tab, and the binding is
 verified only when an authenticated `workspace__get_goal` call presents the
 challenge. Only the conversation that received the message can know it.
 
+An enrollment starts in one of two ways. The operator's recovery command
+binds their focused tab and submits the challenge at once (`origin:
+operator`). An explicit `/goal` request from an unenrolled conversation binds
+the focused tab only as a candidate and stores the validated goal request
+with it (`activation`); the coordinator issues and submits the challenge once
+the candidate's `/goal` turn has finished. Only the requesting conversation
+may present that challenge: any other conversation proves the candidate was
+the wrong tab, so the candidate is revoked and the request fails closed. The
+goal is registered from the stored request only after verification.
+
 Records live in the gateway's private goal directory and share its write
 lease. They also carry the in-flight automatic dispatch (including its
-settlement token), so a gateway restart neither forgets nor repeats a
-submission.
+settlement token) and any pending goal activation, so a gateway restart
+neither forgets nor repeats a submission or an activation.
 */
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { lstatSync } from "node:fs";
 import path from "node:path";
 
-import { CHATGPT_GOAL_BROWSER_DECISIONS, CHATGPT_GOAL_BROWSER_LIFECYCLES, type ChatgptGoalBrowserTabView } from "@simulatorlife/autodev-core";
+import {
+    CHATGPT_GOAL_BROWSER_DECISIONS,
+    CHATGPT_GOAL_BROWSER_LIFECYCLES,
+    CHATGPT_GOAL_ENROLLMENT_ACTIVATION_STATES,
+    type ChatgptGoalBrowserTabView
+} from "@simulatorlife/autodev-core";
 import { z } from "zod";
 
 import { privateRead, privateWrite } from "../shared/private-service-files.ts";
-import { BROWSER_ENROLLMENT_CHALLENGE_PATTERN, withGoalStoreWriteLock } from "./chatgpt-goals.ts";
+import { BROWSER_ENROLLMENT_CHALLENGE_PATTERN, chatgptGoalSetInputSchema, withGoalStoreWriteLock } from "./chatgpt-goals.ts";
 
 export const BROWSER_ENROLLMENT_CHALLENGE_TTL_MS = 10 * 60_000;
+/**
+How long a `/goal` request waits for its candidate tab to finish the turn,
+receive the challenge and present it. Past this the request fails closed.
+*/
+export const GOAL_ENROLLMENT_ACTIVATION_TTL_MS = 15 * 60_000;
 const MAX_ENROLLMENTS = 64;
-const MAX_FILE_BYTES = 256 * 1024;
+const MAX_PENDING_ACTIVATIONS = 8;
+const MAX_ACTIVATION_BYTES = 192 * 1024;
+const MAX_FILE_BYTES = 2 * 1024 * 1024;
 const FILE_NAME = "browser-tabs.json";
 
 const isoSchema = z.iso.datetime();
@@ -53,6 +75,35 @@ const observationSchema = z.strictObject({
     observedAt: isoSchema
 });
 
+/**
+A `/goal` request waiting for its conversation's tab to be verified. The
+request was fully validated before the tab was bound; it is replayed exactly,
+with its idempotency key, once the challenge proves the identity.
+*/
+const activationSchema = z.strictObject({
+    conversationKey: z.string().min(1).max(128),
+    role: z.string().regex(/^[a-z0-9-]+$/u),
+    conversationIdentity: z.string().min(1).max(512),
+    input: chatgptGoalSetInputSchema,
+    requestedAt: isoSchema,
+    expiresAt: isoSchema,
+    state: z.enum(CHATGPT_GOAL_ENROLLMENT_ACTIVATION_STATES),
+    challengeSubmittedAt: isoSchema.nullable(),
+    settledAt: isoSchema.nullable(),
+    outcome: reasonSchema.nullable()
+});
+type GoalEnrollmentActivation = z.infer<typeof activationSchema>;
+
+/**
+The authenticated conversation and validated request a `/goal` enrollment holds.
+*/
+export interface GoalEnrollmentRequest {
+    readonly conversationKey: string;
+    readonly role: string;
+    readonly conversationIdentity: string;
+    readonly input: z.input<typeof chatgptGoalSetInputSchema>;
+}
+
 const enrollmentFields = {
     id: z.string().uuid(),
     browserConversationId: z.string().regex(/^[A-Za-z0-9_-]{8,128}$/u),
@@ -75,7 +126,8 @@ const enrollmentFields = {
     revokedReason: reasonSchema.nullable(),
     lastContinuedTurnKey: z.string().max(400).nullable(),
     inFlight: inFlightSchema.nullable(),
-    observation: observationSchema.nullable()
+    observation: observationSchema.nullable(),
+    activation: activationSchema.nullable().default(null)
 };
 
 const pageIdSchema = z.string().min(1).max(128);
@@ -91,6 +143,7 @@ const revokedEnrollmentSchema = z.strictObject({
 });
 const enrollmentSchema = z.discriminatedUnion("status", [liveEnrollmentSchema, revokedEnrollmentSchema]);
 export type BrowserTabEnrollment = z.infer<typeof enrollmentSchema>;
+type LiveBrowserTabEnrollment = z.infer<typeof liveEnrollmentSchema>;
 
 const fileSchema = z.strictObject({
     version: z.literal(2),
@@ -116,6 +169,20 @@ function isDigestMatch(expected: string, candidate: string): boolean {
     return left.length === right.length && timingSafeEqual(left, right);
 }
 
+function isActivationPending(activation: GoalEnrollmentActivation | null): activation is GoalEnrollmentActivation {
+    return activation !== null && (activation.state === "awaiting_turn_end" || activation.state === "challenge_submitted");
+}
+
+function settledActivation(
+    activation: GoalEnrollmentActivation | null,
+    state: "activated" | "failed",
+    reason: string,
+    nowIso: string
+): GoalEnrollmentActivation | null {
+    if (!isActivationPending(activation)) return activation;
+    return { ...activation, state, settledAt: nowIso, outcome: reason.slice(0, 240) };
+}
+
 function revokedEnrollment(entry: BrowserTabEnrollment, reason: string, nowIso: string): BrowserTabEnrollment {
     if (entry.status === "revoked") return entry;
     return {
@@ -124,9 +191,29 @@ function revokedEnrollment(entry: BrowserTabEnrollment, reason: string, nowIso: 
         challengeDigest: null,
         challengeExpiresAt: null,
         revokedAt: nowIso,
-        revokedReason: reason.slice(0, 240)
+        revokedReason: reason.slice(0, 240),
+        // A revoked candidate can never activate its goal request.
+        activation: settledActivation(entry.activation, "failed", reason, nowIso)
     };
 }
+
+/**
+The challenge was presented by a conversation other than the one whose
+`/goal` request bound the candidate tab: the focused tab was the wrong one.
+The candidate is already revoked and the request failed when this is thrown.
+*/
+export class BrowserEnrollmentIdentityMismatchError extends Error {
+    constructor() {
+        super(
+            "This conversation is not the one that requested the AutoDev goal enrollment; the challenge reached the wrong tab. " +
+                "Do not start or change any work here. The original /goal request failed closed; resubmit it with that conversation's tab focused."
+        );
+        this.name = "BrowserEnrollmentIdentityMismatchError";
+    }
+}
+
+export const IDENTITY_MISMATCH_REASON =
+    "The challenge was presented by a different conversation than the /goal request; the focused tab was not the requesting conversation.";
 
 export interface BrowserEnrollmentStore {
     list(): readonly BrowserTabEnrollment[];
@@ -151,6 +238,39 @@ export interface BrowserEnrollmentStore {
         }
     ): BrowserTabEnrollment | null;
     verifiedFor(conversationKey: string, role: string): BrowserTabEnrollment | null;
+    /**
+  Record a `/goal` request's focused-tab candidate. Reuses the conversation's
+  pending request when the same request is retried; refuses a conflicting
+  request, a candidate already proven or pending for another conversation, or
+  too many pending requests. No challenge exists until `issueChallenge`.
+  */
+    beginForGoal(input: {
+        readonly browserConversationId: string;
+        readonly openCliSession: string;
+        readonly contextId: string | null;
+        readonly pageId: string;
+        readonly activation: GoalEnrollmentRequest;
+        readonly now?: number;
+    }): { readonly enrollment: BrowserTabEnrollment; readonly reused: boolean };
+    /**
+  The live enrollment carrying this conversation's unsettled `/goal` request.
+  */
+    pendingActivationFor(conversationKey: string, role: string): BrowserTabEnrollment | null;
+    /**
+  Issue the single-use challenge for a candidate awaiting its turn end. The
+  state is persisted before the caller types the challenge, so a restart never
+  types a second one; only `withdrawChallenge` (a definite non-submission)
+  makes the candidate eligible again.
+  */
+    issueChallenge(id: string, now?: number): { readonly enrollment: LiveBrowserTabEnrollment; readonly challenge: string } | null;
+    withdrawChallenge(id: string): BrowserTabEnrollment | null;
+    /**
+  Record the outcome of a verified enrollment's goal activation once.
+  */
+    settleActivation(
+        id: string,
+        outcome: { readonly state: "activated" | "failed"; readonly reason: string; readonly now?: number }
+    ): BrowserTabEnrollment | null;
     /**
   Apply `change` to one live enrollment under the store lease. Returns the
   updated record, or null when it was revoked or replaced meanwhile.
@@ -308,6 +428,11 @@ export function createBrowserEnrollmentStore(directory: string): BrowserEnrollme
                     );
                     return null;
                 }
+                const { activation } = target;
+                if (activation && (activation.conversationKey !== conversationKey || activation.role !== role)) {
+                    write(current.map((entry) => (entry.id === target.id ? revokedEnrollment(entry, IDENTITY_MISMATCH_REASON, nowIso) : entry)));
+                    throw new BrowserEnrollmentIdentityMismatchError();
+                }
                 const replacement = current.find(
                     (entry) =>
                         entry.id !== target.id && entry.status === "verified" && entry.conversationKey === conversationKey && entry.role === role
@@ -343,6 +468,146 @@ export function createBrowserEnrollmentStore(directory: string): BrowserEnrollme
                     (entry) => entry.status === "verified" && entry.conversationKey === conversationKey && entry.role === role
                 ) ?? null
             );
+        },
+
+        beginForGoal({ browserConversationId, openCliSession, contextId, pageId, activation, now = Date.now() }) {
+            const nowIso = new Date(now).toISOString();
+            const request = activationSchema.parse({
+                ...activation,
+                requestedAt: nowIso,
+                expiresAt: new Date(now + GOAL_ENROLLMENT_ACTIVATION_TTL_MS).toISOString(),
+                state: "awaiting_turn_end",
+                challengeSubmittedAt: null,
+                settledAt: null,
+                outcome: null
+            });
+            if (Buffer.byteLength(JSON.stringify(request), "utf8") > MAX_ACTIVATION_BYTES) {
+                throw new Error("The /goal request is too large to hold while its browser tab is enrolled.");
+            }
+            return withGoalStoreWriteLock(root, () => {
+                const current = readLocked();
+                const live = current.filter((entry) => entry.status !== "revoked");
+                const sameRequest = live.find(
+                    (entry) =>
+                        isActivationPending(entry.activation) &&
+                        entry.activation.conversationKey === request.conversationKey &&
+                        entry.activation.role === request.role
+                );
+                if (sameRequest) {
+                    if (sameRequest.activation?.input.idempotencyKey !== request.input.idempotencyKey) {
+                        throw new Error("A different /goal request from this conversation is already waiting for its browser tab enrollment.");
+                    }
+                    return { enrollment: sameRequest, reused: true };
+                }
+                for (const entry of live) {
+                    if (entry.browserConversationId !== browserConversationId) continue;
+                    if (entry.inFlight) throw new Error("The focused tab's conversation has an unsettled continuation; reconcile it first.");
+                    if (entry.status === "verified" && (entry.conversationKey !== request.conversationKey || entry.role !== request.role)) {
+                        throw new Error(
+                            "The focused Chrome tab is verified as a different ChatGPT conversation, so it cannot be this /goal request's tab. Focus the requesting conversation's tab and resubmit the /goal."
+                        );
+                    }
+                    if (isActivationPending(entry.activation)) {
+                        throw new Error(
+                            "The focused Chrome tab is already waiting to confirm another conversation's /goal. Wait for that enrollment to settle, then resubmit with this conversation's tab focused."
+                        );
+                    }
+                }
+                if (live.filter((entry) => isActivationPending(entry.activation)).length >= MAX_PENDING_ACTIVATIONS) {
+                    throw new Error("Too many /goal requests are waiting for browser tab enrollment; retry after they settle.");
+                }
+                const enrollment = enrollmentSchema.parse({
+                    id: randomUUID(),
+                    browserConversationId,
+                    openCliSession,
+                    contextId,
+                    pageId,
+                    status: "challenging",
+                    createdAt: nowIso,
+                    challengeDigest: null,
+                    challengeExpiresAt: null,
+                    conversationKey: null,
+                    role: null,
+                    conversationIdentity: null,
+                    verifiedAt: null,
+                    revokedAt: null,
+                    revokedReason: null,
+                    lastContinuedTurnKey: null,
+                    inFlight: null,
+                    observation: null,
+                    activation: request
+                });
+                // An unverified operator challenge for the same conversation is superseded.
+                write([
+                    ...current.map((entry) =>
+                        entry.browserConversationId === browserConversationId && entry.status === "challenging"
+                            ? revokedEnrollment(entry, "Replaced by a /goal enrollment of this conversation.", nowIso)
+                            : entry
+                    ),
+                    enrollment
+                ]);
+                return { enrollment, reused: false };
+            });
+        },
+
+        pendingActivationFor(conversationKey, role) {
+            return (
+                withGoalStoreWriteLock(root, () => readLocked()).find(
+                    (entry) =>
+                        entry.status !== "revoked" &&
+                        isActivationPending(entry.activation) &&
+                        entry.activation.conversationKey === conversationKey &&
+                        entry.activation.role === role
+                ) ?? null
+            );
+        },
+
+        issueChallenge(id, now = Date.now()) {
+            const nowIso = new Date(now).toISOString();
+            return withGoalStoreWriteLock(root, () => {
+                const current = readLocked();
+                const entry = current.find((candidate) => candidate.id === id);
+                if (entry?.status !== "challenging" || entry.activation?.state !== "awaiting_turn_end") return null;
+                const challenge = randomBytes(24).toString("base64url");
+                const issued: LiveBrowserTabEnrollment = {
+                    ...entry,
+                    challengeDigest: digest(challenge),
+                    challengeExpiresAt: new Date(
+                        Math.min(now + BROWSER_ENROLLMENT_CHALLENGE_TTL_MS, Date.parse(entry.activation.expiresAt))
+                    ).toISOString(),
+                    activation: { ...entry.activation, state: "challenge_submitted", challengeSubmittedAt: nowIso }
+                };
+                write(current.map((candidate) => (candidate.id === id ? issued : candidate)));
+                return { enrollment: issued, challenge };
+            });
+        },
+
+        withdrawChallenge(id) {
+            return withGoalStoreWriteLock(root, () => {
+                const current = readLocked();
+                const entry = current.find((candidate) => candidate.id === id);
+                if (entry?.status !== "challenging" || entry.activation?.state !== "challenge_submitted") return null;
+                const withdrawn: BrowserTabEnrollment = {
+                    ...entry,
+                    challengeDigest: null,
+                    challengeExpiresAt: null,
+                    activation: { ...entry.activation, state: "awaiting_turn_end", challengeSubmittedAt: null }
+                };
+                write(current.map((candidate) => (candidate.id === id ? withdrawn : candidate)));
+                return withdrawn;
+            });
+        },
+
+        settleActivation(id, { state, reason, now = Date.now() }) {
+            const nowIso = new Date(now).toISOString();
+            return withGoalStoreWriteLock(root, () => {
+                const current = readLocked();
+                const entry = current.find((candidate) => candidate.id === id);
+                if (entry?.status !== "verified" || !isActivationPending(entry.activation)) return null;
+                const settled: BrowserTabEnrollment = { ...entry, activation: settledActivation(entry.activation, state, reason, nowIso) };
+                write(current.map((candidate) => (candidate.id === id ? settled : candidate)));
+                return settled;
+            });
         },
 
         update(id, change) {
@@ -394,6 +659,14 @@ export function toBrowserTabEnrollmentView(entry: BrowserTabEnrollment): Browser
         revokedAt: entry.revokedAt,
         revokedReason: entry.revokedReason,
         inFlightDispatchId: entry.inFlight?.dispatchId ?? null,
-        lastDecision: entry.observation
+        lastDecision: entry.observation,
+        origin: entry.activation ? "goal_request" : "operator",
+        activation: entry.activation && {
+            state: entry.activation.state,
+            requestedAt: entry.activation.requestedAt,
+            expiresAt: entry.activation.expiresAt,
+            settledAt: entry.activation.settledAt,
+            outcome: entry.activation.outcome
+        }
     };
 }

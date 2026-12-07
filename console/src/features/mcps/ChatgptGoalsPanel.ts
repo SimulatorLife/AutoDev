@@ -504,6 +504,13 @@ function browserTabCard(tab: ChatgptGoalBrowserTabView): React.ReactElement {
         DetailGrid,
         { columns: 2 },
         React.createElement(DetailValue, { label: "Enrollment" }, tab.status),
+        React.createElement(DetailValue, { label: "Origin" }, tab.origin === "goal_request" ? "Goal command" : "Operator recovery"),
+        tab.activation &&
+            React.createElement(
+                DetailValue,
+                { label: "Goal activation" },
+                tab.activation.outcome ? `${tab.activation.state}: ${tab.activation.outcome}` : tab.activation.state
+            ),
         React.createElement(DetailValue, { label: "Role" }, tab.role ?? PROBE_NOT_RECORDED),
         React.createElement(DetailValue, { label: "Conversation digest" }, tab.conversationKey ?? "Unverified"),
         React.createElement(DetailValue, { label: "Verified" }, probeTimestamp(tab.verifiedAt)),
@@ -529,12 +536,15 @@ function enrolledBrowserTabs(tabs: ChatgptGoalsStatus["browserTabs"]): React.Rea
     if (tabs === null) {
         return React.createElement("p", { className: MUTED_BODY_CLASS }, "Enrolled browser tabs are unavailable.");
     }
-    const visible = tabs.filter((tab) => tab.status !== "revoked" || tab.lastDecision?.decision === "tab_closed");
+    // Keep revocations the operator must act on: a closed tab or a failed /goal enrollment.
+    const visible = tabs.filter(
+        (tab) => tab.status !== "revoked" || tab.lastDecision?.decision === "tab_closed" || tab.activation?.state === "failed"
+    );
     if (visible.length === 0) {
         return React.createElement(
             "p",
             { className: MUTED_BODY_CLASS },
-            "No enrolled browser tab. Focus a ChatGPT conversation in Chrome and run `pnpm autodev -- gateway goal-tabs enroll`."
+            "No enrolled browser tab. A goal command in an ordinary ChatGPT conversation enrolls its tab automatically."
         );
     }
     return React.createElement(

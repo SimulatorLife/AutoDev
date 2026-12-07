@@ -4,7 +4,9 @@ import type { AgentRole } from "../agents/types.ts";
 import {
     CHATGPT_GOAL_BROWSER_DECISIONS,
     CHATGPT_GOAL_BROWSER_LIFECYCLES,
+    CHATGPT_GOAL_BROWSER_ORIGINS,
     CHATGPT_GOAL_DELIVERY_EVIDENCE,
+    CHATGPT_GOAL_ENROLLMENT_ACTIVATION_STATES,
     CHATGPT_GOAL_PROBE_AMBIGUITY_REASONS,
     CHATGPT_GOAL_PROBE_BRIDGE_OUTCOMES
 } from "../mcps/types.ts";
@@ -662,6 +664,17 @@ const chatgptGoalBrowserTabViewSchema = z
                 lifecycle: z.enum(CHATGPT_GOAL_BROWSER_LIFECYCLES).nullable(),
                 reason: z.string(),
                 observedAt: z.iso.datetime()
+            })
+            .readonly()
+            .nullable(),
+        origin: z.enum(CHATGPT_GOAL_BROWSER_ORIGINS),
+        activation: z
+            .strictObject({
+                state: z.enum(CHATGPT_GOAL_ENROLLMENT_ACTIVATION_STATES),
+                requestedAt: z.iso.datetime(),
+                expiresAt: z.iso.datetime(),
+                settledAt: z.iso.datetime().nullable(),
+                outcome: z.string().nullable()
             })
             .readonly()
             .nullable()

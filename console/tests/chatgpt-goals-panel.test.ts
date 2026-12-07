@@ -77,12 +77,38 @@ test("ChatgptGoalsPanel keeps a closed enrolled tab and its reason visible", () 
                             lifecycle: null,
                             reason: "The enrolled tab was closed.",
                             observedAt: "2026-12-03T17:05:00.000Z"
+                        },
+                        origin: "operator",
+                        activation: null
+                    },
+                    {
+                        enrollmentId: "44444444-4444-4444-8444-444444444444",
+                        status: "revoked",
+                        browserConversationId: "6b117da3-0000-83e8-950b-a11aa23bc2a2",
+                        conversationKey: null,
+                        role: null,
+                        createdAt: "2026-12-03T18:00:00.000Z",
+                        verifiedAt: null,
+                        revokedAt: "2026-12-03T18:01:00.000Z",
+                        revokedReason: "The focused tab was not the requesting conversation.",
+                        inFlightDispatchId: null,
+                        lastDecision: null,
+                        origin: "goal_request",
+                        activation: {
+                            state: "failed",
+                            requestedAt: "2026-12-03T18:00:00.000Z",
+                            expiresAt: "2026-12-03T18:15:00.000Z",
+                            settledAt: "2026-12-03T18:01:00.000Z",
+                            outcome: "The focused tab was not the requesting conversation."
                         }
                     }
                 ]
             }
         })
     );
+    assert.match(html, /Origin.*Operator recovery/u);
+    assert.match(html, /Origin.*Goal command/u);
+    assert.match(html, /Goal activation.*failed: The focused tab was not the requesting conversation\./u);
     assert.match(html, /Enrollment.*revoked/u);
     assert.match(html, /tab_closed: The enrolled tab was closed\./u);
     assert.match(html, /Revoked.*The enrolled tab was closed\./u);

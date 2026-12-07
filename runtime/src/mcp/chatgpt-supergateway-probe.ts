@@ -43,6 +43,7 @@ import {
     chatgptGoalLookupInputSchema,
     chatgptGoalLookupOutputSchema,
     chatgptGoalMutationOutputSchema,
+    chatgptGoalStartOutputSchema,
     chatgptGoalStartToolInputSchema,
     chatgptGoalUpdateToolInputSchema
 } from "./chatgpt-goals.ts";
@@ -113,7 +114,7 @@ const LOCAL_SURFACE_PATH_PATTERN = /^\/local\/[a-z0-9-]+\/[a-zA-Z0-9_.-]+$/u;
 
 const goalSchemas = {
     get_goal: [chatgptGoalLookupInputSchema, chatgptGoalLookupOutputSchema],
-    set_goal: [chatgptGoalStartToolInputSchema, chatgptGoalMutationOutputSchema],
+    set_goal: [chatgptGoalStartToolInputSchema, chatgptGoalStartOutputSchema],
     update_goal: [chatgptGoalUpdateToolInputSchema, chatgptGoalMutationOutputSchema],
     clear_goal: [chatgptGoalClearToolInputSchema, chatgptGoalMutationOutputSchema],
     [GOAL_UI_TOOL]: [renderGoalProbeInputSchema, renderGoalProbeOutputSchema],

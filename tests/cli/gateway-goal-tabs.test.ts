@@ -17,7 +17,9 @@ const TAB = {
     revokedAt: "2026-12-03T00:01:00.000Z",
     revokedReason: "Revoked by operator.",
     inFlightDispatchId: null,
-    lastDecision: null
+    lastDecision: null,
+    origin: "operator" as const,
+    activation: null
 };
 
 function backend(overrides: Record<string, unknown> = {}) {

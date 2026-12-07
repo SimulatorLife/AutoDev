@@ -1,0 +1,664 @@
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempDisposableSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import test from "node:test";
+
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { isRecord } from "@simulatorlife/autodev-core";
+
+import { browserEnrollmentPrompt, createBrowserContinuationCoordinator, requestGoalTabEnrollment } from "../src/mcp/chatgpt-browser-continuation.ts";
+import {
+    BROWSER_ENROLLMENT_CHALLENGE_TTL_MS,
+    BrowserEnrollmentIdentityMismatchError,
+    type BrowserEnrollmentStore,
+    createBrowserEnrollmentStore,
+    GOAL_ENROLLMENT_ACTIVATION_TTL_MS,
+    IDENTITY_MISMATCH_REASON,
+    toBrowserTabEnrollmentView
+} from "../src/mcp/chatgpt-browser-enrollments.ts";
+import {
+    CHATGPT_TAB_GONE,
+    CHATGPT_TURN_STABLE_MS,
+    type ChatgptBrowserTabDriver,
+    chatgptEnrollmentWait,
+    type ChatgptTurnState,
+    isChatgptTurnInProgress
+} from "../src/mcp/chatgpt-browser-turns.ts";
+import { CONTINUATION_PROMPT_PREFIX } from "../src/mcp/chatgpt-goals.ts";
+import { createGatewayAdmission, ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
+import { activateEnrolledGoal, createWorkspaceControlServer, type WorkspaceControl } from "../src/mcp/workspace-control.ts";
+
+const A = "1234567890abcdef12345678";
+const B = "abcdef1234567890abcdef12";
+const ROLE = "orchestrator";
+const BROWSER_A = "6b119978-6f5c-83e8-950b-a11aa23bc2a2";
+const BROWSER_B = "6b117da3-0000-83e8-950b-a11aa23bc2a2";
+const T0 = Date.parse("2026-12-07T12:00:00.000Z");
+
+function turnState(
+    overrides: Partial<Omit<ChatgptTurnState, "journal">> & { readonly journal?: Partial<ChatgptTurnState["journal"]> } = {}
+): ChatgptTurnState {
+    const { journal, ...rest } = overrides;
+    const observedAt = rest.observedAt ?? T0;
+    return {
+        host: "chatgpt.com",
+        conversationId: BROWSER_A,
+        unitCount: 2,
+        userUnitCount: 1,
+        assistantUnitCount: 1,
+        lastRole: "assistant",
+        lastAssistantFinal: true,
+        lastUserPromptId: "prompt-goal",
+        composerReady: true,
+        composerHasDraft: false,
+        generating: false,
+        observedAt,
+        ...rest,
+        journal: {
+            instanceId: "00000000-0000-4000-8000-0000000000b1",
+            installedAt: observedAt - 60_000,
+            generating: false,
+            generationStartedAt: null,
+            generationEndedAt: null,
+            generations: 0,
+            lastMutationAt: observedAt - 30_000,
+            stopActivatedAt: null,
+            humanSubmitAt: null,
+            humanInputAt: null,
+            automatedInput: false,
+            ...journal
+        }
+    };
+}
+
+/**
+The tab running the `/goal` turn: ChatGPT is waiting on the tool call.
+*/
+const midTurn = (conversationId: string | null, observedAt = T0) =>
+    turnState({ conversationId, lastRole: "user", lastAssistantFinal: false, observedAt, journal: { lastMutationAt: observedAt } });
+
+interface FakeTab {
+    state: ChatgptTurnState;
+    readonly sent: string[];
+    sendResult: boolean | "throw";
+    closed: boolean;
+}
+
+/**
+A browser with named tabs; `focused` is what the bridge's focused-tab bind
+binds, exactly like the Browser Bridge extension.
+*/
+function fakeBrowser() {
+    const tabs = new Map<string, FakeTab>();
+    const sessions = new Map<string, string>();
+    const browser = { tabs, sessions, focused: "", binds: 0, unbinds: 0 };
+    const tabFor = (session: string) => {
+        const name = sessions.get(session);
+        const tab = name === undefined ? undefined : tabs.get(name);
+        if (!tab) throw new Error("No such bound tab");
+        return tab;
+    };
+    const driver: ChatgptBrowserTabDriver = {
+        async observe(target) {
+            const tab = tabFor(target.openCliSession);
+            return tab.closed ? CHATGPT_TAB_GONE : tab.state;
+        },
+        async send(target, text) {
+            const tab = tabFor(target.openCliSession);
+            if (tab.closed) return CHATGPT_TAB_GONE;
+            if (tab.sendResult === "throw") throw new Error("bridge reset");
+            if (!tab.sendResult) return false;
+            tab.sent.push(text);
+            return true;
+        },
+        async bindFocusedTab(openCliSession) {
+            browser.binds += 1;
+            const tab = tabs.get(browser.focused);
+            if (!tab) throw new Error("No debuggable tab found in the current window");
+            sessions.set(openCliSession, browser.focused);
+            return { url: `https://chatgpt.com/c/${tab.state.conversationId ?? ""}`, pageId: `PAGE-${browser.focused}` };
+        },
+        async unbind({ openCliSession }) {
+            browser.unbinds += 1;
+            sessions.delete(openCliSession);
+        }
+    };
+    const addTab = (name: string, state: ChatgptTurnState): FakeTab => {
+        const tab: FakeTab = { state, sent: [], sendResult: true, closed: false };
+        tabs.set(name, tab);
+        return tab;
+    };
+    return { browser, driver, addTab };
+}
+
+const challengeOf = (text: string | undefined) => /"enrollmentChallenge":"([A-Za-z0-9_-]{32})"/u.exec(text ?? "")?.[1];
+
+function goalInput(key: string, workspace?: string) {
+    return {
+        expectedRevision: 0,
+        idempotencyKey: `goal-enrollment-${key}`,
+        title: `Goal ${key}`,
+        rawCommand: `/goal Ship feature ${key}\nwith a multiline objective`,
+        acceptanceCriteria: ["Feature works"],
+        ...(workspace && { workspace })
+    };
+}
+
+function activationFor(conversationKey: string, key = conversationKey) {
+    return { conversationKey, role: ROLE, conversationIdentity: `raw-${conversationKey}`, input: goalInput(key) };
+}
+
+function beginCandidate(store: BrowserEnrollmentStore, browserConversationId: string, conversationKey: string, now = T0, key = conversationKey) {
+    return store.beginForGoal({
+        browserConversationId,
+        openCliSession: `autodev-goal-${conversationKey.slice(0, 12)}`,
+        contextId: null,
+        pageId: `PAGE-${browserConversationId}`,
+        activation: activationFor(conversationKey, key),
+        now
+    });
+}
+
+test("enrollment readiness separates the running /goal turn from a settled one", () => {
+    assert.equal(isChatgptTurnInProgress(midTurn(BROWSER_A)), true);
+    assert.equal(isChatgptTurnInProgress(turnState({ generating: true })), true);
+    assert.equal(isChatgptTurnInProgress(turnState({ lastAssistantFinal: false })), true);
+    assert.equal(isChatgptTurnInProgress(turnState()), false, "an idle finished tab cannot be the calling conversation");
+
+    assert.equal(chatgptEnrollmentWait(turnState(), BROWSER_A, T0), null);
+    const waits: ChatgptTurnState[] = [
+        midTurn(BROWSER_A),
+        turnState({ generating: true }),
+        turnState({ conversationId: BROWSER_B }),
+        turnState({ host: "example.com" }),
+        turnState({ composerReady: false }),
+        turnState({ composerHasDraft: true }),
+        turnState({ journal: { lastMutationAt: T0 - CHATGPT_TURN_STABLE_MS + 1 } }),
+        turnState({ journal: { humanInputAt: T0 - 1000 } })
+    ];
+    for (const state of waits) assert.ok(chatgptEnrollmentWait(state, BROWSER_A, T0), JSON.stringify(state));
+});
+
+test("a /goal enrollment holds its request until the requesting conversation presents the challenge", () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-enroll-store-"));
+    const store = createBrowserEnrollmentStore(root.path);
+
+    const first = beginCandidate(store, BROWSER_A, A);
+    assert.equal(first.reused, false);
+    assert.equal(first.enrollment.status, "challenging");
+    assert.equal(first.enrollment.challengeDigest, null, "no challenge exists until the turn ends");
+    assert.equal(first.enrollment.activation?.state, "awaiting_turn_end");
+    assert.equal(first.enrollment.activation?.input.rawCommand, "/goal Ship feature " + A + "\nwith a multiline objective");
+
+    // Duplicate requests reuse the pending enrollment; a different request is refused.
+    assert.equal(beginCandidate(store, BROWSER_A, A).reused, true);
+    assert.throws(() => beginCandidate(store, BROWSER_A, A, T0, "other-request"), /different \/goal request/u);
+    assert.equal(store.pendingActivationFor(A, ROLE)?.id, first.enrollment.id);
+    assert.equal(store.pendingActivationFor(A, "reviewer"), null);
+    // The same tab cannot be another conversation's candidate at the same time.
+    assert.throws(() => beginCandidate(store, BROWSER_A, B), /already waiting to confirm another conversation/u);
+
+    const issued = store.issueChallenge(first.enrollment.id, T0 + 1000);
+    assert.ok(issued);
+    assert.equal(store.issueChallenge(first.enrollment.id, T0 + 1000), null, "a challenge is issued once");
+
+    // The operator view never exposes the request, identity or challenge.
+    const view = JSON.stringify(store.list().map(toBrowserTabEnrollmentView));
+    assert.doesNotMatch(view, /raw-|Ship feature|challengeDigest/u);
+    assert.match(view, /"origin":"goal_request"/u);
+
+    // Another conversation presenting the challenge proves the wrong tab.
+    assert.throws(
+        () => store.confirm(issued.challenge, { conversationKey: B, role: ROLE, conversationIdentity: `raw-${B}`, now: T0 + 2000 }),
+        BrowserEnrollmentIdentityMismatchError
+    );
+    const mismatched = store.list().find((entry) => entry.id === first.enrollment.id);
+    assert.equal(mismatched?.status, "revoked");
+    assert.equal(mismatched?.activation?.state, "failed");
+    assert.equal(mismatched?.activation?.outcome, IDENTITY_MISMATCH_REASON);
+    assert.equal(store.confirm(issued.challenge, { conversationKey: A, role: ROLE, conversationIdentity: `raw-${A}` }), null);
+    assert.equal(store.verifiedFor(B, ROLE), null);
+
+    // The requesting conversation verifies; the activation settles exactly once.
+    const second = beginCandidate(store, BROWSER_A, A, T0 + 3000);
+    const challenge = store.issueChallenge(second.enrollment.id, T0 + 3000)!.challenge;
+    const verified = store.confirm(challenge, { conversationKey: A, role: ROLE, conversationIdentity: `raw-${A}`, now: T0 + 4000 });
+    assert.equal(verified?.status, "verified");
+    assert.equal(verified?.activation?.state, "challenge_submitted");
+    assert.equal(
+        store.settleActivation(second.enrollment.id, { state: "activated", reason: "Registered.", now: T0 + 5000 })?.activation?.state,
+        "activated"
+    );
+    assert.equal(store.settleActivation(second.enrollment.id, { state: "failed", reason: "late" }), null);
+    assert.equal(store.pendingActivationFor(A, ROLE), null);
+
+    // A tab already proven to be A can never become B's candidate.
+    assert.throws(() => beginCandidate(store, BROWSER_A, B, T0 + 6000), /verified as a different ChatGPT conversation/u);
+});
+
+test("expired, withdrawn and revoked goal challenges fail closed", () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-enroll-expiry-"));
+    const store = createBrowserEnrollmentStore(root.path);
+    const { enrollment } = beginCandidate(store, BROWSER_A, A);
+    const { challenge } = store.issueChallenge(enrollment.id, T0)!;
+    assert.equal(store.withdrawChallenge(enrollment.id)?.activation?.state, "awaiting_turn_end");
+    assert.equal(
+        store.confirm(challenge, { conversationKey: A, role: ROLE, conversationIdentity: "raw", now: T0 }),
+        null,
+        "withdrawn challenge is void"
+    );
+
+    const reissued = store.issueChallenge(enrollment.id, T0)!;
+    assert.equal(
+        store.confirm(reissued.challenge, {
+            conversationKey: A,
+            role: ROLE,
+            conversationIdentity: "raw",
+            now: T0 + BROWSER_ENROLLMENT_CHALLENGE_TTL_MS
+        }),
+        null
+    );
+    const expired = store.list().find((entry) => entry.id === enrollment.id);
+    assert.equal(expired?.status, "revoked");
+    assert.equal(expired?.activation?.state, "failed");
+
+    const other = beginCandidate(store, BROWSER_B, B);
+    assert.equal(store.revoke(other.enrollment.id, "Operator revoked it.")?.activation?.state, "failed");
+});
+
+test("existing version-two enrollments without goal requests are preserved", () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-enroll-preserve-"));
+    const store = createBrowserEnrollmentStore(root.path);
+    const { challenge } = store.begin({
+        browserConversationId: BROWSER_A,
+        openCliSession: "autodev-goal-0000000000aa",
+        contextId: null,
+        pageId: "P"
+    });
+    store.confirm(challenge, { conversationKey: A, role: ROLE, conversationIdentity: "raw-a" });
+    const file = path.join(root.path, "browser-tabs.json");
+    const stored = JSON.parse(readFileSync(file, "utf8")) as { enrollments: Array<Record<string, unknown>> };
+    // Records written before goal requests existed have no activation field.
+    for (const entry of stored.enrollments) delete entry.activation;
+    writeFileSync(file, JSON.stringify(stored), { mode: 0o600 });
+    const verified = createBrowserEnrollmentStore(root.path).verifiedFor(A, ROLE);
+    assert.equal(verified?.status, "verified");
+    assert.equal(verified?.activation, null);
+    assert.equal(toBrowserTabEnrollmentView(verified!).origin, "operator");
+});
+
+test("the /goal candidate is the focused tab only while it is running a turn", async () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-enroll-candidate-"));
+    const enrollments = createBrowserEnrollmentStore(root.path);
+    const { browser, driver, addTab } = fakeBrowser();
+    const sleep = async () => {};
+
+    addTab("idle", turnState());
+    browser.focused = "idle";
+    await assert.rejects(requestGoalTabEnrollment({ enrollments, driver, sleep }, activationFor(A)), /not a ChatGPT conversation that is running/u);
+    assert.equal(browser.unbinds, 1, "a refused candidate is unbound");
+    assert.equal(enrollments.list().length, 0);
+
+    addTab("elsewhere", { ...midTurn(BROWSER_A), host: "example.com" });
+    browser.focused = "elsewhere";
+    await assert.rejects(requestGoalTabEnrollment({ enrollments, driver, sleep }, activationFor(A)));
+
+    // A brand-new conversation receives its saved URL shortly after the prompt.
+    const fresh = addTab("new", midTurn(null));
+    browser.focused = "new";
+    let polls = 0;
+    const held = await requestGoalTabEnrollment(
+        {
+            enrollments,
+            driver,
+            sleep: async () => {
+                polls += 1;
+                if (polls === 2) fresh.state = midTurn(BROWSER_A);
+            }
+        },
+        activationFor(A)
+    );
+    assert.equal(held.reused, false);
+    assert.equal(held.enrollment.browserConversationId, BROWSER_A);
+    assert.equal(held.enrollment.pageId, "PAGE-new");
+
+    // Retrying the same request does not bind again.
+    const binds = browser.binds;
+    assert.equal((await requestGoalTabEnrollment({ enrollments, driver, sleep }, activationFor(A))).reused, true);
+    assert.equal(browser.binds, binds);
+});
+
+function gatewayFixture(directory: string) {
+    const home = realpathSync(directory);
+    const codexHome = path.join(home, ".codex");
+    const projectA = path.join(home, "AutoDev");
+    const projectB = path.join(home, "Desktop", "RacingGame");
+    for (const project of [projectA, projectB]) mkdirSync(path.join(project, ".git"), { recursive: true });
+    ensureLocalAdmission(codexHome);
+    const { workspaceControl: control } = createGatewayAdmission({
+        repositoryRoot: projectA,
+        home,
+        codexHome,
+        node: process.execPath,
+        catalogueWorkspace: projectA,
+        runtimeSource: path.resolve(import.meta.dirname, "../src")
+    });
+    assert.ok(control?.browserTabs);
+    return { control: control as WorkspaceControl & { browserTabs: BrowserEnrollmentStore }, projectA, projectB };
+}
+
+async function gatewayHarness(control: WorkspaceControl & { browserTabs: BrowserEnrollmentStore }, driver: ChatgptBrowserTabDriver) {
+    // The store's own confirmations use the wall clock.
+    const clock = { now: Date.now() };
+    let conversation = A;
+    const server = createWorkspaceControlServer({
+        role: ROLE,
+        control,
+        tools: ["get_goal", "set_goal", "request_goal_continuation"],
+        conversationKey: () => conversation,
+        conversationIdentity: () => `raw-${conversation}`,
+        changeWorkspace: async () => assert.fail("unexpected switch"),
+        requestGoalEnrollment: (request) => requestGoalTabEnrollment({ enrollments: control.browserTabs, driver, sleep: async () => {} }, request)
+    });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: "goal-enrollment-test", version: "1" });
+    await server.connect(serverTransport);
+    await client.connect(clientTransport);
+    const decisions: string[] = [];
+    const coordinator = () =>
+        createBrowserContinuationCoordinator({
+            goals: control.goals,
+            enrollments: control.browserTabs,
+            driver,
+            resolveScope: (key, role) => {
+                const binding = control.get(key, role);
+                return binding && { conversationKey: key, role, ...binding };
+            },
+            inspectActivity: () => ({ busy: false }),
+            conversationMetadata: (identity) => ({ "openai/session": identity }),
+            activateGoal: (enrollment) => {
+                activateEnrolledGoal(control, enrollment);
+            },
+            record: (event) => {
+                decisions.push(event.decision);
+            },
+            now: () => clock.now
+        });
+    const call = async (as: string, name: string, arguments_: Record<string, unknown>) => {
+        conversation = as;
+        return client.callTool({ name, arguments: arguments_ });
+    };
+    return {
+        clock,
+        decisions,
+        coordinator,
+        call,
+        structured: async (as: string, name: string, arguments_: Record<string, unknown>) => {
+            const result = await call(as, name, arguments_);
+            assert.notEqual(result.isError, true, JSON.stringify(result.content));
+            assert.ok(isRecord(result.structuredContent));
+            return result.structuredContent;
+        },
+        close: () => Promise.allSettled([client.close(), server.close()])
+    };
+}
+
+/**
+The page after ChatGPT answered the typed message with a final response.
+*/
+function answered(tab: FakeTab, observedAt: number, promptId: string) {
+    const generations = tab.state.journal.generations + 1;
+    tab.state = turnState({
+        conversationId: tab.state.conversationId,
+        lastUserPromptId: promptId,
+        observedAt,
+        journal: {
+            instanceId: tab.state.journal.instanceId,
+            installedAt: tab.state.journal.installedAt,
+            generations,
+            generationStartedAt: observedAt - 20_000,
+            generationEndedAt: observedAt - 10_000,
+            lastMutationAt: observedAt - 10_000
+        }
+    });
+}
+
+test("submitting only /goal enrolls the tab, registers the exact request and continues automatically", async () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-enroll-e2e-"));
+    const { control, projectA } = gatewayFixture(root.path);
+    const { browser, driver, addTab } = fakeBrowser();
+    const tab = addTab("a", midTurn(BROWSER_A));
+    browser.focused = "a";
+    const h = await gatewayHarness(control, driver);
+    try {
+        // Validation happens before any tab is bound.
+        const ambiguous = await h.call(A, "set_goal", goalInput(A));
+        assert.equal(ambiguous.isError, true);
+        assert.match(JSON.stringify(ambiguous.content), /Multiple eligible workspaces/u);
+        assert.equal(browser.binds, 0);
+
+        const pending = await h.structured(A, "set_goal", goalInput(A, "AutoDev"));
+        assert.equal(pending.status, "enrollment_pending");
+        assert.equal(pending.goalId, null);
+        assert.ok(isRecord(pending.enrollment));
+        assert.match(String(pending.enrollment.nextStep), /Do not start any goal work/u);
+        // Nothing is registered or assigned before verification.
+        assert.equal(control.get(A, ROLE), null);
+        const retried = await h.structured(A, "set_goal", goalInput(A, "AutoDev"));
+        assert.deepEqual(retried.enrollment, pending.enrollment);
+        assert.equal(browser.binds, 1);
+        assert.partialDeepStrictEqual(await h.structured(A, "get_goal", {}), {
+            status: "unbound",
+            goalEnrollment: { state: "awaiting_turn_end" }
+        });
+
+        const coordinator = h.coordinator();
+        await coordinator.tick();
+        assert.equal(tab.sent.length, 0, "never typed into the running /goal turn");
+
+        // The /goal turn ends; the challenge is typed once.
+        h.clock.now += 30_000;
+        tab.state = turnState({ observedAt: h.clock.now });
+        await coordinator.tick();
+        await coordinator.tick();
+        assert.equal(tab.sent.length, 1);
+        const challenge = challengeOf(tab.sent[0]);
+        assert.ok(challenge);
+        assert.equal(tab.sent[0], browserEnrollmentPrompt(challenge));
+
+        // The requesting conversation presents it: the goal registers as requested.
+        const confirmed = await h.structured(A, "get_goal", { enrollmentChallenge: challenge });
+        assert.partialDeepStrictEqual(confirmed, {
+            status: "set",
+            continuationTransport: "enrolled_browser_tab",
+            goalEnrollment: { state: "activated" },
+            goal: { title: `Goal ${A}`, objective: `Ship feature ${A}\nwith a multiline objective`, status: "open" }
+        });
+        assert.equal(control.get(A, ROLE)?.workspace, projectA);
+
+        // After the enrollment reply settles, exactly one continuation follows.
+        h.clock.now += 30_000;
+        answered(tab, h.clock.now, "prompt-enrollment");
+        await coordinator.tick();
+        assert.equal(tab.sent.length, 2);
+        assert.ok(tab.sent[1]?.startsWith(CONTINUATION_PROMPT_PREFIX));
+        await coordinator.tick();
+        assert.equal(tab.sent.length, 2, "single-flight: no second continuation for the same turn");
+        assert.ok(h.decisions.includes("challenge_submitted"));
+    } finally {
+        await h.close();
+    }
+});
+
+test("a challenge that reaches the wrong conversation fails the request closed", async () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-enroll-wrong-"));
+    const { control } = gatewayFixture(root.path);
+    const { browser, driver, addTab } = fakeBrowser();
+    // B submitted /goal, but the focused tab is A's conversation, also mid-turn.
+    const tabA = addTab("a", midTurn(BROWSER_A));
+    browser.focused = "a";
+    const h = await gatewayHarness(control, driver);
+    try {
+        assert.equal((await h.structured(B, "set_goal", goalInput(B, "AutoDev"))).status, "enrollment_pending");
+        const coordinator = h.coordinator();
+        h.clock.now += 30_000;
+        tabA.state = turnState({ observedAt: h.clock.now });
+        await coordinator.tick();
+        const challenge = challengeOf(tabA.sent[0]);
+        assert.ok(challenge);
+
+        const refused = await h.call(A, "get_goal", { enrollmentChallenge: challenge });
+        assert.equal(refused.isError, true);
+        assert.match(JSON.stringify(refused.content), /not the one that requested the AutoDev goal enrollment/u);
+        assert.equal(control.browserTabs.verifiedFor(A, ROLE), null);
+        assert.equal(control.browserTabs.verifiedFor(B, ROLE), null);
+        assert.equal(control.get(B, ROLE), null, "no workspace was assigned to the requester");
+        assert.equal(control.get(A, ROLE), null);
+        const [record] = control.browserTabs.list();
+        assert.equal(record?.activation?.state, "failed");
+        // The requester's standalone /goal no longer reports a pending request.
+        assert.equal((await h.structured(B, "get_goal", {})).goalEnrollment, undefined);
+        await coordinator.tick();
+        assert.equal(tabA.sent.length, 1, "no further challenge or continuation");
+    } finally {
+        await h.close();
+    }
+});
+
+test("concurrent /goal requests in separate tabs enroll and continue independently", async () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-enroll-concurrent-"));
+    const { control } = gatewayFixture(root.path);
+    const { browser, driver, addTab } = fakeBrowser();
+    const tabA = addTab("a", midTurn(BROWSER_A));
+    const tabB = addTab("b", midTurn(BROWSER_B));
+    const h = await gatewayHarness(control, driver);
+    try {
+        browser.focused = "a";
+        await h.structured(A, "set_goal", goalInput(A, "AutoDev"));
+        browser.focused = "b";
+        await h.structured(B, "set_goal", goalInput(B, "RacingGame"));
+        const coordinator = h.coordinator();
+        h.clock.now += 30_000;
+        tabA.state = turnState({ conversationId: BROWSER_A, observedAt: h.clock.now });
+        tabB.state = turnState({ conversationId: BROWSER_B, observedAt: h.clock.now });
+        await coordinator.tick();
+        assert.equal(tabA.sent.length, 1);
+        assert.equal(tabB.sent.length, 1);
+        await h.structured(B, "get_goal", { enrollmentChallenge: challengeOf(tabB.sent[0]) });
+        await h.structured(A, "get_goal", { enrollmentChallenge: challengeOf(tabA.sent[0]) });
+        assert.ok(control.get(A, ROLE)?.workspace.endsWith("AutoDev"));
+        assert.ok(control.get(B, ROLE)?.workspace.endsWith("RacingGame"));
+
+        h.clock.now += 30_000;
+        answered(tabA, h.clock.now, "enroll-a");
+        answered(tabB, h.clock.now, "enroll-b");
+        await coordinator.tick();
+        await coordinator.tick();
+        assert.equal(tabA.sent.filter((text) => text.startsWith(CONTINUATION_PROMPT_PREFIX)).length, 1);
+        assert.equal(tabB.sent.filter((text) => text.startsWith(CONTINUATION_PROMPT_PREFIX)).length, 1);
+    } finally {
+        await h.close();
+    }
+});
+
+test("a restart between verification and registration still activates the held goal once", async () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-enroll-restart-"));
+    const { control } = gatewayFixture(root.path);
+    const { browser, driver, addTab } = fakeBrowser();
+    const tab = addTab("a", midTurn(BROWSER_A));
+    browser.focused = "a";
+    const h = await gatewayHarness(control, driver);
+    try {
+        await h.structured(A, "set_goal", goalInput(A, "AutoDev"));
+        h.clock.now += 30_000;
+        tab.state = turnState({ observedAt: h.clock.now });
+        await h.coordinator().tick();
+        // Verification committed by the store, but the gateway stopped before activation.
+        const verified = control.browserTabs.confirm(challengeOf(tab.sent[0])!, { conversationKey: A, role: ROLE, conversationIdentity: `raw-${A}` });
+        assert.equal(verified?.activation?.state, "challenge_submitted");
+        assert.equal(control.get(A, ROLE), null);
+
+        const restarted = h.coordinator();
+        await restarted.tick();
+        assert.equal(control.browserTabs.verifiedFor(A, ROLE)?.activation?.state, "activated");
+        const scope = { conversationKey: A, role: ROLE, ...control.get(A, ROLE)! };
+        const { revision } = control.goals.get(scope);
+        await restarted.tick();
+        assert.equal(control.goals.get(scope).revision, revision, "activation is not repeated");
+    } finally {
+        await h.close();
+    }
+});
+
+test("closed tabs, expiry and composer refusals never leave a goal half-enrolled", async () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-enroll-failures-"));
+    const { control } = gatewayFixture(root.path);
+    const { browser, driver, addTab } = fakeBrowser();
+    const tab = addTab("a", midTurn(BROWSER_A));
+    browser.focused = "a";
+    const h = await gatewayHarness(control, driver);
+    try {
+        const coordinator = h.coordinator();
+        // Composer refusal: withdrawn and retried; a thrown send is never retyped.
+        await h.structured(A, "set_goal", goalInput(A, "AutoDev"));
+        h.clock.now += 30_000;
+        tab.state = turnState({ observedAt: h.clock.now });
+        tab.sendResult = false;
+        await coordinator.tick();
+        assert.equal(control.browserTabs.pendingActivationFor(A, ROLE)?.activation?.state, "awaiting_turn_end");
+        tab.sendResult = "throw";
+        await coordinator.tick();
+        tab.sendResult = true;
+        await coordinator.tick();
+        assert.deepEqual(tab.sent, [], "an unknown submission is never retyped");
+        assert.equal(control.browserTabs.pendingActivationFor(A, ROLE)?.activation?.state, "challenge_submitted");
+
+        // Expiry fails the request with guidance.
+        h.clock.now += GOAL_ENROLLMENT_ACTIVATION_TTL_MS;
+        await coordinator.tick();
+        const [expired] = control.browserTabs.list();
+        assert.equal(expired?.status, "revoked");
+        assert.match(expired?.activation?.outcome ?? "", /did not confirm its browser tab in time/u);
+        assert.equal(control.get(A, ROLE), null);
+
+        // A closed candidate tab fails its request (a new request, back on the wall clock).
+        h.clock.now = Date.now();
+        tab.state = midTurn(BROWSER_A, h.clock.now);
+        await h.structured(A, "set_goal", { ...goalInput(A, "AutoDev"), idempotencyKey: "goal-enrollment-retry" });
+        tab.closed = true;
+        await coordinator.tick();
+        const closed = control.browserTabs.list().at(-1);
+        assert.equal(closed?.status, "revoked");
+        assert.equal(closed?.activation?.state, "failed");
+        assert.equal(closed?.observation?.decision, "tab_closed");
+    } finally {
+        await h.close();
+    }
+});
+
+test("without a browser bridge a /goal fails closed and names the explicit fallback", async () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-enroll-nobridge-"));
+    const { control } = gatewayFixture(root.path);
+    const server = createWorkspaceControlServer({
+        role: ROLE,
+        control,
+        tools: ["get_goal", "set_goal"],
+        conversationKey: () => A,
+        conversationIdentity: () => `raw-${A}`,
+        changeWorkspace: async () => assert.fail("unexpected switch")
+    });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: "goal-enrollment-nobridge", version: "1" });
+    try {
+        await server.connect(serverTransport);
+        await client.connect(clientTransport);
+        const refused = await client.callTool({ name: "set_goal", arguments: goalInput(A, "AutoDev") });
+        assert.equal(refused.isError, true);
+        assert.match(JSON.stringify(refused.content), /needs the AutoDev browser bridge/u);
+        assert.equal(control.get(A, ROLE), null);
+    } finally {
+        await Promise.allSettled([client.close(), server.close()]);
+    }
+});

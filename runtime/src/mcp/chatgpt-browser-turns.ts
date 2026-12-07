@@ -2,9 +2,11 @@
 Lifecycle observation and same-conversation submission for an explicitly
 enrolled, operator-opened ChatGPT Chat tab.
 
-The operator binds one tab of their own Chrome to an OpenCLI Browser Bridge
-session (`opencli browser bind`); nothing here opens, navigates or selects
-tabs, and the managed provider browser is never involved. Observation reuses
+A tab is bound to an OpenCLI Browser Bridge session only through the bridge's
+own focused-tab bind (`opencli browser bind` semantics): by the operator's
+recovery command, or by an explicit `/goal` request while its conversation is
+mid-turn, after which a challenge proves the identity. Nothing here opens,
+navigates or selects tabs, and the managed provider browser is never involved. Observation reuses
 OpenCLI's single ChatGPT generation detector and its in-page turn journal
 (`getChatGPTTurnState`), which report content-free metadata only: no message
 text is read, stored or exported. Submission reuses OpenCLI's composer path
@@ -122,6 +124,38 @@ export function classifyChatgptTurn(state: ChatgptTurnState, expectedConversatio
 }
 
 /**
+Whether the tab is in the middle of a turn: generating, or settled on a user
+prompt or a non-final assistant step (ChatGPT hides its stop control while a
+turn waits on a tool). The conversation that is calling a gateway tool right
+now always satisfies this; an idle tab showing a finished turn never does, so
+it can never be a `/goal` request's originating tab.
+*/
+export function isChatgptTurnInProgress(state: ChatgptTurnState): boolean {
+    if (state.generating || state.journal.generating) return true;
+    return state.lastRole === "user" || (state.lastRole === "assistant" && !state.lastAssistantFinal);
+}
+
+/**
+Why an enrollment challenge cannot be typed into the candidate tab yet, or
+null when it can: the tab shows the candidate conversation, its last turn
+ended on a final assistant response and stayed settled, and the human is not
+steering it. Unlike continuation readiness this does not require a generation
+observed by the journal, because the journal is installed mid-turn when the
+`/goal` request binds the tab.
+*/
+export function chatgptEnrollmentWait(state: ChatgptTurnState, expectedConversationId: string, now = state.observedAt): string | null {
+    if (state.host !== "chatgpt.com") return "The candidate tab is not on chatgpt.com.";
+    if (state.conversationId !== expectedConversationId) return "The candidate tab is not showing the requesting conversation.";
+    if (!state.composerReady) return "The conversation composer is unavailable.";
+    if (state.generating || state.journal.generating) return "ChatGPT is still responding to the /goal request.";
+    if (state.lastRole !== "assistant" || !state.lastAssistantFinal) return "The /goal turn has not finished yet.";
+    if (now - Math.max(state.journal.lastMutationAt, state.journal.generationEndedAt ?? 0) < CHATGPT_TURN_STABLE_MS) {
+        return "The conversation is still settling.";
+    }
+    return chatgptHumanActivity(state, now);
+}
+
+/**
 Whether the human is steering the tab right now: a draft in the composer or
 composer input during the stability window. Automation never interrupts it.
 */
@@ -227,6 +261,53 @@ async function loadOpenCliChatgpt() {
         throw new Error("The installed OpenCLI ChatGPT stability window does not match AutoDev's.");
     }
     return { Page, chatgpt, daemon };
+}
+
+export interface ChatgptBrowserBridgeReadiness {
+    /**
+  `ready`: the Browser Bridge is connected and compatible. `on_demand`: the
+  OpenCLI daemon is not running yet; the gateway starts it with its first
+  bridge command. `not_connected`: Chrome is closed or the extension is
+  disabled or missing. `incompatible`: installed components cannot support
+  automatic `/goal` enrollment.
+  */
+    readonly state: "ready" | "on_demand" | "not_connected" | "incompatible";
+    readonly detail: string;
+}
+
+/**
+Machine-level readiness for automatic `/goal` enrollment and continuation:
+the patched OpenCLI ChatGPT module agrees with AutoDev's stability window, and
+the Browser Bridge extension in the operator's Chrome is connected, unique and
+new enough to journal commands (so a retried command is never replayed). Reads
+health only; never binds, observes or types into a tab.
+*/
+export async function checkChatgptBrowserBridgeReadiness(): Promise<ChatgptBrowserBridgeReadiness> {
+    let daemon: Awaited<ReturnType<typeof loadOpenCliChatgpt>>["daemon"];
+    try {
+        ({ daemon } = await loadOpenCliChatgpt());
+    } catch (error) {
+        return { state: "incompatible", detail: error instanceof Error ? error.message : "The OpenCLI ChatGPT module could not be loaded." };
+    }
+    const health = await daemon.getDaemonHealth();
+    if (health.state === "stopped") {
+        return { state: "on_demand", detail: "The OpenCLI daemon starts with the gateway's first browser command." };
+    }
+    if (health.state !== "ready") {
+        const hint =
+            health.state === "profile-required"
+                ? "More than one Chrome profile runs the OpenCLI Browser Bridge; keep it enabled in exactly one."
+                : "Open Chrome with the OpenCLI Browser Bridge extension enabled.";
+        return { state: "not_connected", detail: `Browser Bridge ${health.state}. ${hint}` };
+    }
+    const { extensionVersion, extensionCompatRange } = health.status ?? {};
+    if (!daemon.supportsCommandJournal(extensionVersion, extensionCompatRange)) {
+        return {
+            state: "incompatible",
+            detail: `The Browser Bridge extension ${extensionVersion ?? "(unknown version)"} predates command journaling (${daemon.MIN_JOURNAL_EXTENSION_VERSION}); update it in Chrome.`
+        };
+    }
+    return { state: "ready", detail: `Browser Bridge ${extensionVersion ?? ""} connected.`.replace("  ", " ") };
 }
 
 export function createOpenCliChatgptTabDriver(): ChatgptBrowserTabDriver {

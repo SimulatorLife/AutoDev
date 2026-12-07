@@ -316,6 +316,7 @@ test("a restarted gateway retains probe receipts and recovers continuation settl
         for (const conversation of ["unclaimed-continuation", "claimed-continuation"]) {
             const goal = await first.call(conversation, "set_goal", {
                 title: "Verify restart recovery",
+                allowUserConfirmedFallback: true,
                 rawCommand: "/goal Verify restart recovery",
                 workspace: f.projectA,
                 expectedRevision: 0,
@@ -566,6 +567,7 @@ test("workspace switching fences every goal operation until settlement", async (
         const call = (name: string, arguments_: Record<string, unknown>) => client.callTool({ name, arguments: arguments_ });
         const initial = {
             title: "Goal fence test",
+            allowUserConfirmedFallback: true,
             rawCommand: "/goal Test the workspace fence",
             expectedRevision: 0,
             idempotencyKey: "goal-fence-set-0001"
@@ -754,20 +756,27 @@ test("narrowed continuation grants cannot reserve a turn without an app bridge",
         assert.equal(client.getServerCapabilities()?.resources, undefined);
         const listed = await client.listTools();
         assert.equal(listed.tools.find((tool) => tool.name === "request_goal_continuation")?._meta?.ui, undefined);
-        assert.notEqual(
-            (
-                await client.callTool({
-                    name: "set_goal",
-                    arguments: {
-                        title: "Test a narrowed role",
-                        rawCommand: "/goal Test a narrowed role",
-                        expectedRevision: 0,
-                        idempotencyKey: "goal-widget-grants-set"
-                    }
-                })
-            ).isError,
-            true
-        );
+        const input = {
+            title: "Test a narrowed role",
+            rawCommand: "/goal Test a narrowed role",
+            expectedRevision: 0,
+            idempotencyKey: "goal-widget-grants-set"
+        };
+        // Neither automatic enrollment nor the user-confirmed widget is
+        // available on this role; a new goal must not be silently admitted.
+        for (const allowUserConfirmedFallback of [false, true]) {
+            const refused = await client.callTool({
+                name: "set_goal",
+                arguments: { ...input, allowUserConfirmedFallback }
+            });
+            assert.equal(refused.isError, true);
+            assert.match(JSON.stringify(refused.content), /User-confirmed continuation is unavailable/u);
+        }
+        const binding = control.get(A, ROLE)!;
+        const scope = { conversationKey: A, role: ROLE, ...binding };
+        assert.equal(control.goals.get(scope).goal, null);
+        // An older active goal may still be inspected without transport.
+        control.goals.set(scope, chatgptGoalSetInputSchema.parse(input));
         const response = await client.callTool({
             name: "request_goal_continuation",
             arguments: { expectedRevision: 1 }
@@ -987,10 +996,21 @@ test("a goal binds the sole eligible workspace and continuation claims recheck w
         await server.connect(serverTransport);
         await client.connect(clientTransport);
         const call = (name: string, arguments_: Record<string, unknown>) => client.callTool({ name, arguments: arguments_ });
+        const refused = await call("set_goal", {
+            title: "Unqualified unattended goal",
+            rawCommand: "/goal Continue without manual nudges",
+            expectedRevision: 0,
+            idempotencyKey: "unenrolled-goal-preflight"
+        });
+        assert.equal(refused.isError, true);
+        assert.match(JSON.stringify(refused.content), /needs the AutoDev browser bridge.*allowUserConfirmedFallback/u);
+        assert.equal(control.get(A, ROLE), null);
+        assert.equal(inspections, 0);
         assert.equal(
             (
                 await call("set_goal", {
                     title: "Continuation fence",
+                    allowUserConfirmedFallback: true,
                     rawCommand: "/goal Verify the continuation fence",
                     expectedRevision: 0,
                     idempotencyKey: "continuation-fence-set-01"
@@ -1581,6 +1601,7 @@ test("SDK goal continuation fails closed when delegated work is active or unobse
             (
                 await call("set_goal", {
                     title: "Wait for prerequisites",
+                    allowUserConfirmedFallback: true,
                     rawCommand: "/goal Wait for prerequisites",
                     expectedRevision: 0,
                     idempotencyKey: "goal-task-evidence-set",
@@ -1988,6 +2009,7 @@ test("SDK goal continuation fails closed when delegated work is active or unobse
                     expectedRevision: 5,
                     idempotencyKey: "goal-task-evidence-approval-set",
                     title: "Finish after peer approval",
+                    allowUserConfirmedFallback: true,
                     rawCommand: "/goal Finish after peer approval",
                     acceptanceCriteria: ["The test passes"],
                     requiredChecks: ["test"]
@@ -2822,6 +2844,7 @@ test("real SDK clients use unbound workspace tools and two isolated lazily provi
                 ...invalidGoal,
                 expectedRevision: 1,
                 idempotencyKey: "stale-unbound-registration",
+                allowUserConfirmedFallback: true,
                 rawCommand: "/goal Register after confirming the revision"
             },
             rawA
@@ -2836,6 +2859,7 @@ test("real SDK clients use unbound workspace tools and two isolated lazily provi
                 expectedRevision: 0,
                 idempotencyKey: "ambiguous-activation-command",
                 title: "Confirm the workspace",
+                allowUserConfirmedFallback: true,
                 rawCommand: "/goal Confirm the workspace"
             },
             rawA
@@ -2885,6 +2909,7 @@ test("real SDK clients use unbound workspace tools and two isolated lazily provi
             expectedRevision: 0,
             idempotencyKey: "set-goal-key-000001",
             title: "Fix the scoped API",
+            allowUserConfirmedFallback: true,
             rawCommand: `/goal ${objective}`,
             progressPercent: 15,
             evidence: ["Authenticated workspace assigned"],
@@ -3050,6 +3075,7 @@ test("real SDK clients use unbound workspace tools and two isolated lazily provi
                 expectedRevision: 0,
                 idempotencyKey: "revoked-binding-private-goal",
                 title: privateObjective,
+                allowUserConfirmedFallback: true,
                 rawCommand: "/goal " + privateObjective
             },
             rawB

@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 
 import {
     CHATGPT_GOAL_DELIVERY_EVIDENCE,
+    CHATGPT_GOAL_ENROLLMENT_ACTIVATION_STATES,
     CHATGPT_GOAL_PROBE_BRIDGE_OUTCOMES,
     type ChatgptGoalProbeAmbiguity,
     chatgptGoalProbeAmbiguitySchema,
@@ -404,7 +405,10 @@ export const chatgptGoalSetInputSchema = z.strictObject({
 export type ChatgptGoalSetInput = z.infer<typeof chatgptGoalSetInputSchema>;
 
 export const chatgptGoalStartToolInputSchema = chatgptGoalSetInputSchema.extend({
-    rawCommand: goalStartCommandSchema
+    rawCommand: goalStartCommandSchema,
+    // A normal /goal opts into unattended continuation. A user may explicitly
+    // choose the interactive fallback when an enrolled tab is unavailable.
+    allowUserConfirmedFallback: z.boolean().default(false)
 });
 
 const callerStopCodeSchema = z.enum([
@@ -569,7 +573,17 @@ export const chatgptGoalLookupOutputSchema = z.strictObject({
     verification: goalVerificationSchema.optional(),
     remainingBudget: goalRemainingBudgetSchema.optional(),
     continuationTransport: z.enum(["unqualified", "enrolled_browser_tab"]),
-    userConfirmedContinuation: z.enum(["configured", "unavailable"])
+    userConfirmedContinuation: z.enum(["configured", "unavailable"]),
+    /**
+  The conversation's `/goal` request held for browser tab verification, or
+  the activation outcome when this call presented the enrollment challenge.
+  */
+    goalEnrollment: z
+        .strictObject({
+            state: z.enum(CHATGPT_GOAL_ENROLLMENT_ACTIVATION_STATES),
+            message: z.string().min(1).max(500)
+        })
+        .optional()
 });
 
 export const chatgptGoalMutationOutputSchema = z.strictObject({
@@ -594,6 +608,22 @@ export const chatgptGoalMutationOutputSchema = z.strictObject({
     completionHeldBy: z.string().min(1).max(500).optional(),
     stopReason: stopReasonSchema.nullable().optional(),
     recoveryRequired: z.string().min(1).max(500).optional()
+});
+
+/**
+`set_goal` either registers the goal or, for an unenrolled conversation,
+holds the validated request while its browser tab is verified.
+*/
+export const chatgptGoalStartOutputSchema = chatgptGoalMutationOutputSchema.extend({
+    status: z.enum(["set", "updated", "cleared", "already_clear", "enrollment_pending"]),
+    enrollment: z
+        .strictObject({
+            enrollmentId: z.string().uuid(),
+            state: z.enum(CHATGPT_GOAL_ENROLLMENT_ACTIVATION_STATES),
+            expiresAt: z.iso.datetime(),
+            nextStep: z.string().min(1).max(500)
+        })
+        .optional()
 });
 
 const receiptV1Schema = z.strictObject({

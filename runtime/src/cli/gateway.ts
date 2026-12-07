@@ -39,7 +39,7 @@ export const GOAL_TABS_SUBCOMMANDS = ["list", "enroll", "revoke"] as const;
 
 export const GOAL_TABS_SUBCOMMAND_USAGE: Readonly<Record<(typeof GOAL_TABS_SUBCOMMANDS)[number], string>> = {
     list: "goal-tabs list",
-    enroll: "goal-tabs enroll   (focus the ChatGPT conversation tab in Chrome first)",
+    enroll: "goal-tabs enroll   (diagnostics/recovery only: /goal enrolls automatically; focus the conversation tab first)",
     revoke: "goal-tabs revoke --enrollment <uuid> [--reason <text>]"
 };
 
