@@ -140,7 +140,6 @@ test("delegation admission persists signed goal provenance before dispatch and k
         const tokenA = context(f, GOAL_A);
         const underA = await admitted(f, "UNDER_GOAL_A", { executionContext: tokenA });
         const noGoal = await admitted(f, "NO_ACTIVE_GOAL", { executionContext: context(f, null) });
-        const unattested = await admitted(f, "WITHOUT_CONTEXT");
         // One batch operation: its children share the operation and are told
         // apart by their index.
         const batchToken = context(f, GOAL_B);
@@ -151,7 +150,6 @@ test("delegation admission persists signed goal provenance before dispatch and k
 
         assert.partialDeepStrictEqual(await provenanceOf(f, underA), { operationIndex: 0, goal: { id: GOAL_A, revision: 3 } });
         assert.equal((await provenanceOf(f, noGoal))?.goal, null);
-        assert.equal(await provenanceOf(f, unattested), undefined);
         const [child0, child1] = await Promise.all(batch.map((taskId) => provenanceOf(f, taskId)));
         assert.equal(child0?.operationId, child1?.operationId);
         assert.deepEqual([child0?.operationIndex, child1?.operationIndex], [0, 1]);
@@ -160,8 +158,8 @@ test("delegation admission persists signed goal provenance before dispatch and k
         // Each worker saw its own task's provenance in the durable journal at
         // turn start: the delegation reply never had to arrive first.
         assert.equal(f.observedAtTurnStart.get("UNDER_GOAL_A")?.goal?.id, GOAL_A);
+        assert.equal(f.observedAtTurnStart.get("NO_ACTIVE_GOAL")?.goal, null);
         assert.equal(f.observedAtTurnStart.get("BATCH_CHILD_1")?.goal?.id, GOAL_B);
-        assert.equal(f.observedAtTurnStart.get("WITHOUT_CONTEXT"), undefined);
 
         // Two incarnations admitted at the same instant on the same reused
         // persistent worker keep their own goal: reuse never carries it over.
@@ -192,7 +190,6 @@ test("delegation admission persists signed goal provenance before dispatch and k
         await rpcOk(f.socketPath, "coordinator.register_external", { coordinatorSession: f.coordinator, workspace: f.workspace });
         assert.equal((await provenanceOf(f, underA))?.goal?.id, GOAL_A);
         assert.equal((await provenanceOf(f, noGoal))?.goal, null);
-        assert.equal(await provenanceOf(f, unattested), undefined);
         const replayAfterRestart = await delegate(f, "REPLAYED_AFTER_RESTART", { executionContext: tokenA });
         assert.equal(replayAfterRestart.ok, false);
         assert.match(replayAfterRestart.error?.message ?? "", /already admitted a delegation/u);
@@ -235,15 +232,18 @@ test("peer delegation persists its own signed provenance at creation and refuses
         const created = await peerDelegate("under-b", { executionContext: tokenB });
         assert.equal(created.ok, true, created.error?.message);
         assert.partialDeepStrictEqual(peerRecords().get("under-b"), { operationIndex: 0, goal: { id: GOAL_B, revision: 3 } });
-        const unattested = await peerDelegate("unattested");
-        assert.equal(unattested.ok, true, unattested.error?.message);
-        assert.equal(peerRecords().get("unattested"), undefined);
+        const noGoalPeer = await peerDelegate("no-goal", { executionContext: context(f, null) });
+        assert.equal(noGoalPeer.ok, true, noGoalPeer.error?.message);
+        assert.equal(peerRecords().get("no-goal")?.goal, null);
 
         // An idempotent resend returns the existing record; its provenance
-        // never changes, whatever context the resend carries.
+        // never changes, whatever context (or none) the resend carries.
         const resent = await peerDelegate("under-b", { executionContext: context(f, GOAL_A) });
         assert.equal(resent.ok, true, resent.error?.message);
         assert.equal((resent.result as { provenance?: XacpxTaskProvenance }).provenance?.goal?.id, GOAL_B);
+        const resentWithoutContext = await peerDelegate("under-b");
+        assert.equal(resentWithoutContext.ok, true, resentWithoutContext.error?.message);
+        assert.equal((resentWithoutContext.result as { provenance?: XacpxTaskProvenance }).provenance?.goal?.id, GOAL_B);
         assert.equal(peerRecords().get("under-b")?.goal?.id, GOAL_B);
 
         // One operation admits one delegation, whichever kind admitted it.
@@ -266,17 +266,19 @@ test("peer delegation persists its own signed provenance at creation and refuses
             conversation: null,
             goal: { id: GOAL_A, revision: 0 }
         });
-        const refusals: [string, string][] = [
-            ["forged", forged],
-            ["other-coordinator", context(f, GOAL_A, { coordinatorSession: "chatgpt:orchestrator:workspace:other" })],
-            ["other-workspace", context(f, GOAL_A, { workspace: path.join(f.root, "outside") })]
+        const refusals: [string, Record<string, unknown>][] = [
+            ["missing", {}],
+            ["forged", { executionContext: forged }],
+            ["expired", { executionContext: context(f, GOAL_A, { now: Date.now() - 24 * 60 * 60 * 1000 }) }],
+            ["other-coordinator", { executionContext: context(f, GOAL_A, { coordinatorSession: "chatgpt:orchestrator:workspace:other" }) }],
+            ["other-workspace", { executionContext: context(f, GOAL_A, { workspace: path.join(f.root, "outside") }) }]
         ];
-        for (const [label, token] of refusals) {
-            const refused = await peerDelegate(label, { executionContext: token });
+        for (const [label, extra] of refusals) {
+            const refused = await peerDelegate(label, extra);
             assert.equal(refused.ok, false, label);
             assert.match(refused.error?.message ?? "", /execution context/u, label);
         }
-        assert.deepEqual(new Set(peerRecords().keys()), new Set(["unattested", "under-b"]));
+        assert.deepEqual(new Set(peerRecords().keys()), new Set(["no-goal", "under-b"]));
 
         await ipc.close();
         ipc = await start(f);
@@ -292,7 +294,7 @@ test("peer delegation persists its own signed provenance at creation and refuses
     }
 });
 
-test("forged, expired, foreign or malformed execution contexts are refused before any task exists", async () => {
+test("missing, forged, expired, foreign or malformed execution contexts are refused before any task exists", async () => {
     const f = fixture();
     const ipc = await start(f);
     try {
@@ -312,6 +314,7 @@ test("forged, expired, foreign or malformed execution contexts are refused befor
             "."
         );
         const refusals: [string, Record<string, unknown>][] = [
+            ["missing", {}],
             ["forged", { executionContext: forged }],
             ["retargeted", { executionContext: retargeted }],
             ["expired", { executionContext: context(f, GOAL_A, { now: Date.now() - 24 * 60 * 60 * 1000 }) }],
@@ -329,6 +332,7 @@ test("forged, expired, foreign or malformed execution contexts are refused befor
         }
         assert.equal(f.prompts.length, 0, "no refused delegation reached a worker");
         assert.deepEqual(await rpcOk(f.socketPath, "task.list", { coordinatorSession: f.coordinator }), []);
+        assert.deepEqual(await persistedTaskIds(f), []);
     } finally {
         await ipc.close();
         rmSync(f.root, { recursive: true, force: true });
@@ -357,7 +361,7 @@ test("a delegation whose provenance cannot be persisted never dispatches", { ski
     }
 });
 
-test("legacy task records without provenance stay unattributed after recovery", async () => {
+test("legacy task and peer records without provenance stay unattributed after recovery", async () => {
     const f = fixture();
     const journal = openXacpxCoordinatorJournal(f.journal, f.coordinator, f.workspace);
     const now = new Date().toISOString();
@@ -369,7 +373,19 @@ test("legacy task records without provenance stay unattributed after recovery", 
             createdAt: now,
             mayHaveExecuted: false,
             groups: [],
-            peers: [],
+            peers: [
+                {
+                    requestId: "legacy-peer",
+                    originator: { alias: f.coordinator },
+                    target: { alias: "child-explorer-legacy", workspace: "workspace" },
+                    coordinator: f.coordinator,
+                    task: "legacy peer",
+                    status: "completed",
+                    createdAt: now,
+                    updatedAt: now,
+                    result: "done"
+                }
+            ],
             tasks: [
                 {
                     taskId: "legacy-task",
@@ -399,6 +415,23 @@ test("legacy task records without provenance stay unattributed after recovery", 
     try {
         await rpcOk(f.socketPath, "coordinator.register_external", { coordinatorSession: f.coordinator, workspace: f.workspace });
         assert.equal(await provenanceOf(f, "legacy-task"), undefined);
+        const legacyPeer = await rpcOk<{ provenance?: XacpxTaskProvenance }>(f.socketPath, "peer.get", {
+            coordinatorSession: f.coordinator,
+            callerAlias: f.coordinator,
+            requestId: "legacy-peer"
+        });
+        assert.equal(legacyPeer.provenance, undefined);
+        // Idempotent resend of a restored legacy peer record still returns it
+        // without requiring a new context or overwriting its provenance.
+        const resentLegacyPeer = await rpcOk<{ requestId: string; provenance?: XacpxTaskProvenance }>(f.socketPath, "peer.delegate", {
+            coordinatorSession: f.coordinator,
+            originatorAlias: f.coordinator,
+            targetAlias: "child-explorer-legacy",
+            task: "legacy peer",
+            requestId: "legacy-peer"
+        });
+        assert.equal(resentLegacyPeer.requestId, "legacy-peer");
+        assert.equal(resentLegacyPeer.provenance, undefined);
     } finally {
         await ipc.close();
         rmSync(f.root, { recursive: true, force: true });

@@ -1373,19 +1373,17 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
                     }
                 }
 
-                // Trusted admission context: verified here, persisted with the
-                // task record below, before any worker turn is dispatched.
-                let provenance: XacpxTaskProvenance | undefined;
-                if (parameters.executionContext !== undefined) {
-                    const admission = admitExecutionContext(
-                        parameters.executionContext,
-                        parameters.operationIndex ?? 0,
-                        coordinatorSession,
-                        validatedCwd
-                    );
-                    if ("refusal" in admission) throw refuse(admission.refusal, admission.message);
-                    provenance = admission.provenance;
-                }
+                // Trusted admission context: every new delegation must carry a
+                // gateway-signed context, verified here and persisted with the
+                // task record below before any worker turn is dispatched.
+                const admission = admitExecutionContext(
+                    parameters.executionContext,
+                    parameters.operationIndex ?? 0,
+                    coordinatorSession,
+                    validatedCwd
+                );
+                if ("refusal" in admission) throw refuse(admission.refusal, admission.message);
+                const provenance = admission.provenance;
 
                 if (activeChildCount(coordinatorSession) >= maxConcurrent) {
                     throw refuse(
@@ -1445,7 +1443,7 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
                     resultText: "",
                     createdAt: now,
                     updatedAt: now,
-                    ...(provenance && { provenance }),
+                    provenance,
                     ...(groupId && { groupId }),
                     ...(isParallel && { ephemeralWorkerSession: true }),
                     eventSeq: 1,

@@ -17,8 +17,9 @@ journal write that admits it, before any worker turn is dispatched.
 Provenance is immutable attribution: the goal incarnation (`goal.id`) and the
 goal-store revision the delegation was admitted under. It never carries the
 mutable goal state, and it never grants a tool, workspace, role or privilege.
-A task without provenance was never attested (a legacy record or a caller
-without a gateway context) and is reported as unattributed, never inferred.
+Every new `delegate.request` and `peer.delegate` admission requires a valid
+gateway-signed context; only historical legacy journal records lack provenance
+and are reported as unattributed, never inferred.
 */
 import path from "node:path";
 

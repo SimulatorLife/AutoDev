@@ -4377,9 +4377,18 @@ test(
                 assert.deepEqual(
                     {
                         commandId: (receipt.structuredContent as { commandId?: string }).commandId,
-                        status: (receipt.structuredContent as { status?: string }).status
+                        status: (receipt.structuredContent as { status?: string }).status,
+                        executionId: (receipt.structuredContent as { executionId?: string }).executionId,
+                        progress: (receipt.structuredContent as { progress?: string }).progress,
+                        deadlineMs: (receipt.structuredContent as { deadlineMs?: number }).deadlineMs
                     },
-                    { commandId: "test", status: "running" }
+                    {
+                        commandId: "test",
+                        status: "running",
+                        executionId: meta?.taskId,
+                        progress: meta?.phase,
+                        deadlineMs: meta?.deadlineMs
+                    }
                 );
                 assert.equal(meta?.status, "working", JSON.stringify(receipt));
                 // Bounded progress: the backend's scheduling phase and the
@@ -4421,6 +4430,7 @@ test(
             assert.equal(runs(), runsBefore + 1);
             // The delivered result names the same run and settles its one check
             // in place: same record, the run's own start, no pending left.
+            assert.equal((recovered.structuredContent as { executionId?: string } | undefined)?.executionId, firstReceipt, JSON.stringify(recovered));
             assert.partialDeepStrictEqual((recovered._meta as Record<string, unknown>)["autodev/hosted-command"], {
                 status: "settled",
                 taskId: firstReceipt

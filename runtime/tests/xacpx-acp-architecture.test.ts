@@ -51,6 +51,7 @@ import {
 import { withXacpxLaunchEnvironment } from "../src/xacpx/mcp-launch-environment.ts";
 import type { XacpxTaskRecord } from "../src/xacpx/orchestration-contracts.ts";
 import { startXacpxOrchestrationIpcServer } from "../src/xacpx/orchestration-ipc.ts";
+import { issueTestDelegationContext } from "./support/xacpx-ipc.ts";
 
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 // ACP sessions are admitted to the shared MCP gateway: give this run's
@@ -1190,7 +1191,8 @@ test("delegated ACP quota banners are failed tasks with a provider cooldown, not
             sourceHandle: coordinatorSession,
             targetAgent: "explorer",
             cwd: REPO_ROOT,
-            task
+            task,
+            executionContext: issueTestDelegationContext(coordinatorSession, REPO_ROOT)
         })) as { taskId: string };
         return (await rpc("task.watch", {
             coordinatorSession,

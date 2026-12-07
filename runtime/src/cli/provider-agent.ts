@@ -714,7 +714,10 @@ export function runCodex(
                 forceKill.unref();
             };
             handlers.set(signal, handler);
-            process.once(signal, handler);
+            // Keep the handler installed until the child settles. A repeated
+            // termination signal must not kill the launcher and disconnect
+            // its Router reservation while the native turn is still running.
+            process.on(signal, handler);
         }
         signal?.addEventListener("abort", onAbort, { once: true });
         if (signal?.aborted) onAbort();

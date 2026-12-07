@@ -416,6 +416,14 @@ const callerStopCodeSchema = z.enum([
     "repeated_failures"
 ]);
 
+// Caller reports are not authoritative verification. Require a concrete
+// out-of-scope action before accepting a caller-requested external stop.
+const externalBlockerEvidenceSchema = z.strictObject({
+    kind: z.enum(["permission_denied", "external_dependency", "human_approval", "unsafe_workspace_conflict", "uncertain_execution"]),
+    attemptedRecovery: evidenceItemSchema.max(110),
+    requiredAction: evidenceItemSchema.max(110)
+});
+
 export const chatgptGoalUpdateInputSchema = z
     .strictObject({
         expectedRevision: revisionSchema,
@@ -427,6 +435,7 @@ export const chatgptGoalUpdateInputSchema = z
         requiredChecks: declaredChecksSchema.optional(),
         status: goalInputStatusSchema.optional(),
         stopCode: callerStopCodeSchema.optional(),
+        blockerEvidence: externalBlockerEvidenceSchema.optional(),
         stopMessage: z
             .string()
             .trim()
@@ -506,6 +515,7 @@ const goalDataSchema = z.strictObject({
 
 const goalSchema = goalDataSchema.transform((goal) => ({
     ...goal,
+    progressPercent: goal.status === "completed" ? 100 : Math.min(goal.progressPercent, 99),
     verifiedChecks: goal.verifiedChecks.map((check) => (!check.stale && isGoalCheckStale(check) ? { ...check, stale: true } : check)),
     // Normalize legacy records as well as newly written goals.
     continuationRequest: goal.status === "open" ? goal.continuationRequest : ("not_requested" as const)
@@ -582,7 +592,8 @@ export const chatgptGoalMutationOutputSchema = z.strictObject({
   Why a verified completion request was held open instead of completing.
   */
     completionHeldBy: z.string().min(1).max(500).optional(),
-    stopReason: stopReasonSchema.nullable().optional()
+    stopReason: stopReasonSchema.nullable().optional(),
+    recoveryRequired: z.string().min(1).max(500).optional()
 });
 
 const receiptV1Schema = z.strictObject({
@@ -1321,6 +1332,21 @@ function assertSettledDispatchBeforeResume(goal: ChatgptGoal): void {
     }
 }
 
+const RECOVERY_REQUIRED_MESSAGE =
+    "Recoverable or unsubstantiated blocker: investigate failures, coordinate overlapping changes, and rerun stale or failed required checks. Continue within the existing budget; report a concrete external action only if recovery cannot safely proceed.";
+
+function callerBlockNeedsRecovery(goal: ChatgptGoal, input: ChatgptGoalUpdateInput): boolean {
+    if (input.status !== "blocked" || !isGoalExecutionActive(goal.status)) return false;
+    if (input.stopCode === "repeated_failures") return goal.observedUsage.consecutiveFailures < MAX_CONSECUTIVE_FAILURES;
+    // The gateway cannot independently observe the native ChatGPT account quota.
+    if (input.stopCode === "provider_quota_or_rate_limit") return !input.stopMessage;
+    return (
+        (input.stopCode !== "external_blocker" && input.stopCode !== "human_input_or_approval_required") ||
+        !input.blockerEvidence ||
+        (input.stopCode === "human_input_or_approval_required" && input.blockerEvidence.kind !== "human_approval")
+    );
+}
+
 function goalUpdateStopReason(
     goal: ChatgptGoal,
     status: ChatgptGoalStatus,
@@ -1332,6 +1358,10 @@ function goalUpdateStopReason(
     const isUserPauseAfterBudgetStop = input.status === "paused" && isBudgetPaused(goal);
     if (!isUserPauseAfterBudgetStop && !stopCode && (!stopMessage || reconcileOutcome) && status === goal.status) {
         return goal.stopReason;
+    }
+    if (status === "blocked" && input.blockerEvidence && (stopCode === "external_blocker" || stopCode === "human_input_or_approval_required")) {
+        const { kind, attemptedRecovery, requiredAction } = input.blockerEvidence;
+        return { code: stopCode, message: `Reported ${kind}: tried ${attemptedRecovery}; requires ${requiredAction}`, recordedAt };
     }
     if (stopCode) return { code: stopCode, message: stopMessage ?? `Goal stopped (${stopCode}).`, recordedAt };
     switch (status) {
@@ -1420,6 +1450,7 @@ function verifyGoalCompletion(
             goal: {
                 ...goal,
                 status: "completed",
+                progressPercent: 100,
                 observedUsage: { ...goal.observedUsage, lastResumedAt: null },
                 continuationRequest: "not_requested",
                 stopReason: {
@@ -1726,7 +1757,7 @@ function operatorGoalTransition(
 }
 
 function buildGoalContinuationPrompt(dispatchId: string): string {
-    return `${CONTINUATION_PROMPT_PREFIX} Call workspace__get_goal with {"dispatchId":"${dispatchId}"}. If that lookup fails, stop this continuation. Otherwise review the returned objective, checkpoint, verification status, and remaining work, then continue and verify the acceptance criteria.`;
+    return `${CONTINUATION_PROMPT_PREFIX} Call workspace__get_goal with {"dispatchId":"${dispatchId}"}. If that lookup fails, stop this continuation. Otherwise review the returned objective, checkpoint, verification status, and remaining work. Investigate failed checks, rejoin pending commands, coordinate concurrent edits, and rerun stale checks within budget. Do not stop on recoverable failures. Continue until the acceptance criteria are independently verified or a genuine external action is required.`;
 }
 
 function replayReceipt(receipt: ReceiptV1 | ReceiptV2 | undefined, requestDigest: string): MutationResponse | null {
@@ -2387,6 +2418,7 @@ export function createChatgptGoalStore(
                         expectedRevision: _expectedRevision,
                         idempotencyKey: _idempotencyKey,
                         stopCode: _stopCode,
+                        blockerEvidence: _blockerEvidence,
                         stopMessage,
                         humanSteering,
                         reconcileDispatchId,
@@ -2408,7 +2440,8 @@ export function createChatgptGoalStore(
                                   reason: stopMessage ?? `Reconciled as ${reconcileOutcome} on update`
                               })
                             : current.goal;
-                    const requestedStatus = patch.status ?? current.goal.status;
+                    const recoveryRequired = callerBlockNeedsRecovery(reconciledGoal, input);
+                    const requestedStatus = recoveryRequired ? "open" : (patch.status ?? current.goal.status);
                     const isStopped = current.goal.status === "paused" || current.goal.status === "blocked";
                     const isReopening = current.goal.status !== "open" && requestedStatus === "open";
                     if (isReopening) {
@@ -2435,6 +2468,10 @@ export function createChatgptGoalStore(
                             verifiedChecks: invalidateGoalChecks(current.goal.verifiedChecks, nowIso)
                         }),
                         status: requestedStatus,
+                        ...(recoveryRequired && {
+                            continuationRequest: "requested",
+                            progressSummary: `Recovery required: ${(patch.progressSummary ?? stopMessage ?? current.goal.progressSummary).replace(/^Recovery required: /u, "")}`.slice(0, 500)
+                        }),
                         observedUsage:
                             isReopening && isStopped ? { ...nextObservedUsage, consecutiveNoProgress: 0, consecutiveFailures: 0 } : nextObservedUsage,
                         stopReason: goalUpdateStopReason(reconciledGoal, requestedStatus, input, nowIso),
@@ -2473,7 +2510,9 @@ export function createChatgptGoalStore(
                             blockedChecks: [...verification.blockedChecks],
                             remediatedValidatorFailures: [...verification.remediatedValidatorFailures]
                         }),
-                        ...(completionHeldBy && { completionHeldBy })
+                        ...(completionHeldBy && { completionHeldBy }),
+                        ...(input.status === "blocked" && { goalStatus: goal.status, stopReason: goal.stopReason }),
+                        ...(recoveryRequired && { recoveryRequired: RECOVERY_REQUIRED_MESSAGE })
                     };
                     return {
                         record: {
@@ -2659,7 +2698,16 @@ export function createChatgptGoalStore(
                         ...v2.goal,
                         verifiedChecks: invalidatedChecks,
                         lastWorkspaceMutationAt: latestMutation,
-                        workspaceProgressOperations: signature && isNewOperation ? [...operations, signature] : operations
+                        workspaceProgressOperations: signature && isNewOperation ? [...operations, signature] : operations,
+                        // A new goal-owned mutation after the last fresh failure
+                        // is a remediation attempt, not another identical retry.
+                        observedUsage:
+                            isNewOperation &&
+                            !v2.goal.verifiedChecks.some(
+                                (check) => check.outcome === "failed" && !isGoalCheckStale(check) && check.observedAt >= timestamp
+                            )
+                                ? { ...v2.goal.observedUsage, consecutiveFailures: 0 }
+                                : v2.goal.observedUsage
                     }
                 });
                 return true;

@@ -685,6 +685,42 @@ test("workspace switching fences every goal operation until settlement", async (
         assert.notEqual((await call("clear_goal", { ...clear, rawCommand: "/goal clear" })).isError, true);
         assert.equal(control.goals.get(scope).goal, null);
         assert.equal(inspections, 3);
+
+        const restartedGoal = await call("set_goal", {
+            ...initial,
+            expectedRevision: 7,
+            idempotencyKey: "goal-fence-recovery-set",
+            remainingWork: ["Repair validation"],
+            requiredChecks: ["test"]
+        });
+        assert.notEqual(restartedGoal.isError, true);
+        const recovery = await call("update_goal", {
+            expectedRevision: 8,
+            idempotencyKey: "goal-fence-recovery-stop",
+            status: "blocked",
+            stopCode: "external_blocker",
+            stopMessage: "Tests failed on changed inputs",
+            progressPercent: 100
+        });
+        assert.notEqual(recovery.isError, true);
+        assert.partialDeepStrictEqual(recovery.structuredContent, { goalStatus: "open", stopReason: null });
+        assert.match(JSON.stringify(recovery.structuredContent), /"recoveryRequired":"/u);
+        assert.equal(control.goals.get(scope).goal?.progressPercent, 99);
+
+        const external = await call("update_goal", {
+            expectedRevision: 9,
+            idempotencyKey: "goal-fence-external-stop",
+            status: "blocked",
+            stopCode: "external_blocker",
+            blockerEvidence: {
+                kind: "permission_denied",
+                attemptedRecovery: "Checked the authorized workspace grants",
+                requiredAction: "Operator must approve the missing grant"
+            }
+        });
+        assert.notEqual(external.isError, true);
+        assert.partialDeepStrictEqual(external.structuredContent, { goalStatus: "blocked", stopReason: { code: "external_blocker" } });
+        assert.match(control.goals.get(scope).goal?.stopReason?.message ?? "", /Operator must approve/u);
     } finally {
         await Promise.allSettled([client.close(), server.close()]);
     }
@@ -2877,6 +2913,12 @@ test("real SDK clients use unbound workspace tools and two isolated lazily provi
             idempotencyKey: "update-goal-key-0001",
             title: "API review",
             status: "blocked",
+            stopCode: "human_input_or_approval_required",
+            blockerEvidence: {
+                kind: "human_approval",
+                attemptedRecovery: "Reviewed the change and requested approval",
+                requiredAction: "Operator must approve the API change"
+            },
             progressPercent: 45,
             progressSummary: "Waiting on review",
             evidence: ["Review requested"],

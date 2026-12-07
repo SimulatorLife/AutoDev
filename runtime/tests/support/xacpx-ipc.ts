@@ -4,11 +4,15 @@ request per connection, answered by one reply, plus a scripted ACP agent
 behind a real session manager so delegated turns run without a provider.
 */
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createConnection } from "node:net";
 
 import { AGENT_METHODS, AgentApp, PROTOCOL_VERSION } from "@agentclientprotocol/sdk";
 
+import { ensureLocalAdmission } from "../../src/mcp/gateway-admission.ts";
+import { type GoalIncarnation, issueDelegationContext } from "../../src/shared/execution-context.ts";
+import { readLocalAdmission } from "../../src/shared/local-admission.ts";
 import { XacpxSessionManager } from "../../src/xacpx/manager.ts";
 
 export interface RpcReply {
@@ -50,6 +54,43 @@ export async function rpcOk<T>(socketPath: string, method: string, parameters: R
     const reply = await sendIpc(socketPath, method, parameters);
     assert.equal(reply.ok, true, `${method} failed: ${reply.error?.message}`);
     return reply.result as T;
+}
+
+/**
+Test-only helper for direct orchestration IPC suites that drive the Unix socket
+without the MCP gateway: issues a real signed execution context using the
+local admission secret stored in the test's isolated `CODEX_HOME`.
+*/
+export function issueTestDelegationContext(
+    coordinatorSession: string,
+    workspace: string,
+    options: {
+        readonly secret?: string;
+        readonly codexHome?: string;
+        readonly operationId?: string;
+        readonly conversation?: string | null;
+        readonly goal?: GoalIncarnation | null;
+        readonly now?: number;
+    } = {}
+): string {
+    let secret = options.secret;
+    if (!secret) {
+        const codexHome = options.codexHome ?? process.env.CODEX_HOME!;
+        ensureLocalAdmission(codexHome);
+        secret = readLocalAdmission(codexHome)?.secret;
+        assert.ok(secret, `local admission secret missing in ${codexHome}`);
+    }
+    return issueDelegationContext(
+        secret,
+        {
+            operationId: options.operationId ?? randomUUID(),
+            coordinatorSession,
+            workspace,
+            conversation: options.conversation ?? null,
+            goal: options.goal ?? null
+        },
+        options.now
+    );
 }
 
 export function createScriptedAcpManager(

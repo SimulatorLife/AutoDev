@@ -271,7 +271,10 @@ function hostedCommandRunningResult(tool: string, run: HostedCommandRun, progres
         durationMs,
         stdout: "",
         stderr: "",
-        outputTruncated: false
+        outputTruncated: false,
+        executionId: run.taskId,
+        ...(progress.phase !== undefined && { progress: progress.phase }),
+        ...(progress.deadlineMs !== undefined && { deadlineMs: progress.deadlineMs })
     };
     const deadline = progress.deadlineMs === undefined ? undefined : `stops at its approved ${Math.round(progress.deadlineMs / 1000)}s deadline`;
     const state = [`${Math.round(durationMs / 1000)}s`, `task ${run.taskId}`, progress.phase, deadline].filter(Boolean).join("; ");
@@ -1302,12 +1305,22 @@ class PooledBackendController {
     }
 
     private taskErrorReply(pending: PendingRpc, message: JsonRecord): JsonRecord {
+        const error = isRecord(message.error) ? message.error : null;
         if (pending.method.startsWith("tasks/")) {
-            const error = isRecord(message.error) ? message.error : null;
             const outcome = error?.code === -32_601 ? "unavailable" : "unknown";
             const tool = pending.taskPin?.invocation.tool ?? "validation";
             const detail = "commands__" + tool + ": " + pending.method + " unavailable; outcome=" + outcome + ".";
             this.noteGoalTaskResultUnavailable(pending, outcome, detail);
+        }
+        // Preserve the distinction between client argument validation rejections
+        // (-32602) and backend infrastructure unavailability (-32603) using a
+        // fixed non-leaking message.
+        if (pending.createsTask && error?.code === -32_602) {
+            return errorResponse(
+                pending.clientId,
+                "Invalid command arguments; verify required parameters, allowed values, and workspace-relative paths.",
+                -32_602
+            );
         }
         return this.unavailableTaskReply(pending);
     }
@@ -2025,7 +2038,8 @@ class PooledBackendController {
                         durationMs: elapsedMs,
                         stdout: "",
                         stderr: interruptedText,
-                        outputTruncated: false
+                        outputTruncated: false,
+                        executionId: persisted.taskId
                     };
                     return {
                         jsonrpc: "2.0",
@@ -2128,10 +2142,15 @@ class PooledBackendController {
             this.hostedCommandTasks.delete(key);
             this.deleteHostedIndexKey(key);
             const meta = isRecord(reply.result._meta) ? reply.result._meta : {};
+            const structured =
+                isRecord(reply.result.structuredContent) && commandResultSchema.safeParse(reply.result.structuredContent).success
+                    ? { ...reply.result.structuredContent, executionId: taskId }
+                    : reply.result.structuredContent;
             return {
                 ...reply,
                 result: {
                     ...reply.result,
+                    ...(structured !== undefined && { structuredContent: structured }),
                     _meta: { ...meta, ...hostedCommandMeta({ status: "settled", taskId, createdAt: pin.createdAt }, { elapsedMs }) }
                 }
             };

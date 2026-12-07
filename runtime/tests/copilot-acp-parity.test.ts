@@ -23,6 +23,7 @@ import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../
 import { didHandleAcpRoute } from "../src/xacpx/http.ts";
 import { resolveAcpPermissionResponse, XacpxSessionManager } from "../src/xacpx/manager.ts";
 import { startXacpxOrchestrationIpcServer } from "../src/xacpx/orchestration-ipc.ts";
+import { issueTestDelegationContext } from "./support/xacpx-ipc.ts";
 
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const COPILOT_MODEL = "gpt-5.3-codex";
@@ -428,7 +429,8 @@ test(
                 role: "worker",
                 task: "Inspect workspace",
                 cwd: workspace,
-                groupId
+                groupId,
+                executionContext: issueTestDelegationContext("copilot-root-1", workspace)
             });
             assert.equal(delegated.error, undefined);
             const taskId = (delegated.result as { taskId: string }).taskId;
@@ -502,7 +504,8 @@ test(
                 targetAgent: "explorer",
                 role: "explorer",
                 task: "WAIT_FOR_CANCEL",
-                cwd: workspace
+                cwd: workspace,
+                executionContext: issueTestDelegationContext("copilot-root-1", workspace)
             });
             const cancelTaskId = (cancelTask.result as { taskId: string }).taskId;
             await hangingTurnStarted;
@@ -612,7 +615,8 @@ test(
                 targetAgent: "worker",
                 role: "worker",
                 task: "TRIGGER_FAILURE",
-                cwd: workspace
+                cwd: workspace,
+                executionContext: issueTestDelegationContext("copilot-root-1", workspace)
             });
             const failingTaskId = (failingTask.result as { taskId: string }).taskId;
             const watchedFail = await sendIpcRequest(socketPath, "task.watch", {
@@ -704,7 +708,8 @@ for (const failCleanup of [false, true]) {
                     sourceHandle: coordinatorSession,
                     targetAgent: "worker",
                     cwd: root,
-                    task: "Fixture prompt"
+                    task: "Fixture prompt",
+                    executionContext: issueTestDelegationContext(coordinatorSession, realpathSync(root))
                 });
                 assert.equal(delegated.error, undefined);
                 const { taskId } = delegated.result as { taskId: string };
@@ -817,7 +822,8 @@ test("XACPX reports real ACP progress, distinguishes silence, and filters stuck 
             sourceHandle: coordinatorSession,
             targetAgent: "worker",
             cwd: root,
-            task: "Observe progress"
+            task: "Observe progress",
+            executionContext: issueTestDelegationContext(coordinatorSession, realpathSync(root))
         });
         assert.equal(delegated.error, undefined);
         const { taskId, workerSession } = delegated.result as {
@@ -947,7 +953,8 @@ test("unresponsive ACP prompt cancellation settles through transport cleanup", {
             sourceHandle: coordinatorSession,
             targetAgent: "worker",
             cwd: root,
-            task: "Never acknowledge cancellation"
+            task: "Never acknowledge cancellation",
+            executionContext: issueTestDelegationContext(coordinatorSession, realpathSync(root))
         });
         assert.equal(delegated.error, undefined);
         const { taskId, workerSession } = delegated.result as {

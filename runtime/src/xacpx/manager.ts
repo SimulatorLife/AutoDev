@@ -49,7 +49,6 @@ import { evaluateOrchestratorToolCall } from "@simulatorlife/autodev-runtime/age
 import { evaluateReadOnlyToolCall, isShellToolName } from "@simulatorlife/autodev-runtime/agents/read-only-policy";
 import { isDisabledNativeFileTool } from "@simulatorlife/autodev-runtime/hooks/file-surface";
 import { COOLDOWNS } from "@simulatorlife/autodev-runtime/router/cooldown";
-import { resolveCommandOnPath } from "../shared/executables.ts";
 import { classifyProviderFailure } from "@simulatorlife/autodev-runtime/router/events";
 import {
     AllocationAttemptRejected,
@@ -100,6 +99,7 @@ import {
 } from "../providers/opencli-role.ts";
 import { OpencliCommandError } from "../providers/opencli-turn.ts";
 import { didSettleWithin, rejectAfter } from "../shared/bounded-wait.ts";
+import { resolveCommandOnPath } from "../shared/executables.ts";
 import {
     ACP_EXECUTOR_FAILURE_REASONS,
     ACP_EXECUTOR_SETTLED,
@@ -821,12 +821,31 @@ Start the executor and wait until it is running. A child that cannot start
 turn instead of an unhandled event that would take the Runtime down.
 */
 async function defaultAcpTransportFactory(launch: AcpProviderLaunchSpec, receipt?: number, diagnostics?: number): Promise<AcpTransportConnection> {
+    const settleUnspawnedReceipt = (reason?: string): void => {
+        if (receipt === undefined) return;
+        try {
+            recordLeaseTransition(receipt, ACP_EXECUTOR_SETTLED);
+            appendExecutorDiagnostic(diagnostics, {
+                event: "settlement",
+                at: new Date().toISOString(),
+                outcome: "settled",
+                ...(reason !== undefined && { source: "acp" as const, reason })
+            });
+        } catch (receiptError) {
+            throw new AcpSessionCleanupFailure(new ExecutorCleanupFailure("receipt_write_failed"), {
+                stage: "transport",
+                kind: "rejected",
+                error: receiptError
+            });
+        }
+    };
     const resolvedExecutable = path.isAbsolute(launch.command)
         ? existsSync(launch.command)
             ? launch.command
             : null
         : resolveCommandOnPath(launch.command, launch.env ?? process.env);
     if (!resolvedExecutable) {
+        settleUnspawnedReceipt("executable_not_found");
         throw new ExecutorStartFailure(`ACP executor '${launch.command}' for provider '${launch.routingProvider}' is not installed.`);
     }
     if (receipt === undefined) {
@@ -894,20 +913,7 @@ async function defaultAcpTransportFactory(launch: AcpProviderLaunchSpec, receipt
     } catch (error) {
         // No supervisor was spawned and its launch gate never received a start
         // request. The Router still owns the original receipt descriptor.
-        try {
-            recordLeaseTransition(receipt, ACP_EXECUTOR_SETTLED);
-            appendExecutorDiagnostic(diagnostics, {
-                event: "settlement",
-                at: new Date().toISOString(),
-                outcome: "settled"
-            });
-        } catch (receiptError) {
-            throw new AcpSessionCleanupFailure(new ExecutorCleanupFailure("receipt_write_failed"), {
-                stage: "transport",
-                kind: "rejected",
-                error: receiptError
-            });
-        }
+        settleUnspawnedReceipt();
         throw new ExecutorStartFailure("ACP supervisor could not spawn.", {
             cause: error
         });

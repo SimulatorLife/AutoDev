@@ -325,12 +325,9 @@ export class PeerDelegationController {
         }
         const workspaceName = this.validateTarget(target, coordinatorSession, targetWorkspace, targetAlias);
         // An idempotent resend returned the existing record above, so its
-        // provenance is never replaced; a new request is attributed only from
-        // its own verified context, never from the reused target session.
-        const provenance =
-            parameters.executionContext === undefined
-                ? undefined
-                : this.deps.admitExecutionContext(parameters.executionContext, coordinatorSession, target.cwd);
+        // provenance is never replaced; every new request must carry its own
+        // gateway-signed context, never inherited from the reused target session.
+        const provenance = this.deps.admitExecutionContext(parameters.executionContext, coordinatorSession, target.cwd);
         const now = this.now().toISOString();
         const record: XacpxPeerRequestRecord = {
             requestId,
@@ -349,7 +346,7 @@ export class PeerDelegationController {
             status: "needs_confirmation",
             createdAt: now,
             updatedAt: now,
-            ...(provenance && { provenance })
+            provenance
         };
         this.targetSessions.set(requestId, target.sessionId);
         return this.upsert(record);

@@ -731,6 +731,88 @@ test("fresh repeated failures persist a blocker and fence reserved dispatches", 
     }
 });
 
+test("recoverable caller stops stay open and can reach verified completion after restart", () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-recovery-"));
+    const store = createChatgptGoalStore(root.path);
+    const { goalId } = store.set(BINDING_A, chatgptGoalSetInputSchema.parse({
+        ...setInput,
+        acceptanceCriteria: ["Implement and verify"],
+        requiredChecks: ["test", "typecheck"],
+        remainingWork: ["Resolve validation"]
+    }));
+    assert.ok(goalId);
+    const created = Date.parse(store.get(BINDING_A).goal!.createdAt);
+    const at = (offset: number) => new Date(created + offset).toISOString();
+    const workspaceRevision = "a".repeat(64);
+    const check = (name: string, outcome: "passed" | "failed", offset: number) =>
+        store.recordObservedCheck(BINDING_A, {
+            source: "gateway_command", name, outcome, startedAt: at(offset), observedAt: at(offset + 1),
+            workspaceRevision, expectedGoalId: goalId
+        });
+    check("typecheck", "passed", 10);
+    check("test", "failed", 20);
+    store.recordWorkspaceMutation(BINDING_A, { expectedGoalId: goalId, observedAt: at(30) });
+    const attemptedStop = chatgptGoalUpdateInputSchema.parse({
+        expectedRevision: 1, idempotencyKey: "recoverable-stop-0001", status: "blocked", stopCode: "external_blocker",
+        stopMessage: "Unrelated test failure and concurrent edits", progressPercent: 100
+    });
+    const rejected = store.update(BINDING_A, attemptedStop);
+    assert.equal(rejected.goalStatus, "open");
+    assert.match(rejected.recoveryRequired ?? "", /rerun stale or failed/u);
+    assert.deepEqual(store.update(BINDING_A, attemptedStop), rejected);
+    const restarted = createChatgptGoalStore(root.path);
+    const recovered = restarted.get(BINDING_A);
+    assert.equal(recovered.goal?.status, "open");
+    assert.equal(recovered.goal?.stopReason, null);
+    assert.equal(recovered.goal?.progressPercent, 99);
+    assert.equal(recovered.goal?.continuationRequest, "requested");
+    assert.deepEqual(recovered.goal?.remainingWork, ["Resolve validation"]);
+    const dispatch = restarted.beginContinuationDispatch(BINDING_A, {
+        expectedRevision: rejected.revision, mode: "user_confirmed", transportState: "user_confirmed_only"
+    });
+    assert.ok(dispatch.dispatched);
+    const claim = restarted.settleContinuationDispatch(BINDING_A, { dispatchId: dispatch.dispatchId, outcome: "claimed" });
+    assert.ok(claim.settlementToken);
+    assert.ok(restarted.settleContinuationDispatch(BINDING_A, {
+        dispatchId: dispatch.dispatchId, outcome: "acknowledged", settlementToken: claim.settlementToken
+    }).settled);
+    check("typecheck", "passed", 40);
+    check("test", "passed", 50);
+    const completed = restarted.update(BINDING_A, chatgptGoalUpdateInputSchema.parse({
+        expectedRevision: dispatch.revision, idempotencyKey: "recovered-completion-0001", status: "completion_requested",
+        remainingWork: [], evidence: ["Corrected failure and reran checks"]
+    }), { hasActiveWork: false, workspaceRevisions: { [workspaceExclusionKey(undefined)]: workspaceRevision } });
+    assert.equal(completed.goalStatus, "completed");
+    assert.equal(restarted.get(BINDING_A).goal?.progressPercent, 100);
+    assert.equal(restarted.get(BINDING_A).goal?.stopReason?.code, "completed_verified");
+});
+
+test("goal-owned corrective edits reset the failure streak, not duplicate or unrelated mutations", () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-remediation-"));
+    const store = createChatgptGoalStore(root.path);
+    const { goalId } = store.set(BINDING_A, setInput);
+    assert.ok(goalId);
+    const created = Date.parse(store.get(BINDING_A).goal!.createdAt);
+    const at = (offset: number) => new Date(created + offset).toISOString();
+    const fail = (offset: number) => store.recordObservedCheck(BINDING_A, {
+        source: "gateway_command", name: "test", outcome: "failed", observedAt: at(offset)
+    });
+    const signature = "a".repeat(64);
+    fail(10);
+    fail(20);
+    store.recordWorkspaceMutation(BINDING_A, { observedAt: at(21) });
+    assert.equal(store.get(BINDING_A).goal?.observedUsage.consecutiveFailures, 2);
+    store.recordWorkspaceMutation(BINDING_A, { expectedGoalId: goalId, observedAt: at(22), observedProgress: signature });
+    assert.equal(store.get(BINDING_A).goal?.observedUsage.consecutiveFailures, 0);
+    fail(30);
+    store.recordWorkspaceMutation(BINDING_A, { expectedGoalId: goalId, observedAt: at(31), observedProgress: signature });
+    assert.equal(store.get(BINDING_A).goal?.observedUsage.consecutiveFailures, 1);
+    fail(40);
+    fail(50);
+    assert.equal(store.get(BINDING_A).goal?.status, "blocked");
+    assert.equal(store.get(BINDING_A).goal?.stopReason?.code, "repeated_failures");
+});
+
 test("a widget claim cannot submit after the goal's active wall-time budget", () => {
     using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-wall-budget-"));
     const store = createChatgptGoalStore(path.join(root.path, "goals"));
@@ -1298,6 +1380,12 @@ test("durable goal lifecycle is conversation-and-workspace scoped and revision-i
         expectedRevision: 1,
         idempotencyKey: "update-goal-key-0001",
         status: "blocked",
+        stopCode: "human_input_or_approval_required",
+        blockerEvidence: {
+            kind: "human_approval",
+            attemptedRecovery: "Checked available permissions",
+            requiredAction: "Operator must approve the requested operation"
+        },
         progressPercent: 40,
         progressSummary: "Waiting for approval",
         evidence: ["Approval requested"],

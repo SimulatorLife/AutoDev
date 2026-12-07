@@ -234,6 +234,7 @@ export class RouterIngress {
     private active: Generation | null = null;
     private readonly serialized = createSerialQueue();
     private readonly readinessTimeoutMs: number;
+    private readonly healthProbeTimeoutMs: number;
     private readonly retirementDrainTimeoutMs: number;
     private readonly executionDrainCeilingMs: number;
     private readonly onEvent: (event: RouterIngressEvent) => void;
@@ -242,6 +243,7 @@ export class RouterIngress {
 
     constructor(options: RouterIngressOptions = {}) {
         this.readinessTimeoutMs = options.readinessTimeoutMs ?? 5000;
+        this.healthProbeTimeoutMs = options.readinessTimeoutMs ?? 10_000;
         this.retirementDrainTimeoutMs = options.retirementDrainTimeoutMs ?? DEFAULT_RETIREMENT_DRAIN_TIMEOUT_MS;
         if (
             !Number.isSafeInteger(this.retirementDrainTimeoutMs) ||
@@ -356,7 +358,7 @@ export class RouterIngress {
         });
     }
 
-    private probeReadiness(endpoint: RouterGenerationEndpoint): Promise<boolean> {
+    private probeReadiness(endpoint: RouterGenerationEndpoint, timeoutMs = this.readinessTimeoutMs): Promise<boolean> {
         return new Promise<boolean>((resolve) => {
             const probe = httpRequest(
                 {
@@ -365,7 +367,7 @@ export class RouterIngress {
                     path: "/health/readiness",
                     method: "GET",
                     headers: { accept: "application/json", connection: "close" },
-                    timeout: this.readinessTimeoutMs
+                    timeout: timeoutMs
                 },
                 (response) => {
                     const chunks: Buffer[] = [];
@@ -736,10 +738,10 @@ export class RouterIngress {
         }
     }
 
-    async probeGenerationReadiness(generationId: string): Promise<boolean> {
+    async probeGenerationReadiness(generationId: string, timeoutMs?: number): Promise<boolean> {
         const generation = this.generations.get(generationId);
         if (!generation || generation.state !== "active") return false;
-        return this.probeReadiness(generation.endpoint);
+        return this.probeReadiness(generation.endpoint, timeoutMs ?? this.healthProbeTimeoutMs);
     }
 
     /**

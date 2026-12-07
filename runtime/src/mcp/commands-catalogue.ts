@@ -570,7 +570,23 @@ export const commandResultSchema = z.strictObject({
     inputObservationDiagnostics: z.array(commandInputObservationDiagnosticsSchema).max(2).optional(),
     cleanupVerified: z.boolean().optional(),
     workspaceMayHaveChanged: z.boolean().optional(),
-    settledAt: z.iso.datetime().optional()
+    settledAt: z.iso.datetime().optional(),
+    /**
+  Stable native task identifier for a hosted command execution, carried on both
+  `running` receipts and the matching settled result so hosted clients that drop
+  `_meta` can verify rejoin identity.
+  */
+    executionId: z.string().min(1).max(128).optional(),
+    /**
+  Bounded live progress summary while `status === "running"` (elapsed time,
+  captured byte counts, last activity, subprocess diagnostics, and output tail).
+  */
+    progress: z.string().max(1500).optional(),
+    /**
+  Approved execution deadline in milliseconds when reported on a `running`
+  hosted receipt.
+  */
+    deadlineMs: z.number().int().positive().optional()
 });
 export type CommandResult = z.infer<typeof commandResultSchema>;
 

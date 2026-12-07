@@ -54,6 +54,7 @@ import {
 import { ACP_EXECUTOR_SETTLED, ExecutorCleanupFailure } from "../src/xacpx/executor-supervisor.ts";
 import { XacpxSessionManager } from "../src/xacpx/manager.ts";
 import { startXacpxOrchestrationIpcServer } from "../src/xacpx/orchestration-ipc.ts";
+import { issueTestDelegationContext } from "./support/xacpx-ipc.ts";
 
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 if (process.env.CODEX_HOME) {
@@ -308,7 +309,8 @@ test("mid-turn Antigravity quota banner cools provider, preserves partial output
             sourceHandle: coordinatorSession,
             targetAgent: "explorer",
             cwd: root,
-            task: "inspect repo"
+            task: "inspect repo",
+            executionContext: issueTestDelegationContext(coordinatorSession, root)
         });
         const firstWatch = await rpcOk<{ task: { status: string; resultText: string; summary: string } }>(socketPath, "task.watch", {
             coordinatorSession,
@@ -334,7 +336,8 @@ test("mid-turn Antigravity quota banner cools provider, preserves partial output
             sourceHandle: coordinatorSession,
             targetAgent: "explorer",
             cwd: root,
-            task: "retry on eligible provider"
+            task: "retry on eligible provider",
+            executionContext: issueTestDelegationContext(coordinatorSession, root)
         });
         const secondWatch = await rpcOk<{ task: { status: string; resultText: string; summary: string } }>(socketPath, "task.watch", {
             coordinatorSession,
@@ -388,7 +391,8 @@ test("delegated turns report running worker operations until their turn settles"
             sourceHandle: coordinatorSession,
             targetAgent: "explorer",
             cwd: root,
-            task: "hold until released"
+            task: "hold until released",
+            executionContext: issueTestDelegationContext(coordinatorSession, root)
         });
         assert.deepEqual(reported, [1]);
         release.resolve();
@@ -635,7 +639,8 @@ test("scoped autonomous recovery isolates unresolved paths, preserves healthy pe
             sourceHandle: coord,
             targetAgent: "worker",
             cwd: packageB,
-            task: "ESTABLISH_B"
+            task: "ESTABLISH_B",
+            executionContext: issueTestDelegationContext(coord, root)
         });
         const healthyWatch = await rpcOk<{ task: { status: string } }>(socketPath, "task.watch", {
             coordinatorSession: coord,
@@ -650,7 +655,8 @@ test("scoped autonomous recovery isolates unresolved paths, preserves healthy pe
             targetAgent: "worker",
             cwd: packageA,
             parallel: true,
-            task: "FAIL_CLEANUP_A"
+            task: "FAIL_CLEANUP_A",
+            executionContext: issueTestDelegationContext(coord, root)
         });
         const brokenWatch = await rpcOk<{ task: { status: string } }>(socketPath, "task.watch", {
             coordinatorSession: coord,
@@ -664,7 +670,8 @@ test("scoped autonomous recovery isolates unresolved paths, preserves healthy pe
             sourceHandle: coord,
             targetAgent: "worker",
             cwd: packageA,
-            task: "MUST_BLOCK_A"
+            task: "MUST_BLOCK_A",
+            executionContext: issueTestDelegationContext(coord, root)
         });
         assert.equal(blockedA.error?.code, "ORCHESTRATION_RECOVERY_REQUIRED");
         assert.match(blockedA.error?.message ?? "", /pkg-a/u);
@@ -683,7 +690,8 @@ test("scoped autonomous recovery isolates unresolved paths, preserves healthy pe
             sourceHandle: otherCoord,
             targetAgent: "explorer",
             cwd: packageA,
-            task: "OTHER_CONVERSATION"
+            task: "OTHER_CONVERSATION",
+            executionContext: issueTestDelegationContext(otherCoord, root)
         });
         const otherWatch = await rpcOk<{ task: { status: string } }>(socketPath, "task.watch", {
             coordinatorSession: otherCoord,
@@ -722,7 +730,8 @@ test("scoped autonomous recovery isolates unresolved paths, preserves healthy pe
             sourceHandle: coord,
             targetAgent: "worker",
             cwd: packageA,
-            task: "UNBLOCKED_A"
+            task: "UNBLOCKED_A",
+            executionContext: issueTestDelegationContext(coord, root)
         });
         const unblockedWatch = await rpcOk<{ task: { status: string } }>(socketPath, "task.watch", {
             coordinatorSession: coord,
@@ -1251,7 +1260,8 @@ test("XACPX OpenCLI settled failures do not quarantine and unsettled OpenCLI tur
             sourceHandle: coord,
             targetAgent: "github-worker",
             cwd: root,
-            task: "first opencli turn"
+            task: "first opencli turn",
+            executionContext: issueTestDelegationContext(coord, root)
         });
         const w1 = await rpcOk<{ task: { status: string } }>(socketPath, "task.watch", {
             coordinatorSession: coord,
@@ -1268,7 +1278,8 @@ test("XACPX OpenCLI settled failures do not quarantine and unsettled OpenCLI tur
             sourceHandle: coord,
             targetAgent: "github-worker",
             cwd: root,
-            task: "disconnect opencli turn"
+            task: "disconnect opencli turn",
+            executionContext: issueTestDelegationContext(coord, root)
         });
         const w2 = await rpcOk<{ task: { status: string } }>(socketPath, "task.watch", {
             coordinatorSession: coord,
@@ -1283,7 +1294,8 @@ test("XACPX OpenCLI settled failures do not quarantine and unsettled OpenCLI tur
             sourceHandle: coord,
             targetAgent: "github-worker",
             cwd: root,
-            task: "blocked while running"
+            task: "blocked while running",
+            executionContext: issueTestDelegationContext(coord, root)
         });
         assert.equal(blocked.error?.code, "ORCHESTRATION_RECOVERY_REQUIRED");
 
@@ -1294,7 +1306,8 @@ test("XACPX OpenCLI settled failures do not quarantine and unsettled OpenCLI tur
             sourceHandle: coord,
             targetAgent: "github-worker",
             cwd: root,
-            task: "recovered opencli turn"
+            task: "recovered opencli turn",
+            executionContext: issueTestDelegationContext(coord, root)
         });
         const w3 = await rpcOk<{ task: { status: string; resultText: string } }>(socketPath, "task.watch", {
             coordinatorSession: coord,
@@ -1541,4 +1554,60 @@ rl.on("line", (line) => {
     const activeBody = (await activeRes.json()) as { result?: { isError?: boolean; content?: Array<{ text?: string }> } };
     assert.equal(activeBody.result?.isError, true);
     assert.match(activeBody.result?.content?.[0]?.text ?? "", /ORCHESTRATION_UNAVAILABLE/u);
+});
+
+test("missing ACP executable settles its pre-spawn recovery ticket without blocking the coordinator", async () => {
+    const root = makeTemporaryRoot("autodev-missing-acp-bin-");
+    const emptyBinDir = path.join(root, "empty-bin");
+    mkdirSync(emptyBinDir, { recursive: true });
+    const journalDirectory = path.join(root, "journal");
+    const socketPath = path.join(root, "ipc.sock");
+    const policy = makeSubagentPolicy(["copilot"]);
+    COOLDOWNS.clear("copilot");
+    const previousPath = process.env.PATH;
+    const previousCopilotBin = process.env.AUTODEV_COPILOT_BIN;
+    process.env.PATH = emptyBinDir;
+    delete process.env.AUTODEV_COPILOT_BIN;
+    const manager = new XacpxSessionManager({ policy });
+    const ipc = await startXacpxOrchestrationIpcServer({
+        socketPath,
+        manager,
+        authorizedWorkspaceRoot: root,
+        coordinatorJournalDirectory: journalDirectory,
+        repositoryRoot: REPO_ROOT
+    });
+    try {
+        const coordinatorSession = "coord-missing-bin";
+        await rpcOk(socketPath, "coordinator.register_external", {
+            coordinatorSession,
+            workspace: root
+        });
+        const created = await rpcOk<{ taskId: string }>(socketPath, "delegate.request", {
+            sourceHandle: coordinatorSession,
+            targetAgent: "explorer",
+            cwd: root,
+            task: "verify missing executable settles recovery ticket",
+            executionContext: issueTestDelegationContext(coordinatorSession, root)
+        });
+        const watched = await rpcOk<{ task: { status: string; summary: string } }>(socketPath, "task.watch", {
+            coordinatorSession,
+            taskId: created.taskId,
+            timeoutMs: 5000
+        });
+        assert.equal(watched.task.status, "failed");
+        assert.match(watched.task.summary, /not installed/u);
+        assert.equal(manager.hasUncertainCoordinatorCleanup(coordinatorSession), false);
+    } finally {
+        if (previousPath === undefined) delete process.env.PATH;
+        else process.env.PATH = previousPath;
+        if (previousCopilotBin === undefined) delete process.env.AUTODEV_COPILOT_BIN;
+        else process.env.AUTODEV_COPILOT_BIN = previousCopilotBin;
+        await ipc.close();
+        await manager.closeAllSessions();
+        COOLDOWNS.clear("copilot");
+    }
+    const summaries = listCoordinatorJournals(journalDirectory);
+    assert.equal(summaries.length, 1);
+    assert.equal(summaries[0]?.recoveryState, "none");
+    assert.deepEqual(summaries[0]?.blockingScopes, []);
 });

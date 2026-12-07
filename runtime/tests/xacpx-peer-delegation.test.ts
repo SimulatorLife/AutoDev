@@ -28,6 +28,7 @@ import { mcpGatewayAuthPaths } from "../src/platform/mcp-gateway-service.ts";
 import { checkGatewayXacpx } from "../src/platform/mcp-gateway-task-listing.ts";
 import { RouterIngress } from "../src/router/ingress.ts";
 import { XacpxOrchestrationSocketRouter } from "../src/router/xacpx-ipc-proxy.ts";
+import { EXECUTION_CONTEXT_META_KEY } from "../src/shared/execution-context.ts";
 import { privateWrite } from "../src/shared/private-service-files.ts";
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
 import {
@@ -45,7 +46,7 @@ import { ExecutorCleanupFailure } from "../src/xacpx/executor-supervisor.ts";
 import { XacpxSessionManager } from "../src/xacpx/manager.ts";
 import { startXacpxOrchestrationIpcServer, type XacpxPeerRequestRecord, type XacpxPeerWatchResult } from "../src/xacpx/orchestration-ipc.ts";
 import { boundPeerResult, sanitizePeerCompletionError } from "../src/xacpx/peer-delegation.ts";
-import { createScriptedAcpManager, rpcOk, sendIpc } from "./support/xacpx-ipc.ts";
+import { createScriptedAcpManager, issueTestDelegationContext, rpcOk, sendIpc } from "./support/xacpx-ipc.ts";
 
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 ensureLocalAdmission(process.env.CODEX_HOME!);
@@ -68,7 +69,8 @@ async function spawnWorker(
         sourceHandle: coordinatorSession,
         targetAgent: role,
         cwd,
-        task: "init worker"
+        task: "init worker",
+        executionContext: issueTestDelegationContext(coordinatorSession, cwd)
     });
     const watched = await rpcOk<{ status: string; task: { status: string } }>(socketPath, "task.watch", {
         coordinatorSession,
@@ -151,13 +153,15 @@ test("[host] real upstream xacpx mcp-stdio exercises all seven peer RPC methods 
         assert.match(listed.get("peer_delegate")?.description ?? "", /prefer the unique sessionAlias/u);
 
         // Spawn a child worker through delegate_request + task_watch.
+        const signedMeta = () => ({ [EXECUTION_CONTEXT_META_KEY]: issueTestDelegationContext(coordinatorSession, workspace) });
         const delegated = await client.callTool({
             name: "delegate_request",
             arguments: {
                 targetAgent: "explorer",
                 task: "Initial worker warmup",
                 workingDirectory: workspace
-            }
+            },
+            _meta: signedMeta()
         });
         assert.notEqual(delegated.isError, true, JSON.stringify(delegated));
         const taskId = (delegated.structuredContent as { taskId: string }).taskId;
@@ -193,7 +197,8 @@ test("[host] real upstream xacpx mcp-stdio exercises all seven peer RPC methods 
                 targetWorkspace: targetWorker.workspace,
                 task: "COMPUTE_PEER_ANSWER",
                 requestId: "peer-req-1"
-            }
+            },
+            _meta: signedMeta()
         });
         assert.notEqual(created.isError, true, JSON.stringify(created));
         const createdRecord = created.structuredContent as XacpxPeerRequestRecord;
@@ -274,7 +279,8 @@ test("[host] real upstream xacpx mcp-stdio exercises all seven peer RPC methods 
                 targetAlias: targetWorker.sessionAlias,
                 task: "WITHDRAW_BEFORE_APPROVE",
                 requestId: "peer-req-withdraw"
-            }
+            },
+            _meta: signedMeta()
         });
         assert.notEqual(withdrawnCreate.isError, true);
         const scopeActivity = () =>
@@ -304,7 +310,8 @@ test("[host] real upstream xacpx mcp-stdio exercises all seven peer RPC methods 
                 targetAlias: targetWorker.sessionAlias,
                 task: "WAIT_FOR_CANCEL",
                 requestId: "peer-req-cancel"
-            }
+            },
+            _meta: signedMeta()
         });
         assert.notEqual(runningCreate.isError, true);
         const runningApprove = await client.callTool({
@@ -444,7 +451,8 @@ test("peer RPC enforces coordinator/worker authorization, isolation, queueing, b
             targetAlias: workerB.workerSession,
             task: "QUEUED_PEER_TASK",
             requestId: "req-a-to-b",
-            coordinatorSession: "coord-a"
+            coordinatorSession: "coord-a",
+            executionContext: issueTestDelegationContext("coord-a", root)
         });
         assert.equal(created.status, "needs_confirmation");
 
@@ -588,7 +596,8 @@ test("peer RPC enforces coordinator/worker authorization, isolation, queueing, b
             targetAlias: workerB.workerSession,
             task: "LARGE_PEER_OUTPUT",
             requestId: "req-large",
-            coordinatorSession: "coord-a"
+            coordinatorSession: "coord-a",
+            executionContext: issueTestDelegationContext("coord-a", root)
         });
         await rpcOk(socketPath, "peer.approve", {
             requestId: "req-large",
@@ -609,7 +618,8 @@ test("peer RPC enforces coordinator/worker authorization, isolation, queueing, b
             targetAlias: workerB.workerSession,
             task: "FAIL_PEER_TASK",
             requestId: "req-fail",
-            coordinatorSession: "coord-a"
+            coordinatorSession: "coord-a",
+            executionContext: issueTestDelegationContext("coord-a", root)
         });
         await rpcOk(socketPath, "peer.approve", {
             requestId: "req-fail",
@@ -732,7 +742,8 @@ test("peer coordinator affinity pins all seven peer RPCs to the owning worker ge
             targetAlias: workerB.workerSession,
             task: "GEN1_PEER",
             requestId: "req-cutover-1",
-            coordinatorSession: "coord-gen1"
+            coordinatorSession: "coord-gen1",
+            executionContext: issueTestDelegationContext("coord-gen1", root)
         });
         assert.equal(request1.status, "needs_confirmation");
 
@@ -741,7 +752,8 @@ test("peer coordinator affinity pins all seven peer RPCs to the owning worker ge
             targetAlias: workerB.workerSession,
             task: "GEN1_PEER_CANCEL",
             requestId: "req-cutover-2",
-            coordinatorSession: "coord-gen1"
+            coordinatorSession: "coord-gen1",
+            executionContext: issueTestDelegationContext("coord-gen1", root)
         });
         assert.equal(request2.status, "needs_confirmation");
 
@@ -808,7 +820,8 @@ test("peer coordinator affinity pins all seven peer RPCs to the owning worker ge
             targetAlias: workerB.workerSession,
             task: "GEN1_LOST",
             requestId: "req-lost-1",
-            coordinatorSession: "coord-gen1"
+            coordinatorSession: "coord-gen1",
+            executionContext: issueTestDelegationContext("coord-gen1", root)
         });
         assert.equal(request3.status, "needs_confirmation");
 
@@ -1016,7 +1029,8 @@ test("coordinator journal preserves completed work across IPC worker restart and
             originatorAlias: coordinatorSession,
             targetAlias: first.workerSession,
             task: "unapproved work",
-            requestId: "pending-peer"
+            requestId: "pending-peer",
+            executionContext: issueTestDelegationContext(coordinatorSession, workspace)
         });
         assert.equal(peer.status, "needs_confirmation");
         await ipc.close();
@@ -1066,7 +1080,8 @@ test("coordinator journal preserves completed work across IPC worker restart and
             sourceHandle: coordinatorSession,
             targetAgent: "explorer",
             cwd: workspace,
-            task: "must not execute"
+            task: "must not execute",
+            executionContext: issueTestDelegationContext(coordinatorSession, workspace)
         });
         assert.equal(deniedTerminal.error?.code, "ORCHESTRATION_RECOVERY_REQUIRED");
         await ipc.close();
@@ -1093,7 +1108,8 @@ test("coordinator journal preserves completed work across IPC worker restart and
             sourceHandle: coordinatorSession,
             targetAgent: "explorer",
             cwd: workspace,
-            task: "must not execute"
+            task: "must not execute",
+            executionContext: issueTestDelegationContext(coordinatorSession, workspace)
         });
         assert.equal(denied.error?.code, "ORCHESTRATION_RECOVERY_REQUIRED");
         assert.equal(prompts, 2);
@@ -1376,7 +1392,8 @@ test("[host] independent ACP supervisor settles after broker death and restores 
                 sourceHandle: coordinatorSession,
                 targetAgent: "explorer",
                 cwd: root,
-                task: "fresh only"
+                task: "fresh only",
+                executionContext: issueTestDelegationContext(coordinatorSession, root)
             });
         assert.equal((await delegate()).error?.code, "ORCHESTRATION_RECOVERY_REQUIRED");
         const inspection = ipc.operatorRecovery({
@@ -1517,7 +1534,8 @@ test("settled ephemeral and failed persistent turns publish clean checkpoints be
                 targetAgent: "explorer",
                 cwd: root,
                 task: "settled fixture",
-                parallel: scenario.parallel
+                parallel: scenario.parallel,
+                executionContext: issueTestDelegationContext(coordinatorSession, root)
             });
             const watched = await rpcOk<{ task: { status: string } }>(socketPath, "task.watch", {
                 coordinatorSession,
@@ -1573,7 +1591,8 @@ test("shutdown checkpoints idle coordinators independently of unsettled work in 
             sourceHandle: "busy",
             targetAgent: "explorer",
             cwd: root,
-            task: "HOLD_SHUTDOWN_FIXTURE"
+            task: "HOLD_SHUTDOWN_FIXTURE",
+            executionContext: issueTestDelegationContext("busy", root)
         });
         await started.promise;
         const closing = ipc.close();
@@ -1629,7 +1648,8 @@ test("sequential delegation reuses only an idle persistent worker in the same co
             targetAgent: "explorer",
             cwd,
             task,
-            parallel: isParallel
+            parallel: isParallel,
+            executionContext: issueTestDelegationContext(coordinatorSession, root)
         });
     const watch = (coordinatorSession: string, taskId: string) =>
         rpcOk<{ status: string; task: { status: string; resultText: string } }>(socketPath, "task.watch", {
@@ -1742,7 +1762,8 @@ test("recovered receipt-aware coordinator requires exact trusted attestation and
                 sourceHandle: coordinatorSession,
                 targetAgent: "explorer",
                 cwd: root,
-                task: "new work"
+                task: "new work",
+                executionContext: issueTestDelegationContext(coordinatorSession, root)
             });
         assert.equal((await delegate()).error?.code, "ORCHESTRATION_RECOVERY_REQUIRED");
         type Report = {
@@ -1925,7 +1946,8 @@ for (const scenario of ["startup-rejected", "live-close"] as const) {
                 targetAgent: "explorer",
                 cwd: root,
                 parallel: true,
-                task: "Fresh work only"
+                task: "Fresh work only",
+                executionContext: issueTestDelegationContext(coordinatorSession, root)
             });
         const watch = (taskId: string) =>
             rpcOk<{ task: { status: string; resultText: string } }>(socketPath, "task.watch", { coordinatorSession, taskId, timeoutMs: 5000 });

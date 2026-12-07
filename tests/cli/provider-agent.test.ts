@@ -1121,6 +1121,28 @@ test("provider-agent forwards Runtime termination to Codex and waits for its exi
     assert.equal(output, "143");
 });
 
+test("provider-agent retains ownership through repeated termination signals until Codex exits", () => {
+    const modulePath = fileURLToPath(new URL("../../runtime/src/cli/provider-agent.ts", import.meta.url));
+    const moduleUrl = pathToFileURL(modulePath).href;
+    // The child initiates the first signal only after installing its handler,
+    // then sends a second signal while deliberately delaying its own exit.
+    const childScript = [
+        "const keepAlive = setInterval(() => {}, 1000);",
+        "process.once('SIGTERM', () => {",
+        "    process.kill(process.ppid, 'SIGTERM');",
+        "    setTimeout(() => { clearInterval(keepAlive); process.stdout.write('child settled\\n'); }, 150);",
+        "});",
+        "process.kill(process.ppid, 'SIGTERM');"
+    ].join("\n");
+    const script = [
+        `import { runCodex } from ${JSON.stringify(moduleUrl)};`,
+        `const result = await runCodex(process.execPath, ['-e', ${JSON.stringify(childScript)}], process.env, false);`,
+        "process.stdout.write(String(result));"
+    ].join("\n");
+    const output = execFileSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8", timeout: 10_000 });
+    assert.equal(output, "child settled\n143");
+});
+
 test("provider agent rejects obsolete provider selection and invalid roles", () => {
     const f = fixture();
     try {
