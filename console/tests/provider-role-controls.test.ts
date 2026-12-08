@@ -204,9 +204,29 @@ test("ProviderRoleControls renders placeholder when model does not support reaso
         })
     );
 
-    // antigravity orchestrator role has model=null and no supported levels
+    // antigravity orchestrator role has model=null (Auto) and no supported levels
     assert.match(markup, /data-role-effort-placeholder="antigravity-gemini-orchestrator"/);
-    assert.ok(markup.includes(`>${NOT_OBSERVED_LABEL}</span>`));
+    assert.ok(markup.includes(">Auto</span>"));
+
+    // An explicit model whose reasoning levels are unobserved still renders Not observed.
+    const unobservedModelMarkup = renderToStaticMarkup(
+        React.createElement(ProviderRoleControls, {
+            subagentLayout: "hierarchical",
+            provider: {
+                ...mockAgyProvider,
+                roles: {
+                    ...mockAgyProvider.roles,
+                    orchestrator: {
+                        ...mockAgyProvider.roles.orchestrator,
+                        model: "gemini-unobserved"
+                    }
+                }
+            },
+            modelDiscovery: mockDiscovery,
+            returnTo: "/providers"
+        })
+    );
+    assert.ok(unobservedModelMarkup.includes(`>${NOT_OBSERVED_LABEL}</span>`));
 });
 
 test("ProviderRoleControls renders fixed indicator for Antigravity model slug suffix", () => {
@@ -770,4 +790,87 @@ test("POST /api/providers/[provider]/agents/[role] refuses forms it did not rend
     });
     const refused = await postAgentModel(crossOrigin, parameters);
     assert.match(refused.headers.get("location") ?? "", /control=failed/u);
+});
+
+test("ProviderRoleControls renders Auto for unset priority and Auto effort placeholder when model is Auto", () => {
+    const html = renderToStaticMarkup(
+        React.createElement(ProviderRoleControls, {
+            subagentLayout: "hierarchical",
+            provider: {
+                ...mockClaudeProvider,
+                roles: {
+                    ...mockClaudeProvider.roles,
+                    subagent: {
+                        ...mockClaudeProvider.roles.subagent,
+                        priority: "auto",
+                        model: null,
+                        reasoningEffort: null,
+                        effectiveReasoningEffort: null,
+                        supportedReasoningLevels: []
+                    }
+                }
+            },
+            modelDiscovery: mockDiscovery,
+            returnTo: "/providers"
+        })
+    );
+    const form = roleForm(html, "claude", "subagent");
+    assert.match(form, /<option value="auto" selected="">Auto<\/option>/u);
+    assert.match(form, /data-role-effort-placeholder="claude-subagent"[^>]*>Auto<\/span>/u);
+});
+
+test("POST /api/providers/[provider]/roles/[role] accepts auto priority and clears reasoningEffort when model is switched to Auto", async () => {
+    const previousFetch = fetch;
+    const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
+    process.env.AUTODEV_CONTROL_API_TOKEN = "p".repeat(64);
+    let capturedBody: Record<string, unknown> | null = null;
+    Reflect.set(globalThis, "fetch", (async (_url: unknown, init?: RequestInit) => {
+        capturedBody = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        return Response.json(
+            {
+                schema: "autodev-control-provider-role-v3",
+                provider: "claude",
+                role: "subagent",
+                priority: "auto",
+                model: null,
+                reasoningEffort: null,
+                effectiveReasoningEffort: null,
+                reasoningEffortInForce: true,
+                supportedReasoningLevels: [],
+                previous: null,
+                actor: "operator",
+                reconciliation: providerReconciliation
+            },
+            { status: 200 }
+        );
+    }) as typeof fetch);
+    try {
+        const request = new NextRequest("http://127.0.0.1:3000/api/providers/claude/roles/subagent", {
+            method: "POST",
+            headers: {
+                host: "127.0.0.1:3000",
+                origin: "http://127.0.0.1:3000",
+                "sec-fetch-site": "same-origin",
+                "content-type": "application/x-www-form-urlencoded"
+            },
+            body: new URLSearchParams({
+                provider: "claude",
+                role: "subagent",
+                priority: "auto",
+                model: "",
+                reasoningEffort: "high",
+                returnTo: "/providers"
+            }).toString()
+        });
+        const response = await POST(request, {
+            params: Promise.resolve({ provider: "claude", role: "subagent" })
+        });
+        assert.equal(response.status, 303);
+        assert.equal(response.headers.get("location"), "/providers");
+        assert.deepEqual(capturedBody, { priority: "auto", model: null, reasoningEffort: null });
+    } finally {
+        Reflect.set(globalThis, "fetch", previousFetch);
+        if (previousToken === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;
+        else process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;
+    }
 });

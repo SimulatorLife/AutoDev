@@ -10299,7 +10299,6 @@ const PROVIDERS_FIXTURE: ControlApiProvidersResponse = {
             agentLimits: { perSession: 3, acrossSessions: 8 },
             agentModels: [],
             route: {
-                pattern: "^(sonnet|claude-[a-z0-9-]*[a-z0-9])$",
                 baseUrl: "http://127.0.0.1:4000/v1",
                 healthUrl: "http://127.0.0.1:4000/health/liveliness"
             },
@@ -10391,7 +10390,6 @@ const PROVIDERS_FIXTURE: ControlApiProvidersResponse = {
             agentLimits: { perSession: null, acrossSessions: null },
             agentModels: [],
             route: {
-                pattern: "^gpt-.*$",
                 baseUrl: "https://chatgpt.com/backend-api/codex",
                 healthUrl: null
             },
@@ -12778,7 +12776,6 @@ test("ProviderDetailView reads an absent provider route without throwing", async
     const noHealthUrl = render({
         ...PROVIDERS_FIXTURE.providers[0]!,
         route: {
-            pattern: "^sonnet$",
             baseUrl: "http://127.0.0.1:4000/v1",
             healthUrl: null
         }

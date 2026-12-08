@@ -12,8 +12,6 @@ import { InMemorySpanExporter } from "@opentelemetry/sdk-trace";
 
 import { ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
 import { COOLDOWNS } from "../src/router/cooldown/index.ts";
-import { RoutingPolicy } from "../src/router/routing.ts";
-import { ROUTING_POLICY } from "../src/router/routing-state.ts";
 import {
     flushTelemetryMetrics,
     METRIC_AGENT_LAUNCHES,
@@ -24,6 +22,7 @@ import {
 import { ExecutorCleanupFailure, ExecutorStartFailure } from "../src/xacpx/executor-supervisor.ts";
 import { AcpSessionCleanupFailure, XacpxSessionManager } from "../src/xacpx/manager.ts";
 import { startXacpxOrchestrationIpcServer } from "../src/xacpx/orchestration-ipc.ts";
+import { createSeededRoutingPolicy } from "./support/xacpx-ipc.ts";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
 
@@ -117,6 +116,7 @@ async function withIsolatedAdmissionHome(run: () => Promise<void>): Promise<void
 test("a root launch reaches each stage once, and a follow-up turn on its live executor is not another launch", async () => {
     await withIsolatedAdmissionHome(async () => {
         const manager = new XacpxSessionManager({
+            policy: createSeededRoutingPolicy(),
             acpTransportFactory: () => ({ target: answeringAgent() })
         });
         try {
@@ -139,6 +139,7 @@ test("a root launch reaches each stage once, and a follow-up turn on its live ex
 test("a child whose executor never starts is admitted and failed before start, with no work outcome", async () => {
     await withIsolatedAdmissionHome(async () => {
         const manager = new XacpxSessionManager({
+            policy: createSeededRoutingPolicy(),
             acpTransportFactory: () => {
                 throw new Error("ACP executor is not installed.");
             }
@@ -165,7 +166,7 @@ test("a child whose executor never starts is admitted and failed before start, w
 for (const settled of [true, false]) {
     test(`transport startup diagnostics distinguish ${settled ? "settled rejection" : "failed cleanup"}`, async () => {
         await withIsolatedAdmissionHome(async () => {
-            const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} });
+            const policy = createSeededRoutingPolicy({});
             for (const provider of policy.providerIds()) {
                 policy.setProviderAssignment(provider, "subagent", {
                     priority: provider === "codex" ? 1 : provider === "claude" ? 2 : "disabled",
@@ -299,6 +300,7 @@ test("a configuration-stage rejection names the setting the adapter would not ap
     await withIsolatedAdmissionHome(async () => {
         // The adapter offers a model list without the allocated model.
         const manager = new XacpxSessionManager({
+            policy: createSeededRoutingPolicy(),
             acpTransportFactory: () => ({
                 target: new AgentApp({ name: "model-less-agent" })
                     .onRequest(AGENT_METHODS.initialize, async () => ({ protocolVersion: PROTOCOL_VERSION }))

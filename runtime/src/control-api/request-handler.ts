@@ -208,7 +208,7 @@ import { didHandleWorkspaceVisualPlaytestTargetRequest } from "./workspace-visua
 export type { GithubWorkflowsViewOptions } from "./github.ts";
 
 const EMPTY_REASONING_EFFORTS: ReadonlySet<unknown> = new Set([undefined, null, ""]);
-const PROVIDER_ROLE_PRIORITIES: ReadonlySet<unknown> = new Set([1, 2, 3, "disabled"]);
+const PROVIDER_ROLE_PRIORITIES: ReadonlySet<unknown> = new Set([1, 2, 3, "auto", "disabled"]);
 
 function isProviderRolePriority(value: unknown): value is ProviderRoleAssignment["priority"] {
     return PROVIDER_ROLE_PRIORITIES.has(value);
@@ -1021,10 +1021,11 @@ function providersView(now: number): Record<string, unknown> {
         const assignments = Object.fromEntries(PROVIDER_ROLES.map((role) => [role, ROUTING_POLICY.assignmentFor(provider, role)]));
         const links = ROUTING_POLICY.config.providers[provider]?.links;
         const priorities = ROUTING_POLICY.providerScopePriorities(provider);
-        const assignedModels = PROVIDER_ROLES.flatMap((role) => {
+        const assignedModels: Array<{ tier: ProviderRole; model: string }> = [];
+        for (const role of PROVIDER_ROLES) {
             const model = assignments[role]?.model;
-            return model ? [{ tier: role, model: model.trim() }] : [];
-        });
+            if (model) assignedModels.push({ tier: role, model: model.trim() });
+        }
         return {
             id: provider,
             links: {
@@ -1033,7 +1034,6 @@ function providersView(now: number): Record<string, unknown> {
             },
             route: route
                 ? {
-                      pattern: route.pattern.source,
                       baseUrl: route.baseUrl,
                       healthUrl: route.healthUrl ?? null
                   }
@@ -1058,10 +1058,10 @@ function providersView(now: number): Record<string, unknown> {
                 const isReasoningEffortInForce = !isAgyFixed || configuredEffort === null || configuredEffort === effectiveReasoningEffort;
 
                 return {
-                    // An unobserved assignment is reported as enabled rather than as
-                    // a disabled role: a provider nobody has touched must keep routing,
-                    // and "disabled" is a decision the operator makes.
-                    priority: isDisabled ? "disabled" : (assignment?.priority ?? 1),
+                    // An unobserved assignment is reported as "auto" (unset/neutral)
+                    // rather than falsely claiming P1 or disabled: the provider still
+                    // competes neutrally until the operator assigns an explicit band.
+                    priority: isDisabled ? "disabled" : (assignment?.priority ?? "auto"),
                     model: assignedModel,
                     reasoningEffort: configuredEffort,
                     effectiveReasoningEffort,
@@ -3528,7 +3528,6 @@ function routingView(now: number): Record<string, unknown> {
         runtime: ROUTING_POLICY.runtimeState(),
         routes: ROUTES.map((r) => ({
             provider: r.provider,
-            pattern: r.pattern.source,
             baseUrl: r.baseUrl
         })),
         cooldowns: activeCooldowns,
@@ -3867,7 +3866,7 @@ async function patchProviderRole(
             response,
             400,
             "autodev_control_api_bad_body",
-            'Provider role body must carry a priority of 1, 2, 3 or "disabled", an optional reasoningEffort that the assigned model supports, and a model that is null, unchanged from the current assignment, or routeable with a current provider listing or documented declaration.'
+            'Provider role body must carry a priority of 1, 2, 3, "auto" or "disabled", an optional reasoningEffort that the assigned model supports, and a model that is null, unchanged from the current assignment, or routeable with a current provider listing or documented declaration.'
         );
         return;
     }
@@ -3946,7 +3945,7 @@ async function patchProviderRole(
                 response,
                 400,
                 "autodev_control_api_bad_body",
-                'Provider role body must carry a priority of 1, 2, 3 or "disabled", an optional reasoningEffort that the assigned model supports, and a model that is null, unchanged from the current assignment, or routeable with a current provider listing or documented declaration.'
+                'Provider role body must carry a priority of 1, 2, 3, "auto" or "disabled", an optional reasoningEffort that the assigned model supports, and a model that is null, unchanged from the current assignment, or routeable with a current provider listing or documented declaration.'
             );
             return;
         }
@@ -3965,7 +3964,11 @@ async function patchProviderRole(
             ...(body.reasoningEffort !== undefined && { reasoningEffort })
         };
         try {
-            ROUTING_POLICY.setProviderAssignment(provider, role, next);
+            if (priority === "auto" && model === null && reasoningEffort === null) {
+                ROUTING_POLICY.clearProviderAssignment(provider, role);
+            } else {
+                ROUTING_POLICY.setProviderAssignment(provider, role, next);
+            }
             await persistRoutingPolicy();
         } catch {
             try {
@@ -3986,7 +3989,9 @@ async function patchProviderRole(
         const observed = ROUTING_POLICY.assignmentFor(provider, role) ?? null;
         const desiredGeneration = `${role}:${priority}/${model ?? "none"}`;
         const observedGeneration =
-            observed?.priority === priority && observed?.model === model && (observed?.reasoningEffort ?? null) === reasoningEffort
+            (observed?.priority ?? "auto") === priority &&
+            (observed?.model ?? null) === model &&
+            (observed?.reasoningEffort ?? null) === reasoningEffort
                 ? desiredGeneration
                 : null;
         const appliedAt = new Date().toISOString();
@@ -4765,8 +4770,8 @@ function patchModel(request: IncomingMessage, response: ServerResponse, actor: C
             const reported =
                 discovery && discovery.status !== "unavailable" ? discovery.models.find((candidate) => candidate.id === model) : undefined;
             const isAvailable = ROUTING_POLICY.isModelAvailableForProvider(provider, model);
-            const isRouteableId = ROUTING_POLICY.modelRouteability(provider, model).status === "supported";
             if (isAvailable && isSelectableProviderModelDiscovery(discovery) && reported?.routeability.status === "supported") return null;
+            const isRouteableId = ROUTING_POLICY.modelRouteability(provider, model).status === "supported";
             if (isAvailable || reported || (isRouteableId && discovery !== null && !isSelectableProviderModelDiscovery(discovery)))
                 return {
                     status: 409,

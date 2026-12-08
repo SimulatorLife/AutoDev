@@ -245,19 +245,44 @@
       }
     }
   },
+  // Standalone root clients connect to the shared gateway as `orchestrator`
+  // (`ROOT_ROLE` in `gateway-client.ts`), while delegated ACP roles receive
+  // their role-authorized MCP servers directly from `execution-contract.json`.
+  // Unlike `codexcli` (which sets `"disabled": true`), these targets lack a
+  // per-server disabled flag, so non-orchestrator servers must be omitted from
+  // global registrations to prevent permanent HTTP 404 failures on unpublished
+  // `/local/orchestrator/<server>/mcp` surfaces.
   "claudecode": {
     "mcpServers": {
-      "playtest": null
+      "context7": null,
+      "exa": null,
+      "github": null,
+      "googleDeveloperKnowledge": null,
+      "openaiDeveloperDocs": null,
+      "playtest": null,
+      "playwright": null
     }
   },
   "copilotcli": {
     "mcpServers": {
-      "playtest": null
+      "context7": null,
+      "exa": null,
+      "github": null,
+      "googleDeveloperKnowledge": null,
+      "openaiDeveloperDocs": null,
+      "playtest": null,
+      "playwright": null
     }
   },
   "antigravity-cli": {
     "mcpServers": {
-      "playtest": null
+      "context7": null,
+      "exa": null,
+      "github": null,
+      "googleDeveloperKnowledge": null,
+      "openaiDeveloperDocs": null,
+      "playtest": null,
+      "playwright": null
     }
   },
   // The Claude desktop app reads its own configuration file
@@ -267,7 +292,13 @@
   // other client is projected from.
   "claudedesktop": {
     "mcpServers": {
-      "playtest": null
+      "context7": null,
+      "exa": null,
+      "github": null,
+      "googleDeveloperKnowledge": null,
+      "openaiDeveloperDocs": null,
+      "playtest": null,
+      "playwright": null
     }
   }
 }

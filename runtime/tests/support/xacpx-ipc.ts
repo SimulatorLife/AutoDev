@@ -11,9 +11,26 @@ import { createConnection } from "node:net";
 import { AGENT_METHODS, AgentApp, PROTOCOL_VERSION } from "@agentclientprotocol/sdk";
 
 import { ensureLocalAdmission } from "../../src/mcp/gateway-admission.ts";
+import { RoutingPolicy } from "../../src/router/routing.ts";
+import { ROUTING_POLICY } from "../../src/router/routing-state.ts";
 import { type GoalIncarnation, issueDelegationContext } from "../../src/shared/execution-context.ts";
 import { readLocalAdmission } from "../../src/shared/local-admission.ts";
 import { XacpxSessionManager } from "../../src/xacpx/manager.ts";
+
+/**
+Isolated RoutingPolicy seeded with observed test models so scripted ACP
+session-manager tests do not depend on live discovery or mutate global state.
+*/
+export function createSeededRoutingPolicy(environment: NodeJS.ProcessEnv = {}): RoutingPolicy {
+    const policy = new RoutingPolicy(structuredClone(ROUTING_POLICY.config), ROUTING_POLICY.configFile, { environment });
+    policy.setDiscoveredProviderModels("claude", [{ id: "sonnet", displayName: "Sonnet", routeability: { status: "supported" } }], {
+        status: "observed"
+    });
+    policy.setDiscoveredProviderModels("codex", [{ id: "gpt-6-luna", displayName: "GPT-6 Luna", routeability: { status: "supported" } }], {
+        status: "observed"
+    });
+    return policy;
+}
 
 export interface RpcReply {
     readonly id: string;
@@ -102,6 +119,7 @@ export function createScriptedAcpManager(
 ): XacpxSessionManager {
     let counter = 0;
     return new XacpxSessionManager({
+        policy: createSeededRoutingPolicy(),
         acpTransportFactory: () => ({
             target: new AgentApp({ name: "peer-fixture-acp" })
                 .onRequest(AGENT_METHODS.initialize, async () => ({

@@ -4,7 +4,11 @@ import test from "node:test";
 
 import { parseJsoncObject } from "@simulatorlife/autodev-data/files";
 import { type RoutingConfig, RoutingPolicy, validateRoutingConfig } from "@simulatorlife/autodev-runtime/router/routing";
-import { antigravityProvider, isProviderRequestModel } from "@simulatorlife/autodev-runtime/shared/provider-model-ids";
+import {
+    antigravityPartitionForDiscoveredModel,
+    antigravityProvider,
+    isProviderRequestModel
+} from "@simulatorlife/autodev-runtime/shared/provider-model-ids";
 
 const ROUTING_CONFIG: RoutingConfig = validateRoutingConfig(
     parseJsoncObject(readFileSync(new URL("../config/providers.jsonc", import.meta.url), "utf8"), "config/providers.jsonc")
@@ -21,31 +25,25 @@ const AGY_CLAUDE_IDS = [
 
 const policy = new RoutingPolicy(ROUTING_CONFIG, "config/providers.jsonc");
 
-// Runtime routing now selects the provider explicitly. Test the configured
-// pattern ownership, rather than reviving model-only first-match routing.
-function matchingRoute(model: string) {
-    const matches = policy.routes.filter((route) => route.pattern.test(model));
-    assert.ok(matches.length <= 1, `${model} must not match multiple routes`);
-    return matches[0] ?? null;
-}
-
-// Two providers serve Claude, so the model id alone has to name which one.
-// Without that, first-match routing sends `claude-opus-5-5-high` to the
-// Anthropic bridge on :4000, which has no such model, and the turn fails
-// against a provider that was never asked for.
-test("an effort-suffixed Claude id routes to antigravity-claude-gpt, not the Claude bridge", () => {
+// Runtime routing now selects the provider explicitly; adapter-owned
+// Antigravity partitioning splits `agy` models between Gemini and
+// non-Gemini quota pools without regexes in providers.jsonc.
+test("an effort-suffixed Claude id partitions to antigravity-claude-gpt, not antigravity-gemini", () => {
+    const route = policy.providerRoute("antigravity-claude-gpt");
+    assert.ok(route);
+    assert.equal(route.baseUrl, "acp://agy");
+    assert.equal(route.healthUrl, undefined);
     for (const model of AGY_CLAUDE_IDS) {
-        const route = matchingRoute(model);
-        assert.equal(route?.provider, "antigravity-claude-gpt", `${model} must route to antigravity-claude-gpt`);
-        assert.equal(route.baseUrl, "acp://agy", model);
-        assert.equal(route.healthUrl, undefined, model);
+        assert.equal(antigravityPartitionForDiscoveredModel(model), "antigravity-claude-gpt", model);
+        assert.equal(policy.modelRouteability("antigravity-claude-gpt", model).status, "supported", model);
+        assert.equal(policy.modelRouteability("antigravity-gemini", model).status, "unsupported", model);
     }
 });
 
 // agy meters Gemini and Claude/GPT-OSS separately, and each is its own
 // provider, so every agy id names exactly one of them -- and a `gpt-oss-` id is
 // agy's, never Codex's.
-test("each agy model id routes to the Antigravity provider that meters it", () => {
+test("each agy model id partitions to the Antigravity provider that meters it", () => {
     for (const [model, provider] of [
         ["gemini-3.8-flash-medium", "antigravity-gemini"],
         ["gemini-3.8-flash-high", "antigravity-gemini"],
@@ -54,23 +52,22 @@ test("each agy model id routes to the Antigravity provider that meters it", () =
         ["claude-opus-5-5-high", "antigravity-claude-gpt"],
         ["gpt-oss-120b-medium", "antigravity-claude-gpt"]
     ] as const) {
-        assert.equal(matchingRoute(model)?.provider, provider, model);
+        assert.equal(antigravityPartitionForDiscoveredModel(model), provider, model);
         assert.equal(antigravityProvider(model), provider, model);
+        assert.equal(policy.modelRouteability(provider, model).status, "supported", model);
     }
     for (const model of ["gpt-6-luna", "gpt-5.6-terra", "claude-opus-5-5"]) assert.equal(antigravityProvider(model), null, model);
-    assert.equal(matchingRoute("gpt-6-luna")?.provider, "codex");
+    assert.equal(policy.modelRouteability("codex", "gpt-6-luna").status, "supported");
 });
 
-test("Anthropic's own Claude ids keep routing to the Claude bridge", () => {
+test("Anthropic's own Claude ids keep routing to the Claude provider", () => {
     for (const model of ["claude-opus-5-5", "sonnet", "opus", "haiku"]) {
-        assert.equal(matchingRoute(model)?.provider, "claude", `${model} must keep routing to claude`);
+        assert.equal(policy.modelRouteability("claude", model).status, "supported", `${model} must be routeable on claude`);
     }
 });
 
-// A model id the router would route nowhere must match no provider's lifecycle
-// gate either, or a stale request would still boot an unrelated bridge.
-test("a mistyped Claude id belongs to no provider at all", () => {
-    assert.equal(matchingRoute("claude-opus-5.5"), null);
+// A model id with mistyped Claude syntax still fails the legacy lifecycle gate.
+test("a mistyped Claude id belongs to no lifecycle gate", () => {
     assert.equal(isProviderRequestModel('{"model":"claude-opus-5.5"}', "antigravity"), false);
     assert.equal(isProviderRequestModel('{"model":"claude-opus-5.5"}', "claude"), false);
 });
@@ -115,9 +112,8 @@ test("the antigravity and claude lifecycle gates never both claim a model", () =
         const agy = isProviderRequestModel(JSON.stringify({ model }), "antigravity");
         const claude = isProviderRequestModel(JSON.stringify({ model }), "claude");
         assert.ok(agy === false || claude === false, `${model} must start at most one bridge`);
-        const routed = matchingRoute(model)?.provider ?? null;
-        if (agy) assert.equal(routed, antigravityProvider(model), `${model} starts agy but routes elsewhere`);
-        if (claude) assert.equal(routed, "claude", `${model} starts claude but routes elsewhere`);
+        if (agy) assert.equal(policy.modelRouteability(antigravityProvider(model)!, model).status, "supported");
+        if (claude) assert.equal(policy.modelRouteability("claude", model).status, "supported");
     }
 });
 

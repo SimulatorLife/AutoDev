@@ -27,15 +27,13 @@ export const PROVIDER_ROLES = ["orchestrator", "subagent"] as const;
 export type ProviderRole = (typeof PROVIDER_ROLES)[number];
 
 /**
-Priority a provider holds in a role. `Disabled` is a member of the enum
-rather than a separate enablement flag, so a role's participation is one
-value: there is no way to hold a priority and be disabled at the same time.
+Priority a provider holds in a role. `auto` means unset/neutral (no explicit
+operator priority band), and `disabled` excludes the provider from the role.
 */
-export type ProviderRolePriority = 1 | 2 | 3 | "disabled";
+export type ProviderRolePriority = 1 | 2 | 3 | "auto" | "disabled";
 
 export interface RouteDefinition {
     readonly provider: string;
-    readonly pattern: string;
     readonly baseUrl: string;
 }
 

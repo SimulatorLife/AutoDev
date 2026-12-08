@@ -64,11 +64,6 @@ test("providers can serve the same model ID and retain independent routes and en
     const config = structuredClone(ROUTING_POLICY.config);
     const sharedModel = "shared-fixture-model";
     const providers = ["codex", "claude"] as const;
-    for (const provider of providers) {
-        const providerConfig = config.providers[provider];
-        assert.ok(providerConfig);
-        providerConfig.pattern = `(?:${providerConfig.pattern})|^${sharedModel}$`;
-    }
 
     const policy = new RoutingPolicy(
         validateRoutingConfig({ providers: { codex: config.providers.codex!, claude: config.providers.claude! } }),
@@ -159,34 +154,41 @@ test("every configured provider link is an https URL and malformed links are rej
     assert.doesNotThrow(() => validateRoutingConfig(withLinks({ usage: "https://example.test/usage" })));
     assert.throws(() => validateRoutingConfig(withLinks("https://example.test")), /entry 'claude' links must be an object/);
     assert.throws(() => validateRoutingConfig(withLinks({ usage: "http://example.test/usage" })), /entry 'claude' link 'usage' must be an https URL/);
-    assert.throws(
-        () => validateRoutingConfig(withLinks({ documentation: "not a url" })),
-        /entry 'claude' link 'documentation' must be an https URL/
-    );
+    assert.throws(() => validateRoutingConfig(withLinks({ documentation: "not a url" })), /entry 'claude' link 'documentation' must be an https URL/);
     assert.throws(() => validateRoutingConfig(withLinks({ status: "https://example.test" })), /entry 'claude' has unknown link 'status'/);
 });
 
-test("typed routing validation rejects missing pattern or baseUrl and invalid regex", () => {
+test("typed routing validation rejects missing baseUrl, static pattern regexes, and unknown keys", () => {
     const valid = structuredClone(ROUTING_POLICY.config);
     assert.throws(
         () =>
             validateRoutingConfig({
                 providers: {
                     ...valid.providers,
-                    claude: { baseUrl: "acp://claude-agent-acp" }
+                    claude: {}
                 }
             }),
-        /must define pattern and baseUrl/
+        /must define a non-empty baseUrl/
     );
     assert.throws(
         () =>
             validateRoutingConfig({
                 providers: {
                     ...valid.providers,
-                    claude: { pattern: "[unclosed", baseUrl: "acp://claude-agent-acp" }
+                    claude: { pattern: "^sonnet$", baseUrl: "acp://claude-agent-acp" }
                 }
             }),
-        /invalid pattern regex/
+        /must not define static model regex 'pattern'/
+    );
+    assert.throws(
+        () =>
+            validateRoutingConfig({
+                providers: {
+                    ...valid.providers,
+                    claude: { baseUrl: "acp://claude-agent-acp", extraField: true }
+                }
+            }),
+        /unknown or dynamic key 'extraField'/
     );
 });
 
@@ -412,7 +414,9 @@ function assignmentTestPolicy(): RoutingPolicy {
         status: "declared"
     });
     policy.setDiscoveredProviderModels("minimax", [{ id: MINIMAX_DEFAULT_TEST_MODEL, displayName: null, routeability: { status: "supported" } }]);
-    policy.setDiscoveredProviderModels("opencli-gemini", [{ id: "opencli-gemini-3.8-flash", displayName: null, routeability: { status: "supported" } }]);
+    policy.setDiscoveredProviderModels("opencli-gemini", [
+        { id: "opencli-gemini-3.8-flash", displayName: null, routeability: { status: "supported" } }
+    ]);
     policy.setDiscoveredProviderModels("opencli-chatgpt", [
         { id: "opencli-chatgpt-balanced", displayName: null, routeability: { status: "supported" } }
     ]);
@@ -474,10 +478,7 @@ test("operator priorities rank providers within a scope neutrally when unset and
         { tier: "subagent", group: 2 }
     ]);
     assert.deepEqual(policy.providerScopePriorities("minimax"), [{ tier: "orchestrator", group: 1 }]);
-    assert.deepEqual(
-        [...new Set(policy.roleCandidates("default", seeded(1)).map(({ provider }) => provider))],
-        ["copilot", "claude"]
-    );
+    assert.deepEqual([...new Set(policy.roleCandidates("default", seeded(1)).map(({ provider }) => provider))], ["copilot", "claude"]);
 });
 
 test("a disabled subagent assignment removes the provider from every subagent role", () => {
@@ -518,25 +519,20 @@ test("the orchestrator scope admits only providers that can delegate, however th
         priority: 2,
         model: "opencli-gemini-3.1-pro"
     });
-    assert.deepEqual(
-        [...new Set(policy.orchestratorCandidates(seeded(1)).map(({ provider }) => provider))],
-        ["claude"]
-    );
+    assert.deepEqual([...new Set(policy.orchestratorCandidates(seeded(1)).map(({ provider }) => provider))], ["claude"]);
     assert.equal(policy.providerRoleCapabilityReason("opencli-gemini", "orchestrator"), "provider_cannot_delegate");
     assert.match(policy.providerRoleCapabilityExplanation("opencli-gemini", "orchestrator") ?? "", /no delegation path/u);
     assert.equal(policy.providerRoleCapabilityReason("opencli-chatgpt", "orchestrator"), null);
     assert.equal(policy.providerRoleCapabilityExplanation("opencli-chatgpt", "orchestrator"), null);
 
     policy.setProviderAssignment("copilot", "orchestrator", { priority: 3, model: "copilot" });
-    assert.deepEqual(
-        [...new Set(policy.orchestratorCandidates(seeded(1)).map(({ provider }) => provider))],
-        ["claude", "copilot"]
-    );
+    assert.deepEqual([...new Set(policy.orchestratorCandidates(seeded(1)).map(({ provider }) => provider))], ["claude", "copilot"]);
     policy.setProviderAssignment("opencli-chatgpt", "orchestrator", { priority: 3, model: "opencli-chatgpt-balanced" });
-    assert.deepEqual(
-        [...new Set(policy.orchestratorCandidates(seeded(1)).map(({ provider }) => provider))].sort(STRING_COLLATOR.compare),
-        ["claude", "copilot", "opencli-chatgpt"]
-    );
+    assert.deepEqual([...new Set(policy.orchestratorCandidates(seeded(1)).map(({ provider }) => provider))].sort(STRING_COLLATOR.compare), [
+        "claude",
+        "copilot",
+        "opencli-chatgpt"
+    ]);
 });
 
 test("a model the provider rejected as unknown stops being an operator choice and falls back to automatic discovery", () => {
@@ -724,9 +720,20 @@ test("admission asks whether the policy could select the candidate at all", () =
     assert.equal(policy.isProviderEnabled("not-a-provider"), true);
     assert.equal(policy.isModelEnabled("codex", "not-a-model"), true);
     assert.match(String(policy.admissionBlocker({ provider: "not-a-provider", model: "sonnet" })), /no route for this provider/u);
-    assert.match(String(policy.admissionBlocker({ provider: "codex", model: "sonnet" })), /route cannot carry this model/u);
+    assert.match(
+        String(policy.admissionBlocker({ provider: "lattice", model: "pylon-embeddinggemma-2-aerodimaris-q8" })),
+        /embedding models cannot serve chat/u
+    );
+    assert.match(String(policy.admissionBlocker({ provider: "antigravity-gemini", model: "claude-opus-5-5-high" })), /antigravity-claude-gpt/u);
     assert.match(String(policy.admissionBlocker({ provider: "codex", model: "" })), /names no model/u);
     assert.match(String(policy.admissionBlocker({ provider: "", model: "sonnet" })), /names no provider/u);
+    // Fresh exhaustive listing omits retired exact ID -> refused by admission too.
+    policy.setDiscoveredProviderModels(
+        "antigravity-gemini",
+        [{ id: "gemini-3.8-flash-medium", displayName: null, routeability: { status: "supported" } }],
+        { status: "observed", exhaustive: true }
+    );
+    assert.match(String(policy.admissionBlocker({ provider: "antigravity-gemini", model: "gemini-retired" })), /does not offer 'gemini-retired'/u);
     // A disabled provider or model is refused with its own reason.
     const disabled = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: process.env });
     disabled.setProviderEnabled("codex", false);

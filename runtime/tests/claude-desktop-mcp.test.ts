@@ -28,9 +28,11 @@ function withTemporaryHome(body: (home: string) => void): void {
 
 test("the desktop app's registrations are rendered from the canonical declaration", () => {
     const servers = renderClaudeDesktopMcpServers(repositoryRoot);
-    assert.ok(Object.keys(servers).length > 0);
-    // The run-scoped server never reaches a global registration.
-    assert.equal(Object.hasOwn(servers, "playtest"), false);
+    assert.deepEqual(Object.keys(servers).sort(compareStrings), ["cocoindex-code", "codegraphcontext", "commands", "filesystem", "lsp", "xacpx"]);
+    // Non-orchestrator and run-scoped servers never reach a global root registration.
+    for (const excluded of ["context7", "exa", "github", "googleDeveloperKnowledge", "openaiDeveloperDocs", "playtest", "playwright"]) {
+        assert.equal(Object.hasOwn(servers, excluded), false, excluded);
+    }
     for (const [name, server] of Object.entries(servers)) {
         assert.equal(server.command, "bash", name);
         assert.deepEqual(server.args, ["-lc", `exec "\${AUTODEV_HOME:-$HOME/.autodev}/hooks/run-autodev-mcp.sh" ${name}`], name);
@@ -90,6 +92,7 @@ test("drift names the managed servers that are absent or differ", () => {
         writeClaudeDesktopMcpServers(configPath, servers);
         const drift = claudeDesktopMcpDrift(configPath, servers);
         assert.deepEqual(drift.missing, []);
+        assert.deepEqual(drift.stale, []);
         assert.deepEqual(drift.foreign, []);
         // A server the operator added is left in place and reported.
         const config = JSON.parse(readFileSync(configPath, "utf8")) as Record<string, unknown>;
@@ -98,7 +101,57 @@ test("drift names the managed servers that are absent or differ", () => {
         writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`);
         const after = claudeDesktopMcpDrift(configPath, servers);
         assert.deepEqual(after.missing, []);
+        assert.deepEqual(after.stale, []);
         assert.deepEqual(after.foreign, ["operator-server"]);
+    });
+});
+
+test("stale AutoDev-managed gateway entries are flagged and removed while operator servers stay intact", () => {
+    withTemporaryHome((home) => {
+        const apps = path.join(home, "Applications");
+        mkdirSync(path.join(apps, "Claude.app"), { recursive: true });
+        const configPath = claudeDesktopConfigPath(home);
+        mkdirSync(path.dirname(configPath), { recursive: true });
+        const servers = renderClaudeDesktopMcpServers(repositoryRoot);
+        const gatewayEntry = (name: string) => ({
+            command: "bash",
+            args: ["-lc", `exec "\${AUTODEV_HOME:-$HOME/.autodev}/hooks/run-autodev-mcp.sh" ${name}`]
+        });
+        writeFileSync(
+            configPath,
+            JSON.stringify(
+                {
+                    mcpServers: {
+                        ...servers,
+                        github: gatewayEntry("github"),
+                        context7: gatewayEntry("context7"),
+                        "operator-server": { command: "node", args: ["/tmp/server.mjs"] }
+                    }
+                },
+                null,
+                2
+            )
+        );
+        const beforeDrift = claudeDesktopMcpDrift(configPath, servers);
+        assert.deepEqual(beforeDrift.missing, []);
+        assert.deepEqual(beforeDrift.stale, ["context7", "github"]);
+        assert.deepEqual(beforeDrift.foreign, ["operator-server"]);
+
+        const checkBefore = claudeDesktopMcpCheck({ home, repositoryRoot, appRoots: [apps] });
+        assert.equal(checkBefore.checked, true);
+        assert.equal(checkBefore.ok, false);
+        assert.match(checkBefore.lines.join("\n"), /stale Claude desktop MCP servers: context7, github/u);
+
+        const written = writeClaudeDesktopMcpServers(configPath, servers);
+        assert.deepEqual(written.removed, ["context7", "github"]);
+        assert.deepEqual(written.preserved, ["operator-server"]);
+
+        const afterCheck = claudeDesktopMcpCheck({ home, repositoryRoot, appRoots: [apps] });
+        assert.equal(afterCheck.ok, true);
+        const stored = JSON.parse(readFileSync(configPath, "utf8")) as { mcpServers: Record<string, unknown> };
+        assert.equal(Object.hasOwn(stored.mcpServers, "github"), false);
+        assert.equal(Object.hasOwn(stored.mcpServers, "context7"), false);
+        assert.deepEqual(stored.mcpServers["operator-server"], { command: "node", args: ["/tmp/server.mjs"] });
     });
 });
 

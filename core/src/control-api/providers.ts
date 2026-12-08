@@ -21,7 +21,7 @@ const failureClassSchema = z.string().max(128).nullable();
 
 export const providerRoleSchema = z.custom<ProviderRole>((value) => value === "orchestrator" || value === "subagent");
 
-export const providerRolePrioritySchema = z.union([z.literal(1), z.literal(2), z.literal(3), z.literal("disabled")]);
+export const providerRolePrioritySchema = z.union([z.literal(1), z.literal(2), z.literal(3), z.literal("auto"), z.literal("disabled")]);
 
 export const providerRoleAssignmentSchema = z
     .object({
@@ -225,7 +225,6 @@ export const controlApiProviderRecordSchema = z
         links: controlApiProviderLinksSchema,
         route: z
             .object({
-                pattern: z.string(),
                 baseUrl: z.string(),
                 healthUrl: z.string().nullable()
             })

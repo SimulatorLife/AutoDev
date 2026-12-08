@@ -80,7 +80,7 @@ const MODEL_COLLATOR = new Intl.Collator();
 The priority dropdown's selected value for an assignment.
 */
 function priorityOptionSelected(assignment: ControlApiProviderRoleAssignment): string {
-    return assignment.priority === "disabled" ? "disabled" : String(assignment.priority);
+    return assignment.priority === "disabled" || assignment.priority === "auto" ? assignment.priority : String(assignment.priority);
 }
 
 /**
@@ -277,9 +277,12 @@ function RoleEffortSelect({
             "span",
             {
                 className: "min-w-0 w-28 text-center text-xs " + MUTED_META_CLASS,
+                ...(assignment.model === null && {
+                    title: "Automatic reasoning effort. Choose a model to configure effort."
+                }),
                 "data-role-effort-placeholder": `${provider}-${role}`
             },
-            NOT_OBSERVED_LABEL
+            assignment.model === null ? "Auto" : NOT_OBSERVED_LABEL
         );
     }
 
@@ -445,6 +448,7 @@ function RoleRow({
                     : { disabled: true, disabledReason: cannotServeReason }
                 : { disabled: true, disabledReason: blockedReason }),
             options: [
+                { value: "auto", label: "Auto" },
                 { value: "1", label: "P1" },
                 { value: "2", label: "P2" },
                 { value: "3", label: "P3" },
@@ -770,7 +774,7 @@ function subagentModelSelect({
                     role: "subagent",
                     returnTo,
                     priority: priorityOptionSelected(assignment),
-                    reasoningEffort: assignment.reasoningEffort ?? ""
+                    reasoningEffort: assignment.model === null ? "" : (assignment.reasoningEffort ?? "")
                 },
                 options: options(assignment.model, "Auto")
             },

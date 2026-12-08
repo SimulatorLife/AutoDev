@@ -16,7 +16,7 @@ import test from "node:test";
 import { parseJsoncObject } from "@simulatorlife/autodev-data/files";
 import { getAutoDevelopmentModels, getAutoDevelopmentProviders } from "@simulatorlife/autodev-data/openlit";
 import { validateRoutingConfig } from "@simulatorlife/autodev-runtime/router/routing";
-import { LATTICE_DEFAULT_BASE_URL, LATTICE_MODEL_PATTERN } from "@simulatorlife/autodev-runtime/shared/provider-model-ids";
+import { LATTICE_DEFAULT_BASE_URL, providerModelRouteability } from "@simulatorlife/autodev-runtime/shared/provider-model-ids";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "..", "..");
 
@@ -32,22 +32,30 @@ const CATALOG = JSON.parse(readFileSync(path.join(REPO_ROOT, "config", "catalogs
     readonly models: Array<{ slug: string; display_name: string }>;
 };
 
-test("the provider registry declares Lattice's route and links without static models", () => {
+test("the provider registry declares Lattice's route and links without static models or regexes", () => {
     const provider = REGISTRY.providers.lattice;
     assert.ok(provider, "Lattice is a registered provider");
-    assert.equal(provider.pattern, LATTICE_MODEL_PATTERN.source, "the shipped route pattern is the shared one");
+    assert.equal("pattern" in (provider as unknown as Record<string, unknown>), false);
     assert.equal(provider.baseUrl, LATTICE_DEFAULT_BASE_URL);
     assert.equal(provider.envKey, "LATTICE_API_KEY");
     assert.equal(provider.links?.documentation, "https://chat.lewd.win/docs");
     assert.equal("models" in (provider as unknown as Record<string, unknown>), false);
 });
 
-test("Lattice's route carries every catalogued chat model and no embedding model", () => {
-    const pattern = new RegExp(REGISTRY.providers.lattice?.pattern ?? "");
+test("Lattice's adapter carries every catalogued chat model, fresh chat IDs, and no embedding model", () => {
     for (const model of CATALOG.models) {
-        assert.equal(pattern.test(model.slug), true, `${model.slug} is routable`);
+        assert.equal(providerModelRouteability("lattice", model.slug).status, "supported", `${model.slug} is routable`);
     }
-    assert.equal(pattern.test("pylon-embeddinggemma-2-aerodimaris-q8"), false, "an embedding model is not a chat model");
+    assert.equal(
+        providerModelRouteability("lattice", "fresh-chat-model-v2").status,
+        "supported",
+        "new chat model IDs are routable without config edits"
+    );
+    assert.equal(
+        providerModelRouteability("lattice", "pylon-embeddinggemma-2-aerodimaris-q8").status,
+        "unsupported",
+        "an embedding model is not a chat model"
+    );
 });
 
 test("the execution contract declares what Lattice's transport can deliver", () => {

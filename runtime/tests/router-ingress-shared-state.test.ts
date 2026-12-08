@@ -969,8 +969,8 @@ test("managed turn admission is atomic across generations and owner-scoped", asy
         assert.deepEqual(
             await loser.call("reserve_managed_turn", {
                 id: "unroutable-model",
-                provider: "codex",
-                model: "sonnet",
+                provider: "lattice",
+                model: "pylon-embeddinggemma-2-aerodimaris-q8",
                 subject: "child-unroutable-m",
                 sessionId: "parent"
             }),

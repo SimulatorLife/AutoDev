@@ -359,7 +359,6 @@ function RoutePanel({ provider }: { readonly provider: ControlApiProviderRecord 
             DetailGrid,
             { columns: 2 },
             React.createElement(DetailValue, { label: "Base URL" }, provider.route?.baseUrl ?? NOT_OBSERVED_LABEL),
-            React.createElement(DetailValue, { label: "Model pattern" }, provider.route?.pattern ?? NOT_OBSERVED_LABEL),
             React.createElement(
                 DetailValue,
                 { label: "Health URL" },

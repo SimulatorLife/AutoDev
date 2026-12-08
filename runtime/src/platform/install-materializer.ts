@@ -42,7 +42,7 @@ import { findAgyBinary, findCopilotBinary, resolveCommandOnPath } from "@simulat
 import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
-import { migrateLegacyRoutingConfig } from "../shared/routing-migration.ts";
+import { migrateLegacyRoutingConfig, type ShippedProviderConnectivity } from "../shared/routing-migration.ts";
 import { tryAcquireRuntimeDirectoryLease } from "../shared/runtime-directory-lease.ts";
 import type { RuntimeSourceTree } from "../shared/runtime-source-release.ts";
 import { compareStrings } from "../shared/sorting.ts";
@@ -1735,11 +1735,30 @@ export function materializeCurrentCommandProjections(options: { readonly reposit
     return materializeCommands({ repositoryRoot: options.repositoryRoot }, path.join(options.codexHome, "prompts"));
 }
 
+function loadShippedProviderConnectivity(providersFile: string): Readonly<Record<string, ShippedProviderConnectivity>> | null {
+    if (!existsSync(providersFile)) return null;
+    const parsed = parseJsoncObject(readFileSync(providersFile, "utf8"), providersFile);
+    const providers = parsed.providers;
+    if (!providers || typeof providers !== "object" || Array.isArray(providers)) return null;
+    return providers as Record<string, ShippedProviderConnectivity>;
+}
+
 function composeAndLinkConfigs(options: MaterializeOptions, source: FileTarget): void {
     if (isSymlink(path.join(options.codexHome, "config.toml")))
         throw new Error(`refusing-symlinked-user-config ${path.join(options.codexHome, "config.toml")}`);
-    migrateLegacyRoutingConfig(options.codexHome);
-    linkRuntimeSource(source("config/providers.jsonc"), path.join(options.codexHome, "providers.jsonc"));
+    const providersSource = source("config/providers.jsonc");
+    const shippedProviders = loadShippedProviderConnectivity(providersSource);
+    const migration = migrateLegacyRoutingConfig(options.codexHome, {
+        repositoryRoot: options.repositoryRoot,
+        ...(shippedProviders && {
+            shippedProviders,
+            knownProviders: new Set(Object.keys(shippedProviders).map((name) => name.trim().toLowerCase()))
+        })
+    });
+    if (!migration.ok) {
+        throw new Error(`Legacy routing migration failed (${migration.reason}): ${migration.diagnostic ?? "unknown error"}`);
+    }
+    linkRuntimeSource(providersSource, path.join(options.codexHome, "providers.jsonc"));
     writeCodexUserHooks(options.repositoryRoot, options.codexHome);
     writeUserInstructions(options);
     syncHookTrust(path.join(options.codexHome, CONFIG_TOML_FILE), options.codexHome, options.repositoryRoot);
@@ -1772,6 +1791,7 @@ export function applyClaudeDesktopMcpIfInstalled(options: { readonly home: strin
     const servers = renderClaudeDesktopMcpServers(options.repositoryRoot);
     const result = writeClaudeDesktopMcpServers(configPath, servers);
     for (const name of result.preserved) writeLine(`Claude desktop MCP server left as the operator configured it: ${name}`);
+    if (result.removed.length > 0) writeLine(`removed stale AutoDev Claude desktop MCP servers: ${result.removed.join(", ")}`);
     writeLine(`Claude desktop MCP servers projected onto the gateway adapter: ${result.written.join(", ")}`);
     // The app reads its MCP configuration when it starts, so an install that
     // changed it while the app was open is not loaded until the app restarts.
@@ -2158,11 +2178,33 @@ function isSameEntry(actual: unknown, expected: ClaudeDesktopMcpServer): boolean
     return actualKeys.every((key, index) => key === expectedKeys[index] && actualEnvironment[key] === expectedEnvironment[key]);
 }
 
+const AUTODEV_GATEWAY_MCP_LAUNCH_PATTERN = /run-autodev-mcp\.sh["']?\s+[A-Za-z0-9_-]+\s*$/u;
+
+/**
+Whether a desktop app MCP entry is an AutoDev-managed gateway launcher
+(`run-autodev-mcp.sh <server>`) rather than an operator-configured server.
+*/
+function isManagedGatewayMcpEntry(value: unknown): boolean {
+    const entry = serverEntry(value);
+    return (
+        entry !== null &&
+        entry.command === "bash" &&
+        entry.args.length === 2 &&
+        entry.args[0] === "-lc" &&
+        AUTODEV_GATEWAY_MCP_LAUNCH_PATTERN.test(entry.args[1] ?? "")
+    );
+}
+
 export interface ClaudeDesktopMcpDrift {
     /**
     Managed servers that are absent from the file or differ from the projection.
     */
     readonly missing: readonly string[];
+    /**
+    Retired or excluded AutoDev-managed gateway registrations still present in
+    the file that must be removed.
+    */
+    readonly stale: readonly string[];
     /**
     Servers the operator configured themselves, left in place.
     */
@@ -2181,10 +2223,14 @@ export function claudeDesktopMcpDrift(configPath: string, expected: ClaudeDeskto
             const expectedServer = expected[name];
             return !expectedServer || !isSameEntry(servers[name], expectedServer);
         });
-    const foreign = Object.keys(servers)
-        .sort(compareStrings)
-        .filter((name) => !Object.hasOwn(expected, name));
-    return { missing, foreign };
+    const stale: string[] = [];
+    const foreign: string[] = [];
+    for (const name of Object.keys(servers).sort(compareStrings)) {
+        if (Object.hasOwn(expected, name)) continue;
+        if (isManagedGatewayMcpEntry(servers[name])) stale.push(name);
+        else foreign.push(name);
+    }
+    return { missing, stale, foreign };
 }
 
 export interface ClaudeDesktopMcpWriteResult {
@@ -2196,21 +2242,27 @@ export interface ClaudeDesktopMcpWriteResult {
     The operator's own servers, left untouched.
     */
     readonly preserved: readonly string[];
+    /**
+    Retired or excluded AutoDev-managed gateway servers removed from the file.
+    */
+    readonly removed: readonly string[];
 }
 
 /**
 Project the gateway-facing registrations into the desktop app's own
 configuration file. Every other key in the file -- the app's preferences,
 its workspace paths -- is preserved, and so is any MCP server the operator
-configured themselves.
+configured themselves; stale AutoDev-managed gateway entries are removed.
 */
 export function writeClaudeDesktopMcpServers(configPath: string, servers: ClaudeDesktopMcpServers): ClaudeDesktopMcpWriteResult {
     const config = readConfigObject(configPath);
     const existing = isJsonObject(config.mcpServers) ? config.mcpServers : {};
     const projected: JsonObject = {};
     const preserved: string[] = [];
+    const removed: string[] = [];
     for (const [name, value] of Object.entries(existing)) {
         if (Object.hasOwn(servers, name)) projected[name] = servers[name];
+        else if (isManagedGatewayMcpEntry(value)) removed.push(name);
         else {
             projected[name] = value;
             preserved.push(name);
@@ -2221,7 +2273,11 @@ export function writeClaudeDesktopMcpServers(configPath: string, servers: Claude
     }
     config.mcpServers = projected;
     atomicWriteSync(configPath, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
-    return { written: Object.keys(servers).sort(compareStrings), preserved: preserved.sort(compareStrings) };
+    return {
+        written: Object.keys(servers).sort(compareStrings),
+        preserved: preserved.sort(compareStrings),
+        removed: removed.sort(compareStrings)
+    };
 }
 
 export interface ClaudeDesktopMcpCheck {
@@ -2267,6 +2323,11 @@ export function claudeDesktopMcpCheck(options: {
     const lines: string[] = drift.foreign.map((name) => `Claude desktop MCP server left as the operator configured it: ${name}`);
     if (drift.missing.length > 0) {
         lines.push(`missing-or-drifted Claude desktop MCP servers: ${drift.missing.join(", ")}`);
+    }
+    if (drift.stale.length > 0) {
+        lines.push(`stale Claude desktop MCP servers: ${drift.stale.join(", ")}`);
+    }
+    if (drift.missing.length > 0 || drift.stale.length > 0) {
         return { checked: true, ok: false, lines };
     }
     lines.push(`ok Claude desktop MCP servers (${configPath})`);

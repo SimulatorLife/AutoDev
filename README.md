@@ -1,6 +1,6 @@
 # AutoDev
 
-AutoDev is a single-user autonomous development and AI agent orchestration platform for arbitrary local workspaces and GitHub repositories. It coordinates your existing AI coding CLIs and web clients behind one role-based policy boundary, an isolated MCP command surface, a local Model Router, an operator Console, and optional owner-independent GitHub Actions automation.
+AutoDev is an autonomous development and AI agent orchestration platform for arbitrary local workspaces and GitHub repositories. It coordinates your existing AI coding CLIs and web clients behind one role-based policy boundary, an isolated MCP command surface, a local Model Router, an operator Console, and optional GitHub Actions automation.
 
 ## Who It Is For
 
@@ -112,6 +112,12 @@ pnpm autodev -- workspaces list
     - Development UI + Router helpers: `pnpm run dev`
     - Or check the local Router directly: `pnpm autodev -- router status`
     - Open `http://127.0.0.1:3000` in your browser to inspect `/workspaces`, `/agents`, `/providers`, `/usage`, and `/github`.
+
+### Model routing preferences
+
+Authenticate the providers you intend to use, then open **Providers** in the Console. Runtime discovers available models and validates which ones can execute the requested role. Leave preferences on Auto for neutral eligible allocation, or select a provider priority, model and supported reasoning effort for the desired role. Disable providers or models and configure concurrency limits there; changes persist across restarts and upgrades. If nothing is eligible, AutoDev reports the reason rather than silently choosing a hardcoded fallback.
+
+[`config/providers.jsonc`](config/providers.jsonc) is the self-documenting static provider integration registry, not a model selection file. Model releases, retirements and preference changes do not require editing it. See [provider routing](docs/provider-routing.md) for the policy and [local setup](docs/local-setup.md) for installation and credentials.
 
 For full local startup, port layout, OpenLIT telemetry, and LaunchAgent supervision details, see [`docs/local-setup.md`](docs/local-setup.md).
 

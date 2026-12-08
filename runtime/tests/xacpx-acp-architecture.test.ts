@@ -618,7 +618,10 @@ test("XacpxSessionManager resolves binaries, dispatches every transport, and pin
     assert.equal(existsSync(binaries.xacpxBin), true);
     assert.equal(existsSync(binaries.acpxBin), true);
 
-    const manager = new XacpxSessionManager();
+    const acpFirstPolicy = seedTestDiscoveredModels(new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} }));
+    acpFirstPolicy.setProviderAssignment("opencli-chatgpt", "subagent", { priority: 2, model: null });
+    acpFirstPolicy.setProviderAssignment("opencli-gemini", "subagent", { priority: 2, model: null });
+    const manager = new XacpxSessionManager({ policy: acpFirstPolicy });
 
     const workerPlan = manager.planDispatch({
         sessionId: "acp-worker-1",
@@ -1377,7 +1380,11 @@ test("XacpxSessionManager executes live ACP turns, enforces read-only permission
     let transportCalls = 0;
     let launchedPromptMode: string | undefined;
     const opencliCalls: string[] = [];
+    const acpFirstPolicy = seedTestDiscoveredModels(new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} }));
+    acpFirstPolicy.setProviderAssignment("opencli-chatgpt", "subagent", { priority: 2, model: null });
+    acpFirstPolicy.setProviderAssignment("opencli-gemini", "subagent", { priority: 2, model: null });
     const manager = new XacpxSessionManager({
+        policy: acpFirstPolicy,
         eventSink: {
             emit: (event) => {
                 events.push(event);
@@ -1424,6 +1431,12 @@ test("XacpxSessionManager executes live ACP turns, enforces read-only permission
     assert.deepEqual(permissionOutcomes, ["reject", "allow"]);
 
     // Direct github-worker web execution bypasses ACP and /v1/responses.
+    acpFirstPolicy.setProviderAssignment("opencli-chatgpt", "subagent", { priority: 1, model: null });
+    for (const provider of acpFirstPolicy.providerIds()) {
+        if (!provider.startsWith("opencli-")) {
+            acpFirstPolicy.setProviderAssignment(provider, "subagent", { priority: 2, model: null });
+        }
+    }
     const ghResult = await manager.executeTurn({
         sessionId: "sess-gh-1",
         role: GITHUB_WORKER_ROLE,

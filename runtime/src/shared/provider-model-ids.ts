@@ -1,11 +1,11 @@
 /**
-Which provider owns a concrete model id.
+Adapter-owned model identity and transport routeability rules.
 
-The router's built-in routes (`runtime/src/router/routing.ts`) and the
-provider lifecycle owners (`runtime/src/platform/*-ensure.ts`, which may not
-import the router) must agree on this, so the patterns live here once.
-`config/model-routing.json` carries the same patterns as editable route
-config; `tests/router/model-router.test.ts` keeps the shipped file in step.
+The static provider registry (`config/providers.jsonc`) holds only connection
+and operator metadata (never static model lists or regexes). Model routeability
+and shared-transport partitioning live here so the router and discovery
+adapters agree on them without configuration-file edits when models are
+released, renamed, or retired.
 
 Claude Opus and Sonnet are served by two providers: the Claude subscription
 bridge and the Antigravity (`agy`) CLI. Their ids never collide because each
@@ -26,12 +26,18 @@ quota-axi reports the service as `agy`; the Console shows that shared usage
 beneath each matching route while leaving the report identity unchanged.
 */
 
-import { ANTIGRAVITY_PROVIDERS, type AntigravityProvider } from "@simulatorlife/autodev-core";
+import { ANTIGRAVITY_PROVIDERS, type AntigravityProvider, type ControlApiDiscoveredProviderModel } from "@simulatorlife/autodev-core";
+
+/**
+Syntactic bound on any provider-qualified model ID: non-empty, no `/`,
+so `<provider>/<model>` keys remain unambiguous.
+*/
+export const PROVIDER_MODEL_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,255}$/u;
 
 /**
 agy's Gemini ids (`gemini-3.8-flash-medium`, `gemini-pro-orchestrator-argon`).
 */
-export const ANTIGRAVITY_GEMINI_MODEL_PATTERN = /^gemini-[A-Za-z0-9][A-Za-z0-9.-]*$/;
+export const ANTIGRAVITY_GEMINI_MODEL_PATTERN = /^gemini-[A-Za-z0-9][A-Za-z0-9._-]*$/i;
 
 /**
 agy's effort-suffixed Claude and GPT-OSS ids.
@@ -46,6 +52,16 @@ export const ANTIGRAVITY_PROVIDER_PATTERNS: Readonly<Record<AntigravityProvider,
     "antigravity-gemini": ANTIGRAVITY_GEMINI_MODEL_PATTERN,
     "antigravity-claude-gpt": ANTIGRAVITY_CLAUDE_GPT_MODEL_PATTERN
 });
+
+/**
+Partition a model ID returned by `agy models` into its Antigravity quota-pool
+provider. Gemini IDs belong to `antigravity-gemini`; all other `agy` models
+belong to `antigravity-claude-gpt` so newly released non-Gemini `agy` models
+work automatically without regex updates.
+*/
+export function antigravityPartitionForDiscoveredModel(model: string): AntigravityProvider {
+    return ANTIGRAVITY_GEMINI_MODEL_PATTERN.test(model) ? "antigravity-gemini" : "antigravity-claude-gpt";
+}
 
 /**
 The Antigravity provider that owns an agy model id, or null.
@@ -108,6 +124,16 @@ Lattice also publishes one embedding model (`pylon-embeddinggemma-...`). It
 answers embeddings, not chat, so it is not a routable model and no other
 provider's id pattern reaches it.
 */
+/**
+Lattice publishes embedding models (such as `pylon-embeddinggemma-...`) alongside
+chat models on `GET /models`. Embedding models cannot serve chat turns.
+*/
+const LATTICE_EMBEDDING_MODEL_PATTERN = /(?:^|[-_.])embedding/i;
+
+export function isLatticeEmbeddingModel(model: string): boolean {
+    return LATTICE_EMBEDDING_MODEL_PATTERN.test(model);
+}
+
 export const LATTICE_MODEL_PATTERN = /^(?:lattice-auto|pylon-(?!embedding)[a-z0-9-]*)$/;
 
 /**
@@ -161,9 +187,9 @@ export const OPENCLI_PROVIDERS = Object.keys(OPENCLI_PROVIDER_SITES) as OpencliP
 export const OPENCLI_SITES = Object.values(OPENCLI_PROVIDER_SITES) as OpencliSite[];
 
 /**
-An opencli site's own model name: lowercase, digits, dots and dashes.
+An opencli site's own model name: alphanumeric, dots, underscores, and dashes.
 */
-const SITE_MODEL = "[a-z0-9][a-z0-9.-]*";
+const SITE_MODEL = "[A-Za-z0-9][A-Za-z0-9._-]*";
 
 /**
 `opencli-chatgpt-<level>`: a ChatGPT model or intelligence level.
@@ -206,4 +232,73 @@ The model id for a site model of an opencli provider.
 */
 export function opencliModelId(provider: OpencliProvider, siteModel: string): string {
     return `${provider}-${siteModel}`;
+}
+
+/**
+Adapter-owned capability and transport routeability check for an explicit
+`(provider, modelId)` pair.
+
+Static provider configuration (`config/providers.jsonc`) carries no model
+regexes: freshly discovered model IDs from any provider's own discovery adapter
+must not fail merely because the model name is new. Only genuine transport or
+capability invariants live here:
+- Shared Antigravity partition (`antigravity-gemini` vs `antigravity-claude-gpt`)
+- Lattice embedding exclusions (embeddings cannot serve chat)
+- Copilot declared model set (upstream limitation: Copilot CLI exposes no
+  machine-readable model listing)
+- OpenCLI shared-bridge site prefixes (`opencli-chatgpt-*`, `opencli-gemini-*`)
+*/
+function antigravityRouteability(provider: AntigravityProvider, modelId: string): ControlApiDiscoveredProviderModel["routeability"] {
+    const isGemini = ANTIGRAVITY_GEMINI_MODEL_PATTERN.test(modelId);
+    if (provider === "antigravity-gemini") {
+        return isGemini
+            ? { status: "supported" }
+            : { status: "unsupported", reason: "Non-Gemini Antigravity models belong to the antigravity-claude-gpt route." };
+    }
+    return isGemini
+        ? { status: "unsupported", reason: "Gemini Antigravity models belong to the antigravity-gemini route." }
+        : { status: "supported" };
+}
+
+export function providerModelRouteability(provider: string, modelId: string): ControlApiDiscoveredProviderModel["routeability"] {
+    const normalizedProvider = provider.trim().toLowerCase();
+    const trimmedModel = modelId.trim();
+    if (!trimmedModel || trimmedModel !== modelId || !PROVIDER_MODEL_ID_PATTERN.test(trimmedModel)) {
+        return {
+            status: "unsupported",
+            reason: "Model ID is empty or contains invalid characters."
+        };
+    }
+    if (normalizedProvider === "antigravity-gemini" || normalizedProvider === "antigravity-claude-gpt") {
+        return antigravityRouteability(normalizedProvider, trimmedModel);
+    }
+    if (normalizedProvider === "lattice") {
+        return isLatticeEmbeddingModel(trimmedModel)
+            ? { status: "unsupported", reason: "Lattice embedding models cannot serve chat turns." }
+            : { status: "supported" };
+    }
+    if (normalizedProvider === "copilot") {
+        // Upstream limitation: GitHub Copilot CLI does not expose a
+        // machine-readable model listing, so routeability is bounded to the
+        // documented --model declaration plus the native default alias.
+        return trimmedModel === COPILOT_DEFAULT_MODEL || COPILOT_DECLARED_MODEL_IDS.has(trimmedModel)
+            ? { status: "supported" }
+            : {
+                  status: "unsupported",
+                  reason: "Copilot CLI exposes no model listing; only declared Copilot models or the default alias are routable."
+              };
+    }
+    if (Object.hasOwn(OPENCLI_PROVIDER_SITES, normalizedProvider)) {
+        return opencliModel(trimmedModel)?.provider === normalizedProvider
+            ? { status: "supported" }
+            : {
+                  status: "unsupported",
+                  reason: `OpenCLI route '${normalizedProvider}' requires a '${normalizedProvider}-' qualified model ID.`
+              };
+    }
+    return { status: "supported" };
+}
+
+export function canProviderRouteModel(provider: string, modelId: string): boolean {
+    return providerModelRouteability(provider, modelId).status === "supported";
 }

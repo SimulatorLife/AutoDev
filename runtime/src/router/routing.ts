@@ -30,7 +30,7 @@ import {
     providerCapabilities,
     roleContract
 } from "@simulatorlife/autodev-runtime/shared/execution-contract";
-import { COPILOT_DECLARED_MODEL_IDS, COPILOT_DEFAULT_MODEL } from "@simulatorlife/autodev-runtime/shared/provider-model-ids";
+import { canProviderRouteModel, providerModelRouteability } from "@simulatorlife/autodev-runtime/shared/provider-model-ids";
 import { isKeychainSecretName, resolveManagedSecret } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
@@ -39,7 +39,7 @@ import { COOLDOWNS } from "./cooldown/index.ts";
 import { QUOTA_POLL } from "./quota-poll.ts";
 import { recordRouterAllocationDecision } from "./telemetry.ts";
 
-const PROVIDER_ROLE_PRIORITIES: ReadonlySet<unknown> = new Set([1, 2, 3, "disabled"]);
+const PROVIDER_ROLE_PRIORITIES: ReadonlySet<unknown> = new Set([1, 2, 3, "auto", "disabled"]);
 
 function isProviderRolePriority(value: unknown): value is ProviderRoleAssignment["priority"] {
     return PROVIDER_ROLE_PRIORITIES.has(value);
@@ -51,7 +51,6 @@ export type ProviderDiscoveryStatus = "observed" | "declared" | "stale" | "unava
 
 export interface ProviderRoute {
     provider: string;
-    pattern: RegExp;
     baseUrl: string;
     healthUrl?: string;
     envKey?: string | null;
@@ -72,10 +71,9 @@ export interface ProviderLinksConfig {
 /**
 One provider's static integration metadata in `config/providers.jsonc`.
 Carries only connection/route metadata and operator links — never static
-models, tiers, priority groups, or reasoning effort assignments.
+models, model regexes, tiers, priority groups, or reasoning effort assignments.
 */
 export interface ProviderRegistryEntry {
-    pattern: string;
     baseUrl: string;
     healthUrl?: string;
     envKey?: string | null;
@@ -291,15 +289,9 @@ function rawConfig(value: unknown): Record<string, unknown> {
 }
 
 const FORBIDDEN_STATIC_REGISTRY_KEYS = ["providerGroups", "roles", "orchestrator", "routes"] as const;
-
-function canRouteModel(provider: string, pattern: RegExp, model: string): boolean {
-    // Named Copilot models run over ACP. The route's bare alias identifies
-    // its provider-default selection.
-    if (provider === "copilot") {
-        return COPILOT_DECLARED_MODEL_IDS.has(model) || (model === COPILOT_DEFAULT_MODEL && pattern.test(model));
-    }
-    return pattern.test(model);
-}
+const ALLOWED_TOP_LEVEL_REGISTRY_KEYS: ReadonlySet<string> = new Set(["providers"]);
+const ALLOWED_PROVIDER_ENTRY_KEYS: ReadonlySet<string> = new Set(["baseUrl", "healthUrl", "envKey", "maxConcurrentRequests", "links"]);
+const PROVIDER_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
 
 const PROVIDER_LINK_KINDS = ["usage", "documentation"] as const;
 
@@ -322,46 +314,55 @@ function validateProviderLinks(provider: string, links: unknown): void {
     }
 }
 
+function validateProviderEntry(provider: string, rawEntry: unknown): ProviderRegistryEntry {
+    if (!PROVIDER_ID_PATTERN.test(provider)) {
+        throw new Error(`Provider registry entry '${provider}' has an invalid provider ID.`);
+    }
+    if (!isRecord(rawEntry)) throw new Error(`Provider registry entry '${provider}' must be an object.`);
+    if ("models" in rawEntry) {
+        throw new Error(`Provider registry entry '${provider}' must not define static models; models are discovered automatically.`);
+    }
+    if ("pattern" in rawEntry) {
+        throw new Error(`Provider registry entry '${provider}' must not define static model regex 'pattern'; routeability is adapter-owned.`);
+    }
+    for (const key of Object.keys(rawEntry)) {
+        if (!ALLOWED_PROVIDER_ENTRY_KEYS.has(key)) {
+            throw new Error(`Provider registry entry '${provider}' contains unknown or dynamic key '${key}'.`);
+        }
+    }
+    if (!isNonEmptyString(rawEntry.baseUrl)) {
+        throw new Error(`Provider registry entry '${provider}' must define a non-empty baseUrl.`);
+    }
+    if (rawEntry.healthUrl !== undefined && !isNonEmptyString(rawEntry.healthUrl)) {
+        throw new Error(`Provider registry entry '${provider}' healthUrl must be a non-empty string.`);
+    }
+    if (rawEntry.envKey !== undefined && rawEntry.envKey !== null && !isNonEmptyString(rawEntry.envKey)) {
+        throw new Error(`Provider registry entry '${provider}' envKey must be a non-empty string or null.`);
+    }
+    if (
+        rawEntry.maxConcurrentRequests !== undefined &&
+        (typeof rawEntry.maxConcurrentRequests !== "number" ||
+            !Number.isSafeInteger(rawEntry.maxConcurrentRequests) ||
+            rawEntry.maxConcurrentRequests < 1)
+    ) {
+        throw new Error(`Provider registry entry '${provider}' maxConcurrentRequests must be a positive integer.`);
+    }
+    validateProviderLinks(provider, rawEntry.links);
+    return {
+        baseUrl: rawEntry.baseUrl.trim(),
+        ...(rawEntry.healthUrl !== undefined && { healthUrl: rawEntry.healthUrl.trim() }),
+        ...(rawEntry.envKey !== undefined && { envKey: rawEntry.envKey === null ? null : rawEntry.envKey.trim() }),
+        ...(rawEntry.maxConcurrentRequests !== undefined && { maxConcurrentRequests: rawEntry.maxConcurrentRequests }),
+        ...(rawEntry.links !== undefined && { links: rawEntry.links as ProviderLinksConfig })
+    };
+}
+
 function validateProvidersBlock(providers: Record<string, unknown>): Record<string, ProviderRegistryEntry> {
     const entries = Object.entries(providers);
     if (entries.length === 0) throw new Error("Provider registry must define at least one provider.");
     const validated: Record<string, ProviderRegistryEntry> = {};
     for (const [provider, rawEntry] of entries) {
-        if (!isRecord(rawEntry)) throw new Error(`Provider registry entry '${provider}' must be an object.`);
-        if ("models" in rawEntry) {
-            throw new Error(`Provider registry entry '${provider}' must not define static models; models are discovered automatically.`);
-        }
-        if (!isNonEmptyString(rawEntry.pattern) || !isNonEmptyString(rawEntry.baseUrl)) {
-            throw new Error(`Provider registry entry '${provider}' must define pattern and baseUrl.`);
-        }
-        try {
-            new RegExp(rawEntry.pattern);
-        } catch {
-            throw new Error(`Provider registry entry '${provider}' has an invalid pattern regex.`);
-        }
-        if (rawEntry.healthUrl !== undefined && typeof rawEntry.healthUrl !== "string") {
-            throw new Error(`Provider registry entry '${provider}' healthUrl must be a string.`);
-        }
-        if (rawEntry.envKey !== undefined && rawEntry.envKey !== null && typeof rawEntry.envKey !== "string") {
-            throw new Error(`Provider registry entry '${provider}' envKey must be a string or null.`);
-        }
-        if (
-            rawEntry.maxConcurrentRequests !== undefined &&
-            (typeof rawEntry.maxConcurrentRequests !== "number" ||
-                !Number.isSafeInteger(rawEntry.maxConcurrentRequests) ||
-                rawEntry.maxConcurrentRequests < 1)
-        ) {
-            throw new Error(`Provider registry entry '${provider}' maxConcurrentRequests must be a positive integer.`);
-        }
-        validateProviderLinks(provider, rawEntry.links);
-        validated[provider] = {
-            pattern: rawEntry.pattern,
-            baseUrl: rawEntry.baseUrl,
-            ...(rawEntry.healthUrl !== undefined && { healthUrl: rawEntry.healthUrl }),
-            ...(rawEntry.envKey !== undefined && { envKey: rawEntry.envKey }),
-            ...(rawEntry.maxConcurrentRequests !== undefined && { maxConcurrentRequests: rawEntry.maxConcurrentRequests }),
-            ...(rawEntry.links !== undefined && { links: rawEntry.links as ProviderLinksConfig })
-        };
+        validated[provider] = validateProviderEntry(provider, rawEntry);
     }
     return validated;
 }
@@ -371,6 +372,11 @@ export function validateRoutingConfig(value: unknown): RoutingConfig {
     for (const key of FORBIDDEN_STATIC_REGISTRY_KEYS) {
         if (key in config) {
             throw new Error(`Provider registry must not define static '${key}'; dynamic operator policy is owned by Runtime.`);
+        }
+    }
+    for (const key of Object.keys(config)) {
+        if (!ALLOWED_TOP_LEVEL_REGISTRY_KEYS.has(key)) {
+            throw new Error(`Provider registry contains unknown top-level key '${key}'.`);
         }
     }
     if (!isRecord(config.providers)) throw new Error("Provider registry requires a providers object.");
@@ -402,7 +408,6 @@ export function loadRoutingConfig(environment: NodeJS.ProcessEnv = process.env):
 function buildRoutes(config: RoutingConfig, environment: NodeJS.ProcessEnv): ProviderRoute[] {
     return Object.entries(config.providers).map(([provider, entry]) => ({
         provider,
-        pattern: new RegExp(entry.pattern),
         baseUrl: provider === "codex" && environment.CODEX_ROUTER_GPT_BASE_URL ? environment.CODEX_ROUTER_GPT_BASE_URL : entry.baseUrl,
         ...(entry.healthUrl !== undefined && { healthUrl: entry.healthUrl }),
         ...(entry.envKey !== undefined && { envKey: entry.envKey }),
@@ -497,6 +502,16 @@ export class RoutingPolicy {
   because an unreadable value is not the same as an operator's decision to
   leave the role at priority 1.
   */
+    private restoreLegacyDisabledScope(raw: unknown, scope: ProviderRole): void {
+        if (!Array.isArray(raw)) return;
+        for (const provider of raw) {
+            if (typeof provider !== "string") continue;
+            const key = this.providerKey(provider);
+            if (!Object.hasOwn(this.config.providers, key) || this.assignmentFor(key, scope) !== undefined) continue;
+            this.setProviderAssignment(key, scope, { priority: "disabled", model: null });
+        }
+    }
+
     private restoreRoleAssignments(raw: unknown): void {
         if (!isRecord(raw)) return;
         for (const [provider, assignments] of Object.entries(raw)) {
@@ -691,6 +706,12 @@ export class RoutingPolicy {
             recordExcluded("role_mcp_unavailable");
             throw new Error(`Pinned provider '${provider}' is no longer eligible for session ${sessionId} (${role}).`);
         }
+        if (this.isModelNotOffered(provider, model)) {
+            recordExcluded("candidate_unavailable");
+            throw new AllocationUnavailableError(
+                `Pinned model '${model}' is no longer offered in '${provider}' current exhaustive model listing for session ${sessionId}.`
+            );
+        }
         const blocked = this.allocationBlocker({ provider, model });
         if (blocked) {
             recordExcluded(blocked.reason);
@@ -727,14 +748,16 @@ export class RoutingPolicy {
                 continue;
             }
             const explicitModel =
-                (role !== "orchestrator" ? this.agentModelFor(provider, role) : undefined) ?? this.governingAssignment(provider, scope)?.model ?? null;
+                (role !== "orchestrator" ? this.agentModelFor(provider, role) : undefined) ??
+                this.governingAssignment(provider, scope)?.model ??
+                null;
             if (explicitModel !== null) {
                 if (!this.isModelEnabled(provider, explicitModel)) {
                     reasons.set(provider, `its model ${explicitModel} is disabled`);
                     continue;
                 }
                 const route = this.providerRoute(provider);
-                if (!route || !canRouteModel(route.provider, route.pattern, explicitModel)) {
+                if (!route || !canProviderRouteModel(route.provider, explicitModel)) {
                     reasons.set(provider, `its model ${explicitModel} is not routeable`);
                     continue;
                 }
@@ -830,7 +853,10 @@ export class RoutingPolicy {
                 provider,
                 model: this.excludedProviderModel(provider, scope, role === "orchestrator" ? null : role),
                 status: "excluded",
-                reason: blockers.disabled.includes(provider) || blockers.cannotDelegate.includes(provider) ? "provider_ineligible" : "candidate_unavailable",
+                reason:
+                    blockers.disabled.includes(provider) || blockers.cannotDelegate.includes(provider)
+                        ? "provider_ineligible"
+                        : "candidate_unavailable",
                 detail
             });
         }
@@ -861,6 +887,84 @@ export class RoutingPolicy {
             outcome: decision.blocker ? "excluded" : "selected",
             reason: decision.reason
         });
+    }
+
+    private providerScopeCandidates(provider: string, scope: ProviderRole, agentRole: string | null): Candidate[] {
+        if (!this.canProviderServeRole(provider, scope)) return [];
+        const route = this.providerRoute(provider);
+        if (!route) return [];
+        const assignment = this.governingAssignment(provider, scope);
+        const explicitModel = (agentRole ? this.agentModelFor(provider, agentRole) : undefined) ?? assignment?.model ?? null;
+        const configuredEffort = assignment?.reasoningEffort ?? null;
+
+        if (explicitModel !== null) {
+            if (!this.isModelEnabled(provider, explicitModel) || !canProviderRouteModel(route.provider, explicitModel)) return [];
+            return [{ ...route, model: explicitModel, ...(configuredEffort !== null && { reasoningEffort: configuredEffort }) }];
+        }
+
+        return this.automaticModelsForProvider(provider).map((model) => ({
+            ...route,
+            model,
+            ...(configuredEffort !== null && { reasoningEffort: configuredEffort })
+        }));
+    }
+
+    /**
+  Resolve an explicit model constraint against eligible providers.
+  Never guesses between overlapping providers for an unqualified model name.
+  */
+    private resolveExplicitModelCandidates(
+        scope: ProviderRole,
+        role: string,
+        constraints: { readonly provider?: string; readonly model?: string; readonly capability?: ProviderCapability }
+    ): Candidate[] | null {
+        if (constraints.model === undefined) return null;
+        const requestedModel = constraints.model.trim();
+        if (!requestedModel) return [];
+
+        if (constraints.provider !== undefined) {
+            const provider = this.providerKey(constraints.provider);
+            const route = this.providerRoute(provider);
+            if (
+                !route ||
+                !this.canProviderServeRole(provider, scope) ||
+                !canProviderRouteModel(route.provider, requestedModel) ||
+                !this.isModelEnabled(provider, requestedModel)
+            ) {
+                return [];
+            }
+            const effort = this.governingAssignment(provider, scope)?.reasoningEffort ?? null;
+            return [{ ...route, model: requestedModel, ...(effort !== null && { reasoningEffort: effort }) }];
+        }
+
+        const claimingProviders: string[] = [];
+        const selectableCandidates: Candidate[] = [];
+        const providers = this.providerPriority(scope, () => 0);
+        for (const provider of providers) {
+            const route = this.providerRoute(provider);
+            if (!route || !canProviderRouteModel(route.provider, requestedModel) || !this.isModelEnabled(provider, requestedModel)) {
+                continue;
+            }
+            const explicit =
+                (role === "orchestrator" ? undefined : this.agentModelFor(provider, role)) ??
+                this.governingAssignment(provider, scope)?.model ??
+                null;
+            const isExplicit = explicit === requestedModel;
+            const isFreshListed = this.automaticModelsForProvider(provider).includes(requestedModel);
+            const isKnownInDiscovery = this.discoveredProviderModels.get(provider)?.get(requestedModel)?.routeability.status === "supported";
+            if (!isExplicit && !isFreshListed && !isKnownInDiscovery) continue;
+            claimingProviders.push(provider);
+            if (!isExplicit && !isFreshListed) continue;
+            const effort = this.governingAssignment(provider, scope)?.reasoningEffort ?? null;
+            selectableCandidates.push({ ...route, model: requestedModel, ...(effort !== null && { reasoningEffort: effort }) });
+        }
+
+        if (claimingProviders.length > 1) {
+            throw new AllocationUnavailableError(
+                `Model '${requestedModel}' is ambiguous across multiple providers (${claimingProviders.sort(compareStrings).join(", ")}); specify an explicit provider.`
+            );
+        }
+        return selectableCandidates;
     }
 
     /**
@@ -1255,10 +1359,7 @@ export class RoutingPolicy {
     setDiscoveredProviderModels(
         provider: unknown,
         models: readonly ControlApiDiscoveredProviderModel[],
-        {
-            exhaustive = false,
-            status
-        }: { readonly exhaustive?: boolean; readonly status?: ProviderDiscoveryStatus } = {}
+        { exhaustive = false, status }: { readonly exhaustive?: boolean; readonly status?: ProviderDiscoveryStatus } = {}
     ): void {
         if (typeof provider !== "string" || !provider.trim()) return;
         const key = this.providerKey(provider);
@@ -1304,12 +1405,13 @@ export class RoutingPolicy {
 
     modelRouteability(provider: string, modelId: string): ControlApiDiscoveredProviderModel["routeability"] {
         const route = this.providerRoute(provider);
-        return route && canRouteModel(route.provider, route.pattern, modelId)
-            ? { status: "supported" }
-            : {
-                  status: "unsupported",
-                  reason: "Runtime has no route for this model ID."
-              };
+        if (!route) {
+            return {
+                status: "unsupported",
+                reason: "Runtime has no route for this provider."
+            };
+        }
+        return providerModelRouteability(route.provider, modelId);
     }
 
     /**
@@ -1412,6 +1514,8 @@ export class RoutingPolicy {
             if (!isRecord(state)) return;
 
             this.restoreRoleAssignments(state.roleAssignments);
+            this.restoreLegacyDisabledScope(state.disabledOrchestratorProviders, "orchestrator");
+            this.restoreLegacyDisabledScope(state.disabledSubagentProviders, "subagent");
             this.restoreDisabledModels(state.disabledModels);
             this.restoreDisabledProviders(state.disabledProviders);
             this.restoreDisabledAgentRoles(state.disabledAgentRoles);
@@ -1635,37 +1739,26 @@ export class RoutingPolicy {
     }
 
     scopeCandidates(scope: ProviderRole, random = Math.random, agentRole: string | null = null): Candidate[] {
-        return this.providerPriority(scope, random).flatMap((provider) => {
-            const route = this.providerRoute(provider);
-            if (!route) return [];
-            const assignment = this.governingAssignment(provider, scope);
-            const explicitModel = (agentRole ? this.agentModelFor(provider, agentRole) : undefined) ?? assignment?.model ?? null;
-            const configuredEffort = assignment?.reasoningEffort ?? null;
-
-            if (explicitModel !== null) {
-                if (!this.isModelEnabled(provider, explicitModel)) return [];
-                if (!canRouteModel(route.provider, route.pattern, explicitModel)) return [];
-                return [
-                    {
-                        ...route,
-                        model: explicitModel,
-                        ...(configuredEffort !== null && {
-                            reasoningEffort: configuredEffort
-                        })
-                    }
-                ];
+        const candidates: Candidate[] = [];
+        for (const group of this.effectiveProviderGroups(scope)) {
+            const perProviderLists: Candidate[][] = [];
+            for (const provider of this.shuffleGroup(group, random)) {
+                const list = this.providerScopeCandidates(provider, scope, agentRole);
+                if (list.length > 0) perProviderLists.push(list);
             }
 
-            // Unset model preference: genuinely automatic selection from fresh
-            // discovered (or declared) routeable enabled models.
-            return this.automaticModelsForProvider(provider).map((model) => ({
-                ...route,
-                model,
-                ...(configuredEffort !== null && {
-                    reasoningEffort: configuredEffort
-                })
-            }));
-        });
+            // Interleave round-robin across peer providers in the same priority
+            // band so neutral allocation and fallback are never biased by one
+            // provider advertising more models than another.
+            const maxDepth = perProviderLists.reduce((max, list) => Math.max(max, list.length), 0);
+            for (let depth = 0; depth < maxDepth; depth += 1) {
+                for (const list of perProviderLists) {
+                    const entry = list[depth];
+                    if (entry) candidates.push(entry);
+                }
+            }
+        }
+        return candidates;
     }
 
     /**
@@ -1696,9 +1789,14 @@ export class RoutingPolicy {
         if (typeof candidate.model !== "string" || candidate.model.trim().length === 0) return "the candidate names no model";
         const route = this.providerRoute(candidate.provider);
         if (!route) return "the Runtime has no route for this provider";
-        if (!canRouteModel(route.provider, route.pattern, candidate.model.trim())) return "the provider's route cannot carry this model";
+        const trimmedModel = candidate.model.trim();
+        const routeability = this.modelRouteability(route.provider, trimmedModel);
+        if (routeability.status !== "supported") return routeability.reason;
         if (!this.isProviderEnabled(candidate.provider)) return "the provider is disabled";
-        if (!this.isModelEnabled(candidate.provider, candidate.model)) return "the model is disabled";
+        if (!this.isModelEnabled(candidate.provider, trimmedModel)) return "the model is disabled";
+        if (this.isModelNotOffered(route.provider, trimmedModel)) {
+            return `the provider's current model listing does not offer '${trimmedModel}'`;
+        }
         return null;
     }
 
@@ -1806,52 +1904,6 @@ export class RoutingPolicy {
                   }
                 : candidate
         );
-    }
-
-    /**
-  Resolve an explicit model constraint against eligible providers.
-  Never guesses between overlapping providers for an unqualified model name.
-  */
-    private resolveExplicitModelCandidates(
-        scope: ProviderRole,
-        role: string,
-        constraints: { readonly provider?: string; readonly model?: string; readonly capability?: ProviderCapability }
-    ): Candidate[] | null {
-        if (constraints.model === undefined) return null;
-        const requestedModel = constraints.model.trim();
-        if (!requestedModel) return [];
-
-        if (constraints.provider !== undefined) {
-            const provider = this.providerKey(constraints.provider);
-            const route = this.providerRoute(provider);
-            if (!route || !this.canProviderServeRole(provider, scope)) return [];
-            if (!canRouteModel(route.provider, route.pattern, requestedModel) || !this.isModelEnabled(provider, requestedModel)) return [];
-            const effort = this.governingAssignment(provider, scope)?.reasoningEffort ?? null;
-            return [{ ...route, model: requestedModel, ...(effort !== null && { reasoningEffort: effort }) }];
-        }
-
-        // Unqualified model name: find all eligible providers that can serve it.
-        const matchingProviders: string[] = [];
-        const candidates: Candidate[] = [];
-        for (const provider of this.providerPriority(scope, () => 0)) {
-            const route = this.providerRoute(provider);
-            if (!route || !canRouteModel(route.provider, route.pattern, requestedModel)) continue;
-            if (!this.isModelEnabled(provider, requestedModel)) continue;
-            const explicit =
-                (role !== "orchestrator" ? this.agentModelFor(provider, role) : undefined) ?? this.governingAssignment(provider, scope)?.model ?? null;
-            const offered = explicit === requestedModel || this.automaticModelsForProvider(provider).includes(requestedModel);
-            if (!offered) continue;
-            matchingProviders.push(provider);
-            const effort = this.governingAssignment(provider, scope)?.reasoningEffort ?? null;
-            candidates.push({ ...route, model: requestedModel, ...(effort !== null && { reasoningEffort: effort }) });
-        }
-
-        if (matchingProviders.length > 1) {
-            throw new AllocationUnavailableError(
-                `Model '${requestedModel}' is ambiguous across multiple providers (${matchingProviders.sort(compareStrings).join(", ")}); specify an explicit provider.`
-            );
-        }
-        return candidates;
     }
 
     selectSessionCandidate(

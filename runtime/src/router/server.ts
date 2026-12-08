@@ -7,7 +7,13 @@ import { fileURLToPath } from "node:url";
 import { isRecord, type QuotaAxiReport } from "@simulatorlife/autodev-core";
 import { agentActivity } from "@simulatorlife/autodev-runtime/agents";
 import { getDefaultRouterLifecycle } from "@simulatorlife/autodev-runtime/router/lifecycle";
-import { defaultCodexHome, didLoadRouterState, effectiveStateFile, persistRouterStateNow, scheduleRouterStatePersist } from "@simulatorlife/autodev-runtime/router/persistence";
+import {
+    defaultCodexHome,
+    didLoadRouterState,
+    effectiveStateFile,
+    persistRouterStateNow,
+    scheduleRouterStatePersist
+} from "@simulatorlife/autodev-runtime/router/persistence";
 import { getDefaultUsageTracker } from "@simulatorlife/autodev-runtime/router/usage";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
@@ -32,7 +38,7 @@ import { createProviderModelDiscoveryService } from "../providers/model-discover
 import { didSettleWithin } from "../shared/bounded-wait.ts";
 import { findAgyBinary, findClaudeBinary } from "../shared/executables.ts";
 import { migrateLegacyRoutingConfig } from "../shared/routing-migration.ts";
-import { resolveRuntimePackageManifest } from "../shared/runtime-source-root.ts";
+import { resolveRuntimePackageManifest, resolveRuntimeSourceRoot } from "../shared/runtime-source-root.ts";
 import { operatorRecoveryRequestSchema } from "../shared/xacpx-recovery-contract.ts";
 import { resolveXacpxOrchestrationSocketPath } from "../shared/xacpx-socket-path.ts";
 import { SHARED_XACPX_SESSION_MANAGER } from "../xacpx/http.ts";
@@ -136,10 +142,15 @@ export function createControlApiServer(): Server {
 export function startRouterServer(port = PORT, host = HOST): Server {
     const isManagedWorker = Boolean(process.env.AUTODEV_ROUTER_WORKER_GENERATION);
     if (!isManagedWorker || !process.env.AUTODEV_ROUTER_SHARED_STATE_SOCKET?.trim()) {
-        migrateLegacyRoutingConfig(defaultCodexHome(), {
+        const migration = migrateLegacyRoutingConfig(defaultCodexHome(), {
             stateFile: effectiveStateFile(),
-            knownProviders: new Set(ROUTING_POLICY.providerIds())
+            knownProviders: new Set(ROUTING_POLICY.providerIds()),
+            shippedProviders: ROUTING_POLICY.config.providers,
+            repositoryRoot: resolveRuntimeSourceRoot(import.meta.dirname, process.env.AUTODEV_REPO_ROOT)
         });
+        if (!migration.ok) {
+            writeErrorLine(`Warning: legacy routing migration failed (${migration.reason}): ${migration.diagnostic ?? "unknown error"}`);
+        }
         didLoadRouterState();
     }
     const server = createServer((request, response) => {

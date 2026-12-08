@@ -12,7 +12,7 @@ import {
 import { resolveAgyBinary } from "@simulatorlife/autodev-runtime/shared/executables";
 import { providerSignInRequiredMessage } from "@simulatorlife/autodev-runtime/shared/provider-http";
 import {
-    ANTIGRAVITY_PROVIDER_PATTERNS,
+    antigravityPartitionForDiscoveredModel,
     COPILOT_DECLARED_MODEL_IDS,
     COPILOT_MODEL_DECLARATION_SOURCE,
     OPENCLI_PROVIDERS,
@@ -276,7 +276,7 @@ export function createAntigravityModelDiscoveryAdapters(
         discover: async (signal) => {
             const models = await sharedListing(signal);
             if (models.length === 0) throw new Error("agy listed no models");
-            return models.filter((model) => ANTIGRAVITY_PROVIDER_PATTERNS[provider].test(model.id));
+            return models.filter((model) => antigravityPartitionForDiscoveredModel(model.id) === provider);
         }
     });
     return {

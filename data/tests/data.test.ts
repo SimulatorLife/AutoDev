@@ -96,7 +96,13 @@ test("RuleSyncRepository loads canonical RuleSync sources", () => {
         false
     );
     const context7 = mcps.servers.find((server) => server.name === "context7");
-    assert.deepEqual(context7?.targetOverrides, [{ target: "codexcli", enabled: false, defaultToolsApprovalMode: "approve" }]);
+    assert.deepEqual(context7?.targetOverrides, [
+        { target: "antigravity-cli", enabled: false },
+        { target: "claudecode", enabled: false },
+        { target: "claudedesktop", enabled: false },
+        { target: "codexcli", enabled: false, defaultToolsApprovalMode: "approve" },
+        { target: "copilotcli", enabled: false }
+    ]);
 });
 
 test("RuleSyncRepository reads bounded Git command history and compares it with the working tree", async () => {

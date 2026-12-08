@@ -299,6 +299,8 @@ COOLDOWNS.setRuntime({
 
 const ROUTING_POLICY_PERSISTENCE_SECTIONS = new Set([
     "roleAssignments",
+    "disabledOrchestratorProviders",
+    "disabledSubagentProviders",
     "disabledProviders",
     "disabledModels",
     "disabledAgentRoles",
@@ -306,6 +308,8 @@ const ROUTING_POLICY_PERSISTENCE_SECTIONS = new Set([
     "providerLimits",
     "agentModels"
 ]);
+
+const persistedRoutingPolicyMigration: { value: Record<string, unknown> | null } = { value: null };
 
 function warnDiscarded(isRestored: boolean, state: string): void {
     if (!isRestored) writeErrorLine(`Warning: invalid persisted ${state} state was discarded.`);
@@ -335,6 +339,10 @@ const PERSISTED_SECTION_RESTORERS: Readonly<Record<string, (value: unknown, pars
 
 function restorePersistedSection(arguments_: { section: string; value: unknown; parsed: Record<string, unknown> }): void {
     const { section, value, parsed } = arguments_;
+    if (section === "routingPolicyMigration") {
+        persistedRoutingPolicyMigration.value = isRecord(value) ? structuredClone(value) : null;
+        return;
+    }
     if (ROUTING_POLICY_PERSISTENCE_SECTIONS.has(section)) {
         ROUTING_POLICY.restoreRuntimeState({
             ...ROUTING_POLICY.runtimeState(),
@@ -390,6 +398,7 @@ const routerPersistence = new RouterPersistence({
     debounceMs: 500,
     getSnapshot: () => ({
         ...ROUTING_POLICY.runtimeState(),
+        ...(persistedRoutingPolicyMigration.value && { routingPolicyMigration: persistedRoutingPolicyMigration.value }),
         providerTelemetry: Object.fromEntries(providerTelemetry),
         providerModelDiscovery: providerModelDiscoveryPersistenceSnapshot(),
         usage: getDefaultUsageTracker().usagePersistenceSnapshot(),
@@ -493,7 +502,6 @@ export function routingStatus() {
             ROUTES.map((route) => [
                 route.provider,
                 {
-                    pattern: route.pattern instanceof RegExp ? route.pattern.source : String(route.pattern),
                     baseUrl: route.baseUrl,
                     healthUrl: route.healthUrl ?? null,
                     envKey: route.envKey ?? null,

@@ -13,6 +13,7 @@ import { verifySessionGrant } from "../src/mcp/session-grant.ts";
 import { localAdmissionPaths, readLocalAdmission } from "../src/shared/local-admission.ts";
 import { XacpxSessionManager } from "../src/xacpx/manager.ts";
 import { AcpPinLedgerPublisher, acpPinsFile } from "../src/xacpx/pin-ledger.ts";
+import { createSeededRoutingPolicy } from "./support/xacpx-ipc.ts";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
 
@@ -37,6 +38,7 @@ test("XacpxSessionManager publishes private ACP pin ledger across create, connec
         ensureLocalAdmission(home);
         const ledgerPath = acpPinsFile(home);
         const manager = new XacpxSessionManager({
+            policy: createSeededRoutingPolicy(),
             acpTransportFactory: () => ({
                 target: answeringAgent("01a0b677-0000-7000-8000-000000000042")
             }),

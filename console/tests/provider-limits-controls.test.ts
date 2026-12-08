@@ -15,7 +15,6 @@ function createMockProvider(overrides?: Partial<ControlApiProviderRecord>): Cont
         agentLimits: { perSession: 4, acrossSessions: 12 },
         agentModels: [],
         route: {
-            pattern: "^claude",
             baseUrl: "http://127.0.0.1:4000/v1",
             healthUrl: "http://127.0.0.1:4000/health"
         },

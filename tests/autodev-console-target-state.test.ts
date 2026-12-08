@@ -196,9 +196,9 @@ test("AutoDev Console target stays reduced, unified, and TypeScript-first", () =
     );
     assert.match(
         target,
-        /\| Per-role priority and model assignment for Orchestrator\/Subagent, per-agent-role models, provider-wide agent limits, provider enable\/disable, model enablement, priority\/fallback groups, per-tier models, routing \|\s*Providers \(Providers and Models tabs\)\s*\|/u
+        /\| Per-role priority and model assignment for Orchestrator\/Subagent, per-agent-role models, provider-wide agent limits, provider enable\/disable, model enablement, priority\/fallback groups, dynamic role\/model preferences, routing \|\s*Providers \(Providers and Models tabs\)\s*\|/u
     );
-    assert.match(target, /Provider rows are not globally draggable: routing precedence is per-role and per-tier/u);
+    assert.match(target, /Provider rows are not globally draggable: routing precedence is per-role, edited/u);
     assert.ok(target.includes("Every editable configuration control persists its change immediately; do not require a separate Save button."));
     assert.ok(target.includes("Apply remains appropriate for non-persistent filter groups that are deliberately staged as one URL state"));
     assert.ok(

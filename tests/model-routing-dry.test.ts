@@ -37,7 +37,7 @@ test("config/providers.jsonc is a minimal static JSONC provider registry with do
 
     for (const [provider, entry] of Object.entries(config.providers)) {
         assert.equal("models" in (entry as unknown as Record<string, unknown>), false, `${provider} must not carry static models`);
-        assert.ok(entry.pattern.length > 0, `${provider} must define a route pattern`);
+        assert.equal("pattern" in (entry as unknown as Record<string, unknown>), false, `${provider} must not carry static model regexes`);
         assert.ok(entry.baseUrl.length > 0, `${provider} must define a baseUrl`);
     }
 });
@@ -46,11 +46,9 @@ test("newly discovered models propagate dynamically through RoutingPolicy withou
     const dynamicPolicy = new RoutingPolicy(structuredClone(ROUTING_POLICY.config), ROUTING_POLICY.configFile);
     const futureModel = "gpt-future-9000";
 
-    dynamicPolicy.setDiscoveredProviderModels(
-        "codex",
-        [{ id: futureModel, displayName: "GPT Future 9000", routeability: { status: "supported" } }],
-        { status: "observed" }
-    );
+    dynamicPolicy.setDiscoveredProviderModels("codex", [{ id: futureModel, displayName: "GPT Future 9000", routeability: { status: "supported" } }], {
+        status: "observed"
+    });
 
     const orchestratorCandidates = dynamicPolicy.orchestratorCandidates();
     assert.ok(orchestratorCandidates.some((candidate) => candidate.provider === "codex" && candidate.model === futureModel));

@@ -195,7 +195,6 @@ const routingPolicyStateSchema: z.ZodType<RoutingPolicyState> = z
 const routeDefinitionSchema = z
     .object({
         provider: z.string(),
-        pattern: z.string(),
         baseUrl: z.string()
     })
     .readonly();

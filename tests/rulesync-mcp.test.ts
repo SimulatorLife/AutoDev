@@ -17,6 +17,7 @@ type RunResult = SpawnSyncReturns<string>;
 const repositoryRoot = fileURLToPath(new URL("../", import.meta.url));
 const sourceRoot = join(repositoryRoot, ".rulesync");
 const mcpSource = join(sourceRoot, "mcp.jsonc");
+const executionContract = join(repositoryRoot, "config/execution-contract.json");
 const portableConfig = join(repositoryRoot, "config/config.autodev.toml");
 const packageJson = join(repositoryRoot, "package.json");
 // The CLI entry run with this test's own Node, as the installer runs rulesync
@@ -259,6 +260,23 @@ test("the run-scoped playtest server reaches no client's global registration", (
         assert.equal(isIncludesPlaytest, false, relativePath);
     }
     assert.equal(declared("codexcli").playtest?.disabled, true);
+});
+
+test("standalone root clients project only orchestrator-granted MCP servers", () => {
+    const contract = readJson(executionContract);
+    const roles = serverMap(contract.roles);
+    const orchestrator = serverMap(roles.orchestrator);
+    assert.ok(Array.isArray(orchestrator.mcp));
+    const expectedOrchestratorServers = (orchestrator.mcp as string[]).slice().sort(compareStrings);
+    assert.deepEqual(expectedOrchestratorServers, ["cocoindex-code", "codegraphcontext", "commands", "filesystem", "lsp", "xacpx"]);
+    for (const target of ["claudecode", "claudedesktop", "copilotcli", "antigravity-cli"]) {
+        assert.deepEqual(Object.keys(declared(target)).sort(compareStrings), expectedOrchestratorServers, target);
+    }
+    const enabledCodexServers = Object.entries(declared("codexcli"))
+        .filter(([, server]) => server.disabled !== true)
+        .map(([name]) => name)
+        .sort(compareStrings);
+    assert.deepEqual(enabledCodexServers, expectedOrchestratorServers);
 });
 
 test("Rulesync check catches edited and extra user-level servers", () => {

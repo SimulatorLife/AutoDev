@@ -670,12 +670,11 @@ Runtime serves through the MiniMax Code executor -- the same executor that
 serves MiniMax's own models. A Lattice turn is a MiniMax Code session that
 runs a model from another provider.
 
-- **Route and models:** `config/model-routing.json` owns the endpoint, the
-  credential's environment variable (`LATTICE_API_KEY`) and the models a tier
-  may use; `config/catalogs/lattice-model-catalog.json` owns the display names
-  and the reasoning levels. Lattice's listing names one embedding model
-  (`pylon-embeddinggemma-...`); it answers embeddings rather than chat, so the
-  route does not carry it.
+- **Route and models:** `config/providers.jsonc` owns the endpoint and the
+  credential environment variable (`LATTICE_API_KEY`). Runtime discovers models
+  from the account's model listing and checks the executor's capabilities.
+  Catalog metadata may enrich display names and reasoning capabilities without
+  choosing models. Embedding-only models cannot serve chat-agent turns.
 - **Credential:** create a key in Lattice's Account -> API keys and give
   AutoDev the secret in macOS Keychain (service `LATTICE_API_KEY`, via `node
 runtime/src/platform/install-state.ts keychain set LATTICE_API_KEY` reading
@@ -687,9 +686,9 @@ runtime/src/platform/install-state.ts keychain set LATTICE_API_KEY` reading
   key is the `${LATTICE_API_KEY}` reference MiniMax Code resolves from its own
   environment. The managed ACP profile links that file, so it sees the
   registration; the executor is handed the key itself only for a Lattice turn.
-- **Enabling:** Lattice ranks no tier by default. It appears in the Console's
-  Providers view with its discovered models, and an operator assigns it to a
-  role there; until then it never serves a turn.
+- **Enabling:** Lattice follows the same runtime eligibility and operator
+  preference rules as other providers. Its discovered models appear in the
+  Console's Providers view; the operator can set preferences or disable it there.
 
 ### Skill-surface lockdown
 

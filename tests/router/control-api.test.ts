@@ -1465,7 +1465,7 @@ test("providers v2 reports routes, credential presence, tier models, priorities,
             assert.ok(groups[group - 1]!.includes("claude"));
         }
         assert.deepEqual(claude.roles.orchestrator, {
-            priority: ROUTING_POLICY.isProviderEnabledForRole("claude", "orchestrator") ? 1 : ("disabled" as const),
+            priority: ROUTING_POLICY.isProviderEnabledForRole("claude", "orchestrator") ? "auto" : ("disabled" as const),
             model: null,
             reasoningEffort: null,
             effectiveReasoningEffort: null,
@@ -2386,13 +2386,14 @@ test("Agent enablement is Runtime-owned, revision-bound, and independent of prov
             ).body.enablement.revision
         });
 
-        const unrouted = await call("GET", `${CONTROL_API_PATHS.agents}/unrouted-agent`, { actor: "viewer-a" });
-        assert.deepEqual(unrouted.body.enablement, {
-            kind: "unavailable",
-            enabled: null,
-            mutable: false,
-            reason: "This configured Agent has no matching AutoDev model-router alias, so Runtime cannot enforce its enablement."
-        });
+        // Every role declared in the execution contract automatically receives a
+        // contract-derived `autodev/<role>` router alias without static role config.
+        const dynamicRole = await call("GET", `${CONTROL_API_PATHS.agents}/unrouted-agent`, { actor: "viewer-a" });
+        assert.equal(dynamicRole.response.statusCode, 200);
+        assert.equal(dynamicRole.body.enablement.kind, "observed");
+        assert.equal(dynamicRole.body.enablement.enabled, true);
+        assert.equal(dynamicRole.body.enablement.mutable, true);
+        assert.match(dynamicRole.body.enablement.revision, /^[0-9a-f]{64}$/u);
 
         const path = `${CONTROL_API_PATHS.agents}/worker`;
         const initial = await call("GET", path, { actor: "viewer-a" });
@@ -2414,12 +2415,12 @@ test("Agent enablement is Runtime-owned, revision-bound, and independent of prov
             body: { enabled: false, expectedRevision: initialRevision }
         });
         assert.equal(unknownAgent.response.statusCode, 404);
-        const unavailableAgent = await call("PATCH", `${CONTROL_API_PATHS.agents}/unrouted-agent`, {
+        const staleDynamicRole = await call("PATCH", `${CONTROL_API_PATHS.agents}/unrouted-agent`, {
             actor: "operator-a",
             body: { enabled: false, expectedRevision: "0".repeat(64) }
         });
-        assert.equal(unavailableAgent.response.statusCode, 409);
-        assert.equal(unavailableAgent.body.error.code, "autodev_control_api_agent_alias_unavailable");
+        assert.equal(staleDynamicRole.response.statusCode, 409);
+        assert.equal(staleDynamicRole.body.error.code, "autodev_control_api_agent_enablement_conflict");
 
         const changed = await call("PATCH", path, {
             actor: "operator-a",
@@ -2638,13 +2639,46 @@ test("Control API surfaces all 13 typed resource families", async () => {
         assert.equal(providers.response.statusCode, 200);
         assert.equal(providers.body.schema, "autodev-control-providers-v5");
 
-        // 3. Models
-        const models = await call("GET", CONTROL_API_PATHS.models, {
+        // 3. Models — unobserved discovery starts empty (zero static models);
+        // observed discovery populates the collection dynamically.
+        const unobservedModels = await call("GET", CONTROL_API_PATHS.models, {
             actor: "viewer-a"
         });
-        assert.equal(models.response.statusCode, 200);
-        assert.equal(models.body.schema, "autodev-control-models-v2");
-        assert.ok(models.body.models.length > 0);
+        assert.equal(unobservedModels.response.statusCode, 200);
+        assert.equal(unobservedModels.body.schema, "autodev-control-models-v2");
+        assert.deepEqual(unobservedModels.body.models, []);
+
+        const seededAt = "2026-10-16T12:00:00.000Z";
+        ROUTING_POLICY.setDiscoveredProviderModels("claude", [{ id: "sonnet", displayName: "Sonnet", routeability: { status: "supported" } }], {
+            status: "observed"
+        });
+        setControlApiProviderModelDiscoverySource(() => ({
+            schema: "autodev-control-provider-model-discovery-v2",
+            source: "runtime-provider-discovery",
+            providers: [
+                {
+                    provider: "claude",
+                    discovery: {
+                        status: "observed",
+                        source: "fixture",
+                        observedAt: seededAt,
+                        lastAttemptAt: seededAt,
+                        models: [{ id: "sonnet", displayName: "Sonnet", routeability: { status: "supported" } }]
+                    }
+                }
+            ]
+        }));
+        try {
+            const models = await call("GET", CONTROL_API_PATHS.models, {
+                actor: "viewer-a"
+            });
+            assert.equal(models.response.statusCode, 200);
+            assert.equal(models.body.schema, "autodev-control-models-v2");
+            assert.ok(models.body.models.length > 0);
+        } finally {
+            setControlApiProviderModelDiscoverySource(null);
+            ROUTING_POLICY.setDiscoveredProviderModels("claude", [], { status: "unavailable" });
+        }
 
         // 4. MCPs
         const mcps = await call("GET", CONTROL_API_PATHS.mcps, {
@@ -2659,20 +2693,27 @@ test("Control API surfaces all 13 typed resource families", async () => {
             mcps.body.servers.some((server: { name: string }) => server.name === "autodev_spawn"),
             false
         );
+        const expectedNonOrchestratorOverrides = [
+            { target: "antigravity-cli", enabled: false },
+            { target: "claudecode", enabled: false },
+            { target: "claudedesktop", enabled: false },
+            { target: "codexcli", enabled: false, defaultToolsApprovalMode: "approve" },
+            { target: "copilotcli", enabled: false }
+        ];
         const context7 = mcps.body.servers.find((server: { name: string }) => server.name === "context7");
         assert.ok(context7);
         assert.equal(context7.enabled, true);
-        assert.deepEqual(context7.targetOverrides, [{ target: "codexcli", enabled: false, defaultToolsApprovalMode: "approve" }]);
+        assert.deepEqual(context7.targetOverrides, expectedNonOrchestratorOverrides);
         const googleDeveloperKnowledge = mcps.body.servers.find((server: { name: string }) => server.name === "googleDeveloperKnowledge");
         assert.ok(googleDeveloperKnowledge);
         assert.equal(googleDeveloperKnowledge.enabled, true);
         assert.equal(googleDeveloperKnowledge.url, "https://developerknowledge.googleapis.com/mcp");
-        assert.deepEqual(googleDeveloperKnowledge.targetOverrides, [{ target: "codexcli", enabled: false, defaultToolsApprovalMode: "approve" }]);
+        assert.deepEqual(googleDeveloperKnowledge.targetOverrides, expectedNonOrchestratorOverrides);
         const exa = mcps.body.servers.find((server: { name: string }) => server.name === "exa");
         assert.ok(exa);
         assert.equal(exa.enabled, true);
         assert.equal(exa.url, "https://mcp.exa.ai/mcp");
-        assert.deepEqual(exa.targetOverrides, [{ target: "codexcli", enabled: false, defaultToolsApprovalMode: "approve" }]);
+        assert.deepEqual(exa.targetOverrides, expectedNonOrchestratorOverrides);
         // The public /control/mcps summary omits authentication headers and env
         // var names so no credential or auth reference leaks into the listing.
         assert.doesNotMatch(JSON.stringify(mcps.body), /CONTEXT7_API_KEY|GOOGLE_DEVELOPER_KNOWLEDGE_API_KEY|MCP_TOKEN|bearer_token/u);

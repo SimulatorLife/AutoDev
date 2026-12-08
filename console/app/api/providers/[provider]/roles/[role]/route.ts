@@ -40,6 +40,7 @@ submitted without a priority, which is not a decision the operator made, so it
 is rejected rather than defaulted.
 */
 function parsePriority(raw: string | null): ProviderRolePriority | null {
+    if (raw === "auto") return "auto";
     if (raw === "1") return 1;
     if (raw === "2") return 2;
     if (raw === "3") return 3;
@@ -75,7 +76,9 @@ export async function POST(request: NextRequest, context: { params: Promise<{ pr
     const priority = parsePriority(form.get("priority"));
     const model = parseModel(form.get("model"));
     const hasEffort = form.has("reasoningEffort");
-    const reasoningEffort = hasEffort ? parseReasoningEffort(form.get("reasoningEffort")) : undefined;
+    // Switching model to Auto (null) clears any previously selected model's
+    // effort in the same form submission so the Runtime accepts the reset.
+    const reasoningEffort = hasEffort ? (model === null ? null : parseReasoningEffort(form.get("reasoningEffort"))) : undefined;
     const validFieldCount = (form.size === 5 && !hasEffort) || (form.size === 6 && hasEffort);
     if (priority === null || !validFieldCount || form.get("provider") !== provider || form.get("role") !== role) {
         return failed({ cause: "invalid_fields", resource }, returnTo);

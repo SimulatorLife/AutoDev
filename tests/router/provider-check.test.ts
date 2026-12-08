@@ -189,7 +189,7 @@ failed request that says nothing about the provider.
 */
 test("a provider with no route answers its check instead of throwing", async () => {
     const ROUTELESS = "routeless-fixture";
-    ROUTING_POLICY.config.providers[ROUTELESS] = { pattern: "^routeless$", baseUrl: "acp://routeless" };
+    ROUTING_POLICY.config.providers[ROUTELESS] = { baseUrl: "acp://routeless" };
     try {
         const result = await checkProvider(ROUTELESS, null);
         assert.equal(result.check.ok, false);

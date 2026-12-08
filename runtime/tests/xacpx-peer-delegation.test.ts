@@ -46,7 +46,7 @@ import { ExecutorCleanupFailure } from "../src/xacpx/executor-supervisor.ts";
 import { XacpxSessionManager } from "../src/xacpx/manager.ts";
 import { startXacpxOrchestrationIpcServer, type XacpxPeerRequestRecord, type XacpxPeerWatchResult } from "../src/xacpx/orchestration-ipc.ts";
 import { boundPeerResult, sanitizePeerCompletionError } from "../src/xacpx/peer-delegation.ts";
-import { createScriptedAcpManager, issueTestDelegationContext, rpcOk, sendIpc } from "./support/xacpx-ipc.ts";
+import { createScriptedAcpManager, createSeededRoutingPolicy, issueTestDelegationContext, rpcOk, sendIpc } from "./support/xacpx-ipc.ts";
 
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 ensureLocalAdmission(process.env.CODEX_HOME!);
@@ -1903,6 +1903,7 @@ for (const scenario of ["startup-rejected", "live-close"] as const) {
         let launches = 0;
         let prompts = 0;
         const manager = new XacpxSessionManager({
+            policy: createSeededRoutingPolicy(),
             acpTransportFactory: () => {
                 const isFirst = ++launches === 1;
                 return {

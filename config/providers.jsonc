@@ -1,8 +1,10 @@
 // AutoDev static provider registry (`config/providers.jsonc`).
 //
 // This shipped JSONC document holds ONLY essential provider integration metadata
-// and connection overrides (route matchers, endpoints, credential env keys,
+// and connection overrides (endpoints, health URLs, credential env keys,
 // transport concurrency bounds, and operator reference links).
+// Model discovery and routeability checks are owned by Runtime provider adapters,
+// never by static model regexes in this file.
 //
 // Mandatory architectural invariants:
 // - Zero hardcoded model names in routing configuration.
@@ -23,16 +25,13 @@
 {
   "providers": {
     "claude": {
-      "pattern": "^(sonnet|opus|haiku|fable|claude-(?![a-z0-9-]*-(?:low|medium|high)$)[a-z0-9-]*[a-z0-9])$",
       "baseUrl": "acp://claude-agent-acp",
-      "envKey": null,
       "links": {
         "usage": "https://claude.ai/new#settings/usage",
         "documentation": "https://docs.anthropic.com/en/docs/welcome"
       }
     },
     "minimax": {
-      "pattern": "^MiniMax-[A-Za-z0-9][A-Za-z0-9.-]*$",
       "baseUrl": "acp://mcode",
       "envKey": "MINIMAX_API_KEY",
       "links": {
@@ -41,43 +40,34 @@
       }
     },
     "antigravity-gemini": {
-      "pattern": "^gemini-[A-Za-z0-9][A-Za-z0-9.-]*$",
       "baseUrl": "acp://agy",
-      "envKey": null,
       "links": {
         "usage": "https://gemini.google.com/u/1/usage?pli=1",
         "documentation": "https://ai.google.dev/gemini-api/docs"
       }
     },
     "antigravity-claude-gpt": {
-      "pattern": "^(?:claude-[a-z0-9-]*[a-z0-9]|gpt-oss-[a-z0-9-]*[a-z0-9])-(?:low|medium|high)$",
       "baseUrl": "acp://agy",
-      "envKey": null,
       "links": {
         "usage": "https://gemini.google.com/u/1/usage?pli=1",
         "documentation": "https://ai.google.dev/gemini-api/docs"
       }
     },
     "codex": {
-      "pattern": "^(gpt-(?!oss-)[A-Za-z0-9][A-Za-z0-9.-]*|o[1-9][A-Za-z0-9.-]*|codex-[A-Za-z0-9][A-Za-z0-9.-]*)$",
       "baseUrl": "https://chatgpt.com/backend-api/codex",
-      "envKey": null,
       "links": {
         "usage": "https://chatgpt.com/settings/usage?tab=overview",
         "documentation": "https://developers.openai.com/codex"
       }
     },
     "copilot": {
-      "pattern": "^copilot$",
       "baseUrl": "acp://copilot",
-      "envKey": null,
       "links": {
         "usage": "https://github.com/settings/billing/ai_usage",
         "documentation": "https://docs.github.com/en/copilot"
       }
     },
     "lattice": {
-      "pattern": "^(?:lattice-auto|pylon-(?!embedding)[a-z0-9-]*)$",
       "baseUrl": "https://chat.lewd.win/v1",
       "envKey": "LATTICE_API_KEY",
       "links": {
@@ -85,7 +75,6 @@
       }
     },
     "opencli-chatgpt": {
-      "pattern": "^opencli-chatgpt-[a-z0-9][a-z0-9.-]*$",
       "baseUrl": "http://127.0.0.1:4004/v1",
       "healthUrl": "http://127.0.0.1:4004/health/liveliness?provider=opencli-chatgpt",
       "envKey": "CODEX_ROUTER_OPENCLI_API_KEY",
@@ -96,7 +85,6 @@
       }
     },
     "opencli-gemini": {
-      "pattern": "^opencli-gemini-[a-z0-9][a-z0-9.-]*$",
       "baseUrl": "http://127.0.0.1:4004/v1",
       "healthUrl": "http://127.0.0.1:4004/health/liveliness?provider=opencli-gemini",
       "envKey": "CODEX_ROUTER_OPENCLI_API_KEY",

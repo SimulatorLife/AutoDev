@@ -26,6 +26,7 @@ import { gitCommitIdentity, gitCommitIdentityEnv as gitCommitIdentityEnvironment
 import { createWorkspaceCommitObserver, gitCommitObservationToRecordOptions, type RunGit } from "../src/telemetry/workspace-commit-observer.ts";
 import { XACPX_TURN_OBSERVATION } from "../src/xacpx/http.ts";
 import { XacpxSessionManager } from "../src/xacpx/manager.ts";
+import { createSeededRoutingPolicy } from "./support/xacpx-ipc.ts";
 
 const metricExporter = new InMemoryMetricExporter(AggregationTemporality.CUMULATIVE);
 setTelemetryMetricExporterForTest(metricExporter);
@@ -658,6 +659,7 @@ test("an XACPX session's turns are each one measured request, and their boundari
                     return { stopReason: "end_turn" };
                 });
         const manager = new XacpxSessionManager({
+            policy: createSeededRoutingPolicy(),
             eventSink: XACPX_TURN_OBSERVATION,
             acpTransportFactory: () => ({ target: agent() })
         });
@@ -742,12 +744,14 @@ test("an XACPX turn whose executor never started is a launch failure, apart from
 
     await withGitRepository(async (root) => {
         const notInstalled = new XacpxSessionManager({
+            policy: createSeededRoutingPolicy(),
             eventSink: XACPX_TURN_OBSERVATION,
             acpTransportFactory: () => {
                 throw new Error("ACP executor 'codex-acp' for provider 'codex' is not installed.");
             }
         });
         const failingAgent = new XacpxSessionManager({
+            policy: createSeededRoutingPolicy(),
             eventSink: XACPX_TURN_OBSERVATION,
             acpTransportFactory: () => ({
                 target: new AgentApp({ name: "failing-agent" })
