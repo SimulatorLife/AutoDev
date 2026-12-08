@@ -435,10 +435,52 @@ const dispatchAttemptSchema = z.strictObject({
 });
 export type ChatgptGoalDispatchAttempt = z.infer<typeof dispatchAttemptSchema>;
 
+const MAX_PROGRESS_EVALUATIONS = 16;
+const MAX_PREREQUISITE_IDS = 16;
+
+const progressEvidenceKindSchema = z.enum(["workspace_mutation", "delegated_deliverable", "validation_check"]);
+type ProgressEvidenceKind = z.infer<typeof progressEvidenceKindSchema>;
+
+const progressBreakdownSchema = z.strictObject({
+    workspaceMutations: z.number().int().nonnegative(),
+    delegatedDeliverables: z.number().int().nonnegative(),
+    validationChecks: z.number().int().nonnegative()
+});
+type ProgressBreakdown = z.infer<typeof progressBreakdownSchema>;
+
+const progressEvaluationSchema = z.strictObject({
+    recordedAt: z.iso.datetime(),
+    revision: z.number().int().positive(),
+    dispatchId: z.string().uuid().nullable(),
+    outcome: z.enum(["initial", "advanced", "no_progress"]),
+    observedProgress: z.number().int().nonnegative(),
+    previousProgress: z.number().int().nonnegative(),
+    consecutiveNoProgress: z.number().int().nonnegative(),
+    reason: z.string().trim().min(1).max(240),
+    evidenceKinds: z.array(progressEvidenceKindSchema).max(3)
+});
+export type ChatgptGoalProgressEvaluation = z.infer<typeof progressEvaluationSchema>;
+
+const continuationLivenessSchema = z.strictObject({
+    pendingTurnKey: z.string().min(1).max(400).nullable().default(null),
+    pendingEnrollmentId: z.string().uuid().nullable().default(null),
+    pendingSince: z.iso.datetime().nullable().default(null),
+    prerequisiteIds: z.array(z.string().min(1).max(128)).max(MAX_PREREQUISITE_IDS).default([]),
+    waitReason: z.string().trim().min(1).max(80).nullable().default(null),
+    waitDetail: z.string().trim().min(1).max(240).nullable().default(null),
+    lastObservedAt: z.iso.datetime().nullable().default(null),
+    lastSettlementAt: z.iso.datetime().nullable().default(null),
+    lastSettlementSummary: z.string().trim().min(1).max(240).nullable().default(null),
+    nextRecoveryAction: z.string().trim().min(1).max(80).nullable().default(null),
+    overdue: z.boolean().default(false)
+});
+export type ChatgptGoalContinuationLiveness = z.infer<typeof continuationLivenessSchema>;
+
 const observedUsageSchema = z.strictObject({
     continuationsDispatched: z.number().int().nonnegative().default(0),
     consecutiveNoProgress: z.number().int().nonnegative().default(0),
     lastDispatchProgress: z.number().nonnegative().int().safe().default(0),
+    lastDispatchBreakdown: progressBreakdownSchema.optional(),
     activeElapsedMs: z.number().int().nonnegative().default(0),
     lastResumedAt: z.iso.datetime().nullable().default(null),
     // Older records retain the last accepted report fingerprint.
@@ -603,11 +645,18 @@ const goalDataSchema = z.strictObject({
         .array(z.string().regex(/^[0-9a-f]{64}$/u))
         .max(MAX_WORKSPACE_PROGRESS_OPERATIONS)
         .default([]),
+    // Digests of distinct goal-attributed completed delegated deliverables: observed progress.
+    delegatedProgressDeliverables: z
+        .array(z.string().regex(/^[0-9a-f]{64}$/u))
+        .max(MAX_WORKSPACE_PROGRESS_OPERATIONS)
+        .default([]),
     // Digests of the distinct checks that have newly passed: observed progress.
     validationProgressChecks: z
         .array(z.string().regex(/^[0-9a-f]{16}$/u))
         .max(MAX_OBSERVED_CHECKS)
         .default([]),
+    progressEvaluations: z.array(progressEvaluationSchema).max(MAX_PROGRESS_EVALUATIONS).default([]),
+    liveness: continuationLivenessSchema.nullable().default(null),
     lastProviderBlockerAt: z.iso.datetime().optional(),
     checkpoints: z.array(checkpointSchema).max(MAX_CHECKPOINTS).default([]),
     observedUsage: observedUsageSchema.default(defaultObservedUsage),
@@ -651,6 +700,7 @@ export const chatgptGoalLookupOutputSchema = z.strictObject({
     goal: goalDataSchema
         .omit({
             workspaceProgressOperations: true,
+            delegatedProgressDeliverables: true,
             validationProgressChecks: true
         })
         .nullable(),
@@ -1080,6 +1130,35 @@ export interface ChatgptGoalStore {
             readonly observedProgress?: string;
         }
     ): boolean;
+    recordDelegatedProgress(
+        binding: ChatgptGoalScope,
+        input: {
+            readonly expectedGoalId: string;
+            readonly deliverables: readonly {
+                readonly taskId: string;
+                readonly role: string;
+                readonly status: "completed";
+                readonly updatedAt: string;
+            }[];
+        }
+    ): boolean;
+    recordLiveness(
+        binding: ChatgptGoalScope,
+        update: {
+            readonly expectedGoalId?: string;
+            readonly pendingTurnKey?: string | null;
+            readonly pendingEnrollmentId?: string | null;
+            readonly pendingSince?: string | null;
+            readonly prerequisiteIds?: readonly string[];
+            readonly waitReason?: string | null;
+            readonly waitDetail?: string | null;
+            readonly lastObservedAt?: string | null;
+            readonly lastSettlementAt?: string | null;
+            readonly lastSettlementSummary?: string | null;
+            readonly nextRecoveryAction?: string | null;
+            readonly overdue?: boolean;
+        }
+    ): boolean;
     recordSharedWorkspaceMutation(workspace: string): void;
     hasActiveGoalForWorkspace(workspace: string): boolean;
     beginWorkspaceCommand(workspace: string): SettleWorkspaceCommand;
@@ -1363,8 +1442,25 @@ function checkpointFingerprint(
     ).slice(0, 16);
 }
 
+function progressBreakdown(goal: ChatgptGoal): ProgressBreakdown {
+    return {
+        workspaceMutations: goal.workspaceProgressOperations.length,
+        delegatedDeliverables: goal.delegatedProgressDeliverables.length,
+        validationChecks: goal.validationProgressChecks.length
+    };
+}
+
 function countObservedProgress(goal: ChatgptGoal): number {
-    return goal.workspaceProgressOperations.length + goal.validationProgressChecks.length;
+    const counts = progressBreakdown(goal);
+    return counts.workspaceMutations + counts.delegatedDeliverables + counts.validationChecks;
+}
+
+export function summarizeGoalProgressEvidence(goal: ChatgptGoal) {
+    const counts = progressBreakdown(goal);
+    return {
+        ...counts,
+        lastEvaluation: goal.progressEvaluations.at(-1) ?? null
+    };
 }
 
 function countNoProgressDispatch(usage: ChatgptGoalObservedUsage, observedProgress: number): number {
@@ -1372,15 +1468,111 @@ function countNoProgressDispatch(usage: ChatgptGoalObservedUsage, observedProgre
     return usage.consecutiveNoProgress + 1;
 }
 
-function accountSettledDispatch(usage: ChatgptGoalObservedUsage, attempt: ChatgptGoalDispatchAttempt): ChatgptGoalObservedUsage {
-    if (attempt.status !== "acknowledged" || attempt.progressFingerprint === undefined) return usage;
-    const observedProgress = attempt.observedProgress ?? usage.lastDispatchProgress;
+function buildProgressEvaluation(
+    goal: ChatgptGoal,
+    revision: number,
+    dispatchId: string | null,
+    observedProgress: number,
+    recordedAt: string
+): ChatgptGoalProgressEvaluation {
+    const usage = goal.observedUsage;
+    const previousProgress = usage.lastDispatchProgress;
+    const nextNoProgress = countNoProgressDispatch(usage, observedProgress);
+    const current = progressBreakdown(goal);
+    const prior = usage.lastDispatchBreakdown ?? { workspaceMutations: 0, delegatedDeliverables: 0, validationChecks: 0 };
+    const evidenceKinds: ProgressEvidenceKind[] = [];
+    if (current.workspaceMutations > prior.workspaceMutations) evidenceKinds.push("workspace_mutation");
+    if (current.delegatedDeliverables > prior.delegatedDeliverables) evidenceKinds.push("delegated_deliverable");
+    if (current.validationChecks > prior.validationChecks) evidenceKinds.push("validation_check");
+
+    if (usage.continuationsDispatched === 0) {
+        return {
+            recordedAt,
+            revision,
+            dispatchId,
+            outcome: "initial",
+            observedProgress,
+            previousProgress,
+            consecutiveNoProgress: 0,
+            reason:
+                evidenceKinds.length > 0
+                    ? `Initial continuation with observed evidence (${evidenceKinds.join(", ")}).`
+                    : "Initial continuation baseline established.",
+            evidenceKinds
+        };
+    }
+    if (observedProgress > previousProgress) {
+        return {
+            recordedAt,
+            revision,
+            dispatchId,
+            outcome: "advanced",
+            observedProgress,
+            previousProgress,
+            consecutiveNoProgress: 0,
+            reason: `Reset no-progress streak after observing new evidence (${evidenceKinds.join(", ") || "goal_evidence"}).`,
+            evidenceKinds
+        };
+    }
     return {
-        ...usage,
-        continuationsDispatched: usage.continuationsDispatched + 1,
-        consecutiveNoProgress: countNoProgressDispatch(usage, observedProgress),
-        lastDispatchProgress: observedProgress,
-        lastDispatchAt: attempt.settledAt ?? attempt.requestedAt
+        recordedAt,
+        revision,
+        dispatchId,
+        outcome: "no_progress",
+        observedProgress,
+        previousProgress,
+        consecutiveNoProgress: nextNoProgress,
+        reason: "No new verified workspace mutations, settled delegated deliverables, or passing checks observed since the previous continuation.",
+        evidenceKinds: []
+    };
+}
+
+function appendProgressEvaluation(
+    history: readonly ChatgptGoalProgressEvaluation[],
+    entry: ChatgptGoalProgressEvaluation
+): ChatgptGoalProgressEvaluation[] {
+    const next = [...history, entry];
+    return next.length > MAX_PROGRESS_EVALUATIONS ? next.slice(next.length - MAX_PROGRESS_EVALUATIONS) : next;
+}
+
+function clearPendingLiveness(liveness: ChatgptGoalContinuationLiveness | null): ChatgptGoalContinuationLiveness | null {
+    if (!liveness) return null;
+    return {
+        ...liveness,
+        pendingTurnKey: null,
+        pendingEnrollmentId: null,
+        pendingSince: null,
+        prerequisiteIds: [],
+        overdue: false
+    };
+}
+
+function accountSettledDispatch(
+    goal: ChatgptGoal,
+    attempt: ChatgptGoalDispatchAttempt
+): Pick<ChatgptGoal, "observedUsage" | "progressEvaluations" | "liveness"> {
+    const usage = goal.observedUsage;
+    if (attempt.status !== "acknowledged" || attempt.progressFingerprint === undefined) {
+        return {
+            observedUsage: usage,
+            progressEvaluations: goal.progressEvaluations,
+            liveness: goal.liveness
+        };
+    }
+    const observedProgress = attempt.observedProgress ?? usage.lastDispatchProgress;
+    const recordedAt = attempt.settledAt ?? attempt.requestedAt;
+    const evaluation = buildProgressEvaluation(goal, attempt.revision, attempt.dispatchId, observedProgress, recordedAt);
+    return {
+        observedUsage: {
+            ...usage,
+            continuationsDispatched: usage.continuationsDispatched + 1,
+            consecutiveNoProgress: evaluation.consecutiveNoProgress,
+            lastDispatchProgress: observedProgress,
+            lastDispatchBreakdown: progressBreakdown(goal),
+            lastDispatchAt: recordedAt
+        },
+        progressEvaluations: appendProgressEvaluation(goal.progressEvaluations, evaluation),
+        liveness: clearPendingLiveness(goal.liveness)
     };
 }
 
@@ -1449,7 +1641,7 @@ function reconcileAmbiguousDispatch(
         inFlightDispatch: null,
         stopReason: goal.stopReason?.code === "transport_ambiguous" ? null : goal.stopReason,
         recentDispatches: pushRecentDispatch(goal.recentDispatches, reconciled),
-        observedUsage: accountSettledDispatch(goal.observedUsage, reconciled)
+        ...accountSettledDispatch(goal, reconciled)
     };
 }
 
@@ -1763,6 +1955,7 @@ function verifyGoalCompletion(
                 completion: record,
                 observedUsage: { ...goal.observedUsage, lastResumedAt: null },
                 continuationRequest: "not_requested",
+                liveness: clearPendingLiveness(goal.liveness),
                 stopReason: { code: "completed_verified", message: completionStopMessage(record), recordedAt: nowIso }
             },
             evidence
@@ -1863,6 +2056,7 @@ function stopGoalBeforeDispatch(
         ...cancelUnclaimedDispatch(goal, stopReason.recordedAt, stopReason.message),
         status,
         continuationRequest: "not_requested",
+        liveness: clearPendingLiveness(goal.liveness),
         observedUsage: bankActiveElapsed(goal, now, status, stopReason.recordedAt),
         stopReason,
         updatedAt: stopReason.recordedAt
@@ -2988,6 +3182,76 @@ export function createChatgptGoalStore(
             });
         },
 
+        recordDelegatedProgress(binding, { expectedGoalId, deliverables }) {
+            if (deliverables.length === 0) return false;
+            const { conversation, scope } = goalBindingDigests(binding);
+            return withWriteLock(() => {
+                const { v2 } = inspectStore(conversation, scope);
+                if (!v2?.goal || v2.ownerScopeDigest !== scope) return false;
+                if (v2.goal.status === "cancelled" || v2.goal.status === "completed" || v2.goal.id !== expectedGoalId) {
+                    return false;
+                }
+                const createdAtMs = Date.parse(v2.goal.createdAt);
+                const existing = new Set(v2.goal.delegatedProgressDeliverables);
+                const next = [...v2.goal.delegatedProgressDeliverables];
+                let changed = false;
+                for (const deliverable of deliverables) {
+                    if (deliverable.status !== "completed") continue;
+                    const updatedMs = Date.parse(deliverable.updatedAt);
+                    if (!Number.isFinite(updatedMs) || updatedMs < createdAtMs) continue;
+                    const signature = digest(canonical(["delegated_task", expectedGoalId, deliverable.taskId]));
+                    if (existing.has(signature) || next.length >= MAX_WORKSPACE_PROGRESS_OPERATIONS) continue;
+                    existing.add(signature);
+                    next.push(signature);
+                    changed = true;
+                }
+                if (!changed) return false;
+                write({
+                    ...v2,
+                    goal: {
+                        ...v2.goal,
+                        delegatedProgressDeliverables: next
+                    }
+                });
+                return true;
+            });
+        },
+
+        recordLiveness(binding, update) {
+            const { conversation, scope } = goalBindingDigests(binding);
+            return withWriteLock(() => {
+                const { v2 } = inspectStore(conversation, scope);
+                if (!v2?.goal || v2.ownerScopeDigest !== scope) return false;
+                if (update.expectedGoalId !== undefined && v2.goal.id !== update.expectedGoalId) return false;
+                const previous = v2.goal.liveness ?? continuationLivenessSchema.parse({});
+                const next = continuationLivenessSchema.parse({
+                    pendingTurnKey: update.pendingTurnKey !== undefined ? update.pendingTurnKey : previous.pendingTurnKey,
+                    pendingEnrollmentId: update.pendingEnrollmentId !== undefined ? update.pendingEnrollmentId : previous.pendingEnrollmentId,
+                    pendingSince: update.pendingSince !== undefined ? update.pendingSince : previous.pendingSince,
+                    prerequisiteIds:
+                        update.prerequisiteIds !== undefined ? [...new Set(update.prerequisiteIds)].slice(0, MAX_PREREQUISITE_IDS) : previous.prerequisiteIds,
+                    waitReason: update.waitReason !== undefined ? update.waitReason?.slice(0, 80) ?? null : previous.waitReason,
+                    waitDetail: update.waitDetail !== undefined ? update.waitDetail?.slice(0, 240) ?? null : previous.waitDetail,
+                    lastObservedAt: update.lastObservedAt !== undefined ? update.lastObservedAt : previous.lastObservedAt,
+                    lastSettlementAt: update.lastSettlementAt !== undefined ? update.lastSettlementAt : previous.lastSettlementAt,
+                    lastSettlementSummary:
+                        update.lastSettlementSummary !== undefined ? update.lastSettlementSummary?.slice(0, 240) ?? null : previous.lastSettlementSummary,
+                    nextRecoveryAction:
+                        update.nextRecoveryAction !== undefined ? update.nextRecoveryAction?.slice(0, 80) ?? null : previous.nextRecoveryAction,
+                    overdue: update.overdue !== undefined ? update.overdue : previous.overdue
+                });
+                if (v2.goal.liveness && canonical(v2.goal.liveness) === canonical(next)) return false;
+                write({
+                    ...v2,
+                    goal: {
+                        ...v2.goal,
+                        liveness: next
+                    }
+                });
+                return true;
+            });
+        },
+
         hasActiveGoalForWorkspace(workspace) {
             const bindings = (storeOptions.listBindings?.() ?? [])
                 .filter((binding) => binding.workspace === workspace)
@@ -3136,11 +3400,16 @@ export function createChatgptGoalStore(
                 const nextNoProgress = countNoProgressDispatch(goal.observedUsage, observedProgress);
 
                 if (nextNoProgress >= goal.budget.maxNoProgressContinuations) {
+                    const evaluation = buildProgressEvaluation(goal, v2.revision, null, observedProgress, nowIso);
                     return persistStop(
                         "paused",
                         "budget_no_progress_exhausted",
                         `Maximum consecutive no-progress continuations (${String(goal.budget.maxNoProgressContinuations)}) reached.`,
-                        { ...goal, observedUsage: { ...goal.observedUsage, consecutiveNoProgress: nextNoProgress } }
+                        {
+                            ...goal,
+                            observedUsage: { ...goal.observedUsage, consecutiveNoProgress: nextNoProgress },
+                            progressEvaluations: appendProgressEvaluation(goal.progressEvaluations, evaluation)
+                        }
                     );
                 }
 
@@ -3280,7 +3549,7 @@ export function createChatgptGoalStore(
                 persistSettlement(
                     {
                         ...v2.goal,
-                        observedUsage: accountSettledDispatch(v2.goal.observedUsage, settledAttempt),
+                        ...accountSettledDispatch(v2.goal, settledAttempt),
                         inFlightDispatch: null,
                         recentDispatches: pushRecentDispatch(v2.goal.recentDispatches, settledAttempt)
                     },

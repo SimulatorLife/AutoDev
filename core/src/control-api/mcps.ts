@@ -5,6 +5,7 @@ import {
     CHATGPT_GOAL_BROWSER_DECISIONS,
     CHATGPT_GOAL_BROWSER_LIFECYCLES,
     CHATGPT_GOAL_BROWSER_ORIGINS,
+    CHATGPT_GOAL_BROWSER_RECOVERY_STATES,
     CHATGPT_GOAL_DELIVERY_EVIDENCE,
     CHATGPT_GOAL_ENROLLMENT_ACTIVATION_STATES,
     CHATGPT_GOAL_PROBE_AMBIGUITY_REASONS,
@@ -615,6 +616,45 @@ const delegatedWorkViewSchema = z
     })
     .readonly();
 
+const chatgptGoalContinuationLivenessViewSchema = z
+    .object({
+        pendingTurnKey: z.string().min(1).nullable(),
+        pendingEnrollmentId: z.string().uuid().nullable(),
+        pendingSince: z.iso.datetime().nullable(),
+        prerequisiteIds: z.array(z.string().min(1)).readonly(),
+        waitReason: z.string().min(1).nullable(),
+        waitDetail: z.string().min(1).nullable(),
+        lastObservedAt: z.iso.datetime().nullable(),
+        lastSettlementAt: z.iso.datetime().nullable(),
+        lastSettlementSummary: z.string().min(1).nullable(),
+        nextRecoveryAction: z.string().min(1).nullable(),
+        overdue: z.boolean()
+    })
+    .readonly();
+
+const chatgptGoalProgressEvaluationViewSchema = z
+    .object({
+        recordedAt: z.iso.datetime(),
+        revision: z.number().int().positive(),
+        dispatchId: z.string().uuid().nullable(),
+        outcome: z.enum(["initial", "advanced", "no_progress"]),
+        observedProgress: z.number().int().nonnegative(),
+        previousProgress: z.number().int().nonnegative(),
+        consecutiveNoProgress: z.number().int().nonnegative(),
+        reason: z.string().min(1),
+        evidenceKinds: z.array(z.enum(["workspace_mutation", "delegated_deliverable", "validation_check"])).readonly()
+    })
+    .readonly();
+
+const chatgptGoalProgressEvidenceViewSchema = z
+    .object({
+        workspaceMutations: z.number().int().nonnegative(),
+        delegatedDeliverables: z.number().int().nonnegative(),
+        validationChecks: z.number().int().nonnegative(),
+        lastEvaluation: chatgptGoalProgressEvaluationViewSchema.nullable()
+    })
+    .readonly();
+
 const chatgptGoalOperatorViewSchema = z
     .object({
         recordKey: chatgptGoalRecordKeySchema,
@@ -647,6 +687,8 @@ const chatgptGoalOperatorViewSchema = z
         observedUsage: chatgptGoalObservedUsageViewSchema,
         remainingBudget: chatgptGoalRemainingBudgetViewSchema,
         stopReason: chatgptGoalStopReasonViewSchema.nullable(),
+        liveness: chatgptGoalContinuationLivenessViewSchema.nullable().exactOptional(),
+        progressEvidence: chatgptGoalProgressEvidenceViewSchema.nullable().exactOptional(),
         inFlightDispatch: chatgptGoalDispatchAttemptViewSchema.nullable(),
         recentDispatches: z.array(chatgptGoalDispatchAttemptViewSchema).readonly(),
         createdAt: z.string().min(1),
@@ -706,7 +748,19 @@ const chatgptGoalBrowserTabViewSchema = z
                 outcome: z.string().nullable()
             })
             .readonly()
+            .nullable(),
+        recovery: z
+            .strictObject({
+                state: z.enum(CHATGPT_GOAL_BROWSER_RECOVERY_STATES),
+                reason: z.string(),
+                since: z.iso.datetime(),
+                attempts: z.number().int().nonnegative(),
+                nextAttemptAt: z.iso.datetime().nullable(),
+                lastError: z.string().nullable()
+            })
+            .readonly()
             .nullable()
+            .exactOptional()
     })
     .readonly();
 

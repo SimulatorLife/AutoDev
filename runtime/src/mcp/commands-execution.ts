@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url";
 
 import { arePathsOverlapping, isPathWithin, resolvePathWithExistingAncestor } from "@simulatorlife/autodev-data/files";
 import { findExecutable } from "@simulatorlife/autodev-runtime/shared/executables";
-import { findPnpmGlobalBinary, managedNode } from "@simulatorlife/autodev-runtime/shared/managed-toolchain";
+import { findPnpmGlobalBinary, managedNode, pnpmHome } from "@simulatorlife/autodev-runtime/shared/managed-toolchain";
 import { runCheckedCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess";
 
 import type { SupervisedCommandProgress, SupervisedCommandStart } from "./command-supervisor.ts";
@@ -161,6 +161,70 @@ function developerToolBinary(name: string, resolved: string): string {
     }
 }
 
+const FORBIDDEN_HOME_TOOLCHAIN_SEGMENTS = new Set([".ssh", ".aws", ".gnupg", ".config", ".codex", ".autodev", ".cargo"]);
+
+function resolveOptionalRealpath(target: string): string | null {
+    if (!target || !path.isAbsolute(target)) return null;
+    try {
+        return realpathSync(target);
+    } catch {
+        return path.resolve(target);
+    }
+}
+
+function isSafeHomeToolchainRoot(candidate: string, home: string, allowedHomeRoots: readonly string[]): boolean {
+    if (candidate === path.parse(candidate).root) return false;
+    if (!home || !path.isAbsolute(home)) return true;
+    const resolvedHome = resolveOptionalRealpath(home) ?? path.resolve(home);
+    if (candidate === resolvedHome) return false;
+    if (!isPathWithin(resolvedHome, candidate)) return true;
+    const relative = path.relative(resolvedHome, candidate);
+    const firstSegment = relative.split(path.sep)[0];
+    if (firstSegment && FORBIDDEN_HOME_TOOLCHAIN_SEGMENTS.has(firstSegment)) return false;
+    return allowedHomeRoots.some((root) => isPathWithin(root, candidate));
+}
+
+function resolveAllowedHomeRoots(environment: NodeJS.ProcessEnv, home: string): { resolvedPnpmHome: string | null; allowedHomeRoots: string[] } {
+    const resolvedPnpmHome = resolveOptionalRealpath(pnpmHome(environment, home));
+    const allowedHomeRoots: string[] = [];
+    if (resolvedPnpmHome && isSafeHomeToolchainRoot(resolvedPnpmHome, home, [resolvedPnpmHome])) {
+        allowedHomeRoots.push(resolvedPnpmHome);
+    }
+    return { resolvedPnpmHome, allowedHomeRoots };
+}
+
+function addResolvedExecutableRoots(
+    roots: Set<string>,
+    executables: Readonly<Record<string, string>>,
+    unresolvedSources: ReadonlyMap<string, string>,
+    environment: NodeJS.ProcessEnv,
+    home: string
+): void {
+    const { resolvedPnpmHome, allowedHomeRoots } = resolveAllowedHomeRoots(environment, home);
+    const hasSafePnpmHome = resolvedPnpmHome !== null && allowedHomeRoots.includes(resolvedPnpmHome);
+    for (const [name, entry] of Object.entries(executables)) {
+        roots.add(path.dirname(entry));
+        const parent = path.dirname(path.dirname(entry));
+        // The filesystem root and raw user home / credential parents (~/.cargo)
+        // are never broad toolchain roots: only grant system/package-manager
+        // toolchain subtrees cleanly outside credential stores.
+        if (isSafeHomeToolchainRoot(parent, home, allowedHomeRoots)) {
+            roots.add(parent);
+        }
+        // pnpm shims and symlinks (cmd-shim -> ../global/... or .pnpm virtual
+        // store links) resolve within PNPM_HOME; grant that subtree when safe.
+        const source = unresolvedSources.get(name);
+        if (hasSafePnpmHome && (isPathWithin(resolvedPnpmHome, entry) || (source !== undefined && isPathWithin(resolvedPnpmHome, source)))) {
+            roots.add(resolvedPnpmHome);
+        }
+        if ((name !== "cargo" && name !== "rustc") || !home || !path.isAbsolute(home)) continue;
+        const rustupToolchains = path.join(home, ".rustup", "toolchains");
+        if (existsSync(rustupToolchains)) {
+            roots.add(realpathSync(rustupToolchains));
+        }
+    }
+}
+
 /**
 Resolve the executables a catalogue names, from trusted locations only.
 
@@ -176,6 +240,7 @@ export function resolveTrustedExecutables(
     home: string = environment.HOME?.trim() || ""
 ): TrustedExecutables {
     const entries: Array<[string, string]> = [];
+    const unresolvedSources = new Map<string, string>();
     const roots = new Set<string>();
     const uniqueNames = new Set(names);
     const searchPath = trustedExecutableSearchPath(environment, home);
@@ -194,32 +259,13 @@ export function resolveTrustedExecutables(
             }
             accessSync(executable, constants.X_OK);
             entries.push([name, executable]);
+            unresolvedSources.set(name, resolved);
         } catch {
             // Omit an unavailable executable, not the entire role's command surface.
         }
     }
     const executables = Object.fromEntries(entries);
-    for (const [name, entry] of Object.entries(executables)) {
-        roots.add(path.dirname(entry));
-        const parent = path.dirname(path.dirname(entry));
-        // The filesystem root and raw user home / credential parents (~/.cargo)
-        // are never broad toolchain roots: only grant system/package-manager
-        // toolchain subtrees cleanly outside credential stores.
-        const isSafeHomeParent =
-            !home ||
-            !path.isAbsolute(home) ||
-            (!isPathWithin(home, parent) && parent !== home) ||
-            isPathWithin(path.join(home, ".local", "share", "pnpm"), parent);
-        if (parent !== path.parse(parent).root && isSafeHomeParent) {
-            roots.add(parent);
-        }
-        if ((name === "cargo" || name === "rustc") && home && path.isAbsolute(home)) {
-            const rustupToolchains = path.join(home, ".rustup", "toolchains");
-            if (existsSync(rustupToolchains)) {
-                roots.add(realpathSync(rustupToolchains));
-            }
-        }
-    }
+    addResolvedExecutableRoots(roots, executables, unresolvedSources, environment, home);
     // A package manager is a script that runs the Node binary, and the Node
     // binary a version manager installed is reached through a shim that re-execs
     // the real one. The real binary's directory has to be readable and

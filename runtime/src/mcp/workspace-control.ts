@@ -116,6 +116,9 @@ export interface WorkspaceScopeActivity {
     readonly providerBlocker?: ChatgptGoalProviderBlocker;
     readonly busy: boolean;
     readonly summary?: string;
+    readonly prerequisiteIds?: readonly string[];
+    readonly lastSettlementAt?: string | null;
+    readonly lastSettlementSummary?: string | null;
 }
 
 function continuationActivityBlocker(activity: WorkspaceScopeActivity | undefined): string | null {
@@ -978,7 +981,12 @@ export function createWorkspaceControlServer(options: {
                         if (!current) return { status: "unbound", goal: null, ...transport };
                         if (!goal) return { ...current, ...transport };
 
-                        const { workspaceProgressOperations: _operations, validationProgressChecks: _checks, ...visibleGoal } = goal;
+                        const {
+                            workspaceProgressOperations: _operations,
+                            delegatedProgressDeliverables: _deliverables,
+                            validationProgressChecks: _checks,
+                            ...visibleGoal
+                        } = goal;
                         return {
                             ...current,
                             goal: visibleGoal,

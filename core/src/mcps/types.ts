@@ -407,8 +407,22 @@ export const CHATGPT_GOAL_BROWSER_DECISIONS = [
     "enrollment_pending",
     "challenge_submitted",
     "enrollment_failed",
-    "goal_activated"
+    "goal_activated",
+    "transport_recovering",
+    "enrollment_recovered",
+    "transport_suspended"
 ] as const;
+
+export const CHATGPT_GOAL_BROWSER_RECOVERY_STATES = ["transient_loss", "reconnecting", "re_verifying", "suspended"] as const;
+
+export interface ChatgptGoalBrowserRecoveryView {
+    readonly state: (typeof CHATGPT_GOAL_BROWSER_RECOVERY_STATES)[number];
+    readonly reason: string;
+    readonly since: string;
+    readonly attempts: number;
+    readonly nextAttemptAt: string | null;
+    readonly lastError: string | null;
+}
 
 /**
 Where an enrollment came from: the operator's diagnostics/recovery command, or
@@ -450,6 +464,40 @@ export interface ChatgptGoalBrowserTabView {
         readonly settledAt: string | null;
         readonly outcome: string | null;
     } | null;
+    readonly recovery?: ChatgptGoalBrowserRecoveryView | null;
+}
+
+export interface ChatgptGoalContinuationLivenessView {
+    readonly pendingTurnKey: string | null;
+    readonly pendingEnrollmentId: string | null;
+    readonly pendingSince: string | null;
+    readonly prerequisiteIds: readonly string[];
+    readonly waitReason: string | null;
+    readonly waitDetail: string | null;
+    readonly lastObservedAt: string | null;
+    readonly lastSettlementAt: string | null;
+    readonly lastSettlementSummary: string | null;
+    readonly nextRecoveryAction: string | null;
+    readonly overdue: boolean;
+}
+
+export interface ChatgptGoalProgressEvaluationView {
+    readonly recordedAt: string;
+    readonly revision: number;
+    readonly dispatchId: string | null;
+    readonly outcome: "initial" | "advanced" | "no_progress";
+    readonly observedProgress: number;
+    readonly previousProgress: number;
+    readonly consecutiveNoProgress: number;
+    readonly reason: string;
+    readonly evidenceKinds: readonly ("workspace_mutation" | "delegated_deliverable" | "validation_check")[];
+}
+
+export interface ChatgptGoalProgressEvidenceView {
+    readonly workspaceMutations: number;
+    readonly delegatedDeliverables: number;
+    readonly validationChecks: number;
+    readonly lastEvaluation: ChatgptGoalProgressEvaluationView | null;
 }
 
 export interface ChatgptGoalStopReasonView {
@@ -533,6 +581,8 @@ export interface ChatgptGoalOperatorView {
         readonly noProgressContinuationsRemaining: number;
     };
     readonly stopReason: ChatgptGoalStopReasonView | null;
+    readonly liveness?: ChatgptGoalContinuationLivenessView | null;
+    readonly progressEvidence?: ChatgptGoalProgressEvidenceView | null;
     readonly inFlightDispatch: ChatgptGoalDispatchAttemptView | null;
     readonly recentDispatches: readonly ChatgptGoalDispatchAttemptView[];
     readonly createdAt: string;

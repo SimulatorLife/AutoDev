@@ -3597,9 +3597,21 @@ function recordGoalCommandResult(
     const parsed = commandResultSchema.safeParse(result);
     const command = parsed.success && parsed.data.commandId === tool ? parsed.data : null;
     if (command?.workspaceMayHaveChanged === true) {
+        const mutationIdentity =
+            !hasToolError && command.status === "succeeded"
+                ? createHash("sha256")
+                      .update("command:")
+                      .update(tool)
+                      .update("\0")
+                      .update(observation.attempt.executionId ?? command.settledAt ?? "")
+                      .update("\0")
+                      .update(command.workspaceRevision ?? "")
+                      .digest("hex")
+                : undefined;
         goals.recordWorkspaceMutation(observation.scope, {
             ...(command.settledAt && { observedAt: command.settledAt }),
-            expectedGoalId: observation.attempt.expectedGoalId
+            expectedGoalId: observation.attempt.expectedGoalId,
+            ...(mutationIdentity && { observedProgress: mutationIdentity })
         });
     }
     if (!observation.isGoalWorkspaceRoot || !isGoalEvidenceCommand(tool)) return command;
@@ -3708,6 +3720,48 @@ function recordGoalValidatorFailure(goals: WorkspaceControl["goals"], scope: Cha
         outcome: "failed",
         detail: `XACPX validator task ${task.taskId} failed.`
     });
+}
+
+function recordGoalDelegatedDeliverables(
+    goals: WorkspaceControl["goals"],
+    scope: ChatgptGoalScope,
+    expectedGoalId: string,
+    tasks: readonly XacpxTaskRecord[]
+): void {
+    const deliverables = tasks
+        .filter(
+            (task) =>
+                taskGoalAttribution(task, expectedGoalId) === "associated" &&
+                task.workspace === scope.workspace &&
+                task.status === "completed" &&
+                Number.isFinite(Date.parse(task.updatedAt))
+        )
+        .map((task) => ({
+            taskId: task.taskId,
+            role: task.role,
+            status: "completed" as const,
+            updatedAt: new Date(task.updatedAt).toISOString()
+        }));
+    if (deliverables.length > 0) {
+        goals.recordDelegatedProgress(scope, { expectedGoalId, deliverables });
+    }
+}
+
+function latestGoalTaskSettlement(
+    tasks: readonly XacpxTaskRecord[]
+): { readonly lastSettlementAt: string; readonly lastSettlementSummary: string } | null {
+    let latest: XacpxTaskRecord | null = null;
+    for (const task of tasks) {
+        if (!TERMINAL_XACPX_TASK_STATES.has(task.status)) continue;
+        if (!latest || Date.parse(task.updatedAt) > Date.parse(latest.updatedAt)) {
+            latest = task;
+        }
+    }
+    if (!latest) return null;
+    return {
+        lastSettlementAt: new Date(latest.updatedAt).toISOString(),
+        lastSettlementSummary: `Delegated ${latest.role} task ${latest.taskId} ${latest.status}.`
+    };
 }
 
 async function observeFilesystemMutation(
@@ -3905,6 +3959,7 @@ async function observeGoalToolOutcome(
             const task = xacpxTaskRecordSchema.safeParse(structured.task ?? structured);
             if (task.success) {
                 recordGoalValidatorFailure(workspaceControl.goals, goalScope, attempt.expectedGoalId, task.data);
+                recordGoalDelegatedDeliverables(workspaceControl.goals, goalScope, attempt.expectedGoalId, [task.data]);
             }
         }
     } catch {
@@ -4683,18 +4738,31 @@ export async function startChatgptBackendPool(
             if (!result || result.isError === true || !Array.isArray(structured?.tasks)) return unavailable;
             const statuses = structured.tasks.map((entry) => xacpxTaskStatusSchema.safeParse(isRecord(entry) ? entry.status : undefined));
             if (statuses.some((status) => !status.success)) return unavailable;
+            const associatedTasks = goal ? goalTasks(structured.tasks, scope.workspace, goal.id) : [];
+            const activeTaskIds = structured.tasks
+                .flatMap((entry, index) => {
+                    const status = statuses[index];
+                    if (!status?.success || TERMINAL_XACPX_TASK_STATES.has(status.data)) return [];
+                    return isRecord(entry) && typeof entry.taskId === "string" ? [entry.taskId] : [];
+                })
+                .slice(0, 16);
+            const settlement = latestGoalTaskSettlement(associatedTasks);
             const active = statuses.filter((status) => status.success && !TERMINAL_XACPX_TASK_STATES.has(status.data));
             if (active.some((status) => status.success && (status.data === "needs_confirmation" || status.data === "waiting_for_human"))) {
                 return {
                     busy: true,
                     requiresHumanInput: true,
-                    summary: "Delegated XACPX work is waiting for human input or approval."
+                    summary: "Delegated XACPX work is waiting for human input or approval.",
+                    prerequisiteIds: activeTaskIds,
+                    ...(settlement && settlement)
                 };
             }
             if (active.length > 0) {
                 return {
                     busy: true,
-                    summary: `${String(active.length)} delegated XACPX task(s) or approval(s) are still active.`
+                    summary: `${String(active.length)} delegated XACPX task(s) or approval(s) are still active.`,
+                    prerequisiteIds: activeTaskIds,
+                    ...(settlement && settlement)
                 };
             }
             const provision = admission.provision(MCP_SERVER_XACPX, scope.role, scope.workspace, scope.session, "external");
@@ -4716,13 +4784,15 @@ export async function startChatgptBackendPool(
                 return {
                     busy: true,
                     requiresHumanInput: true,
-                    summary: "An XACPX peer request is waiting for approval."
+                    summary: "An XACPX peer request is waiting for approval.",
+                    ...(settlement && settlement)
                 };
             }
             if (observed.data === "busy") {
                 return {
                     busy: true,
-                    summary: "The XACPX coordinator still has active work."
+                    summary: "The XACPX coordinator still has active work.",
+                    ...(settlement && settlement)
                 };
             }
             const commandsAfterDelegation = await inspectGoalWorkspaceActivity(scope, isReadOnly);
@@ -4730,9 +4800,15 @@ export async function startChatgptBackendPool(
             if (!isReadOnly && goals && goal) {
                 const latestFailure = latestFailedValidatorTask(structured.tasks, scope.workspace, goal.id);
                 if (latestFailure) recordGoalValidatorFailure(goals, scope, goal.id, latestFailure);
+                recordGoalDelegatedDeliverables(goals, scope, goal.id, associatedTasks);
             }
             const providerBlocker = goal ? latestTaskAllocationBlocker(structured.tasks, scope.workspace, goal.id) : null;
-            return providerBlocker ? { busy: false, providerBlocker } : { busy: false };
+            return {
+                busy: false,
+                prerequisiteIds: [],
+                ...(settlement && settlement),
+                ...(providerBlocker && { providerBlocker })
+            };
         } catch {
             return unavailable;
         } finally {

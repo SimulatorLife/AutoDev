@@ -179,6 +179,7 @@ import {
     listGatewayOperatorGoalProbes,
     listGatewayOperatorGoals
 } from "../mcp/chatgpt-goal-operator.ts";
+import { summarizeGoalProgressEvidence } from "../mcp/chatgpt-goals.ts";
 import { hasGoalContinuationWidget } from "../mcp/chatgpt-goal-ui.ts";
 import { admitExternalWorkspace, revokeExternalWorkspace } from "../mcp/external-workspace-admission.ts";
 import { ExternalWorkspaceAdmissionError, readExternalWorkspaceState, toBindingView } from "../mcp/external-workspace-state.ts";
@@ -6178,6 +6179,8 @@ function chatgptGoalsView(codexHome: string): ChatgptGoalsStatus {
             },
             remainingBudget: entry.remainingBudget,
             stopReason: entry.goal.stopReason,
+            liveness: entry.goal.liveness ?? null,
+            progressEvidence: summarizeGoalProgressEvidence(entry.goal),
             inFlightDispatch: entry.goal.inFlightDispatch,
             recentDispatches: entry.goal.recentDispatches,
             createdAt: entry.goal.createdAt,

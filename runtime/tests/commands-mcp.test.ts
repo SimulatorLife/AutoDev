@@ -2541,3 +2541,176 @@ test(
         }
     }
 );
+
+test("resolveTrustedExecutables admits platform and custom PNPM_HOME subtrees without exposing home or credentials", () => {
+    const rawRoot = mkdtempSync(path.join(tmpdir(), "autodev-pnpm-roots-"));
+    const root = realpathSync(rawRoot);
+    try {
+        const home = path.join(root, "home");
+        // 1. Default platform pnpm home (e.g. ~/Library/pnpm on macOS, ~/.local/share/pnpm on Linux)
+        const defaultPnpmHome = path.join(home, process.platform === "darwin" ? "Library/pnpm" : ".local/share/pnpm");
+        mkdirSync(path.join(defaultPnpmHome, "bin"), { recursive: true });
+        const globalTargetDirectory = path.join(
+            defaultPnpmHome,
+            "global",
+            "v11",
+            "149fd-fixture",
+            "node_modules",
+            ".pnpm",
+            "pnpm@12.21.0",
+            "node_modules",
+            "pnpm"
+        );
+        mkdirSync(globalTargetDirectory, { recursive: true });
+        const realPnpm = path.join(globalTargetDirectory, "pnpm");
+        writeFileSync(realPnpm, "#!/bin/sh\necho shim-target\n", { mode: 0o755 });
+        const commandShim = path.join(defaultPnpmHome, "bin", "pnpm");
+        writeFileSync(
+            commandShim,
+            '#!/bin/sh\nexec "$(dirname "$0")"/../global/v11/149fd-fixture/node_modules/.pnpm/pnpm@12.21.0/node_modules/pnpm/pnpm "$@"\n',
+            {
+                mode: 0o755
+            }
+        );
+
+        const resolvedDefault = resolveTrustedExecutables(["pnpm"], { HOME: home }, home);
+        assert.equal(resolvedDefault.executables.pnpm, commandShim);
+        assert.ok(
+            resolvedDefault.toolchainRoots.includes(defaultPnpmHome),
+            `expected ${defaultPnpmHome} in ${resolvedDefault.toolchainRoots.join(", ")}`
+        );
+        assert.ok(!resolvedDefault.toolchainRoots.includes(home));
+
+        // 2. Custom PNPM_HOME with symlink into .pnpm virtual store
+        const customPnpmHome = path.join(home, "custom-pnpm");
+        mkdirSync(path.join(customPnpmHome, "bin"), { recursive: true });
+        const customTargetDirectory = path.join(customPnpmHome, "global", "v11", "node_modules", ".pnpm", "pnpm@12.26.0", "node_modules", "pnpm");
+        mkdirSync(customTargetDirectory, { recursive: true });
+        const customTarget = path.join(customTargetDirectory, "pnpm");
+        writeFileSync(customTarget, "#!/bin/sh\necho symlink-target\n", { mode: 0o755 });
+        const symlinkShim = path.join(customPnpmHome, "bin", "pnpm");
+        symlinkSync(customTarget, symlinkShim);
+
+        const resolvedCustom = resolveTrustedExecutables(["pnpm"], { HOME: home, PNPM_HOME: customPnpmHome }, home);
+        assert.equal(resolvedCustom.executables.pnpm, customTarget);
+        assert.ok(
+            resolvedCustom.toolchainRoots.includes(customPnpmHome),
+            `expected ${customPnpmHome} in ${resolvedCustom.toolchainRoots.join(", ")}`
+        );
+        assert.ok(!resolvedCustom.toolchainRoots.includes(home));
+
+        // 3. Standalone $PNPM_HOME/pnpm directly in PNPM_HOME must not admit $HOME
+        const standaloneHome = path.join(home, "standalone-pnpm");
+        mkdirSync(standaloneHome, { recursive: true });
+        const standalonePnpm = path.join(standaloneHome, "pnpm");
+        writeFileSync(standalonePnpm, "#!/bin/sh\necho standalone\n", { mode: 0o755 });
+        const resolvedStandalone = resolveTrustedExecutables(["pnpm"], { HOME: home, PNPM_HOME: standaloneHome }, home);
+        assert.equal(resolvedStandalone.executables.pnpm, standalonePnpm);
+        assert.ok(resolvedStandalone.toolchainRoots.includes(standaloneHome));
+        assert.ok(!resolvedStandalone.toolchainRoots.includes(home));
+
+        // 4. Never admit raw $HOME or credential directories even if PNPM_HOME points there
+        const sshDirectory = path.join(home, ".ssh");
+        mkdirSync(path.join(sshDirectory, "bin"), { recursive: true });
+        writeFileSync(path.join(sshDirectory, "bin", "pnpm"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+        const resolvedUnsafe = resolveTrustedExecutables(["pnpm"], { HOME: home, PNPM_HOME: sshDirectory }, home);
+        assert.ok(!resolvedUnsafe.toolchainRoots.includes(sshDirectory));
+        assert.ok(!resolvedUnsafe.toolchainRoots.includes(home));
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
+});
+
+test(
+    "[host] pnpm cmd-shim indirection runs inside the command sandbox while keeping credentials blocked",
+    {
+        skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec")
+    },
+    async () => {
+        const rawRoot = mkdtempSync(path.join(tmpdir(), "autodev-pnpm-cmdshim-"));
+        const root = realpathSync(rawRoot);
+        try {
+            const home = path.join(root, "home");
+            const pnpmHomeDirectory = path.join(home, "Library", "pnpm");
+            const binDirectory = path.join(pnpmHomeDirectory, "bin");
+            const realStoreDirectory = path.join(
+                pnpmHomeDirectory,
+                "global",
+                "v11",
+                "149fd-fixture",
+                "node_modules",
+                ".pnpm",
+                "pnpm@12.21.0",
+                "node_modules",
+                "pnpm"
+            );
+            const globalLinkDirectory = path.join(pnpmHomeDirectory, "global", "v11", "149fd-fixture", "node_modules");
+            mkdirSync(binDirectory, { recursive: true });
+            mkdirSync(realStoreDirectory, { recursive: true });
+            const npmrcPath = path.join(home, ".npmrc");
+            const realPnpm = path.join(realStoreDirectory, "pnpm");
+            writeFileSync(
+                realPnpm,
+                ["#!/bin/sh", `if [ -r ${JSON.stringify(npmrcPath)} ]; then echo "LEAKED_NPMRC"; exit 2; fi`, 'echo "pnpm-shim-ok:$1"'].join("\n") +
+                    "\n",
+                { mode: 0o755 }
+            );
+            symlinkSync(".pnpm/pnpm@12.21.0/node_modules/pnpm", path.join(globalLinkDirectory, "pnpm"));
+            const shim = path.join(binDirectory, "pnpm");
+            writeFileSync(shim, '#!/bin/sh\nexec "$(dirname "$0")"/../global/v11/149fd-fixture/node_modules/pnpm/pnpm "$@"\n', { mode: 0o755 });
+
+            const sshDirectory = path.join(home, ".ssh");
+            mkdirSync(sshDirectory, { recursive: true });
+            writeFileSync(npmrcPath, "//registry.npmjs.org/:_authToken=secret\n", { mode: 0o600 });
+
+            const trusted = resolveTrustedExecutables(["pnpm"], { HOME: home }, home);
+            const scope: ApprovedCommandScope = {
+                ...scopeFixture(root),
+                ...trusted
+            };
+            const definition = { ...fixture, executable: "pnpm", args: ["test"] } satisfies CommandDefinition;
+            const result = await runApprovedCommand("pnpm_shim", definition, definition.args, scope, AbortSignal.timeout(15_000));
+            assert.equal(result.status, "succeeded", result.stderr);
+            assert.equal(result.exitCode, 0);
+            assert.match(result.stdout, /pnpm-shim-ok:test/u);
+        } finally {
+            rmSync(root, { recursive: true, force: true });
+        }
+    }
+);
+
+test(
+    "[host] sandbox or launcher permission failure is classified as startup_failure rather than a failed command",
+    {
+        skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec")
+    },
+    async () => {
+        const rawRoot = mkdtempSync(path.join(tmpdir(), "autodev-pnpm-startup-fail-"));
+        const root = realpathSync(rawRoot);
+        try {
+            const scope = scopeFixture(root);
+            const shimDirectory = path.join(root, "shim-bin");
+            const ungrantedTargetDirectory = path.join(root, "ungranted-target");
+            mkdirSync(shimDirectory, { recursive: true });
+            mkdirSync(ungrantedTargetDirectory, { recursive: true });
+            const target = path.join(ungrantedTargetDirectory, "real-tool");
+            writeFileSync(target, "#!/bin/sh\necho should-not-run\n", { mode: 0o755 });
+            const shim = path.join(shimDirectory, "pnpm");
+            writeFileSync(shim, `#!/bin/sh\nexec ${JSON.stringify(target)} "$@"\n`, { mode: 0o755 });
+
+            const brokenScope: ApprovedCommandScope = {
+                ...scope,
+                toolchainRoots: [...scope.toolchainRoots, shimDirectory],
+                executables: { ...scope.executables, pnpm: shim }
+            };
+            const definition = { ...fixture, executable: "pnpm", args: ["test"] } satisfies CommandDefinition;
+            const result = await runApprovedCommand("pnpm_broken", definition, definition.args, brokenScope, AbortSignal.timeout(15_000));
+            assert.equal(result.status, "startup_failure", result.stderr);
+            assert.equal(result.exitCode, null);
+            assert.match(result.stderr, /Operation not permitted/u);
+            assert.match(result.stderr, /Command executable or sandbox failed to start/u);
+        } finally {
+            rmSync(root, { recursive: true, force: true });
+        }
+    }
+);

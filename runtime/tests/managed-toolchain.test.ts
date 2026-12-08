@@ -5,7 +5,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { inspectManagedToolchain } from "../src/platform/toolchain-preflight.ts";
-import { managedToolchainPath, resolveManagedToolchain } from "../src/shared/managed-toolchain.ts";
+import { findPnpmGlobalBinary, managedToolchainPath, pnpmHome as resolvePnpmHome, resolveManagedToolchain } from "../src/shared/managed-toolchain.ts";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
 
@@ -85,5 +85,33 @@ test("a matching toolchain passes preflight", () => {
         assert.equal(report.pnpm.version, required);
     } finally {
         dispose();
+    }
+});
+
+test("pnpmHome and findPnpmGlobalBinary support platform defaults, PNPM_HOME overrides, and standalone layouts", () => {
+    const rawRoot = mkdtempSync(path.join(tmpdir(), "autodev-pnpm-layout-"));
+    const root = realpathSync(rawRoot);
+    try {
+        const defaultHome = resolvePnpmHome({}, root);
+        assert.equal(
+            defaultHome,
+            path.join(
+                root,
+                process.platform === "darwin" ? "Library/pnpm" : process.platform === "win32" ? "AppData/Local/pnpm" : ".local/share/pnpm"
+            )
+        );
+        const custom = path.join(root, "custom-pnpm");
+        assert.equal(resolvePnpmHome({ PNPM_HOME: custom }, root), custom);
+        mkdirSync(custom, { recursive: true });
+        const standalone = path.join(custom, "pnpm");
+        writeFileSync(standalone, "#!/bin/sh\necho 12.26.0\n", { mode: 0o755 });
+        assert.equal(findPnpmGlobalBinary("pnpm", root, { HOME: root, PNPM_HOME: custom }), standalone);
+        // bin/pnpm takes precedence over standalone pnpm when both exist.
+        mkdirSync(path.join(custom, "bin"), { recursive: true });
+        const shimmed = path.join(custom, "bin", "pnpm");
+        writeFileSync(shimmed, "#!/bin/sh\necho 12.26.0\n", { mode: 0o755 });
+        assert.equal(findPnpmGlobalBinary("pnpm", root, { HOME: root, PNPM_HOME: custom }), shimmed);
+    } finally {
+        rmSync(root, { recursive: true, force: true });
     }
 });

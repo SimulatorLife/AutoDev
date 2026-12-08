@@ -192,6 +192,17 @@ export interface SupervisedCommandResult {
     readonly cleanupVerified: boolean;
 }
 
+const LAUNCHER_FAILURE_PATTERN = /(?:Operation not permitted|Permission denied|No such file or directory|cannot execute binary file|not found)\b/u;
+
+function isSandboxOrLauncherStartupFailure(prepared: PreparedCommand, exitCode: number | null, stdoutBytes: number, rawStderr: string): boolean {
+    if (exitCode === null || exitCode === 0 || stdoutBytes > 0) return false;
+    const trimmed = rawStderr.trimStart();
+    if (!trimmed) return false;
+    if (trimmed.startsWith("sandbox-exec:")) return true;
+    const targetExecutable = prepared.args[0] === "-p" ? prepared.args[2] : undefined;
+    return Boolean(targetExecutable && trimmed.startsWith(`${targetExecutable}:`) && LAUNCHER_FAILURE_PATTERN.test(trimmed));
+}
+
 function appendDiagnosticNotice(existing: string, notice: string): string {
     const trimmed = existing.trimEnd();
     if (!trimmed) return notice.slice(0, OUTPUT_LIMIT_BYTES);
@@ -386,6 +397,13 @@ async function executePreparedCommand(
             outputTruncated: true
         };
     }
+    const rawStderr = stderrCollector.toString();
+    const isSandboxStartupFailure =
+        !isCleanupFailed &&
+        termination === null &&
+        !isLaunchFailed &&
+        isLaunchReleased &&
+        isSandboxOrLauncherStartupFailure(prepared, result.exitCode, stdoutCollector.totalBytes, rawStderr);
     const status: CommandResult["status"] = isCleanupFailed
         ? "infrastructure_error"
         : termination === "output_limit"
@@ -394,7 +412,7 @@ async function executePreparedCommand(
             ? "timed_out"
             : termination === "cancelled"
               ? "cancelled"
-              : isLaunchFailed || !isLaunchReleased
+              : isLaunchFailed || !isLaunchReleased || isSandboxStartupFailure
                 ? "startup_failure"
                 : result.exitCode === 0
                   ? "succeeded"
@@ -402,18 +420,19 @@ async function executePreparedCommand(
                     ? "infrastructure_error"
                     : "failed";
     const outputTruncated = stdoutCollector.truncated || stderrCollector.truncated;
-    const rawStderr = stderrCollector.toString();
     return {
         commandId,
         status,
-        exitCode: result.exitCode ?? null,
+        exitCode: isSandboxStartupFailure ? null : (result.exitCode ?? null),
         durationMs: Math.round(performance.now() - started),
         stdout: stdoutCollector.toString().slice(0, OUTPUT_LIMIT_BYTES),
         stderr: (isCleanupFailed
             ? appendDiagnosticNotice(rawStderr, "Command descendant cleanup could not be verified.")
             : isLaunchFailed || (!isLaunchReleased && termination === null)
               ? appendDiagnosticNotice(rawStderr, "Command launch gate could not establish executor ownership.")
-              : rawStderr
+              : isSandboxStartupFailure
+                ? appendDiagnosticNotice(rawStderr, "Command executable or sandbox failed to start; check toolchain roots and sandbox confinement.")
+                : rawStderr
         ).slice(0, OUTPUT_LIMIT_BYTES),
         outputTruncated
     };

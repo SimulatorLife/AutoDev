@@ -261,6 +261,15 @@ interface FakeTab {
     sendResult: boolean | "throw" | "tab_gone";
     observeFails: boolean;
     /**
+  Simulated transient bridge/handle unavailability (does not prove tab closed).
+  */
+    unavailable?: { readonly kind: "bridge_unavailable" | "tab_missing" | "observation_error"; readonly reason: string } | null;
+    /**
+  Optional replacement tab returned when `rebindConversation` matches this
+  conversation ID (simulating browser restart / reopened tab).
+  */
+    reboundTab?: { readonly pageId: string; readonly tab: FakeTab } | null;
+    /**
   The operator closed the tab: pinned commands fail and the bridge no longer
   lists its page.
   */
@@ -281,12 +290,14 @@ function fakeDriver(tabs: Map<string, FakeTab>): ChatgptBrowserTabDriver {
         async observe(target) {
             const entry = tab(target);
             if (entry.observeFails) throw new Error("bridge disconnected");
+            if (entry.unavailable) return entry.unavailable;
             if (entry.closed) return CHATGPT_TAB_GONE;
             return entry.state;
         },
         async send(target, text) {
             const entry = tab(target);
             if (entry.closed || entry.sendResult === "tab_gone") return CHATGPT_TAB_GONE;
+            if (entry.unavailable) return entry.unavailable;
             if (entry.sendResult === "throw") throw new Error("bridge reset");
             if (!entry.sendResult) return false;
             entry.sent.push(text);
@@ -297,6 +308,19 @@ function fakeDriver(tabs: Map<string, FakeTab>): ChatgptBrowserTabDriver {
             const entry = tabs.values().next().value!;
             tabs.set(openCliSession, entry);
             return { url: `https://chatgpt.com/c/${entry.state.conversationId ?? ""}`, pageId: `PAGE-${openCliSession}` };
+        },
+        async rebindConversation(openCliSession, expectedBrowserConversationId) {
+            for (const entry of tabs.values()) {
+                if (entry.reboundTab && entry.reboundTab.tab.state.conversationId === expectedBrowserConversationId) {
+                    tabs.set(openCliSession, entry.reboundTab.tab);
+                    return {
+                        url: `https://chatgpt.com/c/${expectedBrowserConversationId}`,
+                        pageId: entry.reboundTab.pageId,
+                        state: entry.reboundTab.tab.state
+                    };
+                }
+            }
+            return null;
         },
         async unbind() {}
     };
@@ -342,7 +366,7 @@ function harness() {
     const decisions: string[] = [];
     let activity: WorkspaceScopeActivity = { busy: false };
     const queuedActivity: WorkspaceScopeActivity[] = [];
-    const coordinator = () =>
+    const coordinator = (extra: { readonly recoveryWindowMs?: number; readonly overdueContinuationMs?: number } = {}) =>
         createBrowserContinuationCoordinator({
             goals,
             enrollments,
@@ -356,6 +380,7 @@ function harness() {
             record: (event) => {
                 decisions.push(event.decision);
             },
+            ...extra,
             now: () => clock.now
         });
     const addTab = (session: string, browserConversationId: string): FakeTab => {
@@ -490,8 +515,12 @@ test("human drafts, active work and unavailable bindings hold the continuation w
     await coordinator.tick();
 
     assert.deepEqual(tab.sent, []);
-    assert.deepEqual(h.goals.get(SCOPE_A), before);
-    assert.deepEqual(h.decisions, ["human_activity", "human_activity", "work_active", "work_active", "binding_unavailable", "observation_failed"]);
+    const after = h.goals.get(SCOPE_A);
+    assert.equal(after.revision, before.revision);
+    assert.deepEqual(after.goal?.observedUsage, before.goal?.observedUsage);
+    assert.equal(after.goal?.inFlightDispatch, null);
+    assert.equal(after.goal?.liveness?.waitReason, "transport_recovering");
+    assert.deepEqual(h.decisions, ["human_activity", "human_activity", "work_active", "work_active", "binding_unavailable", "transport_recovering"]);
 });
 
 test("a settled native turn resumes after its delegated work finishes, including a coordinator restart", async () => {
@@ -506,7 +535,11 @@ test("a settled native turn resumes after its delegated work finishes, including
     assert.equal(tab.sent.length, 0);
     assert.equal(h.enrollments.list()[0]?.observation?.decision, "work_active");
     assert.equal(h.enrollments.list()[0]?.lastContinuedTurnKey, null);
-    assert.deepEqual(h.goals.get(SCOPE_A), initial);
+    const waiting = h.goals.get(SCOPE_A);
+    assert.equal(waiting.revision, initial.revision);
+    assert.deepEqual(waiting.goal?.observedUsage, initial.goal?.observedUsage);
+    assert.equal(waiting.goal?.liveness?.waitReason, "active_work_in_progress");
+    assert.ok(waiting.goal?.liveness?.pendingTurnKey);
 
     // Recreate the coordinator from the same durable store. No model tool
     // request, new user turn, or new readiness key is required.
@@ -615,7 +648,7 @@ test("a closed tab revokes its enrollment once; an unreachable bridge does not",
         revokedReason: BROWSER_TAB_CLOSED_REASON,
         observation: { decision: "tab_closed", lifecycle: null, reason: BROWSER_TAB_CLOSED_REASON }
     });
-    assert.deepEqual(h.decisions, ["observation_failed", "tab_closed"]);
+    assert.deepEqual(h.decisions, ["transport_recovering", "tab_closed"]);
     assert.partialDeepStrictEqual(h.goals.get(SCOPE_A).goal, {
         status: "blocked",
         stopReason: { code: "transport_unavailable" }
@@ -791,4 +824,192 @@ test("enrollment submits the challenge only into a saved, idle conversation", as
         tabs.set("focused", { ...tab, state, sent: [] });
         await assert.rejects(enrollFocusedChatgptTab({ enrollments, driver: fakeDriver(tabs) }));
     }
+});
+
+test("durable pending continuation survives navigation away, page reload and restart while waiting for child settlement", async () => {
+    const h = harness();
+    using _root = h.root;
+    setGoal(h.goals, SCOPE_A);
+    const tab = h.addTab("autodev-goal-00000000000a", BROWSER_A);
+    verify(h.enrollments, BROWSER_A, SCOPE_A, "autodev-goal-00000000000a");
+
+    // 1. Native turn finishes while a delegated task is running; obligation is persisted.
+    h.setActivity({ busy: true, summary: "1 delegated XACPX task(s) are still active.", prerequisiteIds: ["task-9d0162c0-dd8"] });
+    await h.coordinator().tick();
+    const pending = h.goals.get(SCOPE_A).goal?.liveness;
+    assert.ok(pending?.pendingTurnKey);
+    assert.deepEqual(pending?.prerequisiteIds, ["task-9d0162c0-dd8"]);
+    assert.equal(pending?.waitReason, "active_work_in_progress");
+    assert.equal(tab.sent.length, 0);
+
+    // 2. User navigates the tab to another conversation while the task finishes.
+    h.clock.now += 40_000;
+    tab.state = turnState({ conversationId: BROWSER_B, observedAt: h.clock.now });
+    h.setActivity({
+        busy: false,
+        prerequisiteIds: [],
+        lastSettlementAt: new Date(h.clock.now).toISOString(),
+        lastSettlementSummary: "Delegated worker task task-9d0162c0-dd8 completed."
+    });
+    await h.coordinator().tick();
+    assert.equal(tab.sent.length, 0);
+    assert.equal(h.goals.get(SCOPE_A).goal?.liveness?.waitReason, "tab_navigated_away");
+    assert.equal(h.goals.get(SCOPE_A).goal?.liveness?.overdue, true);
+
+    // 3. User returns to the original conversation (reloaded: journal.generations === 0)
+    // and coordinator restarts. Exactly one continuation dispatches from the durable obligation.
+    h.clock.now += 10_000;
+    tab.state = turnState({
+        conversationId: BROWSER_A,
+        observedAt: h.clock.now,
+        journal: {
+            instanceId: "00000000-0000-4000-8000-0000000000b2",
+            installedAt: h.clock.now - 10_000,
+            generations: 0,
+            generationStartedAt: null,
+            generationEndedAt: null,
+            lastMutationAt: h.clock.now - 10_000
+        }
+    });
+    const restarted = h.coordinator();
+    await restarted.tick();
+    assert.equal(tab.sent.length, 1);
+    assert.equal(h.goals.get(SCOPE_A).goal?.inFlightDispatch?.mode, "automatic");
+
+    // 4. Delivery is observed; pendingTurnKey is cleared and not dispatched again.
+    h.completeTurn(tab, "prompt-2");
+    await restarted.tick();
+    assert.equal(h.goals.get(SCOPE_A).goal?.observedUsage.continuationsDispatched, 1);
+    assert.equal(h.goals.get(SCOPE_A).goal?.liveness?.pendingTurnKey, null);
+    assert.equal(tab.sent.length, 1);
+});
+
+test("transient bridge disconnect and stale tab handle recover automatically via conversation-bound challenge without resetting budgets", async () => {
+    const h = harness();
+    using _root = h.root;
+    setGoal(h.goals, SCOPE_A);
+    const tab = h.addTab("autodev-goal-00000000000a", BROWSER_A);
+    const enrollment = verify(h.enrollments, BROWSER_A, SCOPE_A, "autodev-goal-00000000000a");
+    const coordinator = h.coordinator({ recoveryWindowMs: 120_000 });
+
+    // Complete 1 turn so budget has 1 dispatched continuation before transport loss.
+    await coordinator.tick();
+    assert.equal(tab.sent.length, 1);
+    h.completeTurn(tab, "prompt-2");
+    await coordinator.tick();
+    assert.equal(h.goals.get(SCOPE_A).goal?.observedUsage.continuationsDispatched, 1);
+
+    // Bridge temporarily disconnects while Turn 2 is waiting on work.
+    h.setActivity({ busy: true, summary: "Worker running" });
+    await coordinator.tick();
+    assert.ok(h.goals.get(SCOPE_A).goal?.liveness?.pendingTurnKey);
+
+    tab.unavailable = { kind: "bridge_unavailable", reason: "Browser Bridge is disconnected; waiting for reconnection." };
+    h.clock.now += 2000;
+    await coordinator.tick();
+    assert.equal(h.enrollments.list().find((candidate) => candidate.id === enrollment.id)?.status, "verified");
+    assert.equal(h.enrollments.list().find((candidate) => candidate.id === enrollment.id)?.recovery?.state, "transient_loss");
+    assert.equal(h.goals.get(SCOPE_A).goal?.status, "open");
+
+    // Now the browser restarted with a new pageId for the SAME conversation (tab_missing -> rebind + challenge).
+    h.setActivity({ busy: false });
+    const reopenedTab: FakeTab = {
+        state: turnState({
+            conversationId: BROWSER_A,
+            lastUserPromptId: "prompt-2",
+            observedAt: h.clock.now + 10_000,
+            journal: {
+                instanceId: "00000000-0000-4000-8000-0000000000c3",
+                installedAt: h.clock.now,
+                generations: 0,
+                generationStartedAt: null,
+                generationEndedAt: null,
+                lastMutationAt: h.clock.now
+            }
+        }),
+        sent: [],
+        sendResult: true,
+        observeFails: false,
+        closed: false
+    };
+    tab.unavailable = { kind: "tab_missing", reason: "The enrolled tab handle is missing from Browser Bridge enumeration." };
+    tab.reboundTab = { pageId: "PAGE-REOPENED-A", tab: reopenedTab };
+    h.clock.now += 10_000;
+    await coordinator.tick();
+
+    // A conversation-bound recovery challenge was submitted; wrong conversation is refused!
+    const challenging = h.enrollments.list().find((candidate) => candidate.id === enrollment.id);
+    assert.equal(challenging?.status, "challenging");
+    assert.equal(challenging?.recovery?.state, "re_verifying");
+    assert.equal(reopenedTab.sent.length, 1);
+    const challenge = /"enrollmentChallenge":"([A-Za-z0-9_-]{32})"/u.exec(reopenedTab.sent[0] ?? "")?.[1];
+    assert.ok(challenge);
+
+    // Original conversation confirms the challenge; enrollment is restored, budgets preserved, continuation dispatches!
+    const confirmed = h.enrollments.confirm(challenge, {
+        conversationKey: SCOPE_A.conversationKey,
+        role: SCOPE_A.role,
+        conversationIdentity: `raw-${SCOPE_A.session}`,
+        now: h.clock.now + 1000
+    });
+    assert.equal(confirmed?.status, "verified");
+    assert.equal(confirmed?.recovery, null);
+    assert.equal(h.goals.get(SCOPE_A).goal?.observedUsage.continuationsDispatched, 1);
+
+    h.clock.now += 10_000;
+    reopenedTab.state = { ...reopenedTab.state, observedAt: h.clock.now };
+    await coordinator.tick();
+    assert.equal(reopenedTab.sent.length, 2);
+    assert.equal(h.goals.get(SCOPE_A).goal?.inFlightDispatch?.mode, "automatic");
+});
+
+test("absence beyond the recovery window flags suspension without revoking, and human pause stops recovery immediately", async () => {
+    const h = harness();
+    using _root = h.root;
+    setGoal(h.goals, SCOPE_A);
+    setGoal(h.goals, SCOPE_B);
+    const tabA = h.addTab("autodev-goal-00000000000a", BROWSER_A);
+    const tabB = h.addTab("autodev-goal-00000000000b", BROWSER_B);
+    const enrA = verify(h.enrollments, BROWSER_A, SCOPE_A, "autodev-goal-00000000000a");
+    const enrB = verify(h.enrollments, BROWSER_B, SCOPE_B, "autodev-goal-00000000000b");
+    const coordinator = h.coordinator({ recoveryWindowMs: 10_000 });
+
+    tabA.unavailable = { kind: "tab_missing", reason: "Missing handle" };
+    tabB.unavailable = { kind: "bridge_unavailable", reason: "Bridge disconnected" };
+    await coordinator.tick();
+    assert.equal(h.enrollments.list().find((candidate) => candidate.id === enrA.id)?.recovery?.state, "reconnecting");
+    assert.equal(h.enrollments.list().find((candidate) => candidate.id === enrB.id)?.recovery?.state, "transient_loss");
+
+    // Human pauses goal B during recovery: recovery stops and pause is never overridden.
+    h.goals.applyOperatorAction({
+        action: "pause",
+        recordKey: h.goals
+            .listOperatorGoals([
+                { ...SCOPE_A, workspaceLabel: "Workspace A" },
+                { ...SCOPE_B, workspaceLabel: "Workspace B" }
+            ])
+            .find((entry) => entry.conversationKey === SCOPE_B.conversationKey)!.recordKey,
+        expectedRevision: h.goals.get(SCOPE_B).revision,
+        reason: "Human paused during recovery"
+    });
+    h.clock.now += 15_000;
+    await coordinator.tick();
+
+    // Absence beyond the window never revokes or blocks: the verified
+    // enrollment and open goal persist and recovery keeps retrying.
+    assert.equal(h.goals.get(SCOPE_A).goal?.status, "open");
+    assert.equal(h.goals.get(SCOPE_A).goal?.liveness?.waitReason, "transport_suspended");
+    assert.equal(h.enrollments.list().find((candidate) => candidate.id === enrA.id)?.status, "verified");
+    assert.ok(h.enrollments.list().find((candidate) => candidate.id === enrA.id)?.recovery);
+    assert.equal(h.goals.get(SCOPE_B).goal?.status, "paused");
+    assert.equal(h.goals.get(SCOPE_B).goal?.stopReason?.code, "operator_paused");
+    assert.equal(h.enrollments.list().find((candidate) => candidate.id === enrB.id)?.recovery, null);
+
+    // The original tab returning after the window recovers automatically.
+    tabA.unavailable = null;
+    h.clock.now += 60_000;
+    await coordinator.tick();
+    assert.equal(h.enrollments.list().find((candidate) => candidate.id === enrA.id)?.recovery, null);
+    assert.equal(h.goals.get(SCOPE_A).goal?.status, "open");
+    assert.notEqual(h.goals.get(SCOPE_A).goal?.liveness?.waitReason, "transport_suspended");
 });

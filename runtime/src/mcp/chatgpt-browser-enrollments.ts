@@ -31,6 +31,7 @@ import path from "node:path";
 import {
     CHATGPT_GOAL_BROWSER_DECISIONS,
     CHATGPT_GOAL_BROWSER_LIFECYCLES,
+    CHATGPT_GOAL_BROWSER_RECOVERY_STATES,
     CHATGPT_GOAL_ENROLLMENT_ACTIVATION_STATES,
     type ChatgptGoalBrowserTabView
 } from "@simulatorlife/autodev-core";
@@ -74,6 +75,16 @@ const observationSchema = z.strictObject({
     decision: z.enum(CHATGPT_GOAL_BROWSER_DECISIONS),
     observedAt: isoSchema
 });
+
+const recoverySchema = z.strictObject({
+    state: z.enum(CHATGPT_GOAL_BROWSER_RECOVERY_STATES),
+    reason: reasonSchema,
+    since: isoSchema,
+    attempts: z.number().int().nonnegative(),
+    nextAttemptAt: isoSchema.nullable(),
+    lastError: reasonSchema.nullable()
+});
+export type BrowserEnrollmentRecovery = z.infer<typeof recoverySchema>;
 
 /**
 A `/goal` request waiting for its conversation's tab to be verified. The
@@ -147,7 +158,8 @@ const enrollmentFields = {
     lastContinuedTurnKey: z.string().max(400).nullable(),
     inFlight: inFlightSchema.nullable(),
     observation: observationSchema.nullable(),
-    activation: activationSchema.nullable().default(null)
+    activation: activationSchema.nullable().default(null),
+    recovery: recoverySchema.nullable().default(null)
 };
 
 const pageIdSchema = z.string().min(1).max(128);
@@ -213,7 +225,10 @@ function revokedEnrollment(entry: BrowserTabEnrollment, reason: string, nowIso: 
         revokedAt: nowIso,
         revokedReason: reason.slice(0, 240),
         // A revoked candidate can never activate its goal request.
-        activation: settledActivation(entry.activation, "failed", reason, nowIso)
+        activation: settledActivation(entry.activation, "failed", reason, nowIso),
+        recovery: entry.recovery
+            ? { ...entry.recovery, state: "suspended", reason: reason.slice(0, 240), nextAttemptAt: null }
+            : null
     };
 }
 
@@ -284,6 +299,21 @@ export interface BrowserEnrollmentStore {
   */
     issueChallenge(id: string, now?: number): { readonly enrollment: LiveBrowserTabEnrollment; readonly challenge: string } | null;
     withdrawChallenge(id: string): BrowserTabEnrollment | null;
+    /**
+  Transition a verified enrollment into conversation-bound re-verification
+  after a transient handle loss/rebind. Preserves the existing conversationKey,
+  role, lastContinuedTurnKey and goal without creating a new goal.
+  */
+    beginRecoveryChallenge(
+        id: string,
+        rebind: {
+            readonly openCliSession: string;
+            readonly contextId: string | null;
+            readonly pageId: string;
+            readonly reason: string;
+        },
+        now?: number
+    ): { readonly enrollment: LiveBrowserTabEnrollment; readonly challenge: string } | null;
     /**
   Record the outcome of a verified enrollment's goal activation once.
   */
@@ -463,7 +493,9 @@ export function createBrowserEnrollmentStore(directory: string, options: Browser
                     return null;
                 }
                 const { activation } = target;
-                if (activation && (activation.conversationKey !== conversationKey || activation.role !== role)) {
+                const expectedKey = activation?.conversationKey ?? target.conversationKey;
+                const expectedRole = activation?.role ?? target.role;
+                if (expectedKey !== null && expectedRole !== null && (expectedKey !== conversationKey || expectedRole !== role)) {
                     write(current.map((entry) => (entry.id === target.id ? revokedEnrollment(entry, IDENTITY_MISMATCH_REASON, nowIso) : entry)));
                     throw new BrowserEnrollmentIdentityMismatchError();
                 }
@@ -482,7 +514,8 @@ export function createBrowserEnrollmentStore(directory: string, options: Browser
                     conversationKey,
                     role,
                     conversationIdentity,
-                    verifiedAt: nowIso
+                    verifiedAt: nowIso,
+                    recovery: null
                 };
                 write(
                     current.map((entry) => {
@@ -630,7 +663,23 @@ export function createBrowserEnrollmentStore(directory: string, options: Browser
             return withGoalStoreWriteLock(root, () => {
                 const current = readLocked();
                 const entry = current.find((candidate) => candidate.id === id);
-                if (entry?.status !== "challenging" || entry.activation?.state !== "challenge_submitted") return null;
+                if (entry?.status !== "challenging") return null;
+                if (entry.recovery?.state === "re_verifying") {
+                    const reverted: BrowserTabEnrollment = {
+                        ...entry,
+                        status: "verified",
+                        challengeDigest: null,
+                        challengeExpiresAt: null,
+                        recovery: {
+                            ...entry.recovery,
+                            state: "reconnecting",
+                            reason: "Recovery challenge was not submitted; retrying."
+                        }
+                    };
+                    write(current.map((candidate) => (candidate.id === id ? reverted : candidate)));
+                    return reverted;
+                }
+                if (entry.activation?.state !== "challenge_submitted") return null;
                 const withdrawn: BrowserTabEnrollment = {
                     ...entry,
                     challengeDigest: null,
@@ -639,6 +688,35 @@ export function createBrowserEnrollmentStore(directory: string, options: Browser
                 };
                 write(current.map((candidate) => (candidate.id === id ? withdrawn : candidate)));
                 return withdrawn;
+            });
+        },
+
+        beginRecoveryChallenge(id, rebind, now = Date.now()) {
+            const nowIso = new Date(now).toISOString();
+            return withGoalStoreWriteLock(root, () => {
+                const current = readLocked();
+                const entry = current.find((candidate) => candidate.id === id);
+                if (entry?.status !== "verified" || entry.inFlight !== null || !entry.conversationKey || !entry.role) return null;
+                const challenge = randomBytes(24).toString("base64url");
+                const updated: LiveBrowserTabEnrollment = enrollmentSchema.parse({
+                    ...entry,
+                    status: "challenging",
+                    openCliSession: rebind.openCliSession,
+                    contextId: rebind.contextId,
+                    pageId: rebind.pageId,
+                    challengeDigest: digest(challenge),
+                    challengeExpiresAt: new Date(now + BROWSER_ENROLLMENT_CHALLENGE_TTL_MS).toISOString(),
+                    recovery: {
+                        state: "re_verifying",
+                        reason: rebind.reason.slice(0, 240),
+                        since: entry.recovery?.since ?? nowIso,
+                        attempts: (entry.recovery?.attempts ?? 0) + 1,
+                        nextAttemptAt: null,
+                        lastError: null
+                    }
+                }) as LiveBrowserTabEnrollment;
+                write(current.map((candidate) => (candidate.id === id ? updated : candidate)));
+                return { enrollment: updated, challenge };
             });
         },
 
@@ -711,6 +789,7 @@ export function toBrowserTabEnrollmentView(entry: BrowserTabEnrollment): Browser
             expiresAt: entry.activation.expiresAt,
             settledAt: entry.activation.settledAt,
             outcome: entry.activation.outcome
-        }
+        },
+        recovery: entry.recovery
     };
 }

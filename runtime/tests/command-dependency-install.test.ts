@@ -25,7 +25,7 @@ import path from "node:path";
 import test from "node:test";
 
 import type { CommandDefinition } from "../src/mcp/commands-catalogue.ts";
-import { runApprovedCommand } from "../src/mcp/commands-execution.ts";
+import { resolveTrustedExecutables, runApprovedCommand } from "../src/mcp/commands-execution.ts";
 import { startRegistryProxy } from "../src/mcp/commands-registry-proxy.ts";
 import { findPnpmGlobalBinary } from "../src/shared/managed-toolchain.ts";
 
@@ -122,7 +122,8 @@ test(
         const proxy = await startRegistryProxy({ registry: origin });
         t.after(() => proxy.close());
 
-        const pnpm = findPnpmGlobalBinary("pnpm")!;
+        const trusted = resolveTrustedExecutables(["pnpm"]);
+        assert.ok(trusted.executables.pnpm, "pnpm executable was not resolved");
         const workspace = path.join(root, "workspace");
         const scratch = path.join(root, "scratch");
         const cache = path.join(root, "cache");
@@ -154,8 +155,8 @@ test(
                 workspace,
                 scratch,
                 cache,
-                toolchainRoots: [path.dirname(pnpm), path.dirname(path.dirname(pnpm))],
-                executables: { pnpm },
+                toolchainRoots: trusted.toolchainRoots,
+                executables: trusted.executables,
                 registryEndpoint: proxy.endpoint
             },
             AbortSignal.timeout(240_000)

@@ -264,6 +264,42 @@ const COMMANDS_RECOVERY_LABELS = {
     idle: "No active recovery guard observed"
 } as const satisfies Record<NonNullable<ChatgptGoalOperatorView["commandsRecovery"]>, string>;
 
+function formatLiveness(goal: ChatgptGoalOperatorView): React.ReactNode {
+    const liveness = goal.liveness;
+    if (!liveness) return NOT_OBSERVED_LABEL;
+    const parts: React.ReactNode[] = [];
+    if (liveness.waitReason) {
+        const label = liveness.waitDetail ? `${liveness.waitReason}: ${liveness.waitDetail}` : liveness.waitReason;
+        parts.push(liveness.overdue ? `Overdue · ${label}` : label);
+    } else if (liveness.pendingTurnKey) {
+        parts.push(liveness.overdue ? "Overdue pending continuation" : "Pending continuation");
+    } else {
+        parts.push("Idle");
+    }
+    if (liveness.prerequisiteIds.length > 0) {
+        parts.push(` · waiting on ${liveness.prerequisiteIds.join(", ")}`);
+    }
+    if (liveness.nextRecoveryAction) {
+        parts.push(` · next: ${liveness.nextRecoveryAction}`);
+    }
+    if (liveness.lastSettlementAt) {
+        parts.push(" · last settlement ", React.createElement(InstantDisplay, { value: liveness.lastSettlementAt, label: "Last settlement" }));
+        if (liveness.lastSettlementSummary) parts.push(` (${liveness.lastSettlementSummary})`);
+    }
+    if (liveness.lastObservedAt) {
+        parts.push(" · observed ", React.createElement(InstantDisplay, { value: liveness.lastObservedAt, label: "Last observed" }));
+    }
+    return React.createElement(React.Fragment, null, ...parts);
+}
+
+function formatProgressEvidence(goal: ChatgptGoalOperatorView): string {
+    const evidence = goal.progressEvidence;
+    if (!evidence) return NOT_OBSERVED_LABEL;
+    const summary = `${String(evidence.workspaceMutations)} workspace · ${String(evidence.delegatedDeliverables)} delegated · ${String(evidence.validationChecks)} checks`;
+    const last = evidence.lastEvaluation;
+    return last ? `${summary} · last: ${last.outcome} (${last.reason})` : summary;
+}
+
 function goalDetailGrid(goal: ChatgptGoalOperatorView): React.ReactElement {
     const activeMinutes = Math.round(goal.remainingBudget.activeElapsedMs / 60_000);
     const progressText = goal.progressSummary ? `${String(goal.progressPercent)}% — ${goal.progressSummary}` : `${String(goal.progressPercent)}%`;
@@ -288,6 +324,10 @@ function goalDetailGrid(goal: ChatgptGoalOperatorView): React.ReactElement {
         React.createElement(DetailValue, { label: "Role" }, goal.role ?? NOT_OBSERVED_LABEL),
         React.createElement(DetailValue, { label: "Reported progress" }, progressText),
         React.createElement(DetailValue, { label: "Continuation budget" }, budgetText),
+        goal.liveness !== undefined ? React.createElement(DetailValue, { label: "Continuation liveness" }, formatLiveness(goal)) : null,
+        goal.progressEvidence !== undefined
+            ? React.createElement(DetailValue, { label: "Observed progress evidence" }, formatProgressEvidence(goal))
+            : null,
         React.createElement(DetailValue, { label: "Gateway-observed checks" }, checksText),
         React.createElement(DetailValue, { label: "User requirements" }, requirementsText),
         React.createElement(DetailValue, { label: "Acceptance criteria" }, criteriaText),
@@ -547,6 +587,24 @@ function browserTabCard(tab: ChatgptGoalBrowserTabView): React.ReactElement {
         React.createElement(DetailValue, { label: "Last decision" }, decision ? `${decision.decision}: ${decision.reason}` : NOT_OBSERVED_LABEL),
         React.createElement(DetailValue, { label: "Decided" }, probeTimestamp(decision?.observedAt)),
         React.createElement(DetailValue, { label: "In-flight dispatch" }, tab.inFlightDispatchId ?? "None"),
+        tab.recovery &&
+            React.createElement(
+                DetailValue,
+                { label: "Recovery" },
+                React.createElement(
+                    React.Fragment,
+                    null,
+                    `${tab.recovery.state} (${String(tab.recovery.attempts)} attempt${tab.recovery.attempts === 1 ? "" : "s"}): ${tab.recovery.reason}`,
+                    tab.recovery.nextAttemptAt
+                        ? React.createElement(
+                              React.Fragment,
+                              null,
+                              " · next ",
+                              React.createElement(InstantDisplay, { value: tab.recovery.nextAttemptAt, label: "Next recovery attempt" })
+                          )
+                        : null
+                )
+            ),
         tab.revokedReason && React.createElement(DetailValue, { label: "Revoked" }, tab.revokedReason)
     );
     return React.createElement(
@@ -565,9 +623,13 @@ function enrolledBrowserTabs(tabs: ChatgptGoalsStatus["browserTabs"]): React.Rea
     if (tabs === null) {
         return React.createElement("p", { className: MUTED_BODY_CLASS }, "Enrolled browser tabs are unavailable.");
     }
-    // Keep revocations the operator must act on: a closed tab or a failed /goal enrollment.
+    // Keep revocations the operator must act on: a closed/suspended tab or a failed /goal enrollment.
     const visible = tabs.filter(
-        (tab) => tab.status !== "revoked" || tab.lastDecision?.decision === "tab_closed" || tab.activation?.state === "failed"
+        (tab) =>
+            tab.status !== "revoked" ||
+            tab.lastDecision?.decision === "tab_closed" ||
+            tab.lastDecision?.decision === "transport_suspended" ||
+            tab.activation?.state === "failed"
     );
     if (visible.length === 0) {
         return React.createElement(

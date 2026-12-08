@@ -34,7 +34,7 @@ import { chatgptConversationDigest, nativeSessionIdentity } from "../shared/nati
 import { assertPrivateDirectory, ensurePrivateDirectory, privateRead, privateWrite } from "../shared/private-service-files.ts";
 import { tryAcquireRuntimeDirectoryLease } from "../shared/runtime-directory-lease.ts";
 import { createBrowserEnrollmentStore } from "./chatgpt-browser-enrollments.ts";
-import { type ChatgptBrowserTabDriver, isChatgptTabGone } from "./chatgpt-browser-turns.ts";
+import { type ChatgptBrowserTabDriver, isChatgptTabGone, isChatgptTabUnavailable } from "./chatgpt-browser-turns.ts";
 import { BROWSER_ENROLLMENT_CHALLENGE_PATTERN } from "./chatgpt-goals.ts";
 
 const CHATGPT_CONVERSATION_ALIAS_FILE = "conversation-aliases.json";
@@ -350,6 +350,9 @@ export async function verifyFocusedChatgptConversation(options: {
         const state = await options.driver.observe(target);
         if (isChatgptTabGone(state)) {
             throw new Error("The focused ChatGPT tab closed before verification could run.");
+        }
+        if (isChatgptTabUnavailable(state)) {
+            throw new Error(state.reason);
         }
         if (state.host !== "chatgpt.com" || state.conversationId?.toLowerCase() !== reference.uuid) {
             throw new Error("The focused tab is not showing its saved ChatGPT conversation.");

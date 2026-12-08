@@ -35,15 +35,32 @@ Where pnpm keeps its global installation: `$PNPM_HOME`, else the platform
 default, independent of any shell profile.
 */
 export function pnpmHome(environment: NodeJS.ProcessEnv = process.env, home: string = environment.HOME?.trim() || homedir()): string {
-    return environment.PNPM_HOME?.trim() || path.join(home, process.platform === "darwin" ? "Library/pnpm" : ".local/share/pnpm");
+    const configured = environment.PNPM_HOME?.trim();
+    if (configured) return configured;
+    if (process.platform === "win32") {
+        const localAppData = environment.LOCALAPPDATA?.trim() || path.join(home, "AppData", "Local");
+        return path.join(localAppData, "pnpm");
+    }
+    if (process.platform === "darwin") {
+        return path.join(home, "Library", "pnpm");
+    }
+    const xdgDataHome = environment.XDG_DATA_HOME?.trim() || path.join(home, ".local", "share");
+    return path.join(xdgDataHome, "pnpm");
 }
 
 /**
 Find a CLI installed globally by pnpm, even under launchd's minimal PATH.
 */
 export function findPnpmGlobalBinary(name: string, home = homedir(), environment: NodeJS.ProcessEnv = process.env): string | null {
-    const candidate = path.join(pnpmHome(environment, home), "bin", name);
-    return isExecutable(candidate) ? candidate : null;
+    const root = pnpmHome(environment, home);
+    const candidates = [path.join(root, "bin", name)];
+    if ((MANAGED_PACKAGE_MANAGER_TOOLS as readonly string[]).includes(name)) {
+        candidates.push(path.join(root, name));
+    }
+    for (const candidate of candidates) {
+        if (isExecutable(candidate)) return candidate;
+    }
+    return null;
 }
 
 /**
