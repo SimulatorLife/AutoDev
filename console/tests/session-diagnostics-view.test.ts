@@ -20,6 +20,7 @@ function render(
 ): string {
     assert.ok(isSessionDiagnosticsReport(report));
     const state: SessionDiagnosticsViewState = {
+        scope: { kind: "session", sessionId: DIAGNOSTICS_SESSION_ID },
         sessionId: DIAGNOSTICS_SESSION_ID,
         range: customRange ? "CUSTOM" : "24H",
         ...(customRange && { customRange }),
@@ -116,6 +117,7 @@ test("model-window router matches are explicitly identified instead of called pa
     const markup = renderToStaticMarkup(
         SessionDiagnosticsView({
             state: {
+                scope: { kind: "session", sessionId: DIAGNOSTICS_SESSION_ID },
                 sessionId: DIAGNOSTICS_SESSION_ID,
                 range: "24H",
                 tab: "overview",
@@ -164,6 +166,7 @@ test("a thread with no observed provider reads Not observed", () => {
     const report = sessionDiagnosticsReport();
     assert.ok(isSessionDiagnosticsReport(report));
     const state = {
+        scope: { kind: "session", sessionId: DIAGNOSTICS_SESSION_ID },
         sessionId: DIAGNOSTICS_SESSION_ID,
         range: "24H",
         tab: "overview",

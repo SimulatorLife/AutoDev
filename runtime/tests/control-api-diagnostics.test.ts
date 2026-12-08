@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -404,6 +405,78 @@ test("delegated task lookup requires the Control API credential", async () => {
         unauthorized.headers.authorization = "Bearer invalid";
         await withToken(() => didHandleControlApiRequest(unauthorized, denied, "/control/diagnostics/tasks/lookup", { codexHome }));
         assert.equal(denied.statusCode, 401);
+    } finally {
+        cleanup();
+    }
+});
+
+test("a session route scoped to a delegated task answers for the task's window", async () => {
+    const { codexHome, cleanup } = fixture();
+    try {
+        const journal = path.join(codexHome, "run", "xacpx-coordinators");
+        const workspace = path.join(realpathSync(codexHome), "ws");
+        mkdirSync(workspace, { recursive: true });
+        const coordinator = "coord-a";
+        const worker = "child-worker-00000001";
+        const taskId = "task-fc1d24ba-803";
+        const directory = path.join(journal, createHash("sha256").update(coordinator).digest("hex"));
+        mkdirSync(directory, { recursive: true, mode: 0o700 });
+        writeFileSync(
+            path.join(directory, "checkpoint.json"),
+            JSON.stringify({
+                version: 1,
+                coordinatorSession: coordinator,
+                workspaceRoot: workspace,
+                createdAt: "2026-09-18T21:18:00.000Z",
+                mayHaveExecuted: false,
+                tasks: [
+                    {
+                        taskId,
+                        sourceHandle: coordinator,
+                        sourceKind: "coordinator",
+                        coordinatorSession: coordinator,
+                        workerSession: worker,
+                        workspace,
+                        cwd: workspace,
+                        targetAgent: "codex",
+                        role: "worker",
+                        task: "PRIVATE PROMPT",
+                        status: "running",
+                        summary: "PRIVATE SUMMARY",
+                        resultText: "PRIVATE OUTPUT",
+                        createdAt: "2026-09-18T21:18:00.000Z",
+                        updatedAt: "2026-09-18T21:19:00.000Z",
+                        eventSeq: 1,
+                        events: []
+                    }
+                ],
+                groups: [],
+                peers: []
+            }),
+            { mode: 0o600 }
+        );
+        const response = await withToken(() =>
+            call(`/control/diagnostics/sessions/${worker}?offline=1&taskScope=${taskId}`, codexHome)
+        );
+        assert.equal(response.statusCode, 200);
+        const body = responseBody(response) as { scope?: { kind?: string; id?: string } };
+        assert.equal(body.scope?.kind, "task");
+        assert.equal(body.scope?.id, taskId);
+        // The task's scope never carries the delegation's own content.
+        assert.doesNotMatch(response.body, /PRIVATE/u);
+
+        const unknown = await withToken(() =>
+            call(`/control/diagnostics/sessions/${worker}?offline=1&taskScope=task-unknown-01`, codexHome)
+        );
+        assert.equal(unknown.statusCode, 404);
+        const mismatched = await withToken(() =>
+            call(`/control/diagnostics/sessions/${SESSION_ID}?offline=1&taskScope=${taskId}`, codexHome)
+        );
+        assert.equal(mismatched.statusCode, 400);
+        const invalid = await withToken(() =>
+            call(`/control/diagnostics/sessions/${worker}?offline=1&taskScope=not-a-task`, codexHome)
+        );
+        assert.equal(invalid.statusCode, 400);
     } finally {
         cleanup();
     }

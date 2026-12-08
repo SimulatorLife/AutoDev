@@ -1,0 +1,180 @@
+/**
+The task-scoped Usage view.
+
+A delegated task's page is the session's page, narrowed to the task: the
+same component, the same tabs and the same metrics, with the task's own
+record above it and its parent session linked.
+*/
+
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { type UsageSessionEvidence, type UsageSessionSpanSummary } from "@simulatorlife/autodev-core";
+import { renderToStaticMarkup } from "react-dom/server";
+
+import { DIAGNOSTICS_SESSION_ID, sessionDiagnosticsReport } from "../e2e/session-diagnostics-fixture.ts";
+import { SessionDiagnosticsView, type SessionDiagnosticsViewState } from "../src/features/usage/SessionDiagnosticsView.ts";
+import { windowedSpanEvidence } from "../src/features/usage/task-window.ts";
+import { taskDetailScope, usageScopeHref } from "../src/lib/routes.ts";
+
+const TASK_ID = "task-fc1d24ba-803";
+const WORKER_SESSION = "child-explorer-9f2c1ab3";
+const PARENT_SESSION = "local:orchestrator:01a0ba14-d54c-78f2-9367-3f80e9a8f75f";
+
+const TASK = {
+    taskId: TASK_ID,
+    agent: "explorer",
+    role: "explorer",
+    status: "completed" as const,
+    coordinatorSession: PARENT_SESSION,
+    workerSession: WORKER_SESSION,
+    workspace: "AutoDev",
+    groupId: null,
+    goalId: null,
+    admittedAt: "2026-12-03T12:00:00.000Z",
+    createdAt: "2026-12-03T12:00:00.000Z",
+    updatedAt: "2026-12-03T12:01:00.000Z",
+    endedAt: "2026-12-03T12:01:00.000Z",
+    durationMs: 60_000,
+    sharedWorker: false,
+    events: []
+};
+
+function span(timestamp: string): UsageSessionSpanSummary {
+    return {
+        spanId: `span-${timestamp}`,
+        traceId: "trace-1",
+        parentSpanId: null,
+        operationName: "chat",
+        timestamp,
+        durationNs: 1_000_000,
+        statusCode: "OK",
+        provider: "claude",
+        conversationId: null,
+        requestedModel: "autodev/worker",
+        role: "worker",
+        workspace: "AutoDev",
+        inputTokens: 100,
+        outputTokens: 20,
+        cacheReadInputTokens: 0,
+        costUsd: 0.01,
+        requestKind: null,
+        compactionProvider: null,
+        hopRoute: null,
+        hopFrom: null,
+        hopTo: null,
+        hopReason: null
+    };
+}
+
+function evidence(spans: readonly UsageSessionSpanSummary[], total: number | null = spans.length): UsageSessionEvidence {
+    return { total, limit: 200, offset: 0, hasMore: false, partial: false, estimatedCostUsd: 0.03, spans };
+}
+
+test("a task's spans are the worker session's spans inside the task's window", () => {
+    const window = { start: "2026-12-03T12:00:10.000Z", end: "2026-12-03T12:00:50.000Z" };
+    const scoped = windowedSpanEvidence(
+        evidence([
+            span("2026-12-03T12:00:00.000Z"),
+            span("2026-12-03T12:00:20.000Z"),
+            span("2026-12-03T12:00:40.000Z"),
+            span("2026-12-03T12:05:00.000Z")
+        ]),
+        window
+    );
+    assert.equal(scoped.spans.length, 2);
+    assert.equal(scoped.total, 2);
+    assert.equal(scoped.estimatedCostUsd, 0.02);
+    // The session's other spans are not the task's.
+    assert.equal(scoped.spans.every((entry) => entry.timestamp >= window.start && entry.timestamp <= window.end), true);
+});
+
+test("a window the loaded page did not cover is partial rather than a smaller complete total", () => {
+    const scoped = windowedSpanEvidence(evidence([span("2026-12-03T12:00:20.000Z")], 40), {
+        start: "2026-12-03T12:00:00.000Z",
+        end: null
+    });
+    assert.equal(scoped.partial, true);
+    assert.equal(scoped.total, 1);
+});
+
+test("a task scope keeps every link inside the task", () => {
+    const scope = taskDetailScope(TASK_ID, WORKER_SESSION);
+    const href = usageScopeHref(scope, { range: "24H", tab: "threads" }, { threadId: "thread-1" });
+    const parameters = new URL(href, "https://console.invalid").searchParams;
+    assert.equal(parameters.get("taskId"), TASK_ID);
+    assert.equal(parameters.get("sessionId"), null);
+    assert.equal(parameters.get("threadId"), "thread-1");
+    assert.equal(parameters.get("tab"), "threads");
+});
+
+test("the task page is the session page with the task's record and its parent session", () => {
+    const state: SessionDiagnosticsViewState = {
+        scope: taskDetailScope(TASK_ID, WORKER_SESSION),
+        sessionId: WORKER_SESSION,
+        range: "24H",
+        tab: "overview",
+        spanOffset: 0,
+        spanLimit: 50,
+        spanSort: "desc",
+        eventsOffset: 0,
+        eventsLimit: 50,
+        itemsOffset: 0,
+        itemsLimit: 50,
+        threadId: undefined,
+        failureCategory: undefined
+    };
+    const markup = renderToStaticMarkup(
+        SessionDiagnosticsView({
+            state,
+            report: sessionDiagnosticsReport() as never,
+            diagnosticsFailure: null,
+            spans: null,
+            spansFailure: null,
+            childUsage: null,
+            task: TASK,
+            spanHrefFor: () => "/usage"
+        })
+    );
+    // The task's own record, and a link to the session that delegated it.
+    assert.match(markup, /data-task-scope="true"/u);
+    assert.match(markup, /Parent session/u);
+    assert.match(markup, new RegExp(`sessionId=${encodeURIComponent(PARENT_SESSION)}`, "u"));
+    // The shared session page's own tabs and metrics.
+    assert.match(markup, /Threads &amp; Turns/u);
+    assert.match(markup, /Router Requests/u);
+    // The report the task scope read is rendered whole: the session's own
+    // header is still there, above the task's own record.
+    assert.match(markup, new RegExp(DIAGNOSTICS_SESSION_ID, "u"));
+});
+
+test("a shared worker session is stated rather than left to the reader", () => {
+    const state: SessionDiagnosticsViewState = {
+        scope: taskDetailScope(TASK_ID, WORKER_SESSION),
+        sessionId: WORKER_SESSION,
+        range: "24H",
+        tab: "overview",
+        spanOffset: 0,
+        spanLimit: 50,
+        spanSort: "desc",
+        eventsOffset: 0,
+        eventsLimit: 50,
+        itemsOffset: 0,
+        itemsLimit: 50,
+        threadId: undefined,
+        failureCategory: undefined
+    };
+    const markup = renderToStaticMarkup(
+        SessionDiagnosticsView({
+            state,
+            report: sessionDiagnosticsReport() as never,
+            diagnosticsFailure: null,
+            spans: null,
+            spansFailure: null,
+            childUsage: null,
+            task: { ...TASK, sharedWorker: true },
+            spanHrefFor: () => "/usage"
+        })
+    );
+    assert.match(markup, /also carried another delegated task/u);
+});

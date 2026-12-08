@@ -98,7 +98,7 @@ async function route(codexHome: string, query: string, method = "GET"): Promise<
     }
 }
 
-test("task lookup resolves a unique retained task, exposing only metadata", async () => {
+test("task lookup resolves a unique retained task, exposing its lineage and lifecycle but not its content", async () => {
     const f = fixture();
     try {
         saveJournal(f, "coord-a", [TASK, "task-other"]);
@@ -110,15 +110,89 @@ test("task lookup resolves a unique retained task, exposing only metadata", asyn
                 taskId: TASK,
                 agent: "codex",
                 role: "worker",
-                state: "running",
+                status: "running",
+                coordinatorSession: "coord-a",
+                workerSession: "worker-private",
+                workspace: "ws",
+                groupId: null,
+                goalId: null,
+                admittedAt: null,
                 createdAt: "2026-12-01T00:00:00.000Z",
-                updatedAt: "2026-12-01T01:00:00.000Z"
+                updatedAt: "2026-12-01T01:00:00.000Z",
+                endedAt: null,
+                durationMs: null,
+                // Both retained tasks of this coordinator ran in the same
+                // worker session, so the session's evidence is not this task's
+                // evidence on its own.
+                sharedWorker: true,
+                events: []
             }
         });
         const response = await route(f.codexHome, `taskId=${TASK}`);
         assert.equal(response.statusCode, 200);
-        assert.doesNotMatch(response.body, /PRIVATE|worker-private|coord-a/u);
+        // The delegation's own content never leaves the journal; its lineage
+        // does, because a task is only readable against the session that
+        // asked for it.
+        assert.doesNotMatch(response.body, /PRIVATE/u);
+        assert.doesNotMatch(response.body, new RegExp(f.workspace, "u"));
+        assert.match(response.body, /coord-a/u);
         assert.deepEqual(lookupCoordinatorTask(f.root, "task-missing"), { status: "unresolved" });
+    } finally {
+        f.cleanup();
+    }
+});
+
+test("task lookup reports the lifecycle of a task that reached a terminal state", () => {
+    const f = fixture();
+    try {
+        const journal = openXacpxCoordinatorJournal(f.root, "coord-a", f.workspace);
+        try {
+            journal.save({
+                version: 1,
+                coordinatorSession: "coord-a",
+                workspaceRoot: f.workspace,
+                createdAt: "2026-12-01T00:00:00.000Z",
+                mayHaveExecuted: false,
+                recoveryTickets: [],
+                tasks: [
+                    {
+                        taskId: TASK,
+                        sourceHandle: "coord-a",
+                        sourceKind: "coordinator" as const,
+                        coordinatorSession: "coord-a",
+                        workerSession: "worker-private",
+                        workspace: f.workspace,
+                        cwd: f.workspace,
+                        targetAgent: "codex",
+                        role: "worker",
+                        task: "PRIVATE PROMPT",
+                        status: "completed" as const,
+                        summary: "PRIVATE SUMMARY",
+                        resultText: "PRIVATE OUTPUT",
+                        createdAt: "2026-12-01T00:00:00.000Z",
+                        updatedAt: "2026-12-01T00:05:00.000Z",
+                        eventSeq: 2,
+                        events: [
+                            { seq: 1, at: "2026-12-01T00:00:00.000Z", type: "created" as const, status: "running" as const },
+                            { seq: 2, at: "2026-12-01T00:05:00.000Z", type: "status_changed" as const, status: "completed" as const }
+                        ]
+                    }
+                ],
+                groups: [],
+                peers: []
+            });
+        } finally {
+            journal.close();
+        }
+        const result = lookupCoordinatorTask(f.root, TASK);
+        assert.equal(result.status, "resolved");
+        if (result.status !== "resolved") return;
+        assert.equal(result.task.endedAt, "2026-12-01T00:05:00.000Z");
+        assert.equal(result.task.durationMs, 300_000);
+        assert.equal(result.task.events.length, 2);
+        assert.equal(result.task.events[1]?.status, "completed");
+        // The event's own text is model output and never leaves the journal.
+        assert.equal(Object.hasOwn(result.task.events[0] ?? {}, "summary"), false);
     } finally {
         f.cleanup();
     }

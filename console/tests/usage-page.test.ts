@@ -1078,25 +1078,44 @@ test("UsagePage Active Sessions loads nativeTaskScopes and degrades independentl
     }
 });
 
-test("typed and explicit delegated task lookups show an exact task in the shared header without fleet reads", async () => {
+test("typed and explicit delegated task lookups show the task in the shared session page without fleet reads", async () => {
     const restore = withUsageConfig();
     const restoreControl = withControlApiConfig();
     const taskId = "task-fc1d24ba-803";
+    const workerSession = "child-explorer-9f2c1ab3";
+    const parentSession = "local:orchestrator:01a0ba14-d54c-78f2-9367-3f80e9a8f75f";
     try {
         const requests: string[] = [];
         globalThis.fetch = async (input) => {
-            requests.push(String(input));
-            return Response.json({
-                status: "resolved",
-                task: {
-                    taskId,
-                    agent: "explorer",
-                    role: "explorer",
-                    state: "completed",
-                    createdAt: "2026-12-03T12:00:00.000Z",
-                    updatedAt: "2026-12-03T12:01:00.000Z"
-                }
-            });
+            const url = String(input);
+            requests.push(url);
+            if (url.includes("/control/diagnostics/tasks/lookup")) {
+                return Response.json({
+                    status: "resolved",
+                    task: {
+                        taskId,
+                        agent: "explorer",
+                        role: "explorer",
+                        status: "completed",
+                        coordinatorSession: parentSession,
+                        workerSession,
+                        workspace: "AutoDev",
+                        groupId: null,
+                        goalId: null,
+                        admittedAt: "2026-12-03T12:00:00.000Z",
+                        createdAt: "2026-12-03T12:00:00.000Z",
+                        updatedAt: "2026-12-03T12:01:00.000Z",
+                        endedAt: "2026-12-03T12:01:00.000Z",
+                        durationMs: 60_000,
+                        sharedWorker: false,
+                        events: [{ seq: 1, at: "2026-12-03T12:00:00.000Z", type: "created", status: "running" }]
+                    }
+                });
+            }
+            if (url.includes(`/control/diagnostics/sessions/${encodeURIComponent(workerSession)}`)) {
+                return Response.json(sessionDiagnosticsReport());
+            }
+            throw new Error(`Unexpected UsagePage request: ${url}`);
         };
         for (const parameters of [{ taskId }, { sessionId: taskId, lookup: "1" }]) {
             const markup = renderToStaticMarkup(await UsagePage({ searchParams: Promise.resolve(parameters) }));
@@ -1104,9 +1123,28 @@ test("typed and explicit delegated task lookups show an exact task in the shared
             assert.match(header, /aria-label="Breadcrumb"/u);
             assert.match(header, /href="\/usage"/u);
             assert.ok(header.includes(taskId));
+            // The task page is the session page: it carries the task's own
+            // record, its parent session, and the shared diagnostics tabs.
+            assert.match(markup, /data-task-scope="true"/u);
             assert.match(markup, /completed/u);
+            assert.match(markup, new RegExp(`href="/usage\\?[^"]*sessionId=${encodeURIComponent(parentSession)}`, "u"));
+            assert.match(markup, /Threads &amp; Turns/u);
         }
-        assert.deepEqual(requests, new Array(2).fill("http://control.test/control/diagnostics/tasks/lookup?taskId=" + taskId));
+        // No fleet read: the task page reads the task, the task's own session
+        // and that session's spans, and nothing else.
+        const taskLookups = requests.filter((url) => url.includes("/control/diagnostics/tasks/lookup"));
+        const sessionReads = requests.filter((url) => url.includes("/control/diagnostics/sessions/"));
+        assert.equal(taskLookups.length, 2);
+        assert.deepEqual(
+            sessionReads,
+            new Array(2).fill(
+                `http://control.test/control/diagnostics/sessions/${encodeURIComponent(workerSession)}?includeEfficiency=1&includeFailures=1&includeEvents=1&includeItems=1&eventsLimit=50&eventsOffset=0&itemsLimit=50&itemsOffset=0&taskScope=${taskId}`
+            )
+        );
+        assert.equal(
+            requests.filter((url) => url.includes("/control/runtime") || url.includes("/usage/metrics")).length,
+            0
+        );
     } finally {
         restoreControl();
         restore();

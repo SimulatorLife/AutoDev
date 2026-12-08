@@ -1,6 +1,7 @@
 import {
     type ChatgptConversationReference,
     type ChatgptGoalOperatorView,
+    type DelegatedTaskEvidence,
     exactGoalId,
     exactTaskId,
     isHistoricalUsageSelection,
@@ -15,7 +16,6 @@ import React from "react";
 
 import type { BreadcrumbsProperties } from "../../src/components/navigation/Breadcrumbs.ts";
 import { NavigationLink } from "../../src/components/navigation/NavigationLink.ts";
-import { DetailGrid, DetailValue } from "../../src/components/panels/DetailGrid.ts";
 import { ResourceUnavailable } from "../../src/components/status/ResourceUnavailable.ts";
 import { ACTION_LINK_CLASS } from "../../src/components/ui/text-classes.ts";
 import { ChatgptGoalDetail } from "../../src/features/mcps/ChatgptGoalsPanel.ts";
@@ -27,10 +27,11 @@ import {
     SessionDiagnosticsView,
     type SessionDiagnosticsViewState
 } from "../../src/features/usage/SessionDiagnosticsView.ts";
+import { windowedSpanEvidence } from "../../src/features/usage/task-window.ts";
 import { ACTIVE_SESSIONS_REFRESH_SCOPE, DASHBOARD_REFRESH_SCOPE } from "../../src/features/usage/usage-api.ts";
 import { UsageFleetDiagnosticsView, type UsageFleetFailure } from "../../src/features/usage/UsageFleetDiagnosticsView.ts";
 import { type UsageMcpInventory, type UsageTraceLookup, UsageView } from "../../src/features/usage/UsageView.ts";
-import { usageSessionHref } from "../../src/lib/routes.ts";
+import { sessionDetailScope, taskDetailScope, usageScopeHref, usageSessionHref } from "../../src/lib/routes.ts";
 import {
     type ControlApiConfig,
     controlApiFailureCode,
@@ -204,6 +205,7 @@ function sessionQuerySelection(selection: UsageFilterSelection): UsageSessionQue
 
 function sessionViewState(state: ReturnType<typeof usageViewStateFromSearchParameters>, sessionId: string): SessionDiagnosticsViewState {
     return {
+        scope: sessionDetailScope(sessionId),
         sessionId,
         range: sessionRange(state.selection),
         ...(state.selection.customRange !== undefined && { customRange: state.selection.customRange }),
@@ -315,7 +317,123 @@ function lookupNotice(message: string): React.JSX.Element {
     return React.createElement("p", { className: "text-sm text-warning", role: "status" }, message);
 }
 
-async function executionDetail(scope: ExecutionScope, config: ControlApiConfig | null, goalLookup?: GoalLookup): Promise<React.JSX.Element> {
+/**
+The delegated task's own record, and the scope it puts the page in.
+
+A task is read from the coordinator's retained journal, which is the only
+authority for the delegation itself: its lineage, its lifecycle and the
+session it ran in.
+*/
+type TaskLookup =
+    | { readonly kind: "resolved"; readonly task: DelegatedTaskEvidence }
+    | { readonly kind: "missing" | "conflict" | "unavailable"; readonly message: string };
+
+async function readTaskLookup(id: string, config: ControlApiConfig | null): Promise<TaskLookup> {
+    if (!config) return { kind: "unavailable", message: "Task lookup unavailable: the Control API credential is not configured." };
+    const result = await fetchDelegatedTaskLookup(id, config);
+    if (result.kind !== "ok") return { kind: "unavailable", message: "Task lookup unavailable: " + result.message };
+    if (result.data.status === "conflict") return { kind: "conflict", message: "Multiple retained tasks match this ID." };
+    if (result.data.status === "unresolved") return { kind: "missing", message: "No retained delegated task matches this ID." };
+    return { kind: "resolved", task: result.data.task };
+}
+
+/**
+The task-scoped page.
+
+A task's page is the session's page, scoped to the task: the same tabs, the
+same components and the same metrics, read for the worker session the task
+ran in and narrowed to the task's own window. The task's lineage -- its
+parent session, its worker session and its lifecycle -- is the header the
+session page does not have, because a session has no parent.
+*/
+async function renderTaskScopedPage(
+    state: ReturnType<typeof usageViewStateFromSearchParameters>,
+    task: DelegatedTaskEvidence,
+    config: ControlApiConfig | null
+): Promise<React.JSX.Element> {
+    const scope = taskDetailScope(task.taskId, task.workerSession);
+    const viewState: SessionDiagnosticsViewState = {
+        ...sessionViewState(state, task.workerSession),
+        scope
+    };
+    const querySelection = sessionQuerySelection(state.selection);
+    const [diagnosticsResult, spansResult] = await Promise.all([
+        config === null
+            ? Promise.resolve({
+                  kind: "failed" as const,
+                  failure: diagnosticsFailure(
+                      "autodev_control_api_not_configured",
+                      "The Control API credential is not configured, so the task diagnostics cannot be read."
+                  )
+              })
+            : (async () => {
+                  const result = await fetchSessionDiagnostics(
+                      task.workerSession,
+                      {
+                          includeEfficiency: true,
+                          includeFailures: true,
+                          includeEvents: true,
+                          eventsLimit: viewState.eventsLimit,
+                          eventsOffset: viewState.eventsOffset,
+                          includeItems: true,
+                          itemsLimit: viewState.itemsLimit,
+                          itemsOffset: viewState.itemsOffset,
+                          taskScope: task.taskId,
+                          ...(viewState.threadId !== undefined && { threadId: viewState.threadId })
+                      },
+                      config
+                  );
+                  return result.kind === "ok"
+                      ? { kind: "ok" as const, report: result.data }
+                      : { kind: "failed" as const, failure: controlApiFailure(result) };
+              })(),
+        loadOpenLITSessionUsage(task.workerSession, querySelection, {
+            limit: viewState.spanLimit,
+            offset: viewState.spanOffset,
+            sortDirection: viewState.spanSort
+        })
+    ]);
+
+    const report = diagnosticsResult.kind === "ok" ? diagnosticsResult.report : null;
+    const diagnosticsFailureValue = diagnosticsResult.kind === "ok" ? null : diagnosticsResult.failure;
+    // The telemetry store answers per session, so a task's spans are the
+    // spans of its worker session that fall inside the task's window.
+    const spansEvidence =
+        spansResult.kind === "ok"
+            ? windowedSpanEvidence(spansResult.data, {
+                  start: task.admittedAt ?? task.createdAt,
+                  end: task.endedAt
+              })
+            : null;
+    const spansFailureValue = spansResult.kind === "ok" ? null : spansFailureFor(spansResult);
+
+    return React.createElement(
+        SessionDiagnosticsView,
+        {
+            state: viewState,
+            report,
+            diagnosticsFailure: diagnosticsFailureValue,
+            spans: spansEvidence,
+            spansFailure: spansFailureValue,
+            childUsage: null,
+            task,
+            spanHrefFor: (offset: number): string =>
+                usageScopeHref(scope, viewState, {
+                    tab: "spans",
+                    spanLimit: viewState.spanLimit,
+                    spanSort: viewState.spanSort,
+                    spanOffset: offset
+                })
+        }
+    );
+}
+
+async function executionDetail(
+    scope: ExecutionScope,
+    state: ReturnType<typeof usageViewStateFromSearchParameters>,
+    config: ControlApiConfig | null,
+    goalLookup?: GoalLookup
+): Promise<React.JSX.Element> {
     if (scope.kind === "goal") {
         const result = goalLookup ?? (await readGoalLookup(scope.id, config));
         if (result.kind === "found") return React.createElement(ChatgptGoalDetail, { goal: result.goal });
@@ -327,24 +445,9 @@ async function executionDetail(scope: ExecutionScope, config: ControlApiConfig |
                   : "Goal lookup unavailable."
         );
     }
-    if (!config) return lookupNotice("Task lookup unavailable.");
-    const result = await fetchDelegatedTaskLookup(scope.id, config);
-    if (result.kind !== "ok") return lookupNotice("Task lookup unavailable: " + result.message);
-    if (result.data.status !== "resolved")
-        return lookupNotice(
-            result.data.status === "conflict" ? "Multiple retained tasks match this ID." : "No retained delegated task matches this ID."
-        );
-    const { task } = result.data;
-    return React.createElement(
-        DetailGrid,
-        { columns: 2 },
-        React.createElement(DetailValue, { label: "Task ID" }, task.taskId),
-        React.createElement(DetailValue, { label: "Agent" }, task.agent),
-        React.createElement(DetailValue, { label: "Role" }, task.role),
-        React.createElement(DetailValue, { label: "Status" }, task.state.replaceAll("_", " ")),
-        React.createElement(DetailValue, { label: "Created" }, task.createdAt),
-        React.createElement(DetailValue, { label: "Updated" }, task.updatedAt)
-    );
+    const lookup = await readTaskLookup(scope.id, config);
+    if (lookup.kind !== "resolved") return lookupNotice(lookup.message);
+    return renderTaskScopedPage(state, lookup.task, config);
 }
 
 function renderExecutionScope(scope: ExecutionScope, selection: UsageFilterSelection, content: React.ReactNode): React.JSX.Element {
@@ -376,11 +479,11 @@ export default async function UsagePage({ searchParams }: UsagePageProperties): 
     const taskId = explicitTask ?? (isTypedLookup ? exactTaskId(state.rawSessionId) : null);
     if (taskId) {
         const scope = { kind: "task", id: taskId } as const;
-        return renderExecutionScope(scope, state.selection, await executionDetail(scope, config));
+        return renderExecutionScope(scope, state.selection, await executionDetail(scope, state, config));
     }
     if (explicitGoal) {
         const scope = { kind: "goal", id: explicitGoal } as const;
-        return renderExecutionScope(scope, state.selection, await executionDetail(scope, config));
+        return renderExecutionScope(scope, state.selection, await executionDetail(scope, state, config));
     }
     const typedGoal = isTypedLookup ? exactGoalId(state.rawSessionId) : null;
     const goalLookup = typedGoal ? await readGoalLookup(typedGoal, config) : undefined;
@@ -394,7 +497,7 @@ export default async function UsagePage({ searchParams }: UsagePageProperties): 
                 React.Fragment,
                 null,
                 React.createElement(NavigationLink, { href: sessionHref, className: ACTION_LINK_CLASS }, "Look up as session"),
-                await executionDetail(scope, config, goalLookup)
+                await executionDetail(scope, state, config, goalLookup)
             )
         );
     }

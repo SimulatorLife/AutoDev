@@ -715,14 +715,28 @@ fact, and a zero would be a measurement nobody took.
 */
 function taskEnd(task: XacpxTaskRecord): { readonly endedAt: string | null; readonly durationMs: number | null } {
     if (!TERMINAL_XACPX_TASK_STATES.has(task.status)) return { endedAt: null, durationMs: null };
-    const terminalEvent = [...task.events]
-        .reverse()
-        .find((event) => event.status !== undefined && TERMINAL_XACPX_TASK_STATES.has(event.status));
+    const terminalEvent = task.events.findLast(
+        (event) => event.status !== undefined && TERMINAL_XACPX_TASK_STATES.has(event.status)
+    );
     const endedAt = terminalEvent?.at ?? task.updatedAt;
     const ended = Date.parse(endedAt);
     const started = Date.parse(task.createdAt);
     if (!Number.isFinite(ended) || !Number.isFinite(started)) return { endedAt: null, durationMs: null };
     return { endedAt: new Date(ended).toISOString(), durationMs: Math.max(0, ended - started) };
+}
+
+/**
+The workspace label a task record reports.
+
+A task record's workspace is a directory, and a directory is not something an
+operator-facing record should carry: the Console names workspaces by their
+label, never by their path.
+*/
+function workspaceLabel(workspace: string): string | null {
+    const trimmed = workspace.trim();
+    if (trimmed.length === 0) return null;
+    const label = path.isAbsolute(trimmed) ? path.basename(trimmed) : trimmed;
+    return label.length > 0 && label.length <= 128 ? label : null;
 }
 
 /**
@@ -770,7 +784,7 @@ export function lookupCoordinatorTask(root: string, taskId: string): DelegatedTa
                 status: task.status,
                 coordinatorSession: task.coordinatorSession,
                 workerSession: task.workerSession,
-                workspace: task.workspace,
+                workspace: workspaceLabel(task.workspace),
                 groupId: task.groupId ?? null,
                 goalId: task.provenance?.goal?.id ?? null,
                 admittedAt: task.provenance?.admittedAt ?? null,

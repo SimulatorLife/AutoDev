@@ -2,6 +2,8 @@ import type { ChatgptGoalsStatus, DelegatedTaskLookup } from "@simulatorlife/aut
 
 export const FIXTURE_TASK_ID = "task-fc1d24ba-803";
 export const FIXTURE_GOAL_ID = "00000000-0000-4000-8000-000000000010";
+export const FIXTURE_TASK_PARENT_SESSION = "local:orchestrator:01a0ba14-d54c-78f2-9367-3f80e9a8f75f";
+export const FIXTURE_TASK_WORKER_SESSION = "child-explorer-9f2c1ab3";
 
 export function fixtureTaskLookup(taskId: string | null): DelegatedTaskLookup {
     if (taskId !== FIXTURE_TASK_ID) return { status: "unresolved" };
@@ -11,9 +13,22 @@ export function fixtureTaskLookup(taskId: string | null): DelegatedTaskLookup {
             taskId,
             agent: "explorer",
             role: "explorer",
-            state: "completed",
+            status: "completed",
+            coordinatorSession: FIXTURE_TASK_PARENT_SESSION,
+            workerSession: FIXTURE_TASK_WORKER_SESSION,
+            workspace: "AutoDev",
+            groupId: null,
+            goalId: null,
+            admittedAt: "2026-12-03T12:00:00.000Z",
             createdAt: "2026-12-03T12:00:00.000Z",
-            updatedAt: "2026-12-03T12:01:00.000Z"
+            updatedAt: "2026-12-03T12:01:00.000Z",
+            endedAt: "2026-12-03T12:01:00.000Z",
+            durationMs: 60_000,
+            sharedWorker: false,
+            events: [
+                { seq: 1, at: "2026-12-03T12:00:00.000Z", type: "created", status: "running" },
+                { seq: 2, at: "2026-12-03T12:01:00.000Z", type: "status_changed", status: "completed" }
+            ]
         }
     };
 }

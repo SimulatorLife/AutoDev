@@ -17,6 +17,7 @@ read server-side to be read at all.
 import {
     type AcpPinRecord,
     compareStrings,
+    type DelegatedTaskEvidence,
     formatClientSurface,
     type NativeObservedTurn,
     type SessionDelegatedTaskEvidence,
@@ -50,11 +51,12 @@ import { NOT_OBSERVED_LABEL } from "../../components/status/StatusBadge.ts";
 import { Tag } from "../../components/status/Tag.ts";
 import { DataTable, type DataTableFeatures, type DataTableProperties } from "../../components/tables/DataTable.ts";
 import { TabNav } from "../../components/tabs/Tabs.ts";
+import { formatDurationMs } from "../../components/ui/duration.ts";
 import { InlineDisplayToggle } from "../../components/ui/InlineDisplayToggle.ts";
 import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
 import { measureRepresentations, type MeasureUnit } from "../../components/ui/measure.ts";
 import { ACTION_LINK_CLASS, MUTED_BODY_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
-import { usageSessionHref } from "../../lib/routes.ts";
+import { type UsageDetailScope,usageScopeHref } from "../../lib/routes.ts";
 
 /**
 The tabs the session-scoped page offers.
@@ -85,6 +87,10 @@ const TIME_UTC_HEADER = "Time";
 The session-scoped page's own state.
 */
 export interface SessionDiagnosticsViewState {
+    /**
+  What the page answers for: one session, or one delegated task.
+  */
+    readonly scope: UsageDetailScope;
     readonly sessionId: string;
     readonly range: string;
     readonly customRange?: UsageCustomRange;
@@ -99,7 +105,6 @@ export interface SessionDiagnosticsViewState {
     readonly threadId: string | undefined;
     readonly failureCategory: ToolFailureCategory | undefined;
 }
-
 /**
 A read that did not produce evidence, and why.
 */
@@ -144,6 +149,10 @@ export interface SessionDiagnosticsViewProperties {
     readonly spansFailure: SessionDiagnosticsFailure | null;
     readonly childUsage?: SessionChildUsageSummary | null;
     readonly spanHrefFor: (offset: number) => string;
+    /**
+  The delegated task's own record, when the page answers for a task.
+  */
+    readonly task?: DelegatedTaskEvidence | null;
 }
 
 const COUNT_FORMATTER = new Intl.NumberFormat("en-US", {
@@ -304,20 +313,20 @@ function chartData(entries: Readonly<Record<string, number>>): readonly BarChart
 }
 
 /**
-The URL of one view of the session.
+The URL of one view of the scoped page.
 
 Every control in the session view is a link to another URL rather than a
 browser-side state change, so the page stays addressable, bookmarkable and
-reachable by the back button -- and every tab keeps the session scope.
+reachable by the back button -- and every tab keeps the scope it was opened
+with, whether that scope is a session or a delegated task.
 */
 function sessionViewHref(state: SessionDiagnosticsViewState, changes: Readonly<Record<string, string | number | undefined>>): string {
-    return usageSessionHref(state, {
+    return usageScopeHref(state.scope, state, {
         threadId: state.threadId,
         failureCategory: state.failureCategory,
         ...changes
     });
 }
-
 function panel(title: string, children: React.ReactNode): React.JSX.Element {
     return React.createElement(
         "section",
@@ -384,6 +393,99 @@ function renderContextHeader(report: SessionDiagnosticsReport): React.JSX.Elemen
         ),
         React.createElement(DetailValue, { label: "Resolved from" }, report.requestedId)
     );
+}
+
+/**
+The delegated task the page is about.
+
+A task's record is the coordinator's own: the delegation's lineage, the
+lifecycle the coordinator observed, and the parent session the task was
+delegated from. The parent session is a link, because a task is only
+readable against the session that asked for it.
+*/
+function renderTaskScopePanel(task: DelegatedTaskEvidence, state: SessionDiagnosticsViewState): React.JSX.Element {
+    const sessionHrefFor = (sessionId: string): string =>
+        usageScopeHref({ kind: "session", sessionId }, state, { tab: "overview" });
+    const goalValue = task.goalId
+        ? React.createElement(
+              NavigationLink,
+              { href: `/usage?${new URLSearchParams({ goalId: task.goalId })}`, className: ACTION_LINK_CLASS },
+              task.goalId
+          )
+        : NOT_OBSERVED_LABEL;
+    const parentValue = React.createElement(
+        NavigationLink,
+        { href: sessionHrefFor(task.coordinatorSession), className: ACTION_LINK_CLASS },
+        task.coordinatorSession
+    );
+    const workerValue = React.createElement(
+        NavigationLink,
+        { href: sessionHrefFor(task.workerSession), className: ACTION_LINK_CLASS },
+        task.workerSession
+    );
+    const endedValue = task.endedAt === null ? NOT_OBSERVED_LABEL : React.createElement(InstantDisplay, { value: task.endedAt, label: "Ended" });
+    const durationValue = task.durationMs === null ? NOT_OBSERVED_LABEL : formatDurationMs(task.durationMs);
+    const statusValue = task.status.replaceAll("_", " ");
+    const eventsValue = String(task.events.length);
+    const startedValue = React.createElement(InstantDisplay, { value: task.createdAt, label: "Started" });
+    const sharedNotice = task.sharedWorker
+        ? React.createElement(
+              "p",
+              { className: CALLOUT_WARNING_CLASS, role: "status" },
+              "This worker session also carried another delegated task, so the evidence below is this task's window of that session rather than the whole of it."
+          )
+        : null;
+    return React.createElement(
+        "section",
+        { className: PANEL_CONTENT_STACK_CLASS, "data-task-scope": "true" },
+        React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Delegated task"),
+        React.createElement(
+            DetailGrid,
+            { columns: 4 },
+            React.createElement(DetailValue, { label: "Task ID" }, task.taskId),
+            React.createElement(DetailValue, { label: "Status" }, statusValue),
+            React.createElement(DetailValue, { label: "Role" }, task.role),
+            React.createElement(DetailValue, { label: "Agent" }, task.agent),
+            React.createElement(DetailValue, { label: "Workspace" }, task.workspace ?? NOT_OBSERVED_LABEL),
+            React.createElement(DetailValue, { label: "Group" }, task.groupId ?? NOT_OBSERVED_LABEL),
+            React.createElement(DetailValue, { label: "Goal" }, goalValue),
+            React.createElement(DetailValue, { label: "Parent session" }, parentValue),
+            React.createElement(DetailValue, { label: "Worker session" }, workerValue),
+            React.createElement(DetailValue, { label: "Started" }, startedValue),
+            React.createElement(DetailValue, { label: "Ended" }, endedValue),
+            React.createElement(DetailValue, { label: "Duration" }, durationValue),
+            React.createElement(DetailValue, { label: "Lifecycle events" }, eventsValue)
+        ),
+        sharedNotice
+    );
+}
+
+/**
+The scope of the page, as the header names it.
+*/
+function renderScopeHeader(state: SessionDiagnosticsViewState, report: SessionDiagnosticsReport | null): React.JSX.Element[] {
+    if (state.scope.kind !== "task") return [];
+    const task = report?.scope?.kind === "task" ? report.scope : null;
+    if (task === null) return [];
+    const windowValue = React.createElement(
+        "span",
+        null,
+        `${task.startedAt ?? NOT_OBSERVED_LABEL} → ${task.endedAt ?? "still open"}`
+    );
+    return [
+        React.createElement(
+            "div",
+            { className: PANEL_CONTENT_STACK_CLASS },
+            React.createElement(DetailGrid, {
+                columns: 3 },
+                React.createElement(DetailValue, { label: "Scope" }, "Delegated task"),
+                React.createElement(DetailValue, { label: "Task ID" }, task.id),
+                React.createElement(DetailValue, { label: "Parent session" }, task.parentSessionId),
+                React.createElement(DetailValue, { label: "Worker session" }, task.workerSession),
+                React.createElement(DetailValue, { label: "Task window" }, windowValue)
+            )
+        )
+    ];
 }
 
 function renderAlerts(report: SessionDiagnosticsReport): React.JSX.Element[] {
@@ -636,8 +738,15 @@ function contextPromptToolStats(aggregates: SessionDiagnosticsReport["aggregates
     );
 }
 
+/**
+The URL of a child session's own page.
+
+A child session is an entity of its own, so its link opens the session scope
+rather than the task scope the link was found in: the operator is leaving the
+task and opening the session it names.
+*/
 function childSessionHref(state: SessionDiagnosticsViewState, childSessionId: string, tab: "overview" | "spans" = "overview"): string {
-    return usageSessionHref({ ...state, sessionId: childSessionId }, { tab, spanOffset: 0, eventsOffset: 0, itemsOffset: 0 });
+    return usageScopeHref({ kind: "session", sessionId: childSessionId }, state, { tab, spanOffset: 0, eventsOffset: 0, itemsOffset: 0 });
 }
 
 const FIRST_OBSERVED_LABEL = "First observed";
@@ -2182,7 +2291,8 @@ export function SessionDiagnosticsView({
     spans,
     spansFailure,
     childUsage,
-    spanHrefFor
+    spanHrefFor,
+    task
 }: SessionDiagnosticsViewProperties): React.JSX.Element {
     const body = ((): React.JSX.Element => {
         if (diagnosticsFailure !== null) {
@@ -2238,9 +2348,16 @@ export function SessionDiagnosticsView({
     return React.createElement(
         "div",
         { className: PAGE_SECTION_STACK_CLASS, "data-session-diagnostics": "true" },
+        task === null || task === undefined ? null : renderTaskScopePanel(task, state),
         report === null
             ? React.createElement("div")
-            : React.createElement("div", { className: PANEL_CONTENT_STACK_CLASS }, renderContextHeader(report), ...renderAlerts(report)),
+            : React.createElement(
+                  "div",
+                  { className: PANEL_CONTENT_STACK_CLASS },
+                  ...renderScopeHeader(state, report),
+                  renderContextHeader(report),
+                  ...renderAlerts(report)
+              ),
         React.createElement(TabNav, {
             navLabel: "Session diagnostics",
             basePath: "/usage",

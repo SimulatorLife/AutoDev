@@ -1695,6 +1695,10 @@ export interface SessionDiagnosticsQuery {
     readonly itemsOffset?: number;
     readonly threadId?: string | undefined;
     readonly offline?: boolean;
+    /**
+  Scope the report to one delegated task's window of the session.
+  */
+    readonly taskScope?: string | undefined;
 }
 
 function diagnosticsQueryString(query: SessionDiagnosticsQuery): string {
@@ -1713,6 +1717,7 @@ function diagnosticsQueryString(query: SessionDiagnosticsQuery): string {
     if (query.eventsOffset !== undefined) parameters.set("eventsOffset", String(query.eventsOffset));
     if (query.itemsLimit !== undefined) parameters.set("itemsLimit", String(query.itemsLimit));
     if (query.itemsOffset !== undefined) parameters.set("itemsOffset", String(query.itemsOffset));
+    if (query.taskScope !== undefined) parameters.set("taskScope", query.taskScope);
     if (query.threadId !== undefined) parameters.set("threadId", query.threadId);
     return parameters.toString();
 }

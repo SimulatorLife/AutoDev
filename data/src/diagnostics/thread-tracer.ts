@@ -1083,19 +1083,19 @@ function buildThreadEfficiency(accumulator: ThreadTraceAccumulator, window: Trac
     const cumulative = tokenCumulative(state);
     const baseline = state.windowStartCumulative;
     const end = state.windowEndCumulative;
-    const windowed = window !== undefined;
-    const observed = windowed ? end !== null : state.observed;
-    const inputTokens = windowed ? (end === null ? 0 : end.input - (baseline?.input ?? 0)) : cumulative.input;
-    const cachedInputTokens = windowed ? (end === null ? 0 : end.cached - (baseline?.cached ?? 0)) : cumulative.cached;
-    const outputTokens = windowed ? (end === null ? 0 : end.output - (baseline?.output ?? 0)) : cumulative.output;
-    const reasoningOutputTokens = windowed ? (end === null ? 0 : end.reasoning - (baseline?.reasoning ?? 0)) : cumulative.reasoning;
-    const totalTokens = windowed ? (end === null ? 0 : end.total - (baseline?.total ?? 0)) : cumulative.total;
+    const isWindowed = window !== undefined;
+    const observed = isWindowed ? end !== null : state.observed;
+    const inputTokens = isWindowed ? (end === null ? 0 : end.input - (baseline?.input ?? 0)) : cumulative.input;
+    const cachedInputTokens = isWindowed ? (end === null ? 0 : end.cached - (baseline?.cached ?? 0)) : cumulative.cached;
+    const outputTokens = isWindowed ? (end === null ? 0 : end.output - (baseline?.output ?? 0)) : cumulative.output;
+    const reasoningOutputTokens = isWindowed ? (end === null ? 0 : end.reasoning - (baseline?.reasoning ?? 0)) : cumulative.reasoning;
+    const totalTokens = isWindowed ? (end === null ? 0 : end.total - (baseline?.total ?? 0)) : cumulative.total;
     const compaction = accumulator.compaction;
     const prompt = accumulator.prompt;
     return {
         tokens: {
             observed,
-            samples: windowed ? state.windowSamples : state.samples,
+            samples: isWindowed ? state.windowSamples : state.samples,
             inputTokens,
             cachedInputTokens,
             outputTokens,
@@ -1209,6 +1209,24 @@ interface ThreadTraceState {
     accumulator: ThreadTraceAccumulator;
 }
 
+/**
+The cumulative usage a record outside the window still moves.
+
+A token snapshot outside the window is not the window's usage, but it is the
+baseline that usage is measured from: the window's totals are the difference
+between the cumulative usage at the window's end and the cumulative usage at
+its start.
+*/
+function recordWindowBaseline(
+    record: RolloutPayload,
+    accumulator: ThreadTraceAccumulator,
+    at: string | null,
+    window: TraceWindow | undefined
+): void {
+    if (record.type !== "event_msg" || !isRecord(record.payload)) return;
+    recordTokenEfficiency(record.payload, accumulator, at, window);
+}
+
 function foldTraceRecord(
     state: ThreadTraceState,
     record: RolloutPayload,
@@ -1233,7 +1251,13 @@ function foldTraceRecord(
         incrementCount(state.accumulator, record.type);
         return;
     }
-    if (position === "before" || position === "after") return;
+    if (position === "before" || position === "after") {
+        // The record is not the window's activity, but a token snapshot's
+        // cumulative usage is still the baseline the window's usage is
+        // measured from.
+        recordWindowBaseline(record, state.accumulator, typeof at === "string" ? at : null, window);
+        return;
+    }
     if (typeof at === "string") {
         if (state.start === null || compareStrings(at, state.start) < 0) state.start = at;
         if (state.end === null || compareStrings(at, state.end) > 0) state.end = at;

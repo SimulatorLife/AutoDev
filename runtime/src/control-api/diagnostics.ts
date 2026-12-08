@@ -17,6 +17,7 @@ import path from "node:path";
 
 import {
     CHATGPT_CONVERSATION_LOOKUP_PATH,
+    type DelegatedTaskLookup,
     delegatedTaskLookupSchema,
     exactTaskId,
     parseChatgptConversationReference,
@@ -40,7 +41,8 @@ import {
     hookDenialsResponse,
     listRecentSessionsResponse,
     rolloutRoots,
-    scanRecentSessions
+    scanRecentSessions,
+    type TaskReportScope
 } from "@simulatorlife/autodev-data/diagnostics";
 
 import { resolveChatgptConversationAlias } from "../mcp/chatgpt-conversation-aliases.ts";
@@ -210,7 +212,8 @@ const SESSION_PARAMS = [
     "includeItems",
     "itemsLimit",
     "itemsOffset",
-    "threadId"
+    "threadId",
+    "taskScope"
 ] as const;
 
 const RECENT_PARAMS = ["format", "limit"] as const;
@@ -345,6 +348,61 @@ function handleChatgptLookupRoute(response: ServerResponse, parameters: URLSearc
     }
 }
 
+/**
+The delegated task a session report answers for, or null when the request
+named none.
+
+A task scope is read from the coordinator's retained journal, because the
+coordinator is the only party that admitted the delegation. The scope is the
+task's window: the worker session's evidence between the task's admission and
+its terminal transition.
+*/
+function readTaskScope(
+    response: ServerResponse,
+    parameters: URLSearchParams,
+    sessionId: string,
+    codexHome: string
+): { readonly kind: "none" | "refused" } | { readonly kind: "scope"; readonly scope: TaskReportScope } {
+    const rawTaskScope = parameters.get("taskScope");
+    if (rawTaskScope === null) return { kind: "none" };
+    const taskScopeId = exactTaskId(rawTaskScope);
+    if (taskScopeId === null) {
+        sendError(response, 400, "autodev_control_api_invalid_task_id", "Invalid delegated task ID.");
+        return { kind: "refused" };
+    }
+    let lookup: DelegatedTaskLookup;
+    try {
+        lookup = lookupRetainedTaskEvidence(coordinatorJournalDirectory(codexHome), taskScopeId);
+    } catch {
+        sendError(response, 503, "autodev_task_lookup_unavailable", "Retained coordinator task evidence could not be fully read.");
+        return { kind: "refused" };
+    }
+    if (lookup.status === "unresolved") {
+        sendError(response, 404, "autodev_control_api_unknown_task", "No retained delegated task matches this ID.");
+        return { kind: "refused" };
+    }
+    if (lookup.status === "conflict") {
+        sendError(response, 409, "autodev_control_api_conflicting_task", "Multiple retained tasks match this ID.");
+        return { kind: "refused" };
+    }
+    const task = lookup.task;
+    if (task.workerSession !== sessionId) {
+        sendError(response, 400, "autodev_control_api_task_session_mismatch", "That task did not run in this session.");
+        return { kind: "refused" };
+    }
+    return {
+        kind: "scope",
+        scope: {
+            taskId: task.taskId,
+            parentSessionId: task.coordinatorSession,
+            workerSession: task.workerSession,
+            startedAt: task.admittedAt ?? task.createdAt,
+            endedAt: task.endedAt,
+            sharedWorker: task.sharedWorker
+        }
+    };
+}
+
 async function handleSessionRoute(
     response: ServerResponse,
     rawId: string,
@@ -368,6 +426,12 @@ async function handleSessionRoute(
     }
     const isIncludeEvents = isBooleanParameter(parameters, "includeEvents", false);
     const isIncludeItems = isBooleanParameter(parameters, "includeItems", false);
+    // A task scope answers for one delegated task rather than for the whole
+    // session: the task's own window of the worker session, plus the work
+    // attributable to the task's descendants.
+    const taskScopeResult = readTaskScope(response, parameters, sessionId, codexHome);
+    if (taskScopeResult.kind === "refused") return;
+    const taskScope = taskScopeResult.kind === "scope" ? taskScopeResult.scope : undefined;
     const report = await buildSessionDiagnosticsReport({
         id: sessionId,
         codexHome,
@@ -381,6 +445,7 @@ async function handleSessionRoute(
         itemsLimit: boundedInteger(parameters, "itemsLimit", SESSION_ITEMS_PAGE_DEFAULT, 1, SESSION_ITEMS_PAGE_LIMIT),
         itemsOffset: boundedInteger(parameters, "itemsOffset", 0, 0, 100_000),
         ...(threadId !== undefined && { threadId }),
+        ...(taskScope !== undefined && { taskScope }),
         ...(options.repositoryRoot !== undefined && {
             repoRoot: options.repositoryRoot
         }),
