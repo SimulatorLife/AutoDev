@@ -11,6 +11,7 @@
 Target: [organization and repository independence](autodev-console-target-state.md#organization-and-repository-independence), [consumer configuration](autodev-console-target-state.md#consumer-configuration-and-resolution), [public onboarding](autodev-console-target-state.md#readme-and-end-user-onboarding) and [portability acceptance](autodev-console-target-state.md#consumer-independence-and-portability).
 
 Implemented architecture:
+
 - Single-sourced persistent consumer configuration under `$AUTODEV_HOME/config/` (`consumer.json` via `autodev-consumer-v1`, `workspaces.json` via `autodev-workspaces-v1`, optional `weights.json` and `validation-profiles.json`), preserving consumer configuration and credentials across upgrades with checkout files serving only as safe generic defaults (`workspaces: []`, disabled `jobs`, reusable `profiles`).
 - Generalized `WorkspaceEntry` / `WorkspaceCatalog` supporting multi-owner GitHub repositories (`owner/repo`) and local-only workspaces (`kind: "local"`, excluded from GitHub automation), profile-scoped Commands MCP (`autodev`, `pnpm-node`, `npm-node`, `python-uv`, `rust-cargo`, `go`, `none`), configurable OpenLIT organization labels, and cross-owner gateway disambiguation (`owner/repo` + fail-closed short-name collision rejection).
 - Generalized GitHub Actions workflows distinguishing distribution repository, automation/policy repository, target repository, runner label, and execution identity; multi-toolchain `target-validation.yml` (`pnpm`, `npm`, `uv`, `cargo`, `go`, `none`) and toolchain-flexible `agent-invoke.yml`.
@@ -21,19 +22,20 @@ Implemented architecture:
 **Implemented in source:**
 
 - **Goals:** `requiredChecks`, `verifiedChecks`, the `completion_requested` stored status, `consecutiveFailures` and the `repeated_failures` stop are removed. The agent defines and refines `acceptanceCriteria`. Explicit user requirements are kept append-only in `userRequirements`. Commands/XACPX checks are recorded as `observedChecks`, keyed by source, name and scope, with `fresh`/`stale`/`unverified` freshness. A completion request carries a `completionReport`:
-  - Each criterion is marked `observed` (cited passes) or `asserted`.
-  - Every outstanding failure is explained.
-  - A request is refused if it omits a user requirement, cites a failed or stale check, or arrives while workspace work is still active (the request is then held).
-  - Stored goals and held enrollment requests are migrated on read.
+    - Each criterion is marked `observed` (cited passes) or `asserted`.
+    - Every outstanding failure is explained.
+    - A request is refused if it omits a user requirement, cites a failed or stale check, or arrives while workspace work is still active (the request is then held).
+    - Stored goals and held enrollment requests are migrated on read.
 - **Commands:** one canonical tool per operation:
-  - `test` is scoped by `workspaces`, `paths` and `names`.
-  - `lint`, `lint_fix`, `format_check`, `format_fix`, `build`, `knip` and `duplicates` take scoped selectors.
-  - `typecheck` takes projects plus path owners and dependents.
-  - `git_add`, `git_unstage`, `git_diff` (`staged`/`format`/`paths`) and `git_log` are merged.
+    - `test` is scoped by `workspaces`, `paths` and `names`.
+    - `lint`, `lint_fix`, `format_check`, `format_fix`, `build`, `knip` and `duplicates` take scoped selectors.
+    - `typecheck` takes projects plus path owners and dependents.
+    - `git_add`, `git_unstage`, `git_diff` (`staged`/`format`/`paths`) and `git_log` are merged.
 
-  `command-invocation.ts` resolves selectors. It refuses traversal, symlink escapes and out-of-scope paths, and records the normalized `selection` in the result and the coalescing identity. `scripts/run-scoped-check.ts` (`pnpm run check:scoped`) replaces `scripts/run-focused-test.ts`.
+    `command-invocation.ts` resolves selectors. It refuses traversal, symlink escapes and out-of-scope paths, and records the normalized `selection` in the result and the coalescing identity. `scripts/run-scoped-check.ts` (`pnpm run check:scoped`) replaces `scripts/run-focused-test.ts`.
 
 **Remaining:** live qualification of ChatGPT goals in ordinary Chat:
+
 - a targeted fix
 - unrelated baseline failures
 - docs-only work

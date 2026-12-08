@@ -61,6 +61,7 @@ const ENV_KEYS = [
     "AUTODEV_MEMORY_READ_TASK_HISTORY",
     "AUTODEV_GITHUB_TOKEN",
     "AUTODEV_GITHUB_REPOSITORY",
+    "AUTODEV_WORKSPACES_FILE",
     "GITHUB_REPOSITORY",
     "CLICKHOUSE_URL"
 ] as const;
@@ -83,11 +84,40 @@ function restoreEnvironment(saved: Record<string, string | undefined>): void {
 function configure(): void {
     delete process.env.AUTODEV_GITHUB_TOKEN;
     delete process.env.AUTODEV_GITHUB_REPOSITORY;
+    delete process.env.AUTODEV_WORKSPACES_FILE;
     delete process.env.GITHUB_REPOSITORY;
     delete process.env.AUTODEV_MEMORY_DATABASE_URL;
     process.env.AUTODEV_CONTROL_API_TOKEN = SERVICE_TOKEN;
     process.env.AUTODEV_CONTROL_VIEWERS = "viewer-a";
     process.env.AUTODEV_CONTROL_OPERATORS = "operator-a";
+}
+
+function seedConsumerWorkspaceCatalog(): string {
+    const workspaces = [
+        { id: "SimulatorLife/AutoDev", baseBranch: "main", enabled: true, agentRoles: null },
+        { id: "acme-org/web-app", baseBranch: "main", enabled: true, agentRoles: null }
+    ];
+    const directory = mkdtempSync(join(tmpdir(), "autodev-control-workspaces-"));
+    const catalogPath = join(directory, "workspaces.json");
+    writeFileSync(
+        catalogPath,
+        JSON.stringify(
+            {
+                schema: "autodev-workspaces-v1",
+                workspaces: workspaces.map((entry) => ({
+                    id: entry.id,
+                    baseBranch: entry.baseBranch ?? "main",
+                    enabled: entry.enabled ?? true,
+                    agentRoles: entry.agentRoles ?? null
+                }))
+            },
+            null,
+            2
+        ),
+        "utf8"
+    );
+    process.env.AUTODEV_WORKSPACES_FILE = catalogPath;
+    return directory;
 }
 
 function makeRequest(
@@ -365,6 +395,7 @@ test("unobserved provider discovery publishes every known provider exactly once"
 test("viewer reads control resources; MCP and Skills views contain configuration, not OTel history", async () => {
     const saved = saveEnvironment();
     const priorContract = getDefaultExecutionContract();
+    let workspaceDirectory: string | null = null;
     const quotaAxi: NonNullable<ControlApiProvidersResponse["quotaAxi"]> = {
         generatedAt: "2026-11-13T12:00:00.000Z",
         schemaVersion: 5,
@@ -382,6 +413,7 @@ test("viewer reads control resources; MCP and Skills views contain configuration
     };
     try {
         configure();
+        workspaceDirectory = seedConsumerWorkspaceCatalog();
         setControlApiProviderQuotaAxiSource(() => quotaAxi);
         setExecutionContractForTests({
             roles: {
@@ -497,17 +529,20 @@ test("viewer reads control resources; MCP and Skills views contain configuration
         assert.equal(workspaces.body.source, "config/workspaces.json");
         assert.equal(workspaces.body.catalogStatus, "valid");
         assert.ok(Array.isArray(workspaces.body.workspaces));
-        assert.equal(workspaces.body.totalWorkspaces, 5);
+        assert.equal(workspaces.body.totalWorkspaces, 2);
         assert.ok(workspaces.body.workspaces.some((workspace: { id: string }) => workspace.id === "SimulatorLife/AutoDev"));
+        assert.ok(workspaces.body.workspaces.some((workspace: { id: string }) => workspace.id === "acme-org/web-app"));
     } finally {
         setControlApiProviderQuotaAxiSource(null);
         setExecutionContractForTests(priorContract);
         restoreEnvironment(saved);
+        if (workspaceDirectory) rmSync(workspaceDirectory, { recursive: true, force: true });
     }
 });
 
 test("Control API reports per-workspace configuration health and runtime availability", async () => {
     const saved = saveEnvironment();
+    let workspaceDirectory: string | null = null;
     interface WorkspaceFact {
         readonly id: string;
         readonly configuration: { readonly status: string };
@@ -518,6 +553,7 @@ test("Control API reports per-workspace configuration health and runtime availab
     }
     try {
         configure();
+        workspaceDirectory = seedConsumerWorkspaceCatalog();
         // No live source at all: the runtime has no evidence about any
         // workspace, so every workspace reads as unobserved rather than as an
         // idle zero. The two are different claims.
@@ -561,6 +597,7 @@ test("Control API reports per-workspace configuration health and runtime availab
     } finally {
         setControlApiLiveAgentCountsSource(null);
         restoreEnvironment(saved);
+        if (workspaceDirectory) rmSync(workspaceDirectory, { recursive: true, force: true });
     }
 });
 
@@ -1414,10 +1451,7 @@ test("providers v2 reports routes, credential presence, tier models, priorities,
         assert.equal(unobserved.response.statusCode, 200);
         const body = unobserved.body;
         assert.equal(body.orchestratorTier, "orchestrator");
-        assert.deepEqual(
-            body.tiers.map(({ tier }: { tier: string }) => tier).sort(STRING_COLLATOR.compare),
-            ["orchestrator", "subagent"]
-        );
+        assert.deepEqual(body.tiers.map(({ tier }: { tier: string }) => tier).sort(STRING_COLLATOR.compare), ["orchestrator", "subagent"]);
         const claude = body.providers.find((provider: { id: string }) => provider.id === "claude");
         assert.ok(claude);
         assert.equal(claude.route.baseUrl, "acp://claude-agent-acp");
@@ -3307,8 +3341,10 @@ test("Control API prompt detail serves an unshadowed role prompt from its canoni
 
 test("Control API /control/github surfaces authoritative read-only GitHub Actions runtime state and scoped stats when configured", async () => {
     const saved = saveEnvironment();
+    let workspaceDirectory: string | null = null;
     try {
         configure();
+        workspaceDirectory = seedConsumerWorkspaceCatalog();
         process.env.AUTODEV_GITHUB_TOKEN = "ghp_mock_token_123";
         process.env.AUTODEV_GITHUB_REPOSITORY = "SimulatorLife/AutoDev";
 
@@ -3478,6 +3514,7 @@ test("Control API /control/github surfaces authoritative read-only GitHub Action
     } finally {
         setGithubActionsAdapterForTests(null);
         restoreEnvironment(saved);
+        if (workspaceDirectory) rmSync(workspaceDirectory, { recursive: true, force: true });
     }
 });
 
@@ -3629,8 +3666,10 @@ test("GitHub runtime state rejects disabled workspaces before calling GitHub", a
 test("Control API /control/github reads public repository Actions data without a token", async () => {
     const saved = saveEnvironment();
     const authorizationHeaders: (string | null)[] = [];
+    let workspaceDirectory: string | null = null;
     try {
         configure();
+        workspaceDirectory = seedConsumerWorkspaceCatalog();
         delete process.env.AUTODEV_GITHUB_TOKEN;
         process.env.AUTODEV_GITHUB_REPOSITORY = "SimulatorLife/AutoDev";
 
@@ -3696,6 +3735,7 @@ test("Control API /control/github reads public repository Actions data without a
     } finally {
         setGithubActionsAdapterForTests(null);
         restoreEnvironment(saved);
+        if (workspaceDirectory) rmSync(workspaceDirectory, { recursive: true, force: true });
     }
 });
 
@@ -3733,8 +3773,10 @@ test("Control API /control/github remains unavailable when no repository is boun
 
 test("Control API /control/github treats a GitHub 403 as unavailable, not invalid", async () => {
     const saved = saveEnvironment();
+    let workspaceDirectory: string | null = null;
     try {
         configure();
+        workspaceDirectory = seedConsumerWorkspaceCatalog();
         delete process.env.AUTODEV_GITHUB_TOKEN;
         process.env.AUTODEV_GITHUB_REPOSITORY = "SimulatorLife/AutoDev";
         setGithubActionsAdapterForTests(
@@ -3753,14 +3795,17 @@ test("Control API /control/github treats a GitHub 403 as unavailable, not invali
     } finally {
         setGithubActionsAdapterForTests(null);
         restoreEnvironment(saved);
+        if (workspaceDirectory) rmSync(workspaceDirectory, { recursive: true, force: true });
     }
 });
 
 test("Control API /control/github handles API failure without leaking token", async () => {
     const saved = saveEnvironment();
     const SECRET_TOKEN = "ghp_SUPER_SECRET_TOKEN_NEVER_LOG";
+    let workspaceDirectory: string | null = null;
     try {
         configure();
+        workspaceDirectory = seedConsumerWorkspaceCatalog();
         process.env.AUTODEV_GITHUB_TOKEN = SECRET_TOKEN;
         process.env.AUTODEV_GITHUB_REPOSITORY = "SimulatorLife/AutoDev";
 
@@ -3786,6 +3831,7 @@ test("Control API /control/github handles API failure without leaking token", as
     } finally {
         setGithubActionsAdapterForTests(null);
         restoreEnvironment(saved);
+        if (workspaceDirectory) rmSync(workspaceDirectory, { recursive: true, force: true });
     }
 });
 

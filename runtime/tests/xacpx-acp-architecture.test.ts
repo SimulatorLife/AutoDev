@@ -58,6 +58,32 @@ const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 // isolated CODEX_HOME the gateway's admission files.
 ensureLocalAdmission(process.env.CODEX_HOME!);
 
+const TEST_DISCOVERED_MODELS: Readonly<Record<string, readonly string[]>> = {
+    claude: ["sonnet", "claude-opus-5-5"],
+    codex: ["gpt-6-luna", "gpt-6-sol"],
+    minimax: ["MiniMax-M3"],
+    "antigravity-gemini": ["gemini-3.8-flash-medium", "gemini-3.8-flash-high"],
+    "antigravity-claude-gpt": ["claude-sonnet-5-5-medium", "claude-opus-5-5-high"],
+    copilot: ["copilot"],
+    lattice: ["lattice-auto"],
+    "opencli-chatgpt": ["opencli-chatgpt-balanced"],
+    "opencli-gemini": ["opencli-gemini-4-hydrogen"]
+};
+
+function seedTestDiscoveredModels(policy: RoutingPolicy): RoutingPolicy {
+    for (const [provider, ids] of Object.entries(TEST_DISCOVERED_MODELS)) {
+        if (!policy.providerRoute(provider)) continue;
+        policy.setDiscoveredProviderModels(
+            provider,
+            ids.map((id) => ({ id, displayName: id, routeability: { status: "supported" as const } })),
+            { status: "observed" }
+        );
+    }
+    return policy;
+}
+
+seedTestDiscoveredModels(ROUTING_POLICY);
+
 test("autodevHome resolves $AUTODEV_HOME and autodevStateHome honors transition fallback", () => {
     assert.equal(autodevHome({ AUTODEV_HOME: "/tmp/custom-autodev" }, "/Users/example"), "/tmp/custom-autodev");
     assert.equal(autodevHome({}, "/Users/example"), path.join("/Users/example", ".autodev"));
@@ -479,7 +505,7 @@ test("a turn on a provider whose ACP executor is not installed fails the turn in
     const home = mkdtempSync(path.join(tmpdir(), "autodev-acp-missing-"));
     // Only an Antigravity worker is routable: its vendor CLI is looked up in
     // this empty home, so it is not installed whatever this machine has.
-    const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} });
+    const policy = seedTestDiscoveredModels(new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} }));
     for (const provider of policy.providerIds()) {
         policy.setProviderAssignment(provider, "subagent", {
             priority: provider === "antigravity-gemini" ? 1 : "disabled",
@@ -683,7 +709,7 @@ test("XacpxSessionManager resolves binaries, dispatches every transport, and pin
 });
 
 test("an opencli-backed provider serves every role its transport can reach", async () => {
-    const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} });
+    const policy = seedTestDiscoveredModels(new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} }));
     for (const provider of policy.providerIds()) {
         policy.setProviderAssignment(provider, "subagent", {
             priority: "disabled",
@@ -751,7 +777,7 @@ test("an opencli-backed provider serves every role its transport can reach", asy
 });
 
 test("a site without a gateway ingress is refused for roles the gateway owns, with the reason named", () => {
-    const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} });
+    const policy = seedTestDiscoveredModels(new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} }));
     for (const provider of policy.providerIds()) {
         policy.setProviderAssignment(provider, "subagent", {
             priority: "disabled",
@@ -777,7 +803,7 @@ test("OpenCLI admission rejection settles its ticket without quarantining the co
     const provider = "opencli-chatgpt";
     const model = "opencli-chatgpt-balanced";
     const coordinator = "opencli-admission-fixture";
-    const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} });
+    const policy = seedTestDiscoveredModels(new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} }));
     for (const name of policy.providerIds()) {
         policy.setProviderAssignment(name, "subagent", {
             priority: name === provider ? 1 : "disabled",
@@ -836,7 +862,7 @@ test("OpenCLI admission rejection settles its ticket without quarantining the co
 });
 
 test("OpenCLI sessions resume the verified conversation and never replay an uncertain turn", async () => {
-    const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} });
+    const policy = seedTestDiscoveredModels(new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} }));
     for (const provider of policy.providerIds()) {
         policy.setProviderAssignment(provider, "subagent", {
             priority: "disabled",
@@ -975,7 +1001,7 @@ test("Codex ACP launch supplies the selected model and effort without inheriting
 
 test("Codex ACP confirms routed model before prompting and retires a provider-failed worker", async () => {
     const provider = "codex";
-    const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} });
+    const policy = seedTestDiscoveredModels(new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} }));
     for (const candidate of policy.providerIds()) {
         policy.setProviderAssignment(candidate, "subagent", {
             priority: candidate === provider ? 1 : "disabled",
@@ -1093,7 +1119,7 @@ test("Codex ACP confirms routed model before prompting and retires a provider-fa
 
 test("delegated ACP quota banners are failed tasks with a provider cooldown, not successful work", { timeout: 15_000 }, async () => {
     const provider = "antigravity-gemini";
-    const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} });
+    const policy = seedTestDiscoveredModels(new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} }));
     for (const candidate of policy.providerIds()) {
         policy.setProviderAssignment(candidate, "subagent", {
             priority: candidate === provider ? 1 : "disabled",
@@ -1739,10 +1765,10 @@ test("root and delegated selection share Router quota eligibility and never laun
     const poll = new QuotaPoll({
         credentials: { claude: () => ({ accountId: null, generation: "a".repeat(64) }) }
     });
-    const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, {
+    const policy = seedTestDiscoveredModels(new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, {
         environment: {},
         runtime: { quotaExclusion: (candidate, now) => poll.exclusion(candidate, now) }
-    });
+    }));
     for (const provider of policy.providerIds()) {
         for (const scope of ["orchestrator", "subagent"] as const) {
             policy.setProviderAssignment(provider, scope, {
@@ -1833,7 +1859,7 @@ test("advertised ACP auth status enables safe same-task fallback without replay"
                     return controller.signal;
                 });
             }
-            const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} });
+            const policy = seedTestDiscoveredModels(new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} }));
             for (const provider of policy.providerIds()) {
                 policy.setProviderAssignment(provider, "subagent", {
                     priority: provider === "claude" ? 1 : provider === "codex" ? 2 : "disabled",
@@ -1947,7 +1973,7 @@ test("advertised ACP auth status enables safe same-task fallback without replay"
 });
 
 test("a definitively rejected ACP startup falls back once without replaying a submitted task", async () => {
-    const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} });
+    const policy = seedTestDiscoveredModels(new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} }));
     for (const provider of policy.providerIds()) {
         policy.setProviderAssignment(provider, "subagent", {
             priority: provider === "codex" ? 1 : provider === "claude" ? 2 : "disabled",
@@ -2028,7 +2054,7 @@ test("a definitively rejected ACP startup falls back once without replaying a su
 });
 
 test("MiniMax Code's credential-store refusal at session/new cools the provider down and falls back before any prompt", async () => {
-    const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: { MINIMAX_API_KEY: "fixture" } });
+    const policy = seedTestDiscoveredModels(new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: { MINIMAX_API_KEY: "fixture" } }));
     for (const provider of policy.providerIds()) {
         policy.setProviderAssignment(provider, "subagent", {
             priority: provider === "minimax" ? 1 : provider === "claude" ? 2 : "disabled",
@@ -2092,7 +2118,7 @@ test("MiniMax Code's credential-store refusal at session/new cools the provider 
 });
 
 test("managed session reservation survives cancellation until the executor settles", async () => {
-    const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} });
+    const policy = seedTestDiscoveredModels(new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} }));
     const provider = "opencli-chatgpt";
     const model = "opencli-chatgpt-balanced";
     for (const name of policy.providerIds()) {
@@ -2160,7 +2186,7 @@ test("managed session reservation survives cancellation until the executor settl
 });
 
 test("generalized ACP allocation confirmation selects model and effort across non-Codex adapters", { timeout: 15_000 }, async () => {
-    const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} });
+    const policy = seedTestDiscoveredModels(new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} }));
     for (const candidate of policy.providerIds()) {
         policy.setProviderAssignment(candidate, "subagent", {
             priority: candidate === "claude" ? 1 : "disabled",
@@ -2250,7 +2276,7 @@ test("generalized ACP allocation confirmation selects model and effort across no
 
 test("missing ACP executor cools that provider and falls back to the next installed candidate", { timeout: 15_000 }, async () => {
     const home = mkdtempSync(path.join(tmpdir(), "autodev-acp-fallback-"));
-    const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} });
+    const policy = seedTestDiscoveredModels(new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} }));
     for (const candidate of policy.providerIds()) {
         policy.setProviderAssignment(candidate, "subagent", {
             priority: candidate === "antigravity-gemini" ? 1 : candidate === "claude" ? 2 : "disabled",
@@ -2317,7 +2343,7 @@ test("missing ACP executor cools that provider and falls back to the next instal
 });
 
 test("ACP session cleanup failure marks coordinator cleanup uncertain without cooling down the provider", { timeout: 15_000 }, async () => {
-    const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} });
+    const policy = seedTestDiscoveredModels(new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} }));
     for (const candidate of policy.providerIds()) {
         policy.setProviderAssignment(candidate, "subagent", {
             priority: candidate === "codex" ? 1 : "disabled",
@@ -2359,7 +2385,7 @@ test("ACP session cleanup failure marks coordinator cleanup uncertain without co
 test("confirmAcpSessionAllocation decomposes Antigravity compound models and maps Claude family aliases", { timeout: 15_000 }, async () => {
     // 1. Antigravity compound model id (`gemini-4-hydrogen-medium`) splits into
     //    base `model="gemini-4-hydrogen"` + `thought_level="medium"`.
-    const agPolicy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} });
+    const agPolicy = seedTestDiscoveredModels(new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} }));
     for (const candidate of agPolicy.providerIds()) {
         agPolicy.setProviderAssignment(candidate, "subagent", {
             priority: candidate === "antigravity-gemini" ? 1 : "disabled",
@@ -2464,7 +2490,7 @@ test("confirmAcpSessionAllocation decomposes Antigravity compound models and map
     });
     assert.equal(claudeSpec.env.CLAUDE_CODE_OAUTH_TOKEN, "claude-oauth-fixture-token");
 
-    const claudePolicy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} });
+    const claudePolicy = seedTestDiscoveredModels(new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} }));
     for (const candidate of claudePolicy.providerIds()) {
         claudePolicy.setProviderAssignment(candidate, "subagent", {
             priority: candidate === "claude" ? 1 : "disabled",
@@ -2539,7 +2565,7 @@ test("confirmAcpSessionAllocation decomposes Antigravity compound models and map
     // 3. MiniMax Code encodes each model as `m:<vendor>:<model>:v:<variant>`
     // (observed from mcode 0.8.1). The allocated model is confirmed through
     // its encoded value instead of being rejected as unavailable.
-    const minimaxPolicy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} });
+    const minimaxPolicy = seedTestDiscoveredModels(new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} }));
     for (const candidate of minimaxPolicy.providerIds()) {
         minimaxPolicy.setProviderAssignment(candidate, "subagent", {
             priority: candidate === "minimax" ? 1 : "disabled",
@@ -2608,7 +2634,7 @@ test("XACPX ACP turns update providerTelemetry, reset failure streaks, and prese
     const targetProvider = "claude";
     const savedState = { ...providerState(targetProvider) };
     COOLDOWNS.clear(targetProvider);
-    const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} });
+    const policy = seedTestDiscoveredModels(new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} }));
     for (const name of policy.providerIds()) {
         policy.setProviderEnabled(name, name === targetProvider);
     }

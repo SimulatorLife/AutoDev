@@ -894,17 +894,20 @@ test("an exhaustive listing that omits a route's models is an observation, not a
 test("allocation refuses a model a fresh exhaustive listing omits, before any launch", () => {
     // The rule is the provider's own listing contract, not a provider name.
     const provider = "minimax";
+    const model = "MiniMax-M3";
     const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} });
     for (const candidate of policy.providerIds()) {
-        policy.setProviderAssignment(candidate, "subagent", { priority: candidate === provider ? 1 : "disabled", model: null });
+        policy.setProviderAssignment(candidate, "subagent", {
+            priority: candidate === provider ? 1 : "disabled",
+            model: candidate === provider ? model : null
+        });
     }
-    const model = policy.selectSessionCandidate("smart").model;
     const listed = (id: string) => ({ id, displayName: null, routeability: { status: "supported" as const } });
     // A non-exhaustive or restored listing never proves a model is gone.
     policy.setDiscoveredProviderModels(provider, [listed("MiniMax-M4")]);
     assert.equal(policy.selectSessionCandidate("smart").model, model);
     policy.setDiscoveredProviderModels(provider, [listed("MiniMax-M4")], { exhaustive: true });
-    assert.throws(() => policy.selectSessionCandidate("smart"), /No eligible provider candidate/u);
+    assert.throws(() => policy.selectSessionCandidate("smart"), /all eligible provider candidates|no eligible provider candidate/iu);
     policy.setDiscoveredProviderModels(provider, [listed(model)], { exhaustive: true });
     assert.equal(policy.selectSessionCandidate("smart").model, model);
 });

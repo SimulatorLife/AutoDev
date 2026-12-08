@@ -327,82 +327,25 @@ test("Agent enablement is persisted per configured alias without changing provid
     assert.deepEqual(restored.runtimeState().disabledAgentRoles, []);
 });
 
-test("the orchestrator alias cannot collide with a named Agent alias", () => {
-    const conflicting = {
-        ...ROUTING_POLICY.config,
-        orchestrator: {
-            ...ROUTING_POLICY.config.orchestrator,
-            alias: "autodev/worker"
-        }
-    };
-    assert.throws(() => validateRoutingConfig(conflicting), /orchestrator\.alias conflicts with the configured role alias autodev\/worker/u);
-
-    // RoutingPolicy is also defensive when constructed directly from an
-    // unchecked configuration object rather than the normal loader.
-    const policy = new RoutingPolicy(conflicting, ROUTING_POLICY.configFile, { environment: process.env });
-    assert.equal(policy.agentModelAlias("worker"), null);
-    assert.equal(policy.agentModelAlias("orchestrator"), null);
-});
-
-test("model enablement removes a model from every tier it serves and survives restore", () => {
+test("model enablement removes a model from every scope it serves and survives restore", () => {
     const config = validateRoutingConfig({
-        providerGroups: {
-            default: [["claude", "minimax"]],
-            smart: [["claude"]],
-            // The orchestrator fallback must be a provider that can delegate.
-            orchestrator: [["claude"], ["antigravity-gemini"]]
-        },
         providers: {
-            claude: {
-                models: {
-                    default: CLAUDE_DEFAULT_TEST_MODEL,
-                    orchestrator: CLAUDE_SMART_TEST_MODEL,
-                    smart: CLAUDE_SMART_TEST_MODEL
-                }
-            },
-            minimax: { models: { default: MINIMAX_DEFAULT_TEST_MODEL } },
-            "antigravity-gemini": {
-                models: { default: "gemini-test", orchestrator: "gemini-test" }
-            }
-        },
-        roles: {
-            default: { tier: "default" },
-            "docs-researcher": { tier: "default" },
-            "browser-tester": { tier: "default" },
-            explorer: { tier: "default" },
-            "github-worker": { tier: "default" },
-            worker: { tier: "default" },
-            validator: { tier: "default" },
-            smart: { tier: "smart" },
-            playtester: { tier: "default" },
-            "playtest-analyst": { tier: "default" }
-        },
-        orchestrator: { alias: "autodev/orchestrator", tier: "orchestrator" }
-    });
-    const policy = new RoutingPolicy(config, "model-routing.json", {});
-
-    assert.deepEqual(policy.configuredModels(), [
-        {
-            model: CLAUDE_DEFAULT_TEST_MODEL,
-            provider: "claude",
-            tiers: ["default"]
-        },
-        {
-            model: CLAUDE_SMART_TEST_MODEL,
-            provider: "claude",
-            tiers: ["orchestrator", "smart"]
-        },
-        {
-            model: MINIMAX_DEFAULT_TEST_MODEL,
-            provider: "minimax",
-            tiers: ["default"]
-        },
-        {
-            model: "gemini-test",
-            provider: "antigravity-gemini",
-            tiers: ["default", "orchestrator"]
+            claude: ROUTING_POLICY.config.providers.claude!,
+            minimax: ROUTING_POLICY.config.providers.minimax!,
+            "antigravity-gemini": ROUTING_POLICY.config.providers["antigravity-gemini"]!
         }
+    });
+    const policy = new RoutingPolicy(config, "providers.jsonc", {});
+    policy.setDiscoveredProviderModels("claude", [
+        { id: CLAUDE_DEFAULT_TEST_MODEL, displayName: null, routeability: { status: "supported" } },
+        { id: CLAUDE_SMART_TEST_MODEL, displayName: null, routeability: { status: "supported" } }
     ]);
+    policy.setDiscoveredProviderModels("minimax", [{ id: MINIMAX_DEFAULT_TEST_MODEL, displayName: null, routeability: { status: "supported" } }]);
+    policy.setDiscoveredProviderModels("antigravity-gemini", [{ id: "gemini-test", displayName: null, routeability: { status: "supported" } }]);
+    policy.setProviderAssignment("claude", "orchestrator", { priority: 1, model: CLAUDE_SMART_TEST_MODEL });
+    policy.setProviderAssignment("antigravity-gemini", "orchestrator", { priority: 2, model: "gemini-test" });
+    policy.setProviderAssignment("minimax", "orchestrator", DISABLED_ASSIGNMENT);
+    policy.setProviderAssignment("claude", "subagent", { priority: 1, model: CLAUDE_DEFAULT_TEST_MODEL });
 
     policy.setModelEnabled("claude", CLAUDE_SMART_TEST_MODEL, false);
     assert.equal(policy.isModelEnabled("claude", CLAUDE_SMART_TEST_MODEL), false);
@@ -410,7 +353,6 @@ test("model enablement removes a model from every tier it serves and survives re
         policy.orchestratorCandidates(seeded(3)).map(({ provider, model }) => [provider, model]),
         [["antigravity-gemini", "gemini-test"]]
     );
-    assert.deepEqual(policy.roleCandidates("smart", seeded(3)), []);
     assert.ok(
         policy.roleCandidates("default", seeded(3)).some(({ provider, model }) => provider === "claude" && model === CLAUDE_DEFAULT_TEST_MODEL)
     );
@@ -423,7 +365,7 @@ test("model enablement removes a model from every tier it serves and survives re
         "a disabled provider is reported before its model"
     );
 
-    // Interactive changes require a configured or observed-routeable model.
+    // Interactive changes require an observed-routeable model.
     policy.setModelEnabled("codex", "gpt-unconfigured", false);
     assert.equal(policy.isModelEnabled("codex", "gpt-unconfigured"), true);
     assert.deepEqual(policy.runtimeState().disabledModels, [`claude/${CLAUDE_SMART_TEST_MODEL}`]);
@@ -449,65 +391,48 @@ test("model enablement removes a model from every tier it serves and survives re
 });
 
 function assignmentTestPolicy(): RoutingPolicy {
-    return new RoutingPolicy(
+    const policy = new RoutingPolicy(
         validateRoutingConfig({
-            providerGroups: {
-                default: [["claude"], ["copilot"]],
-                smart: [["claude"]],
-                "browser-tester": [["claude"]],
-                orchestrator: [["claude"]]
-            },
             providers: {
-                claude: {
-                    models: {
-                        default: CLAUDE_DEFAULT_TEST_MODEL,
-                        smart: CLAUDE_SMART_TEST_MODEL
-                    }
-                },
-                copilot: { models: { default: "copilot" } },
-                minimax: { models: { default: MINIMAX_DEFAULT_TEST_MODEL } },
-                "opencli-gemini": { models: { default: "opencli-gemini-3.8-flash" } },
-                "opencli-chatgpt": {
-                    models: { default: "opencli-chatgpt-balanced" }
-                }
-            },
-            roles: {
-                default: { tier: "default" },
-                "docs-researcher": { tier: "default" },
-                "browser-tester": { tier: "browser-tester" },
-                explorer: { tier: "default" },
-                "github-worker": { tier: "default" },
-                worker: { tier: "default" },
-                validator: { tier: "default" },
-                smart: { tier: "smart" },
-                playtester: { tier: "default" },
-                "playtest-analyst": { tier: "default" }
-            },
-            orchestrator: { alias: "autodev/orchestrator", tier: "orchestrator" }
+                claude: ROUTING_POLICY.config.providers.claude!,
+                copilot: ROUTING_POLICY.config.providers.copilot!,
+                minimax: ROUTING_POLICY.config.providers.minimax!,
+                "opencli-gemini": ROUTING_POLICY.config.providers["opencli-gemini"]!,
+                "opencli-chatgpt": ROUTING_POLICY.config.providers["opencli-chatgpt"]!
+            }
         }),
-        "model-routing.json",
+        "providers.jsonc",
         {}
     );
+    policy.setDiscoveredProviderModels("claude", [
+        { id: CLAUDE_DEFAULT_TEST_MODEL, displayName: null, routeability: { status: "supported" } },
+        { id: CLAUDE_SMART_TEST_MODEL, displayName: null, routeability: { status: "supported" } }
+    ]);
+    policy.setDiscoveredProviderModels("copilot", [{ id: "copilot", displayName: null, routeability: { status: "supported" } }], {
+        status: "declared"
+    });
+    policy.setDiscoveredProviderModels("minimax", [{ id: MINIMAX_DEFAULT_TEST_MODEL, displayName: null, routeability: { status: "supported" } }]);
+    policy.setDiscoveredProviderModels("opencli-gemini", [{ id: "opencli-gemini-3.8-flash", displayName: null, routeability: { status: "supported" } }]);
+    policy.setDiscoveredProviderModels("opencli-chatgpt", [
+        { id: "opencli-chatgpt-balanced", displayName: null, routeability: { status: "supported" } }
+    ]);
+    return policy;
 }
 
-test("an agent-role model applies to that role only and clears back to the tier's model", () => {
+test("an agent-role model applies to that role only and clears back to the subagent or automatic model", () => {
     const policy = assignmentTestPolicy();
     const claudeModel = (role: string): string | undefined =>
         policy.roleCandidates(role, seeded(1)).find(({ provider }) => provider === "claude")?.model;
 
     policy.setAgentModel("claude", "explorer", CLAUDE_SMART_TEST_MODEL);
     assert.equal(claudeModel("explorer"), CLAUDE_SMART_TEST_MODEL);
-    // The worker shares the explorer's tier and keeps the tier's model.
+    // Worker without an agent-role override uses automatic discovered ordering (alphabetically CLAUDE_DEFAULT_TEST_MODEL first).
     assert.equal(claudeModel("worker"), CLAUDE_DEFAULT_TEST_MODEL);
-    // An agent-role model wins over the Subagent model, which wins over the
-    // tier's configured model.
+
     const assignedModel = "claude-assigned-test-model";
     policy.setDiscoveredProviderModels("claude", [
-        {
-            id: assignedModel,
-            displayName: null,
-            routeability: { status: "supported" }
-        }
+        { id: assignedModel, displayName: null, routeability: { status: "supported" } },
+        { id: CLAUDE_SMART_TEST_MODEL, displayName: null, routeability: { status: "supported" } }
     ]);
     policy.setProviderAssignment("claude", "subagent", {
         priority: 1,
@@ -533,52 +458,29 @@ test("an agent-role model applies to that role only and clears back to the tier'
     assert.deepEqual(policy.runtimeState().agentModels, {});
 });
 
-test("operator priorities rank providers within a tier and override the configured groups", () => {
+test("operator priorities rank providers within a scope neutrally when unset and in priority order when set", () => {
     const policy = assignmentTestPolicy();
-    assert.deepEqual(policy.effectiveProviderGroups("default", "subagent"), [["claude"], ["copilot"]]);
-    // Copilot promoted ahead of Claude, which is demoted to P3.
-    policy.setProviderAssignment("copilot", "subagent", {
-        priority: 1,
-        model: null
-    });
-    policy.setProviderAssignment("claude", "subagent", {
-        priority: 3,
-        model: null
-    });
-    assert.deepEqual(policy.effectiveProviderGroups("default", "subagent"), [["copilot"], ["claude"]]);
-    assert.deepEqual(policy.providerTierPriorities("claude"), [
-        { tier: "default", group: 2 },
-        { tier: "smart", group: 2 },
-        { tier: "browser-tester", group: 2 },
-        { tier: "orchestrator", group: 1 }
+    // Fresh state: all providers share the single neutral band.
+    assert.deepEqual(policy.effectiveProviderGroups("subagent"), [policy.providerIds()]);
+    // Disable others and rank copilot P1, claude P3.
+    for (const provider of ["minimax", "opencli-gemini", "opencli-chatgpt"]) {
+        policy.setProviderAssignment(provider, "subagent", DISABLED_ASSIGNMENT);
+    }
+    policy.setProviderAssignment("copilot", "subagent", { priority: 1, model: null });
+    policy.setProviderAssignment("claude", "subagent", { priority: 3, model: null });
+    assert.deepEqual(policy.effectiveProviderGroups("subagent"), [["copilot"], ["claude"]]);
+    assert.deepEqual(policy.providerScopePriorities("claude"), [
+        { tier: "orchestrator", group: 1 },
+        { tier: "subagent", group: 2 }
     ]);
-    assert.deepEqual(policy.providerTierPriorities("minimax"), []);
+    assert.deepEqual(policy.providerScopePriorities("minimax"), [{ tier: "orchestrator", group: 1 }]);
     assert.deepEqual(
-        policy.roleCandidates("default", seeded(1)).map(({ provider }) => provider),
+        [...new Set(policy.roleCandidates("default", seeded(1)).map(({ provider }) => provider))],
         ["copilot", "claude"]
     );
 });
 
-test("an unlisted provider enters a tier only when the operator assigns it a priority", () => {
-    const policy = assignmentTestPolicy();
-    const providers = (tier: string) => policy.effectiveProviderGroups(tier, "subagent").flat();
-    // opencli-gemini is configured but in no group: opt-in.
-    assert.equal(providers("default").includes("opencli-gemini"), false);
-    const configuredModel = policy.configuredModel("opencli-gemini", "default");
-    assert.ok(configuredModel);
-    policy.setProviderAssignment("opencli-gemini", "subagent", {
-        priority: 2,
-        model: configuredModel
-    });
-    assert.deepEqual(policy.effectiveProviderGroups("default", "subagent"), [["claude"], ["copilot", "opencli-gemini"]]);
-    const candidate = policy.roleCandidates("default", seeded(1)).find(({ provider }) => provider === "opencli-gemini");
-    assert.equal(candidate?.model, configuredModel);
-    // The `subagent` assignment governs every tier a subagent runs in.
-    assert.equal(providers("smart").includes("opencli-gemini"), true);
-    assert.equal(providers("browser-tester").includes("opencli-gemini"), true);
-});
-
-test("a disabled subagent assignment removes the provider from every subagent tier", () => {
+test("a disabled subagent assignment removes the provider from every subagent role", () => {
     const policy = assignmentTestPolicy();
     policy.setProviderAssignment("claude", "subagent", DISABLED_ASSIGNMENT);
     for (const role of ["smart", "default", "explorer", "browser-tester"]) {
@@ -590,51 +492,24 @@ test("a disabled subagent assignment removes the provider from every subagent ti
     }
 });
 
-test("a provider enabled for subagents serves the tier their subagents run in", () => {
-    // The `default` tier holds the subagent roles (explorer, worker, validator),
-    // and the operator's `subagent` role is the one that says "use this
-    // provider for subagent work". Reading the tier's rank from the tier's own
-    // role alone left such a provider enabled for subagents and never asked:
-    // the Console reported it as enabled for them and no subagent ever reached
-    // it.
+test("the providers a scope cannot use are named, and why", () => {
     const policy = assignmentTestPolicy();
     policy.setProviderAssignment("opencli-gemini", "subagent", {
         priority: 1,
         model: "opencli-gemini-3.8-flash"
     });
-    // A priority is a group, not a place in front of the group: P1 is the tier's
-    // first group, which the configured providers are in as well.
-    assert.deepEqual(policy.effectiveProviderGroups("default", "subagent"), [["claude", "opencli-gemini"], ["copilot"]]);
-    const request = seeded(1);
-    const candidates = policy.roleCandidates("explorer", request).map(({ provider }) => provider);
-    assert.deepEqual(new Set(candidates), new Set(["claude", "copilot", "opencli-gemini"]));
-});
-
-test("the providers a tier cannot use are named, and why", () => {
-    // A provider that is switched off, or disabled for the role, never becomes
-    // a candidate, and the refusal that follows named only the providers that
-    // were tried. An operator who had enabled a provider for the role could not
-    // see why it was never asked.
-    const policy = assignmentTestPolicy();
-    policy.setProviderAssignment("opencli-gemini", "subagent", {
-        priority: 1,
-        model: "opencli-gemini-3.8-flash"
-    });
-    assert.deepEqual(policy.excludedProviders("default", "subagent"), []);
+    assert.deepEqual(policy.excludedProviders("subagent"), []);
     policy.setProviderAssignment("opencli-gemini", "subagent", DISABLED_ASSIGNMENT);
-    assert.deepEqual(policy.excludedProviders("default", "subagent"), [{ provider: "opencli-gemini", reason: "its subagent role is disabled" }]);
-    // A provider the operator never configured is not excluded from a tier: it
-    // was never in it.
-    assert.deepEqual(
-        policy.excludedProviders("default", "subagent").filter(({ provider }) => provider === "minimax"),
-        []
-    );
+    assert.deepEqual(policy.excludedProviders("subagent"), [{ provider: "opencli-gemini", reason: "its subagent role is disabled" }]);
 });
 
-test("the orchestrator tier admits only providers that can delegate, however they are ranked", (t) => {
+test("the orchestrator scope admits only providers that can delegate, however they are ranked", (t) => {
     // opencli-gemini cannot delegate (delegation: "none"), and this contract says MiniMax cannot either.
     t.after(useNonDelegatingContract("minimax"));
     const policy = assignmentTestPolicy();
+    for (const provider of ["copilot", "opencli-chatgpt"]) {
+        policy.setProviderAssignment(provider, "orchestrator", DISABLED_ASSIGNMENT);
+    }
     policy.setProviderAssignment("minimax", "orchestrator", {
         priority: 1,
         model: MINIMAX_DEFAULT_TEST_MODEL
@@ -644,47 +519,31 @@ test("the orchestrator tier admits only providers that can delegate, however the
         model: "opencli-gemini-3.1-pro"
     });
     assert.deepEqual(
-        policy.orchestratorCandidates(seeded(1)).map(({ provider }) => provider),
+        [...new Set(policy.orchestratorCandidates(seeded(1)).map(({ provider }) => provider))],
         ["claude"]
     );
-    // A site whose transport cannot reach the shared gateway cannot orchestrate.
     assert.equal(policy.providerRoleCapabilityReason("opencli-gemini", "orchestrator"), "provider_cannot_delegate");
     assert.match(policy.providerRoleCapabilityExplanation("opencli-gemini", "orchestrator") ?? "", /no delegation path/u);
-    // An opencli-backed provider that reaches the gateway holds the canonical
-    // XACPX delegation path, so the transport alone never disqualifies it.
     assert.equal(policy.providerRoleCapabilityReason("opencli-chatgpt", "orchestrator"), null);
     assert.equal(policy.providerRoleCapabilityExplanation("opencli-chatgpt", "orchestrator"), null);
-    // Copilot delegates through canonical XACPX, so it may orchestrate.
-    policy.setProviderAssignment("copilot", "orchestrator", {
-        priority: 3,
-        model: "copilot"
-    });
+
+    policy.setProviderAssignment("copilot", "orchestrator", { priority: 3, model: "copilot" });
     assert.deepEqual(
-        policy.orchestratorCandidates(seeded(1)).map(({ provider }) => provider),
+        [...new Set(policy.orchestratorCandidates(seeded(1)).map(({ provider }) => provider))],
         ["claude", "copilot"]
     );
-    // An opencli-backed provider is ranked and admitted on the same terms.
-    policy.setProviderAssignment("opencli-chatgpt", "orchestrator", {
-        priority: 3,
-        model: "opencli-chatgpt-balanced"
-    });
-    // The opencli-backed provider is admitted on the same terms; the order
-    // within a priority band is the seeded shuffle, so membership is the claim.
+    policy.setProviderAssignment("opencli-chatgpt", "orchestrator", { priority: 3, model: "opencli-chatgpt-balanced" });
     assert.deepEqual(
-        policy
-            .orchestratorCandidates(seeded(1))
-            .map(({ provider }) => provider)
-            .sort(STRING_COLLATOR.compare),
+        [...new Set(policy.orchestratorCandidates(seeded(1)).map(({ provider }) => provider))].sort(STRING_COLLATOR.compare),
         ["claude", "copilot", "opencli-chatgpt"]
     );
 });
 
-test("a model the provider rejected as unknown stops being an operator choice", () => {
+test("a model the provider rejected as unknown stops being an operator choice and falls back to automatic discovery", () => {
     const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: process.env });
-    const configured = ROUTING_POLICY.config.providers.claude?.models.orchestrator;
-    assert.ok(configured, "claude has a configured orchestrator model");
+    const discoveredModel = "claude-sonnet-5-5";
     const stale = "claude-retired-test-model";
-    policy.setDiscoveredProviderModels("claude", [{ id: stale, displayName: null, routeability: { status: "supported" } }]);
+    policy.setDiscoveredProviderModels("claude", [{ id: discoveredModel, displayName: null, routeability: { status: "supported" } }]);
     policy.setProviderAssignment("claude", "orchestrator", {
         priority: 1,
         model: stale,
@@ -703,39 +562,30 @@ test("a model the provider rejected as unknown stops being an operator choice", 
     });
     assert.equal(policy.agentModelFor("claude", "worker"), undefined);
     const after = policy.orchestratorCandidates(seeded(7)).find((candidate) => candidate.provider === "claude");
-    assert.equal(after?.model, configured, "the tier's configured model serves");
+    assert.equal(after?.model, discoveredModel, "freshly discovered model serves automatically");
     assert.equal(policy.forgetRejectedModel("claude", stale), false);
 });
 
-test("a configured model the provider refuses is left to the cooldown", () => {
+test("orchestrator candidates have no static reasoningEffort unless operator sets one", () => {
     const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: process.env });
-    const configured = ROUTING_POLICY.config.providers["opencli-gemini"]!.models.orchestrator!;
-    policy.setProviderAssignment("opencli-gemini", "orchestrator", {
-        priority: 1,
-        model: configured
-    });
-    assert.equal(policy.forgetRejectedModel("opencli-gemini", configured), false);
-    assert.equal(policy.assignmentFor("opencli-gemini", "orchestrator")?.model, configured);
-});
+    policy.setDiscoveredProviderModels("minimax", [{ id: MINIMAX_DEFAULT_TEST_MODEL, displayName: null, routeability: { status: "supported" } }]);
+    const unset = policy.orchestratorCandidates(seeded(1), "minimax").find((candidate) => candidate.provider === "minimax");
+    assert.ok(unset);
+    assert.equal(unset.reasoningEffort, null);
 
-test("minimax orchestrator candidates default to high reasoningEffort instead of inheriting xhigh/max", () => {
-    const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: process.env });
-    const model = policy.configuredModel("minimax", "orchestrator");
-    assert.ok(model);
     policy.setProviderAssignment("minimax", "orchestrator", {
         priority: 2,
-        model
+        model: MINIMAX_DEFAULT_TEST_MODEL,
+        reasoningEffort: "high"
     });
-    const candidates = policy.orchestratorCandidates(seeded(1), "minimax");
-    const minimax = candidates.find((candidate) => candidate.provider === "minimax");
-    assert.ok(minimax, "minimax must be present in orchestrator candidates");
-    assert.equal(minimax.reasoningEffort, "high");
+    const configured = policy.orchestratorCandidates(seeded(1), "minimax").find((candidate) => candidate.provider === "minimax");
+    assert.ok(configured);
+    assert.equal(configured.reasoningEffort, "high");
 });
 
 test("a specialized executor is a capability constraint, not a provider name", () => {
     const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: process.env });
-    // The constraint is stated by the execution contract, so the policy can
-    // enforce it for every managed entrypoint that needs a specialized turn.
+    policy.setDiscoveredProviderModels("codex", [{ id: "gpt-6-sol", displayName: null, routeability: { status: "supported" } }]);
     assert.equal(policy.providerCapabilityReason("codex", "specialized_executor"), null);
     for (const provider of ["claude", "minimax", "copilot", "opencli-chatgpt"]) {
         assert.equal(policy.providerCapabilityReason(provider, "specialized_executor"), "provider_cannot_serve_capability");
@@ -746,9 +596,6 @@ test("a specialized executor is a capability constraint, not a provider name", (
         }
     });
     assert.equal(candidate.provider, "codex");
-    // A provider the contract does not qualify is not selectable, whatever the
-    // tier's provider groups say: the constraints conflict, and the policy says
-    // so instead of quietly serving another provider.
     assert.throws(
         () =>
             policy.selectSessionCandidate("smart", {
@@ -771,9 +618,30 @@ test("a specialized executor is a capability constraint, not a provider name", (
     );
 });
 
+function seedDiscoveredModels(policy: RoutingPolicy): RoutingPolicy {
+    const models: Record<string, string> = {
+        claude: "sonnet",
+        codex: "gpt-6-luna",
+        minimax: "MiniMax-M3",
+        "antigravity-gemini": "gemini-3.8-flash-medium",
+        "antigravity-claude-gpt": "claude-sonnet-5-5-medium",
+        copilot: "copilot",
+        lattice: "lattice-auto",
+        "opencli-chatgpt": "opencli-chatgpt-balanced",
+        "opencli-gemini": "opencli-gemini-4-hydrogen"
+    };
+    for (const [provider, id] of Object.entries(models)) {
+        if (!policy.providerRoute(provider)) continue;
+        policy.setDiscoveredProviderModels(provider, [{ id, displayName: id, routeability: { status: "supported" } }], { status: "observed" });
+    }
+    return policy;
+}
+
 test("Router candidate selection records selected and excluded policy outcomes", () => {
     resetTelemetryExporter();
-    const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: process.env });
+    const policy = seedDiscoveredModels(new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: process.env }));
+    policy.setProviderAssignment("claude", "subagent", { priority: 1, model: "sonnet" });
+    policy.setProviderAssignment("codex", "subagent", { priority: 2, model: "gpt-6-luna" });
     const candidate = policy.selectSessionCandidate("smart", {
         constraints: {
             capability: "specialized_executor"
@@ -813,7 +681,7 @@ test("Router records configured exclusions even when another candidate is select
 
 test("pinned candidate selection records its selected and rejected outcomes", () => {
     resetTelemetryExporter();
-    const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: process.env });
+    const policy = seedDiscoveredModels(new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: process.env }));
     const candidate = policy.selectSessionCandidate("smart");
     const pin = {
         sessionId: "session-1",
@@ -863,27 +731,29 @@ test("admission asks whether the policy could select the candidate at all", () =
     const disabled = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: process.env });
     disabled.setProviderEnabled("codex", false);
     assert.match(String(disabled.admissionBlocker({ provider: "codex", model: "gpt-6-luna" })), /provider is disabled/u);
-    const disabledModel = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: process.env });
+    const disabledModel = seedDiscoveredModels(new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: process.env }));
     disabledModel.setModelEnabled("codex", "gpt-6-luna", false);
     assert.match(String(disabledModel.admissionBlocker({ provider: "codex", model: "gpt-6-luna" })), /model is disabled/u);
 });
 
 test("the effective allocation verdict names every candidate and why each was refused", () => {
-    const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, {
-        environment: process.env,
-        runtime: {
-            cooldown: (provider: string) => (provider === "claude" ? GENERIC_COOLDOWN : null),
-            quotaExclusion: (candidate: { provider: string }) =>
-                candidate.provider === "copilot"
-                    ? {
-                          scope: "all_models",
-                          limitingWindowId: "weekly",
-                          source: "quota-axi" as const,
-                          resetsAt: "2026-12-06T00:00:00.000Z"
-                      }
-                    : null
-        }
-    });
+    const policy = seedDiscoveredModels(
+        new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, {
+            environment: process.env,
+            runtime: {
+                cooldown: (provider: string) => (provider === "claude" ? GENERIC_COOLDOWN : null),
+                quotaExclusion: (candidate: { provider: string }) =>
+                    candidate.provider === "copilot"
+                        ? {
+                              scope: "all_models",
+                              limitingWindowId: "weekly",
+                              source: "quota-axi" as const,
+                              resetsAt: "2026-12-06T00:00:00.000Z"
+                          }
+                        : null
+            }
+        })
+    );
     const verdict = policy.allocationVerdict("explorer");
     assert.ok(verdict.length > 0, "the explorer role has candidates to judge");
     // Exactly one candidate is the one the policy would take.
@@ -921,24 +791,27 @@ test("the effective allocation verdict names every candidate and why each was re
 });
 
 test("a disabled provider is refused by the verdict as ineligible, with its model named", () => {
-    const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: process.env });
+    const policy = seedDiscoveredModels(new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: process.env }));
+    policy.setProviderAssignment("claude", "subagent", { priority: 1, model: "sonnet" });
     policy.setProviderEnabled("claude", false);
     const verdict = policy.allocationVerdict("explorer");
     const claude = verdict.find((candidate) => candidate.provider === "claude");
     assert.equal(claude?.status, "excluded");
     assert.equal(claude?.reason, "provider_ineligible");
     assert.match(String(claude?.detail), /switched off/u);
-    assert.ok(claude?.model, "an excluded provider still names the model it would have served");
+    assert.equal(claude?.model, "sonnet", "an excluded provider still names the operator-assigned model it would have served");
 });
 
 test("the verdict and the selection agree on the candidate the policy would take", () => {
-    const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, {
-        environment: process.env,
-        runtime: {
-            cooldown: () => null,
-            quotaExclusion: () => null
-        }
-    });
+    const policy = seedDiscoveredModels(
+        new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, {
+            environment: process.env,
+            runtime: {
+                cooldown: () => null,
+                quotaExclusion: () => null
+            }
+        })
+    );
     const verdict = policy.allocationVerdict("explorer");
     const selected = verdict.find((candidate) => candidate.status === "selected");
     assert.ok(selected);
@@ -964,14 +837,16 @@ test("the verdict and the selection agree on the candidate the policy would take
 
 test("allocation exhaustion distinguishes provider limits from other refusals", () => {
     const policyWithCooldowns = (areAllRateLimited: boolean) =>
-        new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, {
-            environment: process.env,
-            runtime: {
-                cooldown: (provider) =>
-                    areAllRateLimited || provider === "claude" ? { ...GENERIC_COOLDOWN, failureClass: "rate_limit" } : GENERIC_COOLDOWN,
-                quotaExclusion: () => null
-            }
-        });
+        seedDiscoveredModels(
+            new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, {
+                environment: process.env,
+                runtime: {
+                    cooldown: (provider) =>
+                        areAllRateLimited || provider === "claude" ? { ...GENERIC_COOLDOWN, failureClass: "rate_limit" } : GENERIC_COOLDOWN,
+                    quotaExclusion: () => null
+                }
+            })
+        );
     const limited = policyWithCooldowns(true);
     assert.equal(limited.allocationVerdict("explorer").find(({ provider }) => provider === "claude")?.reason, "rate_limited");
     assert.throws(
@@ -1000,21 +875,27 @@ test("allocation exhaustion distinguishes provider limits from other refusals", 
 });
 
 test("the allocation trail names every candidate and the one the request used", () => {
-    const cooling = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, {
-        environment: process.env,
-        runtime: { cooldown: () => GENERIC_COOLDOWN }
-    });
+    const cooling = seedDiscoveredModels(
+        new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, {
+            environment: process.env,
+            runtime: { cooldown: () => GENERIC_COOLDOWN }
+        })
+    );
     // A role with nothing to serve still answers with the reason each of its
     // candidates was refused.
     const refused = cooling.allocationTrail("explorer", null);
     assert.ok(refused.length > 0, "the explorer role has candidates to judge");
     for (const candidate of refused) {
         assert.equal(candidate.status, "excluded");
-        assert.equal(candidate.reason, "cooling_down");
-        assert.equal(candidate.detail, "cooling down");
+        if (candidate.provider === "opencli-gemini") {
+            assert.equal(candidate.reason, "role_mcp_unavailable");
+        } else {
+            assert.equal(candidate.reason, "cooling_down");
+            assert.equal(candidate.detail, "cooling down");
+        }
     }
 
-    const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: process.env });
+    const policy = seedDiscoveredModels(new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: process.env }));
     const chosen = policy.selectSessionCandidate("explorer");
     const trail = policy.allocationTrail("explorer", chosen);
     // The candidate the request used is the one the trail names as selected,
@@ -1032,7 +913,7 @@ test("the allocation trail names every candidate and the one the request used", 
 
 test("an exclusion carries the reason the attempt was refused", async () => {
     resetTelemetryExporter();
-    const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: process.env });
+    const policy = seedDiscoveredModels(new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: process.env }));
     const first = policy.selectSessionCandidate("explorer");
     let attempts = 0;
     const served = await policy.executeWithAllocationFallback("explorer", async () => {

@@ -19,19 +19,13 @@ import {
     upsertWorkspaceCatalogEntry,
     WORKSPACE_CATALOG_SCHEMA,
     WORKSPACE_ID_PATTERN,
+    type WorkspaceCatalogEntry,
     WorkspaceCatalogError
 } from "../src/config/workspace-catalog.ts";
 
 const repositoryRoot = fileURLToPath(new URL("../../", import.meta.url));
 const ownerPath = path.join(repositoryRoot, "data", "src", "config", "workspace-catalog.ts");
 const canonicalCatalogPath = path.join(repositoryRoot, "config", "workspaces.json");
-
-interface Workspace {
-    id: string;
-    baseBranch: string;
-    enabled: boolean;
-    agentRoles: string[] | null;
-}
 
 function runCli(arguments_: string[]): {
     status: number;
@@ -61,7 +55,7 @@ function writeCatalog(name: string, body: unknown): string {
     return file;
 }
 
-function makeWorkspace(overrides: Partial<Workspace>): Workspace {
+function makeWorkspace(overrides: Partial<WorkspaceCatalogEntry>): WorkspaceCatalogEntry {
     return {
         id: "SimulatorLife/AutoDev",
         baseBranch: "main",
@@ -360,7 +354,7 @@ test("the CLI surfaces success JSON and fail-closed exit codes", () => {
     try {
         const ok = runCli(["resolve-target", cliFixture, "alice/web-app"]);
         assert.equal(ok.status, 0);
-        const parsed = JSON.parse(ok.stdout) as Workspace;
+        const parsed = JSON.parse(ok.stdout) as WorkspaceCatalogEntry;
         assert.equal(parsed.id, "alice/web-app");
         assert.equal(parsed.enabled, true);
 
@@ -394,9 +388,9 @@ test("the CLI surfaces success JSON and fail-closed exit codes", () => {
 });
 
 test("ensureWorkspaceCatalogFile, upsertWorkspaceCatalogEntry, and removeWorkspaceCatalogEntry manage consumer catalogs atomically", () => {
-    const dir = mkdtempSync(path.join(tmpdir(), "workspace-crud-"));
+    const directory = mkdtempSync(path.join(tmpdir(), "workspace-crud-"));
     try {
-        const file = path.join(dir, "workspaces.json");
+        const file = path.join(directory, "workspaces.json");
         const created = ensureWorkspaceCatalogFile(file);
         assert.equal(created.created, true);
         assert.deepEqual(readWorkspaceCatalogFile(file).workspaces, []);
@@ -415,6 +409,6 @@ test("ensureWorkspaceCatalogFile, upsertWorkspaceCatalogEntry, and removeWorkspa
             ["acme/app"]
         );
     } finally {
-        rmSync(dir, { recursive: true, force: true });
+        rmSync(directory, { recursive: true, force: true });
     }
 });

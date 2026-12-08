@@ -17,7 +17,8 @@ import {
     type GithubWorkflowMutableState,
     type GithubWorkflowRun,
     type GithubWorkflowState,
-    isGithubWorkspace} from "@simulatorlife/autodev-core";
+    isGithubWorkspace
+} from "@simulatorlife/autodev-core";
 import {
     ConfigRepository,
     GithubActionsAdapter,
@@ -234,7 +235,7 @@ function resolveGithubRuntimeBinding(
     if (!repository) {
         return unavailable(
             "unavailable",
-            "GitHub automation repository is not configured (set AUTODEV_GITHUB_REPOSITORY or consumer config github.automationRepository)."
+            "GitHub Actions runtime is unavailable: no repository is bound (configure github.automationRepository or set AUTODEV_GITHUB_REPOSITORY)."
         );
     }
 

@@ -581,6 +581,46 @@ export interface SessionLinkedGoalEvidence {
 }
 
 /**
+What a diagnostics report is scoped to.
+
+A report read for a session answers for that session. A report read for a
+delegated task answers for the task and the work attributable to it, and it
+carries the task's own window so that a reused worker session's earlier work
+is not reported as the task's.
+*/
+export type SessionDiagnosticsScope =
+    | {
+          readonly kind: "session";
+          readonly id: string;
+      }
+    | {
+          readonly kind: "task";
+          readonly id: string;
+          /**
+    The session that delegated the task.
+    */
+          readonly parentSessionId: string;
+          /**
+    The session the task ran in.
+    */
+          readonly workerSession: string;
+          /**
+    When the task started, as the coordinator recorded it.
+    */
+          readonly startedAt: string | null;
+          /**
+    When the task reached a terminal state, when it has.
+    */
+          readonly endedAt: string | null;
+          /**
+    True when the worker session also carried another retained task, so the
+    report's contents are the task's window of that session rather than the
+    whole of it.
+    */
+          readonly sharedWorker: boolean;
+      };
+
+/**
 One session's full diagnostics report.
 */
 export interface SessionDiagnosticsReport {
@@ -602,6 +642,11 @@ export interface SessionDiagnosticsReport {
   The client surface observed on the session's root thread, if any.
   */
     readonly clientSurface: ClientSurface | null;
+    /**
+  What the report answers for. Absent when the report was read for a session
+  with no narrower scope.
+  */
+    readonly scope?: SessionDiagnosticsScope;
     readonly nativeSession?: NativeSessionEvidence;
     readonly acpPins?: readonly AcpPinRecord[];
     readonly delegatedTasks?: readonly SessionDelegatedTaskEvidence[];
@@ -1206,6 +1251,21 @@ const sessionLinkedGoalEvidenceSchema = z.object({
     updatedAt: z.string()
 });
 
+const sessionDiagnosticsScopeSchema = z.discriminatedUnion("kind", [
+    z.object({ kind: z.literal("session"), id: z.string() }).strict(),
+    z
+        .object({
+            kind: z.literal("task"),
+            id: z.string(),
+            parentSessionId: z.string(),
+            workerSession: z.string(),
+            startedAt: nullableStringSchema,
+            endedAt: nullableStringSchema,
+            sharedWorker: z.boolean()
+        })
+        .strict()
+]);
+
 /**
 Zod schema for one session's full diagnostics report.
 */
@@ -1216,6 +1276,7 @@ export const sessionDiagnosticsReportSchema = z.object({
     rootSessionId: nullableStringSchema,
     matchedByThreadId: z.boolean(),
     clientSurface: nullableClientSurfaceSchema,
+    scope: sessionDiagnosticsScopeSchema.optional(),
     nativeSession: nativeSessionEvidenceSchema.optional(),
     acpPins: z.array(acpPinRecordSchema).optional(),
     delegatedTasks: z.array(sessionDelegatedTaskEvidenceSchema).optional(),

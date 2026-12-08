@@ -138,7 +138,7 @@ test("Control API /control/github supports consumer automationRepository while r
 
         let requestedRepository: string | null = null;
         setGithubActionsAdapterForTests({
-            fetchRuntimeSnapshot: async (owner, repository) => {
+            fetchRuntimeSnapshot: async (owner: string, repository: string) => {
                 requestedRepository = `${owner}/${repository}`;
                 return {
                     workflows: [],

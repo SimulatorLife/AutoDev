@@ -10455,7 +10455,7 @@ const PROVIDERS_FIXTURE: ControlApiProvidersResponse = {
 
 const MODELS_FIXTURE: ControlApiModelsResponse = {
     schema: "autodev-control-models-v2",
-    source: "model-routing.json",
+    source: "providers.jsonc",
     models: [
         {
             id: "claude-opus-5-5",

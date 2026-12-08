@@ -20,11 +20,11 @@ AutoDev is a single-user autonomous development and AI agent orchestration platf
 
 - **OS**: macOS (full local installation including LaunchAgents, Keychain secret lookup, and Seatbelt command confinement) or Linux (CLI, local Router/Console development, and GitHub Actions automation).
 - **Tooling**:
-  - `git`
-  - Node.js version pinned in [`.node-version`](.node-version)
-  - `pnpm` version declared in [`package.json`](package.json) (used to run AutoDev itself; consumer workspaces may use `npm`, `pnpm`, `uv`, `cargo`, `go`, or no build tool)
-  - At least one supported AI CLI/provider login (for example `codex`, `claude`, `gemini`, `copilot`, or `mcode`)
-  - Optional: Docker (only if running the local OpenLIT / ClickHouse telemetry stack), `gh` CLI and a fine-grained PAT (`GH_USER_TOKEN`) if enabling optional GitHub Actions automation.
+    - `git`
+    - Node.js version pinned in [`.node-version`](.node-version)
+    - `pnpm` version declared in [`package.json`](package.json) (used to run AutoDev itself; consumer workspaces may use `npm`, `pnpm`, `uv`, `cargo`, `go`, or no build tool)
+    - At least one supported AI CLI/provider login (for example `codex`, `claude`, `gemini`, `copilot`, or `mcode`)
+    - Optional: Docker (only if running the local OpenLIT / ClickHouse telemetry stack), `gh` CLI and a fine-grained PAT (`GH_USER_TOKEN`) if enabling optional GitHub Actions automation.
 
 ## Quickstart (Local Installation to First Task)
 
@@ -62,6 +62,7 @@ pnpm run install:autodev -- --approve-command-catalogue="$CATALOGUE_DIGEST"
 ```
 
 Expected result:
+
 - Materializes AutoDev runtime sources into `$AUTODEV_HOME` (default `~/.autodev`) and client MCP/hook projections into `$CODEX_HOME` (default `~/.codex`).
 - Initializes empty persistent consumer files at `~/.autodev/config/consumer.json` and `~/.autodev/config/workspaces.json` without registering third-party repositories.
 - Starts or reconciles the local Model Router and MCP Gateway (use `--materialize-only` if updating files without restarting running host services).
@@ -108,9 +109,9 @@ pnpm autodev -- workspaces list
 
 1. Open any registered workspace directory in your configured AI coding client (`codex`, `claude`, `gemini`, or `mcode`)—AutoDev's installed hooks and MCP servers admit that directory, detect its command profile, and keep edits isolated to that workspace.
 2. Start or open the operator Console:
-   - Development UI + Router helpers: `pnpm run dev`
-   - Or check the local Router directly: `pnpm autodev -- router status`
-   - Open `http://127.0.0.1:3000` in your browser to inspect `/workspaces`, `/agents`, `/providers`, `/usage`, and `/github`.
+    - Development UI + Router helpers: `pnpm run dev`
+    - Or check the local Router directly: `pnpm autodev -- router status`
+    - Open `http://127.0.0.1:3000` in your browser to inspect `/workspaces`, `/agents`, `/providers`, `/usage`, and `/github`.
 
 For full local startup, port layout, OpenLIT telemetry, and LaunchAgent supervision details, see [`docs/local-setup.md`](docs/local-setup.md).
 
@@ -118,13 +119,13 @@ For full local startup, port layout, OpenLIT telemetry, and LaunchAgent supervis
 
 Consumer settings live outside the AutoDev git checkout under `$AUTODEV_HOME/config/` (default `~/.autodev/config/`) so **distribution updates and reinstalls never overwrite your configuration**.
 
-| Setting Domain | Authoritative Consumer File | Purpose & Key Fields | Repository Fallback (CI / Unconfigured) |
-| --- | --- | --- | --- |
-| Consumer & Automation Preferences | `$AUTODEV_HOME/config/consumer.json` (`autodev-consumer-v1`) | `github.automationRepository`, `github.defaultOwner`, `github.tokenSecretName`, `github.commitIdentity`, `discovery.roots`, `discovery.includeDefaultDirectories`, `openlit.organisationName`/`Slug`, `commandProfile` | Built-in safe defaults (`github.automationRepository: null`, `openlit.organisationName: "AutoDev"`) |
-| Registered Workspaces | `$AUTODEV_HOME/config/workspaces.json` (`autodev-workspaces-v1`) | `id` (`owner/repo` or `local/<slug>`), `baseBranch`, `enabled`, `agentRoles`, optional `kind` (`github` \| `local`), `localPath`, `commandProfile`, `validationProfile`, `visibility` | `config/workspaces.json` (ships empty: `workspaces: []`) |
-| Scheduler Weights & Managed Jobs | `$AUTODEV_HOME/config/weights.json` | Agent weights/cadence, repository weights, prompt weights, `jobs` enablement | `.github/workflows/weights.json` (jobs disabled, `repositories: []`) |
-| CI Validation Profiles | `$AUTODEV_HOME/config/validation-profiles.json` | Reusable `profiles` (`pnpm-monorepo`, `pnpm-node`, `npm-node`, `python-uv`, `rust-cargo`, `go`, `none`) and per-repo `repositories` overrides | `.github/ci/validation-profiles.json` |
-| Approved Commands Catalogue | `$AUTODEV_HOME/config/commands.json` | Operator-approved top-level universal `git_*` commands plus `profiles` overlays (SHA-256 approved via `--approve-command-catalogue`) | Proposal in `config/commands.json` (never auto-approved) |
+| Setting Domain                    | Authoritative Consumer File                                      | Purpose & Key Fields                                                                                                                                                                                                   | Repository Fallback (CI / Unconfigured)                                                             |
+| --------------------------------- | ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| Consumer & Automation Preferences | `$AUTODEV_HOME/config/consumer.json` (`autodev-consumer-v1`)     | `github.automationRepository`, `github.defaultOwner`, `github.tokenSecretName`, `github.commitIdentity`, `discovery.roots`, `discovery.includeDefaultDirectories`, `openlit.organisationName`/`Slug`, `commandProfile` | Built-in safe defaults (`github.automationRepository: null`, `openlit.organisationName: "AutoDev"`) |
+| Registered Workspaces             | `$AUTODEV_HOME/config/workspaces.json` (`autodev-workspaces-v1`) | `id` (`owner/repo` or `local/<slug>`), `baseBranch`, `enabled`, `agentRoles`, optional `kind` (`github` \| `local`), `localPath`, `commandProfile`, `validationProfile`, `visibility`                                  | `config/workspaces.json` (ships empty: `workspaces: []`)                                            |
+| Scheduler Weights & Managed Jobs  | `$AUTODEV_HOME/config/weights.json`                              | Agent weights/cadence, repository weights, prompt weights, `jobs` enablement                                                                                                                                           | `.github/workflows/weights.json` (jobs disabled, `repositories: []`)                                |
+| CI Validation Profiles            | `$AUTODEV_HOME/config/validation-profiles.json`                  | Reusable `profiles` (`pnpm-monorepo`, `pnpm-node`, `npm-node`, `python-uv`, `rust-cargo`, `go`, `none`) and per-repo `repositories` overrides                                                                          | `.github/ci/validation-profiles.json`                                                               |
+| Approved Commands Catalogue       | `$AUTODEV_HOME/config/commands.json`                             | Operator-approved top-level universal `git_*` commands plus `profiles` overlays (SHA-256 approved via `--approve-command-catalogue`)                                                                                   | Proposal in `config/commands.json` (never auto-approved)                                            |
 
 ### Resolution Precedence
 
@@ -169,10 +170,10 @@ Bind the Control API and Console `/github` view to your automation repository by
 ## Upgrades & Migration
 
 - **Upgrading AutoDev**:
-  1. Pull updated AutoDev sources (`git pull`) and sync dependencies (`pnpm install --frozen-lockfile`).
-  2. Re-run `pnpm run install:autodev` (passing `--approve-command-catalogue=<sha256>` if [`config/commands.json`](config/commands.json) changed).
-  3. Your `~/.autodev/config/consumer.json`, `workspaces.json`, `weights.json`, and `validation-profiles.json` are **never overwritten** on upgrade.
-  4. Legacy `$CODEX_HOME/mcp-gateway/external-workspace-roots.json` entries are automatically consolidated into `consumer.json` (`discovery.roots`) during materialization.
+    1. Pull updated AutoDev sources (`git pull`) and sync dependencies (`pnpm install --frozen-lockfile`).
+    2. Re-run `pnpm run install:autodev` (passing `--approve-command-catalogue=<sha256>` if [`config/commands.json`](config/commands.json) changed).
+    3. Your `~/.autodev/config/consumer.json`, `workspaces.json`, `weights.json`, and `validation-profiles.json` are **never overwritten** on upgrade.
+    4. Legacy `$CODEX_HOME/mcp-gateway/external-workspace-roots.json` entries are automatically consolidated into `consumer.json` (`discovery.roots`) during materialization.
 
 ## Troubleshooting
 

@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { closeSync, constants, lstatSync, openSync, readdirSync, rmSync } from "node:fs";
 import path from "node:path";
 
-import type { DelegatedTaskLookup } from "@simulatorlife/autodev-core";
+import type { DelegatedTaskLookup, TaskLifecycleEvent } from "@simulatorlife/autodev-core";
 import { isPathWithin, physicalPath } from "@simulatorlife/autodev-data/files";
 import { z } from "zod";
 
@@ -16,6 +16,8 @@ import {
     xacpxGroupRecordSchema,
     type XacpxPeerRequestRecord,
     xacpxPeerRequestRecordSchema,
+    TERMINAL_XACPX_TASK_STATES,
+    type XacpxTaskEventRecord,
     type XacpxTaskRecord,
     xacpxTaskRecordSchema
 } from "./orchestration-contracts.ts";
@@ -679,6 +681,51 @@ export function openXacpxCoordinatorJournal(
 }
 
 /**
+The bounded number of lifecycle events a retained task record reports.
+
+The events are the coordinator's own record of the task's transitions, and a
+long-running task can accumulate many of them. The list is the tail: the
+transitions that explain how the task ended are the ones an operator reads.
+*/
+const MAX_TASK_LIFECYCLE_EVENTS = 200;
+
+/**
+One lifecycle event as the operator's record carries it.
+
+The event's own text is dropped here: it is model output, and the record
+carries the transition, its time and the state it moved into, which is what
+the evidence needs.
+*/
+function lifecycleEventOf(event: XacpxTaskEventRecord): TaskLifecycleEvent | null {
+    const at = Date.parse(event.at);
+    if (!Number.isFinite(at)) return null;
+    return {
+        seq: event.seq,
+        at: new Date(at).toISOString(),
+        type: event.type,
+        status: event.status ?? null
+    };
+}
+
+/**
+When a task reached a terminal state, and how long it ran.
+
+A task that is still open has no end time and no duration: the absence is the
+fact, and a zero would be a measurement nobody took.
+*/
+function taskEnd(task: XacpxTaskRecord): { readonly endedAt: string | null; readonly durationMs: number | null } {
+    if (!TERMINAL_XACPX_TASK_STATES.has(task.status)) return { endedAt: null, durationMs: null };
+    const terminalEvent = [...task.events]
+        .reverse()
+        .find((event) => event.status !== undefined && TERMINAL_XACPX_TASK_STATES.has(event.status));
+    const endedAt = terminalEvent?.at ?? task.updatedAt;
+    const ended = Date.parse(endedAt);
+    const started = Date.parse(task.createdAt);
+    if (!Number.isFinite(ended) || !Number.isFinite(started)) return { endedAt: null, durationMs: null };
+    return { endedAt: new Date(ended).toISOString(), durationMs: Math.max(0, ended - started) };
+}
+
+/**
 Read retained task metadata from the authoritative coordinator checkpoints.
 No recovery, leases, prompts, output, or worker handles are exposed.
 An incomplete scan cannot establish a missing or unique identity.
@@ -690,6 +737,10 @@ export function lookupCoordinatorTask(root: string, taskId: string): DelegatedTa
     if (entries.length > 1000) throw new Error("Coordinator lookup capacity exceeded.");
     let remainingBytes = 64 * 1024 * 1024;
     let match: Extract<DelegatedTaskLookup, { status: "resolved" }> | null = null;
+    // A worker session may be reused by a later task of the same coordinator,
+    // so the count of tasks that ran in it decides whether this task's evidence
+    // is the whole session's or only this task's window of it.
+    const workerTaskCounts = new Map<string, number>();
     for (const entry of entries) {
         const dir = path.join(root, entry.name);
         assertPrivateDirectory(dir);
@@ -698,18 +749,37 @@ export function lookupCoordinatorTask(root: string, taskId: string): DelegatedTa
         remainingBytes -= Buffer.byteLength(raw);
         const snapshot = snapshotSchema.parse(JSON.parse(raw));
         if (directory(root, snapshot.coordinatorSession) !== dir) throw new Error("Coordinator identity mismatch.");
-        const task = decode(raw, snapshot.coordinatorSession, snapshot.workspaceRoot).tasks.find((candidate) => candidate.taskId === taskId);
+        const tasks = decode(raw, snapshot.coordinatorSession, snapshot.workspaceRoot).tasks;
+        for (const candidate of tasks) {
+            workerTaskCounts.set(candidate.workerSession, (workerTaskCounts.get(candidate.workerSession) ?? 0) + 1);
+        }
+        const task = tasks.find((candidate) => candidate.taskId === taskId);
         if (!task) continue;
         if (match) return { status: "conflict" };
+        const end = taskEnd(task);
+        const events = task.events
+            .map((event) => lifecycleEventOf(event))
+            .filter((event): event is TaskLifecycleEvent => event !== null)
+            .slice(-MAX_TASK_LIFECYCLE_EVENTS);
         match = {
             status: "resolved",
             task: {
                 taskId: task.taskId,
                 agent: task.targetAgent,
                 role: task.role,
-                state: task.status,
+                status: task.status,
+                coordinatorSession: task.coordinatorSession,
+                workerSession: task.workerSession,
+                workspace: task.workspace,
+                groupId: task.groupId ?? null,
+                goalId: task.provenance?.goal?.id ?? null,
+                admittedAt: task.provenance?.admittedAt ?? null,
                 createdAt: new Date(task.createdAt).toISOString(),
-                updatedAt: new Date(task.updatedAt).toISOString()
+                updatedAt: new Date(task.updatedAt).toISOString(),
+                endedAt: end.endedAt,
+                durationMs: end.durationMs,
+                sharedWorker: (workerTaskCounts.get(task.workerSession) ?? 0) > 1,
+                events
             }
         };
     }

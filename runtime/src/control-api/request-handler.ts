@@ -4757,8 +4757,9 @@ function patchModel(request: IncomingMessage, response: ServerResponse, actor: C
             const reported =
                 discovery && discovery.status !== "unavailable" ? discovery.models.find((candidate) => candidate.id === model) : undefined;
             const isAvailable = ROUTING_POLICY.isModelAvailableForProvider(provider, model);
+            const isRouteableId = ROUTING_POLICY.modelRouteability(provider, model).status === "supported";
             if (isAvailable && isSelectableProviderModelDiscovery(discovery) && reported?.routeability.status === "supported") return null;
-            if (isAvailable || reported)
+            if (isAvailable || reported || (isRouteableId && discovery !== null && !isSelectableProviderModelDiscovery(discovery)))
                 return {
                     status: 409,
                     reason: "model_not_currently_routeable",

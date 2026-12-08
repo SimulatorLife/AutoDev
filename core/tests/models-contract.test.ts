@@ -22,7 +22,7 @@ const CONVERGENCE = {
 test("models response requires nested enablement convergence on each model", () => {
     const valid = {
         schema: CONTROL_API_MODELS_SCHEMA_ID,
-        source: "config/model-routing.json",
+        source: "config/providers.jsonc",
         models: [
             {
                 id: "gpt-5",

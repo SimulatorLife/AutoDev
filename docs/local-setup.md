@@ -678,7 +678,7 @@ runs a model from another provider.
   route does not carry it.
 - **Credential:** create a key in Lattice's Account -> API keys and give
   AutoDev the secret in macOS Keychain (service `LATTICE_API_KEY`, via `node
-  runtime/src/platform/install-state.ts keychain set LATTICE_API_KEY` reading
+runtime/src/platform/install-state.ts keychain set LATTICE_API_KEY` reading
   from stdin), or export `LATTICE_API_KEY` in `$CODEX_HOME/.env`. An explicit
   environment variable overrides Keychain. The key is never written into a
   tracked file or into the operator's MiniMax Code configuration.
