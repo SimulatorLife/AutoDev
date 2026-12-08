@@ -684,9 +684,13 @@ test("Usage cost and unavailable evidence remain honest", () => {
     assert.match(body, /validates a bounded Usage snapshot through the same Data client\/parser/u);
     assert.match(body, /healthy OpenLIT root page is not proof that its Usage API matches the Console contract/u);
     assert.match(body, /Provider-attempt spans carry only validated `autodev\.workspace` and `autodev\.agent\.role` context/u);
-    assert.match(target, /source-confirmed `autodev\.request_kind=compaction` attribute on successful logical routed-request spans/u);
+    assert.match(target, /from the `autodev\.context_compaction` spans the Runtime publishes/u);
     assert.match(target, /does not query the `autodev\.context\.compactions` metric for these widgets/u);
-    assert.match(target, /Provider and Skill filters do not have source-confirmed semantics on this logical-request signal/u);
+    assert.match(target, /Provider and Skill filters do not have source-confirmed semantics on this agent-side signal/u);
+    // The compaction signal has a producer again, so the retired attribute
+    // that only the dead widget filters and the session summary referenced is
+    // gone from the contract.
+    assert.doesNotMatch(target, /autodev\.request_kind=compaction/u);
     assert.match(migration, /Provider\/Skill selections fail closed for these panels/u);
     assert.match(migration, /provider attempt\/error breakdowns/u);
     assert.match(migration, /source-confirmed context-compaction counts, time series/u);
