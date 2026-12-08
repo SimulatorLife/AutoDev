@@ -19,6 +19,7 @@ import {
 import { atomicWriteSync } from "@simulatorlife/autodev-data/files";
 import { ConfigError } from "@simulatorlife/autodev-runtime/config";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
+import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
@@ -237,7 +238,7 @@ function validateCommandCatalogue(commandProfile: string | null | undefined, iss
             issues.push(`Consumer commandProfile "${commandProfile}" is not declared in config/commands.json profiles.`);
         }
     } catch (error) {
-        issues.push(`Command catalogue invalid: ${error instanceof Error ? error.message : String(error)}`);
+        issues.push(`Command catalogue invalid: ${errorMessage(error)}`);
     }
 }
 
@@ -249,7 +250,7 @@ function validateValidationProfilesFile(validationProfilesPath: string, issues: 
             issues.push(`Validation profiles file must be a JSON object: ${validationProfilesPath}`);
         }
     } catch (error) {
-        issues.push(`Validation profiles JSON invalid: ${error instanceof Error ? error.message : String(error)}`);
+        issues.push(`Validation profiles JSON invalid: ${errorMessage(error)}`);
     }
 }
 
@@ -372,7 +373,7 @@ function runCli(): void {
         const [subcommand = "", ...rest] = process.argv.slice(2);
         process.exitCode = dispatchConfigCommand(subcommand, rest);
     } catch (error) {
-        writeErrorLine(`autodev config: ${error instanceof Error ? error.message : error}`);
+        writeErrorLine(`autodev config: ${errorMessage(error)}`);
         process.exitCode = 2;
     }
 }

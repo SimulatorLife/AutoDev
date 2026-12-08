@@ -17,6 +17,7 @@ import {
 } from "@simulatorlife/autodev-data";
 import { ConfigError } from "@simulatorlife/autodev-runtime/config";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
+import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 import { runCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess";
@@ -389,7 +390,7 @@ function runCli(): void {
         const [subcommand = "", ...rest] = process.argv.slice(2);
         process.exitCode = dispatchWorkspacesCommand(subcommand, rest);
     } catch (error) {
-        writeErrorLine(`autodev workspaces: ${error instanceof Error ? error.message : error}`);
+        writeErrorLine(`autodev workspaces: ${errorMessage(error)}`);
         process.exitCode = 2;
     }
 }
