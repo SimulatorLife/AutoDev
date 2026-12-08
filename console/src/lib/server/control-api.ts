@@ -18,6 +18,7 @@ state instead of fabricating values.
 import nodePath from "node:path";
 
 import {
+    CHANGE_ATTRIBUTION_PATH,
     CHATGPT_CONVERSATION_LOOKUP_PATH,
     CHATGPT_CONVERSATION_VERIFICATION_CONTROL_PATH,
     CHATGPT_GOALS_CONTROL_PATH,
@@ -128,6 +129,7 @@ import {
     externalWorkspaceAdmissionsStatusSchema,
     isChatgptConversationLookup,
     isControlApiToolsResponse,
+    isSessionChangeAttributionReport,
     isSessionDiagnosticsReport,
     isSessionFleetScanResponse,
     isSessionHookDenialsResponse,
@@ -137,6 +139,7 @@ import {
     RECOVERY_DIAGNOSTICS_PATH,
     type RecoveryDiagnosticsReportContract,
     recoveryDiagnosticsReportSchema,
+    type SessionChangeAttributionReport,
     type SessionDiagnosticsReport,
     type SessionFleetScanResponse,
     type SessionHookDenialsResponse,
@@ -1693,6 +1696,8 @@ export interface SessionDiagnosticsQuery {
     readonly includeItems?: boolean;
     readonly itemsLimit?: number;
     readonly itemsOffset?: number;
+    readonly changesLimit?: number | undefined;
+    readonly changesOffset?: number | undefined;
     readonly threadId?: string | undefined;
     readonly offline?: boolean;
     /**
@@ -1717,6 +1722,8 @@ function diagnosticsQueryString(query: SessionDiagnosticsQuery): string {
     if (query.eventsOffset !== undefined) parameters.set("eventsOffset", String(query.eventsOffset));
     if (query.itemsLimit !== undefined) parameters.set("itemsLimit", String(query.itemsLimit));
     if (query.itemsOffset !== undefined) parameters.set("itemsOffset", String(query.itemsOffset));
+    if (query.changesLimit !== undefined) parameters.set("changesLimit", String(query.changesLimit));
+    if (query.changesOffset !== undefined) parameters.set("changesOffset", String(query.changesOffset));
     if (query.taskScope !== undefined) parameters.set("taskScope", query.taskScope);
     if (query.threadId !== undefined) parameters.set("threadId", query.threadId);
     return parameters.toString();
@@ -1749,6 +1756,61 @@ export async function fetchSessionDiagnostics(
         code: "autodev_control_api_invalid_diagnostics_response",
         message: "AutoDev Control API returned an incompatible session diagnostics response; the Console requires the v1 diagnostics contract."
     };
+}
+
+export interface ChangeAttributionFetchQuery {
+    readonly workspace?: string | readonly string[] | undefined;
+    readonly role?: string | readonly string[] | undefined;
+    readonly provider?: string | readonly string[] | undefined;
+    readonly model?: string | readonly string[] | undefined;
+    readonly sessionId?: string | undefined;
+    readonly taskId?: string | undefined;
+    readonly goalId?: string | undefined;
+    readonly since?: string | undefined;
+    readonly until?: string | undefined;
+    readonly limit?: number | undefined;
+    readonly offset?: number | undefined;
+}
+
+function appendFilterParameter(parameters: URLSearchParams, name: string, value: string | readonly string[] | undefined): void {
+    if (value === undefined) return;
+    const entries = typeof value === "string" ? [value] : value;
+    for (const entry of entries) {
+        if (entry.length > 0) parameters.append(name, entry);
+    }
+}
+
+/**
+Read bounded, source-confirmed file-change and commit attribution evidence.
+*/
+export async function fetchChangeAttribution(
+    query: ChangeAttributionFetchQuery,
+    config: ControlApiConfig,
+    options: FetchControlApiOptions = {}
+): Promise<ControlApiResult<SessionChangeAttributionReport>> {
+    const parameters = new URLSearchParams();
+    appendFilterParameter(parameters, "workspace", query.workspace);
+    appendFilterParameter(parameters, "role", query.role);
+    appendFilterParameter(parameters, "provider", query.provider);
+    appendFilterParameter(parameters, "model", query.model);
+    if (query.sessionId) parameters.set("sessionId", query.sessionId);
+    if (query.taskId) parameters.set("taskId", query.taskId);
+    if (query.goalId) parameters.set("goalId", query.goalId);
+    if (query.since) parameters.set("since", query.since);
+    if (query.until) parameters.set("until", query.until);
+    if (query.limit !== undefined) parameters.set("limit", String(query.limit));
+    if (query.offset !== undefined) parameters.set("offset", String(query.offset));
+    const qs = parameters.toString();
+    const path = `${CHANGE_ATTRIBUTION_PATH}${qs.length > 0 ? `?${qs}` : ""}`;
+    const result = await fetchControlApi<unknown>(path, config, {
+        timeoutMs: DIAGNOSTICS_CONTROL_API_TIMEOUT_MS,
+        ...options
+    });
+    if (result.kind !== "ok") return result;
+    if (isSessionChangeAttributionReport(result.data)) {
+        return { kind: "ok", data: result.data };
+    }
+    return invalidResponse("SessionChangeAttributionReport", CHANGE_ATTRIBUTION_PATH);
 }
 
 // Read a delegated task from retained coordinator checkpoints.

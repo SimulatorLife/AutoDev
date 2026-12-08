@@ -43,8 +43,6 @@ export interface RouterRuntimeStatus {
     routing?: {
         enabledOrchestratorProviders?: string[];
         enabledSubagentProviders?: string[];
-        disabledOrchestratorProviders?: string[];
-        disabledSubagentProviders?: string[];
         /**
     Enabled for the orchestrator but unable to serve it.
     */
@@ -67,8 +65,6 @@ const RUNTIME_STATUS_KEYS = ["schema", "router", "pid", "routerInstanceId", "sta
 const ROUTING_KEYS = [
     "enabledOrchestratorProviders",
     "enabledSubagentProviders",
-    "disabledOrchestratorProviders",
-    "disabledSubagentProviders",
     "incapableOrchestratorProviders",
     "disabledModels",
     "providerGroups",

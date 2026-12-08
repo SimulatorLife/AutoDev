@@ -11,12 +11,13 @@ import { ENTITY_EYEBROW_CLASS, EntityTitle, SECTION_HEADING_CLASS } from "../../
 import { PageBody } from "../../components/layout/PageBody.ts";
 import { DETAIL_PANEL_CLASS } from "../../components/layout/Panel.ts";
 import { LiveCountRefresh } from "../../components/navigation/LiveCountRefresh.ts";
+import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
 import { DetailGrid, DetailValue } from "../../components/panels/DetailGrid.ts";
 import { ControlFailureNotice, type ControlFailureNoticeProperties } from "../../components/status/ControlFailureNotice.ts";
 import { ReconciliationPanel } from "../../components/status/ConvergenceBadge.ts";
 import { NOT_OBSERVED_LABEL, StatusBadge, type StatusBadgeStatus } from "../../components/status/StatusBadge.ts";
 import { chipList } from "../../components/tables/Chips.ts";
-import { MUTED_META_CLASS, MUTED_TEXT_CLASS } from "../../components/ui/text-classes.ts";
+import { ACTION_LINK_CLASS, MUTED_META_CLASS, MUTED_TEXT_CLASS } from "../../components/ui/text-classes.ts";
 import { liveAgentCount } from "../live-agent-count.ts";
 import { AgentEnablementControl } from "./AgentEnablementControl.ts";
 import { AgentProviderSummary } from "./AgentProviderSummary.ts";
@@ -58,6 +59,8 @@ export function AgentDetailView({
     const isOrchestrator = agent.kind === "orchestrator";
     const concurrency = runtime?.concurrency;
 
+    const usageHref = `/usage?range=24H&agent=${encodeURIComponent(agent.role)}`;
+    const usageLink = React.createElement(NavigationLink, { href: usageHref, className: ACTION_LINK_CLASS }, "View usage & changes");
     const identityHeader = React.createElement(
         "div",
         { className: "mb-5 flex flex-wrap items-start justify-between gap-4" },
@@ -75,10 +78,15 @@ export function AgentDetailView({
             ),
             React.createElement(EntityTitle, undefined, agent.role)
         ),
-        React.createElement(StatusBadge, {
-            status: "configured",
-            label: agent.configured ? "Configured" : "Not configured"
-        })
+        React.createElement(
+            "div",
+            { className: "flex flex-wrap items-center gap-3" },
+            usageLink,
+            React.createElement(StatusBadge, {
+                status: "configured",
+                label: agent.configured ? "Configured" : "Not configured"
+            })
+        )
     );
 
     const configGrid = React.createElement(

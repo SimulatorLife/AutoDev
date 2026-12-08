@@ -16,12 +16,17 @@ import { homedir } from "node:os";
 import path from "node:path";
 
 import {
+    CHANGE_ATTRIBUTION_PAGE_DEFAULT,
+    CHANGE_ATTRIBUTION_PAGE_LIMIT,
+    CHANGE_ATTRIBUTION_PATH,
     CHATGPT_CONVERSATION_LOOKUP_PATH,
     type DelegatedTaskLookup,
     delegatedTaskLookupSchema,
+    exactGoalId,
     exactTaskId,
     parseChatgptConversationReference,
     RECOVERY_DIAGNOSTICS_PATH,
+    renderChangeAttributionReport,
     renderFleetScanReport,
     renderHookDenialsReport,
     renderRecentSessions,
@@ -40,6 +45,7 @@ import {
     buildSessionDiagnosticsReport,
     hookDenialsResponse,
     listRecentSessionsResponse,
+    queryChangeAttribution,
     rolloutRoots,
     scanRecentSessions,
     type TaskReportScope
@@ -212,8 +218,25 @@ const SESSION_PARAMS = [
     "includeItems",
     "itemsLimit",
     "itemsOffset",
+    "changesLimit",
+    "changesOffset",
     "threadId",
     "taskScope"
+] as const;
+
+const CHANGES_PARAMS = [
+    "format",
+    "workspace",
+    "role",
+    "provider",
+    "model",
+    "sessionId",
+    "taskId",
+    "goalId",
+    "since",
+    "until",
+    "limit",
+    "offset"
 ] as const;
 
 const RECENT_PARAMS = ["format", "limit"] as const;
@@ -303,6 +326,10 @@ export async function didHandleControlApiDiagnosticsRequest(
             handleChatgptLookupRoute(response, parameters, codexHome);
             return true;
         }
+        if (pathname === CHANGE_ATTRIBUTION_PATH) {
+            handleChangeAttributionRoute(response, parameters, codexHome);
+            return true;
+        }
         if (pathname.startsWith(`${SESSIONS_PATH}/`)) {
             await handleSessionRoute(response, pathname.slice(`${SESSIONS_PATH}/`.length), parameters, codexHome, options);
             return true;
@@ -317,6 +344,142 @@ export async function didHandleControlApiDiagnosticsRequest(
 
     sendError(response, 404, "autodev_control_api_unknown_path", "Unknown Control API path.");
     return true;
+}
+
+const DATE_ONLY_PATTERN = /^\d{4}-\d{2}-\d{2}$/u;
+const MAX_MULTI_VALUE_FILTER = 32;
+
+function optionalIsoParameter(parameters: URLSearchParams, name: string, boundary: "start" | "end" = "start"): string | undefined {
+    const raw = parameters.get(name);
+    if (raw === null || raw.trim() === "") return;
+    const trimmed = raw.trim();
+    const normalized = DATE_ONLY_PATTERN.test(trimmed)
+        ? `${trimmed}${boundary === "end" ? "T23:59:59.999Z" : "T00:00:00.000Z"}`
+        : trimmed;
+    const ms = Date.parse(normalized);
+    if (!Number.isFinite(ms)) {
+        throw new DiagnosticsRequestError("autodev_control_api_invalid_diagnostics_query", `The ${name} parameter must be a valid ISO timestamp.`);
+    }
+    return new Date(ms).toISOString();
+}
+
+function optionalBoundedTextListParameter(parameters: URLSearchParams, name: string, maxLength = 128): readonly string[] | undefined {
+    const values: string[] = [];
+    const seen = new Set<string>();
+    for (const raw of parameters.getAll(name)) {
+        const trimmed = raw.trim();
+        if (trimmed.length === 0) continue;
+        if (trimmed.length > maxLength) {
+            throw new DiagnosticsRequestError("autodev_control_api_invalid_diagnostics_query", `The ${name} parameter exceeds maximum length.`);
+        }
+        if (seen.has(trimmed)) continue;
+        seen.add(trimmed);
+        values.push(trimmed);
+        if (values.length > MAX_MULTI_VALUE_FILTER) {
+            throw new DiagnosticsRequestError("autodev_control_api_invalid_diagnostics_query", `The ${name} parameter exceeds maximum filter count.`);
+        }
+    }
+    return values.length > 0 ? values : undefined;
+}
+
+function resolveChangeAttributionTaskWindow(
+    rawTaskId: string,
+    codexHome: string,
+    response: ServerResponse
+):
+    | { readonly kind: "ok"; readonly taskWindow: { readonly taskId: string; readonly workerSession: string; readonly startedAt: string | null; readonly endedAt: string | null } }
+    | { readonly kind: "responded" } {
+    const taskId = exactTaskId(rawTaskId);
+    if (!taskId) {
+        sendError(response, 400, "autodev_control_api_invalid_task_id", "Invalid delegated task ID.");
+        return { kind: "responded" };
+    }
+    let lookup: DelegatedTaskLookup;
+    try {
+        lookup = lookupRetainedTaskEvidence(coordinatorJournalDirectory(codexHome), taskId);
+    } catch {
+        sendError(response, 503, "autodev_task_lookup_unavailable", "Retained coordinator task evidence could not be fully read.");
+        return { kind: "responded" };
+    }
+    if (lookup.status === "unresolved") {
+        sendError(response, 404, "autodev_control_api_unknown_task", "No retained delegated task matches this ID.");
+        return { kind: "responded" };
+    }
+    if (lookup.status === "conflict") {
+        sendError(response, 409, "autodev_control_api_conflicting_task", "Multiple retained tasks match this ID.");
+        return { kind: "responded" };
+    }
+    return {
+        kind: "ok",
+        taskWindow: {
+            taskId: lookup.task.taskId,
+            workerSession: lookup.task.workerSession,
+            startedAt: lookup.task.admittedAt ?? lookup.task.createdAt,
+            endedAt: lookup.task.endedAt
+        }
+    };
+}
+
+function handleChangeAttributionRoute(response: ServerResponse, parameters: URLSearchParams, codexHome: string): void {
+    rejectUnknownParameters(parameters, CHANGES_PARAMS);
+    const format = formatParameter(parameters);
+    const limit = boundedInteger(parameters, "limit", CHANGE_ATTRIBUTION_PAGE_DEFAULT, 1, CHANGE_ATTRIBUTION_PAGE_LIMIT);
+    const offset = boundedInteger(parameters, "offset", 0, 0, 100_000);
+    const since = optionalIsoParameter(parameters, "since", "start");
+    const until = optionalIsoParameter(parameters, "until", "end");
+    if (since !== undefined && until !== undefined && Date.parse(since) > Date.parse(until)) {
+        throw new DiagnosticsRequestError("autodev_control_api_invalid_diagnostics_query", "The since parameter must not be after until.");
+    }
+    const workspace = optionalBoundedTextListParameter(parameters, "workspace", 100);
+    const role = optionalBoundedTextListParameter(parameters, "role", 64);
+    const provider = optionalBoundedTextListParameter(parameters, "provider", 64);
+    const model = optionalBoundedTextListParameter(parameters, "model", 128);
+
+    const rawSessionId = parameters.get("sessionId");
+    const sessionId = rawSessionId === null ? undefined : (safeAutoDevelopmentSessionId(rawSessionId) ?? undefined);
+    if (rawSessionId !== null && !sessionId) {
+        sendError(response, 400, "autodev_control_api_invalid_session_id", "The session id is not a valid AutoDev session identity.");
+        return;
+    }
+
+    const rawGoalId = parameters.get("goalId");
+    const goalId = rawGoalId === null ? undefined : (exactGoalId(rawGoalId) ?? undefined);
+    if (rawGoalId !== null && !goalId) {
+        sendError(response, 400, "autodev_control_api_invalid_goal_id", "Invalid goal ID.");
+        return;
+    }
+
+    const rawTaskId = parameters.get("taskId");
+    let taskWindow:
+        | {
+              readonly taskId: string;
+              readonly workerSession: string;
+              readonly startedAt: string | null;
+              readonly endedAt: string | null;
+          }
+        | undefined;
+    if (rawTaskId !== null) {
+        const resolved = resolveChangeAttributionTaskWindow(rawTaskId, codexHome, response);
+        if (resolved.kind === "responded") return;
+        taskWindow = resolved.taskWindow;
+    }
+
+    const body = queryChangeAttribution({
+        codexHome,
+        ...(sessionId !== undefined && { sessionId }),
+        ...(taskWindow !== undefined && { taskWindow }),
+        ...(goalId !== undefined && { goalId }),
+        ...(workspace !== undefined && { workspace }),
+        ...(role !== undefined && { role }),
+        ...(provider !== undefined && { provider }),
+        ...(model !== undefined && { model }),
+        ...(since !== undefined && { since }),
+        ...(until !== undefined && { until }),
+        limit,
+        offset
+    });
+    if (format === "text") sendText(response, renderChangeAttributionReport(body));
+    else sendJsonBody(response, body);
 }
 
 function handleTaskLookupRoute(response: ServerResponse, parameters: URLSearchParams, codexHome: string): void {
@@ -444,6 +607,8 @@ async function handleSessionRoute(
         includeItems: isIncludeItems,
         itemsLimit: boundedInteger(parameters, "itemsLimit", SESSION_ITEMS_PAGE_DEFAULT, 1, SESSION_ITEMS_PAGE_LIMIT),
         itemsOffset: boundedInteger(parameters, "itemsOffset", 0, 0, 100_000),
+        changesLimit: boundedInteger(parameters, "changesLimit", CHANGE_ATTRIBUTION_PAGE_DEFAULT, 1, CHANGE_ATTRIBUTION_PAGE_LIMIT),
+        changesOffset: boundedInteger(parameters, "changesOffset", 0, 0, 100_000),
         ...(threadId !== undefined && { threadId }),
         ...(taskScope !== undefined && { taskScope }),
         ...(options.repositoryRoot !== undefined && {

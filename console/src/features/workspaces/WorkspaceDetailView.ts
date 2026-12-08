@@ -16,11 +16,12 @@ import { ENTITY_EYEBROW_CLASS, EntityTitle, SECTION_HEADING_CLASS } from "../../
 import { PageBody } from "../../components/layout/PageBody.ts";
 import { DETAIL_PANEL_CLASS } from "../../components/layout/Panel.ts";
 import { LiveCountRefresh } from "../../components/navigation/LiveCountRefresh.ts";
+import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
 import { DetailGrid, DetailValue } from "../../components/panels/DetailGrid.ts";
 import { ControlFailureNotice, isControlRefusalReason } from "../../components/status/ControlFailureNotice.ts";
 import { ReconciliationPanel } from "../../components/status/ConvergenceBadge.ts";
 import { StatusBadge } from "../../components/status/StatusBadge.ts";
-import { MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
+import { ACTION_LINK_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
 import { workspacePath } from "../../lib/workspace-paths.ts";
 import { workspaceApprovalBadgeLabel, workspaceApprovalBadgeVariant, workspaceApprovalStatus } from "./approval-status.ts";
 import { workspaceConfigSaveNotice, type WorkspaceConfigSaveOutcome } from "./config.ts";
@@ -307,11 +308,14 @@ export function WorkspaceDetailView({
 
     const status = currentUnavailable === undefined ? workspaceApprovalStatus(currentApproval) : "unavailable";
 
+    const usageHref = `/usage?range=24H&workspace=${encodeURIComponent(workspace.id)}`;
+    const usageLink = React.createElement(NavigationLink, { href: usageHref, className: ACTION_LINK_CLASS }, "View usage & changes");
     const identityHeader = React.createElement(
         "div",
         null,
         React.createElement("p", { className: ENTITY_EYEBROW_CLASS }, "Workspace"),
-        React.createElement(EntityTitle, undefined, workspace.id)
+        React.createElement(EntityTitle, undefined, workspace.id),
+        React.createElement("div", { className: "mt-1" }, usageLink)
     );
     const workspaceStatusBadge = React.createElement(StatusBadge, {
         status: "configured",

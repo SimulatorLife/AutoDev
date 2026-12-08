@@ -19,6 +19,7 @@ import { NavigationLink } from "../../src/components/navigation/NavigationLink.t
 import { ResourceUnavailable } from "../../src/components/status/ResourceUnavailable.ts";
 import { ACTION_LINK_CLASS } from "../../src/components/ui/text-classes.ts";
 import { ChatgptGoalDetail } from "../../src/features/mcps/ChatgptGoalsPanel.ts";
+import { ChangeAttributionPanel } from "../../src/features/usage/ChangeAttributionPanel.ts";
 import { ChatgptVerificationAction } from "../../src/features/usage/ChatgptVerificationAction.ts";
 import {
     type SessionChildUsageEntry,
@@ -30,12 +31,13 @@ import {
 import { windowedSpanEvidence } from "../../src/features/usage/task-window.ts";
 import { ACTIVE_SESSIONS_REFRESH_SCOPE, DASHBOARD_REFRESH_SCOPE } from "../../src/features/usage/usage-api.ts";
 import { UsageFleetDiagnosticsView, type UsageFleetFailure } from "../../src/features/usage/UsageFleetDiagnosticsView.ts";
-import { type UsageMcpInventory, type UsageTraceLookup, UsageView } from "../../src/features/usage/UsageView.ts";
+import { type UsageMcpInventory, type UsageTraceLookup, UsageView, type UsageViewProperties } from "../../src/features/usage/UsageView.ts";
 import { sessionDetailScope, taskDetailScope, usageScopeHref, usageSessionHref } from "../../src/lib/routes.ts";
 import {
     type ControlApiConfig,
     controlApiFailureCode,
     type ControlApiResult,
+    fetchChangeAttribution,
     fetchChatgptConversationLookup,
     fetchChatgptGoals,
     fetchDelegatedTaskLookup,
@@ -46,6 +48,7 @@ import {
     fetchSessionDiagnostics
 } from "../../src/lib/server/control-api.ts";
 import {
+    changeAttributionWindowForSelection,
     type ConsoleSessionUsageResult,
     loadOpenLITSessionUsage,
     loadOpenLITTrace,
@@ -217,6 +220,7 @@ function sessionViewState(state: ReturnType<typeof usageViewStateFromSearchParam
         eventsLimit: state.eventsLimit,
         itemsOffset: state.itemsOffset,
         itemsLimit: state.itemsLimit,
+        changesOffset: state.changesOffset,
         threadId: state.threadId,
         failureCategory: state.failureCategory
     };
@@ -378,6 +382,7 @@ async function renderTaskScopedPage(
                           includeItems: true,
                           itemsLimit: viewState.itemsLimit,
                           itemsOffset: viewState.itemsOffset,
+                          ...(viewState.changesOffset !== undefined && { changesOffset: viewState.changesOffset }),
                           taskScope: task.taskId,
                           ...(viewState.threadId !== undefined && { threadId: viewState.threadId })
                       },
@@ -425,6 +430,86 @@ async function renderTaskScopedPage(
     });
 }
 
+function fleetChangesHref(selection: UsageFilterSelection, offset: number): string {
+    const parameters = new URLSearchParams(selectionQueryString(selection));
+    parameters.set("changesOffset", String(offset));
+    return `/usage?${parameters.toString()}`;
+}
+
+function goalChangesHref(goalId: string, selection: UsageFilterSelection, offset: number): string {
+    const range = sessionRange(selection);
+    const parameters = new URLSearchParams({
+        goalId,
+        range,
+        changesOffset: String(offset)
+    });
+    if (range === "CUSTOM" && selection.customRange) {
+        parameters.set("startDate", selection.customRange.startDate);
+        parameters.set("endDate", selection.customRange.endDate);
+    }
+    return `/usage?${parameters.toString()}`;
+}
+
+async function renderGoalDetail(
+    goalId: string,
+    goal: ChatgptGoalOperatorView,
+    state: ReturnType<typeof usageViewStateFromSearchParameters>,
+    config: ControlApiConfig | null
+): Promise<React.JSX.Element> {
+    const changeResult = config ? await fetchChangeAttribution({ goalId, offset: state.changesOffset }, config) : null;
+    const range = sessionRange(state.selection);
+    return React.createElement(
+        "div",
+        { className: "flex flex-col gap-4" },
+        React.createElement(ChatgptGoalDetail, { goal }),
+        React.createElement(ChangeAttributionPanel, {
+            report: changeResult?.kind === "ok" ? changeResult.data : null,
+            unavailableMessage:
+                changeResult === null
+                    ? "Control API credential is not configured."
+                    : changeResult.kind === "ok"
+                      ? null
+                      : changeResult.message,
+            title: "Goal file-change & commit output",
+            showLineageBreakdown: false,
+            showEvidenceTable: true,
+            pageHrefFor: (offset: number) => goalChangesHref(goalId, state.selection, offset),
+            range,
+            ...(range === "CUSTOM" && state.selection.customRange !== undefined && { customRange: state.selection.customRange })
+        })
+    );
+}
+
+async function loadFleetChangeAttribution(
+    state: ReturnType<typeof usageViewStateFromSearchParameters>,
+    config: ControlApiConfig | null
+): Promise<UsageViewProperties["changeAttribution"]> {
+    const pageHrefFor = (offset: number) => fleetChangesHref(state.selection, offset);
+    if (!config) {
+        return {
+            report: null,
+            unavailableMessage: "Control API credential is not configured.",
+            pageHrefFor
+        };
+    }
+    const window = changeAttributionWindowForSelection(state.selection);
+    const result = await fetchChangeAttribution(
+        {
+            workspace: state.selection.values.workspace,
+            role: state.selection.values.agent,
+            provider: state.selection.values.provider,
+            model: state.selection.values.model,
+            since: window.since,
+            until: window.until,
+            offset: state.changesOffset
+        },
+        config
+    );
+    return result.kind === "ok"
+        ? { report: result.data, pageHrefFor }
+        : { report: null, unavailableMessage: result.message, pageHrefFor };
+}
+
 async function executionDetail(
     scope: ExecutionScope,
     state: ReturnType<typeof usageViewStateFromSearchParameters>,
@@ -433,7 +518,7 @@ async function executionDetail(
 ): Promise<React.JSX.Element> {
     if (scope.kind === "goal") {
         const result = goalLookup ?? (await readGoalLookup(scope.id, config));
-        if (result.kind === "found") return React.createElement(ChatgptGoalDetail, { goal: result.goal });
+        if (result.kind === "found") return renderGoalDetail(scope.id, result.goal, state, config);
         return lookupNotice(
             result.kind === "missing"
                 ? "No retained goal matches this ID."
@@ -605,12 +690,13 @@ export default async function UsagePage({ searchParams }: UsagePageProperties): 
     // reads `/api/usage` in the browser and refreshes the page when the read
     // answers, which then finds it in the cache.
     const snapshot = peekUsageTelemetry(selection);
-    const [traceResult, fleetView, mcpInventory] = await Promise.all([
+    const [traceResult, fleetView, mcpInventory, changeAttribution] = await Promise.all([
         selectedSpanId === undefined ? Promise.resolve(undefined) : loadOpenLITTrace(selectedSpanId),
         renderFleetView(state, config ?? null),
         // The MCP inventory renders inside the historical metrics, so a pending
         // page has nowhere to show it.
-        snapshot === null ? Promise.resolve(undefined) : loadUsageMcpInventory(config ?? null)
+        snapshot === null ? Promise.resolve(undefined) : loadUsageMcpInventory(config ?? null),
+        snapshot === null ? Promise.resolve(undefined) : loadFleetChangeAttribution(state, config ?? null)
     ]);
     const traceLookup = traceResult === undefined ? undefined : usageTraceLookup(traceResult);
 
@@ -625,7 +711,8 @@ export default async function UsagePage({ searchParams }: UsagePageProperties): 
                 metrics: snapshot.data.metrics,
                 filterOptions: snapshot.data.filterOptions,
                 traceList: snapshot.data.traceList,
-                mcpInventory
+                mcpInventory,
+                ...(changeAttribution !== undefined && { changeAttribution })
             }),
             selection,
             fleetView,
@@ -936,6 +1023,7 @@ async function readSessionScope(state: ReturnType<typeof usageViewStateFromSearc
                           includeItems: true,
                           itemsLimit: viewState.itemsLimit,
                           itemsOffset: viewState.itemsOffset,
+                          ...(viewState.changesOffset !== undefined && { changesOffset: viewState.changesOffset }),
                           ...(viewState.threadId !== undefined && {
                               threadId: viewState.threadId
                           })

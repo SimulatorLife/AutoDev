@@ -320,3 +320,47 @@ test("SessionDiagnosticsView renders ACP pin provider/model attribution directly
     const requests = render("requests", undefined, pinnedReport);
     assert.match(requests, />acp-pin</u);
 });
+
+test("child session overview identifies the exact worker model instead of the native parent model", () => {
+    const base = sessionDiagnosticsReport();
+    const child = {
+        sessionId: "child-worker-e9785d93",
+        parentSessionId: "native:chatgpt:aaaaaaaaaaaaaaaaaaaaaaaa",
+        acpSessionId: "minimax-session",
+        role: "worker",
+        provider: "minimax",
+        model: "MiniMax-M3",
+        servedModel: "MiniMax-M3.1-Flash",
+        reasoningEffort: null,
+        transport: "acp" as const,
+        cwd: "/repo",
+        createdAt: "2026-11-27T10:00:00.000Z",
+        updatedAt: "2026-11-27T10:00:05.000Z",
+        closedAt: null
+    };
+    const report = {
+        ...base,
+        requestedId: child.sessionId,
+        acpPins: [
+            { ...child, sessionId: "child-sibling", model: "other-model", servedModel: "other-model" },
+            child
+        ],
+        nativeSession: {
+            startedAt: null,
+            lastObservedAt: child.updatedAt,
+            endedAt: null,
+            model: null,
+            workspace: "repo"
+        }
+    };
+    const markup = render("overview", undefined, report);
+    const header = markup.split("Parent native session")[0]!;
+    assert.match(header, />Worker provider</u);
+    assert.match(header, />minimax</u);
+    assert.match(header, />Allocated model</u);
+    assert.match(header, />MiniMax-M3</u);
+    assert.match(header, />Provider-confirmed model</u);
+    assert.match(header, />MiniMax-M3\.1-Flash</u);
+    assert.doesNotMatch(header, /other-model/u);
+    assert.match(markup, /Parent native session/u);
+});

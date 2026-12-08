@@ -51,6 +51,7 @@ import {
 import { withXacpxLaunchEnvironment } from "../src/xacpx/mcp-launch-environment.ts";
 import type { XacpxTaskRecord } from "../src/xacpx/orchestration-contracts.ts";
 import { startXacpxOrchestrationIpcServer } from "../src/xacpx/orchestration-ipc.ts";
+import { AcpPinLedgerPublisher, acpPinsFile } from "../src/xacpx/pin-ledger.ts";
 import { issueTestDelegationContext } from "./support/xacpx-ipc.ts";
 
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
@@ -2621,8 +2622,11 @@ test("confirmAcpSessionAllocation decomposes Antigravity compound models and map
             ])
         }
     ];
+    const minimaxHome = mkdtempSync(path.join(tmpdir(), "autodev-minimax-pin-"));
+    const minimaxLedger = new AcpPinLedgerPublisher(acpPinsFile(minimaxHome));
     const minimaxManager = new XacpxSessionManager({
         policy: minimaxPolicy,
+        pinLedger: minimaxLedger,
         acpTransportFactory: () => ({
             target: new AgentApp({ name: "minimax-encoded-fixture" })
                 .onRequest(AGENT_METHODS.initialize, async () => ({ protocolVersion: PROTOCOL_VERSION }))
@@ -2655,8 +2659,14 @@ test("confirmAcpSessionAllocation decomposes Antigravity compound models and map
         });
         assert.equal(turnResult.outputText, "PONG");
         assert.deepEqual(minimaxConfigSets, [["model", encoded(minimaxCandidateModel, "thinking")]]);
+        const pin = minimaxLedger.snapshot().pins.find((entry) => entry.sessionId === "minimax-encoded-child");
+        assert.equal(pin?.model, minimaxCandidateModel);
+        assert.equal(pin?.servedModel, minimaxCandidateModel);
+        const persisted = JSON.parse(readFileSync(acpPinsFile(minimaxHome), "utf8"));
+        assert.equal(persisted.pins[0]?.servedModel, minimaxCandidateModel);
     } finally {
         await minimaxManager.closeAllSessions();
+        rmSync(minimaxHome, { recursive: true, force: true });
         COOLDOWNS.clear("minimax");
     }
 });

@@ -236,6 +236,7 @@ export const RUNTIME_MODULES = [
     "runtime/src/config/render-chatgpt-supergateway.ts",
     "runtime/src/config/render-execution-contract.ts",
     "runtime/src/telemetry/index.ts",
+    "runtime/src/telemetry/change-attribution-ledger.ts",
     "runtime/src/telemetry/github-metrics.ts",
     "runtime/src/telemetry/provider-phases.ts",
     "runtime/src/telemetry/tracer-provider.ts",

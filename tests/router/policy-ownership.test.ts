@@ -43,7 +43,7 @@ function runNode(
 test("importing the routing policy does not require a routing configuration", () => {
     const directory = mkdtempSync(path.join(tmpdir(), "autodev-routing-import-"));
     try {
-        const missing = path.join(directory, "absent-model-routing.json");
+        const missing = path.join(directory, "absent-providers.jsonc");
         const result = runNode(
             [
                 'import { loadRoutingConfig, RoutingPolicy } from "./runtime/src/router/routing.ts";',

@@ -32,10 +32,9 @@ const counts = (record: unknown): string =>
 const providers: Record<string, RouterProviderRuntimeStatus> = body.providers ?? {};
 const enabledOrchestratorProviders =
     routing.enabledOrchestratorProviders ?? Object.keys(providers).filter((p) => providers[p]?.orchestratorEnabled !== false);
-const disabledOrchestratorProviders =
-    routing.disabledOrchestratorProviders ?? Object.keys(providers).filter((p) => providers[p]?.orchestratorEnabled === false);
+const disabledOrchestratorProviders = Object.keys(providers).filter((p) => providers[p]?.orchestratorEnabled === false);
 const enabledSubagentProviders = routing.enabledSubagentProviders ?? Object.keys(providers).filter((p) => providers[p]?.subagentEnabled !== false);
-const disabledSubagentProviders = routing.disabledSubagentProviders ?? Object.keys(providers).filter((p) => providers[p]?.subagentEnabled === false);
+const disabledSubagentProviders = Object.keys(providers).filter((p) => providers[p]?.subagentEnabled === false);
 
 writeLine("");
 writeLine(

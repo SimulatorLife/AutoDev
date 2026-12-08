@@ -112,8 +112,8 @@ export function restoreProviderTelemetrySection(
 export interface RouterPersistenceSnapshot {
     schema: string;
     updatedAt: string;
-    disabledOrchestratorProviders?: string[] | undefined;
-    disabledSubagentProviders?: string[] | undefined;
+    roleAssignments?: Record<string, unknown> | undefined;
+    disabledProviders?: string[] | undefined;
     disabledModels?: string[] | undefined;
     providerTelemetry?: Record<string, unknown> | undefined;
     providerModelDiscovery?: unknown;

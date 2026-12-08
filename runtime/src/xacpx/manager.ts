@@ -42,7 +42,7 @@ import {
     SIGN_IN_REQUIRED_FAILURE_CLASS
 } from "@simulatorlife/autodev-core";
 import { isPathWithin } from "@simulatorlife/autodev-data/files";
-import { selectMcodeModelValue } from "@simulatorlife/autodev-runtime/acp/mcode-model-value";
+import { parseMcodeModelValue, selectMcodeModelValue } from "@simulatorlife/autodev-runtime/acp/mcode-model-value";
 import { type AcpProviderLaunchSpec, buildAcpProviderLaunchSpec } from "@simulatorlife/autodev-runtime/acp/provider-profiles";
 import { agentActivity, type AgentActivityTracker } from "@simulatorlife/autodev-runtime/agents";
 import { evaluateOrchestratorToolCall } from "@simulatorlife/autodev-runtime/agents/orchestrator-policy";
@@ -1177,7 +1177,7 @@ configuration confirms no model, and the served model stays unknown.
 export function confirmedAcpModel(options: readonly SessionConfigOption[] | null | undefined): string | null {
     const option = findAcpModelOption(options);
     if (option?.type !== "select") return null;
-    return option.currentValue;
+    return parseMcodeModelValue(option.currentValue)?.model ?? option.currentValue;
 }
 
 /**
@@ -1989,7 +1989,7 @@ export class XacpxSessionManager {
                     signal.throwIfAborted();
                 }
                 this.liveSessions.set(request.sessionId, handle);
-                this.pinLedger?.recordAcpSession(request.sessionId, handle.acpSessionId);
+                this.pinLedger?.recordAcpSession(request.sessionId, handle.acpSessionId, handle.servedModel);
             }
             isExecutorStarted = true;
             recordLaunch("started", plan.session);

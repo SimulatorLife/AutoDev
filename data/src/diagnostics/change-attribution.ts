@@ -14,6 +14,8 @@ import path from "node:path";
 
 import {
     type AggregateLineMeasurementStatus,
+    CHANGE_ATTRIBUTION_CAPTURED_PATHS,
+    CHANGE_ATTRIBUTION_KNOWN_GAPS,
     CHANGE_ATTRIBUTION_PAGE_DEFAULT,
     CHANGE_ATTRIBUTION_PAGE_LIMIT,
     CHANGE_ATTRIBUTION_REPORT_SCHEMA,
@@ -37,13 +39,6 @@ const LEDGER_ROTATED_FILENAME = "change-attribution.1.jsonl";
 const MAX_LEDGER_READ_BYTES = 16 * 1024 * 1024;
 const MAX_PARSED_RECORDS = 50_000;
 const MAX_BREAKDOWN_ROWS = 64;
-
-const DEFAULT_CAPTURED_PATHS = [
-    "mcp_filesystem (write_file, edit_file, append_file, create_directory, move_file, copy_file)",
-    "mcp_commands (git_commit, lint_fix, format_fix, install_dependencies)"
-] as const;
-
-const KNOWN_COVERAGE_GAPS = ["direct_shell_outside_mcp_gateway"] as const;
 
 interface LedgerReadResult {
     readonly status: "observed" | "partial" | "unavailable";
@@ -94,6 +89,15 @@ export function readChangeAttributionLedger(codexHome: string): LedgerReadResult
             records: [],
             truncated: false,
             extraGaps: ["change_attribution_ledger_unreadable"]
+        };
+    }
+
+    if (current.status === "missing" && rotated.status === "missing") {
+        return {
+            status: "unavailable",
+            records: [],
+            truncated: false,
+            extraGaps: ["change_attribution_ledger_missing"]
         };
     }
 
@@ -172,10 +176,10 @@ export interface ChangeAttributionQuery {
     readonly delegatedTaskIds?: readonly string[] | undefined;
     readonly taskWindow?: ChangeAttributionTaskWindow | undefined;
     readonly goalId?: string | null | undefined;
-    readonly workspace?: string | null | undefined;
-    readonly role?: string | null | undefined;
-    readonly provider?: string | null | undefined;
-    readonly model?: string | null | undefined;
+    readonly workspace?: string | readonly string[] | null | undefined;
+    readonly role?: string | readonly string[] | null | undefined;
+    readonly provider?: string | readonly string[] | null | undefined;
+    readonly model?: string | readonly string[] | null | undefined;
     readonly since?: string | null | undefined;
     readonly until?: string | null | undefined;
     readonly limit?: number | undefined;
@@ -185,6 +189,19 @@ export interface ChangeAttributionQuery {
 interface MatchedRecord {
     readonly record: ChangeAttributionLedgerRecord;
     readonly relation: ChangeAttributionScopeRelation;
+}
+
+function parseFiniteTimestamp(value: string | null | undefined): number | null {
+    if (!value) return null;
+    const ms = Date.parse(value);
+    return Number.isFinite(ms) ? ms : null;
+}
+
+function normalizeFilterValues(value: string | readonly string[] | null | undefined): ReadonlySet<string> | null {
+    if (value === null || value === undefined) return null;
+    const entries = typeof value === "string" ? [value] : value;
+    const normalized = entries.map((entry) => entry.trim()).filter((entry) => entry.length > 0);
+    return normalized.length > 0 ? new Set(normalized) : null;
 }
 
 function isTimestampWithin(timestamp: string, sinceMs: number | null, untilMs: number | null): boolean {
@@ -198,38 +215,43 @@ function isTimestampWithin(timestamp: string, sinceMs: number | null, untilMs: n
 function matchesCommonFilters(
     record: ChangeAttributionLedgerRecord,
     filters: {
-        readonly workspace: string | null;
-        readonly role: string | null;
-        readonly provider: string | null;
-        readonly model: string | null;
+        readonly workspace: ReadonlySet<string> | null;
+        readonly role: ReadonlySet<string> | null;
+        readonly provider: ReadonlySet<string> | null;
+        readonly model: ReadonlySet<string> | null;
+        readonly goalId: string | null;
         readonly sinceMs: number | null;
         readonly untilMs: number | null;
     }
 ): boolean {
     if (!isTimestampWithin(record.timestamp, filters.sinceMs, filters.untilMs)) return false;
-    if (filters.workspace && record.workspaceKey !== filters.workspace) return false;
+    if (filters.goalId && record.goalId !== filters.goalId) return false;
+    if (filters.workspace && (!record.workspaceKey || !filters.workspace.has(record.workspaceKey))) return false;
     if (filters.role) {
         const effectiveRole = record.kind === "git_commit" ? (record.commitActorRole ?? record.role) : record.role;
-        if (effectiveRole !== filters.role) return false;
+        if (!effectiveRole || !filters.role.has(effectiveRole)) return false;
     }
     if (filters.provider) {
         const effectiveProvider = record.kind === "git_commit" ? (record.commitActorProvider ?? record.provider) : record.provider;
-        if (effectiveProvider !== filters.provider) return false;
+        if (!effectiveProvider || !filters.provider.has(effectiveProvider)) return false;
     }
-    if (filters.model && record.model !== filters.model) return false;
+    if (filters.model && (!record.model || !filters.model.has(record.model))) return false;
     return true;
 }
 
 function resolveScopeRelation(record: ChangeAttributionLedgerRecord, query: ChangeAttributionQuery): ChangeAttributionScopeRelation | null {
     if (query.taskWindow) {
         const win = query.taskWindow;
-        const startMs = win.startedAt ? Date.parse(win.startedAt) : null;
-        const endMs = win.endedAt ? Date.parse(win.endedAt) : null;
+        const startMs = parseFiniteTimestamp(win.startedAt);
+        const endMs = parseFiniteTimestamp(win.endedAt);
         const descendantSessions = new Set(win.descendantSessionIds ?? []);
         const descendantTasks = new Set(win.descendantTaskIds ?? []);
 
-        if (record.taskId && record.taskId === win.taskId) return "direct";
-        if (record.taskId && descendantTasks.has(record.taskId)) return "delegated";
+        if (record.taskId) {
+            if (record.taskId === win.taskId) return "direct";
+            if (descendantTasks.has(record.taskId)) return "delegated";
+            return null;
+        }
         if (record.sessionId && record.sessionId === win.workerSession && isTimestampWithin(record.timestamp, startMs, endMs)) {
             return "direct";
         }
@@ -660,8 +682,8 @@ export function queryChangeAttribution(query: ChangeAttributionQuery): SessionCh
 
     const coverage: ChangeAttributionCoverage = {
         status: ledger.status,
-        capturedPaths: [...DEFAULT_CAPTURED_PATHS],
-        gaps: [...KNOWN_COVERAGE_GAPS, ...ledger.extraGaps],
+        capturedPaths: [...CHANGE_ATTRIBUTION_CAPTURED_PATHS],
+        gaps: [...CHANGE_ATTRIBUTION_KNOWN_GAPS, ...ledger.extraGaps],
         observedAt,
         truncated: ledger.truncated
     };
@@ -677,15 +699,14 @@ export function queryChangeAttribution(query: ChangeAttributionQuery): SessionCh
         };
     }
 
-    const sinceMs = query.since ? Date.parse(query.since) : null;
-    const untilMs = query.until ? Date.parse(query.until) : null;
     const commonFilters = {
-        workspace: query.workspace?.trim() || null,
-        role: query.role?.trim() || null,
-        provider: query.provider?.trim() || null,
-        model: query.model?.trim() || null,
-        sinceMs: sinceMs !== null && Number.isFinite(sinceMs) ? sinceMs : null,
-        untilMs: untilMs !== null && Number.isFinite(untilMs) ? untilMs : null
+        workspace: normalizeFilterValues(query.workspace),
+        role: normalizeFilterValues(query.role),
+        provider: normalizeFilterValues(query.provider),
+        model: normalizeFilterValues(query.model),
+        goalId: query.goalId?.trim() || null,
+        sinceMs: parseFiniteTimestamp(query.since),
+        untilMs: parseFiniteTimestamp(query.until)
     };
 
     const matched: MatchedRecord[] = [];

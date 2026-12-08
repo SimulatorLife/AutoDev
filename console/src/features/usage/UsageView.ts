@@ -4,6 +4,7 @@ import {
     type McpServerResource,
     type ObservationSignalId,
     type RuleSyncValidationIssue,
+    type SessionChangeAttributionReport,
     USAGE_VARIABLE_IDS,
     type UsageActiveSessions,
     type UsageAgentLaunchMetrics,
@@ -43,6 +44,7 @@ import { FIELD_GROUP_CLASS, TEXT_CONTROL_CLASS } from "../../components/ui/field
 import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
 import { ACTION_LINK_CLASS, MONO_ID_LINK_CLASS, MUTED_BODY_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
 import { McpNativeTaskEvidence, mcpNativeTasksSummaryLabel } from "../mcps/runtime-evidence.ts";
+import { ChangeAttributionPanel } from "./ChangeAttributionPanel.ts";
 import { UsageFreshnessControls, type UsageFreshnessProperties } from "./UsageFreshnessControls.ts";
 
 /**
@@ -108,6 +110,13 @@ export interface UsageViewProperties {
   rather than an empty server list.
   */
     readonly mcpInventory?: UsageMcpInventory | undefined;
+    readonly changeAttribution?:
+        | {
+              readonly report: SessionChangeAttributionReport | null;
+              readonly unavailableMessage?: string | null;
+              readonly pageHrefFor?: ((offset: number) => string) | undefined;
+          }
+        | undefined;
     /**
   Observation/freshness metadata and live auto-refresh configuration.
   */
@@ -2011,7 +2020,12 @@ function renderMcpToolActivity(metrics: UsageMetricsData, mcpInventory: UsageMcp
     return React.createElement(React.Fragment, null, heading, summary, toolChart, servers);
 }
 
-function renderHistoricalMetrics(metrics: UsageMetricsData, mcpInventory: UsageMcpInventory | undefined): React.JSX.Element {
+function renderHistoricalMetrics(
+    metrics: UsageMetricsData,
+    mcpInventory: UsageMcpInventory | undefined,
+    changeAttribution?: UsageViewProperties["changeAttribution"],
+    selection?: UsageFilterSelection
+): React.JSX.Element {
     const requestSummary = usageRequestSummary(metrics);
     const latencySummary = usageAttemptLatencySummary(metrics);
     const requestCharts = usageRequestBreakdownCharts(metrics);
@@ -2021,6 +2035,18 @@ function renderHistoricalMetrics(metrics: UsageMetricsData, mcpInventory: UsageM
     const mcpActivity = renderMcpToolActivity(metrics, mcpInventory);
     const agentLaunches = renderAgentLaunchMetrics(metrics.agentLaunches);
     const gitChanges = renderGitChangeMetrics(metrics.gitChanges);
+    const fileAttribution =
+        changeAttribution === undefined
+            ? null
+            : React.createElement(ChangeAttributionPanel, {
+                  report: changeAttribution.report,
+                  unavailableMessage: changeAttribution.unavailableMessage,
+                  showLineageBreakdown: false,
+                  showEvidenceTable: true,
+                  pageHrefFor: changeAttribution.pageHrefFor,
+                  range: selection?.range ?? "24H",
+                  ...(selection?.range === "CUSTOM" && { customRange: selection.customRange })
+              });
     return React.createElement(
         React.Fragment,
         null,
@@ -2032,7 +2058,8 @@ function renderHistoricalMetrics(metrics: UsageMetricsData, mcpInventory: UsageM
         skillActivity,
         mcpActivity,
         agentLaunches,
-        gitChanges
+        gitChanges,
+        fileAttribution
     );
 }
 
@@ -2231,12 +2258,13 @@ function renderUsageBody({
     executionView,
     fleetView,
     mcpInventory,
+    changeAttribution,
     metrics,
     selection,
     sessionView,
     traceList,
     traceLookup
-}: UsageBodyProperties): React.ReactNode {
+}: UsageBodyProperties & { readonly changeAttribution?: UsageViewProperties["changeAttribution"] }): React.ReactNode {
     if (isDetailScoped) return executionScope ? executionView : sessionView;
 
     const traceDetail = !isActiveSessions && traceLookup ? renderTraceLookup(traceLookup, selection) : null;
@@ -2244,7 +2272,12 @@ function renderUsageBody({
     const history =
         isActiveSessions || metrics === undefined
             ? null
-            : React.createElement(React.Fragment, null, renderHistoricalMetrics(metrics, mcpInventory), renderRecentAttempts(traceList, selection));
+            : React.createElement(
+                  React.Fragment,
+                  null,
+                  renderHistoricalMetrics(metrics, mcpInventory, changeAttribution, selection),
+                  renderRecentAttempts(traceList, selection)
+              );
 
     return React.createElement(React.Fragment, null, fleetView, traceDetail, activeSessionView, history);
 }
@@ -2263,6 +2296,7 @@ export function UsageView({
     executionView,
     fleetView,
     mcpInventory,
+    changeAttribution,
     freshness
 }: UsageViewProperties): React.JSX.Element {
     const selectedValues = selection.values;
@@ -2299,6 +2333,7 @@ export function UsageView({
         executionView,
         fleetView,
         mcpInventory,
+        changeAttribution,
         metrics,
         selection,
         sessionView,

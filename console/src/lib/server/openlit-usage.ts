@@ -171,6 +171,52 @@ export function usageSelectionFromSearchParameters(searchParameters: UsageSearch
     return { range: presetRange, values, customRange };
 }
 
+const DATE_ONLY_PATTERN = /^\d{4}-\d{2}-\d{2}$/u;
+const PRESET_WINDOW_MS: Readonly<Record<Exclude<UsageHistoricalTimeRange, "CUSTOM">, number>> = {
+    "24H": 24 * 60 * 60 * 1000,
+    "7D": 7 * 24 * 60 * 60 * 1000,
+    "1M": 30 * 24 * 60 * 60 * 1000,
+    "3M": 90 * 24 * 60 * 60 * 1000
+};
+
+/**
+Resolve a historical Usage selection into inclusive ISO-8601 `since`/`until`
+bounds for file-change and commit attribution reads.
+
+Preset ranges (`24H`, `7D`, `1M`, `3M`) anchor on `now` rather than reusing the
+hidden default `customRange`. Custom date-only bounds expand `startDate` to
+UTC start-of-day and `endDate` to UTC end-of-day so events on the end date are
+included.
+*/
+export function changeAttributionWindowForSelection(
+    selection: UsageFilterSelection,
+    now = new Date()
+): { readonly since?: string | undefined; readonly until?: string | undefined } {
+    if (selection.range === "ACTIVE_SESSIONS") return {};
+    if (selection.range === "CUSTOM") {
+        const startRaw = selection.customRange.startDate.trim();
+        const endRaw = selection.customRange.endDate.trim();
+        const sinceNormalized = DATE_ONLY_PATTERN.test(startRaw) ? `${startRaw}T00:00:00.000Z` : startRaw;
+        const untilNormalized = DATE_ONLY_PATTERN.test(endRaw) ? `${endRaw}T23:59:59.999Z` : endRaw;
+        const sinceMs = Date.parse(sinceNormalized);
+        const untilMs = Date.parse(untilNormalized);
+        const since = Number.isFinite(sinceMs) ? new Date(sinceMs).toISOString() : undefined;
+        const until = Number.isFinite(untilMs) ? new Date(untilMs).toISOString() : undefined;
+        if (since !== undefined && until !== undefined && sinceMs > untilMs) {
+            return { since: until, until: since };
+        }
+        return {
+            ...(since !== undefined && { since }),
+            ...(until !== undefined && { until })
+        };
+    }
+    const windowMs = PRESET_WINDOW_MS[selection.range];
+    return {
+        since: new Date(now.getTime() - windowMs).toISOString(),
+        until: now.toISOString()
+    };
+}
+
 function calendarDate(now: Date, daysBefore: number): string {
     const date = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - daysBefore));
     return date.toISOString().slice(0, 10);
@@ -188,7 +234,7 @@ type UsageFleetView = "overview" | "sessions" | "hooks";
 /**
 The session-scoped Usage tabs.
 */
-type UsageSessionTab = "overview" | "threads" | "failures" | "requests" | "spans";
+type UsageSessionTab = "overview" | "changes" | "threads" | "failures" | "requests" | "spans";
 
 /**
 Everything the Usage page reads out of its own URL.
@@ -217,13 +263,14 @@ export interface UsageViewState {
     readonly eventsLimit: 50 | 100;
     readonly itemsOffset: number;
     readonly itemsLimit: 50 | 100;
+    readonly changesOffset: number;
     readonly threadId: string | undefined;
     readonly failureCategory: ToolFailureCategory | undefined;
     readonly hooksSinceDays: 1 | 7 | 30;
 }
 
 const FLEET_VIEWS = new Set<UsageFleetView>(["overview", "sessions", "hooks"]);
-const SESSION_TABS = new Set<UsageSessionTab>(["overview", "threads", "failures", "requests", "spans"]);
+const SESSION_TABS = new Set<UsageSessionTab>(["overview", "changes", "threads", "failures", "requests", "spans"]);
 const SPAN_LIMITS = [50, 100, 200] as const;
 const SMALL_PAGE_LIMITS = [50, 100] as const;
 const HOOK_WINDOWS = [1, 7, 30] as const;
@@ -271,6 +318,7 @@ export function usageViewStateFromSearchParameters(searchParameters: UsageSearch
         eventsLimit: oneOf(first(searchParameters.eventsLimit), SMALL_PAGE_LIMITS, 50),
         itemsOffset: offsetValue(first(searchParameters.itemsOffset)),
         itemsLimit: oneOf(first(searchParameters.itemsLimit), SMALL_PAGE_LIMITS, 50),
+        changesOffset: offsetValue(first(searchParameters.changesOffset)),
         threadId,
         failureCategory: isToolFailureCategory(rawFailureCategory) ? rawFailureCategory : undefined,
         hooksSinceDays: oneOf(first(searchParameters.hooksSinceDays), HOOK_WINDOWS, 7)

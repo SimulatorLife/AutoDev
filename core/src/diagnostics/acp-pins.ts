@@ -15,6 +15,8 @@ export const acpPinRecordSchema = z.object({
     role: z.string().min(1).max(128),
     provider: z.string().min(1).max(128),
     model: z.string().min(1).max(256),
+    // The provider-confirmed identity is distinct from the Router's allocation.
+    servedModel: z.string().min(1).max(256).nullable().optional(),
     reasoningEffort: z.string().min(1).max(64).nullable(),
     transport: z.enum(["acp", "opencli"]),
     cwd: z.string().min(1).max(1024),

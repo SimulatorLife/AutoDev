@@ -6,11 +6,11 @@
 >
 > **Last reviewed:** 2026-12-07 (ChatGPT web session registration, durable diagnostics-only identity verification, non-truncating native session evidence, unified XACPX/ACP/goal/Router lineage, direct MCP + delegated child usage views, and live installed-system qualification across two independent ordinary non-`/goal` ChatGPT conversations are complete).
 
-## Minimal provider registry and dynamic model routing — qualification pending
+## Minimal provider registry and dynamic model routing — implemented
 
 Target: [role-oriented execution and provider routing](autodev-console-target-state.md#role-oriented-execution-and-provider-routing).
 
-The source refactor replaces `config/model-routing.json` with `config/providers.jsonc`, removes shipped model/tier assignments and model-name matchers, and routes unset operator preferences through discovery. The registry is strict JSONC; Runtime owns dynamic preferences, provider-qualified identity, quota-aware allocation and eligibility, and Console controls include explicit Auto selections. Legacy migration preserves existing explicit overrides, rejects unrepresentable custom configuration without deleting it, and validates the shipped symlink target and retry digest. Focused routing, migration, discovery and console checks have passed in worker validation; independent typecheck passed with changed concurrent inputs. Full repository test and lint validation remains unsuccessful, and the confined production build cannot read the host environment file or bind the required build port. The running legacy gateway still needs a temporary untracked copy of the old registry until an authorized host reinstall/cutover. Remove that copy after verifying the new gateway uses `providers.jsonc`; then qualify live admission, discovery and preserved operator preferences. This is not yet a completed installed-system migration.
+`config/providers.jsonc` is the sole provider registry (symlinked at `~/.codex/providers.jsonc`), with no shipped model/tier assignments or model-name matchers and unset operator preferences routing through discovery. Runtime owns dynamic preferences, provider-qualified identity, quota-aware allocation and eligibility in canonical `codex-router-state.json`, and Console controls include explicit Auto selections. `config/model-routing.json`, the transitional `routing-migration` shim, and the legacy `disabledOrchestratorProviders`/`disabledSubagentProviders` persistence fallback have been removed (`.codex/codex-model-routing.json` is cleaned up via `OBSOLETE_PATHS`), and the live Router serves `config/providers.jsonc` directly with canonical `codex-router-state.json`.
 
 ## Consumer independence and public onboarding — implemented
 

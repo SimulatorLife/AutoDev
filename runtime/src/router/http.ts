@@ -299,8 +299,6 @@ COOLDOWNS.setRuntime({
 
 const ROUTING_POLICY_PERSISTENCE_SECTIONS = new Set([
     "roleAssignments",
-    "disabledOrchestratorProviders",
-    "disabledSubagentProviders",
     "disabledProviders",
     "disabledModels",
     "disabledAgentRoles",

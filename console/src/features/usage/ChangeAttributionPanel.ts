@@ -1,0 +1,347 @@
+/**
+Shared file-change and commit attribution panel for Usage, Session, Task, and Goal views.
+
+Renders source-confirmed commit counts, distinct files touched/changed,
+added/modified/deleted/renamed breakdowns, available line-change totals with
+explicit partial/unavailable/not-observed semantics, committed vs uncommitted
+summaries, direct vs inclusive/delegated lineage, and bounded paginated evidence.
+*/
+
+import {
+    type ChangeAttributionEvidenceItem,
+    type ChangeAttributionScopeCounts,
+    type SessionChangeAttributionReport,
+    type UsageCustomRange
+} from "@simulatorlife/autodev-core";
+import { type ColumnDef } from "@tanstack/react-table";
+import React from "react";
+
+import { StatCard } from "../../components/cards/StatCard.ts";
+import { CALLOUT_WARNING_CLASS } from "../../components/layout/Callout.ts";
+import { SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
+import { LIST_PANEL_CLASS } from "../../components/layout/Panel.ts";
+import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
+import { Pagination } from "../../components/navigation/Pagination.ts";
+import { StatGrid } from "../../components/panels/DetailGrid.ts";
+import { NOT_OBSERVED_LABEL } from "../../components/status/StatusBadge.ts";
+import { Tag } from "../../components/status/Tag.ts";
+import { DataTable, type DataTableFeatures } from "../../components/tables/DataTable.ts";
+import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
+import { ACTION_LINK_CLASS, MUTED_BODY_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
+
+const COUNT_FORMATTER = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
+const PANEL_STACK_CLASS = "flex flex-col gap-3";
+const MONO_XS_CLASS = "font-mono text-xs";
+
+export interface ChangeAttributionPanelProperties {
+    readonly report: SessionChangeAttributionReport | null;
+    readonly title?: string | undefined;
+    readonly unavailableMessage?: string | null | undefined;
+    readonly showLineageBreakdown?: boolean | undefined;
+    readonly showEvidenceTable?: boolean | undefined;
+    readonly pageHrefFor?: ((offset: number) => string) | undefined;
+    readonly range?: string | undefined;
+    readonly customRange?: UsageCustomRange | undefined;
+}
+
+function formatCount(value: number): string {
+    return COUNT_FORMATTER.format(value);
+}
+
+function formatLineTotals(counts: ChangeAttributionScopeCounts): { readonly value: string; readonly detail: string } {
+    if (counts.lineMeasurementStatus === "complete" && counts.linesAdded !== null && counts.linesRemoved !== null) {
+        return {
+            value: `+${formatCount(counts.linesAdded)} / -${formatCount(counts.linesRemoved)}`,
+            detail: "Complete text line measurement"
+        };
+    }
+    if (counts.lineMeasurementStatus === "partial") {
+        return {
+            value: "Unavailable (partial)",
+            detail: "Includes binary or unmeasurable diff; file and commit counts remain exact"
+        };
+    }
+    if (counts.lineMeasurementStatus === "unavailable") {
+        return {
+            value: "Unavailable",
+            detail: "Binary or unmeasurable changes only"
+        };
+    }
+    return {
+        value: NOT_OBSERVED_LABEL,
+        detail: "No line-changing mutations observed"
+    };
+}
+
+function formatItemLines(item: ChangeAttributionEvidenceItem): string {
+    if (item.lineStatus === "measured" && item.linesAdded !== null && item.linesRemoved !== null) {
+        return `+${formatCount(item.linesAdded)} / -${formatCount(item.linesRemoved)}`;
+    }
+    if (item.lineStatus === "binary") return "Binary";
+    return "Unavailable";
+}
+
+function lineageHref(range: string, customRange: UsageCustomRange | undefined, key: "taskId" | "sessionId", value: string): string {
+    const parameters = new URLSearchParams({ range, [key]: value });
+    if (range === "CUSTOM" && customRange) {
+        parameters.set("startDate", customRange.startDate);
+        parameters.set("endDate", customRange.endDate);
+    }
+    return `/usage?${parameters.toString()}`;
+}
+
+function renderScopeSummaryRow(label: string, counts: ChangeAttributionScopeCounts): React.JSX.Element {
+    const lines = formatLineTotals(counts);
+    const commitsText = `${formatCount(counts.commits)} commits`;
+    const filesText = `${formatCount(counts.distinctFilesTouched)} distinct files`;
+    const eventsText = `${formatCount(counts.mutationEvents)} events`;
+    const commitSplitText = `Committed: ${formatCount(counts.committedFilesChanged)} · Uncommitted: ${formatCount(counts.uncommittedFilesTouched)}`;
+    const metrics = React.createElement(
+        "div",
+        { className: "flex flex-wrap items-center gap-3 text-fg-secondary" },
+        React.createElement("span", null, commitsText),
+        React.createElement("span", null, filesText),
+        React.createElement("span", null, eventsText),
+        React.createElement("span", null, `Lines: ${lines.value}`),
+        React.createElement("span", null, commitSplitText)
+    );
+    return React.createElement(
+        "div",
+        {
+            key: label,
+            className: "flex flex-wrap items-center justify-between gap-2 rounded border border-border px-3 py-2 text-xs"
+        },
+        React.createElement("span", { className: "font-medium text-fg" }, label),
+        metrics
+    );
+}
+
+function buildEvidenceColumns(
+    range: string,
+    customRange: UsageCustomRange | undefined
+): ColumnDef<DataTableFeatures, ChangeAttributionEvidenceItem, unknown>[] {
+    return [
+        {
+            id: "timestamp",
+            header: "Time",
+            cell: ({ row }) => React.createElement(InstantDisplay, { value: row.original.timestamp })
+        },
+        {
+            id: "scope",
+            header: "Scope",
+            cell: ({ row }) => React.createElement(Tag, null, row.original.scopeRelation === "delegated" ? "Delegated" : "Direct")
+        },
+        {
+            id: "operation",
+            header: "Operation",
+            cell: ({ row }) => React.createElement("span", { className: MONO_XS_CLASS }, row.original.operation)
+        },
+        {
+            id: "target",
+            header: "File / Commit",
+            cell: ({ row }) => {
+                const item = row.original;
+                if (item.kind === "git_commit") {
+                    const sha = item.commitSha ? item.commitSha.slice(0, 12) : NOT_OBSERVED_LABEL;
+                    const filesLabel = item.filesChanged === null ? "" : ` (${formatCount(item.filesChanged)} files)`;
+                    return React.createElement("span", { className: MONO_XS_CLASS }, `${sha}${filesLabel}`);
+                }
+                const target =
+                    item.previousPath && item.path
+                        ? `${item.previousPath} -> ${item.path}`
+                        : (item.path ?? NOT_OBSERVED_LABEL);
+                return React.createElement("span", { className: `${MONO_XS_CLASS} break-all` }, target);
+            }
+        },
+        {
+            id: "lines",
+            header: "Lines",
+            cell: ({ row }) => React.createElement("span", { className: MONO_XS_CLASS }, formatItemLines(row.original))
+        },
+        {
+            id: "actor",
+            header: "Actor",
+            cell: ({ row }) => {
+                const item = row.original;
+                const role = item.commitActorRole ?? item.role ?? NOT_OBSERVED_LABEL;
+                const provider = item.commitActorProvider ?? item.provider;
+                const parts = [role, provider, item.model].filter((part): part is string => Boolean(part));
+                return React.createElement("span", { className: "text-xs" }, parts.join(" · "));
+            }
+        },
+        {
+            id: "source",
+            header: "Tool",
+            cell: ({ row }) => React.createElement("span", { className: MONO_XS_CLASS }, row.original.tool)
+        },
+        {
+            id: "lineage",
+            header: "Lineage",
+            cell: ({ row }) => {
+                const item = row.original;
+                if (item.taskId) {
+                    return React.createElement(
+                        NavigationLink,
+                        {
+                            href: lineageHref(range, customRange, "taskId", item.taskId),
+                            className: ACTION_LINK_CLASS
+                        },
+                        `Task ${item.taskId.slice(0, 10)}`
+                    );
+                }
+                if (item.sessionId) {
+                    return React.createElement(
+                        NavigationLink,
+                        {
+                            href: lineageHref(range, customRange, "sessionId", item.sessionId),
+                            className: ACTION_LINK_CLASS
+                        },
+                        item.sessionId.length > 18 ? `${item.sessionId.slice(0, 18)}…` : item.sessionId
+                    );
+                }
+                return React.createElement("span", { className: MUTED_META_CLASS }, NOT_OBSERVED_LABEL);
+            }
+        }
+    ];
+}
+
+function renderPanelHeader(title: string, report: SessionChangeAttributionReport): React.JSX.Element {
+    const coverageLabel = report.coverage.status === "partial" ? "Partial coverage" : "Source-confirmed";
+    const boundedTag = report.coverage.truncated ? React.createElement(Tag, null, "Bounded window") : null;
+    const tags = React.createElement("div", { className: "flex items-center gap-2" }, React.createElement(Tag, null, coverageLabel), boundedTag);
+    return React.createElement(
+        "div",
+        { className: "flex flex-wrap items-center justify-between gap-2" },
+        React.createElement("h2", { className: SECTION_HEADING_CLASS }, title),
+        tags
+    );
+}
+
+function renderStatCards(totals: ChangeAttributionScopeCounts): React.JSX.Element {
+    const lineSummary = formatLineTotals(totals);
+    const commitsSubtitle =
+        totals.partialCommits > 0 ? `${formatCount(totals.partialCommits)} partial commit diffs` : "Distinct commit objects created";
+    const breakdownValue = `+${formatCount(totals.filesAdded)} ~${formatCount(totals.filesModified)} -${formatCount(totals.filesDeleted)} R${formatCount(totals.filesRenamed)}`;
+    const committedValue = `${formatCount(totals.committedFilesChanged)} / ${formatCount(totals.uncommittedFilesTouched)}`;
+
+    const commitsCard = React.createElement(StatCard, {
+        title: "Commits",
+        value: formatCount(totals.commits),
+        subtitle: commitsSubtitle
+    });
+    const filesCard = React.createElement(StatCard, {
+        title: "Distinct files touched",
+        value: formatCount(totals.distinctFilesTouched),
+        subtitle: `${formatCount(totals.mutationEvents)} verified mutation events`
+    });
+    const breakdownCard = React.createElement(StatCard, {
+        title: "File breakdown",
+        value: breakdownValue,
+        subtitle: "Added · Modified · Deleted · Renamed"
+    });
+    const linesCard = React.createElement(StatCard, {
+        title: "Lines changed",
+        value: lineSummary.value,
+        subtitle: lineSummary.detail
+    });
+    const commitSplitCard = React.createElement(StatCard, {
+        title: "Committed vs uncommitted",
+        value: committedValue,
+        subtitle: "Distinct files in commits / uncommitted mutations"
+    });
+
+    return React.createElement(StatGrid, null, commitsCard, filesCard, breakdownCard, linesCard, commitSplitCard);
+}
+
+function renderLineageRows(report: SessionChangeAttributionReport): React.JSX.Element {
+    return React.createElement(
+        "div",
+        { className: "flex flex-col gap-2" },
+        renderScopeSummaryRow("Direct (this scope only)", report.direct),
+        renderScopeSummaryRow("Delegated (verified descendants)", report.delegated),
+        renderScopeSummaryRow("Inclusive (deduplicated union)", report.inclusive)
+    );
+}
+
+function renderEvidenceSection(
+    report: SessionChangeAttributionReport,
+    range: string,
+    customRange: UsageCustomRange | undefined,
+    pageHrefFor: ((offset: number) => string) | undefined
+): React.JSX.Element {
+    const columns = buildEvidenceColumns(range, customRange);
+    const table = React.createElement(DataTable<ChangeAttributionEvidenceItem>, {
+        columns,
+        data: [...report.eventsPage.items],
+        keyExtractor: (row) => row.eventId,
+        emptyMessage: "No file-change or commit events in this scope."
+    });
+    const pagination =
+        pageHrefFor && report.eventsPage.total > report.eventsPage.limit
+            ? React.createElement(Pagination, {
+                  total: report.eventsPage.total,
+                  limit: report.eventsPage.limit,
+                  offset: report.eventsPage.offset,
+                  label: "File-change and commit evidence",
+                  hrefForOffset: pageHrefFor
+              })
+            : null;
+    return React.createElement("div", { className: PANEL_STACK_CLASS }, table, pagination);
+}
+
+export function ChangeAttributionPanel({
+    report,
+    title = "File-change & commit attribution",
+    unavailableMessage = null,
+    showLineageBreakdown = true,
+    showEvidenceTable = true,
+    pageHrefFor,
+    range = "24H",
+    customRange
+}: ChangeAttributionPanelProperties): React.JSX.Element {
+    if (!report || report.coverage.status === "unavailable") {
+        return React.createElement(
+            "section",
+            { className: LIST_PANEL_CLASS, "data-change-attribution-panel": "unavailable" },
+            React.createElement("h2", { className: SECTION_HEADING_CLASS }, title),
+            React.createElement(
+                "p",
+                { className: CALLOUT_WARNING_CLASS, role: "status" },
+                unavailableMessage ?? "Source-confirmed file-change and commit attribution is unavailable."
+            )
+        );
+    }
+
+    const totals = report.inclusive;
+    const hasActivity = totals.commits > 0 || totals.distinctFilesTouched > 0 || totals.mutationEvents > 0;
+    const emptyNotice = hasActivity
+        ? null
+        : React.createElement(
+              "p",
+              { className: MUTED_BODY_CLASS },
+              "Observed zero source-confirmed file mutations or commits in this scope."
+          );
+    const lineage = showLineageBreakdown ? renderLineageRows(report) : null;
+    const evidence =
+        showEvidenceTable && report.eventsPage.items.length > 0
+            ? renderEvidenceSection(report, range, customRange, pageHrefFor)
+            : null;
+    const capturedPathsText = `Captured via ${report.coverage.capturedPaths.join("; ")}.`;
+    const gapsText = report.coverage.gaps.length > 0 ? ` Uncovered surfaces: ${report.coverage.gaps.join(", ")}.` : "";
+    const footer = React.createElement("p", { className: MUTED_META_CLASS }, capturedPathsText, gapsText);
+
+    return React.createElement(
+        "section",
+        { className: LIST_PANEL_CLASS, "data-change-attribution-panel": report.coverage.status },
+        React.createElement(
+            "div",
+            { className: PANEL_STACK_CLASS },
+            renderPanelHeader(title, report),
+            renderStatCards(totals),
+            lineage,
+            emptyNotice,
+            evidence,
+            footer
+        )
+    );
+}

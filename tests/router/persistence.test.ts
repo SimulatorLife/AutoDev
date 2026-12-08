@@ -80,8 +80,8 @@ test("RouterPersistence resolves explicit, configured, and dynamic state files",
 test("RouterPersistence serialize produces valid envelope with schema and timestamp", () => {
     const persistence = new RouterPersistence({
         getSnapshot: () => ({
-            disabledOrchestratorProviders: ["codex"],
-            disabledSubagentProviders: ["claude"],
+            roleAssignments: { codex: { orchestrator: { priority: "disabled", model: null } } },
+            disabledProviders: ["claude"],
             concurrency: { total: 5 }
         })
     });
@@ -91,8 +91,8 @@ test("RouterPersistence serialize produces valid envelope with schema and timest
 
     assert.equal(parsed.schema, `${PERSISTED_STATE_SCHEMA}-v4`);
     assert.ok(typeof parsed.updatedAt === "string");
-    assert.deepEqual(parsed.disabledOrchestratorProviders, ["codex"]);
-    assert.deepEqual(parsed.disabledSubagentProviders, ["claude"]);
+    assert.deepEqual(parsed.roleAssignments, { codex: { orchestrator: { priority: "disabled", model: null } } });
+    assert.deepEqual(parsed.disabledProviders, ["claude"]);
     assert.deepEqual(parsed.concurrency, { total: 5 });
 
     // Custom snapshot overrides
@@ -167,8 +167,8 @@ test("RouterPersistence load validates schema and dispatches sections", async ()
         const state = {
             schema: `${PERSISTED_STATE_SCHEMA}-v4`,
             updatedAt: "2026-09-16T12:00:00.000Z",
-            disabledOrchestratorProviders: ["copilot"],
-            disabledSubagentProviders: ["claude"],
+            roleAssignments: { copilot: { orchestrator: { priority: "disabled", model: null } } },
+            disabledProviders: ["claude"],
             subagents: { total: 10 },
             customSection: { foo: "bar" }
         };
@@ -190,8 +190,8 @@ test("RouterPersistence load validates schema and dispatches sections", async ()
 
         assert.equal(loader.load(), true);
         assert.equal(loader.getUpdatedAt(), "2026-09-16T12:00:00.000Z");
-        assert.deepEqual(restored.disabledOrchestratorProviders, ["copilot"]);
-        assert.deepEqual(restored.disabledSubagentProviders, ["claude"]);
+        assert.deepEqual(restored.roleAssignments, { copilot: { orchestrator: { priority: "disabled", model: null } } });
+        assert.deepEqual(restored.disabledProviders, ["claude"]);
         assert.deepEqual(restored.subagents, { total: 10 });
         assert.deepEqual(restored.customSection, { foo: "bar" });
         assert.equal(isPostRestoreCalled, true);

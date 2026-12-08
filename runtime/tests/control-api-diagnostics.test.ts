@@ -473,3 +473,77 @@ test("a session route scoped to a delegated task answers for the task's window",
         cleanup();
     }
 });
+
+test("the changes route supports inclusive date bounds, multi-value filters, pagination, and text output", async () => {
+    const { codexHome, cleanup } = fixture();
+    try {
+        const runDir = path.join(codexHome, "run");
+        mkdirSync(runDir, { recursive: true, mode: 0o700 });
+        const base = {
+            schema: "autodev-change-attribution-v1",
+            worktreeId: "fedcba9876543210fedcba9876543210",
+            repositoryRootDigest: "0123456789abcdef0123456789abcdef",
+            sessionId: SESSION_ID,
+            taskId: null,
+            parentSessionId: null,
+            goalId: null,
+            role: "worker",
+            provider: "claude",
+            model: "claude-sonnet",
+            requestId: "req-1",
+            clientSurface: "cli",
+            kind: "file_mutation",
+            source: "mcp_filesystem",
+            tool: "edit_file",
+            operation: "modified",
+            previousPath: null,
+            linesAdded: 4,
+            linesRemoved: 1,
+            lineStatus: "measured"
+        };
+        writeFileSync(
+            path.join(runDir, "change-attribution.jsonl"),
+            [
+                JSON.stringify({ ...base, eventId: "evt-ws-alpha", timestamp: "2026-12-08T15:30:00.000Z", workspaceKey: "Alpha", path: "a.ts" }),
+                JSON.stringify({ ...base, eventId: "evt-ws-beta", timestamp: "2026-12-08T16:00:00.000Z", workspaceKey: "Beta", path: "b.ts" }),
+                JSON.stringify({ ...base, eventId: "evt-ws-gamma", timestamp: "2026-12-08T17:00:00.000Z", workspaceKey: "Gamma", path: "c.ts" })
+            ].join("\n") + "\n",
+            { mode: 0o600 }
+        );
+
+        const denied = responseRecorder();
+        const unauthorized = request("/control/diagnostics/changes");
+        unauthorized.headers.authorization = "Bearer invalid";
+        await withToken(() => didHandleControlApiRequest(unauthorized, denied, "/control/diagnostics/changes", { codexHome }));
+        assert.equal(denied.statusCode, 401);
+
+        // Date-only `until=2026-12-08` must include events later on 2026-12-08, and repeated workspace params must union.
+        const filtered = await withToken(() =>
+            call("/control/diagnostics/changes?since=2026-12-08&until=2026-12-08&workspace=Alpha&workspace=Beta&limit=1&offset=1", codexHome)
+        );
+        assert.equal(filtered.statusCode, 200);
+        const body = responseBody(filtered) as {
+            inclusive: { distinctFilesTouched: number };
+            eventsPage: { total: number; offset: number; limit: number; hasMore: boolean; items: { eventId: string }[] };
+        };
+        assert.equal(body.inclusive.distinctFilesTouched, 2);
+        assert.equal(body.eventsPage.total, 2);
+        assert.equal(body.eventsPage.offset, 1);
+        assert.equal(body.eventsPage.limit, 1);
+        assert.equal(body.eventsPage.hasMore, false);
+        assert.equal(body.eventsPage.items[0]?.eventId, "evt-ws-alpha");
+
+        const textResponse = await withToken(() => call("/control/diagnostics/changes?format=text&workspace=Alpha", codexHome));
+        assert.equal(textResponse.statusCode, 200);
+        assert.match(textResponse.body, /== change attribution/u);
+        assert.match(textResponse.body, /a\.ts/u);
+
+        const inverted = await withToken(() => call("/control/diagnostics/changes?since=2026-12-09&until=2026-12-08", codexHome));
+        assert.equal(inverted.statusCode, 400);
+
+        const unknownParameter = await withToken(() => call("/control/diagnostics/changes?bogus=1", codexHome));
+        assert.equal(unknownParameter.statusCode, 400);
+    } finally {
+        cleanup();
+    }
+});

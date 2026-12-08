@@ -57,12 +57,14 @@ import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
 import { measureRepresentations, type MeasureUnit } from "../../components/ui/measure.ts";
 import { ACTION_LINK_CLASS, MUTED_BODY_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
 import { type UsageDetailScope, usageScopeHref } from "../../lib/routes.ts";
+import { ChangeAttributionPanel } from "./ChangeAttributionPanel.ts";
 
 /**
 The tabs the session-scoped page offers.
 */
 const SESSION_TABS = [
     { id: "overview", label: "Overview" },
+    { id: "changes", label: "Changes" },
     { id: "threads", label: "Threads & Turns" },
     { id: "failures", label: "Failures & Hooks" },
     { id: "requests", label: "Router Requests" },
@@ -102,6 +104,7 @@ export interface SessionDiagnosticsViewState {
     readonly eventsLimit: 50 | 100;
     readonly itemsOffset: number;
     readonly itemsLimit: 50 | 100;
+    readonly changesOffset?: number;
     readonly threadId: string | undefined;
     readonly failureCategory: ToolFailureCategory | undefined;
 }
@@ -346,7 +349,13 @@ The session context header.
 ------------------------------------------------------------------
 */
 
+function scopedSessionPin(report: SessionDiagnosticsReport): AcpPinRecord | undefined {
+    const id = report.scope?.kind === "task" ? report.scope.workerSession : report.requestedId;
+    return report.acpPins?.find((pin) => pin.sessionId === id || pin.acpSessionId === id);
+}
+
 function renderContextHeader(report: SessionDiagnosticsReport): React.JSX.Element {
+    const pin = scopedSessionPin(report);
     const native = report.nativeSession;
     const root = report.threads.find((thread) => thread.parentId === null);
     const workspace = root?.cwd ?? native?.workspace ?? null;
@@ -391,7 +400,15 @@ function renderContextHeader(report: SessionDiagnosticsReport): React.JSX.Elemen
             { label: "Matched by" },
             report.matchedByThreadId ? "A child thread id; the whole session is shown." : "The session root."
         ),
-        React.createElement(DetailValue, { label: "Resolved from" }, report.requestedId)
+        React.createElement(DetailValue, { label: "Resolved from" }, report.requestedId),
+        ...(pin
+            ? [
+                  React.createElement(DetailValue, { key: "pin-session", label: "Worker session" }, pin.sessionId),
+                  React.createElement(DetailValue, { key: "pin-provider", label: "Worker provider" }, pin.provider),
+                  React.createElement(DetailValue, { key: "pin-model", label: "Allocated model" }, pin.model),
+                  React.createElement(DetailValue, { key: "served-model", label: "Provider-confirmed model" }, pin.servedModel ?? NOT_OBSERVED_LABEL)
+              ]
+            : [])
     );
 }
 
@@ -893,7 +910,7 @@ function renderOverview(
 
     const nativeSessionPanel = report.nativeSession
         ? panel(
-              "Native session",
+              scopedSessionPin(report) ? "Parent native session" : "Native session",
               React.createElement(
                   "div",
                   { className: PANEL_CONTENT_STACK_CLASS },
@@ -1160,8 +1177,14 @@ function renderOverview(
                               },
                               {
                                   id: "model",
-                                  header: "Model",
+                                  header: "Allocated model",
                                   cell: ({ row: { original: pin } }) => pin.model,
+                                  meta: { weight: 180, align: "tokens" }
+                              },
+                              {
+                                  id: "servedModel",
+                                  header: "Provider-confirmed model",
+                                  cell: ({ row: { original: pin } }) => pin.servedModel ?? NOT_OBSERVED_LABEL,
                                   meta: { weight: 180, align: "tokens" }
                               },
                               {
@@ -1203,6 +1226,16 @@ function renderOverview(
                   )
                 : null,
             isNativeWithoutRollouts ? null : panel("Session tokens", sessionTokenStats(aggregates)),
+            report.changeAttribution
+                ? React.createElement(ChangeAttributionPanel, {
+                      report: report.changeAttribution,
+                      title: "File-change & commit output",
+                      showLineageBreakdown: true,
+                      showEvidenceTable: false,
+                      range: state.range,
+                      ...(state.customRange !== undefined && { customRange: state.customRange })
+                  })
+                : null,
             !isNativeWithoutRollouts || aggregates.routerRequests > 0
                 ? panel("Router and turns", routerTurnStats(aggregates, spans?.estimatedCostUsd ?? null))
                 : null,
@@ -2305,10 +2338,12 @@ export function SessionDiagnosticsView({
             (report.delegatedTasks?.length ?? 0) > 0 ||
             (report.peerRequests?.length ?? 0) > 0 ||
             (report.linkedGoals?.length ?? 0) > 0 ||
+            (report.changeAttribution !== undefined &&
+                (report.changeAttribution.inclusive.commits > 0 || report.changeAttribution.inclusive.mutationEvents > 0)) ||
             (report.nativeSession?.observedTurns?.length ?? 0) > 0 ||
             report.router.length > 0 ||
             (spans !== null && ((spans.total ?? spans.spans.length) > 0 || spans.spans.length > 0));
-        if (!hasExtendedEvidence && state.tab !== "spans" && report.nativeSession) {
+        if (!hasExtendedEvidence && state.tab !== "spans" && state.tab !== "changes" && report.nativeSession) {
             return React.createElement(
                 "div",
                 { className: PANEL_CONTENT_STACK_CLASS },
@@ -2321,6 +2356,21 @@ export function SessionDiagnosticsView({
             );
         }
         switch (state.tab) {
+            case "changes": {
+                return React.createElement(ChangeAttributionPanel, {
+                    report: report.changeAttribution ?? null,
+                    title: "File-change & commit attribution",
+                    showLineageBreakdown: true,
+                    showEvidenceTable: true,
+                    range: state.range,
+                    ...(state.customRange !== undefined && { customRange: state.customRange }),
+                    pageHrefFor: (offset: number) =>
+                        sessionViewHref(state, {
+                            tab: "changes",
+                            changesOffset: offset
+                        })
+                });
+            }
             case "threads": {
                 return renderThreads(report, state);
             }
@@ -2366,7 +2416,8 @@ export function SessionDiagnosticsView({
                     tab: tabId,
                     spanOffset: tabId === "spans" ? state.spanOffset : undefined,
                     eventsOffset: tabId === "requests" ? state.eventsOffset : undefined,
-                    itemsOffset: tabId === "threads" ? state.itemsOffset : undefined
+                    itemsOffset: tabId === "threads" ? state.itemsOffset : undefined,
+                    changesOffset: tabId === "changes" ? state.changesOffset : undefined
                 })
         }),
         body

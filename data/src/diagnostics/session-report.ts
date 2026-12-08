@@ -731,7 +731,7 @@ export async function buildSessionDiagnosticsReport(options: SessionDiagnosticsO
     if (resolvedNativeParentId) directSessionIds.add(resolvedNativeParentId);
     const delegatedSessionIds = [
         ...new Set([
-            ...xacpxEvidence.childSessionIds,
+            ...xacpxEvidence.discoveredChildSessionIds,
             ...delegatedTasks.map((task) => task.workerSession).filter((id): id is string => typeof id === "string" && id.length > 0)
         ])
     ].filter((id) => !directSessionIds.has(id));

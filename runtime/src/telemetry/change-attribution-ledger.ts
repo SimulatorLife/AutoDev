@@ -7,16 +7,34 @@ appends bounded, privacy-filtered records to a private JSONL ledger under
 `$CODEX_HOME/run/change-attribution.jsonl`.
 
 Never stores file contents, patches, secrets, or raw command payloads. Never
-infers authorship from workspace diffs, timestamps, or failed/no-op tool calls.
+infers authorship from workspace-wide snapshots, HEAD movement alone, or
+failed/no-op tool calls.
 */
 
-import { createHash } from "node:crypto";
-import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, statSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import {
+    closeSync,
+    constants,
+    existsSync,
+    fchmodSync,
+    fstatSync,
+    lstatSync,
+    mkdirSync,
+    openSync,
+    readFileSync,
+    realpathSync,
+    renameSync,
+    statSync,
+    writeSync
+} from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
 import {
+    CHANGE_ATTRIBUTION_CAPTURED_PATHS,
     CHANGE_ATTRIBUTION_EVENT_SCHEMA,
+    CHANGE_ATTRIBUTION_KNOWN_GAPS,
+    type ChangeAttributionKnownGap,
     type ChangeAttributionLedgerRecord,
     changeAttributionLedgerRecordSchema,
     type CommitAttributionRecord,
@@ -26,30 +44,47 @@ import {
     safeAutoDevelopmentSessionId,
     safeRepoRelativePath
 } from "@simulatorlife/autodev-core";
-import { isPathWithin, physicalPath } from "@simulatorlife/autodev-data/files";
+import { safeAutoDevWorkspaceKey } from "@simulatorlife/autodev-runtime/telemetry/resource-context";
 
 import { safeAutoDevelopmentAgentRole } from "../shared/execution-contract.ts";
 import { runCommand } from "../shared/subprocess.ts";
-import { safeAutoDevWorkspaceKey } from "@simulatorlife/autodev-runtime/telemetry/resource-context";
 import { measureGitCommitDetail } from "./git-change-metrics.ts";
 
 const LEDGER_FILENAME = "change-attribution.jsonl";
 const LEDGER_ROTATED_FILENAME = "change-attribution.1.jsonl";
-const MAX_LEDGER_BYTES = 8 * 1024 * 1024;
+const DEFAULT_MAX_LEDGER_BYTES = 8 * 1024 * 1024;
+const MAX_SEED_READ_BYTES = 4 * 1024 * 1024;
 const MAX_TEXT_DIFF_BYTES = 2 * 1024 * 1024;
 const MAX_HASH_BYTES = 16 * 1024 * 1024;
-const MAX_DIFF_LINES = 8_000;
-const MAX_COMMAND_SNAPSHOT_FILES = 500;
-const MAX_DEDUPE_CACHE = 4096;
+const MAX_DIFF_LINES = 8000;
+const MAX_DEDUPE_CACHE_PER_LEDGER = 8192;
 const GIT_TIMEOUT_MS = 10_000;
 const COMMIT_SHA_PATTERN = /^[0-9a-f]{40}$/iu;
+const SHORT_OR_FULL_SHA_PATTERN = /^[0-9a-f]{7,40}$/u;
 
-const recentEventIds = new Set<string>();
-const repoRootCache = new Map<string, string>();
+export { CHANGE_ATTRIBUTION_CAPTURED_PATHS, CHANGE_ATTRIBUTION_KNOWN_GAPS, type ChangeAttributionKnownGap };
 
-export const FILESYSTEM_MUTATION_TOOLS = new Set(["write_file", "edit_file", "append_file", "create_directory", "move_file", "copy_file"]);
+export const FILESYSTEM_MUTATION_TOOLS = new Set([
+    "write_file",
+    "edit_file",
+    "append_file",
+    "create_directory",
+    "move_file",
+    "copy_file",
+    "delete_file"
+]);
 export const GIT_COMMIT_COMMANDS = new Set(["git_commit"]);
-export const WORKSPACE_MUTATION_NON_GIT_COMMANDS = new Set(["lint_fix", "format_fix", "install_dependencies"]);
+export const UNSUPPORTED_WORKSPACE_MUTATION_COMMANDS = new Set(["lint_fix", "format_fix", "install_dependencies"]);
+
+const seenEventIdsByLedger = new Map<string, Set<string>>();
+const repositoryRootCache = new Map<string, string>();
+
+interface ActiveTargetState {
+    readonly tokens: Set<symbol>;
+    readonly overlapped: Set<symbol>;
+}
+
+const activeTargetMutations = new Map<string, ActiveTargetState>();
 
 export interface AuthenticatedAttributionContext {
     readonly workspaceKey: string | null;
@@ -61,16 +96,33 @@ export interface AuthenticatedAttributionContext {
     readonly provider?: string | null | undefined;
     readonly model?: string | null | undefined;
     readonly requestId?: string | null | undefined;
+    readonly operationId?: string | null | undefined;
     readonly clientSurface?: string | null | undefined;
 }
 
 export interface ChangeAttributionLedgerOptions {
     readonly codexHome?: string | undefined;
+    readonly maxLedgerBytes?: number | undefined;
 }
+
+export type ChangeAttributionAppendOutcome = "written" | "duplicate" | "invalid" | "unavailable";
 
 export function changeAttributionLedgerPath(codexHome?: string): string {
     const resolved = codexHome?.trim() || process.env.CODEX_HOME?.trim() || path.join(process.env.HOME?.trim() || homedir(), ".codex");
     return path.join(resolved, "run", LEDGER_FILENAME);
+}
+
+function resolvePhysicalPath(targetPath: string): string {
+    try {
+        return realpathSync(targetPath);
+    } catch {
+        return path.resolve(targetPath);
+    }
+}
+
+function isContainedPath(root: string, candidate: string): boolean {
+    const relative = path.relative(root, candidate);
+    return relative.length === 0 || (!relative.startsWith("..") && !path.isAbsolute(relative));
 }
 
 function sha256Hex(input: string | Buffer): string {
@@ -98,72 +150,183 @@ function sanitizeContext(context: AuthenticatedAttributionContext) {
         provider: boundedOptionalString(context.provider, 64),
         model: boundedOptionalString(context.model, 128),
         requestId: boundedOptionalString(context.requestId, 128),
+        operationId: boundedOptionalString(context.operationId, 160),
         clientSurface: boundedOptionalString(context.clientSurface, 32)
     };
 }
 
-function rememberEventId(eventId: string): boolean {
-    if (recentEventIds.has(eventId)) return false;
-    if (recentEventIds.size >= MAX_DEDUPE_CACHE) {
-        const oldest = recentEventIds.values().next().value;
-        if (oldest !== undefined) recentEventIds.delete(oldest);
+function readPersistedEventIds(filePath: string, target: Set<string>): void {
+    if (!existsSync(filePath)) return;
+    let fileDescriptor: number;
+    try {
+        fileDescriptor = openSync(filePath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    } catch {
+        return;
     }
-    recentEventIds.add(eventId);
-    return true;
+    try {
+        const stats = fstatSync(fileDescriptor);
+        if (!stats.isFile() || stats.nlink !== 1 || (stats.mode & 0o077) !== 0) return;
+        const raw = readFileSync(fileDescriptor, "utf8");
+        const slice = Buffer.byteLength(raw, "utf8") > MAX_SEED_READ_BYTES ? raw.slice(-MAX_SEED_READ_BYTES) : raw;
+        for (const line of slice.split("\n")) {
+            const trimmed = line.trim();
+            if (trimmed.length === 0) continue;
+            try {
+                const parsed = JSON.parse(trimmed) as { eventId?: unknown };
+                if (typeof parsed.eventId === "string" && parsed.eventId.length > 0) {
+                    if (target.size >= MAX_DEDUPE_CACHE_PER_LEDGER) {
+                        const oldest = target.values().next().value;
+                        if (oldest !== undefined) target.delete(oldest);
+                    }
+                    target.add(parsed.eventId);
+                }
+            } catch {
+                // Skip malformed lines when seeding dedupe cache.
+            }
+        }
+    } catch {
+        // Ignore unreadable seed files; persistence checks enforce safety on write.
+    } finally {
+        closeSync(fileDescriptor);
+    }
 }
 
-/**
-Append one validated, privacy-filtered attribution record to the private ledger.
-Returns false if the record is invalid, a duplicate within this process, or
-could not be written. Never throws into the caller's tool execution path.
-*/
-export function appendChangeAttributionRecord(record: ChangeAttributionLedgerRecord, options: ChangeAttributionLedgerOptions = {}): boolean {
-    const parsed = changeAttributionLedgerRecordSchema.safeParse(record);
-    if (!parsed.success) return false;
-    if (!rememberEventId(parsed.data.eventId)) return false;
+function getLedgerSeenSet(ledgerFile: string): Set<string> {
+    let seen = seenEventIdsByLedger.get(ledgerFile);
+    if (seen) return seen;
+    seen = new Set<string>();
+    const runDirectory = path.dirname(ledgerFile);
+    readPersistedEventIds(path.join(runDirectory, LEDGER_ROTATED_FILENAME), seen);
+    readPersistedEventIds(ledgerFile, seen);
+    if (seenEventIdsByLedger.size >= 32) {
+        const oldestKey = seenEventIdsByLedger.keys().next().value;
+        if (oldestKey !== undefined) seenEventIdsByLedger.delete(oldestKey);
+    }
+    seenEventIdsByLedger.set(ledgerFile, seen);
+    return seen;
+}
+
+function rememberPersistedEventId(ledgerFile: string, eventId: string): void {
+    const seen = getLedgerSeenSet(ledgerFile);
+    if (seen.size >= MAX_DEDUPE_CACHE_PER_LEDGER) {
+        const oldest = seen.values().next().value;
+        if (oldest !== undefined) seen.delete(oldest);
+    }
+    seen.add(eventId);
+}
+
+function isPrivateRunDirectoryReady(runDirectory: string): boolean {
+    if (existsSync(runDirectory)) {
+        const stats = lstatSync(runDirectory);
+        return !stats.isSymbolicLink() && stats.isDirectory();
+    }
+    mkdirSync(runDirectory, { recursive: true, mode: 0o700 });
+    const created = lstatSync(runDirectory);
+    return !created.isSymbolicLink() && created.isDirectory();
+}
+
+function isSafeRotationTarget(rotatedPath: string): boolean {
+    if (!existsSync(rotatedPath)) return true;
     try {
-        const ledgerFile = changeAttributionLedgerPath(options.codexHome);
-        const runDirectory = path.dirname(ledgerFile);
-        mkdirSync(runDirectory, { recursive: true, mode: 0o700 });
-        try {
-            const current = lstatSync(ledgerFile);
-            if (current.isSymbolicLink() || !current.isFile()) return false;
-            if (current.size >= MAX_LEDGER_BYTES) {
-                const rotated = path.join(runDirectory, LEDGER_ROTATED_FILENAME);
-                renameSync(ledgerFile, rotated);
-            }
-        } catch {
-            // File does not exist yet.
-        }
-        appendFileSync(ledgerFile, `${JSON.stringify(parsed.data)}\n`, { encoding: "utf8", mode: 0o600 });
-        try {
-            chmodSync(ledgerFile, 0o600);
-        } catch {
-            // Best-effort permission hardening.
-        }
-        return true;
+        const stats = lstatSync(rotatedPath);
+        return !stats.isSymbolicLink() && stats.isFile() && stats.nlink === 1 && (stats.mode & 0o077) === 0;
     } catch {
         return false;
     }
 }
 
+function openPrivateLedgerForAppend(ledgerFile: string): { readonly fileDescriptor: number; readonly size: number } | null {
+    const existedBefore = existsSync(ledgerFile);
+    let fileDescriptor: number;
+    try {
+        fileDescriptor = openSync(ledgerFile, constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW, 0o600);
+    } catch {
+        return null;
+    }
+    try {
+        const stats = fstatSync(fileDescriptor);
+        if (!stats.isFile() || stats.nlink !== 1) {
+            closeSync(fileDescriptor);
+            return null;
+        }
+        if (existedBefore && (stats.mode & 0o077) !== 0) {
+            closeSync(fileDescriptor);
+            return null;
+        }
+        if ((stats.mode & 0o077) !== 0) {
+            fchmodSync(fileDescriptor, 0o600);
+        }
+        return { fileDescriptor, size: stats.size };
+    } catch {
+        closeSync(fileDescriptor);
+        return null;
+    }
+}
+
+/**
+Append one validated, privacy-filtered attribution record to the private ledger.
+Returns `"written"`, `"duplicate"`, `"invalid"`, or `"unavailable"`. Never
+throws into the caller's tool execution path.
+*/
+export function appendChangeAttributionRecord(
+    record: ChangeAttributionLedgerRecord,
+    options: ChangeAttributionLedgerOptions = {}
+): ChangeAttributionAppendOutcome {
+    const parsed = changeAttributionLedgerRecordSchema.safeParse(record);
+    if (!parsed.success) return "invalid";
+
+    try {
+        const ledgerFile = changeAttributionLedgerPath(options.codexHome);
+        const runDirectory = path.dirname(ledgerFile);
+        if (!isPrivateRunDirectoryReady(runDirectory)) return "unavailable";
+
+        const seen = getLedgerSeenSet(ledgerFile);
+        if (seen.has(parsed.data.eventId)) return "duplicate";
+
+        const maxBytes = options.maxLedgerBytes ?? DEFAULT_MAX_LEDGER_BYTES;
+        let opened = openPrivateLedgerForAppend(ledgerFile);
+        if (!opened) return "unavailable";
+
+        try {
+            if (opened.size >= maxBytes) {
+                const rotatedPath = path.join(runDirectory, LEDGER_ROTATED_FILENAME);
+                if (!isSafeRotationTarget(rotatedPath)) return "unavailable";
+                closeSync(opened.fileDescriptor);
+                opened = null;
+                renameSync(ledgerFile, rotatedPath);
+                opened = openPrivateLedgerForAppend(ledgerFile);
+                if (!opened) return "unavailable";
+            }
+            writeSync(opened.fileDescriptor, `${JSON.stringify(parsed.data)}\n`, null, "utf8");
+        } finally {
+            if (opened) closeSync(opened.fileDescriptor);
+        }
+
+        rememberPersistedEventId(ledgerFile, parsed.data.eventId);
+        return "written";
+    } catch {
+        return "unavailable";
+    }
+}
+
 export function resetChangeAttributionCacheForTest(): void {
-    recentEventIds.clear();
-    repoRootCache.clear();
+    seenEventIdsByLedger.clear();
+    repositoryRootCache.clear();
+    activeTargetMutations.clear();
 }
 
 async function resolveRepositoryRoot(workspacePath: string): Promise<string> {
-    const physical = physicalPath(workspacePath);
-    const cached = repoRootCache.get(physical);
+    const physical = resolvePhysicalPath(workspacePath);
+    const cached = repositoryRootCache.get(physical);
     if (cached && existsSync(cached)) return cached;
     try {
         const result = await runCommand("git", ["-C", physical, "rev-parse", "--show-toplevel"], {
             timeoutMs: GIT_TIMEOUT_MS
         });
         const topLevel = result.status === 0 ? result.stdout.trim() : "";
-        const resolved = topLevel ? physicalPath(topLevel) : physical;
-        if (repoRootCache.size >= 256) repoRootCache.clear();
-        repoRootCache.set(physical, resolved);
+        const resolved = topLevel ? resolvePhysicalPath(topLevel) : physical;
+        if (repositoryRootCache.size >= 256) repositoryRootCache.clear();
+        repositoryRootCache.set(physical, resolved);
         return resolved;
     } catch {
         return physical;
@@ -199,8 +362,10 @@ function splitLines(text: string): readonly string[] {
 
 function snapshotSinglePath(workspace: string, repositoryRoot: string, rawTarget: string): FileSnapshot {
     const resolved = path.isAbsolute(rawTarget) ? path.resolve(rawTarget) : path.resolve(workspace, rawTarget);
-    const candidatePhysical = existsSync(resolved) ? physicalPath(resolved) : resolved;
-    const relative = isPathWithin(candidatePhysical, repositoryRoot) ? safeRepoRelativePath(path.relative(repositoryRoot, candidatePhysical)) : null;
+    const candidatePhysical = existsSync(resolved) ? resolvePhysicalPath(resolved) : resolved;
+    const relative = isContainedPath(repositoryRoot, candidatePhysical)
+        ? safeRepoRelativePath(path.relative(repositoryRoot, candidatePhysical))
+        : null;
 
     let stats;
     try {
@@ -260,8 +425,8 @@ function snapshotSinglePath(workspace: string, repositoryRoot: string, rawTarget
     try {
         const content = readFileSync(resolved);
         const digest = sha256Hex(content);
-        const binary = isBinaryBuffer(content);
-        const lines = !binary && stats.size <= MAX_TEXT_DIFF_BYTES ? splitLines(content.toString("utf8")) : null;
+        const isBinary = isBinaryBuffer(content);
+        const lines = !isBinary && stats.size <= MAX_TEXT_DIFF_BYTES ? splitLines(content.toString("utf8")) : null;
         return {
             absolutePath: resolved,
             repoRelativePath: relative,
@@ -269,7 +434,7 @@ function snapshotSinglePath(workspace: string, repositoryRoot: string, rawTarget
             kind: "file",
             size: stats.size,
             sha256: digest,
-            isBinary: binary,
+            isBinary,
             lines
         };
     } catch {
@@ -323,15 +488,15 @@ export function measureLineDiff(
 
     let previous = new Int32Array(newSliceLength + 1);
     let current = new Int32Array(newSliceLength + 1);
-    for (let i = 1; i <= oldSliceLength; i += 1) {
-        const beforeLine = before[start + i - 1];
-        for (let j = 1; j <= newSliceLength; j += 1) {
-            if (beforeLine === after[start + j - 1]) {
-                current[j] = (previous[j - 1] ?? 0) + 1;
+    for (let rowIndex = 1; rowIndex <= oldSliceLength; rowIndex += 1) {
+        const beforeLine = before[start + rowIndex - 1];
+        for (let columnIndex = 1; columnIndex <= newSliceLength; columnIndex += 1) {
+            if (beforeLine === after[start + columnIndex - 1]) {
+                current[columnIndex] = (previous[columnIndex - 1] ?? 0) + 1;
             } else {
-                const up = previous[j] ?? 0;
-                const left = current[j - 1] ?? 0;
-                current[j] = up >= left ? up : left;
+                const up = previous[columnIndex] ?? 0;
+                const left = current[columnIndex - 1] ?? 0;
+                current[columnIndex] = up >= left ? up : left;
             }
         }
         const swap = previous;
@@ -349,8 +514,12 @@ export function measureLineDiff(
 
 function computeFileLineStats(
     before: FileSnapshot,
-    after: FileSnapshot
+    after: FileSnapshot,
+    hasConcurrentOverlap: boolean
 ): { readonly linesAdded: number | null; readonly linesRemoved: number | null; readonly lineStatus: LineMeasurementStatus } {
+    if (hasConcurrentOverlap) {
+        return { linesAdded: null, linesRemoved: null, lineStatus: "unavailable" };
+    }
     if (before.isBinary || after.isBinary) {
         return { linesAdded: null, linesRemoved: null, lineStatus: "binary" };
     }
@@ -371,6 +540,43 @@ function computeFileLineStats(
     return { linesAdded: null, linesRemoved: null, lineStatus: "unavailable" };
 }
 
+function registerTargetMutationLease(keys: readonly string[]): symbol {
+    const token = Symbol("target-mutation");
+    for (const key of keys) {
+        let state = activeTargetMutations.get(key);
+        if (!state) {
+            state = { tokens: new Set(), overlapped: new Set() };
+            activeTargetMutations.set(key, state);
+        }
+        if (state.tokens.size > 0) {
+            for (const existing of state.tokens) state.overlapped.add(existing);
+            state.overlapped.add(token);
+        }
+        state.tokens.add(token);
+    }
+    return token;
+}
+
+function didReleaseOverlappedTargetLease(keys: readonly string[], token: symbol): boolean {
+    let didOverlap = false;
+    for (const key of keys) {
+        const state = activeTargetMutations.get(key);
+        if (!state) continue;
+        if (state.overlapped.has(token)) didOverlap = true;
+        state.tokens.delete(token);
+        state.overlapped.delete(token);
+        if (state.tokens.size === 0) activeTargetMutations.delete(key);
+    }
+    return didOverlap;
+}
+
+export interface FilesystemMutationPayloadProof {
+    readonly expectedContentSha256?: string | null | undefined;
+    readonly expectedLines?: readonly string[] | null | undefined;
+    readonly appendByteLength?: number | null | undefined;
+    readonly expectedAppendedSha256?: string | null | undefined;
+}
+
 export interface FilesystemMutationSnapshot {
     readonly tool: string;
     readonly workspace: string;
@@ -379,35 +585,140 @@ export interface FilesystemMutationSnapshot {
     readonly repositoryRootDigest: string;
     readonly targets: readonly string[];
     readonly before: readonly FileSnapshot[];
+    readonly payloadProof?: FilesystemMutationPayloadProof | undefined;
+    readonly fallbackOperationId: string;
+    readonly leaseKeys: readonly string[];
+    readonly leaseToken: symbol;
+}
+
+export interface FilesystemMutationConfirmProof {
+    readonly resultText?: string | null | undefined;
+}
+
+/**
+Parse operation-owned line additions and removals from a unified diff returned
+by `edit_file`. Returns `null` when `diffText` does not carry unified diff
+structure so callers never confuse arbitrary text with an empty diff.
+*/
+export function parseUnifiedDiffLineCounts(
+    diffText: string | null | undefined
+): { readonly linesAdded: number; readonly linesRemoved: number } | null {
+    if (typeof diffText !== "string" || diffText.length === 0) return null;
+    let hasHeader = false;
+    let inHunk = false;
+    let linesAdded = 0;
+    let linesRemoved = 0;
+    for (const rawLine of diffText.split("\n")) {
+        const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
+        if (line.startsWith("```")) {
+            inHunk = false;
+            continue;
+        }
+        if (line.startsWith("--- ") || line.startsWith("+++ ") || line.startsWith("Index: ")) {
+            hasHeader = true;
+            inHunk = false;
+            continue;
+        }
+        if (line.startsWith("@@ ")) {
+            hasHeader = true;
+            inHunk = true;
+            continue;
+        }
+        if (!inHunk) continue;
+        if (line.startsWith("+") && !line.startsWith("+++ ")) {
+            linesAdded += 1;
+        } else if (line.startsWith("-") && !line.startsWith("--- ")) {
+            linesRemoved += 1;
+        }
+    }
+    return hasHeader ? { linesAdded, linesRemoved } : null;
+}
+
+function capturePayloadProof(
+    tool: string,
+    toolArguments: Readonly<Record<string, unknown>>,
+    beforeFile: FileSnapshot | undefined
+): FilesystemMutationPayloadProof | undefined {
+    if (tool === "write_file" && typeof toolArguments.content === "string") {
+        const buffer = Buffer.from(toolArguments.content, "utf8");
+        const isBinary = isBinaryBuffer(buffer);
+        return {
+            expectedContentSha256: sha256Hex(buffer),
+            expectedLines: !isBinary && buffer.length <= MAX_TEXT_DIFF_BYTES ? splitLines(toolArguments.content) : null
+        };
+    }
+    if (tool === "append_file" && typeof toolArguments.content === "string") {
+        const appendBuffer = Buffer.from(toolArguments.content, "utf8");
+        let expectedAppendedSha256: string | null = null;
+        if (beforeFile?.exists && beforeFile.kind === "file" && beforeFile.size + appendBuffer.length <= MAX_HASH_BYTES) {
+            try {
+                const existing = readFileSync(beforeFile.absolutePath);
+                expectedAppendedSha256 = sha256Hex(Buffer.concat([existing, appendBuffer]));
+            } catch {
+                expectedAppendedSha256 = null;
+            }
+        } else if (!beforeFile?.exists && appendBuffer.length <= MAX_HASH_BYTES) {
+            expectedAppendedSha256 = sha256Hex(appendBuffer);
+        }
+        return {
+            appendByteLength: appendBuffer.length,
+            expectedAppendedSha256,
+            expectedLines: !isBinaryBuffer(appendBuffer) && appendBuffer.length <= MAX_TEXT_DIFF_BYTES ? splitLines(toolArguments.content) : null
+        };
+    }
+    return undefined;
 }
 
 export async function snapshotFilesystemMutation(
     workspace: string,
     tool: string,
-    args: Readonly<Record<string, unknown>>
+    toolArguments: Readonly<Record<string, unknown>>
 ): Promise<FilesystemMutationSnapshot | null> {
     if (!FILESYSTEM_MUTATION_TOOLS.has(tool)) return null;
-    if (tool === "edit_file" && args.dryRun === true) return null;
-    const rawTargets = tool === "move_file" || tool === "copy_file" ? [args.source, args.destination] : [args.path];
+    if (tool === "edit_file" && toolArguments.dryRun === true) return null;
+    const rawTargets = tool === "move_file" || tool === "copy_file" ? [toolArguments.source, toolArguments.destination] : [toolArguments.path];
     const targets = rawTargets.filter((value): value is string => typeof value === "string" && value.trim().length > 0);
     if (targets.length !== rawTargets.length) return null;
 
-    const physicalWorkspace = physicalPath(workspace);
+    const physicalWorkspace = resolvePhysicalPath(workspace);
     const repositoryRoot = await resolveRepositoryRoot(physicalWorkspace);
+    const repositoryRootDigest = shortDigest(repositoryRoot);
     const before = targets.map((target) => snapshotSinglePath(physicalWorkspace, repositoryRoot, target));
+    const payloadProof = capturePayloadProof(tool, toolArguments, before[0]);
+    const leaseKeys = [
+        ...new Set(
+            before
+                .map((entry) => entry.repoRelativePath)
+                .filter((relativePath): relativePath is string => relativePath !== null)
+                .map((relativePath) => `${repositoryRootDigest}:${relativePath}`)
+        )
+    ];
+    const leaseToken = registerTargetMutationLease(leaseKeys);
     return {
         tool,
         workspace: physicalWorkspace,
         repositoryRoot,
         worktreeId: shortDigest(physicalWorkspace),
-        repositoryRootDigest: shortDigest(repositoryRoot),
+        repositoryRootDigest,
         targets,
-        before
+        before,
+        ...(payloadProof !== undefined && { payloadProof }),
+        fallbackOperationId: randomUUID(),
+        leaseKeys,
+        leaseToken
     };
 }
 
+/**
+Release any in-flight target concurrency lease when a filesystem mutation
+snapshot is abandoned without calling `confirmFilesystemMutation`.
+*/
+export function abortFilesystemMutationSnapshot(snapshot: FilesystemMutationSnapshot): void {
+    didReleaseOverlappedTargetLease(snapshot.leaseKeys, snapshot.leaseToken);
+}
+
 function buildFileMutationRecord(
-    snapshot: { readonly worktreeId: string; readonly repositoryRootDigest: string },
+    snapshot: { readonly worktreeId: string; readonly repositoryRootDigest: string; readonly fallbackOperationId: string },
     context: AuthenticatedAttributionContext,
     fields: {
         readonly source: "mcp_filesystem" | "mcp_commands";
@@ -419,10 +730,11 @@ function buildFileMutationRecord(
         readonly linesRemoved: number | null;
         readonly lineStatus: LineMeasurementStatus;
         readonly timestamp: string;
-        readonly dedupeSalt: string;
+        readonly transitionDigest: string;
     }
 ): FileMutationAttributionRecord {
     const clean = sanitizeContext(context);
+    const stableOperationId = clean.operationId ?? clean.requestId ?? snapshot.fallbackOperationId;
     const eventId = `fm:${sha256Hex(
         JSON.stringify([
             fields.source,
@@ -433,8 +745,8 @@ function buildFileMutationRecord(
             fields.previousPath,
             clean.sessionId,
             clean.taskId,
-            clean.requestId,
-            fields.dedupeSalt
+            stableOperationId,
+            fields.transitionDigest
         ])
     ).slice(0, 32)}`;
     return {
@@ -465,23 +777,241 @@ function buildFileMutationRecord(
     };
 }
 
+function confirmMoveOrCopyMutation(
+    snapshot: FilesystemMutationSnapshot,
+    after: readonly FileSnapshot[],
+    context: AuthenticatedAttributionContext,
+    hasConcurrentOverlap: boolean,
+    timestamp: string
+): readonly FileMutationAttributionRecord[] {
+    const beforeSource = snapshot.before[0];
+    const beforeDestination = snapshot.before[1];
+    const afterDestination = after[1];
+    if (!beforeSource || !beforeDestination || !afterDestination) return [];
+
+    if (snapshot.tool === "move_file") {
+        const sourcePath = beforeSource.repoRelativePath;
+        const destinationPath = afterDestination.repoRelativePath ?? beforeDestination.repoRelativePath;
+        if (sourcePath && destinationPath) {
+            return [
+                buildFileMutationRecord(snapshot, context, {
+                    source: "mcp_filesystem",
+                    tool: snapshot.tool,
+                    operation: "renamed",
+                    path: destinationPath,
+                    previousPath: sourcePath,
+                    linesAdded: 0,
+                    linesRemoved: 0,
+                    lineStatus: "measured",
+                    timestamp,
+                    transitionDigest: `move:${beforeSource.sha256 ?? beforeSource.kind}`
+                })
+            ];
+        }
+        if (sourcePath && !destinationPath) {
+            const lineStats =
+                beforeSource.kind === "file"
+                    ? computeFileLineStats(
+                          beforeSource,
+                          { ...beforeSource, exists: false, kind: "missing", lines: null, sha256: null },
+                          hasConcurrentOverlap
+                      )
+                    : { linesAdded: null, linesRemoved: null, lineStatus: "unavailable" as const };
+            return [
+                buildFileMutationRecord(snapshot, context, {
+                    source: "mcp_filesystem",
+                    tool: snapshot.tool,
+                    operation: "deleted",
+                    path: sourcePath,
+                    previousPath: null,
+                    linesAdded: lineStats.linesAdded,
+                    linesRemoved: lineStats.linesRemoved,
+                    lineStatus: lineStats.lineStatus,
+                    timestamp,
+                    transitionDigest: `move_out:${beforeSource.sha256 ?? beforeSource.kind}`
+                })
+            ];
+        }
+        if (!sourcePath && destinationPath) {
+            const lineStats =
+                afterDestination.kind === "file"
+                    ? computeFileLineStats(
+                          { ...afterDestination, exists: false, kind: "missing", lines: null, sha256: null },
+                          afterDestination,
+                          hasConcurrentOverlap
+                      )
+                    : { linesAdded: null, linesRemoved: null, lineStatus: "unavailable" as const };
+            return [
+                buildFileMutationRecord(snapshot, context, {
+                    source: "mcp_filesystem",
+                    tool: snapshot.tool,
+                    operation: "created",
+                    path: destinationPath,
+                    previousPath: null,
+                    linesAdded: lineStats.linesAdded,
+                    linesRemoved: lineStats.linesRemoved,
+                    lineStatus: lineStats.lineStatus,
+                    timestamp,
+                    transitionDigest: `move_in:${afterDestination.sha256 ?? afterDestination.kind}`
+                })
+            ];
+        }
+        return [];
+    }
+
+    if (!afterDestination.exists || !afterDestination.repoRelativePath) return [];
+    const hasCrossProcessRace =
+        beforeSource.sha256 !== null && afterDestination.sha256 !== null && afterDestination.sha256 !== beforeSource.sha256;
+    const lineStats = computeFileLineStats(beforeDestination, afterDestination, hasConcurrentOverlap || hasCrossProcessRace);
+    return [
+        buildFileMutationRecord(snapshot, context, {
+            source: "mcp_filesystem",
+            tool: snapshot.tool,
+            operation: "copied",
+            path: afterDestination.repoRelativePath,
+            previousPath: beforeSource.repoRelativePath,
+            linesAdded: lineStats.linesAdded,
+            linesRemoved: lineStats.linesRemoved,
+            lineStatus: lineStats.lineStatus,
+            timestamp,
+            transitionDigest: `${beforeDestination.sha256 ?? "none"}->${beforeSource.sha256 ?? afterDestination.sha256 ?? "copy"}`
+        })
+    ];
+}
+
+function confirmWriteOrAppendOrEditMutation(
+    snapshot: FilesystemMutationSnapshot,
+    beforeFile: FileSnapshot,
+    afterFile: FileSnapshot,
+    context: AuthenticatedAttributionContext,
+    hasConcurrentOverlap: boolean,
+    proof: FilesystemMutationConfirmProof | undefined,
+    timestamp: string
+): readonly FileMutationAttributionRecord[] {
+    const repoPath = afterFile.repoRelativePath ?? beforeFile.repoRelativePath;
+    if (!repoPath) return [];
+
+    if (snapshot.tool === "edit_file") {
+        const diffCounts = parseUnifiedDiffLineCounts(proof?.resultText);
+        if (diffCounts) {
+            if (diffCounts.linesAdded === 0 && diffCounts.linesRemoved === 0) return [];
+            return [
+                buildFileMutationRecord(snapshot, context, {
+                    source: "mcp_filesystem",
+                    tool: snapshot.tool,
+                    operation: "modified",
+                    path: repoPath,
+                    previousPath: null,
+                    linesAdded: diffCounts.linesAdded,
+                    linesRemoved: diffCounts.linesRemoved,
+                    lineStatus: "measured",
+                    timestamp,
+                    transitionDigest: `diff:+${diffCounts.linesAdded}/-${diffCounts.linesRemoved}:${beforeFile.sha256 ?? "none"}`
+                })
+            ];
+        }
+    }
+
+    if (snapshot.tool === "write_file" && snapshot.payloadProof?.expectedContentSha256) {
+        const expectedSha = snapshot.payloadProof.expectedContentSha256;
+        if (beforeFile.exists && beforeFile.sha256 === expectedSha) return [];
+        const hasCrossProcessRace = afterFile.sha256 !== null && afterFile.sha256 !== expectedSha;
+        const operation: FileMutationOperation = beforeFile.exists ? "modified" : "created";
+        const lineStats =
+            !beforeFile.exists && snapshot.payloadProof.expectedLines !== null && snapshot.payloadProof.expectedLines !== undefined
+                ? { linesAdded: snapshot.payloadProof.expectedLines.length, linesRemoved: 0, lineStatus: "measured" as const }
+                : computeFileLineStats(beforeFile, afterFile, hasConcurrentOverlap || hasCrossProcessRace);
+        return [
+            buildFileMutationRecord(snapshot, context, {
+                source: "mcp_filesystem",
+                tool: snapshot.tool,
+                operation,
+                path: repoPath,
+                previousPath: null,
+                linesAdded: lineStats.linesAdded,
+                linesRemoved: lineStats.linesRemoved,
+                lineStatus: lineStats.lineStatus,
+                timestamp,
+                transitionDigest: `${beforeFile.sha256 ?? "none"}->${expectedSha}`
+            })
+        ];
+    }
+
+    if (snapshot.tool === "append_file" && snapshot.payloadProof?.appendByteLength !== undefined && snapshot.payloadProof.appendByteLength !== null) {
+        if (beforeFile.exists && snapshot.payloadProof.appendByteLength === 0) return [];
+        const expectedSha = snapshot.payloadProof.expectedAppendedSha256 ?? null;
+        const hasCrossProcessRace = expectedSha !== null && afterFile.sha256 !== null && afterFile.sha256 !== expectedSha;
+        const operation: FileMutationOperation = beforeFile.exists ? "modified" : "created";
+        const lineStats =
+            !beforeFile.exists && snapshot.payloadProof.expectedLines !== null && snapshot.payloadProof.expectedLines !== undefined
+                ? { linesAdded: snapshot.payloadProof.expectedLines.length, linesRemoved: 0, lineStatus: "measured" as const }
+                : computeFileLineStats(beforeFile, afterFile, hasConcurrentOverlap || hasCrossProcessRace);
+        return [
+            buildFileMutationRecord(snapshot, context, {
+                source: "mcp_filesystem",
+                tool: snapshot.tool,
+                operation,
+                path: repoPath,
+                previousPath: null,
+                linesAdded: lineStats.linesAdded,
+                linesRemoved: lineStats.linesRemoved,
+                lineStatus: lineStats.lineStatus,
+                timestamp,
+                transitionDigest: `${beforeFile.sha256 ?? "none"}->${expectedSha ?? afterFile.sha256 ?? "append"}`
+            })
+        ];
+    }
+
+    if (afterFile.kind !== "file") return [];
+    if (!hasConcurrentOverlap && beforeFile.exists && beforeFile.sha256 !== null && beforeFile.sha256 === afterFile.sha256) {
+        return [];
+    }
+    const operation: FileMutationOperation = beforeFile.exists ? "modified" : "created";
+    const lineStats = computeFileLineStats(beforeFile, afterFile, hasConcurrentOverlap);
+    return [
+        buildFileMutationRecord(snapshot, context, {
+            source: "mcp_filesystem",
+            tool: snapshot.tool,
+            operation,
+            path: repoPath,
+            previousPath: null,
+            linesAdded: lineStats.linesAdded,
+            linesRemoved: lineStats.linesRemoved,
+            lineStatus: lineStats.lineStatus,
+            timestamp,
+            transitionDigest: `${beforeFile.sha256 ?? "none"}->${afterFile.sha256 ?? "none"}`
+        })
+    ];
+}
+
 /**
 Confirm whether a `filesystem` MCP mutation tool actually changed the target
-file(s) and return zero or one verified attribution record.
+file(s) using operation-owned evidence (returned unified diff for `edit_file`,
+written/appended payload hashes for `write_file`/`append_file`, and operation
+success for `move_file`/`copy_file`/`delete_file`/`create_directory`).
+
+When concurrent in-process or cross-process overlap is detected on a target
+without self-contained diff proof, line counts degrade to `unavailable` rather
+than attributing another actor's lines.
 */
 export function confirmFilesystemMutation(
     snapshot: FilesystemMutationSnapshot,
     context: AuthenticatedAttributionContext,
-    succeeded: boolean,
-    timestamp = new Date().toISOString()
+    isSucceeded: boolean,
+    timestamp = new Date().toISOString(),
+    proof?: FilesystemMutationConfirmProof
 ): readonly FileMutationAttributionRecord[] {
-    if (!succeeded) return [];
+    if (!isSucceeded) {
+        didReleaseOverlappedTargetLease(snapshot.leaseKeys, snapshot.leaseToken);
+        return [];
+    }
+    const hasConcurrentOverlap = didReleaseOverlappedTargetLease(snapshot.leaseKeys, snapshot.leaseToken);
     const after = snapshot.targets.map((target) => snapshotSinglePath(snapshot.workspace, snapshot.repositoryRoot, target));
 
     if (snapshot.tool === "create_directory") {
-        const beforeDir = snapshot.before[0];
-        const afterDir = after[0];
-        if (!beforeDir || !afterDir || beforeDir.exists || afterDir.kind !== "directory" || !afterDir.repoRelativePath) {
+        const beforeDirectory = snapshot.before[0];
+        const afterDirectory = after[0];
+        if (!beforeDirectory || !afterDirectory || beforeDirectory.exists || afterDirectory.kind !== "directory" || !afterDirectory.repoRelativePath) {
             return [];
         }
         return [
@@ -489,92 +1019,48 @@ export function confirmFilesystemMutation(
                 source: "mcp_filesystem",
                 tool: snapshot.tool,
                 operation: "directory_created",
-                path: afterDir.repoRelativePath,
+                path: afterDirectory.repoRelativePath,
                 previousPath: null,
                 linesAdded: 0,
                 linesRemoved: 0,
                 lineStatus: "measured",
                 timestamp,
-                dedupeSalt: timestamp
+                transitionDigest: "dir_created"
             })
         ];
     }
 
-    if (snapshot.tool === "move_file") {
-        const beforeSource = snapshot.before[0];
-        const beforeDest = snapshot.before[1];
-        const afterSource = after[0];
-        const afterDest = after[1];
-        if (!beforeSource || !beforeDest || !afterSource || !afterDest) return [];
-        if (!beforeSource.exists || afterSource.exists || !afterDest.exists || !afterDest.repoRelativePath) return [];
-        const lineStats = beforeDest.exists
-            ? computeFileLineStats(beforeDest, afterDest)
-            : { linesAdded: 0, linesRemoved: 0, lineStatus: "measured" as const };
+    if (snapshot.tool === "delete_file") {
+        const beforeFile = snapshot.before[0];
+        const afterFile = after[0];
+        if (!beforeFile || !beforeFile.exists || !beforeFile.repoRelativePath || !afterFile || afterFile.exists) {
+            return [];
+        }
+        const lineStats = computeFileLineStats(beforeFile, afterFile, hasConcurrentOverlap);
         return [
             buildFileMutationRecord(snapshot, context, {
                 source: "mcp_filesystem",
                 tool: snapshot.tool,
-                operation: "renamed",
-                path: afterDest.repoRelativePath,
-                previousPath: beforeSource.repoRelativePath,
+                operation: "deleted",
+                path: beforeFile.repoRelativePath,
+                previousPath: null,
                 linesAdded: lineStats.linesAdded,
                 linesRemoved: lineStats.linesRemoved,
                 lineStatus: lineStats.lineStatus,
                 timestamp,
-                dedupeSalt: `${afterDest.sha256 ?? "dir"}:${timestamp}`
+                transitionDigest: `${beforeFile.sha256 ?? "missing"}->deleted`
             })
         ];
     }
 
-    if (snapshot.tool === "copy_file") {
-        const beforeSource = snapshot.before[0];
-        const beforeDest = snapshot.before[1];
-        const afterDest = after[1];
-        if (!beforeSource || !beforeDest || !afterDest || !afterDest.exists || !afterDest.repoRelativePath) return [];
-        if (beforeDest.exists && beforeDest.sha256 !== null && beforeDest.sha256 === afterDest.sha256) return [];
-        const lineStats = computeFileLineStats(beforeDest, afterDest);
-        return [
-            buildFileMutationRecord(snapshot, context, {
-                source: "mcp_filesystem",
-                tool: snapshot.tool,
-                operation: "copied",
-                path: afterDest.repoRelativePath,
-                previousPath: beforeSource.repoRelativePath,
-                linesAdded: lineStats.linesAdded,
-                linesRemoved: lineStats.linesRemoved,
-                lineStatus: lineStats.lineStatus,
-                timestamp,
-                dedupeSalt: `${afterDest.sha256 ?? "copy"}:${timestamp}`
-            })
-        ];
+    if (snapshot.tool === "move_file" || snapshot.tool === "copy_file") {
+        return confirmMoveOrCopyMutation(snapshot, after, context, hasConcurrentOverlap, timestamp);
     }
 
-    // write_file, edit_file, append_file
     const beforeFile = snapshot.before[0];
     const afterFile = after[0];
-    if (!beforeFile || !afterFile || !afterFile.exists || afterFile.kind !== "file" || !afterFile.repoRelativePath) {
-        return [];
-    }
-    // Source-confirm actual change: no-op writes with identical content produce no event.
-    if (beforeFile.exists && beforeFile.sha256 !== null && afterFile.sha256 !== null && beforeFile.sha256 === afterFile.sha256) {
-        return [];
-    }
-    const operation: FileMutationOperation = beforeFile.exists ? "modified" : "created";
-    const lineStats = computeFileLineStats(beforeFile, afterFile);
-    return [
-        buildFileMutationRecord(snapshot, context, {
-            source: "mcp_filesystem",
-            tool: snapshot.tool,
-            operation,
-            path: afterFile.repoRelativePath,
-            previousPath: null,
-            linesAdded: lineStats.linesAdded,
-            linesRemoved: lineStats.linesRemoved,
-            lineStatus: lineStats.lineStatus,
-            timestamp,
-            dedupeSalt: `${beforeFile.sha256 ?? "none"}->${afterFile.sha256 ?? "none"}:${timestamp}`
-        })
-    ];
+    if (!beforeFile || !afterFile) return [];
+    return confirmWriteOrAppendOrEditMutation(snapshot, beforeFile, afterFile, context, hasConcurrentOverlap, proof, timestamp);
 }
 
 export interface GitCommitCommandSnapshot {
@@ -584,11 +1070,38 @@ export interface GitCommitCommandSnapshot {
     readonly worktreeId: string;
     readonly repositoryRootDigest: string;
     readonly headBefore: string | null;
+    readonly headBeforeParent: string | null;
 }
 
-async function readGitHead(repositoryRoot: string): Promise<string | null> {
+export interface GitCommitProof {
+    readonly stdout?: string | null | undefined;
+    readonly outputTruncated?: boolean | undefined;
+    readonly commitSha?: string | null | undefined;
+}
+
+/**
+Extract the commit SHA printed by `git commit` in its standard header line
+(`[branch <sha>]`, `[branch (root-commit) <sha>]`, `[detached HEAD <sha>]`).
+*/
+export function parseGitCommitStdoutSha(stdout: string | null | undefined): string | null {
+    if (typeof stdout !== "string" || stdout.length === 0) return null;
+    for (const line of stdout.split("\n")) {
+        if (!line.startsWith("[")) continue;
+        const closingBracket = line.indexOf("]");
+        if (closingBracket <= 1) continue;
+        const header = line.slice(1, closingBracket).trim();
+        const lastSpace = header.lastIndexOf(" ");
+        if (lastSpace === -1) continue;
+        const candidate = header.slice(lastSpace + 1).toLowerCase();
+        if (SHORT_OR_FULL_SHA_PATTERN.test(candidate)) return candidate;
+    }
+    return null;
+}
+
+async function resolveGitCommitObject(repositoryRoot: string, reference: string): Promise<string | null> {
     try {
-        const result = await runCommand("git", ["-C", repositoryRoot, "rev-parse", "--verify", "HEAD"], {
+        const revSpec = reference + "^{commit}";
+        const result = await runCommand("git", ["-C", repositoryRoot, "rev-parse", "--verify", revSpec], {
             timeoutMs: GIT_TIMEOUT_MS
         });
         if (result.status !== 0) return null;
@@ -601,38 +1114,56 @@ async function readGitHead(repositoryRoot: string): Promise<string | null> {
 
 export async function snapshotGitCommitCommand(workspace: string, tool: string): Promise<GitCommitCommandSnapshot | null> {
     if (!GIT_COMMIT_COMMANDS.has(tool)) return null;
-    const physicalWorkspace = physicalPath(workspace);
+    const physicalWorkspace = resolvePhysicalPath(workspace);
     const repositoryRoot = await resolveRepositoryRoot(physicalWorkspace);
-    const headBefore = await readGitHead(repositoryRoot);
+    const headBefore = await resolveGitCommitObject(repositoryRoot, "HEAD");
+    const headBeforeParent = headBefore ? await resolveGitCommitObject(repositoryRoot, `${headBefore}^`) : null;
     return {
         tool,
         workspace: physicalWorkspace,
         repositoryRoot,
         worktreeId: shortDigest(physicalWorkspace),
         repositoryRootDigest: shortDigest(repositoryRoot),
-        headBefore
+        headBefore,
+        headBeforeParent
     };
 }
 
 /**
-Confirm that an authenticated `git_commit` command created a new commit object
-and measure its exact file statuses, line counts, and commit-identity actor.
+Confirm that an authenticated `git_commit` command created a specific commit
+object proven by its own command output (never merely `HEAD` movement) and
+measure its exact file statuses, line counts, and commit-identity actor.
 */
 export async function confirmGitCommitCommand(
     snapshot: GitCommitCommandSnapshot,
     context: AuthenticatedAttributionContext,
-    succeeded: boolean,
+    isSucceeded: boolean,
+    proof?: GitCommitProof,
     timestamp = new Date().toISOString()
 ): Promise<CommitAttributionRecord | null> {
-    if (!succeeded) return null;
-    const headAfter = await readGitHead(snapshot.repositoryRoot);
-    if (!headAfter || headAfter === snapshot.headBefore) return null;
+    if (!isSucceeded) return null;
+    const candidateSha = proof?.commitSha?.trim().toLowerCase() || parseGitCommitStdoutSha(proof?.stdout);
+    if (!candidateSha) return null;
 
-    const detail = await measureGitCommitDetail(snapshot.repositoryRoot, headAfter);
+    const resolvedSha = await resolveGitCommitObject(snapshot.repositoryRoot, candidateSha);
+    if (!resolvedSha || resolvedSha === snapshot.headBefore) return null;
+
+    const detail = await measureGitCommitDetail(snapshot.repositoryRoot, resolvedSha);
     if (!detail) return null;
 
+    let isAmend = false;
+    if (snapshot.headBefore === null) {
+        if (detail.parentSha !== null) return null;
+    } else if (detail.parentSha === snapshot.headBefore) {
+        isAmend = false;
+    } else if (detail.parentSha === snapshot.headBeforeParent) {
+        isAmend = true;
+    } else {
+        // Parent matches neither headBefore (normal commit) nor headBeforeParent (amend).
+        return null;
+    }
+
     const clean = sanitizeContext(context);
-    const isAmend = snapshot.headBefore !== null && detail.parentSha !== snapshot.headBefore;
     const eventId = `commit:${snapshot.repositoryRootDigest}:${detail.commit}`;
     return {
         schema: CHANGE_ATTRIBUTION_EVENT_SCHEMA,
@@ -669,121 +1200,6 @@ export async function confirmGitCommitCommand(
         requestId: clean.requestId,
         clientSurface: clean.clientSurface
     };
-}
-
-export interface WorkspaceMutationCommandSnapshot {
-    readonly tool: string;
-    readonly workspace: string;
-    readonly repositoryRoot: string;
-    readonly worktreeId: string;
-    readonly repositoryRootDigest: string;
-    readonly filesBefore: ReadonlyMap<string, FileSnapshot>;
-}
-
-async function listWorkingTreeChangedPaths(repositoryRoot: string): Promise<readonly string[]> {
-    try {
-        const result = await runCommand("git", ["-C", repositoryRoot, "status", "--porcelain=v1", "-z", "--untracked-files=all"], {
-            timeoutMs: GIT_TIMEOUT_MS
-        });
-        if (result.status !== 0) return [];
-        const tokens = result.stdout.split("\0");
-        const paths: string[] = [];
-        for (let index = 0; index < tokens.length && paths.length < MAX_COMMAND_SNAPSHOT_FILES; index += 1) {
-            const entry = tokens[index];
-            if (!entry || entry.length < 4) continue;
-            const statusCode = entry.slice(0, 2);
-            const rawPath = entry.slice(3);
-            const normalized = safeRepoRelativePath(rawPath);
-            if (normalized) paths.push(normalized);
-            if (statusCode.includes("R") || statusCode.includes("C")) {
-                index += 1; // skip original path token in -z rename/copy format
-            }
-        }
-        return [...new Set(paths)];
-    } catch {
-        return [];
-    }
-}
-
-export async function snapshotWorkspaceMutationCommand(workspace: string, tool: string): Promise<WorkspaceMutationCommandSnapshot | null> {
-    if (!WORKSPACE_MUTATION_NON_GIT_COMMANDS.has(tool)) return null;
-    const physicalWorkspace = physicalPath(workspace);
-    const repositoryRoot = await resolveRepositoryRoot(physicalWorkspace);
-    const changedPaths = await listWorkingTreeChangedPaths(repositoryRoot);
-    const filesBefore = new Map<string, FileSnapshot>();
-    for (const relPath of changedPaths) {
-        filesBefore.set(relPath, snapshotSinglePath(repositoryRoot, repositoryRoot, path.join(repositoryRoot, relPath)));
-    }
-    return {
-        tool,
-        workspace: physicalWorkspace,
-        repositoryRoot,
-        worktreeId: shortDigest(physicalWorkspace),
-        repositoryRootDigest: shortDigest(repositoryRoot),
-        filesBefore
-    };
-}
-
-/**
-Confirm which files a non-git workspace mutation command (`lint_fix`,
-`format_fix`, `install_dependencies`) actually created, modified, or deleted.
-Pre-existing dirty files whose content hash did not change are excluded.
-*/
-export async function confirmWorkspaceMutationCommand(
-    snapshot: WorkspaceMutationCommandSnapshot,
-    context: AuthenticatedAttributionContext,
-    succeeded: boolean,
-    timestamp = new Date().toISOString()
-): Promise<readonly FileMutationAttributionRecord[]> {
-    if (!succeeded) return [];
-    const pathsAfter = await listWorkingTreeChangedPaths(snapshot.repositoryRoot);
-    const allPaths = new Set([...snapshot.filesBefore.keys(), ...pathsAfter]);
-    const records: FileMutationAttributionRecord[] = [];
-    for (const relPath of allPaths) {
-        const before =
-            snapshot.filesBefore.get(relPath) ??
-            ({
-                absolutePath: path.join(snapshot.repositoryRoot, relPath),
-                repoRelativePath: relPath,
-                exists: false,
-                kind: "missing",
-                size: 0,
-                sha256: null,
-                isBinary: false,
-                lines: null
-            } satisfies FileSnapshot);
-        const after = snapshotSinglePath(snapshot.repositoryRoot, snapshot.repositoryRoot, path.join(snapshot.repositoryRoot, relPath));
-        // Skip files unchanged during the command (pre-existing dirty/operator files).
-        if (before.exists === after.exists && before.sha256 !== null && before.sha256 === after.sha256) continue;
-        if (!before.exists && !after.exists) continue;
-        let operation: FileMutationOperation;
-        if (!before.exists && after.exists) {
-            operation = after.kind === "directory" ? "directory_created" : "created";
-        } else if (before.exists && !after.exists) {
-            operation = "deleted";
-        } else {
-            operation = "modified";
-        }
-        const lineStats =
-            operation === "directory_created"
-                ? { linesAdded: 0, linesRemoved: 0, lineStatus: "measured" as const }
-                : computeFileLineStats(before, after);
-        records.push(
-            buildFileMutationRecord(snapshot, context, {
-                source: "mcp_commands",
-                tool: snapshot.tool,
-                operation,
-                path: relPath,
-                previousPath: null,
-                linesAdded: lineStats.linesAdded,
-                linesRemoved: lineStats.linesRemoved,
-                lineStatus: lineStats.lineStatus,
-                timestamp,
-                dedupeSalt: `${before.sha256 ?? "none"}->${after.sha256 ?? "none"}:${timestamp}`
-            })
-        );
-    }
-    return records;
 }
 
 /**

@@ -502,16 +502,6 @@ export class RoutingPolicy {
   because an unreadable value is not the same as an operator's decision to
   leave the role at priority 1.
   */
-    private restoreLegacyDisabledScope(raw: unknown, scope: ProviderRole): void {
-        if (!Array.isArray(raw)) return;
-        for (const provider of raw) {
-            if (typeof provider !== "string") continue;
-            const key = this.providerKey(provider);
-            if (!Object.hasOwn(this.config.providers, key) || this.assignmentFor(key, scope) !== undefined) continue;
-            this.setProviderAssignment(key, scope, { priority: "disabled", model: null });
-        }
-    }
-
     private restoreRoleAssignments(raw: unknown): void {
         if (!isRecord(raw)) return;
         for (const [provider, assignments] of Object.entries(raw)) {
@@ -1514,8 +1504,6 @@ export class RoutingPolicy {
             if (!isRecord(state)) return;
 
             this.restoreRoleAssignments(state.roleAssignments);
-            this.restoreLegacyDisabledScope(state.disabledOrchestratorProviders, "orchestrator");
-            this.restoreLegacyDisabledScope(state.disabledSubagentProviders, "subagent");
             this.restoreDisabledModels(state.disabledModels);
             this.restoreDisabledProviders(state.disabledProviders);
             this.restoreDisabledAgentRoles(state.disabledAgentRoles);

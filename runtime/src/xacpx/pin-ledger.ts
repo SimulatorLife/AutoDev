@@ -105,6 +105,7 @@ export class AcpPinLedgerPublisher {
             role: pin.role,
             provider: pin.provider,
             model: pin.model,
+            servedModel: null,
             reasoningEffort: pin.reasoningEffort,
             transport: pin.transport,
             cwd: pin.cwd,
@@ -115,7 +116,7 @@ export class AcpPinLedgerPublisher {
         writeLedgerSnapshot(file, this.snapshot());
     }
 
-    recordAcpSession(sessionId: string, acpSessionId: string): void {
+    recordAcpSession(sessionId: string, acpSessionId: string, servedModel: string | null): void {
         const file = this.fileResolver();
         this.ensureSeeded(file);
         const existing = this.entries.get(sessionId);
@@ -123,6 +124,7 @@ export class AcpPinLedgerPublisher {
         this.entries.set(sessionId, {
             ...existing,
             acpSessionId,
+            servedModel,
             updatedAt: this.now().toISOString()
         });
         writeLedgerSnapshot(file, this.snapshot());

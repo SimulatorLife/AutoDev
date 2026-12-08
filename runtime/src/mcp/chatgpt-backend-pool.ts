@@ -90,20 +90,17 @@ import {
     xacpxTaskStatusSchema
 } from "../xacpx/orchestration-contracts.ts";
 import {
+    abortFilesystemMutationSnapshot,
     appendChangeAttributionRecord,
     type AuthenticatedAttributionContext,
     confirmFilesystemMutation,
     confirmGitCommitCommand,
-    confirmWorkspaceMutationCommand,
     FILESYSTEM_MUTATION_TOOLS,
     type FilesystemMutationSnapshot,
     GIT_COMMIT_COMMANDS,
     type GitCommitCommandSnapshot,
     snapshotFilesystemMutation,
-    snapshotGitCommitCommand,
-    snapshotWorkspaceMutationCommand,
-    WORKSPACE_MUTATION_NON_GIT_COMMANDS,
-    type WorkspaceMutationCommandSnapshot
+    snapshotGitCommitCommand
 } from "../telemetry/change-attribution-ledger.ts";
 import { createBrowserContinuationCoordinator, requestGoalTabEnrollment } from "./chatgpt-browser-continuation.ts";
 import type { ChatgptBrowserTabDriver } from "./chatgpt-browser-turns.ts";
@@ -3692,11 +3689,6 @@ type PendingChangeAttribution =
           readonly kind: "git_commit";
           readonly snapshot: GitCommitCommandSnapshot;
           readonly context: AuthenticatedAttributionContext;
-      }
-    | {
-          readonly kind: "workspace_command";
-          readonly snapshot: WorkspaceMutationCommandSnapshot;
-          readonly context: AuthenticatedAttributionContext;
       };
 
 async function beginChangeAttributionCapture(
@@ -3704,24 +3696,28 @@ async function beginChangeAttributionCapture(
     toolName: string | null,
     rawArguments: unknown,
     goalId: string | null,
-    requestId: string | number | null
+    requestId: string | number | null,
+    transportSessionId: string | null | undefined
 ): Promise<PendingChangeAttribution | null> {
     if (!toolName || !resolution.toolWorkspace || !resolution.server) return null;
     const isFilesystem = resolution.server === MCP_SERVER_FILESYSTEM && FILESYSTEM_MUTATION_TOOLS.has(toolName);
     const isGitCommit = resolution.server === MCP_SERVER_COMMANDS && GIT_COMMIT_COMMANDS.has(toolName);
-    const isWorkspaceCommand = resolution.server === MCP_SERVER_COMMANDS && WORKSPACE_MUTATION_NON_GIT_COMMANDS.has(toolName);
-    if (!isFilesystem && !isGitCommit && !isWorkspaceCommand) return null;
+    if (!isFilesystem && !isGitCommit) return null;
 
     const externalSessionId =
         resolution.clientSurface === "chatgpt" && resolution.goalScope?.conversationKey
             ? nativeSessionIdentity({ client: "chatgpt", sessionId: resolution.goalScope.conversationKey })
             : null;
+    const requestIdText = requestId === null ? null : String(requestId);
+    const operationId =
+        requestIdText === null ? null : `${transportSessionId ?? resolution.key}:${requestIdText}`;
     const context: AuthenticatedAttributionContext = {
         workspaceKey: resolution.correlation?.workspace ?? path.basename(resolution.toolWorkspace) ?? null,
         sessionId: resolution.correlation?.sessionId ?? externalSessionId ?? null,
         goalId: goalId ?? resolution.delegatedGoalId ?? null,
         role: resolution.correlation?.role ?? null,
-        requestId: requestId === null ? null : String(requestId),
+        requestId: requestIdText,
+        operationId,
         clientSurface: resolution.clientSurface ?? null
     };
 
@@ -3731,14 +3727,16 @@ async function beginChangeAttributionCapture(
             const snapshot = await snapshotFilesystemMutation(resolution.toolWorkspace, toolName, args);
             return snapshot ? { kind: "filesystem", snapshot, context } : null;
         }
-        if (isGitCommit) {
-            const snapshot = await snapshotGitCommitCommand(resolution.toolWorkspace, toolName);
-            return snapshot ? { kind: "git_commit", snapshot, context } : null;
-        }
-        const snapshot = await snapshotWorkspaceMutationCommand(resolution.toolWorkspace, toolName);
-        return snapshot ? { kind: "workspace_command", snapshot, context } : null;
+        const snapshot = await snapshotGitCommitCommand(resolution.toolWorkspace, toolName);
+        return snapshot ? { kind: "git_commit", snapshot, context } : null;
     } catch {
         return null;
+    }
+}
+
+function abortChangeAttributionCapture(pending: PendingChangeAttribution | null): void {
+    if (pending?.kind === "filesystem") {
+        abortFilesystemMutationSnapshot(pending.snapshot);
     }
 }
 
@@ -3759,13 +3757,17 @@ async function finishChangeAttributionCapture(
         const structured = isRecord(resultObject?.structuredContent) ? resultObject.structuredContent : null;
         const parsed = commandResultSchema.safeParse(structured);
         const isCommandSucceeded = !isFailed && parsed.success && parsed.data.status === "succeeded" && parsed.data.exitCode === 0;
-        if (pending.kind === "git_commit") {
-            const record = await confirmGitCommitCommand(pending.snapshot, pending.context, isCommandSucceeded);
-            if (record) appendChangeAttributionRecord(record, { codexHome });
-            return;
-        }
-        const records = await confirmWorkspaceMutationCommand(pending.snapshot, pending.context, isCommandSucceeded);
-        for (const record of records) appendChangeAttributionRecord(record, { codexHome });
+        const commitContext: AuthenticatedAttributionContext =
+            parsed.success && parsed.data.executionId
+                ? { ...pending.context, operationId: parsed.data.executionId }
+                : pending.context;
+        const record = await confirmGitCommitCommand(
+            pending.snapshot,
+            commitContext,
+            isCommandSucceeded,
+            parsed.success ? { stdout: parsed.data.stdout, outputTruncated: parsed.data.outputTruncated } : undefined
+        );
+        if (record) appendChangeAttributionRecord(record, { codexHome });
     } catch {
         // Observational attribution capture must never disrupt the primary tool reply.
     }
@@ -4053,9 +4055,9 @@ class ScopedController {
                 resolution = { ...resolution, message: attributed };
             }
             const attempt = await goalToolAttempt(workspaceControl, resolution, goalId, signal);
-            const changeCapture =
+            let changeCapture =
                 parameters?.task === undefined
-                    ? await beginChangeAttributionCapture(resolution, toolName, parameters?.arguments, goalId, id)
+                    ? await beginChangeAttributionCapture(resolution, toolName, parameters?.arguments, goalId, id, sessionId)
                     : null;
             const goalCommand =
                 parameters?.task !== undefined &&
@@ -4069,37 +4071,43 @@ class ScopedController {
                           isGoalWorkspaceRoot: resolution.toolWorkspace === undefined || resolution.toolWorkspace === resolution.goalScope.workspace
                       }
                     : undefined;
-            const response = await controller.handleRequest(
-                resolution.message,
-                sessionId,
-                signal,
-                owner,
-                goalId ? { ...resolution.correlation, goalId } : resolution.correlation,
-                goalCommand
-            );
-            if (!goalCommand) {
-                await observeGoalToolOutcome(workspaceControl, resolution, response, attempt, signal);
-                await finishChangeAttributionCapture(changeCapture, response, this.options.codexHome);
-            } else if (workspaceControl && toolName) {
-                const taskResult = isRecord(response?.result) ? response.result : null;
-                if (response?.error || !isRecord(taskResult?.task)) {
-                    try {
-                        didRecordGoalCommandCheck(
-                            workspaceControl.goals,
-                            toolName,
-                            goalCommand,
-                            "unknown",
-                            `commands__${toolName}: task creation did not return a valid task receipt; outcome=unknown.`
-                        );
-                    } catch {
-                        // A task creation error must not replace its primary response.
+            try {
+                const response = await controller.handleRequest(
+                    resolution.message,
+                    sessionId,
+                    signal,
+                    owner,
+                    goalId ? { ...resolution.correlation, goalId } : resolution.correlation,
+                    goalCommand
+                );
+                if (!goalCommand) {
+                    await observeGoalToolOutcome(workspaceControl, resolution, response, attempt, signal);
+                    const pendingCapture = changeCapture;
+                    changeCapture = null;
+                    await finishChangeAttributionCapture(pendingCapture, response, this.options.codexHome);
+                } else if (workspaceControl && toolName) {
+                    const taskResult = isRecord(response?.result) ? response.result : null;
+                    if (response?.error || !isRecord(taskResult?.task)) {
+                        try {
+                            didRecordGoalCommandCheck(
+                                workspaceControl.goals,
+                                toolName,
+                                goalCommand,
+                                "unknown",
+                                `commands__${toolName}: task creation did not return a valid task receipt; outcome=unknown.`
+                            );
+                        } catch {
+                            // A task creation error must not replace its primary response.
+                        }
                     }
                 }
+                const isHostedChatgptCall = !this.name.startsWith("local.") && chatgptConversationKey(parameters?._meta) !== null;
+                return response && isHostedChatgptCall && resolution.server === MCP_SERVER_COMMANDS && parameters?.task === undefined
+                    ? hostedCommandOutcome(response)
+                    : response;
+            } finally {
+                abortChangeAttributionCapture(changeCapture);
             }
-            const isHostedChatgptCall = !this.name.startsWith("local.") && chatgptConversationKey(parameters?._meta) !== null;
-            return response && isHostedChatgptCall && resolution.server === MCP_SERVER_COMMANDS && parameters?.task === undefined
-                ? hostedCommandOutcome(response)
-                : response;
         } finally {
             finishMutation();
             finishOwner();

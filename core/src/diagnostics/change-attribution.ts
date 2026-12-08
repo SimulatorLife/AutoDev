@@ -43,6 +43,27 @@ export type ChangeAttributionCoverageStatus = (typeof CHANGE_ATTRIBUTION_COVERAG
 export const CHANGE_ATTRIBUTION_SCOPE_RELATIONS = ["direct", "delegated"] as const;
 export type ChangeAttributionScopeRelation = (typeof CHANGE_ATTRIBUTION_SCOPE_RELATIONS)[number];
 
+/**
+Canonical producer-verified capture surfaces shared by runtime capture and
+data diagnostics readers. Only operations with per-operation proof belong here.
+*/
+export const CHANGE_ATTRIBUTION_CAPTURED_PATHS = [
+    "mcp_filesystem (write_file, edit_file, append_file, create_directory, move_file, copy_file)",
+    "mcp_commands (git_commit)"
+] as const;
+
+/**
+Canonical capture gaps where the runtime refuses to fabricate or infer
+authorship without per-operation object or file proof.
+*/
+export const CHANGE_ATTRIBUTION_KNOWN_GAPS = [
+    "direct_shell_outside_mcp_gateway",
+    "workspace_mutation_commands_without_file_proof",
+    "git_commit_output_without_object_proof"
+] as const;
+
+export type ChangeAttributionKnownGap = (typeof CHANGE_ATTRIBUTION_KNOWN_GAPS)[number];
+
 const COMMIT_SHA_PATTERN = /^[0-9a-f]{40}$/u;
 const DIGEST_PATTERN = /^[0-9a-f]{16,64}$/u;
 // eslint-disable-next-line no-control-regex
