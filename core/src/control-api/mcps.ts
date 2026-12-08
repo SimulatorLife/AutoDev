@@ -1,16 +1,6 @@
 import { z } from "zod";
 
 import type { AgentRole } from "../agents/types.ts";
-import {
-    CHATGPT_GOAL_BROWSER_DECISIONS,
-    CHATGPT_GOAL_BROWSER_LIFECYCLES,
-    CHATGPT_GOAL_BROWSER_ORIGINS,
-    CHATGPT_GOAL_BROWSER_RECOVERY_STATES,
-    CHATGPT_GOAL_DELIVERY_EVIDENCE,
-    CHATGPT_GOAL_ENROLLMENT_ACTIVATION_STATES,
-    CHATGPT_GOAL_PROBE_AMBIGUITY_REASONS,
-    CHATGPT_GOAL_PROBE_BRIDGE_OUTCOMES
-} from "../mcps/types.ts";
 import { controlApiRevisionSchema, reconciliationViewSchema, ruleSyncValidationIssueListSchema } from "./shared.ts";
 
 export const CONTROL_API_MCPS_SCHEMA_ID = "autodev-control-mcps-v3" as const;
@@ -21,6 +11,72 @@ export const CONTROL_API_MCP_SERVER_PATCH_SCHEMA_ID = "autodev-control-mcp-serve
 export const CHATGPT_TUNNEL_SCHEMA_ID = "autodev-chatgpt-tunnel-v2" as const;
 export const EXTERNAL_WORKSPACE_ADMISSION_SCHEMA_ID = "autodev-external-workspace-admissions-v1" as const;
 export const CHATGPT_GOALS_SCHEMA_ID = "autodev-chatgpt-goals-v1" as const;
+
+/**
+Operator-visible view and recovery controls for durable ChatGPT web goals.
+Never carries raw platform session tokens, signed grants, or permit secrets.
+*/
+export const CHATGPT_GOALS_CONTROL_PATH = "/control/mcp-gateway/goals";
+
+/**
+How a continuation's delivery was established: host/bridge acknowledgment,
+operator reconciliation, historical observed-prompt evidence, or the exact
+authenticated lookup from the enrolled native conversation.
+*/
+export const CHATGPT_GOAL_DELIVERY_EVIDENCE = ["acknowledgment", "observed_turn", "authenticated_lookup", "operator"] as const;
+
+/**
+Content-free lifecycle of an enrolled ChatGPT tab's latest turn.
+*/
+export const CHATGPT_GOAL_BROWSER_LIFECYCLES = ["generating", "completed", "cancelled", "inactive", "unknown"] as const;
+
+/**
+The browser goal coordinator's per-observation decisions.
+*/
+export const CHATGPT_GOAL_BROWSER_DECISIONS = [
+    "no_goal",
+    "goal_not_eligible",
+    "binding_unavailable",
+    "lifecycle_wait",
+    "human_activity",
+    "turn_already_continued",
+    "work_active",
+    "dispatch_refused",
+    "dispatched",
+    "delivery_observed",
+    "delivery_ambiguous",
+    "not_sent",
+    "turn_cancelled",
+    "observation_failed",
+    "tab_closed",
+    "enrollment_pending",
+    "challenge_submitted",
+    "enrollment_failed",
+    "goal_activated",
+    "transport_recovering",
+    "enrollment_recovered",
+    "transport_suspended"
+] as const;
+
+export const CHATGPT_GOAL_BROWSER_RECOVERY_STATES = ["transient_loss", "reconnecting", "re_verifying", "suspended"] as const;
+
+/**
+Where an enrollment came from: the operator's diagnostics/recovery command, or
+an explicit `/goal` request from the conversation itself.
+*/
+export const CHATGPT_GOAL_BROWSER_ORIGINS = ["operator", "goal_request"] as const;
+
+export const CHATGPT_GOAL_ENROLLMENT_ACTIVATION_STATES = ["awaiting_turn_end", "challenge_submitted", "activated", "failed"] as const;
+
+export const CHATGPT_GOAL_PROBE_BRIDGE_OUTCOMES = ["acknowledged", "denied", "ambiguous", "not_sent"] as const;
+
+export const CHATGPT_GOAL_PROBE_AMBIGUITY_REASONS = [
+    "acknowledgment_timeout",
+    "host_reported_failure",
+    "malformed_reply",
+    "resource_teardown",
+    "tool_cancelled"
+] as const;
 
 const finiteNumberSchema = z.number().refine(Number.isFinite);
 const agentRoleSchema = z.custom<AgentRole>((value) => typeof value === "string");
@@ -466,14 +522,14 @@ const chatgptGoalObservedCheckViewSchema = z
         id: z.string().min(1),
         source: chatgptGoalCheckSourceViewSchema,
         name: z.string().min(1),
-        scope: z.string().min(1).exactOptional(),
+        scope: z.string().min(1).optional(),
         outcome: chatgptGoalCheckOutcomeViewSchema,
         observedAt: z.string().min(1),
         startedAt: z.iso.datetime().optional(),
-        executionId: z.string().min(1).exactOptional(),
+        executionId: z.string().min(1).optional(),
         stale: z.boolean(),
         invalidatedAt: z.string().min(1).nullable(),
-        detail: z.string().exactOptional()
+        detail: z.string().optional()
     })
     .readonly();
 const chatgptGoalCheckpointViewSchema = z
@@ -518,10 +574,10 @@ const chatgptGoalObservationReferenceViewSchema = z
         id: z.string().min(1),
         source: chatgptGoalCheckSourceViewSchema,
         name: z.string().min(1),
-        scope: z.string().min(1).exactOptional(),
+        scope: z.string().min(1).optional(),
         outcome: chatgptGoalCheckOutcomeViewSchema,
         freshness: z.enum(["fresh", "stale", "unverified"]),
-        executionId: z.string().min(1).exactOptional()
+        executionId: z.string().min(1).optional()
     })
     .readonly();
 const chatgptGoalEvidenceViewSchema = z
@@ -728,6 +784,18 @@ const chatgptGoalProbeEvidenceSchema = z
     })
     .readonly();
 
+const chatgptGoalBrowserRecoveryViewSchema = z
+    .strictObject({
+        state: z.enum(CHATGPT_GOAL_BROWSER_RECOVERY_STATES),
+        reason: z.string(),
+        since: z.iso.datetime(),
+        attempts: z.number().int().nonnegative(),
+        nextAttemptAt: z.iso.datetime().nullable(),
+        lastError: z.string().nullable(),
+        confirmedClosedAt: z.iso.datetime().optional()
+    })
+    .readonly();
+
 const chatgptGoalBrowserTabViewSchema = z
     .strictObject({
         enrollmentId: z.string().uuid(),
@@ -760,19 +828,7 @@ const chatgptGoalBrowserTabViewSchema = z
             })
             .readonly()
             .nullable(),
-        recovery: z
-            .strictObject({
-                state: z.enum(CHATGPT_GOAL_BROWSER_RECOVERY_STATES),
-                reason: z.string(),
-                since: z.iso.datetime(),
-                attempts: z.number().int().nonnegative(),
-                nextAttemptAt: z.iso.datetime().nullable(),
-                lastError: z.string().nullable(),
-                confirmedClosedAt: z.iso.datetime().exactOptional()
-            })
-            .readonly()
-            .nullable()
-            .exactOptional()
+        recovery: chatgptGoalBrowserRecoveryViewSchema.nullable().exactOptional()
     })
     .readonly();
 
@@ -827,6 +883,35 @@ export const chatgptConversationVerificationResponseSchema = z
     })
     .strict()
     .readonly();
+
+/**
+The ChatGPT goals contract, read out of the schemas that enforce it.
+
+The Runtime publishes these shapes and the Console validates them against the
+same schemas, so the types are inferred here rather than spelled out twice: a
+field the producer emits cannot be missing from the type a reader holds.
+*/
+export type ChatgptGoalStatusView = z.infer<typeof chatgptGoalStatusViewSchema>;
+export type ChatgptGoalCheckSourceView = z.infer<typeof chatgptGoalCheckSourceViewSchema>;
+export type ChatgptGoalCheckOutcomeView = z.infer<typeof chatgptGoalCheckOutcomeViewSchema>;
+export type ChatgptGoalObservedCheckView = z.infer<typeof chatgptGoalObservedCheckViewSchema>;
+export type ChatgptGoalObservationReferenceView = z.infer<typeof chatgptGoalObservationReferenceViewSchema>;
+export type ChatgptGoalEvidenceView = z.infer<typeof chatgptGoalEvidenceViewSchema>;
+export type ChatgptGoalCompletionView = z.infer<typeof chatgptGoalCompletionViewSchema>;
+export type ChatgptGoalCheckpointView = z.infer<typeof chatgptGoalCheckpointViewSchema>;
+export type ChatgptGoalDispatchAttemptView = z.infer<typeof chatgptGoalDispatchAttemptViewSchema>;
+export type ChatgptGoalStopReasonView = z.infer<typeof chatgptGoalStopReasonViewSchema>;
+export type ChatgptGoalContinuationLivenessView = z.infer<typeof chatgptGoalContinuationLivenessViewSchema>;
+export type ChatgptGoalProviderWaitView = z.infer<typeof chatgptGoalProviderWaitViewSchema>;
+export type ChatgptGoalProgressEvaluationView = z.infer<typeof chatgptGoalProgressEvaluationViewSchema>;
+export type ChatgptGoalProgressEvidenceView = z.infer<typeof chatgptGoalProgressEvidenceViewSchema>;
+export type ChatgptGoalBrowserRecoveryView = z.infer<typeof chatgptGoalBrowserRecoveryViewSchema>;
+export type ChatgptGoalBrowserTabView = z.infer<typeof chatgptGoalBrowserTabViewSchema>;
+export type ChatgptGoalOperatorView = z.infer<typeof chatgptGoalOperatorViewSchema>;
+export type ChatgptGoalProbeAmbiguity = z.infer<typeof chatgptGoalProbeAmbiguitySchema>;
+export type ChatgptGoalProbeEvidence = z.infer<typeof chatgptGoalProbeEvidenceSchema>;
+export type ChatgptGoalsStatus = z.infer<typeof chatgptGoalsStatusSchema>;
+export type ChatgptGoalOperatorMutation = z.infer<typeof chatgptGoalOperatorMutationSchema>;
 
 export type ControlApiMcpGatewaySurface = z.infer<typeof controlApiMcpGatewaySurfaceSchema>;
 export type ControlApiMcpGateway = z.infer<typeof controlApiMcpGatewaySchema>;
