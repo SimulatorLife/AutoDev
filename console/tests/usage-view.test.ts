@@ -12,7 +12,7 @@ import type {
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
-import { formatEstimatedCost, formatLatency, type UsageMcpInventory, UsageView } from "../src/features/usage/UsageView.ts";
+import { formatCacheRate, formatEstimatedCost, formatLatency, type UsageMcpInventory, UsageView } from "../src/features/usage/UsageView.ts";
 
 const selection: UsageFilterSelection = {
     range: "7D",
@@ -207,6 +207,23 @@ test("Usage renders Git output without double-counting file subsets or hiding pa
     assert.match(markup, /Commits by workspace/u);
     assert.match(markup, /Commits by provider/u);
     assert.match(markup, /Commits by agent role/u);
+});
+
+test("Usage shows the cached share of the prompt, and leaves it unobserved when no cache read was reported", () => {
+    const markup = renderToStaticMarkup(React.createElement(UsageView, { metrics: observedMetrics }));
+    const at = markup.indexOf("Cache-read Rate");
+    assert.ok(at !== -1, "the cache-read rate card");
+    assert.ok(
+        markup.slice(at, at + 400).includes(formatCacheRate(25)),
+        "the card shows the cached share of the prompt"
+    );
+
+    // A window whose evidence carries no cache read leaves the rate unobserved:
+    // a prompt nobody read from a cache is not a prompt with a zero cache read.
+    const unobserved = renderToStaticMarkup(
+        React.createElement(UsageView, { metrics: { ...observedMetrics, cacheReadRate: null } })
+    );
+    assert.match(unobserved, /Cache-read Rate[\s\S]*?Not observed/u);
 });
 
 test("Usage splits attempt latency into the provider queue wait and the time on it", () => {
