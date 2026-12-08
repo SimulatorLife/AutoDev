@@ -71,7 +71,7 @@ function invalid(message: string, code: string): CommandCatalogueError {
 /**
 Normalize a workspace-relative path lexically, or null when it is unsafe.
 */
-export function normalizeWorkspaceRelativePath(value: string): string | null {
+function normalizeWorkspaceRelativePath(value: string): string | null {
     let normalized = value.replaceAll(/\/{2,}/gu, "/");
     while (normalized.startsWith("./")) normalized = normalized.slice(2);
     while (normalized.length > 1 && normalized.endsWith("/")) normalized = normalized.slice(0, -1);
@@ -174,7 +174,7 @@ The workspace's pnpm packages: the root package plus every directory its
 `pnpm-workspace.yaml` names literally or as `dir/*`. Any other pattern is
 unsupported for selection rather than guessed at.
 */
-export function discoverWorkspacePackages(workspace: string): readonly WorkspacePackage[] {
+function discoverWorkspacePackages(workspace: string): readonly WorkspacePackage[] {
     const root = realpathSync(workspace);
     const rootPackage = packageAt(root, ROOT_PACKAGE) ?? { directory: ROOT_PACKAGE, name: null, dependencies: new Set<string>() };
     const packages = new Map<string, WorkspacePackage>([[ROOT_PACKAGE, rootPackage]]);

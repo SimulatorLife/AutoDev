@@ -30,7 +30,7 @@
       ],
       // Runtime-owned; tests/providers/opencli-upstream.test.ts resolves it
       // through runtime/package.json with createRequire.
-      "ignoreDependencies": ["@jackwener/opencli"],
+      "ignoreDependencies": ["@jackwener/opencli", "prettier"],
       // System tools installed outside pnpm.
       "ignoreBinaries": ["actionlint", "shellcheck"]
     },

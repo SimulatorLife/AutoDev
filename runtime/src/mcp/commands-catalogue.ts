@@ -112,7 +112,7 @@ const commandParameterSchema = z.discriminatedUnion("type", [
         description: z.string().trim().min(1).max(300)
     })
 ]);
-export type CommandParameter = z.infer<typeof commandParameterSchema>;
+type CommandParameter = z.infer<typeof commandParameterSchema>;
 
 /**
 The shared scope selector names. Their contracts (normalization, containment,
@@ -120,11 +120,11 @@ symbolic-link and existence checks, workspace-package resolution) are defined
 once, in `command-invocation.ts`; a catalogue entry only says which ones it
 supports and how its operation uses them.
 */
-export const COMMAND_SELECTOR_NAMES = ["workspaces", "paths"] as const;
-export type CommandSelectorName = (typeof COMMAND_SELECTOR_NAMES)[number];
-export const MAX_SELECTED_WORKSPACES = 16;
-export const MAX_SELECTED_PATHS = 64;
-export const MAX_SELECTED_PATH_LENGTH = MAX_SELECTED_PATH_LENGTH_BOUND;
+const COMMAND_SELECTOR_NAMES = ["workspaces", "paths"] as const;
+type CommandSelectorName = (typeof COMMAND_SELECTOR_NAMES)[number];
+const MAX_SELECTED_WORKSPACES = 16;
+const MAX_SELECTED_PATHS = 64;
+const MAX_SELECTED_PATH_LENGTH = MAX_SELECTED_PATH_LENGTH_BOUND;
 /**
 The bound on one call's argument elements (keys plus list items) the MCP
 server enforces: every option plus full selector lists.
@@ -177,7 +177,7 @@ One element of an argument template:
   selector is present (a boolean is present when true; with `equals`, the
   single named enum option must have that value), else `otherwise`.
 */
-export type CommandArgumentTemplate =
+type CommandArgumentTemplate =
     | string
     | { readonly each: string; readonly prefix?: string | undefined }
     | {

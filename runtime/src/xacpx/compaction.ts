@@ -32,7 +32,7 @@ The agent owns this vocabulary: "completed" is a compaction that ran, and
 never finished reporting is not one of these: it has no terminal status yet,
 and the Runtime does not invent one.
 */
-export type AcpCompactionTerminalStatus = "completed" | "failed" | "cancelled";
+type AcpCompactionTerminalStatus = "completed" | "failed" | "cancelled";
 
 /**
 One compaction the agent reported, as the Runtime observed it.

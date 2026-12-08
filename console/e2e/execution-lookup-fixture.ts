@@ -2,8 +2,8 @@ import type { ChatgptGoalsStatus, DelegatedTaskLookup } from "@simulatorlife/aut
 
 export const FIXTURE_TASK_ID = "task-fc1d24ba-803";
 export const FIXTURE_GOAL_ID = "00000000-0000-4000-8000-000000000010";
-export const FIXTURE_TASK_PARENT_SESSION = "local:orchestrator:01a0ba14-d54c-78f2-9367-3f80e9a8f75f";
-export const FIXTURE_TASK_WORKER_SESSION = "child-explorer-9f2c1ab3";
+const FIXTURE_TASK_PARENT_SESSION = "local:orchestrator:01a0ba14-d54c-78f2-9367-3f80e9a8f75f";
+const FIXTURE_TASK_WORKER_SESSION = "child-explorer-9f2c1ab3";
 
 export function fixtureTaskLookup(taskId: string | null): DelegatedTaskLookup {
     if (taskId !== FIXTURE_TASK_ID) return { status: "unresolved" };
