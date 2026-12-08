@@ -1,17 +1,45 @@
 # AutoDev
 
-AutoDev is the SimulatorLife organization control plane for autonomous GitHub development. It owns the reusable GitHub Actions workflows, routing policy, and local AI/provider setup used to open and process focused pull requests in SimulatorLife repositories.
+AutoDev is a development and agent orchestration platform that connects existing AI coding agents and model providers to shared tools, role-based delegation, workspace policy and a local control and observability Console. It supports local development and GitHub-based automated pull request workflows.
 
-## How it works
+The [target state](docs/autodev-console-target-state.md#organization-and-repository-independence) is an independently installable platform for any GitHub user or organization, including multiple owners in one installation. The current checkout still contains SimulatorLife deployment configuration; independent-consumer onboarding and portability qualification are [pending](docs/autodev-console-migration.md#consumer-independence-and-public-onboarding--pending).
+
+## Getting started
+
+For the currently supported local installation, follow [local setup](docs/local-setup.md). AutoDev uses standalone pnpm and a pnpm-managed Node runtime (versions pinned in `package.json` and `.node-version`). From the AutoDev checkout, after installing standalone pnpm:
+
+```bash
+pnpm runtime set node "$(cat .node-version)" -g
+pnpm install --frozen-lockfile
+pnpm run install:autodev
+pnpm run install:autodev --check
+```
+
+Authenticate the providers you intend to use and follow the runbook for client integration, the Console and optional ChatGPT tunnel. Local workspace operation does not require scheduled GitHub automation. Do not enable GitHub jobs until their target repositories, credentials and validation profiles are configured and verified.
+
+### Where to configure the current installation
+
+| Concern                                                | Current source                                                                                                        |
+| ------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------- |
+| Workspace registration, enablement and branch          | `config/workspaces.json`                                                                                              |
+| Scheduler repository weights, prompts and agent policy | `.github/workflows/weights.json`                                                                                      |
+| Central CI validation profiles                         | `.github/ci/validation-profiles.json`                                                                                 |
+| Runtime/provider settings                              | `config/config.autodev.toml` and the [user configuration runbook](docs/local-setup.md#user-configuration-composition) |
+| Agent instructions, skills, hooks and MCPs             | Canonical `.rulesync/` sources                                                                                        |
+| Credentials                                            | Local credential configuration or GitHub Secrets; see the runbook                                                     |
+
+These are current configuration locations, not the final consumer configuration layout. The [public onboarding target](docs/autodev-console-target-state.md#readme-and-end-user-onboarding) requires a verified first-task walkthrough and a single-sourced consumer configuration mechanism that survives upgrades.
+
+## Optional GitHub automation: how it works
 
 1. `.github/workflows/_scheduler.yml` reads `weights.json` on its 15-minute schedule.
 2. It selects a generic prompt, eligible agent, and target repository using the configured weights.
 3. `run-prompt.yml` reads either an AutoDev generic prompt from `.rulesync/commands/*.md` or the target repository's `.agents/prompts/*.md`, then `_agent-open-pr-and-ping.yml` creates the target PR with `GH_USER_TOKEN`.
 4. Provider workflows call `agent-invoke.yml`, which continues working against the target repository and pushes through the PAT.
 
-## Required GitHub configuration
+## Configuration required for GitHub automation
 
-Configure these organization/repository secrets and variables on AutoDev:
+Configure these secrets and variables on the repository hosting the automation workflows. The current deployment uses AutoDev itself:
 
 - `GH_USER_TOKEN`: PAT with write access to every configured target repository and permission to dispatch AutoDev workflows.
 - Provider credentials used by the provider workflows (`CLAUDE_CODE_OAUTH_TOKEN`, `GEMINI_API_KEY`, `MINIMAX_API_KEY`, and any provider-specific values you enable).
@@ -54,7 +82,7 @@ project, `runtime/tsconfig.browser.json`; the root and Runtime projects
 reference it and see only its emitted declarations, so `typecheck` builds it
 first. The generated `runtime/dist/browser-types/` directory is ignored by Git
 and removed by `pnpm run clean`; its source remains tracked. The aggregate
-command still checks all workspaces. The target-aware runner requires pnpm for JavaScript target repositories
+command still checks all workspaces. The current target-aware runner requires pnpm for JavaScript target repositories
 and refuses a target without a `pnpm@<version>` package-manager declaration
 instead of falling back to npm. Run `pnpm autodev -- --help` to list the typed CLI commands;
 the help output uses this canonical pnpm invocation. Existing native role MCP entries must use a complete transport shape. The [mandatory shared MCP gateway](docs/autodev-console-target-state.md#mandatory-shared-mcp-gateway) target replaces provider-direct backend launches with gateway endpoints for every provider; see
@@ -62,9 +90,9 @@ the help output uses this canonical pnpm invocation. Existing native role MCP en
 
 ## Configure target repositories
 
-Edit `.github/workflows/weights.json` and add one `repositories` record per target in `owner/name` form. A non-positive weight disables a repository without invalidating the configuration. The scheduler combines repository, generic-prompt, and agent weights, so repository weights directly control the share of scheduled PRs.
+Register the target in `config/workspaces.json`, then add one `repositories` record in `.github/workflows/weights.json` referencing its canonical `owner/name` ID. Configure the applicable validation profile before enabling automation. A non-positive weight disables a repository without invalidating the configuration. The scheduler combines repository, generic-prompt, and agent weights, so repository weights directly control the share of scheduled PRs.
 
-The migrated policy keeps the source repository's agent weights unchanged; a zero agent weight is an intentional disable switch. Set a positive weight for at least one configured provider before enabling the scheduler.
+A zero agent weight is an intentional disable switch. Set a positive weight for at least one configured provider before enabling the scheduler.
 
 Run the focused policy, workflow, shell, and local setup checks locally with:
 
@@ -87,7 +115,7 @@ passes embedded workflow shell through ShellCheck; the repository config ignores
 only the existing SC2016 and SC2129 style-only findings in workflow snippets.
 Install `actionlint` and `shellcheck` locally before running those commands.
 
-Formatting and lint follow SimulatorLife/RacingGame's configuration
+AutoDev's own formatting and lint follow the shared development configuration
 (`.prettierrc`, `eslint.config.js`), adapted to a Node-only codebase. Both are
 CI gates at zero warnings. The ESLint config also encodes AutoDev's module
 layers (`eslint-plugin-boundaries`): `shared` at the bottom; `agents`,
@@ -112,9 +140,9 @@ runtime spawns, a script a shell launcher runs) must be listed as an `entry`,
 and a package installed only for its executable as an `ignoreDependencies`
 item, or Knip reports it as unused. Knip is not yet a CI gate.
 
-AutoDev owns the organization workflows and local AI/provider setup. RacingGame intentionally retains only product-specific tooling such as build, performance, CSS-token, and source-boundary scripts; those are not organization automation and are not duplicated here.
+AutoDev owns reusable automation and local AI/provider setup. Consumer repositories own product-specific tooling, build and validation tasks and domain conventions; these are not duplicated in the platform. RacingGame is one example consumer.
 
-See [`docs/README.md`](docs/README.md) for the documentation map and [`docs/autodev-console-target-state.md`](docs/autodev-console-target-state.md) for the canonical product/configuration/observability target. Operational references include [`docs/organization-routing.md`](docs/organization-routing.md), [`docs/private-target-validation.md`](docs/private-target-validation.md), [`docs/provider-routing.md`](docs/provider-routing.md), [`docs/local-setup.md`](docs/local-setup.md), and the canonical `resolve-merge-conflicts` skill under `.rulesync/skills/` for merge-conflict procedure. The GitHub issue metrics report remains at [issue #2](https://github.com/SimulatorLife/AutoDev/issues/2).
+See [`docs/README.md`](docs/README.md) for the documentation map and [`docs/autodev-console-target-state.md`](docs/autodev-console-target-state.md) for the canonical product/configuration/observability target. Operational references include [`docs/organization-routing.md`](docs/organization-routing.md), [`docs/private-target-validation.md`](docs/private-target-validation.md), [`docs/provider-routing.md`](docs/provider-routing.md), [`docs/local-setup.md`](docs/local-setup.md), and the canonical `resolve-merge-conflicts` skill under `.rulesync/skills/` for merge-conflict procedure. The historical distribution-repository metrics report is [issue #2](https://github.com/SimulatorLife/AutoDev/issues/2); it is not an end-user configuration requirement.
 
 ## Adding Versioned Skills to Rulesync
 

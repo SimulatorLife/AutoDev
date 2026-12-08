@@ -16,7 +16,7 @@ Each AutoDev role's system prompt is the static body of its RuleSync subagent, `
 
 AutoDev has one prompt-agnostic execution path: `.github/workflows/run-prompt.yml`. It accepts a target repository and reads one Markdown prompt from either:
 
-- `prompt_repository: SimulatorLife/AutoDev`: the AutoDev-owned generic catalog under `.rulesync/commands/*.md`.
+- `prompt_repository: <resolved AutoDev prompt source>`: the AutoDev-owned generic catalog under `.rulesync/commands/*.md`, resolved from the trusted distribution/consumer automation configuration rather than hardcoded to a publisher repository.
 - `prompt_repository: <target repository>`: that repository's domain-specific `.agents/prompts/*.md` catalog.
 
 Target repositories own their domain context. For example, RacingGame may keep gameplay/UI/browser prompts that do not belong in AutoDev's generic catalog. Those repository-owned prompts are not silently copied into AutoDev or OpenLIT as a second source of truth; the console may surface them as repository-owned/read-only context including when that repository adopts RuleSync as its canonical source.

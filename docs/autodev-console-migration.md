@@ -6,6 +6,18 @@
 >
 > **Last reviewed:** 2026-12-07 (ChatGPT web session registration, durable diagnostics-only identity verification, non-truncating native session evidence, unified XACPX/ACP/goal/Router lineage, direct MCP + delegated child usage views, and live installed-system qualification across two independent ordinary non-`/goal` ChatGPT conversations are complete).
 
+## Consumer independence and public onboarding — pending
+
+Target: [organization and repository independence](autodev-console-target-state.md#organization-and-repository-independence), [consumer configuration](autodev-console-target-state.md#consumer-configuration-and-resolution), [public onboarding](autodev-console-target-state.md#readme-and-end-user-onboarding) and [portability acceptance](autodev-console-target-state.md#consumer-independence-and-portability).
+
+Observed gaps: the current workspace catalogue, scheduler weights and CI validation profiles contain SimulatorLife deployment entries; the command catalogue includes AutoDev-specific scripts and generated output paths; current setup and automation assume a distribution-hosted deployment in places. The documentation now distinguishes these from platform requirements. No runtime migration or independent-consumer qualification has been performed by this documentation change.
+
+Remaining work:
+
+- Audit reusable code, workflows, prompts, tests and installer for consumer-specific values and implicit assumptions. Move deployment data into canonical consumer configuration; consolidate overlapping registries and migrate the existing deployment without regressions.
+- Implement deterministic configuration resolution, portable workspace profiles, repository-scoped credential/automation hosting and generic command/validation execution through existing owners.
+- Complete the consumer-facing README quickstart, exact configuration reference and troubleshooting against the shipped installer; qualify a clean local first task and independent cross-owner GitHub delivery, validation, upgrades and isolation using the canonical acceptance gates.
+
 ## Model-directed goal lifecycle and consolidated Commands selectors — implemented in source (2026-12-07)
 
 **Implemented in source:**

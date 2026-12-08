@@ -8,6 +8,8 @@
 
 ## 1. Outcomes and boundaries
 
+The [organization and repository independence contract](autodev-console-target-state.md#organization-and-repository-independence) applies to Playtesting. RacingGame is a reference consumer only; game rules, actions, observations, scenarios, metrics and adapters remain game-owned or discovered through supported capabilities, not built into generic runners. Non-game projects must not require playtesting dependencies or grants. Portability acceptance includes independent game adapters with materially different mechanics and no consumer-specific changes to AutoDev.
+
 - Support autonomous **rendered/visual gameplay without per-game adapter JSON**, optionally accelerated by high-volume seeded headless gameplay, plus optional scripted regression, through a common provenance-aware episode/evidence contract.
 - Exercise multiple player skill levels and strategies, including intentionally imperfect behavior; retain random and deterministic heuristic controls.
 - Make real Jev-style decision inference a first-class intelligent-player path when compatible, with Smart planning/escalation and tracked non-Jev fallbacks; never require Jev or a GPU merely to install/run baselines. Do not call a large reasoning model for every move.

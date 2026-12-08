@@ -1,9 +1,8 @@
 # Private target validation
 
-Private SimulatorLife repositories must not rely on their own GitHub Actions
-billing quota for AutoDev-managed validation. AutoDev's
-`target-validation.yml` runs on public AutoDev runners and checks out the exact
-target commit with the `GH_USER_TOKEN` secret.
+The current SimulatorLife deployment centralizes private target validation using `target-validation.yml` on the automation repository's runners and checks out the exact target commit with `GH_USER_TOKEN`. This is one consumer policy, not a platform requirement.
+
+Under the [canonical GitHub target](autodev-console-target-state.md#github), consumers may select approved target CI, central automation CI, self-hosted runners or local validation. The choice is explicit, repository-scoped and independent of GitHub ownership; protect private source, artifacts, logs and credentials and preserve exact-commit evidence and merge gates. Public runners are never required. The generalized hosting and credential resolution remain pending.
 
 Validation behavior is defined in the centrally owned
 `.github/ci/validation-profiles.json` file. Profiles select the target's

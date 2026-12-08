@@ -1,5 +1,9 @@
 # GitHub PR delivery mode for local AutoDev
 
+## Portability boundary
+
+This focused delivery plan is subordinate to the [canonical GitHub target](autodev-console-target-state.md#github). Delivery policy, target branch, PR conventions, validation/merge gates and credentials must resolve from the consumer/workspace configuration, not from SimulatorLife ownership or the distribution repository. Reuse the same typed workflow and permission contracts across personal and organization-owned repositories. The original single-token design below is a current design choice, not a requirement to share one credential across independently authorized targets. Local delivery remains available without GitHub automation.
+
 ## Context
 
 `docs/TODO.md:88` asks for a GitHub-based flow. Today every agent edits one shared checkout, children never commit, and the root commits straight to `main` (lifecycle §8). The new flow:

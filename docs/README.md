@@ -16,11 +16,15 @@ AutoDev keeps **one broad target-state authority** and a small set of focused op
 - [`testing-conventions.md`](testing-conventions.md) — how the suites derive their expectations from the canonical `.rulesync/` sources, what a generated artifact may and may not be used for, and where the shared test helpers live.
 - [`opencli-separate-browser.md`](opencli-separate-browser.md) — implemented as an opt-in dedicated-browser mode; live acceptance and dedicated-browser-only target convergence remain open. Includes the browser isolation investigation; subordinate to the canonical target.
 - [`prompt-ownership.md`](prompt-ownership.md) — editable ownership of AutoDev RuleSync prompts versus target-repository prompts.
-- [`organization-routing.md`](organization-routing.md) — GitHub organization scheduler/repository routing. “Organization” here refers to SimulatorLife GitHub automation, not the removed OpenLIT organization concept.
+- [`organization-routing.md`](organization-routing.md) — Consumer-configured GitHub automation scheduler and repository routing across personal and organization-owned repositories, independent of OpenLIT tenancy.
 - [`private-target-validation.md`](private-target-validation.md) — centralized validation for private target repositories.
 - [`codebase-context-target.md`](codebase-context-target.md) — code-search/context tool responsibilities and target workflow.
 
 > Custom PostgreSQL/pgvector AutoDev memory has been retired and removed; Mem0 integration remains postponed for future work.
+
+## Public onboarding
+
+The [root README](../README.md) is the consumer-facing product introduction and quickstart. The [README and end-user onboarding contract](autodev-console-target-state.md#readme-and-end-user-onboarding) governs its content; the local setup runbook owns detailed operational instructions. Keep examples generic, distinguish current behavior from target requirements, and never duplicate configuration authorities.
 
 ## Documentation rules
 

@@ -1,4 +1,6 @@
-# Organization routing
+# GitHub repository and scheduler routing
+
+The [canonical GitHub target](autodev-console-target-state.md#github) governs this runbook. GitHub automation must be owner-independent: distinguish the distribution, consumer-selected workflow host, target repository and authorized execution identity. The paths below describe current policy storage, not a requirement to modify distribution source or use a particular organization. Consumer configuration and registry references must replace deployment-specific values during portability migration.
 
 ## `.github/workflows/weights.json`
 
@@ -27,18 +29,15 @@ The provider workflows are also dispatchable from AutoDev. A new PR's provider r
 
 ## Adding a repository
 
-1. Register `SimulatorLife/Example` in `config/workspaces.json` and add `{ "workspaceId": "SimulatorLife/Example", "weight": 1 }` to `repositories`.
+1. Register the authorized target (for example `your-org/example`) in `config/workspaces.json` and add `{ "workspaceId": "your-org/example", "weight": 1 }` to `repositories`.
 2. Grant the AutoDev `GH_USER_TOKEN` write access to that repository.
-3. Confirm the target's default branch and set a workflow's `base_branch` only when it is not `main`.
+3. Confirm the target's actual default branch and use the canonical configured/discovered branch; the current workflow may require an explicit `base_branch` override when it differs from `main`.
 4. Run `pnpm test` and manually dispatch one small workflow with the target repository before enabling a larger weight.
 
 ## AutoDev toolchain
 
 AutoDev's checks and validation profile use standalone pnpm `12.21.0` with the
-committed `pnpm-lock.yaml` and a pnpm-managed Node runtime. The generic target
-runner also uses pnpm exclusively: JavaScript targets must declare
-`packageManager: pnpm@<version>`; targets configured for npm are rejected
-before dependency installation instead of silently switching package managers.
+committed `pnpm-lock.yaml` and a pnpm-managed Node runtime. The current generic target runner also requires pnpm for JavaScript targets. This is a portability gap, not a target requirement: approved consumer profiles must resolve their own package manager and validation tools without changing AutoDev's managed pnpm toolchain or bypassing confinement. Unsupported tooling fails explicitly.
 
 ## CI provider tool versions
 

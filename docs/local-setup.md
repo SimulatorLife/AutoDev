@@ -25,7 +25,11 @@ directory or a pnpm that differs from `packageManager`, each with its fix.
 
 Where this file describes transitional inputs, do not treat them as a competing long-term source of truth; RuleSync is the target canonical source for every agent-facing configuration surface it natively supports. Roles are RuleSync subagent files under `.rulesync/subagents/`.
 
-The `scripts/` tree is the tracked home for the local-PC setup previously kept in RacingGame. It includes provider proxies/routers, Codex role and model configuration, launch agents, installation/ensure scripts, and provider health checks.
+The `scripts/` tree is the tracked home for the reusable local installation and lifecycle tooling. It includes provider proxies/routers, Codex role and model configuration, launch agents, installation/ensure scripts, and provider health checks.
+
+## Consumer configuration and onboarding boundary
+
+Follow the [root README](../README.md) for the first-use path. The [consumer configuration target](autodev-console-target-state.md#consumer-configuration-and-resolution) requires persistent, single-sourced end-user settings, generic safe defaults and optional GitHub setup. The configuration paths and commands in this runbook describe the current installation; they must not be mistaken for a completed portable configuration migration. Document required and optional values, editable locations, credential storage, configuration application and verification alongside each supported setup path. Consumer-owned project commands are distinct from AutoDev's own pnpm toolchain.
 
 ## Installation
 
