@@ -593,7 +593,7 @@ function sessionSpan(index: number): Record<string, unknown> {
         outputTokens: 3,
         cacheReadInputTokens: 4,
         costUsd: 0.001,
-        requestKind: null,
+
         compactionProvider: null,
         hopRoute: null,
         hopFrom: null,
@@ -628,7 +628,7 @@ function respondSessionUsage(body: string, response: ServerResponse): void {
     const page = ordered.slice(offset, offset + limit);
     response.writeHead(200, { "content-type": "application/json" }).end(
         JSON.stringify({
-            schema: "autodev-openlit-session-usage-v3",
+            schema: "autodev-openlit-session-usage-v4",
             status: "observed",
             partial: false,
             total: SESSION_SPAN_COUNT,

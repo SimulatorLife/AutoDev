@@ -58,7 +58,7 @@ function span(timestamp: string): UsageSessionSpanSummary {
         outputTokens: 20,
         cacheReadInputTokens: 0,
         costUsd: 0.01,
-        requestKind: null,
+        
         compactionProvider: null,
         hopRoute: null,
         hopFrom: null,

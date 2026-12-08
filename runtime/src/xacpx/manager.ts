@@ -101,6 +101,11 @@ import { OpencliCommandError } from "../providers/opencli-turn.ts";
 import { didSettleWithin, rejectAfter } from "../shared/bounded-wait.ts";
 import { resolveCommandOnPath } from "../shared/executables.ts";
 import {
+    AcpCompactionCollector,
+    type AcpCompactionObservation,
+    type AcpCompactionUpdate
+} from "./compaction.ts";
+import {
     ACP_EXECUTOR_FAILURE_REASONS,
     ACP_EXECUTOR_SETTLED,
     appendExecutorDiagnostic,
@@ -226,6 +231,18 @@ export type XacpxTurnEvent = {
           readonly detail: string;
           readonly failureClass?: string | null;
       }
+    | {
+          /**
+    A context compaction the agent reported during the turn.
+
+    The agent owns the context it compacts; the Runtime routes the turn. A
+    compaction is therefore reported alongside the turn rather than as part
+    of it: it is not a request the Runtime made, and it is published on a
+    span of its own.
+    */
+          readonly type: "turn_compaction";
+          readonly compaction: AcpCompactionObservation;
+      }
 );
 
 export interface XacpxTurnEventSink {
@@ -281,7 +298,11 @@ function acpTurnUpdates(session: ActiveSession): AsyncIterable<AcpTurnUpdateMess
         }
     };
 }
-function observeAcpTurnUpdate(message: AcpTurnUpdateMessage, observe: (summary: string) => void): string {
+function observeAcpTurnUpdate(
+    message: AcpTurnUpdateMessage,
+    observe: (summary: string) => void,
+    onCompaction: (update: AcpCompactionUpdate) => void
+): string {
     if (message.kind === "stop") return "";
     const update = message.update;
     switch (update.sessionUpdate) {
@@ -305,6 +326,15 @@ function observeAcpTurnUpdate(message: AcpTurnUpdateMessage, observe: (summary: 
             observe("Provider updated its plan");
             return "";
         }
+        case "compaction_update":
+        case "compaction_summary_chunk": {
+            // The agent owns the context it compacts and reports the
+            // compaction through its session. The report is the evidence the
+            // Runtime publishes; it is not the agent's work, so it adds
+            // nothing to the turn's text.
+            onCompaction(update);
+            return "";
+        }
         default: {
             // Configuration and presentation notifications are not evidence of work.
             return "";
@@ -312,10 +342,14 @@ function observeAcpTurnUpdate(message: AcpTurnUpdateMessage, observe: (summary: 
     }
 }
 
-async function readAcpTurnText(session: ActiveSession, observe: (summary: string) => void): Promise<string> {
+async function readAcpTurnText(
+    session: ActiveSession,
+    observe: (summary: string) => void,
+    onCompaction: (update: AcpCompactionUpdate) => void
+): Promise<string> {
     let output = "";
     for await (const message of acpTurnUpdates(session)) {
-        output += observeAcpTurnUpdate(message, observe);
+        output += observeAcpTurnUpdate(message, observe, onCompaction);
     }
     return output;
 }
@@ -689,6 +723,14 @@ interface LiveAcpSessionHandle {
     readonly connection: ClientConnection;
     readonly activeSession: ActiveSession;
     readonly acpSessionId: string;
+    /**
+  The compactions this session's agent reported.
+
+  The collector lives with the session and not with the turn, because a
+  compaction may be reported across a turn boundary: the agent can announce
+  the compaction in one turn and complete it in the next.
+  */
+    readonly compactions: AcpCompactionCollector;
     /**
   The model the provider confirmed for this session, or null when it
   confirmed none.
@@ -1328,7 +1370,12 @@ async function connectLiveAcpSession(
             AGENT_METHODS.initialize,
             {
                 protocolVersion: PROTOCOL_VERSION,
-                clientCapabilities: {}
+                // The compaction contract is the one session capability the
+                // Runtime consumes: an agent that supports it reports every
+                // context compaction it runs, and the Runtime publishes what
+                // the agent reported. An agent that does not implement it is
+                // unaffected by the advertisement.
+                clientCapabilities: { session: { compaction: {} } }
             },
             optionsForRequest
         );
@@ -1358,6 +1405,7 @@ async function connectLiveAcpSession(
             connection,
             activeSession,
             acpSessionId: activeSession.sessionId,
+            compactions: new AcpCompactionCollector(),
             servedModel,
             systemPrompt: launch.systemPrompt,
             injectSystemPromptOnFirstTurn: launch.isolation.systemPromptInjection === "initial_turn",
@@ -1925,9 +1973,21 @@ export class XacpxSessionManager {
                 this.reportTurnProgress(request.sessionId, "ACP prompt submitted; awaiting provider");
                 [promptResponse, outputText] = await Promise.all([
                     handle.activeSession.prompt(turnPrompt),
-                    readAcpTurnText(handle.activeSession, (summary) => {
-                        if (!signal?.aborted) this.reportTurnProgress(request.sessionId, summary, true);
-                    })
+                    readAcpTurnText(
+                        handle.activeSession,
+                        (summary) => {
+                            if (!signal?.aborted) this.reportTurnProgress(request.sessionId, summary, true);
+                        },
+                        (update) => {
+                            const observation = activeHandle.compactions.observe(update);
+                            if (!observation) return;
+                            this.eventSink?.emit({
+                                ...turn,
+                                type: "turn_compaction",
+                                compaction: observation
+                            });
+                        }
+                    )
                 ]);
                 this.reportTurnProgress(request.sessionId, "ACP response received; settling turn");
             } finally {

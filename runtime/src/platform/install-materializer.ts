@@ -353,6 +353,7 @@ export const RUNTIME_MODULES = [
     "runtime/src/acp/mcode-model-value.ts",
     "runtime/src/acp/provider-profiles.ts",
     "runtime/src/xacpx/coordinator-journal.ts",
+    "runtime/src/xacpx/compaction.ts",
     "runtime/src/xacpx/discovery-probe.ts",
     "runtime/src/xacpx/executor-supervisor.ts",
     "runtime/src/xacpx/http.ts",

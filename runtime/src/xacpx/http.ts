@@ -31,6 +31,7 @@ import {
     endAttemptSpan,
     endLogicalRequestSpan,
     observeRouterWorkspaceGitCommits,
+    recordContextCompaction,
     startAttemptSpan,
     startLogicalRequestSpan
 } from "../router/telemetry.ts";
@@ -203,7 +204,7 @@ function startTurnSpans(event: XacpxTurnEvent): void {
     openTurnSpans.set(event.turnId, { logical, attempt });
 }
 
-function endTurnSpans(event: Exclude<XacpxTurnEvent, { readonly type: "turn_started" }>): void {
+function endTurnSpans(event: Extract<XacpxTurnEvent, { readonly type: "turn_completed" | "turn_failed" }>): void {
     const open = openTurnSpans.get(event.turnId);
     if (!open) return;
     openTurnSpans.delete(event.turnId);
@@ -239,7 +240,33 @@ function endTurnSpans(event: Exclude<XacpxTurnEvent, { readonly type: "turn_star
     });
 }
 
+/**
+Publish one context compaction the agent reported during a turn.
+
+A compaction is the agent's own work on its own context, so it gets a span of
+its own: counted as a routed request it would inflate the very total it
+happened inside of. The span hangs under the turn's provider attempt, so the
+compaction is where in the turn it happened.
+*/
+function publishCompactionSpan(event: Extract<XacpxTurnEvent, { readonly type: "turn_compaction" }>): void {
+    const open = openTurnSpans.get(event.turnId);
+    recordContextCompaction({
+        provider: event.provider,
+        requestedModel: event.model,
+        role: event.role,
+        workspace: { key: path.basename(event.cwd) },
+        sessionId: event.sessionId,
+        compactionId: event.compaction.compactionId,
+        status: event.compaction.status,
+        startedAtMs: event.compaction.startedAtMs,
+        endedAtMs: event.compaction.endedAtMs,
+        summaryChars: event.compaction.summaryChars,
+        parent: open?.attempt ?? null
+    });
+}
+
 function recordTurnRouterEvent(event: XacpxTurnEvent): void {
+    if (event.type === "turn_compaction") return;
     const origin = event.parentSessionId ? "subagent" : event.role === "orchestrator" ? "orchestrator" : "direct";
     const shared = {
         requestId: event.turnId,
@@ -292,6 +319,7 @@ export const XACPX_TURN_OBSERVATION: XacpxTurnEventSink = {
     emit(event) {
         recordTurnRouterEvent(event);
         if (event.type === "turn_started") startTurnSpans(event);
+        else if (event.type === "turn_compaction") publishCompactionSpan(event);
         else endTurnSpans(event);
         void observeRouterWorkspaceGitCommits({
             workspaceKey: path.basename(event.cwd),

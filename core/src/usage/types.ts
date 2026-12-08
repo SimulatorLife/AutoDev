@@ -544,7 +544,6 @@ export interface UsageSessionSpanSummary {
     readonly outputTokens: number | null;
     readonly cacheReadInputTokens: number | null;
     readonly costUsd: number | null;
-    readonly requestKind: string | null;
     readonly compactionProvider: string | null;
     readonly hopRoute: string | null;
     readonly hopFrom: string | null;

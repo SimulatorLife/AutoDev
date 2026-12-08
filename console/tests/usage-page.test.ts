@@ -290,7 +290,7 @@ const diagnosticsReport = {
 };
 
 const sessionUsageResponse = {
-    schema: "autodev-openlit-session-usage-v3",
+    schema: "autodev-openlit-session-usage-v4",
     status: "observed",
     partial: false,
     total: 1,
@@ -316,7 +316,7 @@ const sessionUsageResponse = {
             outputTokens: 3,
             cacheReadInputTokens: 4,
             costUsd: 0.001,
-            requestKind: null,
+
             compactionProvider: null,
             hopRoute: null,
             hopFrom: null,
@@ -710,7 +710,7 @@ test("native ChatGPT session renders direct MCP activity, measured child usage, 
             const parsedBody = init?.body ? (JSON.parse(String(init.body)) as { sessionId?: string }) : {};
             if (parsedBody.sessionId === "child-worker-e5403b0b") {
                 return Response.json({
-                    schema: "autodev-openlit-session-usage-v3",
+                    schema: "autodev-openlit-session-usage-v4",
                     status: "observed",
                     partial: false,
                     total: 1,
@@ -732,7 +732,7 @@ test("native ChatGPT session renders direct MCP activity, measured child usage, 
                 });
             }
             return Response.json({
-                schema: "autodev-openlit-session-usage-v3",
+                schema: "autodev-openlit-session-usage-v4",
                 status: "observed",
                 partial: false,
                 total: 1,

@@ -265,7 +265,7 @@ function assertRemovedOpenlitAdminSurfaces(directory: string) {
     assert.match(usageSchedulerTests, /toBeLessThanOrEqual\(USAGE_QUERY_CONCURRENCY\)/u);
     assert.match(usageSchedulerTests, /starts\)\.toEqual\(Array\.from/u);
     const usageSessionRoute = readFileSync(join(directory, "src/client/src/app/api/autodev/usage/session/route.ts"), "utf8");
-    assert.match(usageSessionRoute, /SESSION_USAGE_SCHEMA = "autodev-openlit-session-usage-v3"/u);
+    assert.match(usageSessionRoute, /SESSION_USAGE_SCHEMA = "autodev-openlit-session-usage-v4"/u);
     assert.match(usageSessionRoute, /runUsageQuery\(\(\) =>\s*adapter\.listSpans/u);
     assert.match(usageSessionRoute, /runUsageQuery\(\(\) =>\s*adapter\.aggregateSpans/u);
     assert.match(
@@ -295,7 +295,6 @@ function assertRemovedOpenlitAdminSurfaces(directory: string) {
         "gen_ai.usage.cache_read.input_tokens",
         "gen_ai.usage.cost",
         "gen_ai.conversation.id",
-        "autodev.request_kind",
         "autodev.compaction.provider",
         "autodev.hop.route",
         "autodev.hop.from",
@@ -304,8 +303,15 @@ function assertRemovedOpenlitAdminSurfaces(directory: string) {
     ]) {
         assert.ok(usageSessionRoute.includes(attribute), `patch 77 must whitelist ${attribute} in the session span summary`);
     }
+    // The retired request-kind attribute has no producer: the compaction
+    // signal the Runtime publishes is its own span now, and the summary
+    // carries the provider that ran it.
+    assert.ok(
+        !usageSessionRoute.includes("autodev.request_kind"),
+        "the session span summary must not carry the retired request-kind attribute"
+    );
     const usageSessionTests = readFileSync(join(directory, "src/client/src/__tests__/app/api/autodev/usage/session/route.test.ts"), "utf8");
-    assert.match(usageSessionTests, /autodev-openlit-session-usage-v3/u);
+    assert.match(usageSessionTests, /autodev-openlit-session-usage-v4/u);
     assert.match(usageSessionTests, /autodev\.session\.id/u);
     assert.match(usageSessionTests, /private prompt content/u);
     assert.match(usageSessionTests, /status: "unavailable"/u);

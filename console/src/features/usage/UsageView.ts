@@ -1836,7 +1836,10 @@ function usageRequestBreakdownCharts(metrics: UsageMetricsData): React.JSX.Eleme
         servedModelReason === null
             ? "Served model attempt telemetry not observed."
             : `Served model attempt telemetry not observed: ${servedModelReason}`,
-        "No provider attempts were observed in this time range.",
+        // The panel groups attempts that carry a confirmed served model, so an
+        // empty panel says no attempt confirmed one -- not that no attempt
+        // ran.
+        "No attempt confirmed a served model in this time range.",
         CHART_PALETTE.series2
     );
     return React.createElement("div", { className: gridRowClass(2, "gap-6") }, roleChart, providerChart, modelChart, servedModelChart);

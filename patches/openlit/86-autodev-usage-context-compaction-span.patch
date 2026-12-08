@@ -1,0 +1,273 @@
+diff --git a/src/client/src/__tests__/app/api/autodev/usage/session/route.test.ts b/src/client/src/__tests__/app/api/autodev/usage/session/route.test.ts
+index 77861b0..e57bd29 100644
+--- a/src/client/src/__tests__/app/api/autodev/usage/session/route.test.ts
++++ b/src/client/src/__tests__/app/api/autodev/usage/session/route.test.ts
+@@ -47,7 +47,6 @@ function span(index = 0) {
+ 			"gen_ai.usage.output_tokens": "3",
+ 			"gen_ai.usage.cache_read.input_tokens": "2",
+ 			"gen_ai.usage.cost": "0.00042",
+-			"autodev.request_kind": "compaction",
+ 			"autodev.compaction.provider": "openai",
+ 			"autodev.hop.route": "claude->openai",
+ 			"autodev.hop.from": "claude",
+@@ -134,7 +133,7 @@ describe("paginated AutoDev historical session Usage endpoint", () => {
+ 
+ 		expect(response.status).toBe(200);
+ 		expect(body).toEqual({
+-			schema: "autodev-openlit-session-usage-v3",
++			schema: "autodev-openlit-session-usage-v4",
+ 			status: "observed",
+ 			partial: false,
+ 			total: 1,
+@@ -160,7 +159,6 @@ describe("paginated AutoDev historical session Usage endpoint", () => {
+ 					outputTokens: 3,
+ 					cacheReadInputTokens: 2,
+ 					costUsd: 0.00042,
+-					requestKind: "compaction",
+ 					compactionProvider: "openai",
+ 					hopRoute: "claude->openai",
+ 					hopFrom: "claude",
+@@ -194,7 +192,6 @@ describe("paginated AutoDev historical session Usage endpoint", () => {
+ 			"outputTokens",
+ 			"parentSpanId",
+ 			"provider",
+-			"requestKind",
+ 			"requestedModel",
+ 			"role",
+ 			"spanId",
+@@ -319,7 +316,7 @@ describe("paginated AutoDev historical session Usage endpoint", () => {
+ 		const empty = await POST(request({ sessionId: SESSION_ID, range: "24H" }));
+ 		expect(empty.status).toBe(200);
+ 		expect(await empty.json()).toEqual({
+-			schema: "autodev-openlit-session-usage-v3",
++			schema: "autodev-openlit-session-usage-v4",
+ 			status: "observed",
+ 			partial: false,
+ 			total: 0,
+@@ -335,7 +332,7 @@ describe("paginated AutoDev historical session Usage endpoint", () => {
+ 		const failedBody = await failed.json();
+ 		expect(failed.status).toBe(503);
+ 		expect(failedBody).toEqual({
+-			schema: "autodev-openlit-session-usage-v3",
++			schema: "autodev-openlit-session-usage-v4",
+ 			status: "unavailable",
+ 			partial: false,
+ 			total: null,
+diff --git a/src/client/src/__tests__/clickhouse/seed/autodev-usage-dashboard.test.ts b/src/client/src/__tests__/clickhouse/seed/autodev-usage-dashboard.test.ts
+index a6250f8..8a3a2b3 100644
+--- a/src/client/src/__tests__/clickhouse/seed/autodev-usage-dashboard.test.ts
++++ b/src/client/src/__tests__/clickhouse/seed/autodev-usage-dashboard.test.ts
+@@ -348,7 +348,11 @@ describe("AutoDev Usage dashboard seed", () => {
+ 		expect(query?.limit).toBe(20);
+ 	});
+ 
+-	it("counts only logical requests carrying a source-confirmed compaction signal", () => {
++	it("counts the context compactions the agent reported, on their own span", () => {
++		// A compaction is the agent's own work on its own context: the agent
++		// reports it through its session, and the router publishes it on a
++		// span of its own. Counting it as a routed request would inflate the
++		// very total it happened inside of.
+ 		const widget = widgets.find((candidate) => candidate.title === "Context compactions");
+ 		expect(widget).toBeDefined();
+ 		expect(widget?.properties.optInVariables).toEqual(["workspace", "model", "agent"]);
+@@ -356,11 +360,15 @@ describe("AutoDev Usage dashboard seed", () => {
+ 		expect(query?.filters).toEqual(
+ 			expect.arrayContaining([
+ 				expect.objectContaining({ key: "service.name", value: "autodev-router" }),
+-				expect.objectContaining({ target: "spanName", value: "autodev.routed_request" }),
+-				{ target: "attribute", scope: "span", key: "autodev.request_kind", op: "eq", value: "compaction" },
++				expect.objectContaining({ target: "spanName", value: "autodev.context_compaction" }),
+ 				{ target: "status", op: "eq", value: "OK" },
+ 			]),
+ 		);
++		expect(query?.filters).not.toEqual(
++			expect.arrayContaining([
++				expect.objectContaining({ key: "autodev.request_kind" }),
++			]),
++		);
+ 		expect(query?.aggregations).toEqual([{ fn: "count", as: "compactions" }]);
+ 	});
+ 
+diff --git a/src/client/src/app/api/autodev/usage/session/route.ts b/src/client/src/app/api/autodev/usage/session/route.ts
+index 6ad6c88..2201d26 100644
+--- a/src/client/src/app/api/autodev/usage/session/route.ts
++++ b/src/client/src/app/api/autodev/usage/session/route.ts
+@@ -15,7 +15,7 @@ import { runUsageQuery } from "@/lib/autodev/usage-query-scheduler";
+ export const runtime = "nodejs";
+ 
+ const SERVICE_TOKEN = process.env.AUTODEV_OPENLIT_USAGE_TOKEN ?? "";
+-const SESSION_USAGE_SCHEMA = "autodev-openlit-session-usage-v3" as const;
++const SESSION_USAGE_SCHEMA = "autodev-openlit-session-usage-v4" as const;
+ const MAX_SESSION_SPAN_LIMIT = 200;
+ const DEFAULT_SESSION_SPAN_LIMIT = 50;
+ const MAX_SESSION_SPAN_OFFSET = 100_000;
+@@ -59,7 +59,6 @@ interface SessionSpanSummary {
+ 	readonly outputTokens: number | null;
+ 	readonly cacheReadInputTokens: number | null;
+ 	readonly costUsd: number | null;
+-	readonly requestKind: string | null;
+ 	readonly compactionProvider: string | null;
+ 	readonly hopRoute: string | null;
+ 	readonly hopFrom: string | null;
+@@ -242,7 +241,6 @@ function spanSummary(
+ 			attributes["gen_ai.usage.cache_read.input_tokens"],
+ 		),
+ 		costUsd: safeCost(attributes["gen_ai.usage.cost"]),
+-		requestKind: safeLabel(attributes["autodev.request_kind"]),
+ 		compactionProvider: safeLabel(attributes["autodev.compaction.provider"]),
+ 		hopRoute: safeLabel(attributes["autodev.hop.route"]),
+ 		hopFrom: safeLabel(attributes["autodev.hop.from"]),
+diff --git a/src/client/src/clickhouse/seed-data/openlit-dashboard-AutoDev-Usage-layout.json b/src/client/src/clickhouse/seed-data/openlit-dashboard-AutoDev-Usage-layout.json
+index 737fda3..ad9cd1d 100644
+--- a/src/client/src/clickhouse/seed-data/openlit-dashboard-AutoDev-Usage-layout.json
++++ b/src/client/src/clickhouse/seed-data/openlit-dashboard-AutoDev-Usage-layout.json
+@@ -483,7 +483,7 @@
+     "47c52af8-0c4a-4e85-8a9e-a8f85745b117": {
+       "id": "47c52af8-0c4a-4e85-8a9e-a8f85745b117",
+       "title": "Context compactions by provider",
+-      "description": "Counts source-confirmed logical compaction requests grouped by autodev.compaction.provider, the provider that served the compaction. A compaction served before that provider was published is grouped separately rather than assigned to a provider. Provider and skill filters do not apply to this logical-request signal.",
++      "description": "Counts the context compactions the agent reported, grouped by autodev.compaction.provider, the provider whose agent ran the compaction. A compaction served before that provider was published is grouped separately rather than assigned to a provider. Provider and skill filters do not apply to this agent-side signal.",
+       "type": "BAR_CHART",
+       "properties": {
+         "xAxis": "g0",
+@@ -514,14 +514,7 @@
+               {
+                 "target": "spanName",
+                 "op": "eq",
+-                "value": "autodev.routed_request"
+-              },
+-              {
+-                "target": "attribute",
+-                "scope": "span",
+-                "key": "autodev.request_kind",
+-                "op": "eq",
+-                "value": "compaction"
++                "value": "autodev.context_compaction"
+               },
+               {
+                 "target": "status",
+@@ -814,7 +807,7 @@
+     "47c52af8-0c4a-4e85-8a9e-a8f85745b109": {
+       "id": "47c52af8-0c4a-4e85-8a9e-a8f85745b109",
+       "title": "Context compactions",
+-      "description": "Count of successfully completed logical routed-request spans (service.name=autodev-router, autodev.routed_request) whose autodev.request_kind attribute is compaction, a value the router only attaches after parsing a source-confirmed compaction signal. Provider is intentionally not an opt-in filter because the signal is attached to the logical request, not to a physical provider attempt.",
++      "description": "Count of successfully completed context-compaction spans (service.name=autodev-router, autodev.context_compaction) the agent reported. A compaction is the agent's own work on its own context: it has a span of its own, so it is never counted as a routed request. Provider is intentionally not an opt-in filter because the compaction is counted on its own span, not on a provider attempt.",
+       "type": "STAT_CARD",
+       "properties": {
+         "value": "0.compactions",
+@@ -843,14 +836,7 @@
+               {
+                 "target": "spanName",
+                 "op": "eq",
+-                "value": "autodev.routed_request"
+-              },
+-              {
+-                "target": "attribute",
+-                "scope": "span",
+-                "key": "autodev.request_kind",
+-                "op": "eq",
+-                "value": "compaction"
++                "value": "autodev.context_compaction"
+               },
+               {
+                 "target": "status",
+@@ -871,7 +857,7 @@
+     "47c52af8-0c4a-4e85-8a9e-a8f85745b112": {
+       "id": "47c52af8-0c4a-4e85-8a9e-a8f85745b112",
+       "title": "Context compactions over time",
+-      "description": "Time-bucketed count of successful logical routed-request spans carrying the source-confirmed compaction kind. Provider/skill filters do not apply to this logical-request signal.",
++      "description": "Time-bucketed count of successful context-compaction spans the agent reported. Provider/skill filters do not apply to this agent-side signal.",
+       "type": "LINE_CHART",
+       "properties": {
+         "xAxis": "label",
+@@ -901,14 +887,7 @@
+               {
+                 "target": "spanName",
+                 "op": "eq",
+-                "value": "autodev.routed_request"
+-              },
+-              {
+-                "target": "attribute",
+-                "scope": "span",
+-                "key": "autodev.request_kind",
+-                "op": "eq",
+-                "value": "compaction"
++                "value": "autodev.context_compaction"
+               },
+               {
+                 "target": "status",
+@@ -923,7 +902,7 @@
+     "47c52af8-0c4a-4e85-8a9e-a8f85745b113": {
+       "id": "47c52af8-0c4a-4e85-8a9e-a8f85745b113",
+       "title": "Context compactions by workspace",
+-      "description": "Counts source-confirmed logical compaction requests grouped by autodev.workspace. Provider and skill filters do not apply to this logical-request signal.",
++      "description": "Counts the context compactions the agent reported, grouped by autodev.workspace. Provider and skill filters do not apply to this agent-side signal.",
+       "type": "BAR_CHART",
+       "properties": {
+         "xAxis": "g0",
+@@ -954,14 +933,7 @@
+               {
+                 "target": "spanName",
+                 "op": "eq",
+-                "value": "autodev.routed_request"
+-              },
+-              {
+-                "target": "attribute",
+-                "scope": "span",
+-                "key": "autodev.request_kind",
+-                "op": "eq",
+-                "value": "compaction"
++                "value": "autodev.context_compaction"
+               },
+               {
+                 "target": "status",
+@@ -986,7 +958,7 @@
+     "47c52af8-0c4a-4e85-8a9e-a8f85745b114": {
+       "id": "47c52af8-0c4a-4e85-8a9e-a8f85745b114",
+       "title": "Context compactions by requested model",
+-      "description": "Counts source-confirmed logical compaction requests grouped by autodev.requested_model. Provider and skill filters do not apply to this logical-request signal.",
++      "description": "Counts the context compactions the agent reported, grouped by autodev.requested_model. Provider and skill filters do not apply to this agent-side signal.",
+       "type": "BAR_CHART",
+       "properties": {
+         "xAxis": "g0",
+@@ -1017,14 +989,7 @@
+               {
+                 "target": "spanName",
+                 "op": "eq",
+-                "value": "autodev.routed_request"
+-              },
+-              {
+-                "target": "attribute",
+-                "scope": "span",
+-                "key": "autodev.request_kind",
+-                "op": "eq",
+-                "value": "compaction"
++                "value": "autodev.context_compaction"
+               },
+               {
+                 "target": "status",
+@@ -1049,7 +1014,7 @@
+     "47c52af8-0c4a-4e85-8a9e-a8f85745b115": {
+       "id": "47c52af8-0c4a-4e85-8a9e-a8f85745b115",
+       "title": "Context compactions by agent role",
+-      "description": "Counts source-confirmed logical compaction requests grouped by autodev.agent.role. Provider and skill filters do not apply to this logical-request signal.",
++      "description": "Counts the context compactions the agent reported, grouped by autodev.agent.role. Provider and skill filters do not apply to this agent-side signal.",
+       "type": "BAR_CHART",
+       "properties": {
+         "xAxis": "g0",
+@@ -1080,14 +1045,7 @@
+               {
+                 "target": "spanName",
+                 "op": "eq",
+-                "value": "autodev.routed_request"
+-              },
+-              {
+-                "target": "attribute",
+-                "scope": "span",
+-                "key": "autodev.request_kind",
+-                "op": "eq",
+-                "value": "compaction"
++                "value": "autodev.context_compaction"
+               },
+               {
+                 "target": "status",

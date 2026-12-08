@@ -40,13 +40,17 @@ test("the runtime projection declares what its telemetry observes, and what it c
         const signals = (body?.telemetry as { signals: readonly { id: string; availability: string; reason: string | null }[] }).signals;
         const compaction = signals.find((signal) => signal.id === "context-compaction");
         assert.ok(compaction, "the context-compaction signal");
-        assert.equal(compaction.availability, "not-published");
-        // The reason is part of the evidence: it says why the signal cannot
-        // be observed, which is a fact about the deployment.
-        assert.ok(compaction.reason && compaction.reason.length > 0, "the reason the compaction signal is unobservable");
+        // The Runtime observes the compactions the agent reports through its
+        // ACP session, so it publishes the signal: a panel may answer with a
+        // measured count, including a count of none.
+        assert.equal(compaction.availability, "published");
+        assert.equal(compaction.reason, null);
 
         const hop = signals.find((signal) => signal.id === "provider-hop");
         assert.equal(hop?.availability, "not-published");
+        // The reason is part of the evidence: it says why the signal cannot
+        // be observed, which is a fact about the deployment.
+        assert.ok(hop?.reason && hop.reason.length > 0, "the reason the provider-hop signal is unobservable");
 
         const logicalRequest = signals.find((signal) => signal.id === "logical-request");
         assert.equal(logicalRequest?.availability, "published");

@@ -7,11 +7,12 @@ routes: a logical request, a provider attempt, an agent launch, a commit, a
 skill read, a context compaction, a provider hop, a provider latency, a
 served model.
 
-Some signals are structural. A context compaction happens inside the agent
-that owns the context, and no provider reports the model it served, so the
-Runtime never sees either one. A Usage panel that counts such a signal
-cannot answer with a number, and the zero it would report is a fabrication:
-it says "none happened" where the truth is "nobody looked".
+Some signals are structural. A provider hop does not exist in a session that
+is pinned to one provider for its whole life, and no provider reports the
+model it served, so the Runtime never sees either one. A Usage panel that
+counts such a signal cannot answer with a number, and the zero it would
+report is a fabrication: it says "none happened" where the truth is "nobody
+looked".
 
 The Runtime therefore declares, per signal, whether it publishes that signal
 and why not when it does not. The declaration is the authority: a panel
@@ -90,8 +91,8 @@ export const RUNTIME_OBSERVATION_SIGNAL_INVENTORY: ObservationSignalInventory = 
         { id: "skill-event", availability: PUBLISHED, reason: null },
         {
             id: "context-compaction",
-            availability: NOT_PUBLISHED,
-            reason: "A context compaction happens inside the agent that owns the context, and an ACP session manages its own context window. AutoDev routes the turn, not the agent's context, so no compaction crosses the Runtime's boundary."
+            availability: PUBLISHED,
+            reason: null
         },
         {
             id: "provider-hop",

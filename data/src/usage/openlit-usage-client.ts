@@ -45,7 +45,7 @@ const TRAILING_SLASHES = /\/+$/u;
 const USAGE_API_PATH = "/api/autodev/usage";
 const TRACE_DETAIL_API_PATH = "/api/autodev/usage/span";
 const SESSION_USAGE_API_PATH = "/api/autodev/usage/session";
-const SESSION_USAGE_SCHEMA = "autodev-openlit-session-usage-v3";
+const SESSION_USAGE_SCHEMA = "autodev-openlit-session-usage-v4";
 const MAX_SESSION_SPANS = 200;
 const DEFAULT_SESSION_SPAN_LIMIT = 50;
 const MAX_SESSION_SPAN_OFFSET = 100_000;
@@ -420,7 +420,6 @@ const SESSION_SPAN_KEYS = new Set([
     "outputTokens",
     "cacheReadInputTokens",
     "costUsd",
-    "requestKind",
     "compactionProvider",
     "hopRoute",
     "hopFrom",
@@ -437,7 +436,6 @@ const SESSION_SPAN_LABEL_KEYS = [
     "requestedModel",
     "role",
     "workspace",
-    "requestKind",
     "compactionProvider",
     "hopRoute",
     "hopFrom",
@@ -582,7 +580,6 @@ function parseOpenLITSessionSpan(candidate: unknown, spanIds: Set<string>): Usag
         outputTokens: counts.outputTokens ?? null,
         cacheReadInputTokens: counts.cacheReadInputTokens ?? null,
         costUsd,
-        requestKind: labels.requestKind ?? null,
         compactionProvider: labels.compactionProvider ?? null,
         hopRoute: labels.hopRoute ?? null,
         hopFrom: labels.hopFrom ?? null,

@@ -916,6 +916,118 @@ export function didRecordSkillReadTelemetry(options: { skill: string; role: stri
     }
 }
 
+/**
+The agent's own id for a compaction.
+
+The id is opaque and agent-owned, so it is published only when it is short and
+matches a conservative shape. A compaction whose id does not match is still
+counted; it simply carries no id.
+*/
+const SAFE_COMPACTION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/u;
+
+/**
+One context compaction, as the agent reported it.
+*/
+export interface ContextCompactionSpanOptions {
+    /**
+  The provider whose agent ran the compaction.
+  */
+    readonly provider: string | null;
+    /**
+  The model the session was pinned to when the compaction ran.
+  */
+    readonly requestedModel: string | null;
+    readonly role: string | null;
+    readonly workspace: { readonly key: string } | null;
+    readonly sessionId: string | null;
+    /**
+  The agent's own id for the compaction.
+  */
+    readonly compactionId: string | null;
+    /**
+  How the compaction ended: "completed", "failed" or "cancelled".
+  */
+    readonly status: string;
+    /**
+  When the Runtime first saw the compaction, in epoch milliseconds.
+  */
+    readonly startedAtMs: number | null;
+    /**
+  When the agent reported the compaction's terminal status, in epoch
+  milliseconds.
+  */
+    readonly endedAtMs: number | null;
+    /**
+  The size of the summary the agent reported, in characters.
+  */
+    readonly summaryChars: number | null;
+    /**
+  The attempt the compaction happened under, when the turn is still open.
+  */
+    readonly parent?: Span | null | undefined;
+}
+
+/**
+Publish one context compaction the agent reported.
+
+A compaction is not a request the Runtime routed: the agent owns the context
+it compacts and reports the compaction through its session. It therefore gets
+a span of its own, and never a logical-request span: a compaction counted as
+a routed request would inflate the request total it happened inside of.
+
+The summary is published as its size and never as its content: a compaction's
+summary is the agent's own context. The failure text the agent may report
+stays out too; its status is the fact that matters.
+*/
+export function recordContextCompaction(options: ContextCompactionSpanOptions): void {
+    try {
+        ensureOtelInitialized();
+        const status = safeTrim(options.status) ?? "completed";
+        const attributes: Record<string, string | number | boolean> = {
+            "autodev.compaction.status": status
+        };
+        const workspace = safeAutoDevWorkspaceKey(options.workspace?.key);
+        if (workspace) attributes[ATTR_AUTODEV_WORKSPACE] = workspace;
+        const role = safeAutoDevelopmentAgentRole(options.role);
+        if (role) attributes[ATTR_AUTODEV_AGENT_ROLE] = role;
+        const sessionId = safeAutoDevelopmentSessionId(options.sessionId);
+        if (sessionId) attributes[ATTR_AUTODEV_SESSION_ID] = sessionId;
+        const requestedModel = safeModelName(options.requestedModel);
+        if (requestedModel) attributes["autodev.requested_model"] = requestedModel;
+        const provider = safeProviderName(options.provider);
+        if (provider) attributes["autodev.compaction.provider"] = provider;
+        const compactionId = typeof options.compactionId === "string" ? options.compactionId.trim() : "";
+        if (SAFE_COMPACTION_ID_PATTERN.test(compactionId)) attributes["autodev.compaction.id"] = compactionId;
+        if (typeof options.summaryChars === "number" && Number.isFinite(options.summaryChars)) {
+            attributes["autodev.compaction.summary_chars"] = options.summaryChars;
+        }
+        const startedAtMs = options.startedAtMs;
+        const endedAtMs = options.endedAtMs;
+        const durationMs = typeof startedAtMs === "number" && typeof endedAtMs === "number" ? endedAtMs - startedAtMs : null;
+        if (durationMs !== null && Number.isFinite(durationMs) && durationMs >= 0) {
+            attributes["autodev.compaction.duration_ms"] = durationMs;
+        }
+
+        const span = state.tracer.startSpan(
+            "autodev.context_compaction",
+            {
+                kind: SpanKind.INTERNAL,
+                attributes,
+                ...(typeof startedAtMs === "number" && { startTime: startedAtMs })
+            },
+            options.parent ? trace.setSpan(context.active(), options.parent) : context.active()
+        );
+        if (status === "completed") {
+            span.setStatus({ code: SpanStatusCode.OK });
+        } else {
+            span.setStatus({ code: SpanStatusCode.ERROR, message: status });
+        }
+        span.end(typeof endedAtMs === "number" ? endedAtMs : undefined);
+    } catch {
+        logTelemetryError("context_compaction_observation_failed");
+    }
+}
+
 export interface AttemptSpanOptions {
     provider: string | null;
     model: string | null;

@@ -609,7 +609,7 @@ test("OpenLITUsageClient does not fabricate $0 cost when total is 0 or no span c
         serviceToken: "secret",
         fetchImpl: async () =>
             Response.json({
-                schema: "autodev-openlit-session-usage-v3",
+                schema: "autodev-openlit-session-usage-v4",
                 status: "observed",
                 partial: false,
                 total: 0,
@@ -629,7 +629,7 @@ test("OpenLITUsageClient does not fabricate $0 cost when total is 0 or no span c
         serviceToken: "secret",
         fetchImpl: async () =>
             Response.json({
-                schema: "autodev-openlit-session-usage-v3",
+                schema: "autodev-openlit-session-usage-v4",
                 status: "observed",
                 partial: false,
                 total: 1,
@@ -655,7 +655,7 @@ test("OpenLITUsageClient does not fabricate $0 cost when total is 0 or no span c
                         outputTokens: 200,
                         cacheReadInputTokens: null,
                         costUsd: null,
-                        requestKind: null,
+
                         compactionProvider: null,
                         hopRoute: null,
                         hopFrom: null,

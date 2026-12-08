@@ -47,7 +47,6 @@ function sessionSpan(index: number) {
         outputTokens: null,
         cacheReadInputTokens: null,
         costUsd: null,
-        requestKind: null,
         compactionProvider: null,
         hopRoute: null,
         hopFrom: null,
@@ -1270,7 +1269,7 @@ test("OpenLITUsageClient reads a bounded exact-session span view without metric 
             requestUrl = String(input);
             requestInit = init;
             return response({
-                schema: "autodev-openlit-session-usage-v3",
+                schema: "autodev-openlit-session-usage-v4",
                 status: "observed",
                 partial: false,
                 total: 438,
@@ -1298,7 +1297,6 @@ test("OpenLITUsageClient reads a bounded exact-session span view without metric 
                         outputTokens: 3,
                         cacheReadInputTokens: 4,
                         costUsd: 0.001,
-                        requestKind: "compaction",
                         compactionProvider: "claude",
                         hopRoute: null,
                         hopFrom: null,
@@ -1351,7 +1349,7 @@ test("OpenLIT session evidence keeps unknown conversation identity distinct", as
         serviceToken: "session-secret",
         fetchImpl: async () =>
             response({
-                schema: "autodev-openlit-session-usage-v3",
+                schema: "autodev-openlit-session-usage-v4",
                 status: "observed",
                 partial: false,
                 total: 1,
@@ -1383,7 +1381,7 @@ test("OpenLITUsageClient asks for the requested page of a session's spans", asyn
         fetchImpl: async (_input, init) => {
             requestInit = init;
             return response({
-                schema: "autodev-openlit-session-usage-v3",
+                schema: "autodev-openlit-session-usage-v4",
                 status: "observed",
                 partial: false,
                 total: 250,
@@ -1420,7 +1418,7 @@ test("OpenLITUsageClient asks for the requested page of a session's spans", asyn
 test("OpenLITUsageClient rejects malformed or contradictory v3 session pages", async () => {
     const sessionId = "01a0ba14-d54c-78f2-9367-3f80e9a8f75f";
     const valid = {
-        schema: "autodev-openlit-session-usage-v3",
+        schema: "autodev-openlit-session-usage-v4",
         status: "observed",
         partial: false,
         total: 1,
@@ -1514,7 +1512,7 @@ test("OpenLITUsageClient distinguishes an observed empty session from an unavail
         serviceToken: "session-secret",
         fetchImpl: async () =>
             response({
-                schema: "autodev-openlit-session-usage-v3",
+                schema: "autodev-openlit-session-usage-v4",
                 status: "observed",
                 partial: false,
                 total: 0,
@@ -1539,7 +1537,7 @@ test("OpenLITUsageClient distinguishes an observed empty session from an unavail
         fetchImpl: async () =>
             response(
                 {
-                    schema: "autodev-openlit-session-usage-v3",
+                    schema: "autodev-openlit-session-usage-v4",
                     status: "unavailable",
                     partial: false,
                     total: null,
