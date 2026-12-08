@@ -5,7 +5,10 @@ import {
     isOpenTelemetrySpanId,
     isOpenTelemetryTraceId,
     isRecord,
+    type ObservationSignalId,
+    type ObservationSignalInventory,
     safeAutoDevelopmentSessionId,
+    unobservedObservationSignals,
     USAGE_VARIABLE_IDS,
     type UsageAgentLaunchMetrics,
     type UsageAgentLaunchPreSelectionFilter,
@@ -31,6 +34,7 @@ import {
     type UsageTraceList,
     type UsageTraceSpan,
     type UsageTraceStatus,
+    type UsageUnobservedSignal,
     type UsageVariableId,
     type UsageWidgetId,
     type UsageWorkspaceRequestBreakdown,
@@ -75,7 +79,31 @@ export const REQUEST_TIMEOUT_MS = OPENLIT_QUERY_TIMEOUT_MS + OPENLIT_QUERY_TIMEO
 const MAX_TRACE_SPANS = 200;
 const MAX_USAGE_TRACE_ATTEMPTS = 25;
 const TRACE_STATUS_CODES = new Set<UsageTraceStatus>(["OK", "ERROR", "UNSET", "UNKNOWN"]);
-const USAGE_WIDGET_IDS: readonly UsageWidgetId[] = [
+/**
+Every widget the Usage service answers with.
+
+The parser accepts a response only when it carries all of them, so a
+response that omits one is not a partial answer -- it is an answer the
+Console cannot use.
+*/
+/**
+The widgets that answer for one counted signal.
+
+The names are declared once so the widget list, the evidence reads and the
+metric projections cannot drift apart: a widget id written twice is two
+places to forget.
+*/
+const CONTEXT_COMPACTION_WIDGET: UsageWidgetId = "context-compactions";
+const CONTEXT_COMPACTION_TIME_SERIES_WIDGET: UsageWidgetId = "context-compactions-over-time";
+const CONTEXT_COMPACTION_WORKSPACE_WIDGET: UsageWidgetId = "context-compactions-by-workspace";
+const CONTEXT_COMPACTION_MODEL_WIDGET: UsageWidgetId = "context-compactions-by-model";
+const CONTEXT_COMPACTION_AGENT_WIDGET: UsageWidgetId = "context-compactions-by-agent";
+const CONTEXT_COMPACTION_PROVIDER_WIDGET: UsageWidgetId = "context-compactions-by-provider";
+const PROVIDER_HOP_WIDGET: UsageWidgetId = "provider-hops";
+const PROVIDER_HOP_TIME_SERIES_WIDGET: UsageWidgetId = "provider-hops-over-time";
+const ATTEMPTS_BY_MODEL_WIDGET: UsageWidgetId = "attempts-by-model";
+
+export const USAGE_WIDGET_IDS: readonly UsageWidgetId[] = [
     "logical-requests",
     "requests-by-agent",
     "requests-by-model",
@@ -87,18 +115,18 @@ const USAGE_WIDGET_IDS: readonly UsageWidgetId[] = [
     "p95-provider-queue",
     "p95-provider-site",
     "attempts-by-provider",
-    "attempts-by-model",
+    ATTEMPTS_BY_MODEL_WIDGET,
     "mcp-calls",
     "mcp-duration",
     "mcp-errors",
     "mcp-by-tool",
     "attempt-errors-by-provider",
-    "context-compactions",
-    "context-compactions-over-time",
-    "context-compactions-by-workspace",
-    "context-compactions-by-model",
-    "context-compactions-by-agent",
-    "context-compactions-by-provider",
+    CONTEXT_COMPACTION_WIDGET,
+    CONTEXT_COMPACTION_TIME_SERIES_WIDGET,
+    CONTEXT_COMPACTION_WORKSPACE_WIDGET,
+    CONTEXT_COMPACTION_MODEL_WIDGET,
+    CONTEXT_COMPACTION_AGENT_WIDGET,
+    CONTEXT_COMPACTION_PROVIDER_WIDGET,
     "git-commits",
     "git-files-changed",
     "git-files-added",
@@ -109,8 +137,8 @@ const USAGE_WIDGET_IDS: readonly UsageWidgetId[] = [
     "git-commits-by-workspace",
     "git-commits-by-provider",
     "git-commits-by-agent",
-    "provider-hops",
-    "provider-hops-over-time",
+    PROVIDER_HOP_WIDGET,
+    PROVIDER_HOP_TIME_SERIES_WIDGET,
     "provider-hops-by-route",
     "provider-hops-by-provider",
     "provider-hops-by-role",
@@ -164,6 +192,22 @@ export interface OpenLITUsageClientConfig {
 
 export interface OpenLITUsageRequestOptions {
     readonly timeoutMs?: number | undefined;
+    /**
+  What the Runtime declares it observes.
+
+  The declaration decides whether a count panel may answer with a number: a
+  signal the Runtime does not publish has no count, and the empty aggregate
+  it would carry says "none happened" where the truth is "nobody looked".
+
+  The declaration may still be in flight when the telemetry read starts: the
+  read is issued at once and the snapshot is parsed once the declaration is
+  in, so the two travel together instead of one waiting for the other.
+  */
+    readonly observationSignals?:
+    | ObservationSignalInventory
+    | null
+    | Promise<ObservationSignalInventory | null>
+    | undefined;
 }
 
 export type OpenLITUsageResult =
@@ -349,7 +393,8 @@ export class OpenLITUsageClient {
             }
             const parsed = parseOpenLITUsageResponse(body);
             if (!parsed) return { kind: OPENLIT_INVALID_RESPONSE_KIND };
-            return { kind: "ok", data: toUsageSnapshot(parsed, selection) };
+            const observationSignals = await (options?.observationSignals ?? null);
+            return { kind: "ok", data: toUsageSnapshot(parsed, selection, observationSignals) };
         } catch {
             return { kind: OPENLIT_UNREACHABLE_KIND };
         }
@@ -1252,14 +1297,19 @@ A hop is recorded on the logical request that observed it, so the hop count
 and its breakdowns answer the same question about the same requests. A
 selection on a dimension the hop does not carry leaves the whole evidence
 unavailable rather than answering it for every provider, model or skill.
+
+A hop the Runtime does not publish is unavailable for the same reason an
+unobserved compaction is: the empty aggregate would say "no hop happened"
+where the truth is that no hop was ever recorded.
 */
 function providerHopMetrics(
     widgets: ReadonlyMap<UsageWidgetId, OpenLITWidgetResult>,
     selection: UsageFilterSelection,
-    logicalRequests: number | null
+    logicalRequests: number | null,
+    isObserved: boolean
 ): ProviderHopMetrics {
     const unsupportedFilters = providerHopUnsupportedFilters(selection);
-    if (unsupportedFilters.length > 0) {
+    if (!isObserved || unsupportedFilters.length > 0) {
         return {
             providerHops: null,
             providerHopRatePercent: null,
@@ -1289,7 +1339,175 @@ function providerHopMetrics(
     };
 }
 
-function toUsageSnapshot(response: OpenLITUsageResponse, selection: UsageFilterSelection): UsageSnapshot {
+const CONTEXT_COMPACTION_SIGNAL: ObservationSignalId = "context-compaction";
+const PROVIDER_HOP_SIGNAL: ObservationSignalId = "provider-hop";
+const SERVED_MODEL_SIGNAL: ObservationSignalId = "served-model";
+
+/**
+The widgets whose rows carry the evidence of one signal.
+
+A panel that counts a rare event reads the same aggregate either way: the
+count query answers with a zero row whether the event never happened or the
+producer never published the signal at all. The Runtime's declaration is
+what separates "none happened" from "nobody looked".
+*/
+const CONTEXT_COMPACTION_ROW_IDS: readonly UsageWidgetId[] = [
+    CONTEXT_COMPACTION_TIME_SERIES_WIDGET,
+    CONTEXT_COMPACTION_WORKSPACE_WIDGET,
+    CONTEXT_COMPACTION_MODEL_WIDGET,
+    CONTEXT_COMPACTION_AGENT_WIDGET,
+    CONTEXT_COMPACTION_PROVIDER_WIDGET
+];
+
+const PROVIDER_HOP_ROW_IDS: readonly UsageWidgetId[] = [PROVIDER_HOP_TIME_SERIES_WIDGET, ...PROVIDER_HOP_BREAKDOWN_IDS];
+
+/**
+Whether the window's own evidence contains an event of a signal.
+*/
+function hasSignalEvidence(count: number | null, rows: readonly unknown[]): boolean {
+    if (count !== null && count > 0) return true;
+    return rows.length > 0;
+}
+
+/**
+The rows of the widgets that carry a signal's evidence.
+*/
+function signalEvidenceRows(
+    widgets: ReadonlyMap<UsageWidgetId, OpenLITWidgetResult>,
+    ids: readonly UsageWidgetId[]
+): readonly unknown[] {
+    return ids.flatMap((id) => widgets.get(id)?.rows ?? []);
+}
+
+/**
+Whether a signal may be counted from this window's evidence.
+
+Two things make a count observable: the Runtime declares that it publishes
+the signal, or the window's own evidence contains an event of it. A signal
+that is neither declared nor observed has no count.
+*/
+function isSignalObserved(
+    signal: ObservationSignalId,
+    inventory: ObservationSignalInventory | null,
+    hasObservedEvidence: boolean
+): boolean {
+    if (hasObservedEvidence) return true;
+    return inventory?.signals.some((candidate) => candidate.id === signal && candidate.availability === "published") === true;
+}
+
+/**
+The reason a signal is not observed.
+
+The Runtime's own reason comes first: it says why the signal cannot be
+observed, which is a fact about the deployment. A signal the Runtime did
+not declare at all is unknown, and the reason says so rather than guessing.
+*/
+function unobservedSignalReason(
+    signal: ObservationSignalId,
+    unobserved: ReadonlyMap<ObservationSignalId, string>
+): string {
+    return unobserved.get(signal) ?? "The Runtime did not declare that it publishes this observation signal.";
+}
+
+/**
+Which of the counted signals this window may report, and which it may not.
+
+The three signals are counted from the same kind of aggregate, so they are
+resolved together: each one is observed when the Runtime declares it
+published or when the window's own evidence contains an event of it.
+*/
+function countedSignalAvailability(
+    widgets: ReadonlyMap<UsageWidgetId, OpenLITWidgetResult>,
+    inventory: ObservationSignalInventory | null
+): {
+    readonly isCompactionObserved: boolean;
+    readonly isHopObserved: boolean;
+    readonly isServedModelObserved: boolean;
+    readonly unobservedSignals: readonly UsageUnobservedSignal[];
+} {
+    const unobserved = unobservedObservationSignals(inventory);
+    const compactionCount = observedCount(widgets.get(CONTEXT_COMPACTION_WIDGET));
+    const compactionRows = signalEvidenceRows(widgets, CONTEXT_COMPACTION_ROW_IDS);
+    const isCompactionObserved = isSignalObserved(CONTEXT_COMPACTION_SIGNAL, inventory, hasSignalEvidence(compactionCount, compactionRows));
+    const hopCount = observedCount(widgets.get(PROVIDER_HOP_WIDGET));
+    const hopRows = signalEvidenceRows(widgets, PROVIDER_HOP_ROW_IDS);
+    const isHopObserved = isSignalObserved(PROVIDER_HOP_SIGNAL, inventory, hasSignalEvidence(hopCount, hopRows));
+    const servedModelRows = signalEvidenceRows(widgets, [ATTEMPTS_BY_MODEL_WIDGET]);
+    const isServedModelObserved = isSignalObserved(SERVED_MODEL_SIGNAL, inventory, hasSignalEvidence(null, servedModelRows));
+    const unobservedSignals: UsageUnobservedSignal[] = [];
+    if (!isCompactionObserved) {
+        unobservedSignals.push({ signal: CONTEXT_COMPACTION_SIGNAL, reason: unobservedSignalReason(CONTEXT_COMPACTION_SIGNAL, unobserved) });
+    }
+    if (!isHopObserved) {
+        unobservedSignals.push({ signal: PROVIDER_HOP_SIGNAL, reason: unobservedSignalReason(PROVIDER_HOP_SIGNAL, unobserved) });
+    }
+    if (!isServedModelObserved) {
+        unobservedSignals.push({ signal: SERVED_MODEL_SIGNAL, reason: unobservedSignalReason(SERVED_MODEL_SIGNAL, unobserved) });
+    }
+    return { isCompactionObserved, isHopObserved, isServedModelObserved, unobservedSignals };
+}
+
+/**
+The compaction evidence one Usage snapshot carries.
+
+A compaction panel answers only when the selection leaves the signal
+answerable and the signal itself was observed: a filter the signal does not
+carry rules it out, and a signal nobody recorded cannot be counted.
+*/
+function compactionMetrics(
+    widgets: ReadonlyMap<UsageWidgetId, OpenLITWidgetResult>,
+    selection: UsageFilterSelection,
+    isObserved: boolean
+): Pick<
+    UsageMetricsData,
+    | "contextCompactions"
+    | "contextCompactionRatePercent"
+    | "contextCompactionsOverTime"
+    | "contextCompactionsByWorkspace"
+    | "contextCompactionsByModel"
+    | "contextCompactionsByAgent"
+    | "contextCompactionsByProvider"
+    | "contextCompactionsUnsupportedFilters"
+    | "contextCompactionsBreakdownsPartial"
+> {
+    const unsupportedFilters = contextCompactionUnsupportedFilters(selection);
+    const logicalRequests = observedCount(widgets.get("logical-requests"));
+    const compactions = observedCount(widgets.get(CONTEXT_COMPACTION_WIDGET));
+    const isReported = unsupportedFilters.length === 0 && isObserved;
+    const timeSeries = contextCompactionRows(widgets.get(CONTEXT_COMPACTION_TIME_SERIES_WIDGET), compactions);
+    const isBreakdownsPartial = [
+        CONTEXT_COMPACTION_WORKSPACE_WIDGET,
+        CONTEXT_COMPACTION_MODEL_WIDGET,
+        CONTEXT_COMPACTION_AGENT_WIDGET,
+        CONTEXT_COMPACTION_PROVIDER_WIDGET
+    ].some((id) => {
+        const widget = widgets.get(id);
+        return widget?.querySucceeded === true && widget.partial;
+    });
+    return {
+        contextCompactions: isReported ? compactions : null,
+        contextCompactionRatePercent: isReported ? deriveContextCompactionRatePercent(compactions, logicalRequests) : null,
+        contextCompactionsOverTime:
+            isReported
+                ? (timeSeries?.map(({ name, count }) => ({
+                      bucket: name,
+                      count
+                  })) ?? null)
+                : null,
+        contextCompactionsByWorkspace: isReported ? contextCompactionRows(widgets.get(CONTEXT_COMPACTION_WORKSPACE_WIDGET), compactions) : null,
+        contextCompactionsByModel: isReported ? contextCompactionRows(widgets.get(CONTEXT_COMPACTION_MODEL_WIDGET), compactions) : null,
+        contextCompactionsByAgent: isReported ? contextCompactionRows(widgets.get(CONTEXT_COMPACTION_AGENT_WIDGET), compactions) : null,
+        contextCompactionsByProvider: isReported ? contextCompactionRows(widgets.get(CONTEXT_COMPACTION_PROVIDER_WIDGET), compactions) : null,
+        contextCompactionsUnsupportedFilters: unsupportedFilters,
+        contextCompactionsBreakdownsPartial: isReported && isBreakdownsPartial
+    };
+}
+
+function toUsageSnapshot(
+    response: OpenLITUsageResponse,
+    selection: UsageFilterSelection,
+    inventory: ObservationSignalInventory | null
+): UsageSnapshot {
     const widgets = new Map(response.widgets.map((widget) => [widget.key, widget]));
     const attempts = groupedRows(widgets.get("attempts-by-provider"));
     const attemptsByModel = groupedRows(widgets.get("attempts-by-model"));
@@ -1298,27 +1516,13 @@ function toUsageSnapshot(response: OpenLITUsageResponse, selection: UsageFilterS
     const requestsByModel = groupedRows(widgets.get("requests-by-model"));
     const calls = groupedRows(widgets.get("mcp-by-tool"));
     const skillEvents = groupedRows(widgets.get("skill-events-by-event"));
-    const unsupportedCompactionFilters = contextCompactionUnsupportedFilters(selection);
     const logicalRequests = observedCount(widgets.get("logical-requests"));
-    const compactions = observedCount(widgets.get("context-compactions"));
-    const compactionTimeSeries = contextCompactionRows(widgets.get("context-compactions-over-time"), compactions);
-    const compactionsByWorkspace = contextCompactionRows(widgets.get("context-compactions-by-workspace"), compactions);
-    const compactionsByModel = contextCompactionRows(widgets.get("context-compactions-by-model"), compactions);
-    const compactionsByAgent = contextCompactionRows(widgets.get("context-compactions-by-agent"), compactions);
-    const compactionsByProvider = contextCompactionRows(widgets.get("context-compactions-by-provider"), compactions);
-    const isCompactionsAvailable = unsupportedCompactionFilters.length === 0;
-    const hops = providerHopMetrics(widgets, selection, logicalRequests);
-    const isBreakdownsPartial = [
-        "context-compactions-by-workspace",
-        "context-compactions-by-model",
-        "context-compactions-by-agent",
-        "context-compactions-by-provider"
-    ].some((id) => {
-        const widget = widgets.get(id as UsageWidgetId);
-        return widget?.querySucceeded === true && widget.partial;
-    });
+    const { isCompactionObserved, isHopObserved, isServedModelObserved, unobservedSignals } = countedSignalAvailability(widgets, inventory);
+    const compactions = compactionMetrics(widgets, selection, isCompactionObserved);
+    const hops = providerHopMetrics(widgets, selection, logicalRequests, isHopObserved);
     const metrics: UsageMetricsData = {
         logicalRequests,
+        unobservedSignals,
         totalInputTokens: observedMetric(widgets.get("input-tokens")),
         totalOutputTokens: observedMetric(widgets.get("output-tokens")),
         cacheReadRate: ratioMetric(widgets.get("cache-rate")),
@@ -1332,20 +1536,7 @@ function toUsageSnapshot(response: OpenLITUsageResponse, selection: UsageFilterS
         mcpErrors: observedMetric(widgets.get("mcp-errors")),
         failedAttempts: attemptErrors === null ? null : attemptErrors.reduce((total, row) => total + row.count, 0),
         attemptErrorsByProvider: attemptErrors === null ? null : attemptErrors.map(({ name, count }) => ({ provider: name, count })),
-        contextCompactions: isCompactionsAvailable ? compactions : null,
-        contextCompactionRatePercent: isCompactionsAvailable ? deriveContextCompactionRatePercent(compactions, logicalRequests) : null,
-        contextCompactionsOverTime: isCompactionsAvailable
-            ? (compactionTimeSeries?.map(({ name, count }) => ({
-                  bucket: name,
-                  count
-              })) ?? null)
-            : null,
-        contextCompactionsByWorkspace: isCompactionsAvailable ? compactionsByWorkspace : null,
-        contextCompactionsByModel: isCompactionsAvailable ? compactionsByModel : null,
-        contextCompactionsByAgent: isCompactionsAvailable ? compactionsByAgent : null,
-        contextCompactionsByProvider: isCompactionsAvailable ? compactionsByProvider : null,
-        contextCompactionsUnsupportedFilters: unsupportedCompactionFilters,
-        contextCompactionsBreakdownsPartial: isCompactionsAvailable && isBreakdownsPartial,
+        ...compactions,
         providerHops: hops.providerHops,
         providerHopRatePercent: hops.providerHopRatePercent,
         providerHopsOverTime: hops.providerHopsOverTime,
@@ -1363,7 +1554,7 @@ function toUsageSnapshot(response: OpenLITUsageResponse, selection: UsageFilterS
         requestsByWorkspace: workspaceRequestBreakdown(widgets.get("requests-by-workspace"), logicalRequests),
         agentLaunches: agentLaunchMetrics(widgets, selection),
         attemptsByProvider: attempts === null ? null : attempts.map(({ name, count }) => ({ provider: name, count })),
-        attemptsByModel: attemptsByModel === null ? null : attemptsByModel.map(({ name, count }) => ({ model: name, count })),
+        attemptsByModel: isServedModelObserved && attemptsByModel !== null ? attemptsByModel.map(({ name, count }) => ({ model: name, count })) : null,
         callsByTool: calls === null ? null : calls.map(({ name, count }) => ({ tool: name, count }))
     };
     const filterOptions: UsageFilterOptions = {

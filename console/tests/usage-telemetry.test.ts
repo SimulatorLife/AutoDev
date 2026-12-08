@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import type { UsageFilterSelection } from "@simulatorlife/autodev-core";
+import { USAGE_WIDGET_IDS } from "@simulatorlife/autodev-data/usage";
 
 import type { ConsoleUsageResult } from "../src/lib/server/openlit-usage.ts";
 import {
@@ -246,4 +247,84 @@ test("a peek whose read fails reports nothing and leaves no unhandled rejection"
     };
     assert.equal(peekUsageTelemetry({ range: "7D", values: {} }, { load: throwing }), null);
     await new Promise((resolve) => setImmediate(resolve));
+});
+
+/**
+The Console's own Usage read asks the Runtime what it observes.
+
+A count panel reads the same aggregate whether the event never happened or
+the producer never published the signal, so the Runtime's declaration is
+what separates them. The read below serves both services: the Runtime
+projection and the Usage snapshot.
+*/
+test("the Console's Usage read honours the Runtime's observation declaration", async () => {
+    clearUsageTelemetryCacheForTests();
+    const previousFetch = fetch;
+    const previousControlToken = process.env.AUTODEV_CONTROL_API_TOKEN;
+    const previousControlUrl = process.env.AUTODEV_CONTROL_API_BASE_URL;
+    const previousUsageToken = process.env.AUTODEV_OPENLIT_USAGE_TOKEN;
+    const previousUsageUrl = process.env.AUTODEV_OPENLIT_USAGE_URL;
+    process.env.AUTODEV_CONTROL_API_TOKEN = "control-token";
+    process.env.AUTODEV_CONTROL_API_BASE_URL = "http://127.0.0.1:4101";
+    process.env.AUTODEV_OPENLIT_USAGE_TOKEN = "usage-token";
+    process.env.AUTODEV_OPENLIT_USAGE_URL = "http://127.0.0.1:3000";
+    const mockedFetch = async (input: string | URL | Request) => {
+        const url = String(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+        if (url.includes("/control/runtime")) {
+            return Response.json({
+                schema: "autodev-control-runtime-v3",
+                routerInstanceId: "router-test",
+                lifecycle: { state: "ready", draining: false, changedAt: "2026-11-27T08:00:00Z", activeResponseRequests: 0 },
+                concurrency: {},
+                inFlightRequestCount: 0,
+                liveAgents: null,
+                liveSessions: null,
+                telemetry: {
+                    signals: [{ id: "context-compaction", availability: "not-published", reason: "The agent owns its context." }]
+                }
+            });
+        }
+        return Response.json({
+            schema: "autodev-openlit-usage-v5",
+            widgets: USAGE_WIDGET_IDS.map((id) => ({
+                key: id,
+                querySucceeded: true,
+                observed: true,
+                partial: false,
+                rows: id === "context-compactions" ? [{ compactions: "0" }] : [],
+                ...(id === "context-compactions" && { valuePath: "0.compactions" })
+            })),
+            filterOptions: {
+                workspace: { supported: true, values: [] },
+                provider: { supported: true, values: [] },
+                model: { supported: true, values: [] },
+                agent: { supported: true, values: [] },
+                skill: { supported: true, values: [] }
+            },
+            traceList: { kind: "not-applicable", reason: "skill-filter" }
+        });
+    };
+    Object.defineProperty(globalThis, "fetch", { value: mockedFetch, configurable: true, writable: true });
+    try {
+        const result = await readUsageTelemetry(SELECTION);
+        assert.equal(result.kind, "ok");
+        if (result.kind !== "ok") return;
+        // The Usage service answered with an observed zero. The Runtime
+        // declares that it publishes no compaction signal, so the zero is not
+        // a measurement.
+        assert.equal(result.data.metrics.contextCompactions, null);
+        const compaction = result.data.metrics.unobservedSignals.find((entry) => entry.signal === "context-compaction");
+        assert.deepEqual(compaction, { signal: "context-compaction", reason: "The agent owns its context." });
+    } finally {
+        Object.defineProperty(globalThis, "fetch", { value: previousFetch, configurable: true, writable: true });
+        if (previousControlToken === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;
+        else process.env.AUTODEV_CONTROL_API_TOKEN = previousControlToken;
+        if (previousControlUrl === undefined) delete process.env.AUTODEV_CONTROL_API_BASE_URL;
+        else process.env.AUTODEV_CONTROL_API_BASE_URL = previousControlUrl;
+        if (previousUsageToken === undefined) delete process.env.AUTODEV_OPENLIT_USAGE_TOKEN;
+        else process.env.AUTODEV_OPENLIT_USAGE_TOKEN = previousUsageToken;
+        if (previousUsageUrl === undefined) delete process.env.AUTODEV_OPENLIT_USAGE_URL;
+        else process.env.AUTODEV_OPENLIT_USAGE_URL = previousUsageUrl;
+        clearUsageTelemetryCacheForTests();
+    }
 });

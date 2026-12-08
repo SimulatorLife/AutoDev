@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { CLIENT_SURFACES } from "../diagnostics/client-surface.ts";
 import type { RoutingPolicyState } from "../routing/types.ts";
+import { observationSignalInventorySchema } from "../usage/observation-signals.ts";
 import { safeAutoDevelopmentSessionId as safeSessionId } from "../usage/session-id.ts";
 import { controlApiProviderAgentLimitsSchema, providerRoleAssignmentSchema } from "./providers.ts";
 import { reconciliationViewSchema } from "./shared.ts";
@@ -155,7 +156,17 @@ export const controlApiRuntimeResponseSchema = z
         concurrency: controlApiConcurrencyStatusSchema,
         inFlightRequestCount: finiteNumberSchema,
         liveAgents: controlApiLiveAgentCountsSchema.nullable(),
-        liveSessions: controlApiLiveSessionsSchema.nullable()
+        liveSessions: controlApiLiveSessionsSchema.nullable(),
+        /**
+  What the Runtime's telemetry observes, and what it cannot observe.
+
+  A panel that counts a signal the Runtime does not publish cannot answer
+  with a number: the empty aggregate it would report is a fabrication. The
+  declaration is the authority, and an absent declaration says that this
+  Runtime declares nothing about its signals -- so a signal it does not
+  declare is not counted.
+  */
+        telemetry: observationSignalInventorySchema.optional()
     })
     .readonly();
 

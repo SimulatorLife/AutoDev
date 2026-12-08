@@ -69,6 +69,7 @@ import {
     type ControlApiProvidersResponse,
     type ControlApiProviderVersionsResponse,
     type ControlApiRoutingResponse,
+    CONTROL_API_RUNTIME_SCHEMA_ID,
     type ControlApiRuntimeResponse,
     type ControlApiSkillContentResponse,
     type ControlApiSkillsResponse,
@@ -93,6 +94,7 @@ import {
     type ProviderRole,
     type ProviderRoleAssignment,
     type QuotaAxiReport,
+    RUNTIME_OBSERVATION_SIGNAL_INVENTORY,
     type ReconciliationDiff,
     type ReconciliationEvidence,
     type ReconciliationStatus,
@@ -1984,13 +1986,19 @@ function skillsView(repositoryRoot: string = DEFAULT_REPO_ROOT): Record<string, 
 function runtimeView(now: number): Record<string, unknown> {
     const runtime = getDefaultRouterLifecycle();
     return {
-        schema: "autodev-control-runtime-v3",
+        schema: CONTROL_API_RUNTIME_SCHEMA_ID,
         routerInstanceId: ROUTER_INSTANCE_ID,
         lifecycle: runtime.getLifecycleStatus(),
         concurrency: getDefaultConcurrencyManager().concurrencyStatus(now),
         inFlightRequestCount: runtime.activeRequestCount,
         liveAgents: controlApiSources.liveAgentCountsSource?.(now) ?? null,
-        liveSessions: controlApiSources.liveSessionsSource?.(now) ?? null
+        liveSessions: controlApiSources.liveSessionsSource?.(now) ?? null,
+        // What the Runtime's telemetry observes, and what it cannot. A panel
+        // that counts a signal this Runtime does not publish cannot answer
+        // with a number, and the empty aggregate it would report would be a
+        // fabrication: it says "none happened" where the truth is "nobody
+        // looked".
+        telemetry: RUNTIME_OBSERVATION_SIGNAL_INVENTORY
     } satisfies ControlApiRuntimeResponse;
 }
 

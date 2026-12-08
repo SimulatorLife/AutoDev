@@ -7,6 +7,7 @@ import path from "node:path";
 import {
     type ChatgptConversationReference,
     isToolFailureCategory,
+    type ObservationSignalInventory,
     parseChatgptConversationReference,
     safeAutoDevelopmentSessionId,
     type ToolFailureCategory,
@@ -118,10 +119,14 @@ export function readOpenLITUsageConfig(environment: OpenLITUsageEnvironment = pr
     return { baseUrl: baseUrl.replace(TRAILING_SLASHES, ""), serviceToken };
 }
 
-export function loadOpenLITUsage(selection: UsageFilterSelection, environment: OpenLITUsageEnvironment = process.env): Promise<ConsoleUsageResult> {
+export function loadOpenLITUsage(
+    selection: UsageFilterSelection,
+    environment: OpenLITUsageEnvironment = process.env,
+    observationSignals: ObservationSignalInventory | null | Promise<ObservationSignalInventory | null> = null
+): Promise<ConsoleUsageResult> {
     const config = readOpenLITUsageConfig(environment);
     if (!config) return Promise.resolve({ kind: "not-configured" });
-    return new OpenLITUsageClient(config).query(selection);
+    return new OpenLITUsageClient(config).query(selection, { observationSignals });
 }
 
 export function loadOpenLITSessionUsage(

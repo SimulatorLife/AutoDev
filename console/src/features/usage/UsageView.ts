@@ -2,6 +2,7 @@ import {
     CONTROL_API_LIVE_SESSION_IDENTITY_LIMIT,
     type ControlApiMcpRuntimeResponse,
     type McpServerResource,
+    type ObservationSignalId,
     type RuleSyncValidationIssue,
     USAGE_VARIABLE_IDS,
     type UsageActiveSessions,
@@ -347,6 +348,32 @@ repeating the section's explanation on every panel.
 function panelUnavailableMessage(subject: string, unsupportedFilters: readonly string[]): string {
     if (unsupportedFilters.length === 0) return `${subject} not observed.`;
     return `${subject} is unavailable for the selected ${unsupportedFilters.join(" and ")} filter${unsupportedFilters.length === 1 ? "" : "s"}.`;
+}
+
+/**
+The notice that says an observation signal was never observed here, and why.
+
+The Runtime declares the signals it cannot observe, and the reason is part
+of the evidence: "not observed" alone does not say whether a signal is
+unsupported in this architecture, absent from the window, or failed to be
+collected.
+*/
+function unobservedSignalNotice(
+    metrics: UsageMetricsData,
+    signal: ObservationSignalId,
+    subject: string
+): React.JSX.Element | null {
+    const observed = metrics.unobservedSignals.find((candidate) => candidate.signal === signal);
+    if (!observed) return null;
+    return React.createElement(
+        "p",
+        {
+            className: CALLOUT_WARNING_CLASS,
+            role: "status",
+            "data-observation-signal": signal
+        },
+        `${subject} is not observed in this deployment: ${observed.reason}`
+    );
 }
 
 const DEFAULT_SELECTION: UsageFilterSelection = {
@@ -1247,7 +1274,8 @@ function providerHopNotice(metrics: UsageMetricsData): React.JSX.Element | null 
               "A provider hop breakdown reached its 20-row limit; the shown categories may be partial."
           )
         : null;
-    return React.createElement(React.Fragment, null, filterNotice, partialNotice);
+    const signalNotice = unobservedSignalNotice(metrics, "provider-hop", "Provider hop data");
+    return React.createElement(React.Fragment, null, filterNotice, signalNotice, partialNotice);
 }
 
 function providerHopSummary(metrics: UsageMetricsData): React.JSX.Element {
@@ -1800,11 +1828,14 @@ function usageRequestBreakdownCharts(metrics: UsageMetricsData): React.JSX.Eleme
         "No logical requests were observed in this time range.",
         CHART_PALETTE.series1
     );
+    const servedModelReason = metrics.unobservedSignals.find((candidate) => candidate.signal === "served-model")?.reason ?? null;
     const servedModelChart = usageBarChartPanel(
         "Physical Attempts by Model",
         attemptsByModel,
         "Physical attempts by model",
-        "Served model attempt telemetry not observed.",
+        servedModelReason === null
+            ? "Served model attempt telemetry not observed."
+            : `Served model attempt telemetry not observed: ${servedModelReason}`,
         "No provider attempts were observed in this time range.",
         CHART_PALETTE.series2
     );
@@ -1836,7 +1867,8 @@ function contextCompactionNotices(metrics: UsageMetricsData): React.JSX.Element 
               "A compaction breakdown reached its 20-row limit; the shown categories may be partial."
           )
         : null;
-    return React.createElement(React.Fragment, null, filterNotice, partialNotice);
+    const signalNotice = unobservedSignalNotice(metrics, "context-compaction", "Context compaction data");
+    return React.createElement(React.Fragment, null, filterNotice, signalNotice, partialNotice);
 }
 
 function contextCompactionSummary(metrics: UsageMetricsData): React.JSX.Element {

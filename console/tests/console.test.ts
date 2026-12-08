@@ -3866,6 +3866,7 @@ fabricated `100%`, `Connected`, `Active`, `Recorded`, or `Available`.
 test("Usage role and provider breakdowns use distinct semantic chart series", () => {
     const metrics: UsageMetricsData = {
         logicalRequests: 3,
+        unobservedSignals: [],
         totalInputTokens: 1000,
         totalOutputTokens: 2000,
         cacheReadRate: 50,
@@ -3949,6 +3950,7 @@ test("Usage values stay readable at large scales and keep unattributed groups ex
         React.createElement(UsageView, {
             metrics: {
                 logicalRequests: 8320,
+                unobservedSignals: [],
                 totalInputTokens: 1_443_517_000,
                 totalOutputTokens: 3_561_000,
                 cacheReadRate: null,
@@ -4378,6 +4380,7 @@ test("UsageView with empty arrays still reports no synthetic counts", () => {
         React.createElement(UsageView, {
             metrics: {
                 logicalRequests: null,
+                unobservedSignals: [],
                 totalInputTokens: null,
                 totalOutputTokens: null,
                 cacheReadRate: null,

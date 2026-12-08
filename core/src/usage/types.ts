@@ -1,4 +1,5 @@
 import type { ControlApiLiveSessionIdentity } from "../control-api/types.ts";
+import type { ObservationSignalId } from "./observation-signals.ts";
 
 /**
 Canonical, bounded filter axes shared by Console and Data adapters.
@@ -344,10 +345,32 @@ export function isHistoricalUsageSelection(
 }
 
 /**
+One observation signal the Runtime does not publish, and why.
+
+The reason is part of the evidence: "not observed" alone does not say
+whether the signal is unsupported in this architecture, absent from the
+window, or failed to be collected.
+*/
+export interface UsageUnobservedSignal {
+    readonly signal: ObservationSignalId;
+    readonly reason: string;
+}
+
+/**
 Historical request, pricing, reliability, skill, and MCP Usage evidence.
 */
 export interface UsageMetricsData {
     readonly logicalRequests: number | null;
+    /**
+  The observation signals the Runtime declares as unpublished, with the
+  reason each one is unobservable.
+
+  A panel that counts one of these signals reports it as not observed. The
+  zero an empty aggregate would carry is not a measurement: it says "none
+  happened" where the truth is "nobody looked", and the reason is what tells
+  the operator which of the two it is.
+  */
+    readonly unobservedSignals: readonly UsageUnobservedSignal[];
     readonly totalInputTokens: number | null;
     readonly totalOutputTokens: number | null;
     readonly cacheReadRate: number | null;

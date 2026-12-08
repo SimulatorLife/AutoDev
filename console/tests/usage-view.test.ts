@@ -75,6 +75,7 @@ const unobservedAgentLaunches: UsageMetricsData["agentLaunches"] = {
 
 const observedMetrics: UsageMetricsData = {
     logicalRequests: 42,
+    unobservedSignals: [],
     totalInputTokens: 1200,
     totalOutputTokens: 300,
     cacheReadRate: 25,
@@ -367,8 +368,49 @@ test("a panel whose signal cannot answer the selection is not reported as unobse
     assert.match(markup, /Not applicable/u);
 });
 
-test("an unobserved signal is still reported as unobserved", () => {
-    // The opposite failure: a signal that really was not observed must not
+test("a signal the Runtime does not publish says so, and why", () => {
+    // The Runtime declares the signals it cannot observe. A panel that counts
+    // one of them must say that the signal was never recorded here -- with
+    // the reason -- rather than showing the zero the aggregate carries.
+    const metrics: UsageMetricsData = {
+        ...observedMetrics,
+        contextCompactions: null,
+        contextCompactionRatePercent: null,
+        contextCompactionsOverTime: null,
+        contextCompactionsByWorkspace: null,
+        contextCompactionsByModel: null,
+        contextCompactionsByAgent: null,
+        contextCompactionsByProvider: null,
+        providerHops: null,
+        providerHopRatePercent: null,
+        providerHopsOverTime: null,
+        providerHopsByRoute: null,
+        providerHopsByProvider: null,
+        providerHopsByRole: null,
+        providerHopsByWorkspace: null,
+        providerHopsByReason: null,
+        unobservedSignals: [
+            {
+                signal: "context-compaction",
+                reason: "A context compaction happens inside the agent that owns the context."
+            },
+            {
+                signal: "provider-hop",
+                reason: "A session is pinned to one provider for its whole life."
+            }
+        ]
+    };
+    const markup = renderToStaticMarkup(React.createElement(UsageView, { metrics }));
+
+    assert.match(markup, /data-observation-signal="context-compaction"/u);
+    assert.match(markup, /Context compaction data is not observed in this deployment: A context compaction happens inside the agent/u);
+    assert.match(markup, /data-observation-signal="provider-hop"/u);
+    assert.match(markup, /Provider hop data is not observed in this deployment: A session is pinned to one provider/u);
+    // The zero the aggregate carries is never rendered as a count.
+    assert.doesNotMatch(markup, />3</u);
+});
+
+test("an unobserved signal is still reported as unobserved", () => {    // The opposite failure: a signal that really was not observed must not
     // borrow the wording that belongs to a filter the signal cannot answer.
     const metrics: UsageMetricsData = {
         ...observedMetrics,

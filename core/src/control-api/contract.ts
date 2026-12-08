@@ -177,11 +177,18 @@ operator enablement capabilities (`workflowEnablement`, `managedJobEnablement`)
 and read-only per-repository scheduling policy (`scheduling`) alongside observed
 Actions state, and adds operator-only `PATCH /control/github/workflows/{workflowId}`
 and `PATCH /control/github/jobs/{jobId}` enablement writes.
+v49: `GET /control/runtime` publishes the observation signals its telemetry
+owns (`telemetry`), with the reason for each signal it cannot observe. A
+Usage panel that counts a signal the Runtime does not publish cannot answer
+with a number: the empty aggregate it would report says "none happened"
+where the truth is "nobody looked". The declaration is the authority, and an
+absent declaration says that this Runtime declares nothing about its
+signals, so the signals it does not declare are not counted.
 */
 export const CONTROL_API_CONTRACT = {
     path: "/control/contracts",
     schema: "autodev-control-api-contract-v1",
-    version: 48
+    version: 49
 } as const;
 
 export const controlApiContractResponseSchema = z

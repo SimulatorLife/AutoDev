@@ -886,7 +886,14 @@ test("OpenLITUsageClient distinguishes a successful empty series from a failed q
         serviceToken: "secret",
         fetchImpl: async () => response(empty)
     });
-    const result = await client.query(supportedSelection);
+    // The source observed the compaction signal and its series was empty, so
+    // the Runtime declares the signal published: a zero here is a measured
+    // zero, not a signal nobody looked for.
+    const result = await client.query(supportedSelection, {
+        observationSignals: {
+            signals: [{ id: "context-compaction", availability: "published", reason: null }]
+        }
+    });
     assert.equal(result.kind, "ok");
     if (result.kind !== "ok") return;
     assert.equal(result.data.metrics.contextCompactions, 0);
@@ -903,7 +910,11 @@ test("OpenLITUsageClient distinguishes a successful empty series from a failed q
         serviceToken: "secret",
         fetchImpl: async () => response(failed)
     });
-    const failedResult = await failedClient.query(supportedSelection);
+    const failedResult = await failedClient.query(supportedSelection, {
+        observationSignals: {
+            signals: [{ id: "context-compaction", availability: "published", reason: null }]
+        }
+    });
     assert.equal(failedResult.kind, "ok");
     if (failedResult.kind !== "ok") return;
     assert.equal(failedResult.data.metrics.contextCompactions, 0);

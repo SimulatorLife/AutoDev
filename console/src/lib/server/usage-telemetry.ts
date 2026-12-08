@@ -58,9 +58,40 @@ Concurrent callers still share one read whether it succeeds or fails, so a
 burst of navigation cannot turn one expensive read into many.
 */
 
-import { compareStrings, type UsageFilterSelection } from "@simulatorlife/autodev-core";
+import { compareStrings, type ObservationSignalInventory, type UsageFilterSelection } from "@simulatorlife/autodev-core";
 
+import { fetchRuntime, readControlApiConfig } from "./control-api.ts";
 import { type ConsoleUsageResult, loadOpenLITUsage } from "./openlit-usage.ts";
+
+/**
+Read what the Runtime declares it observes.
+
+The declaration is what separates "no compaction happened" from "no
+compaction was ever recorded", so a Usage panel that counts one of those
+signals may only answer with a number when the Runtime says it publishes it
+or the window's own evidence contains one. A Runtime that cannot be asked
+declares nothing, and a signal it does not declare is not counted.
+
+The read is a Control API read: cheap, live, and never cached here.
+*/
+async function readRuntimeObservationSignals(): Promise<ObservationSignalInventory | null> {
+    const config = readControlApiConfig();
+    if (!config) return null;
+    const result = await fetchRuntime(config);
+    if (result.kind !== "ok") return null;
+    return result.data.telemetry ?? null;
+}
+
+/**
+The Console's own Usage read: the telemetry, with the Runtime's declaration
+of what it observes beside it.
+
+The declaration and the telemetry read travel together: the read is issued
+at once, and the snapshot is parsed once the declaration is in.
+*/
+function loadUsageWithRuntimeSignals(selection: UsageFilterSelection): Promise<ConsoleUsageResult> {
+    return loadOpenLITUsage(selection, process.env, readRuntimeObservationSignals());
+}
 
 /**
 How long a successful read is served from the cache.
@@ -213,7 +244,7 @@ export function readUsageTelemetryWithTimestamp(
     const inFlight = USAGE_TELEMETRY_IN_FLIGHT.get(key);
     if (inFlight !== undefined) return inFlight;
 
-    const load = options.load ?? loadOpenLITUsage;
+    const load = options.load ?? loadUsageWithRuntimeSignals;
     const read = load(selection).then(
         (result) => {
             USAGE_TELEMETRY_IN_FLIGHT.delete(key);
