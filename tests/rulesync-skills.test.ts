@@ -283,6 +283,7 @@ test("only the canonical skill source is tracked", () => {
 test("each tool folder receives exactly its repository skills with bundled files", () => {
     const treeOwners = skillTreeOwners();
     assert.ok(treeOwners.size > 0);
+    const curatedSet = new Set(curatedSkillNames());
     for (const [tree, owner] of treeOwners) {
         const root = join(generated, tree);
         const expected = expectedSkillsForTarget(owner);
@@ -296,8 +297,14 @@ test("each tool folder receives exactly its repository skills with bundled files
         );
         for (const skill of expected) {
             const origin = skillSourceDirectory(skill);
-            assert.deepEqual(files(join(root, skill)), files(origin), `${tree}/${skill}`);
-            for (const relativePath of files(origin)) {
+            // RuleSync strips `agents/openai.yaml` from source-installed
+            // curated skills so upstream packages cannot inject Codex CLI
+            // invocation policies or MCP dependencies.
+            const expectedFiles = curatedSet.has(skill)
+                ? files(origin).filter((relativePath) => relativePath !== "agents/openai.yaml")
+                : files(origin);
+            assert.deepEqual(files(join(root, skill)), expectedFiles, `${tree}/${skill}`);
+            for (const relativePath of expectedFiles) {
                 if (relativePath !== "SKILL.md")
                     assert.deepEqual(
                         readFileSync(join(root, skill, relativePath)),

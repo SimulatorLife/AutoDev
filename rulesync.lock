@@ -42,6 +42,20 @@
         "retrieving-developer-knowledge"
       ],
       "skillsPath": "skills/developers"
+    },
+    "pbakaus/impeccable": {
+      "requestedRef": "main",
+      "resolvedRef": "9196bd73e0dd7c6b949ace432922ed1fbc1236e8",
+      "resolvedAt": "2026-12-08T13:40:14.246Z",
+      "skills": {
+        "impeccable": {
+          "integrity": "sha256-c490bbdd19929290c7d7b2037152c1155904d4f84d71501e4fe12bdace50748e"
+        }
+      },
+      "skillSelection": [
+        "impeccable"
+      ],
+      "skillsPath": ".agents/skills"
     }
   }
 }

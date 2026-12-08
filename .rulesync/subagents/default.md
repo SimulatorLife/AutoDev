@@ -15,6 +15,7 @@ autodev:
     - improve-codebase-architecture
     - remove-legacy-shims
     - resolve-merge-conflicts
+    - impeccable
   mcp:
     filesystem:
       approval: approve

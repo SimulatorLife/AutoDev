@@ -101,6 +101,10 @@
           "enabled": false
         },
         {
+          "name": "impeccable",
+          "enabled": false
+        },
+        {
           "name": "improve-codebase-architecture",
           "enabled": false
         },
@@ -316,6 +320,7 @@
     "google-drive:google-sheets",
     "google-drive:google-slides",
     "imagegen",
+    "impeccable",
     "improve-codebase-architecture",
     "lsp-mcp-server",
     "openai-developers:agents",
@@ -356,6 +361,7 @@
     "google-drive:google-sheets",
     "google-drive:google-slides",
     "imagegen",
+    "impeccable",
     "improve-codebase-architecture",
     "lsp-mcp-server",
     "openai-developers:agents",

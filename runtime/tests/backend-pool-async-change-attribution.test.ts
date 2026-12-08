@@ -15,8 +15,8 @@ import { readJsonRpcReply } from "./support/json-rpc-reply.ts";
 
 const ADMISSION_SECRET = "async-attribution-fixture-secret";
 
-function git(cwd: string, ...args: string[]): string {
-    return execFileSync("git", args, {
+function git(cwd: string, ...arguments_: string[]): string {
+    return execFileSync("git", arguments_, {
         cwd,
         encoding: "utf8",
         env: {
@@ -270,15 +270,15 @@ createInterface({ input: process.stdin }).on("line", (line) => {
             }
         );
 
-        const rpc = async (route: string, session: string | null, method: string, params: unknown, id: number | string = 1) => {
+        const rpc = async (route: string, session: string | null, method: string, parameters: unknown, id: number | string = 1) => {
             const response = await fetch(`http://127.0.0.1:${pool.port}/mcp/${route}`, {
                 method: "POST",
                 headers: {
                     authorization: `Bearer ${pool.token}`,
                     "content-type": "application/json",
-                    ...(session ? { "mcp-session-id": session } : {})
+                    ...(session && { "mcp-session-id": session })
                 },
-                body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
+                body: JSON.stringify({ jsonrpc: "2.0", id, method, params: parameters }),
                 signal: AbortSignal.timeout(15_000)
             });
             assert.equal(response.status, 200);
@@ -480,9 +480,9 @@ test("cancelled async filesystem task and failed async git_commit write zero rec
     const f = await createAsyncAttributionFixture();
     try {
         const fsRoute = "local.coder.filesystem";
-        const cmdRoute = "local.coder.commands";
+        const commandRoute = "local.coder.commands";
         const fsSession = await f.open(fsRoute);
-        const cmdSession = await f.open(cmdRoute);
+        const commandSession = await f.open(commandRoute);
         const grant = issueSessionGrant(ADMISSION_SECRET, {
             role: "coder",
             workspace: f.workspace,
@@ -516,8 +516,8 @@ test("cancelled async filesystem task and failed async git_commit write zero rec
 
         // 2. Failed async git_commit writes nothing.
         const failedCommitCreate = await f.rpc(
-            cmdRoute,
-            cmdSession,
+            commandRoute,
+            commandSession,
             "tools/call",
             {
                 name: "git_commit",
@@ -528,7 +528,13 @@ test("cancelled async filesystem task and failed async git_commit write zero rec
             303
         );
         const failedCommitTask = CreateTaskResultSchema.parse(failedCommitCreate.body.result).task;
-        await f.rpc(cmdRoute, cmdSession, "tasks/result", { taskId: failedCommitTask.taskId, _meta: { [SESSION_GRANT_META_KEY]: grant } }, 304);
+        await f.rpc(
+            commandRoute,
+            commandSession,
+            "tasks/result",
+            { taskId: failedCommitTask.taskId, _meta: { [SESSION_GRANT_META_KEY]: grant } },
+            304
+        );
         assert.equal(readLedgerRecords(f.codexHome).length, 0);
 
         // 3. Subsequent write on the cancelled target still measures cleanly (lease was released).

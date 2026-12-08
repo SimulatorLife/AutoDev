@@ -14,6 +14,7 @@ autodev:
     - lsp-mcp-server
     - diagnosing-bugs
     - doubt-driven-development
+    - impeccable
   mcp:
     filesystem:
       approval: approve

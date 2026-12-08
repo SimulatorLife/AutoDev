@@ -609,6 +609,7 @@ curated skill enabled by a role subagent) into `$HOME/.agents/skills/`; today th
 - `diagnosing-bugs`
 - `doubt-driven-development`
 - `game-playtesting`
+- `impeccable`
 - `improve-codebase-architecture`
 - `lsp-mcp-server`
 - `orchestration`
@@ -641,17 +642,17 @@ consumers. Per-role enablement is intentionally narrow so a role does not
 inherit capabilities it does not need:
 
 - `default` (general-purpose developer) enables `code-simplification`,
-  `diagnosing-bugs`, `improve-codebase-architecture`,
+  `diagnosing-bugs`, `impeccable`, `improve-codebase-architecture`,
   `remove-legacy-shims`, and `resolve-merge-conflicts`.
 - `worker` (bounded implementation) enables the cross-workspace
   implementation set: `code-simplification`, `diagnosing-bugs`,
-  `doubt-driven-development`, `improve-codebase-architecture`,
+  `doubt-driven-development`, `impeccable`, `improve-codebase-architecture`,
   `remove-legacy-shims`, and `resolve-merge-conflicts`.
 - `smart` (full-capability, broad work) enables the same cross-workspace
   set as `worker`, plus `retrieving-developer-knowledge`.
-- `validator` (read-only verification) enables `diagnosing-bugs` and
-  `doubt-driven-development` so it can reason about bugs and apply
-  adversarial verification without making changes.
+- `validator` (read-only verification) enables `diagnosing-bugs`,
+  `doubt-driven-development`, and `impeccable` so it can reason about bugs,
+  frontend craft, and adversarial verification without making changes.
 - `orchestrator` keeps `orchestration` plus the navigation pair
   (`ccc`, `lsp-mcp-server`) and explicitly disables it on every leaf role so
   children do not inherit parent delegation policy.
@@ -772,10 +773,10 @@ enabling it in `config/config.autodev.toml` and re-running the installer.
 
 `autodev-request-capture` and `autodev-session-diagnostics` are **AutoDev-specific, repository-only** development skills because they operate on its runtime, transports, and session evidence. `opentelemetry` is also currently projected at repository level, but its engineering guidance is project-independent; the active project's documentation owns concrete observability decisions. `writing-agent-skills` is reusable and declares user-level targets. Repository-only skills omit `targets` and reach the repository skill folders; `orchestration`, `ccc`, and `lsp-mcp-server` target Copilot in addition to their user-level installation because Copilot's cloud agent has no user-level skills. External curated skills declared in `rulesync.jsonc` (`sources`) are
 materialized under `.rulesync/skills/.curated/` via `rulesync install --frozen`
-and projected alongside the repository skills rather than linked as user-level
-skills. Two transports carry them: `vercel-labs/agent-skills`,
-`multica-ai/andrej-karpathy-skills`, and `google/skills` come from GitHub and are pinned in
-`rulesync.lock` (`react-best-practices`, `karpathy-guidelines`, and `retrieving-developer-knowledge`), while the
+and projected alongside the repository skills. Curated skills granted by a role
+are also linked at user level by the existing installer. Two transports carry them: `vercel-labs/agent-skills`,
+`multica-ai/andrej-karpathy-skills`, `google/skills`, and `pbakaus/impeccable` come from GitHub and are pinned in
+`rulesync.lock` (`react-best-practices`, `karpathy-guidelines`, `retrieving-developer-knowledge`, and `impeccable`), while the
 skills that the packages this repository already depends on ship -- `acpx`
 from `acpx`, `quota-axi` from `quota-axi`, `opencli-autofix`,
 `opencli-browser`, and `opencli-usage` from `@jackwener/opencli`, and
@@ -785,6 +786,29 @@ manifest names the package and no version, the way the GitHub sources name a
 repository and no ref: the lockfile records the release the frozen install
 fetches, and that release is the version the workspace installs, so a skill
 always documents the CLI this repository runs.
+
+For `impeccable` specifically, AutoDev integrates only the curated skill and its
+reference playbooks without installing upstream hooks, subagents, or the engine
+binary:
+
+- **Launcher:** AutoDev does not preinstall the engine binary or grant extra
+  shell, cache-write, or network permissions. The upstream launcher can download
+  and execute a checksum-verified binary when those capabilities are available;
+  skill enablement is not approval to do so. Use `SKILL.md`'s direct-read fallback
+  when execution is not authorized, reading existing `PRODUCT.md` and `DESIGN.md`
+  and the applicable reference playbooks through permitted tools.
+- **Hooks and subagents:** Upstream design-detector hooks (`$impeccable hooks
+  on`) and upstream agent manifests (`agents/*.toml`; RuleSync also strips
+  `agents/openai.yaml` from source-installed skills) are not wired. AutoDev
+  retains `.rulesync/hooks.jsonc` and XACPX role subagents as the sole hook and
+  delegation authorities.
+- **Telemetry:** AutoDev does not execute the launcher during skill installation,
+  install upstream hooks, or add dedicated Impeccable instrumentation. This is
+  not an upstream telemetry opt-out: an independently authorized engine run may
+  contact Impeccable's catalog and update services. Before such a run, use its
+  documented `DO_NOT_TRACK=1` or project `telemetry: false` opt-out and respect
+  the existing network policy. Ordinary skill usage is observed through AutoDev's
+  standard session telemetry.
 
 Keep the canonical registered user-level skill content in AutoDev; update the
 skill directories there and rerun the installer when changing this setup. The

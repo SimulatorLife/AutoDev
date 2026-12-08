@@ -4180,10 +4180,10 @@ class ScopedController {
                 const pendingCapture = changeCapture;
                 changeCapture = null;
                 if (pendingCapture && !pendingCapture.handedOff) {
-                    if (parameters?.task !== undefined) {
-                        abortChangeAttributionCapture(pendingCapture);
-                    } else {
+                    if (parameters?.task === undefined) {
                         await finishChangeAttributionCapture(pendingCapture, response, this.options.codexHome);
+                    } else {
+                        abortChangeAttributionCapture(pendingCapture);
                     }
                 }
                 const isHostedChatgptCall = !this.name.startsWith("local.") && chatgptConversationKey(parameters?._meta) !== null;

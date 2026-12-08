@@ -29,6 +29,7 @@ const EXPECTED_SKILLS = Object.freeze([
     "diagnosing-bugs",
     "doubt-driven-development",
     "game-playtesting",
+    "impeccable",
     "improve-codebase-architecture",
     "playtest-analysis",
     "remove-legacy-shims",

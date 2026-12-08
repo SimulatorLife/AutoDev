@@ -18,6 +18,7 @@ autodev:
     - remove-legacy-shims
     - resolve-merge-conflicts
     - doubt-driven-development
+    - impeccable
   mcp:
     filesystem:
       approval: approve

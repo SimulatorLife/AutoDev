@@ -76,7 +76,8 @@
         "diagnosing-bugs",
         "improve-codebase-architecture",
         "remove-legacy-shims",
-        "resolve-merge-conflicts"
+        "resolve-merge-conflicts",
+        "impeccable"
       ],
       "mcpTools": {
         "lsp": [
@@ -397,6 +398,7 @@
         "remove-legacy-shims",
         "resolve-merge-conflicts",
         "doubt-driven-development",
+        "impeccable",
         "retrieving-developer-knowledge"
       ],
       "mcpTools": {
@@ -462,7 +464,8 @@
         "ccc",
         "lsp-mcp-server",
         "diagnosing-bugs",
-        "doubt-driven-development"
+        "doubt-driven-development",
+        "impeccable"
       ],
       "mcpTools": {
         "commands": [
@@ -527,7 +530,8 @@
         "improve-codebase-architecture",
         "remove-legacy-shims",
         "resolve-merge-conflicts",
-        "doubt-driven-development"
+        "doubt-driven-development",
+        "impeccable"
       ],
       "mcpTools": {
         "lsp": [
