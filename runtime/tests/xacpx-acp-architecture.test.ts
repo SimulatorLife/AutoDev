@@ -1522,6 +1522,10 @@ test("XacpxSessionManager executes live ACP turns, enforces read-only permission
         sessionId: "sess-mcode-1",
         env: {
             CODEX_HOME: process.env.CODEX_HOME!,
+            // The launch spec takes the home a provider profile lives under from
+            // the environment it is handed, so the environment it is handed has
+            // to say which home that is.
+            AUTODEV_HOME: process.env.AUTODEV_HOME!,
             MAVIS_REGION: "cn",
             MINIMAX_API_KEY: "minimax-secret",
             CONTEXT7_API_KEY: "context7-secret"
