@@ -165,11 +165,15 @@ export type SessionDispatchPlan =
 /**
 Token usage a provider reported for one turn; absent fields were not
 reported and stay unavailable rather than zero.
+
+The input is the prompt's total and the two cache counts are the parts
+of that prompt the provider served from its cache and wrote to it.
 */
 export interface XacpxTurnUsage {
     readonly input: number | null;
     readonly output: number | null;
     readonly cacheRead: number | null;
+    readonly cacheWrite: number | null;
 }
 
 /**
@@ -400,28 +404,36 @@ function reportedPromptTokens(
 The turn usage an ACP agent reported in its prompt response (an unstable
 ACP field many agents omit), or null when it reported none.
 
-The input tokens are the prompt's total and the cache reads are the
-cached subset of them, which is the shape the Usage surface reads: a
-cache-read rate is the cached share of the prompt.
+The input tokens are the prompt's total and the cache reads and the cache
+writes are the parts of that prompt the provider served from its cache and
+wrote to it, which is the shape the Usage surface reads: a cache-read rate
+is the cached share of the prompt.
 */
 function reportedTurnUsage(response: object): XacpxTurnUsage | null {
     const usage: unknown = "usage" in response ? response.usage : null;
     if (!usage || typeof usage !== "object") return null;
     const fields = usage as Record<string, unknown>;
     const cacheRead = reportedTokenCount(fields.cachedReadTokens);
+    const cacheWrite = reportedTokenCount(fields.cachedWriteTokens);
     const output = reportedTokenCount(fields.outputTokens);
     const reported: XacpxTurnUsage = {
         input: reportedPromptTokens(
             reportedTokenCount(fields.inputTokens),
             cacheRead,
-            reportedTokenCount(fields.cachedWriteTokens),
+            cacheWrite,
             output,
             reportedTokenCount(fields.totalTokens)
         ),
         output,
-        cacheRead
+        cacheRead,
+        cacheWrite
     };
-    return reported.input === null && reported.output === null && reported.cacheRead === null ? null : reported;
+    return reported.input === null &&
+        reported.output === null &&
+        reported.cacheRead === null &&
+        reported.cacheWrite === null
+        ? null
+        : reported;
 }
 
 export interface PlanSessionRequest {

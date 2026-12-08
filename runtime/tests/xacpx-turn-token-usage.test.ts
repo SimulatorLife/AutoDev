@@ -104,6 +104,7 @@ async function attemptSpanOf(usage: unknown): Promise<{
     readonly input: unknown;
     readonly output: unknown;
     readonly cacheRead: unknown;
+    readonly cacheWrite: unknown;
 }> {
     resetTelemetryExporter();
     await withIsolatedAdmissionHome(async () => {
@@ -129,7 +130,8 @@ async function attemptSpanOf(usage: unknown): Promise<{
     return {
         input: attempt.attributes["gen_ai.usage.input_tokens"],
         output: attempt.attributes["gen_ai.usage.output_tokens"],
-        cacheRead: attempt.attributes["gen_ai.usage.cache_read.input_tokens"]
+        cacheRead: attempt.attributes["gen_ai.usage.cache_read.input_tokens"],
+        cacheWrite: attempt.attributes["gen_ai.usage.cache_creation.input_tokens"]
     };
 }
 
@@ -147,6 +149,7 @@ test("a prompt reported as a partition is published as the prompt's total, with 
     assert.equal(published.input, 63_060, "the input tokens are the whole prompt, not the uncached remainder");
     assert.equal(published.output, 6);
     assert.equal(published.cacheRead, 41_503, "the cache read is published as the cached share of the prompt");
+    assert.equal(published.cacheWrite, 21_555, "the cache write is published as the part of the prompt it wrote");
 });
 
 test("a prompt reported with the cache inside its input keeps that input", async () => {
@@ -168,4 +171,5 @@ test("a turn whose agent reported no usage publishes no token counts", async () 
     assert.equal(published.input, undefined, "an unreported count is not a zero");
     assert.equal(published.output, undefined);
     assert.equal(published.cacheRead, undefined);
+    assert.equal(published.cacheWrite, undefined);
 });

@@ -57,7 +57,7 @@ test("a turn's logical request carries the model the session was allocated", () 
         cwd: "/tmp/repo",
         transport: "acp",
         stopReason: "end_turn",
-        usage: { input: 10, output: 5, cacheRead: 0 },
+        usage: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0 },
         servedModel: null
     });
 
@@ -103,7 +103,7 @@ test("an attempt publishes the model the provider confirmed, not the one request
         cwd: "/tmp/repo",
         transport: "acp",
         stopReason: "end_turn",
-        usage: { input: 10, output: 5, cacheRead: 0 },
+        usage: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0 },
         // The provider confirmed its own model identity, which is not
         // always the id the Router allocated.
         servedModel: "gemini-4-neon"
