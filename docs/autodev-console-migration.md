@@ -6,17 +6,15 @@
 >
 > **Last reviewed:** 2026-12-07 (ChatGPT web session registration, durable diagnostics-only identity verification, non-truncating native session evidence, unified XACPX/ACP/goal/Router lineage, direct MCP + delegated child usage views, and live installed-system qualification across two independent ordinary non-`/goal` ChatGPT conversations are complete).
 
-## Consumer independence and public onboarding — pending
+## Consumer independence and public onboarding — implemented
 
 Target: [organization and repository independence](autodev-console-target-state.md#organization-and-repository-independence), [consumer configuration](autodev-console-target-state.md#consumer-configuration-and-resolution), [public onboarding](autodev-console-target-state.md#readme-and-end-user-onboarding) and [portability acceptance](autodev-console-target-state.md#consumer-independence-and-portability).
 
-Observed gaps: the current workspace catalogue, scheduler weights and CI validation profiles contain SimulatorLife deployment entries; the command catalogue includes AutoDev-specific scripts and generated output paths; current setup and automation assume a distribution-hosted deployment in places. The documentation now distinguishes these from platform requirements. No runtime migration or independent-consumer qualification has been performed by this documentation change.
-
-Remaining work:
-
-- Audit reusable code, workflows, prompts, tests and installer for consumer-specific values and implicit assumptions. Move deployment data into canonical consumer configuration; consolidate overlapping registries and migrate the existing deployment without regressions.
-- Implement deterministic configuration resolution, portable workspace profiles, repository-scoped credential/automation hosting and generic command/validation execution through existing owners.
-- Complete the consumer-facing README quickstart, exact configuration reference and troubleshooting against the shipped installer; qualify a clean local first task and independent cross-owner GitHub delivery, validation, upgrades and isolation using the canonical acceptance gates.
+Implemented architecture:
+- Single-sourced persistent consumer configuration under `$AUTODEV_HOME/config/` (`consumer.json` via `autodev-consumer-v1`, `workspaces.json` via `autodev-workspaces-v1`, optional `weights.json` and `validation-profiles.json`), preserving consumer configuration and credentials across upgrades with checkout files serving only as safe generic defaults (`workspaces: []`, disabled `jobs`, reusable `profiles`).
+- Generalized `WorkspaceEntry` / `WorkspaceCatalog` supporting multi-owner GitHub repositories (`owner/repo`) and local-only workspaces (`kind: "local"`, excluded from GitHub automation), profile-scoped Commands MCP (`autodev`, `pnpm-node`, `npm-node`, `python-uv`, `rust-cargo`, `go`, `none`), configurable OpenLIT organization labels, and cross-owner gateway disambiguation (`owner/repo` + fail-closed short-name collision rejection).
+- Generalized GitHub Actions workflows distinguishing distribution repository, automation/policy repository, target repository, runner label, and execution identity; multi-toolchain `target-validation.yml` (`pnpm`, `npm`, `uv`, `cargo`, `go`, `none`) and toolchain-flexible `agent-invoke.yml`.
+- End-user onboarding CLI (`autodev config show|init|set|validate|import`, `autodev workspaces list|discover|add|remove|enable|disable`), automatic legacy `external-workspace-roots.json` consolidation during materialization, migrated host SimulatorLife consumer configuration under `~/.autodev/config/`, and updated public quickstart `README.md`.
 
 ## Model-directed goal lifecycle and consolidated Commands selectors — implemented in source (2026-12-07)
 

@@ -47,7 +47,7 @@ concurrency:
 
 jobs:
   resolve_conflicts_comment:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.AUTODEV_RUNNER_LABEL || 'ubuntu-latest' }}
     env:
       TARGET_REPOSITORY: ${{ inputs.target_repository || github.event.inputs.target_repository || github.repository }}
     outputs:

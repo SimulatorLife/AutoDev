@@ -185,7 +185,13 @@ import type { PlaytestRunControl } from "../playtesting/run-control.ts";
 import { getDefaultPlaytestRunControl } from "../playtesting/run-control-service.ts";
 import { errorBody, ROUTER_INSTANCE_ID, sendJson } from "../router/proxy.ts";
 import { routerTelemetryTracer } from "../router/telemetry.ts";
-import { executionContractFile, getDefaultExecutionContract, isExecutionContractObserved } from "../shared/execution-contract.ts";
+import {
+    declaredDelegatedRoleNames,
+    executionContractFile,
+    getDefaultExecutionContract,
+    hasRoleContract,
+    isExecutionContractObserved
+} from "../shared/execution-contract.ts";
 import { mcpGatewayDirectory } from "../shared/local-admission.ts";
 import { createSerialQueue } from "../shared/serial-queue.ts";
 import { compareStrings } from "../shared/sorting.ts";
@@ -987,23 +993,21 @@ function rolesForEveryProviderRole(
 }
 
 /**
-Every agent role whose tier this provider serves, with its model choice.
+Every declared delegated agent role this provider can serve, with its model choice.
 */
 function agentModelsView(provider: string, priorities: ControlApiProviderRecord["priorities"]): ControlApiProviderRecord["agentModels"] {
-    const servedTiers = new Set(priorities.map(({ tier }) => tier));
-    return Object.entries(ROUTING_POLICY.config.roles)
-        .filter(([, { tier }]) => servedTiers.has(tier))
-        .map(([role, { tier }]) => ({
-            role,
-            tier,
-            model: ROUTING_POLICY.agentModelFor(provider, role) ?? null,
-            tierModel: ROUTING_POLICY.tierModel(provider, tier) ?? null
-        }));
+    const servesSubagents = priorities.some(({ tier }) => tier === "subagent");
+    if (!servesSubagents) return [];
+    return declaredDelegatedRoleNames().map((role) => ({
+        role,
+        tier: "subagent",
+        model: ROUTING_POLICY.agentModelFor(provider, role) ?? null,
+        tierModel: ROUTING_POLICY.scopeModel(provider, "subagent") ?? null
+    }));
 }
 
 function providersView(now: number): Record<string, unknown> {
     const names = ROUTING_POLICY.providerIds();
-    const reasoningEffort = ROUTING_POLICY.config.orchestrator.reasoningEffort;
     const health = controlApiSources.providerHealthSource?.(now) ?? null;
     const providers = names.map((provider) => {
         const route = ROUTES.find((entry) => entry.provider === provider) ?? null;
@@ -1014,7 +1018,11 @@ function providersView(now: number): Record<string, unknown> {
         const reasoningCatalog = providerReasoningLevels(provider);
         const assignments = Object.fromEntries(PROVIDER_ROLES.map((role) => [role, ROUTING_POLICY.assignmentFor(provider, role)]));
         const links = ROUTING_POLICY.config.providers[provider]?.links;
-        const priorities = ROUTING_POLICY.providerTierPriorities(provider);
+        const priorities = ROUTING_POLICY.providerScopePriorities(provider);
+        const assignedModels = PROVIDER_ROLES.flatMap((role) => {
+            const model = assignments[role]?.model;
+            return model ? [{ tier: role, model: model.trim() }] : [];
+        });
         return {
             id: provider,
             links: {
@@ -1038,7 +1046,7 @@ function providersView(now: number): Record<string, unknown> {
             roles: rolesForEveryProviderRole((role) => {
                 const assignment = assignments[role];
                 const assignedModel = assignment?.model ?? null;
-                const configuredEffort = assignment?.reasoningEffort ?? (role === "orchestrator" ? (reasoningEffort?.[provider] ?? null) : null);
+                const configuredEffort = assignment?.reasoningEffort ?? null;
                 const modelInfo = assignedModel ? reasoningCatalog.get(assignedModel) : undefined;
                 const supportedReasoningLevels = modelInfo?.supportedLevels ?? [];
                 const isAgyFixed = isAntigravityProvider(provider) && Boolean(modelEffort(assignedModel ?? ""));
@@ -1072,9 +1080,9 @@ function providersView(now: number): Record<string, unknown> {
             }),
             agentLimits,
             agentModels: agentModelsView(provider, priorities),
-            models: Object.entries(ROUTING_POLICY.config.providers[provider]?.models ?? {}).map(([tier, model]) => ({ tier, model: model.trim() })),
+            models: assignedModels,
             priorities,
-            orchestratorReasoningEffort: reasoningEffort?.[provider] ?? null,
+            orchestratorReasoningEffort: assignments.orchestrator?.reasoningEffort ?? null,
             health: health?.[provider] ?? null,
             routingQuota: ROUTING_POLICY.routingQuota(provider, now),
             reconciliation: providerReconciliationView(provider)
@@ -1082,9 +1090,9 @@ function providersView(now: number): Record<string, unknown> {
     });
     return {
         schema: "autodev-control-providers-v5",
-        orchestratorTier: ROUTING_POLICY.config.orchestrator.tier,
+        orchestratorTier: "orchestrator",
         quotaAxi: controlApiSources.providerQuotaAxiSource?.() ?? null,
-        tiers: Object.entries(ROUTING_POLICY.effectiveTierGroups()).map(([tier, groups]) => ({ tier, groups })),
+        tiers: Object.entries(ROUTING_POLICY.effectiveScopeGroups()).map(([tier, groups]) => ({ tier, groups })),
         providers
     } satisfies ControlApiProvidersResponse;
 }
@@ -2629,12 +2637,17 @@ function modelCatalogDisplayNames(repositoryRoot: string): Map<string, string> {
 function modelsView(repositoryRoot: string = DEFAULT_REPO_ROOT): Record<string, unknown> {
     const displayNames = modelCatalogDisplayNames(repositoryRoot);
     const byModel = new Map<string, { readonly id: string; readonly provider: string; readonly tiers: string[] }>();
-    for (const entry of ROUTING_POLICY.configuredModels()) {
-        byModel.set(providerModelKey(entry.provider, entry.model), {
-            id: entry.model,
-            provider: entry.provider,
-            tiers: entry.tiers
-        });
+    // Include any operator-assigned models on orchestrator/subagent scopes so
+    // existing selections stay visible even while discovery is stale or unavailable.
+    for (const provider of ROUTING_POLICY.providerIds()) {
+        for (const role of PROVIDER_ROLES) {
+            const assigned = ROUTING_POLICY.assignmentFor(provider, role)?.model;
+            if (!assigned) continue;
+            const key = providerModelKey(provider, assigned);
+            const entry = byModel.get(key) ?? { id: assigned, provider, tiers: [] };
+            if (!entry.tiers.includes(role)) entry.tiers.push(role);
+            byModel.set(key, entry);
+        }
     }
     const discovery = controlApiSources.providerModelDiscoverySource?.();
     const discoveryStatus = new Map((discovery?.providers ?? []).map((entry) => [entry.provider, entry.discovery.status]));
@@ -3477,7 +3490,7 @@ than a refusal message that only appears when a request fails. The read
 records nothing, so asking does not report an allocation.
 */
 function allocationVerdicts(now: number): ControlApiAllocation[] {
-    const roles = ["orchestrator", ...Object.keys(ROUTING_POLICY.config.roles).sort(compareStrings)];
+    const roles = ["orchestrator", ...declaredDelegatedRoleNames()];
     return roles.map((role) => {
         const verdict = ROUTING_POLICY.allocationRoleVerdict(role, {}, NO_EXCLUDED_CANDIDATES, now);
         return {
@@ -4060,7 +4073,7 @@ async function patchProviderAgentModel(
         sendControlError(response, 404, UNKNOWN_PROVIDER_ERROR, UNKNOWN_PROVIDER_MESSAGE);
         return;
     }
-    if (!Object.hasOwn(ROUTING_POLICY.config.roles, role)) {
+    if (role === "orchestrator" || !hasRoleContract(role)) {
         audit("error", null, "unknown_role");
         sendControlError(response, 404, "autodev_control_api_unknown_agent_role", "Unknown agent role.");
         return;
@@ -4173,7 +4186,8 @@ confirmation-bound "Reset to defaults" operation.
 
 Clears only provider Runtime overrides -- role assignments, provider
 disables, model disables, and provider agent limits -- returning routing to
-the static `config/model-routing.json` defaults. Agent enablement,
+unset operator preferences and neutral automatic allocation without editing
+the static `config/providers.jsonc` registry. Agent enablement,
 provider discovery snapshots, cooldown/health state, and concurrency
 limits are untouched: none of them are provider routing overrides.
 

@@ -94,7 +94,7 @@ test("an empty tier says which cause emptied it: switched off, or unable to dele
             model: "MiniMax-M3"
         });
 
-        const blockers = routing.tierServingBlockers(routing.config.orchestrator.tier, "orchestrator");
+        const blockers = routing.scopeServingBlockers("orchestrator");
         assert.ok(blockers.cannotDelegate.includes(NON_DELEGATING), "an enabled provider with no delegation path is named as the blocker");
         assert.ok(!blockers.servable.includes(NON_DELEGATING), "and it is not counted as able to serve");
         for (const provider of blockers.disabled) {

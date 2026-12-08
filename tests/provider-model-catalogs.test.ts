@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
 
+import { parseJsoncObject } from "@simulatorlife/autodev-data/files";
+import { validateRoutingConfig } from "@simulatorlife/autodev-runtime/router/routing";
+
 /**
 Each provider's catalog (`config/catalogs/<provider>-model-catalog.json`) is
 the Console's source for that provider's model display names and reasoning
@@ -21,9 +24,9 @@ const CATALOG_SUFFIX = "-model-catalog.json";
 const CATALOG_FIELDS = ["default_reasoning_level", "display_name", "slug", "supported_reasoning_levels"];
 const NAME_ORDER = new Intl.Collator("en");
 
-const routing = JSON.parse(readFileSync(new URL("../config/model-routing.json", import.meta.url), "utf8")) as {
-    readonly providers: Record<string, { readonly models?: Record<string, unknown> }>;
-};
+const registry = validateRoutingConfig(
+    parseJsoncObject(readFileSync(new URL("../config/providers.jsonc", import.meta.url), "utf8"), "config/providers.jsonc")
+);
 
 const catalogs = new Map(
     readdirSync(CATALOG_DIRECTORY)
@@ -38,22 +41,20 @@ const catalogs = new Map(
         ])
 );
 
-test("every catalog belongs to a configured provider and names each model once", () => {
+test("every catalog belongs to a registered provider and names each model once", () => {
     assert.ok(catalogs.has("codex"));
     for (const [provider, models] of catalogs) {
-        assert.ok(routing.providers[provider], `${provider} is not a routing provider`);
+        assert.ok(registry.providers[provider], `${provider} is not a registered provider`);
         const slugs = models.map((model) => model.slug);
         assert.deepEqual(slugs, [...new Set(slugs)], provider);
     }
 });
 
-test("every model routing assigns to a catalogued provider has a catalog entry", () => {
+test("catalog entries match their owning provider route pattern", () => {
     for (const [provider, models] of catalogs) {
-        const slugs = new Set(models.map((model) => model.slug));
-        const assigned = Object.values(routing.providers[provider]?.models ?? {});
-        for (const model of assigned) {
-            if (typeof model !== "string") continue;
-            assert.ok(slugs.has(model), `${provider} catalog is missing "${model}"`);
+        const pattern = new RegExp(registry.providers[provider]!.pattern);
+        for (const model of models) {
+            assert.ok(pattern.test(model.slug), `${provider} catalog slug "${model.slug}" must match provider route pattern`);
         }
     }
 });

@@ -78,10 +78,10 @@ test("scheduler weights carry no duplicated workspace identity metadata", () => 
 
 test("workspace IDs participate in deterministic scheduler weighting", () => {
     const cycle = weightedCycle([
-        { workspaceId: "SimulatorLife/low", weight: 0.001 },
-        { workspaceId: "SimulatorLife/high", weight: 0.002 }
+        { workspaceId: "alice/low", weight: 0.001 },
+        { workspaceId: "acme-org/high", weight: 0.002 }
     ]);
-    assert.deepEqual(cycle, ["SimulatorLife/high", "SimulatorLife/low", "SimulatorLife/high"]);
+    assert.deepEqual(cycle, ["acme-org/high", "alice/low", "acme-org/high"]);
 });
 
 test("existing scheduled policy remains structurally valid", () => {
@@ -95,7 +95,9 @@ test("existing scheduled policy remains structurally valid", () => {
     }
     for (const prompt of config.prompts) {
         assert.equal(TASK_CATEGORIES.has(prompt.category), true);
-        assert.equal(prompt.promptRepository ?? "SimulatorLife/AutoDev", "SimulatorLife/AutoDev");
+        if (prompt.promptRepository !== undefined) {
+            assert.match(prompt.promptRepository, /^[^/\s]+\/[^/\s]+$/u);
+        }
         assert.match(prompt.path, /^\.rulesync\/commands\/[^/]+\.md$/u);
         assert.ok(Number.isSafeInteger(prompt.complexity) && prompt.complexity >= 1 && prompt.complexity <= 3);
         assert.equal(Number.isFinite(prompt.weight), true);

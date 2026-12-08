@@ -1,159 +1,217 @@
 # AutoDev
 
-AutoDev is a development and agent orchestration platform that connects existing AI coding agents and model providers to shared tools, role-based delegation, workspace policy and a local control and observability Console. It supports local development and GitHub-based automated pull request workflows.
+AutoDev is a single-user autonomous development and AI agent orchestration platform for arbitrary local workspaces and GitHub repositories. It coordinates your existing AI coding CLIs and web clients behind one role-based policy boundary, an isolated MCP command surface, a local Model Router, an operator Console, and optional owner-independent GitHub Actions automation.
 
-The [target state](docs/autodev-console-target-state.md#organization-and-repository-independence) is an independently installable platform for any GitHub user or organization, including multiple owners in one installation. The current checkout still contains SimulatorLife deployment configuration; independent-consumer onboarding and portability qualification are [pending](docs/autodev-console-migration.md#consumer-independence-and-public-onboarding--pending).
+## Who It Is For
 
-## Getting started
+- Individual developers and small engineering setups running AI agents across **multiple unrelated repositories and GitHub organizations** (personal repos, company/client orgs, public repos, private repos, and local-only scratchpads) from one installation.
+- Engineers who want **strict workspace isolation, approved command profiles, credential safety, and OpenTelemetry visibility** without building multi-tenant SaaS infrastructure or editing AutoDev source code per repository.
 
-For the currently supported local installation, follow [local setup](docs/local-setup.md). AutoDev uses standalone pnpm and a pnpm-managed Node runtime (versions pinned in `package.json` and `.node-version`). From the AutoDev checkout, after installing standalone pnpm:
+## Core Capabilities
+
+- **Provider & Client Integration**: Works with Claude Code, Codex CLI, Gemini CLI, Qwen, MiniMax Code (`mcode`), GitHub Copilot, Antigravity (`agy`), Claude Desktop, and ChatGPT web (`/goal` / external gateway).
+- **Multi-Owner & Local Workspaces**: Register GitHub repositories from individual users and multiple organizations concurrently alongside local-only workspaces (`local/<slug>`), with explicit disambiguation when different owners share a short repository name.
+- **Confined Commands MCP & Toolchain Profiles**: Executes only operator-approved commands under macOS Seatbelt confinement using reusable language profiles (`pnpm-node`, `npm-node`, `python-uv`, `rust-cargo`, `go`, `autodev`, `none`)—keeping AutoDev's own `pnpm` toolchain separate from consumer projects.
+- **Role-Scoped Delegation (`xacpx`)**: Coordinates explorer, worker, validator, and orchestrator roles under one declarative execution contract.
+- **Operator Console & Observability**: Local dark-only web Console (`http://127.0.0.1:3000`) backed by the Control API, Model Router, OpenTelemetry, OpenLIT, and ClickHouse.
+- **Optional GitHub Actions Automation**: Parameterized scheduler, prompt runner, PR workflow, multi-toolchain target validation, merge-conflict resolution, and status-gated auto-merge.
+
+## Prerequisites & Supported Platforms
+
+- **OS**: macOS (full local installation including LaunchAgents, Keychain secret lookup, and Seatbelt command confinement) or Linux (CLI, local Router/Console development, and GitHub Actions automation).
+- **Tooling**:
+  - `git`
+  - Node.js version pinned in [`.node-version`](.node-version)
+  - `pnpm` version declared in [`package.json`](package.json) (used to run AutoDev itself; consumer workspaces may use `npm`, `pnpm`, `uv`, `cargo`, `go`, or no build tool)
+  - At least one supported AI CLI/provider login (for example `codex`, `claude`, `gemini`, `copilot`, or `mcode`)
+  - Optional: Docker (only if running the local OpenLIT / ClickHouse telemetry stack), `gh` CLI and a fine-grained PAT (`GH_USER_TOKEN`) if enabling optional GitHub Actions automation.
+
+## Quickstart (Local Installation to First Task)
+
+Local-only operation requires no GitHub automation, no custom fork, and no cloud hosting.
+
+### 1. Clone and Install AutoDev Toolchain
 
 ```bash
-pnpm runtime set node "$(cat .node-version)" -g
+git clone https://github.com/SimulatorLife/AutoDev.git
+cd AutoDev
 pnpm install --frozen-lockfile
-pnpm run install:autodev
-pnpm run install:autodev --check
 ```
 
-Authenticate the providers you intend to use and follow the runbook for client integration, the Console and optional ChatGPT tunnel. Local workspace operation does not require scheduled GitHub automation. Do not enable GitHub jobs until their target repositories, credentials and validation profiles are configured and verified.
+### 2. Review & Approve Commands Catalogue and Credentials
 
-### Where to configure the current installation
-
-| Concern                                                | Current source                                                                                                        |
-| ------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------- |
-| Workspace registration, enablement and branch          | `config/workspaces.json`                                                                                              |
-| Scheduler repository weights, prompts and agent policy | `.github/workflows/weights.json`                                                                                      |
-| Central CI validation profiles                         | `.github/ci/validation-profiles.json`                                                                                 |
-| Runtime/provider settings                              | `config/config.autodev.toml` and the [user configuration runbook](docs/local-setup.md#user-configuration-composition) |
-| Agent instructions, skills, hooks and MCPs             | Canonical `.rulesync/` sources                                                                                        |
-| Credentials                                            | Local credential configuration or GitHub Secrets; see the runbook                                                     |
-
-These are current configuration locations, not the final consumer configuration layout. The [public onboarding target](docs/autodev-console-target-state.md#readme-and-end-user-onboarding) requires a verified first-task walkthrough and a single-sourced consumer configuration mechanism that survives upgrades.
-
-## Optional GitHub automation: how it works
-
-1. `.github/workflows/_scheduler.yml` reads `weights.json` on its 15-minute schedule.
-2. It selects a generic prompt, eligible agent, and target repository using the configured weights.
-3. `run-prompt.yml` reads either an AutoDev generic prompt from `.rulesync/commands/*.md` or the target repository's `.agents/prompts/*.md`, then `_agent-open-pr-and-ping.yml` creates the target PR with `GH_USER_TOKEN`.
-4. Provider workflows call `agent-invoke.yml`, which continues working against the target repository and pushes through the PAT.
-
-## Configuration required for GitHub automation
-
-Configure these secrets and variables on the repository hosting the automation workflows. The current deployment uses AutoDev itself:
-
-- `GH_USER_TOKEN`: PAT with write access to every configured target repository and permission to dispatch AutoDev workflows.
-- Provider credentials used by the provider workflows (`CLAUDE_CODE_OAUTH_TOKEN`, `GEMINI_API_KEY`, `MINIMAX_API_KEY`, and any provider-specific values you enable).
-- `GH_USER_NAME` and `GH_USER_EMAIL` variables for commit identity.
-
-Keep tokens in GitHub Secrets or the local credential store. Never commit them to this repository.
-
-## Repository guidance
-
-`.rulesync/rules/overview.md` is the canonical source for this workspace's agent
-instructions; RuleSync generates the root `AGENTS.md` projection from it. Codex,
-Antigravity, and Copilot (cloud agent, code review, CLI, and VS Code chat) read
-that projection natively. `CLAUDE.md` is a symlink to it for Claude Code,
-and there is no `.github/copilot-instructions.md` copy, so Copilot Chat on
-github.com does not receive these instructions. The local `~/.codex/AGENTS.md`
-path should remain a symlink to this file so local and repository guidance stay
-in sync.
-
-## Local validation toolchain
-
-AutoDev is managed exclusively with standalone pnpm, pinned by
-`packageManager` in `package.json`. pnpm also manages Node.js. The project
-pins Node in `.node-version` (which pnpm's Node shim honors) and defines the
-supported runtime range in `engines.node`. The shared Node type dependency
-is declared in the pnpm workspace catalog.
-Bootstrap pnpm itself using its standalone installer, then run
-`pnpm runtime set node "$(cat .node-version)" -g` from the repository root.
-npm, npx, NVM, and Corepack are not installation prerequisites. Use
-`pnpm install --frozen-lockfile` before running the checks. The typed command
-boundary is available as `pnpm autodev -- <command>` (or
-`node runtime/src/cli/autodev.ts <command>`); native TypeScript is executed directly by
-Node and checked with `pnpm run typecheck`. The root TypeScript project excludes
-Console-owned sources: the Console workspace typechecks them with Next.js route
-type generation and its bundler resolver. The root project types Node code
-against `lib: ["ESNext"]` with no DOM library, so a browser-only global such
-as `name`, `window` or `document` in Node code fails typecheck. Code that runs
-inside a browser page (the visual playtest driver's `page.evaluate` callbacks
-in `runtime/src/playtesting/visual-browser-page.ts`) is its own DOM-typed
-project, `runtime/tsconfig.browser.json`; the root and Runtime projects
-reference it and see only its emitted declarations, so `typecheck` builds it
-first. The generated `runtime/dist/browser-types/` directory is ignored by Git
-and removed by `pnpm run clean`; its source remains tracked. The aggregate
-command still checks all workspaces. The current target-aware runner requires pnpm for JavaScript target repositories
-and refuses a target without a `pnpm@<version>` package-manager declaration
-instead of falling back to npm. Run `pnpm autodev -- --help` to list the typed CLI commands;
-the help output uses this canonical pnpm invocation. Existing native role MCP entries must use a complete transport shape. The [mandatory shared MCP gateway](docs/autodev-console-target-state.md#mandatory-shared-mcp-gateway) target replaces provider-direct backend launches with gateway endpoints for every provider; see
-[`docs/local-setup.md`](docs/local-setup.md) for the role and installer contract.
-
-## Configure target repositories
-
-Register the target in `config/workspaces.json`, then add one `repositories` record in `.github/workflows/weights.json` referencing its canonical `owner/name` ID. Configure the applicable validation profile before enabling automation. A non-positive weight disables a repository without invalidating the configuration. The scheduler combines repository, generic-prompt, and agent weights, so repository weights directly control the share of scheduled PRs.
-
-A zero agent weight is an intentional disable switch. Set a positive weight for at least one configured provider before enabling the scheduler.
-
-Run the focused policy, workflow, shell, and local setup checks locally with:
+Before running the host installer for the first time, compute the digest of [`config/commands.json`](config/commands.json) so you explicitly approve the reviewed command profiles:
 
 ```bash
-pnpm install --frozen-lockfile
-pnpm run format:check        # Prettier; `pnpm run format` rewrites
-pnpm run lint                # ESLint; `pnpm run lint:fix` applies safe fixes
+CATALOGUE_DIGEST="sha256:$(shasum -a 256 config/commands.json | awk '{print $1}')"
+```
+
+On macOS, store API keys only if you enable external providers that require them (for example `MINIMAX_API_KEY` or `CONTEXT7_API_KEY`):
+
+```bash
+printf '%s' "$CONTEXT7_API_KEY" | node runtime/src/platform/install-state.ts keychain set CONTEXT7_API_KEY
+printf '%s' "$MINIMAX_API_KEY"  | node runtime/src/platform/install-state.ts keychain set MINIMAX_API_KEY
+```
+
+If you are running on Linux, inside an isolated environment, or want to install without Keychain enforcement while configuring credentials later, set `AUTODEV_DISABLE_KEYCHAIN=1`.
+
+### 3. Install Runtime & Initialize Persistent Consumer Config
+
+```bash
+pnpm run install:autodev -- --approve-command-catalogue="$CATALOGUE_DIGEST"
+```
+
+Expected result:
+- Materializes AutoDev runtime sources into `$AUTODEV_HOME` (default `~/.autodev`) and client MCP/hook projections into `$CODEX_HOME` (default `~/.codex`).
+- Initializes empty persistent consumer files at `~/.autodev/config/consumer.json` and `~/.autodev/config/workspaces.json` without registering third-party repositories.
+- Starts or reconciles the local Model Router and MCP Gateway (use `--materialize-only` if updating files without restarting running host services).
+
+Verify installation health read-only at any time:
+
+```bash
+scripts/install.sh --check
+```
+
+### 4. Discover and Register Your Workspaces
+
+Initialize/discover repositories on your machine across default development folders (`~/Projects`, `~/Developer`, `~/Code`, `~/GitHub`, `~/src`, `~/workspace`) or custom roots:
+
+```bash
+# Preview discovered GitHub and local-only repositories
+pnpm autodev -- workspaces discover
+
+# Register discovered projects into ~/.autodev/config/workspaces.json
+pnpm autodev -- workspaces discover --register
+```
+
+Or add specific repositories explicitly across distinct owners and toolchains:
+
+```bash
+# Public or private GitHub repository using npm
+pnpm autodev -- workspaces add alice/web-app --base-branch main --command-profile npm-node --validation-profile npm-node --local-path ~/Projects/alice-web-app
+
+# Repository in another GitHub organization using Python uv
+pnpm autodev -- workspaces add acme-org/api-service --base-branch main --command-profile python-uv --validation-profile python-uv --visibility private --local-path ~/Projects/acme-api
+
+# Local-only workspace (no GitHub remote; excluded from GitHub Actions scheduling)
+pnpm autodev -- workspaces add scratch-notes --kind local --local-path ~/Projects/scratch-notes --command-profile none
+```
+
+Validate your consumer and workspace configuration:
+
+```bash
+pnpm autodev -- config validate
+pnpm autodev -- workspaces list
+```
+
+### 5. Run Your First Local Task and Open the Console
+
+1. Open any registered workspace directory in your configured AI coding client (`codex`, `claude`, `gemini`, or `mcode`)—AutoDev's installed hooks and MCP servers admit that directory, detect its command profile, and keep edits isolated to that workspace.
+2. Start or open the operator Console:
+   - Development UI + Router helpers: `pnpm run dev`
+   - Or check the local Router directly: `pnpm autodev -- router status`
+   - Open `http://127.0.0.1:3000` in your browser to inspect `/workspaces`, `/agents`, `/providers`, `/usage`, and `/github`.
+
+For full local startup, port layout, OpenLIT telemetry, and LaunchAgent supervision details, see [`docs/local-setup.md`](docs/local-setup.md).
+
+## Single-Sourced Consumer Configuration Reference
+
+Consumer settings live outside the AutoDev git checkout under `$AUTODEV_HOME/config/` (default `~/.autodev/config/`) so **distribution updates and reinstalls never overwrite your configuration**.
+
+| Setting Domain | Authoritative Consumer File | Purpose & Key Fields | Repository Fallback (CI / Unconfigured) |
+| --- | --- | --- | --- |
+| Consumer & Automation Preferences | `$AUTODEV_HOME/config/consumer.json` (`autodev-consumer-v1`) | `github.automationRepository`, `github.defaultOwner`, `github.tokenSecretName`, `github.commitIdentity`, `discovery.roots`, `discovery.includeDefaultDirectories`, `openlit.organisationName`/`Slug`, `commandProfile` | Built-in safe defaults (`github.automationRepository: null`, `openlit.organisationName: "AutoDev"`) |
+| Registered Workspaces | `$AUTODEV_HOME/config/workspaces.json` (`autodev-workspaces-v1`) | `id` (`owner/repo` or `local/<slug>`), `baseBranch`, `enabled`, `agentRoles`, optional `kind` (`github` \| `local`), `localPath`, `commandProfile`, `validationProfile`, `visibility` | `config/workspaces.json` (ships empty: `workspaces: []`) |
+| Scheduler Weights & Managed Jobs | `$AUTODEV_HOME/config/weights.json` | Agent weights/cadence, repository weights, prompt weights, `jobs` enablement | `.github/workflows/weights.json` (jobs disabled, `repositories: []`) |
+| CI Validation Profiles | `$AUTODEV_HOME/config/validation-profiles.json` | Reusable `profiles` (`pnpm-monorepo`, `pnpm-node`, `npm-node`, `python-uv`, `rust-cargo`, `go`, `none`) and per-repo `repositories` overrides | `.github/ci/validation-profiles.json` |
+| Approved Commands Catalogue | `$AUTODEV_HOME/config/commands.json` | Operator-approved top-level universal `git_*` commands plus `profiles` overlays (SHA-256 approved via `--approve-command-catalogue`) | Proposal in `config/commands.json` (never auto-approved) |
+
+### Resolution Precedence
+
+1. Explicit runtime/test environment overrides (`AUTODEV_CONSUMER_CONFIG_FILE`, `AUTODEV_WORKSPACES_FILE`, `AUTODEV_WEIGHTS_FILE`, `AUTODEV_VALIDATION_PROFILES_FILE`, `AUTODEV_GITHUB_REPOSITORY`).
+2. Persistent consumer configuration in `$AUTODEV_CONFIG_DIR` or `$AUTODEV_HOME/config/` (initialized on first install, preserved on upgrade).
+3. Repository checkout fallback files (`config/workspaces.json`, `.github/workflows/weights.json`, `.github/ci/validation-profiles.json`)—used automatically by isolated CI runs inside an automation checkout when no `$AUTODEV_HOME/config/` override is present.
+
+### Managing Consumer Configuration via CLI
+
+```bash
+# View resolved config paths and active non-secret values
+pnpm autodev -- config show
+
+# Configure optional GitHub automation hosting and discovery roots
+pnpm autodev -- config set github.automationRepository acme-org/autodev-ops
+pnpm autodev -- config set discovery.addRoot ~/Work/repos
+pnpm autodev -- config set openlit.organisationName "Acme Engineering"
+pnpm autodev -- config set openlit.organisationSlug acme-engineering
+
+# Import a complete portable bundle (consumer settings + workspaces + optional weights/profiles)
+pnpm autodev -- config import --file config/examples/consumer-bundle.example.json
+
+# Manage registered workspaces cleanly with optimistic concurrency validation
+pnpm autodev -- workspaces enable alice/web-app
+pnpm autodev -- workspaces disable alice/web-app
+pnpm autodev -- workspaces remove local/scratch-notes
+```
+
+See [`config/examples/consumer-bundle.example.json`](config/examples/consumer-bundle.example.json) for a multi-owner example containing personal, organization-private, and local-only workspaces.
+
+## Optional GitHub Automation Setup
+
+GitHub Actions automation is completely optional. When enabled, AutoDev cleanly separates four identities so you do **not** need to fork or edit reusable workflows for each repository:
+
+1. **Distribution repository** (`vars.AUTODEV_DISTRIBUTION_REPOSITORY`, defaults to `github.repository`): hosts AutoDev runtime scripts, `.node-version`, and built-in `.rulesync/commands/*.md` prompts.
+2. **Automation / policy repository** (`vars.AUTODEV_POLICY_REPOSITORY`, defaults to `github.repository`): hosts the scheduled workflow runs and your `config/workspaces.json`, `.github/workflows/weights.json`, and `.github/ci/validation-profiles.json`.
+3. **Target repository** (`target_repository` input or scheduler selection): any registered GitHub `owner/name` repository your execution token is authorized to access, across personal accounts and organizations.
+4. **Execution identity** (`secrets.GH_USER_TOKEN`, optional `vars.GH_USER_NAME` / `vars.GH_USER_EMAIL`): PAT used for target checkouts, commit attribution, PR comments, and status updates. Optional `vars.AUTODEV_RUNNER_LABEL` selects self-hosted or custom runner labels (default `ubuntu-latest`).
+
+Bind the Control API and Console `/github` view to your automation repository by setting `github.automationRepository` in `$AUTODEV_HOME/config/consumer.json` (or `AUTODEV_GITHUB_REPOSITORY`) and exporting `AUTODEV_GITHUB_TOKEN`. Details live in [`docs/organization-routing.md`](docs/organization-routing.md), [`docs/github-mode.md`](docs/github-mode.md), and [`docs/private-target-validation.md`](docs/private-target-validation.md).
+
+## Upgrades & Migration
+
+- **Upgrading AutoDev**:
+  1. Pull updated AutoDev sources (`git pull`) and sync dependencies (`pnpm install --frozen-lockfile`).
+  2. Re-run `pnpm run install:autodev` (passing `--approve-command-catalogue=<sha256>` if [`config/commands.json`](config/commands.json) changed).
+  3. Your `~/.autodev/config/consumer.json`, `workspaces.json`, `weights.json`, and `validation-profiles.json` are **never overwritten** on upgrade.
+  4. Legacy `$CODEX_HOME/mcp-gateway/external-workspace-roots.json` entries are automatically consolidated into `consumer.json` (`discovery.roots`) during materialization.
+
+## Troubleshooting
+
+- **`Command catalogue revision ... is not approved`**: Review changes in [`config/commands.json`](config/commands.json), compute its SHA-256 digest (`shasum -a 256 config/commands.json`), and re-run `pnpm run install:autodev -- --approve-command-catalogue=<digest>`.
+- **Install stops on missing macOS Keychain secret**: Store the reported key with `node runtime/src/platform/install-state.ts keychain set <SECRET_NAME>`, or set `AUTODEV_DISABLE_KEYCHAIN=1` when using environment/local-only configuration.
+- **`Workspace selection is ambiguous` for short project name**: Two registered/discovered repos under different owners share the same directory name (for example `alice/app` and `acme-org/app`). Pass the full `owner/name` identifier or exact directory path.
+- **Drift or service mismatch**: Run `scripts/install.sh --check` and `pnpm autodev -- config validate` to diagnose stale projections, unapproved catalogues, or malformed JSON/config files without mutating host state.
+
+---
+
+## Maintainer & Contributor Documentation
+
+AutoDev is structured as a flat four-workspace pnpm TypeScript monorepo:
+
+- `core/`: Browser-safe contracts, Zod Control API schemas, workspace/consumer types (`@simulatorlife/autodev-core`)
+- `data/`: Persistent file/config repositories, SQLite/ClickHouse/OpenLIT clients, RuleSync parsers (`@simulatorlife/autodev-data`)
+- `runtime/`: CLI, Model Router, MCP gateway, seatbelted Commands MCP, Control API server, installer (`@simulatorlife/autodev-runtime`)
+- `console/`: Next.js dark-only operator Console (`@simulatorlife/autodev-console`)
+
+Before opening maintainer PRs, run the full validation checks:
+
+```bash
+pnpm run format:check
+pnpm run lint:ci
 pnpm run typecheck
-pnpm run knip                # unused files, dependencies, and exports
-pnpm test                    # skips `[host] ` tests, so it also passes confined
-pnpm run test:host           # only the `[host] ` tests: run unconfined
-pnpm run validate:inventory  # migration gate; fails while legacy files remain
+pnpm run knip
+pnpm run validate:weights
 pnpm run validate:actionlint
 pnpm run validate:shell
+pnpm run validate:inventory
+pnpm test
+pnpm run test:host
 ```
 
-The GitHub Actions validation job installs pinned actionlint and the runner's
-ShellCheck package, then runs both checks as mandatory gates. actionlint also
-passes embedded workflow shell through ShellCheck; the repository config ignores
-only the existing SC2016 and SC2129 style-only findings in workflow snippets.
-Install `actionlint` and `shellcheck` locally before running those commands.
+Additional architecture and operational documentation:
 
-AutoDev's own formatting and lint follow the shared development configuration
-(`.prettierrc`, `eslint.config.js`), adapted to a Node-only codebase. Both are
-CI gates at zero warnings. The ESLint config also encodes AutoDev's module
-layers (`eslint-plugin-boundaries`): `shared` at the bottom; `agents`,
-`telemetry`, `config`, and `mcp` over it; the router and the provider bridges
-side by side, neither importing the other; `platform` over `config`; and the
-CLI and hooks on top. Process output goes through `@simulatorlife/autodev-runtime/shared/output`
-(`writeLine` for command output on stdout, `writeErrorLine` for logs on
-stderr); `console` is a lint error everywhere else. Do not relax a rule to make
-a change pass: fix the code, or add a narrowly scoped disable with a
-`-- reason`.
-
-The CLI and service manager use
-`@simulatorlife/autodev-runtime/router/ingress-client` for ingress status
-and generation lifecycle calls. Playtest statistical analysis is exposed at
-`@simulatorlife/autodev-runtime/playtesting/statistics`.
-
-Dead-code detection uses [Knip](https://knip.dev) (`knip.jsonc`). `pnpm run knip`
-checks the whole repository; `pnpm run knip:production` ignores tests, so it
-also reports source that only tests still reach. Knip follows imports, so any
-file started by a path string (a hook in `.rulesync/hooks.jsonc`, a server the
-runtime spawns, a script a shell launcher runs) must be listed as an `entry`,
-and a package installed only for its executable as an `ignoreDependencies`
-item, or Knip reports it as unused. Knip is not yet a CI gate.
-
-AutoDev owns reusable automation and local AI/provider setup. Consumer repositories own product-specific tooling, build and validation tasks and domain conventions; these are not duplicated in the platform. RacingGame is one example consumer.
-
-See [`docs/README.md`](docs/README.md) for the documentation map and [`docs/autodev-console-target-state.md`](docs/autodev-console-target-state.md) for the canonical product/configuration/observability target. Operational references include [`docs/organization-routing.md`](docs/organization-routing.md), [`docs/private-target-validation.md`](docs/private-target-validation.md), [`docs/provider-routing.md`](docs/provider-routing.md), [`docs/local-setup.md`](docs/local-setup.md), and the canonical `resolve-merge-conflicts` skill under `.rulesync/skills/` for merge-conflict procedure. The historical distribution-repository metrics report is [issue #2](https://github.com/SimulatorLife/AutoDev/issues/2); it is not an end-user configuration requirement.
-
-## Adding Versioned Skills to Rulesync
-
-```shell
-GITHUB_TOKEN="$(gh auth token)" \
-  pnpm exec rulesync add vercel-labs/agent-skills --skills react-best-practices
-
-pnpm exec rulesync generate
-```
-
-## Launching Chrome without OpenCLI Debug Banner
-```shell
-open -a "Google Chrome" --args --silent-debugger-extension-api
-```
+- [`docs/README.md`](docs/README.md) — Documentation index and writing rules
+- [`docs/autodev-console-target-state.md`](docs/autodev-console-target-state.md) — Canonical product, configuration, architecture, and security target state
+- [`docs/autodev-console-migration.md`](docs/autodev-console-migration.md) — Implementation status and qualification evidence
+- [`docs/local-setup.md`](docs/local-setup.md) — Host services, ports, environment variables, and OpenLIT telemetry setup
+- [`docs/provider-routing.md`](docs/provider-routing.md) — Router routing policy, cooldowns, and concurrency
+- [`.rulesync/skills/resolve-merge-conflicts/SKILL.md`](.rulesync/skills/resolve-merge-conflicts/SKILL.md) — Canonical merge-conflict procedure

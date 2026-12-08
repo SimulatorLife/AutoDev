@@ -32,6 +32,7 @@ import path from "node:path";
 
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
+import { ConfigRepository, loadEffectiveConsumerConfig } from "@simulatorlife/autodev-data";
 import { arePathsOverlapping, isPathWithin, resolvePathWithExistingAncestor } from "@simulatorlife/autodev-data/files";
 import { autodevRunDirectory } from "@simulatorlife/autodev-runtime/shared/autodev-home";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
@@ -60,6 +61,10 @@ const COMMANDS_WORKSPACE_ID_ENV = "AUTODEV_MCP_WORKSPACE_ID";
 The environment variable that names the workspace root.
 */
 const COMMANDS_WORKSPACE_ENV = "AUTODEV_MCP_WORKSPACE";
+/**
+The approved command profile assigned to the workspace, if any.
+*/
+const COMMANDS_PROFILE_ENV = "AUTODEV_MCP_COMMAND_PROFILE";
 /**
 The registry dependency installation is pointed at.
 */
@@ -1140,10 +1145,71 @@ function commandsArgumentValue(arguments_: readonly string[] | undefined, name: 
     return arguments_![index + 1] ?? null;
 }
 
+export function detectWorkspaceCommandProfile(workspace: string, catalogue: CommandCatalogue): string | null {
+    const available = new Set(Object.keys(catalogue.profiles ?? {}));
+    if (available.size === 0) return null;
+    if (
+        available.has("autodev") &&
+        existsSync(path.join(workspace, "scripts", "run-scoped-check.ts")) &&
+        existsSync(path.join(workspace, "knip.jsonc")) &&
+        existsSync(path.join(workspace, "console", "package.json"))
+    ) {
+        return "autodev";
+    }
+    if ((existsSync(path.join(workspace, "pnpm-workspace.yaml")) || existsSync(path.join(workspace, "pnpm-lock.yaml"))) && available.has("pnpm-node")) return "pnpm-node";
+    const packageJsonPath = path.join(workspace, "package.json");
+    if (existsSync(packageJsonPath)) {
+        try {
+            const manifest = JSON.parse(readFileSync(packageJsonPath, "utf8")) as { packageManager?: unknown };
+            if (typeof manifest.packageManager === "string" && manifest.packageManager.startsWith("pnpm@") && available.has("pnpm-node")) {
+                return "pnpm-node";
+            }
+        } catch {
+            // Fall through to generic Node profile.
+        }
+        if (available.has("npm-node")) return "npm-node";
+        if (available.has("pnpm-node")) return "pnpm-node";
+    }
+    if ((existsSync(path.join(workspace, "pyproject.toml")) || existsSync(path.join(workspace, "uv.lock"))) && available.has("python-uv")) return "python-uv";
+    if (existsSync(path.join(workspace, "Cargo.toml")) && available.has("rust-cargo")) return "rust-cargo";
+    if (existsSync(path.join(workspace, "go.mod")) && available.has("go")) return "go";
+    return available.has("none") ? "none" : null;
+}
+
+function resolveConfiguredCommandProfile(
+    workspace: string,
+    workspaceId: string | null,
+    catalogue: CommandCatalogue,
+    environment: NodeJS.ProcessEnv,
+    home: string,
+    moduleDirectory: string,
+    explicitProfile: string | null
+): string | null {
+    if (explicitProfile) return explicitProfile;
+    const configRepository = new ConfigRepository(resolveRuntimeSourceRoot(moduleDirectory), { environment, home });
+    const catalog = configRepository.readWorkspaceCatalog();
+    if (catalog.status === "valid") {
+        const matched = catalog.workspaces.find((entry) => {
+            if (workspaceId && entry.id === workspaceId) return true;
+            if (!entry.localPath) return false;
+            try {
+                return realpathSync(entry.localPath) === workspace;
+            } catch {
+                return path.resolve(entry.localPath) === workspace;
+            }
+        });
+        if (matched?.commandProfile) return matched.commandProfile;
+    }
+    const consumer = loadEffectiveConsumerConfig({ environment, home });
+    if (consumer.commandProfile) return consumer.commandProfile;
+    return detectWorkspaceCommandProfile(workspace, catalogue);
+}
+
 export interface ResolvedCommandsScope {
     readonly role: string;
     readonly workspace: string;
     readonly workspaceId: string | null;
+    readonly commandProfile: string | null;
     readonly scope: ApprovedCommandScope;
     readonly catalogue: CommandCatalogue;
     readonly digest: string;
@@ -1180,14 +1246,25 @@ export function resolveCommandsScope(options: CommandsServerOptions): ResolvedCo
         throw new CommandsAdmissionError("The Commands MCP workspace is not a directory.");
     }
     const workspaceId = commandsArgumentValue(options.args, "--workspace-id")?.trim() ?? environment[COMMANDS_WORKSPACE_ID_ENV]?.trim() ?? null;
+    const explicitProfile = commandsArgumentValue(options.args, "--command-profile")?.trim() ?? environment[COMMANDS_PROFILE_ENV]?.trim() ?? null;
     const cataloguePath = approvedCataloguePath(options.moduleDirectory, workspace);
     const approved = createApprovedCatalogueGrant(cataloguePath);
+    const commandProfile = resolveConfiguredCommandProfile(
+        workspace,
+        workspaceId,
+        approved.catalogue,
+        environment,
+        home,
+        options.moduleDirectory,
+        explicitProfile
+    );
     const runDirectory = ensureCommandRunDirectory(autodevRunDirectory(environment, home), workspace);
     const runIdentity = commandDirectoryIdentity(runDirectory, false);
     const workspaceKey = commandWorkspaceKey(workspace);
     const effective = effectiveCommands({
         role,
         workspaceId,
+        commandProfile,
         catalogue: approved.catalogue
     });
     const executables = resolveTrustedExecutables([...effective.values().map((entry) => entry.executable)], environment, home);
@@ -1211,6 +1288,7 @@ export function resolveCommandsScope(options: CommandsServerOptions): ResolvedCo
         role,
         workspace,
         workspaceId,
+        commandProfile,
         scope,
         catalogue: approved.catalogue,
         digest: approved.digest,
@@ -1281,6 +1359,7 @@ export async function startCommandsServer(
         created = createCommandsMcpServer({
             role: resolved.role,
             workspaceId: resolved.workspaceId,
+            commandProfile: resolved.commandProfile,
             catalogue: resolved.catalogue,
             catalogueRevision: resolved.digest,
             scope,

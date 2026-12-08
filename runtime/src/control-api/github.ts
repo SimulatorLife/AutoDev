@@ -16,8 +16,8 @@ import {
     type GithubWorkflowDefinition,
     type GithubWorkflowMutableState,
     type GithubWorkflowRun,
-    type GithubWorkflowState
-} from "@simulatorlife/autodev-core";
+    type GithubWorkflowState,
+    isGithubWorkspace} from "@simulatorlife/autodev-core";
 import {
     ConfigRepository,
     GithubActionsAdapter,
@@ -97,7 +97,7 @@ function buildGithubCapabilities({
     readonly hasToken: boolean;
     readonly scheduling: ControlApiGithubSchedulingPolicy;
 }): ControlApiGithubCapabilities {
-    let workflowAvailable = false;
+    let isWorkflowAvailable = false;
     let workflowReason: string | null = null;
     if (actorRole !== "operator") {
         workflowReason = "Operator role is required to change GitHub workflow enablement.";
@@ -105,13 +105,13 @@ function buildGithubCapabilities({
         workflowReason = "Workflow definitions under .github/workflows are unavailable or invalid.";
     } else if (!runtimeFactsAvailable) {
         workflowReason = runtimeMessage ?? "GitHub Actions runtime state is unavailable.";
-    } else if (!hasToken) {
-        workflowReason = "AUTODEV_GITHUB_TOKEN is not configured; workflow enablement requires a server-side token with Actions write permission.";
+    } else if (hasToken) {
+        isWorkflowAvailable = true;
     } else {
-        workflowAvailable = true;
+        workflowReason = "AUTODEV_GITHUB_TOKEN is not configured; workflow enablement requires a server-side token with Actions write permission.";
     }
 
-    let managedJobAvailable = false;
+    let isManagedJobAvailable = false;
     let managedJobReason: string | null = null;
     if (actorRole !== "operator") {
         managedJobReason = "Operator role is required to change managed job enablement.";
@@ -120,18 +120,18 @@ function buildGithubCapabilities({
     } else if (scheduling.managedJobs.length === 0) {
         managedJobReason = "No managed jobs are declared in .github/workflows/weights.json.";
     } else {
-        managedJobAvailable = true;
+        isManagedJobAvailable = true;
     }
 
     return {
         workflowEnablement: {
             supported: true,
-            available: workflowAvailable,
+            available: isWorkflowAvailable,
             reason: workflowReason
         },
         managedJobEnablement: {
             supported: true,
-            available: managedJobAvailable,
+            available: isManagedJobAvailable,
             reason: managedJobReason
         },
         dispatch: false,
@@ -201,9 +201,27 @@ function resolveGithubRuntimeBinding(
     options: GithubWorkflowsViewOptions
 ): GithubRuntimeBindingResolution {
     const unavailableWorkflows = unavailableWorkflowDefinitions(workflows);
-    const configuredToken = options.token ?? process.env.AUTODEV_GITHUB_TOKEN;
+    const configRepository = new ConfigRepository(root);
+    const consumerRead = configRepository.readConsumerConfig();
+    if (consumerRead.status === "invalid") {
+        return {
+            available: false,
+            runtimeStatus: "invalid",
+            runtimeMessage: consumerRead.reason,
+            repository: null,
+            unavailableWorkflows
+        };
+    }
+    const consumerGithub = consumerRead.config.github;
+    const tokenSecretName = consumerGithub.tokenSecretName;
+    const configuredToken = options.token ?? process.env[tokenSecretName] ?? process.env.AUTODEV_GITHUB_TOKEN;
     const token = configuredToken?.trim() ? configuredToken.trim() : undefined;
-    const repository = options.repository ?? process.env.AUTODEV_GITHUB_REPOSITORY ?? process.env.GITHUB_REPOSITORY ?? null;
+    const repository =
+        options.repository ??
+        (process.env.AUTODEV_GITHUB_REPOSITORY?.trim() || undefined) ??
+        (process.env.GITHUB_REPOSITORY?.trim() || undefined) ??
+        consumerGithub.automationRepository ??
+        null;
 
     const unavailable = (runtimeStatus: GithubActionsRuntimeStatus, runtimeMessage: string): GithubRuntimeBindingResolution => ({
         available: false,
@@ -214,17 +232,25 @@ function resolveGithubRuntimeBinding(
     });
 
     if (!repository) {
-        return unavailable("unavailable", "AUTODEV_GITHUB_REPOSITORY is not configured; no repository is bound.");
+        return unavailable(
+            "unavailable",
+            "GitHub automation repository is not configured (set AUTODEV_GITHUB_REPOSITORY or consumer config github.automationRepository)."
+        );
     }
 
-    const workspaceCatalog = new ConfigRepository(root).readWorkspaceCatalog();
+    const workspaceCatalog = configRepository.readWorkspaceCatalog();
     const workspace = workspaceCatalog.status === "valid" ? workspaceCatalog.workspaces.find((entry) => entry.id === repository) : undefined;
-    if (!workspace) {
+    const isMatchesAutomationRepository = consumerGithub.automationRepository === repository;
+    if (!workspace && !isMatchesAutomationRepository) {
         return unavailable("invalid", `Configured repository "${repository}" is not a recognized workspace in config/workspaces.json.`);
     }
 
-    if (!workspace.enabled) {
+    if (workspace && !workspace.enabled) {
         return unavailable("invalid", `Configured workspace "${repository}" is disabled in config/workspaces.json.`);
+    }
+
+    if (workspace && !isGithubWorkspace(workspace)) {
+        return unavailable("invalid", `Configured workspace "${repository}" is local-only and cannot be bound as a GitHub Actions repository.`);
     }
 
     const [owner, repository_, extraSegment] = repository.split("/", 3);
@@ -441,9 +467,9 @@ export async function githubWorkflowsView(repositoryRoot?: string, options: Gith
     }
 }
 
-function invalidateSnapshotCacheForRepository(owner: string, repo: string): void {
-    GITHUB_SNAPSHOT_CACHE.delete(`${owner}/${repo}:auth`);
-    GITHUB_SNAPSHOT_CACHE.delete(`${owner}/${repo}:anon`);
+function invalidateSnapshotCacheForRepository(owner: string, repository: string): void {
+    GITHUB_SNAPSHOT_CACHE.delete(`${owner}/${repository}:auth`);
+    GITHUB_SNAPSHOT_CACHE.delete(`${owner}/${repository}:anon`);
 }
 
 /**
@@ -555,11 +581,11 @@ export async function updateGithubWorkflowEnablement(
             };
         }
         const observedState = githubWorkflowState(reobserved.state);
-        const confirmed = request.enabled
+        const isConfirmed = request.enabled
             ? observedState === "active"
             : observedState === "disabled_manually" || observedState === "disabled_inactivity";
 
-        if (!confirmed) {
+        if (!isConfirmed) {
             return {
                 ok: false,
                 status: 502,

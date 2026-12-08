@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 
 import { type ClientSurface, type ControlApiLiveSessions, isClientSurface, safeAutoDevelopmentSessionId } from "@simulatorlife/autodev-core";
 import { AGENT_ACTIVITY_KINDS, AGENT_ACTIVITY_STATES } from "@simulatorlife/autodev-runtime/agents";
-import { ROLE_NAMES } from "@simulatorlife/autodev-runtime/router/routing";
+import { declaredDelegatedRoleNames } from "@simulatorlife/autodev-runtime/shared/execution-contract";
 
 import type { AgentActivityTracker } from "./concurrency/index.ts";
 import { safeMetricLabel } from "./metric-label.ts";
@@ -655,7 +655,7 @@ export class UsageTracker {
     private readonly skillReadIds = new Set<string>();
 
     constructor(options: UsageTrackerOptions = {}) {
-        this.roleNames = options.roleNames ?? ROLE_NAMES;
+        this.roleNames = options.roleNames ?? declaredDelegatedRoleNames();
         this.activityTracker = options.activityTracker ?? null;
         this.usageTelemetry = {
             totals: emptyUsageBucket(),

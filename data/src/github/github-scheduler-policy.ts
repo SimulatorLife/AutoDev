@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import path from "node:path";
 
 import {
     compareStrings,
@@ -13,16 +12,17 @@ import {
     type GithubRepositoryScheduleEligibility,
     type GithubRepositoryWeightStatus,
     type GithubWorkflowDefinition,
+    isGithubWorkspace,
     isRecord
 } from "@simulatorlife/autodev-core";
-
-function sha256Hex(bytes: Buffer): string {
-    return createHash("sha256").update(bytes).digest("hex");
-}
 
 import { ConfigRepository } from "../config/config-repository.ts";
 import { WORKSPACE_ID_PATTERN } from "../config/workspace-catalog.ts";
 import { atomicWriteSync } from "../files/atomic-write.ts";
+
+function sha256Hex(bytes: Buffer): string {
+    return createHash("sha256").update(bytes).digest("hex");
+}
 
 export const GITHUB_SCHEDULER_POLICY_SOURCE = ".github/workflows/weights.json" as const;
 export const GITHUB_MANAGED_JOB_ID_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9:._-]{0,127}$/u;
@@ -196,8 +196,10 @@ function parseSchedulerPolicyDocument(raw: unknown): ParsedSchedulerPolicyDocume
         ) {
             throw new GithubManagedJobPolicyError(`agents[${index}].category is invalid.`);
         }
-        const minComplexity = entry.minComplexity === undefined ? undefined : parseFiniteNumber(entry.minComplexity, `agents[${index}].minComplexity`);
-        const maxComplexity = entry.maxComplexity === undefined ? undefined : parseFiniteNumber(entry.maxComplexity, `agents[${index}].maxComplexity`);
+        const minComplexity =
+            entry.minComplexity === undefined ? undefined : parseFiniteNumber(entry.minComplexity, `agents[${index}].minComplexity`);
+        const maxComplexity =
+            entry.maxComplexity === undefined ? undefined : parseFiniteNumber(entry.maxComplexity, `agents[${index}].maxComplexity`);
         agents.push({
             name,
             weight,
@@ -305,9 +307,8 @@ function parseSchedulerPolicyDocument(raw: unknown): ParsedSchedulerPolicyDocume
 function buildSharedScheduler(workflows: readonly GithubWorkflowDefinition[]): ControlApiGithubSharedScheduler | null {
     const schedulerWorkflow = workflows.find((workflow) => workflow.id === "_scheduler.yml");
     if (!schedulerWorkflow) return null;
-    const tickIntervalMinutes =
-        schedulerWorkflow.schedules.length === 1 ? parseFixedCronIntervalMinutes(schedulerWorkflow.schedules[0]!) : null;
-    const ticksPerDay = tickIntervalMinutes !== null ? (24 * 60) / tickIntervalMinutes : null;
+    const tickIntervalMinutes = schedulerWorkflow.schedules.length === 1 ? parseFixedCronIntervalMinutes(schedulerWorkflow.schedules[0]!) : null;
+    const ticksPerDay = tickIntervalMinutes === null ? null : (24 * 60) / tickIntervalMinutes;
     return {
         workflowId: schedulerWorkflow.id,
         workflowPath: schedulerWorkflow.path,
@@ -367,11 +368,9 @@ function unavailableSchedulingPolicy(status: "invalid" | "unavailable", message:
 Read the canonical GitHub scheduling policy from `.github/workflows/weights.json`,
 joined with `config/workspaces.json` and parsed workflow definitions.
 */
-export function readGithubSchedulingPolicy(
-    repositoryRoot: string,
-    workflows: readonly GithubWorkflowDefinition[]
-): ControlApiGithubSchedulingPolicy {
-    const policyPath = path.join(repositoryRoot, ".github", "workflows", "weights.json");
+export function readGithubSchedulingPolicy(repositoryRoot: string, workflows: readonly GithubWorkflowDefinition[]): ControlApiGithubSchedulingPolicy {
+    const configRepository = new ConfigRepository(repositoryRoot);
+    const policyPath = configRepository.schedulerPolicyPath();
     let rawBytes: Buffer;
     try {
         rawBytes = readFileSync(policyPath);
@@ -397,7 +396,7 @@ export function readGithubSchedulingPolicy(
         );
     }
 
-    const workspaceCatalog = new ConfigRepository(repositoryRoot).readWorkspaceCatalog();
+    const workspaceCatalog = configRepository.readWorkspaceCatalog();
     if (workspaceCatalog.status !== "valid") {
         return unavailableSchedulingPolicy(
             workspaceCatalog.status === "invalid" ? "invalid" : "unavailable",
@@ -427,11 +426,11 @@ export function readGithubSchedulingPolicy(
                 if (agent.minComplexity !== undefined && prompt.complexity < agent.minComplexity) continue;
                 if (agent.maxComplexity !== undefined && prompt.complexity > agent.maxComplexity) continue;
                 for (const workspace of workspaceCatalog.workspaces) {
-                    if (!workspace.enabled) continue;
-                    const repoWeight = policy.repositoryWeights.get(workspace.id);
-                    if (repoWeight === undefined || repoWeight <= 0) continue;
+                    if (!workspace.enabled || !isGithubWorkspace(workspace)) continue;
+                    const repositoryWeight = policy.repositoryWeights.get(workspace.id);
+                    if (repositoryWeight === undefined || repositoryWeight <= 0) continue;
                     if (Array.isArray(workspace.agentRoles) && !workspace.agentRoles.includes(agent.name)) continue;
-                    const candidateWeight = agent.weight * prompt.weight * repoWeight;
+                    const candidateWeight = agent.weight * prompt.weight * repositoryWeight;
                     if (!Number.isFinite(candidateWeight) || candidateWeight <= 0) continue;
                     const candidateSlots = slotsForWeight(candidateWeight);
                     workspaceSlotsByTick.get(workspace.id)![tickIndex]! += candidateSlots;
@@ -443,13 +442,23 @@ export function readGithubSchedulingPolicy(
 
     const activeTickCount = totalSlotsByTick.filter((total) => total > 0).length;
     const repositories: ControlApiGithubRepositorySchedule[] = workspaceCatalog.workspaces.map((workspace) => {
+        if (!isGithubWorkspace(workspace)) {
+            return {
+                workspaceId: workspace.id,
+                workspaceEnabled: workspace.enabled,
+                weightStatus: "missing_policy",
+                weight: null,
+                eligibility: "local_only",
+                eligibilityReason: "Workspace is local-only and excluded from GitHub Actions scheduling.",
+                relativeWeightShare: null,
+                derivedExpectedRunsPerDay: null,
+                applicableSchedules: []
+            };
+        }
+
         const hasPolicyEntry = policy.repositoryWeights.has(workspace.id);
         const configuredWeight = hasPolicyEntry ? policy.repositoryWeights.get(workspace.id)! : null;
-        const weightStatus: GithubRepositoryWeightStatus = !hasPolicyEntry
-            ? "missing_policy"
-            : configuredWeight! > 0
-              ? "configured"
-              : "zero_weight";
+        const weightStatus: GithubRepositoryWeightStatus = hasPolicyEntry ? configuredWeight! > 0 ? "configured" : "zero_weight" : "missing_policy";
 
         const tickSlots = workspaceSlotsByTick.get(workspace.id)!;
         const totalWorkspaceSlots = tickSlots.reduce((sum, value) => sum + value, 0);
@@ -539,7 +548,7 @@ export function updateGithubManagedJobEnablement(
         throw new GithubManagedJobUnknownError(jobId);
     }
 
-    const policyPath = path.join(repositoryRoot, ".github", "workflows", "weights.json");
+    const policyPath = new ConfigRepository(repositoryRoot).schedulerPolicyPath();
     let rawBytes: Buffer;
     try {
         rawBytes = readFileSync(policyPath);

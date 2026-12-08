@@ -1,6 +1,6 @@
 # GitHub repository and scheduler routing
 
-The [canonical GitHub target](autodev-console-target-state.md#github) governs this runbook. GitHub automation must be owner-independent: distinguish the distribution, consumer-selected workflow host, target repository and authorized execution identity. The paths below describe current policy storage, not a requirement to modify distribution source or use a particular organization. Consumer configuration and registry references must replace deployment-specific values during portability migration.
+The [canonical GitHub target](autodev-console-target-state.md#github) governs this runbook. GitHub automation distinguishes the distribution repository (`AUTODEV_DISTRIBUTION_REPOSITORY`), consumer-selected workflow/policy host (`AUTODEV_POLICY_REPOSITORY` / `github.repository`), target repository (`target_repository`), execution runner (`AUTODEV_RUNNER_LABEL`, default `ubuntu-latest`), and authorized execution identity (`GH_USER_TOKEN`). Local installations read persistent `workspaces.json` and `weights.json` from `$AUTODEV_HOME/config/`, falling back to checkout paths during GitHub Actions runs.
 
 ## `.github/workflows/weights.json`
 

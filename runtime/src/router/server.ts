@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { isRecord, type QuotaAxiReport } from "@simulatorlife/autodev-core";
 import { agentActivity } from "@simulatorlife/autodev-runtime/agents";
 import { getDefaultRouterLifecycle } from "@simulatorlife/autodev-runtime/router/lifecycle";
-import { didLoadRouterState, persistRouterStateNow, scheduleRouterStatePersist } from "@simulatorlife/autodev-runtime/router/persistence";
+import { defaultCodexHome, didLoadRouterState, effectiveStateFile, persistRouterStateNow, scheduleRouterStatePersist } from "@simulatorlife/autodev-runtime/router/persistence";
 import { getDefaultUsageTracker } from "@simulatorlife/autodev-runtime/router/usage";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
@@ -31,6 +31,7 @@ import { createProviderCliVersionService } from "../providers/cli-versions.ts";
 import { createProviderModelDiscoveryService } from "../providers/model-discovery.ts";
 import { didSettleWithin } from "../shared/bounded-wait.ts";
 import { findAgyBinary, findClaudeBinary } from "../shared/executables.ts";
+import { migrateLegacyRoutingConfig } from "../shared/routing-migration.ts";
 import { resolveRuntimePackageManifest } from "../shared/runtime-source-root.ts";
 import { operatorRecoveryRequestSchema } from "../shared/xacpx-recovery-contract.ts";
 import { resolveXacpxOrchestrationSocketPath } from "../shared/xacpx-socket-path.ts";
@@ -135,6 +136,10 @@ export function createControlApiServer(): Server {
 export function startRouterServer(port = PORT, host = HOST): Server {
     const isManagedWorker = Boolean(process.env.AUTODEV_ROUTER_WORKER_GENERATION);
     if (!isManagedWorker || !process.env.AUTODEV_ROUTER_SHARED_STATE_SOCKET?.trim()) {
+        migrateLegacyRoutingConfig(defaultCodexHome(), {
+            stateFile: effectiveStateFile(),
+            knownProviders: new Set(ROUTING_POLICY.providerIds())
+        });
         didLoadRouterState();
     }
     const server = createServer((request, response) => {

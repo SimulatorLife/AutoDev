@@ -475,8 +475,8 @@ function checkScripts(paths: RunInstallPaths, failures: { value: number }): void
 
 function checkProfiles(paths: RunInstallPaths, failures: { value: number }): void {
     check(
-        "model routing",
-        doesRuntimeLinkMatch(path.join(paths.repositoryRoot, "config/model-routing.json"), path.join(paths.codexHome, "codex-model-routing.json")),
+        "provider registry",
+        doesRuntimeLinkMatch(path.join(paths.repositoryRoot, "config/providers.jsonc"), path.join(paths.codexHome, "providers.jsonc")),
         failures
     );
     check("Codex hooks.json (user level only)", areCodexUserHooksCurrent(paths), failures);

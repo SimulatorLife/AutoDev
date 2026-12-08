@@ -31,7 +31,7 @@ permissions:
 
 jobs:
   resolve_target:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.AUTODEV_RUNNER_LABEL || 'ubuntu-latest' }}
     outputs:
       target_sha: ${{ steps.resolve.outputs.target_sha }}
     steps:
@@ -70,7 +70,7 @@ jobs:
 
   validate:
     needs: resolve_target
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.AUTODEV_RUNNER_LABEL || 'ubuntu-latest' }}
     timeout-minutes: 60
     env:
       TARGET_REPOSITORY: ${{ inputs.target_repository }}
@@ -91,7 +91,12 @@ jobs:
         run: |
           set -euo pipefail
           cp .autodev/.node-version "$RUNNER_TEMP/autodev.node-version"
-          jq -e --arg repo "$TARGET_REPOSITORY" '.[$repo]' .autodev/.github/ci/validation-profiles.json > "$RUNNER_TEMP/profile.json"
+          workspace_json=$(node .autodev/data/src/config/workspace-catalog.ts resolve-target \
+            .autodev/config/workspaces.json "${TARGET_REPOSITORY}" || echo '{}')
+          profile_name=$(jq -r '.validationProfile // empty' <<<"${workspace_json}")
+          jq -e --arg repo "$TARGET_REPOSITORY" --arg prof "$profile_name" \
+            '.repositories[$repo] // .[$repo] // (if $prof != "" then .profiles[$prof] else null end) | objects' \
+            .autodev/.github/ci/validation-profiles.json > "$RUNNER_TEMP/profile.json"
           echo "package_manager=$(jq -r '.packageManager' "$RUNNER_TEMP/profile.json")" >> "$GITHUB_OUTPUT"
 
       - name: Checkout private target through AutoDev PAT
@@ -124,10 +129,18 @@ jobs:
           cache: false
 
       - name: Setup Node.js
-        if: ${{ steps.profile.outputs.package_manager != 'none' }}
+        if: ${{ steps.profile.outputs.package_manager == 'pnpm' || steps.profile.outputs.package_manager == 'npm' }}
         uses: actions/setup-node@v6
         with:
           node-version-file: ../../_temp/autodev.node-version
+
+      - name: Setup uv
+        if: ${{ steps.profile.outputs.package_manager == 'uv' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v uv >/dev/null 2>&1 || python3 -m pip install --user uv
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: Install target dependencies
         id: dependencies
@@ -145,9 +158,17 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          package_manager="$(jq -r '.packageManager' "$RUNNER_TEMP/profile.json")"
           commands="$(jq -c '.commands // []' "$RUNNER_TEMP/profile.json")"
           count="$(jq 'length' <<<"$commands")"
-          if [ "$count" -eq 0 ]; then echo "No required validation commands are configured for this target." >&2; exit 1; fi
+          if [ "$count" -eq 0 ]; then
+            if [ "$package_manager" = "none" ]; then
+              echo "Validation profile specifies packageManager=none with no commands; passing."
+              exit 0
+            fi
+            echo "No required validation commands are configured for this target." >&2
+            exit 1
+          fi
           failed=0
           while IFS= read -r item; do
             name="$(jq -r '.name' <<<"$item")"

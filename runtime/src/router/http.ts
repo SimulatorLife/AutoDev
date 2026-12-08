@@ -48,8 +48,6 @@ import {
 } from "@simulatorlife/autodev-runtime/router/persistence";
 import {
     ORCHESTRATOR_ALIAS,
-    ORCHESTRATOR_REASONING_EFFORT,
-    ORCHESTRATOR_TIER,
     ROUTES,
     ROUTING_CONFIG as ROUTING,
     ROUTING_CONFIG_FILE,
@@ -462,15 +460,18 @@ export function routingStatus() {
         configFileExists: existsSync(ROUTING_CONFIG_FILE),
         orchestrator: {
             alias: ORCHESTRATOR_ALIAS,
-            tier: ORCHESTRATOR_TIER,
-            reasoningEffort: { ...ORCHESTRATOR_REASONING_EFFORT }
+            tier: "orchestrator",
+            reasoningEffort: Object.fromEntries(
+                ROUTING_POLICY.providerIds()
+                    .map((provider) => [provider, ROUTING_POLICY.assignmentFor(provider, "orchestrator")?.reasoningEffort ?? null] as const)
+                    .filter((entry): entry is readonly [string, string] => entry[1] !== null)
+            )
         },
-        roles: { ...ROUTING.roles },
-        providerGroups: ROUTING_POLICY.effectiveTierGroups(),
+        providerGroups: ROUTING_POLICY.effectiveScopeGroups(),
         priorities: Object.fromEntries(
             ROUTES.map((route) => [
                 route.provider,
-                Object.fromEntries(ROUTING_POLICY.providerTierPriorities(route.provider.toLowerCase()).map(({ tier, group }) => [tier, `P${group}`]))
+                Object.fromEntries(ROUTING_POLICY.providerScopePriorities(route.provider.toLowerCase()).map(({ tier, group }) => [tier, `P${group}`]))
             ])
         ),
         configuredProviders: Object.keys(ROUTING.providers),
@@ -699,7 +700,7 @@ function routerProviderStatus(
     const orchestratorEnabled = ROUTING_POLICY.isProviderEnabledForRole(route.provider, "orchestrator");
     const isOrchestratorCapable = ROUTING_POLICY.providerRoleCapabilityReason(route.provider, "orchestrator") === null;
     const subagentEnabled = ROUTING_POLICY.isProviderEnabledForRole(route.provider, "subagent");
-    const tierPrios = ROUTING_POLICY.providerTierPriorities(route.provider.toLowerCase()).map(({ tier, group }) => `${tier}: P${group}`);
+    const tierPrios = ROUTING_POLICY.providerScopePriorities(route.provider.toLowerCase()).map(({ tier, group }) => `${tier}: P${group}`);
     const readiness = cooldown
         ? (cooldown.failureClass ?? state.lastFailureClass ?? "cooldown")
         : activeFailure

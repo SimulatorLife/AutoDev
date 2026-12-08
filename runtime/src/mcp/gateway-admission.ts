@@ -16,6 +16,7 @@ import { lstatSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
+import { ConfigRepository, loadEffectiveConsumerConfig, readRepositoryWorkspaceId } from "@simulatorlife/autodev-data";
 import { isPathWithin } from "@simulatorlife/autodev-data/files";
 
 import { autodevHome } from "../shared/autodev-home.ts";
@@ -296,6 +297,46 @@ export function createGatewayAdmission(context: GatewayAdmissionContext): Gatewa
                 context.codexHome,
                 { role, readOnly: isReadOnly, runtimeSource, surface }
             );
+            const consumerEnvironment = {
+                ...process.env,
+                HOME: context.home,
+                CODEX_HOME: context.codexHome
+            };
+            const configRepository = new ConfigRepository(context.repositoryRoot, {
+                environment: consumerEnvironment,
+                home: context.home
+            });
+            const catalog = configRepository.readWorkspaceCatalog();
+            let resolvedWorkspaceId: string | null = null;
+            let commandProfile: string | null = null;
+            if (catalog.status === "valid") {
+                const registered = catalog.workspaces.find((entry) => {
+                    if (!entry.localPath) return false;
+                    try {
+                        return realpathSync(entry.localPath) === workspace;
+                    } catch {
+                        return path.resolve(entry.localPath) === workspace;
+                    }
+                });
+                if (registered) {
+                    resolvedWorkspaceId = registered.id;
+                    commandProfile = registered.commandProfile ?? null;
+                }
+            }
+            if (!resolvedWorkspaceId) {
+                const candidateRemoteId = readRepositoryWorkspaceId(workspace);
+                if (candidateRemoteId) {
+                    resolvedWorkspaceId = candidateRemoteId;
+                    if (catalog.status === "valid") {
+                        const registered = catalog.workspaces.find((entry) => entry.id === candidateRemoteId);
+                        if (registered?.commandProfile) commandProfile = registered.commandProfile;
+                    }
+                }
+            }
+            if (!commandProfile) {
+                const consumer = loadEffectiveConsumerConfig({ environment: consumerEnvironment, home: context.home });
+                commandProfile = consumer.commandProfile;
+            }
             return {
                 server,
                 command: backend.command,
@@ -305,6 +346,8 @@ export function createGatewayAdmission(context: GatewayAdmissionContext): Gatewa
                     AUTODEV_AGENT_ROLE: role,
                     AUTODEV_MCP_WORKSPACE: workspace,
                     AUTODEV_XACPX_WORKSPACE: workspace,
+                    ...(resolvedWorkspaceId && { AUTODEV_MCP_WORKSPACE_ID: resolvedWorkspaceId }),
+                    ...(commandProfile && { AUTODEV_MCP_COMMAND_PROFILE: commandProfile }),
                     ...(isReadOnly && { [MCP_FILESYSTEM_READ_ONLY_ENV]: "1" }),
                     ...(server === MCP_SERVER_XACPX && {
                         AUTODEV_XACPX_COORDINATOR_SESSION: gatewayXacpxCoordinatorSession(surface, role, workspace, session)

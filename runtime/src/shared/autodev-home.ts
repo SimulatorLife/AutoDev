@@ -8,6 +8,8 @@ remain separate from AutoDev's own materialized scripts, hooks, state, and logs.
 import { homedir } from "node:os";
 import path from "node:path";
 
+import { resolveAutodevConfigDirectory, resolveAutodevStateHome } from "@simulatorlife/autodev-data";
+
 /**
 Resolve AutoDev's own runtime home directory (`$AUTODEV_HOME`, else `~/.autodev`).
 */
@@ -21,7 +23,7 @@ Resolve AutoDev's active state home during the Phase 1 transition:
 or test harness, otherwise `~/.autodev`.
 */
 export function autodevStateHome(environment: NodeJS.ProcessEnv = process.env, home = environment.HOME?.trim() || homedir()): string {
-    return environment.AUTODEV_HOME?.trim() || environment.CODEX_HOME?.trim() || path.join(home, ".autodev");
+    return resolveAutodevStateHome(environment, home);
 }
 
 export function autodevHooksDirectory(environment: NodeJS.ProcessEnv = process.env, home = environment.HOME?.trim() || homedir()): string {
@@ -33,5 +35,5 @@ export function autodevRunDirectory(environment: NodeJS.ProcessEnv = process.env
 }
 
 export function autodevConfigDirectory(environment: NodeJS.ProcessEnv = process.env, home = environment.HOME?.trim() || homedir()): string {
-    return path.join(autodevStateHome(environment, home), "config");
+    return resolveAutodevConfigDirectory(environment, home);
 }

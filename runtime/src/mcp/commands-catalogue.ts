@@ -539,18 +539,26 @@ function argumentTemplateIssues(definition: Pick<CommandDefinitionShape, "args" 
     return check.issues;
 }
 
+const commandMapSchema = z
+    .record(commandName, commandDefinitionSchema)
+    .refine((commands) => Object.keys(commands).length <= 64, "A catalogue may declare at most 64 commands")
+    .refine(
+        (commands) =>
+            Object.entries(commands).every(([name, definition]) =>
+                name.startsWith("git_") ? definition.executable === "git" : definition.executable !== "git"
+            ),
+        "Exactly the commands that run git are named git_*"
+    );
+
+const commandProfileNameSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/u);
+
 const commandCatalogueSchema = z.strictObject({
     version: z.literal(1),
-    commands: z
-        .record(commandName, commandDefinitionSchema)
-        .refine((commands) => Object.keys(commands).length <= 64, "A catalogue may declare at most 64 commands")
-        .refine(
-            (commands) =>
-                Object.entries(commands).every(([name, definition]) =>
-                    name.startsWith("git_") ? definition.executable === "git" : definition.executable !== "git"
-                ),
-            "Exactly the commands that run git are named git_*"
-        )
+    commands: commandMapSchema,
+    profiles: z
+        .record(commandProfileNameSchema, commandMapSchema)
+        .refine((profiles) => Object.keys(profiles).length <= 16, "A catalogue may declare at most 16 profiles")
+        .optional()
 });
 
 export type CommandDefinition = z.infer<typeof commandDefinitionSchema>;
@@ -561,6 +569,31 @@ interface CommandDefinitionShape {
     readonly exactlyOneOf?: readonly string[] | undefined;
 }
 export type CommandCatalogue = z.infer<typeof commandCatalogueSchema>;
+
+/**
+Resolve the effective command definitions for an optional named profile by
+merging universal top-level commands with the reviewed profile overlay.
+*/
+export function resolveProfileCommands(catalogue: CommandCatalogue, profile?: string | null): Readonly<Record<string, CommandDefinition>> {
+    if (profile === undefined || profile === null) {
+        return catalogue.commands;
+    }
+    const normalized = profile.trim();
+    if (!normalized) {
+        return catalogue.commands;
+    }
+    const overlay = catalogue.profiles?.[normalized];
+    if (!overlay) {
+        if (normalized === "none") {
+            return catalogue.commands;
+        }
+        throw new CommandCatalogueError(`Command profile "${normalized}" is not approved in the catalogue.`, "UNKNOWN_PROFILE");
+    }
+    return {
+        ...catalogue.commands,
+        ...overlay
+    };
+}
 
 /**
 Whether a command needs the approved package-registry boundary.

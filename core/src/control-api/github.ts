@@ -164,7 +164,7 @@ export const controlApiGithubRepositoryScheduleSchema = z
     the workspace has no entry in `weights.json`.
     */
         weight: z.number().nullable(),
-        eligibility: z.enum(["eligible", "disabled_workspace", "disabled_zero_weight", "missing_policy", "no_eligible_candidates"]),
+        eligibility: z.enum(["eligible", "disabled_workspace", "disabled_zero_weight", "missing_policy", "no_eligible_candidates", "local_only"]),
         eligibilityReason: z.string(),
         /**
     Relative weighted selection share across eligible repositories on active

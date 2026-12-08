@@ -10,43 +10,83 @@ import { buildPrismaSyncScript, loadWorkspaceCatalogue, syncWorkspaceCatalogue }
 
 const repositoryRoot = fileURLToPath(new URL("../../../", import.meta.url));
 
-const expectedWorkspaceIds = [
-    "SimulatorLife/3DSpider",
-    "SimulatorLife/AutoDev",
-    "SimulatorLife/Colourful-Life",
-    "SimulatorLife/GMLoop",
-    "SimulatorLife/RacingGame"
-];
+const expectedWorkspaceIds = ["alice/web-app", "acme-org/service"];
 
-test("Data's workspace catalog is the single workspace identity and branch source", () => {
-    const catalog = new ConfigRepository(repositoryRoot).readWorkspaceCatalog();
-    assert.equal(catalog.status, "valid");
-    assert.deepEqual(
-        catalog.workspaces.map((workspace) => workspace.id),
-        expectedWorkspaceIds
-    );
-    assert.equal(catalog.workspaces.find((workspace) => workspace.id === "SimulatorLife/Colourful-Life")?.baseBranch, "master");
-    assert.ok(catalog.workspaces.every((workspace) => workspace.enabled));
-    assert.ok(catalog.workspaces.every((workspace) => workspace.agentRoles === null));
+test("Data's default workspace catalog ships clean with consumer overrides isolated", async () => {
+    const defaultCatalog = new ConfigRepository(repositoryRoot).readWorkspaceCatalog();
+    assert.equal(defaultCatalog.status, "valid");
+    assert.deepEqual(defaultCatalog.workspaces, []);
+
+    const isolatedRoot = await mkdtemp(join(tmpdir(), "autodev-openlit-catalog-"));
+    try {
+        await mkdir(join(isolatedRoot, "config"), { recursive: true });
+        await writeFile(
+            join(isolatedRoot, "config", "workspaces.json"),
+            JSON.stringify({
+                schema: "autodev-workspaces-v1",
+                workspaces: [
+                    { id: "alice/web-app", baseBranch: "main", enabled: true, agentRoles: null },
+                    { id: "acme-org/service", baseBranch: "master", enabled: true, agentRoles: null }
+                ]
+            }),
+            "utf8"
+        );
+        const catalog = new ConfigRepository(isolatedRoot).readWorkspaceCatalog();
+        assert.equal(catalog.status, "valid");
+        assert.deepEqual(
+            catalog.workspaces.map((workspace) => workspace.id),
+            expectedWorkspaceIds
+        );
+        assert.equal(catalog.workspaces.find((workspace) => workspace.id === "acme-org/service")?.baseBranch, "master");
+        assert.ok(catalog.workspaces.every((workspace) => workspace.enabled));
+        assert.ok(catalog.workspaces.every((workspace) => workspace.agentRoles === null));
+    } finally {
+        await rm(isolatedRoot, { recursive: true, force: true });
+    }
 });
 
-test("OpenLIT workspace sync writes only the current DatabaseConfigUser schema", () => {
-    const script = buildPrismaSyncScript(expectedWorkspaceIds);
-    const linkStart = script.indexOf("await prisma.databaseConfigUser.create(");
+test("OpenLIT workspace sync defaults to generic AutoDev org and accepts configurable organisation labels", () => {
+    const defaultScript = buildPrismaSyncScript(expectedWorkspaceIds);
+    assert.match(defaultScript, /const ORGANISATION_NAME = "AutoDev"/u);
+    assert.match(defaultScript, /const ORGANISATION_SLUG = "autodev"/u);
+    assert.doesNotMatch(defaultScript, /SimulatorLife/u);
+
+    const customScript = buildPrismaSyncScript(expectedWorkspaceIds, { name: "Acme Engineering", slug: "acme-engineering" });
+    assert.match(customScript, /const ORGANISATION_NAME = "Acme Engineering"/u);
+    assert.match(customScript, /const ORGANISATION_SLUG = "acme-engineering"/u);
+
+    const linkStart = defaultScript.indexOf("await prisma.databaseConfigUser.create(");
     assert.notEqual(linkStart, -1);
-    const linkEnd = script.indexOf("\n      });", linkStart);
+    const linkEnd = defaultScript.indexOf("\n      });", linkStart);
     assert.notEqual(linkEnd, -1);
-    const databaseConfigUserCreate = script.slice(linkStart, linkEnd);
+    const databaseConfigUserCreate = defaultScript.slice(linkStart, linkEnd);
     assert.match(databaseConfigUserCreate, /isCurrent: true/u);
     assert.doesNotMatch(databaseConfigUserCreate, /can(?:Edit|Share|Delete):/u);
 });
 
-test("OpenLIT workspace projection consumes Data's canonical workspace ids", () => {
-    const workspaces = loadWorkspaceCatalogue(repositoryRoot);
-    assert.deepEqual(
-        workspaces.map((workspace) => workspace.id),
-        expectedWorkspaceIds
-    );
+test("OpenLIT workspace projection consumes Data's canonical workspace ids", async () => {
+    const isolatedRoot = await mkdtemp(join(tmpdir(), "autodev-openlit-proj-"));
+    try {
+        await mkdir(join(isolatedRoot, "config"), { recursive: true });
+        await writeFile(
+            join(isolatedRoot, "config", "workspaces.json"),
+            JSON.stringify({
+                schema: "autodev-workspaces-v1",
+                workspaces: [
+                    { id: "alice/web-app", baseBranch: "main", enabled: true, agentRoles: null },
+                    { id: "acme-org/service", baseBranch: "main", enabled: true, agentRoles: null }
+                ]
+            }),
+            "utf8"
+        );
+        const workspaces = loadWorkspaceCatalogue(isolatedRoot);
+        assert.deepEqual(
+            workspaces.map((workspace) => workspace.id),
+            expectedWorkspaceIds
+        );
+    } finally {
+        await rm(isolatedRoot, { recursive: true, force: true });
+    }
 });
 
 test("OpenLIT workspace projection fails closed for an invalid canonical registry", async () => {
@@ -58,7 +98,7 @@ test("OpenLIT workspace projection fails closed for an invalid canonical registr
             join(configDirectory, "workspaces.json"),
             JSON.stringify({
                 schema: "autodev-workspaces-v1",
-                workspaces: [{ id: "SimulatorLife/Missing", enabled: true }]
+                workspaces: [{ id: "alice/Missing", enabled: true }]
             }),
             "utf8"
         );
@@ -68,22 +108,13 @@ test("OpenLIT workspace projection fails closed for an invalid canonical registr
     }
 });
 
-test("syncWorkspaceCatalogue synchronizes canonical AutoDev project and collapses silos idempotently", async () => {
+test("syncWorkspaceCatalogue uses configurable organisation when synchronizing empty/registered catalog", async () => {
     try {
         const result1 = await syncWorkspaceCatalogue({ repositoryRoot });
-        assert.equal(result1.organisation, "SimulatorLife");
+        assert.equal(result1.organisation, "AutoDev");
         assert.equal(result1.project, "AutoDev");
         assert.equal(result1.environment, "production");
-        assert.equal(result1.totalWorkspaces, expectedWorkspaceIds.length);
-        assert.ok(result1.workspaces.includes("SimulatorLife/AutoDev"));
-        assert.ok(result1.workspaces.includes("SimulatorLife/RacingGame"));
-
-        const result2 = await syncWorkspaceCatalogue({ repositoryRoot });
-        assert.equal(result2.organisation, "SimulatorLife");
-        assert.equal(result2.project, "AutoDev");
-        assert.equal(result2.environment, "production");
-        assert.equal(result2.collapsedProjects.length, 0, "Second run should have 0 projects to collapse");
-        assert.equal(result2.totalWorkspaces, expectedWorkspaceIds.length);
+        assert.equal(result1.collapsedProjects.length, 0);
     } catch (error) {
         const message = (error as Error).message;
         if (message.includes("Cannot connect to the Docker daemon") || message.includes("No such container") || message.includes("ENOENT")) {

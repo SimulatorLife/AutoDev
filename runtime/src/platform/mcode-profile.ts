@@ -62,7 +62,7 @@ import {
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 
-import { arePathsOverlapping, atomicWriteSync } from "@simulatorlife/autodev-data/files";
+import { arePathsOverlapping, atomicWriteSync, parseJsoncObject } from "@simulatorlife/autodev-data/files";
 import { MCODE_MANAGED_REGION } from "@simulatorlife/autodev-runtime/shared/acp-executors";
 import { CANONICAL_TO_MCODE_TOOL_NAMES } from "@simulatorlife/autodev-runtime/shared/tool-names";
 import { parseDocument } from "yaml";
@@ -457,12 +457,19 @@ display names and whether they take a thinking control. Nothing here repeats a
 model name or an endpoint that another document already owns.
 */
 export function renderLatticeProvider(repositoryRoot: string): McodeLatticeProvider | null {
-    const routing = readCanonicalJson(repositoryRoot, path.join("config", "model-routing.json"));
-    const routes = isRecord(routing) && isRecord(routing.routes) ? routing.routes : null;
-    const route = routes && isRecord(routes.lattice) ? routes.lattice : null;
-    if (!route) return null;
-    const baseUrl = typeof route.baseUrl === "string" ? route.baseUrl.trim() : "";
-    const apiKeyEnvironment = typeof route.envKey === "string" ? route.envKey.trim() : "";
+    const providersPath = path.join(repositoryRoot, "config", "providers.jsonc");
+    if (!existsSync(providersPath)) return null;
+    let registry: Record<string, unknown>;
+    try {
+        registry = parseJsoncObject(readFileSync(providersPath, "utf8"), providersPath);
+    } catch {
+        return null;
+    }
+    const providers = isRecord(registry.providers) ? registry.providers : null;
+    const entry = providers && isRecord(providers.lattice) ? providers.lattice : null;
+    if (!entry) return null;
+    const baseUrl = typeof entry.baseUrl === "string" ? entry.baseUrl.trim() : "";
+    const apiKeyEnvironment = typeof entry.envKey === "string" ? entry.envKey.trim() : "";
     if (!baseUrl || !apiKeyEnvironment) return null;
 
     const catalog = readCanonicalJson(repositoryRoot, path.join("config", "catalogs", "lattice-model-catalog.json"));

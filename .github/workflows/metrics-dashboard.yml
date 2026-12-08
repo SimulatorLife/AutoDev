@@ -23,7 +23,7 @@ concurrency:
 
 jobs:
   aggregate:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.AUTODEV_RUNNER_LABEL || 'ubuntu-latest' }}
     steps:
       - name: Checkout AutoDev policy
         uses: actions/checkout@v6
@@ -47,11 +47,11 @@ jobs:
             const { collectMetrics, renderDashboard } = await import(
               pathToFileURL(path.join(process.env.GITHUB_WORKSPACE, 'runtime', 'src', 'telemetry', 'github-metrics.ts')).href
             );
-            const { loadWorkspaceCatalog } = await import(
+            const { loadWorkspaceCatalog, isGithubCatalogEntry } = await import(
               pathToFileURL(path.join(process.env.GITHUB_WORKSPACE, 'data', 'src', 'config', 'workspace-catalog.ts')).href
             );
             const catalog = loadWorkspaceCatalog(path.join(process.env.GITHUB_WORKSPACE, 'config/workspaces.json'));
-            const repositories = catalog.list.map((workspace) => workspace.id);
+            const repositories = catalog.list.filter((workspace) => isGithubCatalogEntry(workspace)).map((workspace) => workspace.id);
             const metrics = await collectMetrics({
               github,
               owner: context.repo.owner,

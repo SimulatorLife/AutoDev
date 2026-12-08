@@ -450,7 +450,7 @@ export class SharedRouterStateServer {
                 // assignments, quota evidence, and request-outcome cooldowns. No
                 // worker snapshot or client-selected model can race the reservation.
                 const policy = this.admissionPolicy();
-                if (policy.tierForRole(role) === null) throw new Error("Unknown specialized allocation role.");
+                if (policy.scopeForRole(role) === null) throw new Error("Unknown specialized allocation role.");
                 const candidate = policy.selectSessionCandidate(role as string, {
                     pinned: null,
                     excluded: NO_EXCLUDED_CANDIDATES,

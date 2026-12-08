@@ -48,6 +48,10 @@ export const WORKSPACE_CATALOG_SCHEMA = "autodev-workspaces-v1";
 The identity form a workspace key takes: an owner and a name.
 */
 export const WORKSPACE_ID_PATTERN = /^[^/\s]+\/[^/\s]+$/u;
+export const WORKSPACE_PROFILE_PATTERN = /^[a-z0-9][a-z0-9-]*$/u;
+
+export type WorkspaceCatalogKind = "github" | "local";
+export type WorkspaceCatalogVisibility = "public" | "private" | "local";
 
 /**
 One workspace as the catalog declares it.
@@ -60,6 +64,15 @@ export interface WorkspaceCatalogEntry {
   Null means the workspace declares no role scope.
   */
     readonly agentRoles: readonly string[] | null;
+    readonly kind?: WorkspaceCatalogKind;
+    readonly localPath?: string;
+    readonly commandProfile?: string;
+    readonly validationProfile?: string;
+    readonly visibility?: WorkspaceCatalogVisibility;
+}
+
+export function isGithubCatalogEntry(workspace: Pick<WorkspaceCatalogEntry, "kind">): boolean {
+    return (workspace.kind ?? "github") === "github";
 }
 
 /**
@@ -120,6 +133,36 @@ Every fault is named, because a catalog that is refused is a file an
 operator has to fix, and "the catalog is invalid" does not say which entry
 or which field.
 */
+const VALID_KINDS = new Set<WorkspaceCatalogKind>(["github", "local"]);
+const VALID_VISIBILITIES = new Set<WorkspaceCatalogVisibility>(["public", "private", "local"]);
+
+function hasControlChar(value: string): boolean {
+    for (let index = 0; index < value.length; index += 1) {
+        const code = value.charCodeAt(index);
+        if (code === 0x7f || code < 0x20) return true;
+    }
+    return false;
+}
+
+function readProfile(raw: unknown, id: string, fieldName: string): string {
+    const trimmed = typeof raw === "string" ? raw.trim() : "";
+    if (!WORKSPACE_PROFILE_PATTERN.test(trimmed)) {
+        throw new WorkspaceCatalogError(`Workspace ${id} has invalid ${fieldName}.`);
+    }
+    return trimmed;
+}
+
+function readLocalPath(raw: unknown, id: string): string {
+    if (typeof raw !== "string") {
+        throw new WorkspaceCatalogError(`Workspace ${id} has invalid localPath.`);
+    }
+    const trimmed = raw.trim();
+    if (!trimmed || !path.isAbsolute(trimmed) || hasControlChar(trimmed)) {
+        throw new WorkspaceCatalogError(`Workspace ${id} localPath must be a valid absolute path.`);
+    }
+    return path.resolve(trimmed);
+}
+
 function readWorkspaceEntry(value: unknown): WorkspaceCatalogEntry {
     if (!isPlainRecord(value)) {
         throw new WorkspaceCatalogError("Workspace catalog contains an entry that is not a workspace.");
@@ -136,7 +179,31 @@ function readWorkspaceEntry(value: unknown): WorkspaceCatalogEntry {
         throw new WorkspaceCatalogError(`Workspace ${id} has no base branch.`);
     }
     const agentRoles = readAgentRoles(value.agentRoles, id);
-    return { id, baseBranch, enabled: value.enabled, agentRoles };
+    const kind = value.kind as WorkspaceCatalogKind | undefined;
+    if (kind !== undefined && !VALID_KINDS.has(kind)) {
+        throw new WorkspaceCatalogError(`Workspace ${id} has invalid kind.`);
+    }
+    const localPath = value.localPath === undefined ? undefined : readLocalPath(value.localPath, id);
+    const commandProfile = value.commandProfile === undefined ? undefined : readProfile(value.commandProfile, id, "commandProfile");
+    const validationProfile = value.validationProfile === undefined ? undefined : readProfile(value.validationProfile, id, "validationProfile");
+    const visibility = value.visibility as WorkspaceCatalogVisibility | undefined;
+    if (visibility !== undefined && !VALID_VISIBILITIES.has(visibility)) {
+        throw new WorkspaceCatalogError(`Workspace ${id} has invalid visibility.`);
+    }
+    if (kind === "local" && (visibility === "public" || visibility === "private")) {
+        throw new WorkspaceCatalogError(`Workspace ${id} cannot combine local kind with ${visibility} visibility.`);
+    }
+    return {
+        id,
+        baseBranch,
+        enabled: value.enabled,
+        agentRoles,
+        ...(kind !== undefined && { kind }),
+        ...(localPath !== undefined && { localPath }),
+        ...(commandProfile !== undefined && { commandProfile }),
+        ...(validationProfile !== undefined && { validationProfile }),
+        ...(visibility !== undefined && { visibility })
+    };
 }
 
 /**
@@ -698,6 +765,12 @@ export function resolveTarget(
             reason: `target_repository is disabled in the canonical workspace catalog: ${repositoryId}`
         };
     }
+    if (!isGithubCatalogEntry(workspace)) {
+        return {
+            ok: false,
+            reason: `target_repository is local-only and excluded from GitHub workflows: ${repositoryId}`
+        };
+    }
     const { baseBranch, agentRole } = options;
     if (typeof baseBranch === "string" && baseBranch.length > 0 && workspace.baseBranch !== baseBranch) {
         return {
@@ -745,14 +818,114 @@ export function resolvePrompt(
             reason: `prompt_repository is not enabled in the canonical workspace catalog: ${repositoryId}`
         };
     }
+    if (!isGithubCatalogEntry(workspace)) {
+        return {
+            ok: false,
+            reason: `prompt_repository is local-only and cannot host GitHub prompts: ${repositoryId}`
+        };
+    }
     return { ok: true, workspace };
 }
 
 /**
-The ids of the workspaces a scheduled run may dispatch to.
+The ids of the GitHub workspaces a scheduled run may dispatch to.
 */
 export function listEnabled(catalog: WorkspaceCatalog): readonly string[] {
-    return catalog.list.filter((workspace) => workspace.enabled).map((workspace) => workspace.id);
+    return catalog.list.filter((workspace) => workspace.enabled && isGithubCatalogEntry(workspace)).map((workspace) => workspace.id);
+}
+
+/**
+Initialize an empty workspace catalog file when absent without overwriting existing entries.
+*/
+export function ensureWorkspaceCatalogFile(catalogPath: string): {
+    readonly path: string;
+    readonly created: boolean;
+    readonly revision: string;
+} {
+    const absolute = path.resolve(catalogPath);
+    if (!existsSync(absolute)) {
+        const empty = `${JSON.stringify({ schema: WORKSPACE_CATALOG_SCHEMA, workspaces: [] }, null, 2)}\n`;
+        atomicWriteSync(absolute, empty, { mode: 0o644 });
+        return {
+            path: absolute,
+            created: true,
+            revision: workspaceCatalogRevision(readFileSync(absolute))
+        };
+    }
+    const read = loadCatalogFile(absolute);
+    if (!read.ok) {
+        throw new WorkspaceCatalogValidationError(read.reason);
+    }
+    return {
+        path: absolute,
+        created: false,
+        revision: read.revision
+    };
+}
+
+/**
+Add or replace one validated workspace entry in a catalog file atomically.
+*/
+export function upsertWorkspaceCatalogEntry(
+    catalogPath: string,
+    entryInput: WorkspaceCatalogEntry
+): { readonly path: string; readonly workspace: WorkspaceCatalogEntry; readonly created: boolean; readonly revision: string } {
+    const absolute = path.resolve(catalogPath);
+    ensureWorkspaceCatalogFile(absolute);
+    const bytes = readCatalogBytes(absolute);
+    const document = readCatalogDocument(bytes);
+    const normalized = readWorkspaceEntry(entryInput);
+    const rawEntries = [...(document.workspaces as unknown[])];
+    const index = rawEntries.findIndex(
+        (candidate) => isPlainRecord(candidate) && typeof candidate.id === "string" && candidate.id.trim() === normalized.id
+    );
+    const isCreated = index === -1;
+    if (isCreated) {
+        rawEntries.push(normalized);
+    } else {
+        rawEntries[index] = normalized;
+    }
+    const nextDocument = { ...document, workspaces: rawEntries };
+    parseWorkspaceCatalog(nextDocument);
+    replaceCatalogFile(absolute, `${JSON.stringify(nextDocument, null, 2)}\n`);
+    return {
+        path: absolute,
+        workspace: normalized,
+        created: isCreated,
+        revision: workspaceCatalogRevision(readFileSync(absolute))
+    };
+}
+
+/**
+Remove one workspace entry from a catalog file atomically.
+*/
+export function removeWorkspaceCatalogEntry(
+    catalogPath: string,
+    workspaceId: string
+): { readonly path: string; readonly removed: boolean; readonly revision: string } {
+    const absolute = path.resolve(catalogPath);
+    const bytes = readCatalogBytes(absolute);
+    const document = readCatalogDocument(bytes);
+    const targetId = workspaceId.trim();
+    const rawEntries = document.workspaces as unknown[];
+    const filtered = rawEntries.filter(
+        (candidate) => !isPlainRecord(candidate) || typeof candidate.id !== "string" || candidate.id.trim() !== targetId
+    );
+    if (filtered.length === rawEntries.length) {
+        return {
+            path: absolute,
+            removed: false,
+            revision: workspaceCatalogRevision(bytes)
+        };
+    }
+    const nextDocument = { ...document, workspaces: filtered };
+    parseWorkspaceCatalog(nextDocument);
+    replaceCatalogFile(absolute, `${JSON.stringify(nextDocument, null, 2)}\n`);
+    return {
+        path: absolute,
+        removed: true,
+        revision: workspaceCatalogRevision(readFileSync(absolute))
+    };
 }
 
 function parseCliOptions(tokens: readonly string[]): {

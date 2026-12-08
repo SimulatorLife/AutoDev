@@ -3,7 +3,6 @@ import test from "node:test";
 
 import { classifyProviderFailure, type RouterEvent, RouterEventRecorder } from "@simulatorlife/autodev-runtime/router/events";
 import { activitySubjectFor } from "@simulatorlife/autodev-runtime/router/proxy";
-import { CONFIGURED_SMART_MODEL } from "@simulatorlife/autodev-runtime/router/routing-state";
 import { UsageTracker } from "@simulatorlife/autodev-runtime/router/usage";
 
 test("classifyProviderFailure accurately classifies status codes and error bodies", () => {
@@ -150,9 +149,9 @@ test("RouterEventRecorder derives an orchestrator role from an orchestrator orig
     const roleless = recorder.record({
         phase: "selected",
         requestId: "req-codex",
-        requestedModel: CONFIGURED_SMART_MODEL,
+        requestedModel: "gpt-6-sol",
         provider: "codex",
-        model: CONFIGURED_SMART_MODEL
+        model: "gpt-6-sol"
     });
     assert.equal(roleless.role, null);
     assert.equal(roleless.origin, "direct");

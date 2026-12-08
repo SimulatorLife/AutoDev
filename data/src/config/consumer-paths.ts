@@ -1,0 +1,91 @@
+import { existsSync } from "node:fs";
+import { homedir } from "node:os";
+import path from "node:path";
+
+/**
+Resolve AutoDev's persistent state home (`$AUTODEV_HOME`, legacy `$CODEX_HOME`, else `~/.autodev`).
+*/
+export function resolveAutodevStateHome(environment: NodeJS.ProcessEnv = process.env, home: string = environment.HOME?.trim() || homedir()): string {
+    return environment.AUTODEV_HOME?.trim() || environment.CODEX_HOME?.trim() || path.join(home, ".autodev");
+}
+
+/**
+Resolve the persistent consumer configuration directory (`<stateHome>/config`).
+*/
+export function resolveAutodevConfigDirectory(
+    environment: NodeJS.ProcessEnv = process.env,
+    home: string = environment.HOME?.trim() || homedir()
+): string {
+    const explicit = environment.AUTODEV_CONFIG_DIR?.trim();
+    if (explicit) return path.resolve(explicit);
+    return path.join(resolveAutodevStateHome(environment, home), "config");
+}
+
+export function consumerConfigFilePath(environment: NodeJS.ProcessEnv = process.env, home: string = environment.HOME?.trim() || homedir()): string {
+    const explicit = environment.AUTODEV_CONSUMER_CONFIG_FILE?.trim();
+    if (explicit) return path.resolve(explicit);
+    return path.join(resolveAutodevConfigDirectory(environment, home), "consumer.json");
+}
+
+export function writableWorkspaceCatalogFilePath(
+    environment: NodeJS.ProcessEnv = process.env,
+    home: string = environment.HOME?.trim() || homedir()
+): string {
+    const explicit = environment.AUTODEV_WORKSPACES_FILE?.trim();
+    if (explicit) return path.resolve(explicit);
+    return path.join(resolveAutodevConfigDirectory(environment, home), "workspaces.json");
+}
+
+export function resolveWorkspaceCatalogFilePath(
+    repositoryRoot: string,
+    environment: NodeJS.ProcessEnv = process.env,
+    home: string = environment.HOME?.trim() || homedir()
+): string {
+    const explicit = environment.AUTODEV_WORKSPACES_FILE?.trim();
+    if (explicit) return path.resolve(explicit);
+    const consumerPath = path.join(resolveAutodevConfigDirectory(environment, home), "workspaces.json");
+    if (existsSync(consumerPath)) return consumerPath;
+    return path.join(repositoryRoot, "config", "workspaces.json");
+}
+
+export function writableSchedulerPolicyFilePath(
+    environment: NodeJS.ProcessEnv = process.env,
+    home: string = environment.HOME?.trim() || homedir()
+): string {
+    const explicit = environment.AUTODEV_WEIGHTS_FILE?.trim();
+    if (explicit) return path.resolve(explicit);
+    return path.join(resolveAutodevConfigDirectory(environment, home), "weights.json");
+}
+
+export function resolveSchedulerPolicyFilePath(
+    repositoryRoot: string,
+    environment: NodeJS.ProcessEnv = process.env,
+    home: string = environment.HOME?.trim() || homedir()
+): string {
+    const explicit = environment.AUTODEV_WEIGHTS_FILE?.trim();
+    if (explicit) return path.resolve(explicit);
+    const consumerPath = path.join(resolveAutodevConfigDirectory(environment, home), "weights.json");
+    if (existsSync(consumerPath)) return consumerPath;
+    return path.join(repositoryRoot, ".github", "workflows", "weights.json");
+}
+
+export function writableValidationProfilesFilePath(
+    environment: NodeJS.ProcessEnv = process.env,
+    home: string = environment.HOME?.trim() || homedir()
+): string {
+    const explicit = environment.AUTODEV_VALIDATION_PROFILES_FILE?.trim();
+    if (explicit) return path.resolve(explicit);
+    return path.join(resolveAutodevConfigDirectory(environment, home), "validation-profiles.json");
+}
+
+export function resolveValidationProfilesFilePath(
+    repositoryRoot: string,
+    environment: NodeJS.ProcessEnv = process.env,
+    home: string = environment.HOME?.trim() || homedir()
+): string {
+    const explicit = environment.AUTODEV_VALIDATION_PROFILES_FILE?.trim();
+    if (explicit) return path.resolve(explicit);
+    const consumerPath = path.join(resolveAutodevConfigDirectory(environment, home), "validation-profiles.json");
+    if (existsSync(consumerPath)) return consumerPath;
+    return path.join(repositoryRoot, ".github", "ci", "validation-profiles.json");
+}

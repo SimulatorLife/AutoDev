@@ -4,7 +4,8 @@ import { join } from "node:path";
 import test from "node:test";
 
 import { codexHookTrustEntries } from "@simulatorlife/autodev-runtime/platform/hook-trust";
-import { didReconcileStaleOrchestratorState, isHookTrustValid, syncHookTrust } from "@simulatorlife/autodev-runtime/platform/install-materializer";
+import { isHookTrustValid, syncHookTrust } from "@simulatorlife/autodev-runtime/platform/install-materializer";
+import { migrateLegacyRoutingConfig } from "@simulatorlife/autodev-runtime/router";
 
 import { withTemporaryDirectory } from "../support/test-helpers.ts";
 
@@ -219,10 +220,11 @@ test("isHookTrustValid fails when the hook definition Codex is given has changed
         assert.equal(isHookTrustValid(configPath, codexHome, repositoryRoot), false);
     }));
 
-test("didReconcileStaleOrchestratorState upgrades legacy degraded orchestrator defaults while keeping operator overrides", () =>
+test("migrateLegacyRoutingConfig preserves existing operator overrides and removes legacy JSON idempotently", () =>
     withTemporaryDirectory((directory) => {
         const codexHome = join(directory, ".codex");
         const statePath = join(codexHome, "codex-router-state.json");
+        const legacyPath = join(codexHome, "codex-model-routing.json");
         mkdirSync(codexHome, { recursive: true });
         writeFileSync(
             statePath,
@@ -236,44 +238,52 @@ test("didReconcileStaleOrchestratorState upgrades legacy degraded orchestrator d
                             reasoningEffort: "medium"
                         }
                     },
-                    "antigravity-claude-gpt": {
-                        orchestrator: {
-                            priority: 2,
-                            model: "claude-opus-5-5-medium",
-                            reasoningEffort: "high"
-                        }
-                    },
-                    "antigravity-gemini": {
-                        orchestrator: { priority: 3, model: null }
-                    },
                     copilot: {
                         orchestrator: { priority: "disabled", model: "copilot" }
                     }
                 }
             })
         );
+        writeFileSync(
+            legacyPath,
+            JSON.stringify({
+                providerGroups: {
+                    orchestrator: [["codex"], ["claude"]],
+                    default: [["claude"], ["codex"]]
+                },
+                providers: {
+                    codex: { models: { orchestrator: "gpt-6-luna", default: "gpt-6-luna" } },
+                    claude: { models: { orchestrator: "claude-sonnet-5-5", default: "sonnet" } }
+                },
+                orchestrator: { alias: "autodev/orchestrator", tier: "orchestrator", reasoningEffort: { claude: "high", codex: "high" } },
+                roles: { default: { tier: "default" } }
+            })
+        );
 
-        assert.equal(didReconcileStaleOrchestratorState(codexHome), true);
+        const first = migrateLegacyRoutingConfig(codexHome);
+        assert.equal(first.migrated, true);
+        assert.equal(first.removedLegacyFile, true);
         const updated = JSON.parse(readFileSync(statePath, "utf8")) as {
             roleAssignments: Record<string, Record<string, unknown>>;
         };
+        // Existing operator overrides in runtime state are preserved, never overwritten.
         assert.deepEqual(updated.roleAssignments.claude?.orchestrator, {
             priority: 2,
             model: "claude-opus-5-5",
-            reasoningEffort: "high"
-        });
-        assert.deepEqual(updated.roleAssignments["antigravity-claude-gpt"]?.orchestrator, {
-            priority: 2,
-            model: "claude-opus-5-5-high",
-            reasoningEffort: "high"
-        });
-        assert.deepEqual(updated.roleAssignments["antigravity-gemini"]?.orchestrator, {
-            priority: 3,
-            model: null
+            reasoningEffort: "medium"
         });
         assert.deepEqual(updated.roleAssignments.copilot?.orchestrator, {
             priority: "disabled",
             model: "copilot"
         });
-        assert.equal(didReconcileStaleOrchestratorState(codexHome), false);
+        // Missing slots from the customized legacy file are imported.
+        assert.deepEqual(updated.roleAssignments.codex?.orchestrator, {
+            priority: 1,
+            model: "gpt-6-luna",
+            reasoningEffort: "high"
+        });
+        // Re-running is an idempotent no-op.
+        const second = migrateLegacyRoutingConfig(codexHome);
+        assert.equal(second.migrated, false);
+        assert.equal(second.reason, "no_legacy_file");
     }));

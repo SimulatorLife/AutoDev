@@ -362,6 +362,9 @@ function eligibilityBadge(entry: ControlApiGithubRepositorySchedule): React.JSX.
         case "disabled_zero_weight": {
             return React.createElement(StatusBadge, { status: "disabled", label: "Disabled (weight 0)" });
         }
+        case "local_only": {
+            return React.createElement(StatusBadge, { status: "disabled", label: "Local only" });
+        }
         case "missing_policy": {
             return React.createElement(StatusBadge, { status: "unavailable", label: "Missing policy" });
         }

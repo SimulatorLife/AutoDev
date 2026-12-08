@@ -770,7 +770,7 @@ export class ProviderModelDiscoveryService {
                     routeability: ROUTING_POLICY.modelRouteability(provider, id)
                 }));
                 persistedProviderModels.delete(provider);
-                ROUTING_POLICY.setDiscoveredProviderModels(provider, models);
+                ROUTING_POLICY.setDiscoveredProviderModels(provider, models, { status: "declared" });
                 this.states.set(provider, {
                     status: "declared",
                     source: COPILOT_MODEL_DECLARATION_SOURCE,
@@ -781,7 +781,7 @@ export class ProviderModelDiscoveryService {
             const adapter = this.adapters[provider];
             if (!adapter) {
                 persistedProviderModels.delete(provider);
-                ROUTING_POLICY.setDiscoveredProviderModels(provider, []);
+                ROUTING_POLICY.setDiscoveredProviderModels(provider, [], { status: "unavailable" });
                 this.states.set(provider, unavailable(null, null, "No machine-readable model discovery adapter is configured for this provider."));
                 continue;
             }
@@ -805,7 +805,7 @@ export class ProviderModelDiscoveryService {
                     reason,
                     models
                 });
-                ROUTING_POLICY.setDiscoveredProviderModels(provider, models);
+                ROUTING_POLICY.setDiscoveredProviderModels(provider, models, { status: "stale" });
                 continue;
             }
             this.states.set(
@@ -818,7 +818,7 @@ export class ProviderModelDiscoveryService {
                         : "Model availability has not been observed yet."
                 )
             );
-            ROUTING_POLICY.setDiscoveredProviderModels(provider, []);
+            ROUTING_POLICY.setDiscoveredProviderModels(provider, [], { status: "unavailable" });
         }
     }
 
@@ -891,7 +891,7 @@ export class ProviderModelDiscoveryService {
                             reason: "The provider listed no models; keeping the last non-empty listing until it lists models again.",
                             models: previousModels
                         });
-                        ROUTING_POLICY.setDiscoveredProviderModels(provider, previousModels);
+                        ROUTING_POLICY.setDiscoveredProviderModels(provider, previousModels, { status: "stale" });
                         this.persistCurrentState(provider);
                         return;
                     }
@@ -905,7 +905,10 @@ export class ProviderModelDiscoveryService {
                         lastAttemptAt: attemptedAt,
                         models
                     });
-                    ROUTING_POLICY.setDiscoveredProviderModels(provider, models, { exhaustive: adapter.exhaustive === true });
+                    ROUTING_POLICY.setDiscoveredProviderModels(provider, models, {
+                        exhaustive: adapter.exhaustive === true,
+                        status: "observed"
+                    });
                     this.persistCurrentState(provider);
                 } catch (error) {
                     if (this.stopped || signal.aborted) return;
@@ -939,11 +942,11 @@ export class ProviderModelDiscoveryService {
                 reason,
                 models: previous.models
             });
-            ROUTING_POLICY.setDiscoveredProviderModels(provider, previous.models);
+            ROUTING_POLICY.setDiscoveredProviderModels(provider, previous.models, { status: "stale" });
             this.persistCurrentState(provider);
         } else {
             this.states.set(provider, unavailable(adapter.source, attemptedAt, reason));
-            ROUTING_POLICY.setDiscoveredProviderModels(provider, []);
+            ROUTING_POLICY.setDiscoveredProviderModels(provider, [], { status: "unavailable" });
         }
     }
 
@@ -986,7 +989,7 @@ export class ProviderModelDiscoveryService {
         this.retryTimer = null;
         this.abortController?.abort();
         for (const provider of this.providerIds()) {
-            ROUTING_POLICY.setDiscoveredProviderModels(provider, []);
+            ROUTING_POLICY.setDiscoveredProviderModels(provider, [], { status: "unavailable" });
         }
     }
 

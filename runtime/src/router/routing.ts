@@ -6,7 +6,6 @@ import {
     type AgentLimitReason,
     type AllocationCandidateVerdict,
     type AllocationRoleVerdict,
-    ANTIGRAVITY_PROVIDERS,
     type ControlApiDiscoveredProviderModel,
     isHardLimitClass,
     isRecord,
@@ -22,25 +21,16 @@ import {
     type RouterAllocationReason,
     type RoutingPolicyState
 } from "@simulatorlife/autodev-core";
+import { parseJsoncObject } from "@simulatorlife/autodev-data/files";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import {
+    declaredDelegatedRoleNames,
     doesProviderDeliverRoleMcp,
     hasRoleContract,
     providerCapabilities,
     roleContract
 } from "@simulatorlife/autodev-runtime/shared/execution-contract";
-import {
-    ANTIGRAVITY_PROVIDER_PATTERNS,
-    CLAUDE_MODEL_PATTERN,
-    CODEX_MODEL_PATTERN,
-    COPILOT_DECLARED_MODEL_IDS,
-    COPILOT_DEFAULT_MODEL,
-    LATTICE_DEFAULT_BASE_URL,
-    LATTICE_MODEL_PATTERN,
-    MINIMAX_MODEL_PATTERN,
-    OPENCLI_CHATGPT_MODEL_PATTERN,
-    OPENCLI_GEMINI_MODEL_PATTERN
-} from "@simulatorlife/autodev-runtime/shared/provider-model-ids";
+import { COPILOT_DECLARED_MODEL_IDS, COPILOT_DEFAULT_MODEL } from "@simulatorlife/autodev-runtime/shared/provider-model-ids";
 import { isKeychainSecretName, resolveManagedSecret } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
@@ -55,29 +45,9 @@ function isProviderRolePriority(value: unknown): value is ProviderRoleAssignment
     return PROVIDER_ROLE_PRIORITIES.has(value);
 }
 
-export const ROLE_NAMES = [
-    "default",
-    "docs-researcher",
-    "browser-tester",
-    "explorer",
-    "github-worker",
-    "worker",
-    "validator",
-    "smart",
-    "playtester",
-    "playtest-analyst"
-] as const;
+export const DEFAULT_ORCHESTRATOR_ALIAS = "autodev/orchestrator";
 
-export interface RawRouteConfig {
-    pattern: string;
-    baseUrl: string;
-    healthUrl?: string;
-    envKey?: string | null;
-    /**
-  Maximum simultaneous requests for this provider; absent means unlimited.
-  */
-    maxConcurrentRequests?: number;
-}
+export type ProviderDiscoveryStatus = "observed" | "declared" | "stale" | "unavailable";
 
 export interface ProviderRoute {
     provider: string;
@@ -99,31 +69,22 @@ export interface ProviderLinksConfig {
     documentation?: string;
 }
 
-export interface ProviderModelsConfig {
-    models: Record<string, string>;
+/**
+One provider's static integration metadata in `config/providers.jsonc`.
+Carries only connection/route metadata and operator links — never static
+models, tiers, priority groups, or reasoning effort assignments.
+*/
+export interface ProviderRegistryEntry {
+    pattern: string;
+    baseUrl: string;
+    healthUrl?: string;
+    envKey?: string | null;
+    maxConcurrentRequests?: number;
     links?: ProviderLinksConfig;
-    [key: string]: unknown;
-}
-
-export interface RoutingRoleConfig {
-    tier: string;
-    [key: string]: unknown;
-}
-
-export interface OrchestratorConfig {
-    alias: string;
-    tier: string;
-    reasoningEffort?: Record<string, string>;
-    [key: string]: unknown;
 }
 
 export interface RoutingConfig {
-    providerGroups: Record<string, string[][]>;
-    routes?: Record<string, RawRouteConfig>;
-    providers: Record<string, ProviderModelsConfig>;
-    roles: Record<string, RoutingRoleConfig>;
-    orchestrator: OrchestratorConfig;
-    [key: string]: unknown;
+    providers: Record<string, ProviderRegistryEntry>;
 }
 
 export interface Candidate extends ProviderRoute {
@@ -285,17 +246,10 @@ export class ManagedTurnAdmissionDenied extends Error {
     }
 }
 
-export interface ConfiguredModel {
-    model: string;
-    provider: string;
-    tiers: string[];
-}
-
 export interface DiscoveredProviderModel extends ControlApiDiscoveredProviderModel {
     readonly provider: string;
 }
 
-const ORCHESTRATOR_ALIAS_PATTERN = /^autodev\/[a-z0-9-]+$/u;
 const AUTODEV_ROLE_PATTERN = /^autodev\/([a-z0-9-]+)$/iu;
 const ROUTING_MODEL_COLLATOR = new Intl.Collator();
 /**
@@ -309,76 +263,6 @@ const PERSISTED_PROVIDER_MODEL_KEY_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\
 export function providerModelKey(provider: string, model: string): string {
     return `${provider}/${model}`;
 }
-
-const DEFAULT_ROUTES: readonly ProviderRoute[] = [
-    {
-        provider: "claude",
-        // Anthropic model ids are lowercase, hyphen-separated: never `claude-opus-5.5`.
-        // The shared pattern also excludes agy's effort-suffixed Claude ids, which
-        // belong to Antigravity -- see provider-model-ids.ts for why the id alone
-        // has to name its provider regardless of route order.
-        pattern: CLAUDE_MODEL_PATTERN,
-        baseUrl: "acp://claude-agent-acp",
-        envKey: null
-    },
-    {
-        provider: "minimax",
-        pattern: MINIMAX_MODEL_PATTERN,
-        baseUrl: "acp://mcode",
-        envKey: "MINIMAX_API_KEY"
-    },
-    {
-        // Lattice's OpenAI-compatible API, served through the same MiniMax
-        // Code executor as MiniMax: the executor holds the Lattice credential
-        // and the Lattice endpoint, so a Lattice turn runs as an ordinary
-        // MiniMax Code session against another provider's models.
-        provider: "lattice",
-        pattern: LATTICE_MODEL_PATTERN,
-        baseUrl: LATTICE_DEFAULT_BASE_URL,
-        envKey: "LATTICE_API_KEY"
-    },
-    // Separate AutoDev routes for the Antigravity model families, all served by
-    // the `agy` ACP executor. quota-axi retains its own `agy` identity in the UI report.
-    ...ANTIGRAVITY_PROVIDERS.map((provider) => ({
-        provider,
-        pattern: ANTIGRAVITY_PROVIDER_PATTERNS[provider],
-        baseUrl: "acp://agy",
-        envKey: null
-    })),
-    {
-        provider: "codex",
-        pattern: CODEX_MODEL_PATTERN,
-        baseUrl: process.env.CODEX_ROUTER_GPT_BASE_URL ?? "https://chatgpt.com/backend-api/codex",
-        envKey: null
-    },
-    {
-        provider: "copilot",
-        pattern: /^copilot$/,
-        baseUrl: "acp://copilot",
-        envKey: null
-    },
-    {
-        // Web chat sites driven through the dedicated browser; both are served by
-        // the one opencli bridge, which runs each site's turns in as many browser
-        // tabs as its route takes concurrent requests. ChatGPT answers in
-        // background tabs; Gemini's model picker does not render in one, so it
-        // keeps a single tab.
-        provider: "opencli-chatgpt",
-        pattern: OPENCLI_CHATGPT_MODEL_PATTERN,
-        baseUrl: "http://127.0.0.1:4004/v1",
-        healthUrl: "http://127.0.0.1:4004/health/liveliness?provider=opencli-chatgpt",
-        envKey: "CODEX_ROUTER_OPENCLI_API_KEY",
-        maxConcurrentRequests: 3
-    },
-    {
-        provider: "opencli-gemini",
-        pattern: OPENCLI_GEMINI_MODEL_PATTERN,
-        baseUrl: "http://127.0.0.1:4004/v1",
-        healthUrl: "http://127.0.0.1:4004/health/liveliness?provider=opencli-gemini",
-        envKey: "CODEX_ROUTER_OPENCLI_API_KEY",
-        maxConcurrentRequests: 1
-    }
-];
 
 function isNonEmptyString(value: unknown): value is string {
     return typeof value === "string" && value.trim().length > 0;
@@ -401,75 +285,12 @@ function readRoleAssignment(value: unknown): ProviderRoleAssignment | null {
     };
 }
 
-interface ProviderModelsEntry {
-    models: Record<string, unknown>;
-    [key: string]: unknown;
-}
-
-function isProviderModelsEntry(value: unknown): value is ProviderModelsEntry {
-    return isRecord(value) && isRecord(value.models);
-}
-
 function rawConfig(value: unknown): Record<string, unknown> {
-    if (!isRecord(value)) throw new Error("Routing config must be an object.");
+    if (!isRecord(value)) throw new Error("Provider registry config must be an object.");
     return value;
 }
 
-function validateTierGroups(providerGroups: Record<string, unknown>, providers: Record<string, unknown>, tier: string): void {
-    const groups = providerGroups[tier];
-    if (!Array.isArray(groups) || groups.length === 0) throw new Error(`Routing config tier ${tier} must define provider groups.`);
-    for (const group of groups) {
-        if (!Array.isArray(group) || group.length === 0 || !group.every(isNonEmptyString)) {
-            throw new Error(`Routing config tier ${tier} contains an invalid provider group.`);
-        }
-        for (const provider of group) {
-            if (!Object.hasOwn(providers, provider)) throw new Error(`Routing config tier ${tier} references unknown provider ${provider}.`);
-        }
-    }
-}
-
-function validateRoutesBlock(routes: unknown, providers: Record<string, unknown>): void {
-    if (routes === undefined) return;
-    if (!isRecord(routes)) throw new Error("Routing config routes must be an object.");
-    for (const provider of Object.keys(providers)) {
-        const route = routes[provider];
-        if (!isRecord(route) || !isNonEmptyString(route.pattern) || !isNonEmptyString(route.baseUrl)) {
-            throw new Error(`Routing config provider ${provider} must define a route with pattern and baseUrl.`);
-        }
-        if (route.healthUrl !== undefined && typeof route.healthUrl !== "string")
-            throw new Error(`Routing config provider ${provider} route healthUrl must be a string.`);
-        if (route.envKey !== undefined && route.envKey !== null && typeof route.envKey !== "string")
-            throw new Error(`Routing config provider ${provider} route envKey must be a string or null.`);
-        if (
-            route.maxConcurrentRequests !== undefined &&
-            (typeof route.maxConcurrentRequests !== "number" || !Number.isSafeInteger(route.maxConcurrentRequests) || route.maxConcurrentRequests < 1)
-        )
-            throw new Error(`Routing config provider ${provider} route maxConcurrentRequests must be a positive integer.`);
-    }
-}
-
-/**
-Validate each configured model against its provider's route. Providers can
-serve the same model ID, so another provider's matcher cannot decide which
-configuration entries are valid.
-*/
-function validateProviderModelRoutes(routesInput: unknown, providers: Record<string, ProviderModelsEntry>): void {
-    const routes = new Map<string, RegExp>(
-        isRecord(routesInput)
-            ? Object.entries(routesInput).map(([provider, route]) => [provider, new RegExp(String((route as Record<string, unknown>).pattern))])
-            : DEFAULT_ROUTES.map((route) => [route.provider, route.pattern])
-    );
-    for (const [provider, { models }] of Object.entries(providers)) {
-        // A provider without a route cannot be selected.
-        const pattern = routes.get(provider);
-        if (!pattern) continue;
-        for (const [tier, model] of Object.entries(models)) {
-            if (!isNonEmptyString(model)) throw new Error(`Routing config provider ${provider} ${tier} model must be a non-empty string.`);
-            if (!canRouteModel(provider, pattern, model.trim()))
-                throw new Error(`Routing config provider ${provider} ${tier} model "${model}" does not match its provider route.`);
-        }
-    }
-}
+const FORBIDDEN_STATIC_REGISTRY_KEYS = ["providerGroups", "roles", "orchestrator", "routes"] as const;
 
 function canRouteModel(provider: string, pattern: RegExp, model: string): boolean {
     // Named Copilot models run over ACP. The route's bare alias identifies
@@ -493,100 +314,100 @@ function isHttpsUrl(value: unknown): boolean {
 
 function validateProviderLinks(provider: string, links: unknown): void {
     if (links === undefined) return;
-    if (!isRecord(links)) throw new Error(`Routing config provider ${provider} links must be an object.`);
+    if (!isRecord(links)) throw new Error(`Provider registry entry '${provider}' links must be an object.`);
     for (const [key, value] of Object.entries(links)) {
         if (!(PROVIDER_LINK_KINDS as readonly string[]).includes(key))
-            throw new Error(`Routing config provider ${provider} has unknown link ${key}.`);
-        if (!isHttpsUrl(value)) throw new Error(`Routing config provider ${provider} link ${key} must be an https URL.`);
+            throw new Error(`Provider registry entry '${provider}' has unknown link '${key}'.`);
+        if (!isHttpsUrl(value)) throw new Error(`Provider registry entry '${provider}' link '${key}' must be an https URL.`);
     }
 }
 
-function validateProvidersBlock(providers: Record<string, unknown>): Record<string, ProviderModelsEntry> {
-    const validated: Record<string, ProviderModelsEntry> = {};
-    for (const [provider, info] of Object.entries(providers)) {
-        if (!isProviderModelsEntry(info)) throw new Error(`Routing config provider ${provider} must define a models object.`);
-        if (!isNonEmptyString(info.models.default)) throw new Error(`Routing config provider ${provider} must define a default model.`);
-        validateProviderLinks(provider, info.links);
-        validated[provider] = info;
+function validateProvidersBlock(providers: Record<string, unknown>): Record<string, ProviderRegistryEntry> {
+    const entries = Object.entries(providers);
+    if (entries.length === 0) throw new Error("Provider registry must define at least one provider.");
+    const validated: Record<string, ProviderRegistryEntry> = {};
+    for (const [provider, rawEntry] of entries) {
+        if (!isRecord(rawEntry)) throw new Error(`Provider registry entry '${provider}' must be an object.`);
+        if ("models" in rawEntry) {
+            throw new Error(`Provider registry entry '${provider}' must not define static models; models are discovered automatically.`);
+        }
+        if (!isNonEmptyString(rawEntry.pattern) || !isNonEmptyString(rawEntry.baseUrl)) {
+            throw new Error(`Provider registry entry '${provider}' must define pattern and baseUrl.`);
+        }
+        try {
+            new RegExp(rawEntry.pattern);
+        } catch {
+            throw new Error(`Provider registry entry '${provider}' has an invalid pattern regex.`);
+        }
+        if (rawEntry.healthUrl !== undefined && typeof rawEntry.healthUrl !== "string") {
+            throw new Error(`Provider registry entry '${provider}' healthUrl must be a string.`);
+        }
+        if (rawEntry.envKey !== undefined && rawEntry.envKey !== null && typeof rawEntry.envKey !== "string") {
+            throw new Error(`Provider registry entry '${provider}' envKey must be a string or null.`);
+        }
+        if (
+            rawEntry.maxConcurrentRequests !== undefined &&
+            (typeof rawEntry.maxConcurrentRequests !== "number" ||
+                !Number.isSafeInteger(rawEntry.maxConcurrentRequests) ||
+                rawEntry.maxConcurrentRequests < 1)
+        ) {
+            throw new Error(`Provider registry entry '${provider}' maxConcurrentRequests must be a positive integer.`);
+        }
+        validateProviderLinks(provider, rawEntry.links);
+        validated[provider] = {
+            pattern: rawEntry.pattern,
+            baseUrl: rawEntry.baseUrl,
+            ...(rawEntry.healthUrl !== undefined && { healthUrl: rawEntry.healthUrl }),
+            ...(rawEntry.envKey !== undefined && { envKey: rawEntry.envKey }),
+            ...(rawEntry.maxConcurrentRequests !== undefined && { maxConcurrentRequests: rawEntry.maxConcurrentRequests }),
+            ...(rawEntry.links !== undefined && { links: rawEntry.links as ProviderLinksConfig })
+        };
     }
     return validated;
 }
 
-function validateRolesBlock(providerGroups: Record<string, unknown>, providers: Record<string, unknown>, roles: Record<string, unknown>): void {
-    for (const role of ROLE_NAMES) {
-        const roleConfig = roles[role];
-        if (!isRecord(roleConfig) || !isNonEmptyString(roleConfig.tier)) throw new Error(`Routing config role ${role} must define a tier.`);
-        validateTierGroups(providerGroups, providers, roleConfig.tier);
-    }
-}
-
-function validateOrchestratorBlock(
-    providerGroups: Record<string, unknown>,
-    providers: Record<string, unknown>,
-    orchestrator: Record<string, unknown>
-): void {
-    if (!isNonEmptyString(orchestrator.alias) || !ORCHESTRATOR_ALIAS_PATTERN.test(orchestrator.alias.trim())) {
-        throw new Error("Routing config orchestrator.alias must be an autodev/<name> alias.");
-    }
-    if (!isNonEmptyString(orchestrator.tier)) throw new Error("Routing config orchestrator must define a tier.");
-    validateTierGroups(providerGroups, providers, orchestrator.tier);
-    if (orchestrator.reasoningEffort === undefined) return;
-    if (!isRecord(orchestrator.reasoningEffort))
-        throw new Error("Routing config orchestrator.reasoningEffort must be an object mapping providers to effort strings.");
-    for (const [provider, effort] of Object.entries(orchestrator.reasoningEffort)) {
-        if (!Object.hasOwn(providers, provider))
-            throw new Error(`Routing config orchestrator.reasoningEffort references unknown provider ${provider}.`);
-        if (!isNonEmptyString(effort)) throw new Error(`Routing config orchestrator.reasoningEffort.${provider} must be a non-empty string.`);
-    }
-}
-
 export function validateRoutingConfig(value: unknown): RoutingConfig {
     const config = rawConfig(value);
-    if (!isRecord(config.providerGroups)) throw new Error("Routing config requires providerGroups.");
-    if (!isRecord(config.providers)) throw new Error("Routing config requires providers.");
-    validateRoutesBlock(config.routes, config.providers);
-    if (!isRecord(config.roles)) throw new Error("Routing config requires roles.");
-    if (!isRecord(config.orchestrator)) throw new Error("Routing config requires an orchestrator block.");
-    const providers = validateProvidersBlock(config.providers);
-    validateProviderModelRoutes(config.routes, providers);
-    validateRolesBlock(config.providerGroups, config.providers, config.roles);
-    validateOrchestratorBlock(config.providerGroups, config.providers, config.orchestrator);
-    const orchestratorAlias = typeof config.orchestrator.alias === "string" ? config.orchestrator.alias.trim() : "";
-    const orchestratorRole = orchestratorAlias.match(AUTODEV_ROLE_PATTERN)?.[1]?.toLowerCase();
-    if (orchestratorRole && Object.hasOwn(config.roles, orchestratorRole))
-        throw new Error(`Routing config orchestrator.alias conflicts with the configured role alias autodev/${orchestratorRole}.`);
-    return config as unknown as RoutingConfig;
+    for (const key of FORBIDDEN_STATIC_REGISTRY_KEYS) {
+        if (key in config) {
+            throw new Error(`Provider registry must not define static '${key}'; dynamic operator policy is owned by Runtime.`);
+        }
+    }
+    if (!isRecord(config.providers)) throw new Error("Provider registry requires a providers object.");
+    return {
+        providers: validateProvidersBlock(config.providers)
+    };
 }
 
 function resolveConfigPath(environment: NodeJS.ProcessEnv): string {
     const explicit = environment.CODEX_ROUTER_CONFIG_FILE?.trim();
     if (explicit) return explicit;
     const repositoryRoot = resolveRuntimeSourceRoot(import.meta.dirname, environment.AUTODEV_REPO_ROOT);
-    const repositorySource = path.join(repositoryRoot, "config", "model-routing.json");
+    const repositorySource = path.join(repositoryRoot, "config", "providers.jsonc");
     if (existsSync(repositorySource)) return repositorySource;
-    const installedSource = `${environment.CODEX_HOME ?? `${environment.HOME ?? process.cwd()}/.codex`}/codex-model-routing.json`;
+    const installedSource = path.join(environment.CODEX_HOME ?? path.join(environment.HOME ?? process.cwd(), ".codex"), "providers.jsonc");
     if (existsSync(installedSource)) return installedSource;
     return repositorySource;
 }
 
 export function loadRoutingConfig(environment: NodeJS.ProcessEnv = process.env): { file: string; config: RoutingConfig } {
     const file = resolveConfigPath(environment);
+    const parsed = parseJsoncObject(readFileSync(file, "utf8"), file);
     return {
         file,
-        config: validateRoutingConfig(JSON.parse(readFileSync(file, "utf8")) as unknown)
+        config: validateRoutingConfig(parsed)
     };
 }
 
 function buildRoutes(config: RoutingConfig, environment: NodeJS.ProcessEnv): ProviderRoute[] {
-    if (!config.routes) return DEFAULT_ROUTES.map((route) => ({ ...route }));
-    return Object.entries(config.routes).map(([provider, route]) => ({
+    return Object.entries(config.providers).map(([provider, entry]) => ({
         provider,
-        pattern: new RegExp(route.pattern),
-        baseUrl: provider === "codex" && environment.CODEX_ROUTER_GPT_BASE_URL ? environment.CODEX_ROUTER_GPT_BASE_URL : route.baseUrl,
-        ...(route.healthUrl !== undefined && { healthUrl: route.healthUrl }),
-        ...(route.envKey !== undefined && { envKey: route.envKey }),
-        ...(route.maxConcurrentRequests !== undefined && {
-            maxConcurrentRequests: route.maxConcurrentRequests
+        pattern: new RegExp(entry.pattern),
+        baseUrl: provider === "codex" && environment.CODEX_ROUTER_GPT_BASE_URL ? environment.CODEX_ROUTER_GPT_BASE_URL : entry.baseUrl,
+        ...(entry.healthUrl !== undefined && { healthUrl: entry.healthUrl }),
+        ...(entry.envKey !== undefined && { envKey: entry.envKey }),
+        ...(entry.maxConcurrentRequests !== undefined && {
+            maxConcurrentRequests: entry.maxConcurrentRequests
         })
     }));
 }
@@ -618,6 +439,7 @@ export class RoutingPolicy {
     private readonly disabledProviders = new Set<string>();
     private readonly disabledModels = new Set<string>();
     private readonly discoveredProviderModels = new Map<string, Map<string, DiscoveredProviderModel>>();
+    private readonly discoveryStatus = new Map<string, ProviderDiscoveryStatus>();
     private readonly exhaustiveModelListings = new Set<string>();
     private readonly disabledAgentRoles = new Set<string>();
     private readonly agentEnablementRevisions = new Map<string, number>();
@@ -818,19 +640,17 @@ export class RoutingPolicy {
     }
 
     /**
-  The model a provider would serve a role with, even when it cannot serve
-  that role at all. An excluded provider still has a configured model, and
-  naming it says which model the operator would have to switch back on.
+  The model a provider would serve a role with, if explicitly configured or
+  discoverable. An excluded provider still carries its configured preference,
+  naming what the operator would have to switch back on.
   */
-    private excludedProviderModel(provider: string, tier: string | null, scope: ProviderRole): string | null {
-        if (!tier) return null;
-        return this.governingAssignment(provider, scope)?.model ?? this.configuredModel(provider, tier) ?? null;
+    private excludedProviderModel(provider: string, scope: ProviderRole, agentRole: string | null = null): string | null {
+        return (agentRole ? this.agentModelFor(provider, agentRole) : undefined) ?? this.governingAssignment(provider, scope)?.model ?? null;
     }
 
-    private recordConfiguredProviderExclusions(tier: string | null, scope: ProviderRole, role: string): void {
-        if (!tier) return;
-        for (const { provider } of this.excludedProviders(tier, scope)) {
-            const model = this.excludedProviderModel(provider, tier, scope);
+    private recordConfiguredProviderExclusions(scope: ProviderRole, role: string): void {
+        for (const { provider } of this.excludedProviders(scope)) {
+            const model = this.excludedProviderModel(provider, scope, role === "orchestrator" ? null : role);
             recordRouterAllocationDecision({
                 provider,
                 model: model ?? null,
@@ -841,7 +661,7 @@ export class RoutingPolicy {
         }
     }
 
-    private selectPinnedCandidate(pinned: SessionSelectionPin, role: string, tier: string | null, scope: ProviderRole): Candidate {
+    private selectPinnedCandidate(pinned: SessionSelectionPin, role: string, scope: ProviderRole): Candidate {
         const { sessionId, provider, model, reasoningEffort } = pinned;
         const recordExcluded = (reason: Exclude<RouterAllocationReason, "selected">): void => {
             recordRouterAllocationDecision({
@@ -862,7 +682,7 @@ export class RoutingPolicy {
             throw new Error(`Pinned model '${model}' on '${provider}' is disabled for session ${sessionId}.`);
         }
         const route = this.providerRoute(provider);
-        const isRanked = tier !== null && this.effectiveProviderGroups(tier, scope).some((group) => group.includes(provider));
+        const isRanked = this.effectiveProviderGroups(scope).some((group) => group.includes(provider));
         if (!route || disabledReason !== null || !isRanked) {
             recordExcluded("provider_ineligible");
             throw new Error(`Pinned provider '${provider}' is no longer eligible for session ${sessionId} (${role}).`);
@@ -889,9 +709,9 @@ export class RoutingPolicy {
         return { ...route, model, reasoningEffort };
     }
 
-    private unavailableCandidateDetails(tier: string, scope: ProviderRole, role: string): string {
-        const blockers = this.tierServingBlockers(tier, scope);
-        const excluded = this.excludedProviders(tier, scope);
+    private unavailableCandidateDetails(scope: ProviderRole, role: string): string {
+        const blockers = this.scopeServingBlockers(scope);
+        const excluded = this.excludedProviders(scope);
         const reasons = new Map(excluded.map(({ provider, reason }) => [provider, reason]));
         for (const provider of blockers.disabled) {
             if (!reasons.has(provider)) reasons.set(provider, "disabled");
@@ -901,14 +721,35 @@ export class RoutingPolicy {
         }
         const genericReason = "no eligible model or execution transport";
         for (const provider of blockers.servable) {
-            if (!reasons.has(provider)) reasons.set(provider, genericReason);
-        }
-        const tierProviders = this.effectiveProviderGroups(tier, scope).flat();
-        for (const provider of tierProviders) {
-            const known = reasons.get(provider);
-            if (known !== undefined && known !== genericReason) continue;
-            if (this.providerReachesRoleMcp(provider, role)) continue;
-            reasons.set(provider, `its transport cannot reach the MCP surface of role '${role}'`);
+            if (reasons.has(provider)) continue;
+            if (!this.providerReachesRoleMcp(provider, role)) {
+                reasons.set(provider, `its transport cannot reach the MCP surface of role '${role}'`);
+                continue;
+            }
+            const explicitModel =
+                (role !== "orchestrator" ? this.agentModelFor(provider, role) : undefined) ?? this.governingAssignment(provider, scope)?.model ?? null;
+            if (explicitModel !== null) {
+                if (!this.isModelEnabled(provider, explicitModel)) {
+                    reasons.set(provider, `its model ${explicitModel} is disabled`);
+                    continue;
+                }
+                const route = this.providerRoute(provider);
+                if (!route || !canRouteModel(route.provider, route.pattern, explicitModel)) {
+                    reasons.set(provider, `its model ${explicitModel} is not routeable`);
+                    continue;
+                }
+            } else {
+                const status = this.providerDiscoveryStatus(provider);
+                if (status === "stale") {
+                    reasons.set(provider, "model discovery is stale");
+                    continue;
+                }
+                if (this.automaticModelsForProvider(provider).length === 0) {
+                    reasons.set(provider, "no discovered models available");
+                    continue;
+                }
+            }
+            reasons.set(provider, genericReason);
         }
         return Array.from(reasons, ([provider, reason]) => `${provider}: ${reason}`).join("; ");
     }
@@ -922,11 +763,11 @@ export class RoutingPolicy {
   is the reason it would give. Reading it records nothing, so asking for
   the verdict does not report an allocation.
 
-  The order is the configured one rather than a shuffled one, because a
-  verdict an operator reads must not change from one read to the next.
-  Within one priority band the policy shuffles its candidates to spread the
-  load, so `selected` names the highest-priority candidate that can serve
-  the role, not the one the next draw would happen to pick.
+  The order is deterministic rather than shuffled, because a verdict an
+  operator reads must not change from one read to the next. Within one
+  priority band the policy shuffles its candidates to spread the load, so
+  `selected` names the highest-priority candidate that can serve the role,
+  not the one the next draw would happen to pick.
   */
     private evaluateAllocationVerdictCandidates(
         role: string,
@@ -937,49 +778,59 @@ export class RoutingPolicy {
     ): Map<string, AllocationCandidateVerdict> {
         const evaluated = new Map<string, AllocationCandidateVerdict>();
         for (const candidate of candidates) {
+            const existing = evaluated.get(candidate.provider);
+            // If this provider already has an available candidate, keep it;
+            // otherwise let a later discovered model on the same provider succeed.
+            if (existing && existing.status === "available") continue;
             const decision = this.evaluateAllocationCandidate(candidate, role, this.isCandidateIntentMatched(candidate, constraints), excluded, now);
-            evaluated.set(candidate.provider, {
+            const verdict: AllocationCandidateVerdict = {
                 provider: candidate.provider,
                 model: candidate.model,
                 status: decision.blocker === null ? "available" : "excluded",
                 reason: decision.blocker === null ? null : decision.reason,
                 detail: decision.blocker
-            });
+            };
+            if (!existing || verdict.status === "available") {
+                evaluated.set(candidate.provider, verdict);
+            }
         }
         return evaluated;
     }
 
     private completeAllocationVerdicts(
-        tier: string | null,
         scope: ProviderRole,
+        role: string,
         evaluated: ReadonlyMap<string, AllocationCandidateVerdict>
     ): AllocationCandidateVerdict[] {
-        if (!tier) return [];
         // The verdict includes providers that never reached the candidate chain,
         // so disabled and otherwise ineligible providers have an explanation.
-        const universe = this.effectiveProviderGroups(tier, scope).flat();
-        const configured = this.excludedProviders(tier, scope);
-        const blockers = this.tierServingBlockers(tier, scope);
+        const universe = this.providerIds();
+        const ranked = new Set(this.effectiveProviderGroups(scope).flat());
+        const orderedProviders = [...this.effectiveProviderGroups(scope).flat(), ...universe.filter((provider) => !ranked.has(provider))];
+        const configured = this.excludedProviders(scope);
+        const blockers = this.scopeServingBlockers(scope);
         const verdicts: AllocationCandidateVerdict[] = [];
-        for (const provider of universe) {
+        for (const provider of orderedProviders) {
             const candidate = evaluated.get(provider);
             if (candidate) {
                 verdicts.push(candidate);
                 continue;
             }
+            const status = this.providerDiscoveryStatus(provider);
             const detail =
                 configured.find((entry) => entry.provider === provider)?.reason ??
                 (blockers.disabled.includes(provider)
                     ? "the provider is switched off"
                     : blockers.cannotDelegate.includes(provider)
                       ? "it cannot delegate"
-                      : null);
-            if (!detail) continue;
+                      : status === "stale"
+                        ? "model discovery is stale"
+                        : "no discovered models available");
             verdicts.push({
                 provider,
-                model: this.excludedProviderModel(provider, tier, scope),
+                model: this.excludedProviderModel(provider, scope, role === "orchestrator" ? null : role),
                 status: "excluded",
-                reason: "provider_ineligible",
+                reason: blockers.disabled.includes(provider) || blockers.cannotDelegate.includes(provider) ? "provider_ineligible" : "candidate_unavailable",
                 detail
             });
         }
@@ -1303,14 +1154,14 @@ export class RoutingPolicy {
 
     /**
   Set or (with `null`) clear one agent role's model preference on a
-  provider. Only agent roles the routing config names are accepted; the
-  orchestrator is governed by its provider-role assignment instead.
+  provider. Only non-orchestrator roles declared in the execution contract
+  are accepted; the orchestrator is governed by its provider-role assignment.
   */
     setAgentModel(provider: unknown, agentRole: unknown, model: string | null): void {
         if (typeof agentRole !== "string" || typeof provider !== "string" || !provider.trim()) return;
         const key = this.providerKey(provider);
         const role = agentRole.trim().toLowerCase();
-        if (!Object.hasOwn(this.config.providers, key) || !Object.hasOwn(this.config.roles, role)) return;
+        if (!Object.hasOwn(this.config.providers, key) || role === "orchestrator" || !hasRoleContract(role)) return;
         const next = { ...this.agentModels.get(key) };
         if (model === null || !model.trim()) delete next[role];
         else next[role] = model.trim();
@@ -1321,18 +1172,7 @@ export class RoutingPolicy {
 
     /**
   Forget an operator model choice the provider said it does not have.
-  
-  A role assignment or agent-role preference can name a model id the
-  provider later stops recognising: opencli renamed Gemini's models
-  (`4-argon-complex-tasks` became `4-argon`), and the persisted orchestrator
-  assignment kept the old id. Every request then picked that id, was refused
-  as an unknown model, cooled the model down for a few minutes, and tried it
-  again -- about twenty failed hops per session, each spending seconds
-  before the router fell through to the next provider. The provider's
-  refusal is the authority: the choice is cleared, so the role falls back to
-  the tier's configured model. A configured model is never cleared here; a
-  refusal of one is a provider fault the cooldown handles.
-  
+
   Returns whether any choice named the model.
   */
     forgetRejectedModel(provider: unknown, model: unknown): boolean {
@@ -1340,8 +1180,6 @@ export class RoutingPolicy {
         const key = this.providerKey(provider);
         const modelId = model.trim();
         if (!modelId || !Object.hasOwn(this.config.providers, key)) return false;
-        const configured = this.config.providers[key]?.models ?? {};
-        if (Object.values(configured).some((id) => id.trim() === modelId)) return false;
         let isForgot = false;
         const assignments = this.roleAssignments.get(key);
         if (assignments) {
@@ -1403,23 +1241,6 @@ export class RoutingPolicy {
     }
 
     /**
-  Every configured provider and model pair with the tiers it serves.
-  */
-    configuredModels(): ConfiguredModel[] {
-        const byModel = new Map<string, ConfiguredModel>();
-        for (const [provider, { models }] of Object.entries(this.config.providers)) {
-            for (const [tier, rawModel] of Object.entries(models)) {
-                const model = rawModel.trim();
-                const key = providerModelKey(provider, model);
-                const entry = byModel.get(key) ?? { model, provider, tiers: [] };
-                entry.tiers.push(tier);
-                byModel.set(key, entry);
-            }
-        }
-        return byModel.values().toArray();
-    }
-
-    /**
   Providers visible to configuration and the request router share one set.
   */
     providerIds(): string[] {
@@ -1434,13 +1255,18 @@ export class RoutingPolicy {
     setDiscoveredProviderModels(
         provider: unknown,
         models: readonly ControlApiDiscoveredProviderModel[],
-        { exhaustive = false }: { readonly exhaustive?: boolean } = {}
+        {
+            exhaustive = false,
+            status
+        }: { readonly exhaustive?: boolean; readonly status?: ProviderDiscoveryStatus } = {}
     ): void {
         if (typeof provider !== "string" || !provider.trim()) return;
         const key = this.providerKey(provider);
+        const effectiveStatus: ProviderDiscoveryStatus = status ?? (models.length > 0 ? "observed" : "unavailable");
+        this.discoveryStatus.set(key, effectiveStatus);
         // Only a fresh exhaustive listing proves a model is not offered; a
         // stale, restored or partial one never does.
-        if (exhaustive) this.exhaustiveModelListings.add(key);
+        if (exhaustive && (effectiveStatus === "observed" || effectiveStatus === "declared")) this.exhaustiveModelListings.add(key);
         else this.exhaustiveModelListings.delete(key);
         const discovered = new Map<string, DiscoveredProviderModel>();
         for (const model of models) {
@@ -1449,6 +1275,31 @@ export class RoutingPolicy {
             discovered.set(model.id, { ...model, routeability, provider: key });
         }
         this.discoveredProviderModels.set(key, discovered);
+    }
+
+    providerDiscoveryStatus(provider: unknown): ProviderDiscoveryStatus {
+        if (typeof provider !== "string" || !provider.trim()) return "unavailable";
+        return this.discoveryStatus.get(this.providerKey(provider)) ?? "unavailable";
+    }
+
+    /**
+  Freshly discovered (or declared), routeable, enabled models for automatic
+  selection when the operator has not set an explicit model preference.
+  Stale or unavailable discovery returns an empty list so automatic allocation
+  never silently guesses from an unconfirmed snapshot.
+  */
+    automaticModelsForProvider(provider: string): string[] {
+        const key = this.providerKey(provider);
+        const status = this.discoveryStatus.get(key);
+        if (status !== "observed" && status !== "declared") return [];
+        const models = this.discoveredProviderModels.get(key);
+        if (!models || models.size === 0) return [];
+        return models
+            .values()
+            .filter((model) => model.routeability.status === "supported" && this.isModelEnabled(key, model.id))
+            .map((model) => model.id)
+            .toArray()
+            .sort((left, right) => ROUTING_MODEL_COLLATOR.compare(left, right));
     }
 
     modelRouteability(provider: string, modelId: string): ControlApiDiscoveredProviderModel["routeability"] {
@@ -1482,15 +1333,7 @@ export class RoutingPolicy {
         const key = this.providerKey(provider);
         const modelId = model.trim();
         if (!modelId) return false;
-        const configured = this.config.providers[key]?.models ?? {};
-        return (
-            Object.values(configured).some((configuredId) => configuredId.trim() === modelId) ||
-            this.discoveredProviderModels.get(key)?.get(modelId)?.routeability.status === "supported"
-        );
-    }
-
-    isConfiguredModel(model: unknown): model is string {
-        return typeof model === "string" && this.configuredModels().some((entry) => entry.model === model.trim());
+        return this.discoveredProviderModels.get(key)?.get(modelId)?.routeability.status === "supported";
     }
 
     isModelEnabled(provider: unknown, model: unknown): boolean {
@@ -1599,64 +1442,49 @@ export class RoutingPolicy {
     }
 
     /**
-  A tier's effective priority groups, best first.
-  
-  `providerGroups` is the default ranking; an operator's assignment for the
-  tier's governing role overrides it. A provider assigned priority N joins
-  group N whether or not the routing config lists it for the tier -- which is
-  how an opt-in provider such as opencli enters routing from the Console --
-  and one assigned `disabled` leaves the tier. A provider neither listed nor
-  assigned does not serve the tier. Before this, the Console's P1/P2/P3 were
-  persisted and reported but never read: order came from the config alone,
-  and the `default`/`smart` assignments steered nothing.
+  A functional scope's effective priority groups, best first.
+
+  With no operator preferences set (fresh installation or after reset), every
+  registered provider competes equally in a single neutral band. Operator
+  priorities (1, 2, 3) place providers into ordered bands; `disabled` excludes
+  the provider from that scope.
   */
-    effectiveProviderGroups(tier: string, role: ProviderRole): string[][] {
-        const configured = new Map<string, number>();
-        const configuredGroups = this.config.providerGroups[tier] ?? [];
-        for (const [index, group] of configuredGroups.entries())
-            for (const raw of group) {
-                const provider = this.providerKey(raw);
-                if (!configured.has(provider)) configured.set(provider, index + 1);
-            }
+    effectiveProviderGroups(scope: ProviderRole): string[][] {
         const ranked = new Map<number, string[]>();
-        const candidates = [...configured.keys(), ...this.providerIds().filter((provider) => !configured.has(provider))];
-        for (const provider of candidates) {
-            const assignment = this.governingAssignment(provider, role);
+        for (const provider of this.providerIds()) {
+            const assignment = this.governingAssignment(provider, scope);
             if (assignment?.priority === "disabled") continue;
-            const rank = typeof assignment?.priority === "number" ? assignment.priority : configured.get(provider);
-            if (rank === undefined) continue;
+            const rank = typeof assignment?.priority === "number" ? assignment.priority : 1;
             ranked.set(rank, [...(ranked.get(rank) ?? []), provider]);
         }
         return [...ranked].sort(([left], [right]) => left - right).map(([, providers]) => providers);
     }
 
     /**
-  Every configured tier's effective groups, under the role that governs it.
+  Effective priority groups for the canonical functional scopes (`orchestrator`, `subagent`).
   */
-    effectiveTierGroups(): Record<string, string[][]> {
-        return Object.fromEntries(
-            Object.keys(this.config.providerGroups).map((tier) => [
-                tier,
-                this.effectiveProviderGroups(tier, tier === this.config.orchestrator.tier ? "orchestrator" : "subagent")
-            ])
-        );
+    effectiveScopeGroups(): Record<ProviderRole, string[][]> {
+        return {
+            orchestrator: this.effectiveProviderGroups("orchestrator"),
+            subagent: this.effectiveProviderGroups("subagent")
+        };
     }
 
     /**
-  The one-based position of a provider in each effective tier's populated groups.
+  The one-based position of a provider in each functional scope's populated groups.
   */
-    providerTierPriorities(provider: string): { tier: string; group: number }[] {
-        return Object.entries(this.effectiveTierGroups()).flatMap(([tier, groups]) => {
+    providerScopePriorities(provider: string): { tier: ProviderRole; group: number }[] {
+        return (Object.entries(this.effectiveScopeGroups()) as [ProviderRole, string[][]][]).flatMap(([scope, groups]) => {
             const index = groups.findIndex((group) => group.includes(provider));
-            return index === -1 ? [] : { tier, group: index + 1 };
+            return index === -1 ? [] : { tier: scope, group: index + 1 };
         });
     }
 
-    providerPriority(tier: string, random = Math.random, role: ProviderRole = "subagent"): string[] {
+    providerPriority(scope: ProviderRole = "subagent", random = Math.random): string[] {
         const providers: string[] = [];
-        for (const group of this.effectiveProviderGroups(tier, role)) {
+        for (const group of this.effectiveProviderGroups(scope)) {
             for (const provider of this.shuffleGroup(group, random)) {
-                if (!this.canProviderServeRole(provider, role)) continue;
+                if (!this.canProviderServeRole(provider, scope)) continue;
                 providers.push(provider);
             }
         }
@@ -1664,19 +1492,9 @@ export class RoutingPolicy {
     }
 
     /**
-  Why a tier has no provider to serve it, split by cause.
-  
-  An empty candidate list has two very different reasons, and the operator
-  can only act on one of them: every provider is switched off (the enable
-  switches are the fix), or the only enabled provider cannot serve the tier
-  at all (no switch will make it serve). The router used to report the first
-  cause for both, which sent the operator to a control surface that could
-  not fix anything.
+  Why a scope has no provider to serve it, split by cause.
   */
-    tierServingBlockers(
-        tier: string,
-        role: ProviderRole
-    ): {
+    scopeServingBlockers(scope: ProviderRole): {
         readonly disabled: string[];
         readonly cannotDelegate: string[];
         readonly servable: string[];
@@ -1684,9 +1502,9 @@ export class RoutingPolicy {
         const disabled: string[] = [];
         const cannotDelegate: string[] = [];
         const servable: string[] = [];
-        for (const provider of this.effectiveProviderGroups(tier, role).flat()) {
-            if (!this.isProviderEnabledForRole(provider, role)) disabled.push(provider);
-            else if (this.providerRoleCapabilityReason(provider, role) === null) {
+        for (const provider of this.providerIds()) {
+            if (!this.isProviderEnabledForRole(provider, scope)) disabled.push(provider);
+            else if (this.providerRoleCapabilityReason(provider, scope) === null) {
                 servable.push(provider);
             } else {
                 cannotDelegate.push(provider);
@@ -1696,25 +1514,13 @@ export class RoutingPolicy {
     }
 
     /**
-  The providers a tier cannot use, and why each one is out.
-  
-  A provider that is switched off, whose governing role is disabled, or
-  whose model is switched off never becomes a candidate: it is dropped
-  before the chain runs, without a word. The chain's refusal then names
-  only the providers it tried, which reads as though the others had never
-  been configured -- and an operator who had enabled a provider for a role
-  could not see why it was never asked.
-  
-  Only providers the operator has configured are named. A provider that
-  belongs to no tier is not excluded from it; it was never in it.
+  The providers a scope cannot use, and why each one is out.
   */
-    excludedProviders(tier: string, role: ProviderRole): Array<{ provider: string; reason: string }> {
+    excludedProviders(scope: ProviderRole): Array<{ provider: string; reason: string }> {
         const excluded: Array<{ provider: string; reason: string }> = [];
-        const servable = new Set(this.providerPriority(tier, () => 0, role));
+        const servable = new Set(this.providerPriority(scope, () => 0));
         for (const provider of this.providerIds()) {
             if (servable.has(provider)) continue;
-            const assignments = this.roleAssignments.get(provider) ?? {};
-            if (Object.keys(assignments).length === 0) continue;
             if (!this.isProviderEnabled(provider)) {
                 excluded.push({
                     provider,
@@ -1722,24 +1528,22 @@ export class RoutingPolicy {
                 });
                 continue;
             }
-            const governing = this.governingAssignment(provider, role);
-            const governingRole = role === "orchestrator" ? "orchestrator" : "subagent";
+            const governing = this.governingAssignment(provider, scope);
             if (governing?.priority === "disabled") {
                 excluded.push({
                     provider,
-                    reason: `its ${governingRole} role is disabled`
+                    reason: `its ${scope} role is disabled`
                 });
                 continue;
             }
-            const roleAssignment = this.assignmentFor(provider, role);
-            if (roleAssignment?.priority === "disabled") {
+            if (this.providerRoleCapabilityReason(provider, scope) !== null) {
                 excluded.push({
                     provider,
-                    reason: `its ${role} role is disabled`
+                    reason: "it cannot delegate"
                 });
                 continue;
             }
-            const model = governing?.model ?? this.configuredModel(provider, tier);
+            const model = governing?.model;
             if (model && !this.isModelEnabled(provider, model)) {
                 excluded.push({
                     provider,
@@ -1747,10 +1551,6 @@ export class RoutingPolicy {
                 });
                 continue;
             }
-            excluded.push({
-                provider,
-                reason: "it has no priority for this tier"
-            });
         }
         return excluded;
     }
@@ -1759,41 +1559,35 @@ export class RoutingPolicy {
         if (typeof model !== "string") return null;
         const match = model.trim().match(AUTODEV_ROLE_PATTERN);
         const role = match?.[1]?.toLowerCase();
-        return role && Object.hasOwn(this.config.roles, role) ? role : null;
+        return role && role !== "orchestrator" && hasRoleContract(role) ? role : null;
     }
 
     /**
-  The capability tier one role is served by, or null when it names none.
+  The functional preference scope for a declared agent role, or null when the
+  role is not declared in the execution contract.
   */
-    tierForRole(role: unknown): string | null {
+    scopeForRole(role: unknown): ProviderRole | null {
         if (typeof role !== "string" || role.trim().length === 0) return null;
-        return this.config.roles[role.trim().toLowerCase()]?.tier ?? null;
+        const normalized = role.trim().toLowerCase();
+        if (normalized === "orchestrator") return "orchestrator";
+        return hasRoleContract(normalized) ? "subagent" : null;
     }
 
     /**
-  The providers that can serve the orchestrator tier at all.
+  The providers that can serve the orchestrator scope at all.
   */
     orchestratorCapableProviders(): string[] {
         return this.providerIds().filter((provider) => this.providerRoleCapabilityReason(provider, "orchestrator") === null);
     }
 
     /**
-  The configured AutoDev alias that names one executable Agent role.
-  
-  The execution contract defines Agent capabilities, but it cannot disable
-  an Agent in pinned RuleSync 43.8.0. The Router's `roles` map is the
-  authoritative source for names that can actually enter through
-  `autodev/<role>`; the orchestrator uses its dedicated alias.
+  The protocol alias (`autodev/<role>`) that names one executable Agent role.
   */
     agentModelAlias(agentRole: unknown): string | null {
         if (typeof agentRole !== "string" || agentRole.trim().length === 0) return null;
         const role = agentRole.trim().toLowerCase();
-        if (role === "orchestrator") {
-            const alias = this.config.orchestrator.alias.trim();
-            return AUTODEV_ROLE_PATTERN.test(alias) && this.roleForModel(alias) === null ? alias : null;
-        }
-        const alias = `autodev/${role}`;
-        return this.roleForModel(alias) === role && alias !== this.config.orchestrator.alias.trim() ? alias : null;
+        if (role === "orchestrator") return DEFAULT_ORCHESTRATOR_ALIAS;
+        return hasRoleContract(role) ? `autodev/${role}` : null;
     }
 
     /**
@@ -1840,35 +1634,37 @@ export class RoutingPolicy {
         return this.routes.find((route) => route.provider === key) ?? null;
     }
 
-    tierCandidates(tier: string | undefined, random = Math.random, role: ProviderRole = "subagent", agentRole: string | null = null): Candidate[] {
-        if (!tier) return [];
-        return this.providerPriority(tier, random, role).flatMap((provider) => {
-            // A provider-role assignment's model is the operator's explicit choice for
-            // this provider and role; the tier's configured model is the default it
-            // falls back to. Reading only the tier made the model half of a role
-            // assignment write-only: the control API validated it, persisted it, and
-            // reported `converged` -- reading back the same in-memory object it had
-            // just written -- while every request resolved the tier's model instead.
-            // The Console's model selector therefore reported a change that no request
-            // ever saw, which is why choosing Claude Opus on a provider could not alter
-            // the model that ran.
-            // An agent-role preference narrows that choice to one of the tier's
-            // roles, so an explorer can run a faster model than the workers
-            // sharing its tier.
-            const assignment = this.governingAssignment(provider, role);
-            const model = this.agentModelFor(provider, agentRole) ?? assignment?.model ?? this.configuredModel(provider, tier);
-            if (!model || !this.isModelEnabled(provider, model)) return [];
+    scopeCandidates(scope: ProviderRole, random = Math.random, agentRole: string | null = null): Candidate[] {
+        return this.providerPriority(scope, random).flatMap((provider) => {
             const route = this.providerRoute(provider);
-            if (!route || !this.isModelAvailableForProvider(provider, model)) return [];
-            const configuredEffort =
-                assignment?.reasoningEffort ?? (role === "orchestrator" ? (this.config.orchestrator.reasoningEffort?.[provider] ?? null) : null);
-            return {
+            if (!route) return [];
+            const assignment = this.governingAssignment(provider, scope);
+            const explicitModel = (agentRole ? this.agentModelFor(provider, agentRole) : undefined) ?? assignment?.model ?? null;
+            const configuredEffort = assignment?.reasoningEffort ?? null;
+
+            if (explicitModel !== null) {
+                if (!this.isModelEnabled(provider, explicitModel)) return [];
+                if (!canRouteModel(route.provider, route.pattern, explicitModel)) return [];
+                return [
+                    {
+                        ...route,
+                        model: explicitModel,
+                        ...(configuredEffort !== null && {
+                            reasoningEffort: configuredEffort
+                        })
+                    }
+                ];
+            }
+
+            // Unset model preference: genuinely automatic selection from fresh
+            // discovered (or declared) routeable enabled models.
+            return this.automaticModelsForProvider(provider).map((model) => ({
                 ...route,
                 model,
                 ...(configuredEffort !== null && {
                     reasoningEffort: configuredEffort
                 })
-            };
+            }));
         });
     }
 
@@ -1879,7 +1675,7 @@ export class RoutingPolicy {
         const models = new Set<string>();
         for (const candidate of [
             ...this.orchestratorCandidates(() => 0),
-            ...Object.keys(this.config.roles).flatMap((role) => this.roleCandidates(role, () => 0))
+            ...declaredDelegatedRoleNames().flatMap((role) => this.roleCandidates(role, () => 0))
         ]) {
             if (candidate.provider === provider) models.add(candidate.model);
         }
@@ -1894,14 +1690,6 @@ export class RoutingPolicy {
     /**
   Why the policy would not admit this exact provider/model pair, or null when
   it would.
-
-  Admission asks a positive question — "is this a candidate the policy could
-  have selected?" — so a provider the Runtime has no route for, and a model
-  that provider's route cannot carry, are refused. The enablement predicates
-  answer only the operator's switch and answer yes for names the Runtime has
-  never heard of, so on their own they admit turns the Router would never
-  route. Every managed-turn gate asks this question, so a worker, the local
-  policy and the shared-state authority reach the same verdict.
   */
     admissionBlocker(candidate: Pick<Candidate, "provider" | "model">): string | null {
         if (typeof candidate.provider !== "string" || candidate.provider.trim().length === 0) return "the candidate names no provider";
@@ -1946,19 +1734,18 @@ export class RoutingPolicy {
         excluded: ExcludedCandidates = NO_EXCLUDED_CANDIDATES,
         now = Date.now()
     ): readonly AllocationCandidateVerdict[] {
-        const scope: ProviderRole = role === "orchestrator" ? "orchestrator" : "subagent";
-        const tier = scope === "orchestrator" ? this.config.orchestrator.tier : this.tierForRole(role);
-        if (this.isAgentEnabled(role) === false) return [];
+        const scope = this.scopeForRole(role);
+        if (!scope || this.isAgentEnabled(role) === false) return [];
         const candidates = scope === "orchestrator" ? this.orchestratorCandidates(() => 0) : this.roleCandidates(role, () => 0);
         const evaluated = this.evaluateAllocationVerdictCandidates(role, candidates, constraints, excluded, now);
-        const verdicts = this.completeAllocationVerdicts(tier, scope, evaluated);
+        const verdicts = this.completeAllocationVerdicts(scope, role, evaluated);
         const preferred = verdicts.findIndex((verdict) => verdict.status === "available");
         if (preferred !== -1) verdicts[preferred] = { ...verdicts[preferred]!, status: "selected" };
         return verdicts;
     }
 
     /**
-  One role's effective allocation verdict, with the tier it resolves to.
+  One role's effective allocation verdict, with the functional scope it resolves to.
   */
     allocationRoleVerdict(
         role: string,
@@ -1970,24 +1757,18 @@ export class RoutingPolicy {
         excluded: ExcludedCandidates = NO_EXCLUDED_CANDIDATES,
         now = Date.now()
     ): AllocationRoleVerdict {
-        const tier = role === "orchestrator" ? this.config.orchestrator.tier : this.tierForRole(role);
+        const scope = this.scopeForRole(role);
         return {
             role,
-            tier,
+            tier: scope,
             candidates: this.allocationVerdict(role, constraints, excluded, now)
         };
     }
 
     /**
-  The request's own record of the decision: every candidate the tier names,
+  The request's own record of the decision: every candidate the scope names,
   each with the reason it was refused, and the candidate this request used
   marked as the one that was chosen.
-
-  This is the effective verdict the Control API publishes, read with the
-  exclusions this chain has already made, and with the candidate the request
-  actually used marked as the chosen one. A request that hopped therefore
-  names every provider it could have used and the one it did use, and a
-  request that fell back names the provider that refused it and why.
   */
     allocationTrail(
         role: string,
@@ -2001,9 +1782,6 @@ export class RoutingPolicy {
         now = Date.now()
     ): readonly AllocationCandidateVerdict[] {
         const verdict = this.allocationVerdict(role, constraints, excluded, now);
-        // The verdict names the candidate the policy would take. This request
-        // may have taken another one from the same band, so the verdict's choice
-        // is available and the request's own choice is the selected one.
         const trail = verdict.map((candidate) => (candidate.status === "selected" ? { ...candidate, status: "available" as const } : candidate));
         if (!chosen) return trail;
         const index = trail.findIndex((candidate) => candidate.provider === chosen.provider && candidate.model === chosen.model);
@@ -2018,8 +1796,6 @@ export class RoutingPolicy {
                 },
                 ...trail
             ];
-        // The candidate the request used is the selected one, and a selected
-        // candidate carries no reason: it was not refused.
         return trail.map((candidate, position) =>
             position === index
                 ? {
@@ -2030,6 +1806,52 @@ export class RoutingPolicy {
                   }
                 : candidate
         );
+    }
+
+    /**
+  Resolve an explicit model constraint against eligible providers.
+  Never guesses between overlapping providers for an unqualified model name.
+  */
+    private resolveExplicitModelCandidates(
+        scope: ProviderRole,
+        role: string,
+        constraints: { readonly provider?: string; readonly model?: string; readonly capability?: ProviderCapability }
+    ): Candidate[] | null {
+        if (constraints.model === undefined) return null;
+        const requestedModel = constraints.model.trim();
+        if (!requestedModel) return [];
+
+        if (constraints.provider !== undefined) {
+            const provider = this.providerKey(constraints.provider);
+            const route = this.providerRoute(provider);
+            if (!route || !this.canProviderServeRole(provider, scope)) return [];
+            if (!canRouteModel(route.provider, route.pattern, requestedModel) || !this.isModelEnabled(provider, requestedModel)) return [];
+            const effort = this.governingAssignment(provider, scope)?.reasoningEffort ?? null;
+            return [{ ...route, model: requestedModel, ...(effort !== null && { reasoningEffort: effort }) }];
+        }
+
+        // Unqualified model name: find all eligible providers that can serve it.
+        const matchingProviders: string[] = [];
+        const candidates: Candidate[] = [];
+        for (const provider of this.providerPriority(scope, () => 0)) {
+            const route = this.providerRoute(provider);
+            if (!route || !canRouteModel(route.provider, route.pattern, requestedModel)) continue;
+            if (!this.isModelEnabled(provider, requestedModel)) continue;
+            const explicit =
+                (role !== "orchestrator" ? this.agentModelFor(provider, role) : undefined) ?? this.governingAssignment(provider, scope)?.model ?? null;
+            const offered = explicit === requestedModel || this.automaticModelsForProvider(provider).includes(requestedModel);
+            if (!offered) continue;
+            matchingProviders.push(provider);
+            const effort = this.governingAssignment(provider, scope)?.reasoningEffort ?? null;
+            candidates.push({ ...route, model: requestedModel, ...(effort !== null && { reasoningEffort: effort }) });
+        }
+
+        if (matchingProviders.length > 1) {
+            throw new AllocationUnavailableError(
+                `Model '${requestedModel}' is ambiguous across multiple providers (${matchingProviders.sort(compareStrings).join(", ")}); specify an explicit provider.`
+            );
+        }
+        return candidates;
     }
 
     selectSessionCandidate(
@@ -2045,8 +1867,8 @@ export class RoutingPolicy {
         } = {}
     ): Candidate {
         const { pinned = null, excluded = NO_EXCLUDED_CANDIDATES, constraints = {} } = options;
-        const scope = role === "orchestrator" ? "orchestrator" : "subagent";
-        const tier = scope === "orchestrator" ? this.config.orchestrator.tier : this.tierForRole(role);
+        const scope = this.scopeForRole(role);
+        if (!scope) throw new AllocationUnavailableError(`Unknown agent role '${role}'.`);
 
         if (this.isAgentEnabled(role) === false) throw new AllocationUnavailableError(`Agent role '${role}' is disabled.`);
         if (pinned) {
@@ -2060,11 +1882,12 @@ export class RoutingPolicy {
                 });
                 throw new AllocationUnavailableError("Requested execution constraints conflict with the established session pin.");
             }
-            return this.selectPinnedCandidate(pinned, role, tier, scope);
+            return this.selectPinnedCandidate(pinned, role, scope);
         }
 
-        const rawCandidates = scope === "orchestrator" ? this.orchestratorCandidates() : this.roleCandidates(role);
-        this.recordConfiguredProviderExclusions(tier, scope, role);
+        const explicitCandidates = this.resolveExplicitModelCandidates(scope, role, constraints);
+        const rawCandidates = explicitCandidates ?? (scope === "orchestrator" ? this.orchestratorCandidates() : this.roleCandidates(role));
+        this.recordConfiguredProviderExclusions(scope, role);
         const rejected: Array<{ detail: string; reason: RouterAllocationReason }> = [];
         const now = Date.now();
         for (const candidate of rawCandidates) {
@@ -2091,7 +1914,7 @@ export class RoutingPolicy {
                 `No eligible provider candidate for role '${role}' matches execution constraints (provider: ${constraints.provider ?? "any"}, model: ${constraints.model ?? "any"}, capability: ${constraints.capability ?? "any"}).`
             );
         }
-        const details = tier ? this.unavailableCandidateDetails(tier, scope, role) : "";
+        const details = this.unavailableCandidateDetails(scope, role);
         throw new AllocationUnavailableError(`No eligible provider candidate found for role '${role}'.${details ? ` ${details}.` : ""}`);
     }
 
@@ -2099,11 +1922,6 @@ export class RoutingPolicy {
   One bounded allocation fallback loop. The executor alone can attest to
   safe rejection; arbitrary prompt/transport failures are never replayed.
   Each retry re-evaluates live state and excludes every attempted route.
-
-  An exclusion carries the reason the attempt was refused, so the next
-  selection reports why the candidate was left rather than only that it was
-  left. The last exclusion is reported here, because no further selection
-  walks it.
   */
     executeWithAllocationFallback<T>(
         role: string,
@@ -2112,7 +1930,7 @@ export class RoutingPolicy {
     ): Promise<T> {
         const { signal } = options;
         const excluded = new Map<string, Exclude<RouterAllocationReason, "selected">>();
-        const maxAttempts = this.providerIds().length;
+        const maxAttempts = Math.max(this.providerIds().length, this.discoveredModels().length, 1);
 
         const attemptNext = async (index: number, lastRejection?: AllocationAttemptRejected): Promise<T> => {
             if (index >= maxAttempts) {
@@ -2135,8 +1953,6 @@ export class RoutingPolicy {
                 const key = providerModelKey(error.candidate.provider, error.candidate.model);
                 if (excluded.has(key)) throw error.cause;
                 excluded.set(key, error.reason);
-                // The exclusion is reported where it happens: the next
-                // selection may not walk this candidate at all.
                 recordRouterAllocationDecision({
                     provider: error.candidate.provider,
                     model: error.candidate.model,
@@ -2152,17 +1968,13 @@ export class RoutingPolicy {
     }
 
     roleCandidates(role: string | null | undefined, random = Math.random, preferred: string | null = null): Candidate[] {
-        const candidates = this.tierCandidates(
-            typeof role === "string" ? this.config.roles[role]?.tier : undefined,
-            random,
-            "subagent",
-            role ?? null
-        );
+        if (typeof role !== "string" || !hasRoleContract(role) || role.trim().toLowerCase() === "orchestrator") return [];
+        const candidates = this.scopeCandidates("subagent", random, role.trim().toLowerCase());
         return this.preferProvider(candidates, preferred, "subagent");
     }
 
     orchestratorCandidates(random = Math.random, preferred: string | null = null): OrchestratorCandidate[] {
-        const candidates = this.tierCandidates(this.config.orchestrator.tier, random, "orchestrator").map((candidate) => ({
+        const candidates = this.scopeCandidates("orchestrator", random).map((candidate) => ({
             ...candidate,
             reasoningEffort: candidate.reasoningEffort ?? null
         }));
@@ -2178,38 +1990,21 @@ export class RoutingPolicy {
         return Boolean(String(environment[route.envKey] ?? "").trim());
     }
 
-    configuredModel(provider: string, tier: string = "default"): string | undefined {
-        const providerModels = this.config.providers[provider]?.models;
-        return providerModels?.[tier] || providerModels?.default;
+    /**
+  The operator-assigned model for each functional scope (`orchestrator`, `subagent`),
+  or null when unset (automatic discovery-based selection).
+  */
+    effectiveModels(provider: string): Record<ProviderRole, string | null> {
+        return {
+            orchestrator: this.governingAssignment(provider, "orchestrator")?.model ?? null,
+            subagent: this.governingAssignment(provider, "subagent")?.model ?? null
+        };
     }
 
     /**
-  The model each of a provider's configured tiers is routed to: the
-  operator's Console assignment for the role that governs the tier, else
-  the routing config's. Status reported the config's alone, so a Console
-  assignment of ChatGPT's Advanced level to every opencli-chatgpt tier
-  read as `default: balanced` while every worker turn ran on Advanced.
+  The operator-assigned model for a functional scope, or undefined when unset (automatic).
   */
-    effectiveModels(provider: string): Record<string, string> {
-        const models = this.config.providers[provider]?.models ?? {};
-        return Object.fromEntries(Object.keys(models).map((tier) => [tier, this.tierModel(provider, tier) ?? ""]));
-    }
-
-    /**
-  The model a provider serves a tier with, before any agent-role model.
-  */
-    tierModel(provider: string, tier: string): string | undefined {
-        return (
-            this.governingAssignment(provider, tier === this.config.orchestrator.tier ? "orchestrator" : "subagent")?.model ??
-            this.configuredModel(provider, tier)
-        );
-    }
-
-    get orchestratorModel(): string {
-        return this.configuredModel("codex", "orchestrator") ?? "gpt-6-luna";
-    }
-
-    get smartModel(): string {
-        return this.configuredModel("codex", "smart") ?? "gpt-6-sol";
+    scopeModel(provider: string, scope: ProviderRole): string | undefined {
+        return this.governingAssignment(provider, scope)?.model ?? undefined;
     }
 }

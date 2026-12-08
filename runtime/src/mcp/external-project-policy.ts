@@ -7,6 +7,7 @@ registered and previously unknown projects.
 import { lstatSync, opendirSync, realpathSync } from "node:fs";
 import path from "node:path";
 
+import { ConfigRepository, readConsumerConfig, readRepositoryWorkspaceId } from "@simulatorlife/autodev-data";
 import { isPathWithin, resolvePathWithExistingAncestor } from "@simulatorlife/autodev-data/files";
 import { z } from "zod";
 
@@ -21,6 +22,7 @@ export interface ExternalProjectPolicyContext {
 }
 
 export interface EligibleExternalProject {
+    readonly id?: string;
     readonly name: string;
     readonly workspace: string;
 }
@@ -112,9 +114,19 @@ export function createExternalProjectPolicy(context: ExternalProjectPolicyContex
     }
 
     function developmentParents(): string[] {
+        const consumerEnvironment = {
+            ...process.env,
+            HOME: home,
+            CODEX_HOME: context.codexHome
+        };
+        const consumerRead = readConsumerConfig({ environment: consumerEnvironment, home });
+        const includeDefaults = consumerRead.status === "valid" ? consumerRead.config.discovery.includeDefaultDirectories : true;
+        const consumerRoots = consumerRead.status === "valid" ? consumerRead.config.discovery.roots : [];
         const raw = privateRead(policyFile);
-        const custom = raw ? rootsSchema.parse(JSON.parse(raw)).roots : [];
-        return [...DEVELOPMENT_DIRECTORIES.map((name) => path.join(home, name)), ...custom].flatMap((configured) => {
+        const legacyRoots = raw ? rootsSchema.parse(JSON.parse(raw)).roots : [];
+        const defaults = includeDefaults ? DEVELOPMENT_DIRECTORIES.map((name) => path.join(home, name)) : [];
+        const candidates = Array.from(new Set([...defaults, ...consumerRoots, ...legacyRoots]));
+        return candidates.flatMap((configured) => {
             const physical = admittedDirectory(configured);
             return physical && physical === configured ? [physical] : [];
         });
@@ -158,13 +170,34 @@ export function createExternalProjectPolicy(context: ExternalProjectPolicyContex
             }
             if (projects.size >= MAX_PROJECTS || budget.remaining <= 0) break;
         }
+        const consumerEnvironment = {
+            ...process.env,
+            HOME: home,
+            CODEX_HOME: context.codexHome
+        };
+        const registeredCatalog = new ConfigRepository(context.repositoryRoot, {
+            environment: consumerEnvironment,
+            home
+        }).readWorkspaceCatalog();
+        const registeredByPath = new Map<string, string>();
+        if (registeredCatalog.status === "valid") {
+            for (const entry of registeredCatalog.workspaces) {
+                if (!entry.localPath) continue;
+                const physicalEntryPath = physicalDirectory(entry.localPath) ?? path.resolve(entry.localPath);
+                registeredByPath.set(physicalEntryPath, entry.id);
+            }
+        }
         return {
             projects: [...projects]
                 .sort((a, b) => a.localeCompare(b))
-                .map((workspace) => ({
-                    name: path.basename(workspace),
-                    workspace
-                })),
+                .map((workspace) => {
+                    const id = registeredByPath.get(workspace) ?? readRepositoryWorkspaceId(workspace) ?? undefined;
+                    return {
+                        ...((id !== undefined) && { id }),
+                        name: path.basename(workspace),
+                        workspace
+                    };
+                }),
             complete: budget.remaining > 0 && projects.size < MAX_PROJECTS
         };
     }
@@ -191,6 +224,12 @@ export function createExternalProjectPolicy(context: ExternalProjectPolicyContex
             } else {
                 if (isEligible(lexical, parents)) matches = [lexical];
             }
+        } else if (!isContaining && /^[^/\s\\]+\/[^/\s\\]+$/u.test(value)) {
+            const discovered = discover();
+            if (!discovered.complete) {
+                throw new Error("Project discovery reached its bound; use an exact eligible workspace path.");
+            }
+            matches = discovered.projects.filter(({ id }) => id?.toLowerCase() === value.toLowerCase()).map(({ workspace }) => workspace);
         } else if (!isContaining && !value.includes("/") && !value.includes("\\")) {
             const discovered = discover();
             if (!discovered.complete) {
@@ -201,7 +240,7 @@ export function createExternalProjectPolicy(context: ExternalProjectPolicyContex
         if (matches.length !== 1) {
             throw new Error(
                 matches.length > 1
-                    ? "Workspace selection is ambiguous; use an exact eligible project directory."
+                    ? "Workspace selection is ambiguous; use an exact eligible project directory or owner/repo identifier."
                     : "Workspace is not eligible under the standing external project policy; call list_workspaces."
             );
         }

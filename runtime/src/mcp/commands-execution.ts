@@ -13,7 +13,7 @@ is constrained independently of the command's own text.
 */
 import { fork } from "node:child_process";
 import { createHash } from "node:crypto";
-import { accessSync, constants, mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
+import { accessSync, constants, existsSync, mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -105,7 +105,23 @@ The workspace is deliberately absent: an executable resolved out of the
 workspace is a file the agent controls, and a command that runs it runs
 whatever the agent last wrote there.
 */
-const TRUSTED_EXECUTABLE_PATH = ["/usr/bin", "/bin", "/usr/local/bin", "/opt/homebrew/bin"].join(path.delimiter);
+function trustedExecutableSearchPath(environment: NodeJS.ProcessEnv, home: string): string {
+    const entries = ["/usr/bin", "/bin", "/usr/local/bin", "/opt/homebrew/bin", "/usr/local/go/bin"];
+    try {
+        entries.push(path.dirname(realpathSync(managedNode())));
+    } catch {
+        // Managed node binary may be unavailable in custom synthetic test environments.
+    }
+    if (home && path.isAbsolute(home)) {
+        entries.push(path.join(home, ".cargo", "bin"), path.join(home, ".local", "bin"), path.join(home, "go", "bin"));
+    }
+    const extraNodeDir = path.dirname(realpathSync(process.execPath));
+    if (!entries.includes(extraNodeDir)) {
+        entries.push(extraNodeDir);
+    }
+    void environment;
+    return entries.join(path.delimiter);
+}
 
 export interface TrustedExecutables {
     /**
@@ -162,13 +178,13 @@ export function resolveTrustedExecutables(
     const entries: Array<[string, string]> = [];
     const roots = new Set<string>();
     const uniqueNames = new Set(names);
+    const searchPath = trustedExecutableSearchPath(environment, home);
     for (const name of uniqueNames) {
         try {
             if (!commandExecutableNameSchema.safeParse(name).success) continue;
             // Node is the Runtime's own pinned binary, the one every managed
             // process and the input probe run; never a second copy elsewhere.
-            const resolved =
-                name === "node" ? managedNode() : (findPnpmGlobalBinary(name, home, environment) ?? findExecutable(name, TRUSTED_EXECUTABLE_PATH));
+            const resolved = name === "node" ? managedNode() : (findPnpmGlobalBinary(name, home, environment) ?? findExecutable(name, searchPath));
             if (!resolved || !path.isAbsolute(resolved)) {
                 throw new Error("Executable is unavailable.");
             }
@@ -183,12 +199,26 @@ export function resolveTrustedExecutables(
         }
     }
     const executables = Object.fromEntries(entries);
-    for (const entry of Object.values(executables)) {
+    for (const [name, entry] of Object.entries(executables)) {
         roots.add(path.dirname(entry));
         const parent = path.dirname(path.dirname(entry));
-        // The filesystem root is never a toolchain root: a profile that grants
-        // it would grant the whole disk.
-        if (parent !== path.parse(parent).root) roots.add(parent);
+        // The filesystem root and raw user home / credential parents (~/.cargo)
+        // are never broad toolchain roots: only grant system/package-manager
+        // toolchain subtrees cleanly outside credential stores.
+        const isSafeHomeParent =
+            !home ||
+            !path.isAbsolute(home) ||
+            (!isPathWithin(home, parent) && parent !== home) ||
+            isPathWithin(path.join(home, ".local", "share", "pnpm"), parent);
+        if (parent !== path.parse(parent).root && isSafeHomeParent) {
+            roots.add(parent);
+        }
+        if ((name === "cargo" || name === "rustc") && home && path.isAbsolute(home)) {
+            const rustupToolchains = path.join(home, ".rustup", "toolchains");
+            if (existsSync(rustupToolchains)) {
+                roots.add(realpathSync(rustupToolchains));
+            }
+        }
     }
     // A package manager is a script that runs the Node binary, and the Node
     // binary a version manager installed is reached through a shim that re-execs

@@ -149,9 +149,8 @@ export function WorkspacesView({
         {
             id: "id",
             header: "Repository / Workspace",
-            // Wraps between `owner` and `name` instead of cutting. Measured against
-            // real data, "SimulatorLife/Colourful-Life" was cut with nothing to
-            // recover it; the two halves are exactly the break points it wants.
+            // Wraps between `owner` and `name` instead of cutting cleanly at `/`
+            // when narrow column widths require multi-line repository paths.
             cell: ({ row: { original: ws } }) =>
                 React.createElement(
                     NavigationLink,

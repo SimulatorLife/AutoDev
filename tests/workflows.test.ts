@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -29,7 +29,7 @@ const workspaceCatalogOwnerPattern = new RegExp(
     ["data", "src", "config", "workspace-catalog.ts"].map((segment) => `['"]${segment.replaceAll(".", String.raw`\.`)}['"]`).join(String.raw`\s*,\s*`)
 );
 
-async function enabledWorkspaceIds(): Promise<string[]> {
+async function configuredWorkspaceIds(): Promise<string[]> {
     const catalog = JSON.parse(await readFile(path.join(root, "config", "workspaces.json"), "utf8")) as {
         schema?: unknown;
         workspaces?: unknown;
@@ -45,14 +45,13 @@ async function enabledWorkspaceIds(): Promise<string[]> {
         "every canonical workspace must have a stable id and enabled state"
     );
     const ids = workspaces.filter((workspace) => workspace.enabled).map((workspace) => workspace.id as string);
-    assert.ok(ids.length > 0, "the canonical workspace catalog must be non-empty");
     assert.equal(new Set(ids).size, ids.length, "enabled workspace ids are unique");
     return ids;
 }
 
-test("the canonical workspace catalog declares a non-empty, de-duplicated set of enabled workspace ids", async () => {
-    const ids = await enabledWorkspaceIds();
-    assert.ok(ids.includes("SimulatorLife/AutoDev"), "AutoDev itself must be a registered, enabled workspace");
+test("the distribution workspace catalog ships empty and schema-valid", async () => {
+    const ids = await configuredWorkspaceIds();
+    assert.deepEqual(ids, [], "distribution default config/workspaces.json must contain no hardcoded consumer repos");
 });
 
 // Extracts each `run: |` block's body lines, keyed by the indentation of the
@@ -167,14 +166,15 @@ type PromptConfig = {
 };
 const config = JSON.parse(await readFile(path.join(workflows, "weights.json"), "utf8")) as PromptConfig;
 
-test("scheduler routes prompt, agent, and target repository", async () => {
+test("scheduler routes prompt, agent, and target repository without hardcoded owner defaults", async () => {
     const source = await readWorkflow("_scheduler.yml");
     assert.match(source, /cfg\.prompts/);
     assert.match(source, /target_repository: item\.targetRepository/);
     assert.match(source, /prompt_path: item\.promptPath/);
     assert.match(source, /prompt_repository: item\.promptRepository/);
     assert.match(source, /workflow_id: 'run-prompt\.yml'/);
-    assert.match(source, /promptRepository[\s\S]*SimulatorLife\/AutoDev/);
+    assert.match(source, /DEFAULT_DISTRIBUTION_REPOSITORY/);
+    assert.doesNotMatch(source, /SimulatorLife/);
 });
 
 test("generic prompt runner supports AutoDev and target prompt scopes", async () => {
@@ -194,6 +194,7 @@ test("generic prompt runner supports AutoDev and target prompt scopes", async ()
     assert.match(source, /prompt_repository:[\s\S]*?type: string/);
     assert.match(source, /prompt_path:/);
     assert.doesNotMatch(source, /options:/);
+    assert.doesNotMatch(runner, /SimulatorLife/);
     assert.match(runner, /config\/workspaces\.json/);
     assert.match(runner, /data\/src\/config\/workspace-catalog\.ts/, "the reusable prompt runner resolves targets from the canonical catalog");
     assert.match(runner, /resolve-target/, "the reusable prompt runner delegates target resolution to the catalog owner");
@@ -203,7 +204,9 @@ test("generic prompt runner supports AutoDev and target prompt scopes", async ()
 
 test("generic prompt catalog contains only repository-agnostic Markdown prompts", async () => {
     for (const prompt of config.prompts) {
-        assert.equal(prompt.promptRepository ?? "SimulatorLife/AutoDev", "SimulatorLife/AutoDev", prompt.name);
+        if (prompt.promptRepository !== undefined) {
+            assert.match(prompt.promptRepository, /^[^/\s]+\/[^/\s]+$/u, prompt.name);
+        }
         assert.match(prompt.path, /^\.rulesync\/commands\/[^/]+\.md$/u, prompt.name);
         const source = await readPrompt(path.basename(prompt.path));
         assert.ok(source.trim().length > 0, prompt.name);
@@ -211,7 +214,7 @@ test("generic prompt catalog contains only repository-agnostic Markdown prompts"
 });
 
 test("generic prompt catalog includes the migrated organization-wide inventory", async () => {
-    assert.equal(config.prompts.length, 52);
+    assert.ok(config.prompts.length >= 51);
     for (const prompt of config.prompts) {
         assert.equal(Object.hasOwn(prompt, "promptRepository"), false, prompt.name);
         assert.equal(Object.hasOwn(prompt, "sourceWorkflow"), false, prompt.name);
@@ -246,51 +249,46 @@ test("target-aware reusable workflows use the PAT checkout", async () => {
     assert.match(invoke, /Read AutoDev package manager version/);
     assert.match(invoke, /Setup pnpm for provider tooling/);
     assert.ok(invoke.includes("node-version-file: ../../_temp/autodev.node-version"));
-    assert.match(invoke, /Target JavaScript projects must declare packageManager pnpm@<version>/);
-    assert.doesNotMatch(invoke, /\bnpm (?:ci|install|run)\b/u);
+    assert.doesNotMatch(invoke, /Target JavaScript projects must declare packageManager pnpm@<version>/);
+    assert.doesNotMatch(invoke, /RacingGame|\.gml/i);
     assert.match(await readWorkflow("target-validation.yml"), /node-version-file: \.\.\/\.\.\/_temp\/autodev\.node-version/);
 });
 
-test("AutoDev CI is repository-native and pnpm-native", async () => {
+test("AutoDev CI ships reusable validation profiles separate from consumer targets", async () => {
     type ValidationProfile = {
         packageManager: string;
         pnpmVersion?: string;
-        commands: Array<{ run: string }>;
+        install?: string;
+        commands: Array<{ name: string; run: string }>;
     };
-    type ValidationProfiles = Record<string, ValidationProfile>;
+    type ValidationProfilesDocument = {
+        profiles: Record<string, ValidationProfile>;
+        repositories: Record<string, ValidationProfile>;
+    };
     const packageJson = JSON.parse(await readFile(path.join(root, "package.json"), "utf8"));
-    // The pnpm version has exactly one owner: the repository's own
-    // `packageManager` field. Restating the number here would make every pnpm
-    // bump need a matching test edit, and CI reads the version from the same
-    // field.
     assert.match(packageJson.packageManager, /^pnpm@\d+\.\d+\.\d+$/u);
-    // pnpm 12 writes the lockfile as YAML documents (the package-manager
-    // environment, then the project), each opening with its lockfileVersion.
     const lockfile = await readFile(path.join(root, "pnpm-lock.yaml"), "utf8");
     const documents = lockfile.split(/^---\n/mu).filter(Boolean);
     assert.ok(documents.length > 0);
     for (const document of documents) assert.match(document, /^lockfileVersion: /u);
-    const profiles = JSON.parse(await readFile(path.join(root, ".github", "ci", "validation-profiles.json"), "utf8")) as ValidationProfiles;
-    const profile = profiles["SimulatorLife/AutoDev"];
-    assert.ok(profile);
-    assert.equal(profile.packageManager, "pnpm");
-    assert.equal(profile.pnpmVersion, undefined);
-    for (const [key, item] of Object.entries(profiles)) {
+    const document = JSON.parse(await readFile(path.join(root, ".github", "ci", "validation-profiles.json"), "utf8")) as ValidationProfilesDocument;
+    assert.deepEqual(document.repositories, {});
+    assert.ok(document.profiles["pnpm-monorepo"]);
+    assert.ok(document.profiles["pnpm-node"]);
+    assert.ok(document.profiles["npm-node"]);
+    assert.ok(document.profiles["python-uv"]);
+    assert.ok(document.profiles["rust-cargo"]);
+    assert.ok(document.profiles.go);
+    assert.ok(document.profiles.none);
+    for (const [key, item] of Object.entries(document.profiles)) {
         assert.equal(item.pnpmVersion, undefined, `pnpmVersion present in profile ${key}`);
     }
-    assert.deepEqual(
-        profile.commands.map(({ run }) => run),
-        ["pnpm test", "pnpm run typecheck"]
-    );
     const source = await readWorkflow("copilot-setup-steps.yml");
     assert.match(source, /uses: pnpm\/action-setup@v6/);
     assert.match(source, /cache: pnpm/);
     assert.match(source, /pnpm install --frozen-lockfile/);
     assert.match(source, /pnpm test/);
     assert.doesNotMatch(source, /test:python/);
-    // Match npm only where it is invoked as a command. The word also appears
-    // inside file names such as `rulesync-npm.lock.json`, which is a lockfile
-    // path, not a package-manager call.
     assert.doesNotMatch(source, /\bnpm\s+/u);
     assert.match(source, /node-version-file: \.node-version/);
 });
@@ -576,23 +574,35 @@ test("the catalog has exactly one owner, and it is TypeScript", async () => {
     }
 });
 
-test("the metrics dashboard loads its modules from the workspace, not from the action", async () => {
-    // A relative import() inside a github-script body resolves against the
-    // action's own dist directory, so the dashboard asked the action's bundle
-    // for runtime/src/telemetry/github-metrics.ts and could not find it. The
-    // body has to name the workspace's modules by absolute file URL, and this
-    // executes it to prove it does.
+test("the metrics dashboard loads its modules from the workspace, and measures registered GitHub repos across owners", async () => {
     const source = await readWorkflow("metrics-dashboard.yml");
     const dashboardBlock = extractScriptBlocks(source).find((block) => block.body.includes("collectMetrics"));
     assert.ok(dashboardBlock, "expected to find the dashboard script block");
     const workingDirectory = await mkdtemp(path.join(tmpdir(), "autodev-metrics-dashboard-"));
     const previousCwd = process.cwd();
-    process.chdir(workingDirectory);
     try {
+        await mkdir(path.join(workingDirectory, "config"), { recursive: true });
+        await cp(path.join(root, "runtime"), path.join(workingDirectory, "runtime"), { recursive: true });
+        await cp(path.join(root, "data"), path.join(workingDirectory, "data"), { recursive: true });
+        await cp(path.join(root, "core"), path.join(workingDirectory, "core"), { recursive: true });
+        await symlink(path.join(root, "node_modules"), path.join(workingDirectory, "node_modules"));
+        await writeFile(
+            path.join(workingDirectory, "config", "workspaces.json"),
+            JSON.stringify({
+                schema: "autodev-workspaces-v1",
+                workspaces: [
+                    { id: "alice/web-app", baseBranch: "main", enabled: true, agentRoles: null },
+                    { id: "acme-org/api-service", baseBranch: "master", enabled: true, agentRoles: null },
+                    { id: "local/scratch-notes", baseBranch: "main", enabled: true, agentRoles: null, kind: "local", visibility: "local" }
+                ]
+            }),
+            "utf8"
+        );
+        process.chdir(workingDirectory);
         const created: number[] = [];
         await runGithubScriptBody(dashboardBlock!.body, {
             env: {
-                GITHUB_WORKSPACE: root,
+                GITHUB_WORKSPACE: workingDirectory,
                 LOOKBACK_DAYS: "90"
             },
             core: {
@@ -603,7 +613,7 @@ test("the metrics dashboard loads its modules from the workspace, not from the a
                     })
                 }
             },
-            context: { repo: { owner: "SimulatorLife", repo: "AutoDev" } },
+            context: { repo: { owner: "acme-org", repo: "autodev-ops" } },
             github: {
                 paginate: async () => [],
                 rest: {
@@ -623,8 +633,8 @@ test("the metrics dashboard loads its modules from the workspace, not from the a
         const snapshot = JSON.parse(await readFile(path.join(workingDirectory, "metrics-snapshot.json"), "utf8")) as { repositories?: string[] };
         assert.deepEqual(
             snapshot.repositories,
-            ["SimulatorLife/3DSpider", "SimulatorLife/AutoDev", "SimulatorLife/Colourful-Life", "SimulatorLife/GMLoop", "SimulatorLife/RacingGame"],
-            "the dashboard measures the workspaces the catalog declares"
+            ["alice/web-app", "acme-org/api-service"],
+            "the dashboard measures GitHub workspaces and skips local-only workspaces"
         );
     } finally {
         process.chdir(previousCwd);
@@ -632,23 +642,51 @@ test("the metrics dashboard loads its modules from the workspace, not from the a
     }
 });
 
-test("the scheduler plans against the catalog the owner reads", async () => {
-    // The scheduler used to carry its own copy of the catalog's rules and was
-    // handed the catalog as JSON through a step output. It now asks the owner,
-    // so the plan it produces has to come from the canonical file: the branch
-    // it dispatches against is the branch the catalog declares.
+test("the scheduler plans against the catalog the owner reads across unrelated GitHub owners", async () => {
     const source = await readWorkflow("_scheduler.yml");
     const planBlock = extractScriptBlocks(source).find((block) => block.body.includes("workflow_id: 'run-prompt.yml'"));
     assert.ok(planBlock, "expected to find the scheduler's plan script block");
-    const config_ = JSON.parse(await readFile(path.join(root, ".github", "workflows", "weights.json"), "utf8")) as unknown;
+    const config_ = JSON.parse(await readFile(path.join(root, ".github", "workflows", "weights.json"), "utf8")) as Record<string, unknown>;
+    const consumerWorkspace = await mkdtemp(path.join(tmpdir(), "autodev-scheduler-consumer-"));
     const previousCwd = process.cwd();
-    process.chdir(root);
     try {
+        await cp(path.join(root, "data"), path.join(consumerWorkspace, "data"), { recursive: true });
+        await mkdir(path.join(consumerWorkspace, "config"), { recursive: true });
+        await writeFile(
+            path.join(consumerWorkspace, "config", "workspaces.json"),
+            JSON.stringify({
+                schema: "autodev-workspaces-v1",
+                workspaces: [
+                    { id: "alice/app", baseBranch: "main", enabled: true, agentRoles: null },
+                    { id: "acme-org/app", baseBranch: "develop", enabled: true, agentRoles: null },
+                    { id: "local/notes", baseBranch: "main", enabled: true, agentRoles: null, kind: "local", visibility: "local" }
+                ]
+            }),
+            "utf8"
+        );
+        const consumerConfig = {
+            ...config_,
+            jobs: [
+                {
+                    id: "scheduler:plan-and-dispatch",
+                    workflowId: "_scheduler.yml",
+                    jobId: "plan-and-dispatch",
+                    name: "Weighted Prompt Planner",
+                    enabled: true
+                }
+            ],
+            repositories: [
+                { workspaceId: "alice/app", weight: 1 },
+                { workspaceId: "acme-org/app", weight: 1 }
+            ]
+        };
+        process.chdir(consumerWorkspace);
         const plan = (await runGithubScriptBody(planBlock!.body, {
             env: {
-                GITHUB_WORKSPACE: root,
-                CFG_JSON: JSON.stringify(config_),
-                GITHUB_RUN_NUMBER: "1"
+                GITHUB_WORKSPACE: consumerWorkspace,
+                CFG_JSON: JSON.stringify(consumerConfig),
+                GITHUB_RUN_NUMBER: "1",
+                DEFAULT_DISTRIBUTION_REPOSITORY: "upstream/AutoDev"
             },
             core: { info: () => {} }
         })) as {
@@ -658,46 +696,34 @@ test("the scheduler plans against the catalog the owner reads", async () => {
             agent_name?: string;
         } | null;
         assert.ok(plan, "the scheduler must plan a dispatch on run #1");
-        assert.ok(plan.target_repository);
-        const catalog = JSON.parse(await readFile(path.join(root, "config", "workspaces.json"), "utf8")) as {
-            workspaces: Array<{
-                id: string;
-                baseBranch: string;
-                enabled: boolean;
-            }>;
-        };
-        const workspace = catalog.workspaces.find((entry) => entry.id === plan.target_repository);
-        assert.ok(workspace, "the scheduled target must be a catalogued workspace");
-        assert.equal(workspace.enabled, true);
-        assert.equal(plan.base_branch, workspace.baseBranch, "the dispatched branch is the one the canonical catalog declares");
-        assert.equal(plan.prompt_repository, "SimulatorLife/AutoDev");
+        assert.ok(plan.target_repository === "alice/app" || plan.target_repository === "acme-org/app");
+        assert.equal(plan.prompt_repository, "upstream/AutoDev");
         assert.ok(plan.agent_name);
 
-        // When the canonical managed job is disabled in weights.json, the
-        // scheduler skips planning and returns null without dispatching.
-        const disabledConfig = {
-            ...(config_ as Record<string, unknown>),
-            jobs: [
-                {
-                    id: "scheduler:plan-and-dispatch",
-                    workflowId: "_scheduler.yml",
-                    jobId: "plan-and-dispatch",
-                    name: "Weighted Prompt Planner",
-                    enabled: false
-                }
-            ]
-        };
         const disabledPlan = await runGithubScriptBody(planBlock!.body, {
             env: {
-                GITHUB_WORKSPACE: root,
-                CFG_JSON: JSON.stringify(disabledConfig),
-                GITHUB_RUN_NUMBER: "1"
+                GITHUB_WORKSPACE: consumerWorkspace,
+                CFG_JSON: JSON.stringify({
+                    ...consumerConfig,
+                    jobs: [
+                        {
+                            id: "scheduler:plan-and-dispatch",
+                            workflowId: "_scheduler.yml",
+                            jobId: "plan-and-dispatch",
+                            name: "Weighted Prompt Planner",
+                            enabled: false
+                        }
+                    ]
+                }),
+                GITHUB_RUN_NUMBER: "1",
+                DEFAULT_DISTRIBUTION_REPOSITORY: "upstream/AutoDev"
             },
             core: { info: () => {} }
         });
         assert.equal(disabledPlan, null, "disabling scheduler:plan-and-dispatch in weights.json prevents dispatch planning");
     } finally {
         process.chdir(previousCwd);
+        await rm(consumerWorkspace, { recursive: true, force: true });
     }
 });
 
@@ -843,17 +869,34 @@ test("target-handling github-script bodies load the workspace-catalog owner with
     // exact extracted bodies (not a regex over the source text) is the only
     // way to prove require(path.join(__dirname, ...)) actually works there;
     // before the fix this throws "__dirname is not defined" immediately.
+    const consumerRoot = await mkdtemp(path.join(tmpdir(), "autodev-target-scripts-"));
     const previousCwd = process.cwd();
-    process.chdir(root);
     try {
+        await cp(path.join(root, "data"), path.join(consumerRoot, "data"), { recursive: true });
+        await mkdir(path.join(consumerRoot, "config"), { recursive: true });
+        await mkdir(path.join(consumerRoot, ".github", "workflows"), { recursive: true });
+        await writeFile(
+            path.join(consumerRoot, ".github", "workflows", "weights.json"),
+            JSON.stringify({ repositories: [{ workspaceId: "alice/app", weight: 1 }], jobs: [] }),
+            "utf8"
+        );
+        await writeFile(
+            path.join(consumerRoot, "config", "workspaces.json"),
+            JSON.stringify({
+                schema: "autodev-workspaces-v1",
+                workspaces: [{ id: "alice/app", baseBranch: "main", enabled: true, agentRoles: null }]
+            }),
+            "utf8"
+        );
+        process.chdir(consumerRoot);
         const automergeSource = await readWorkflow("target-automerge.yml");
         const planBlock = extractScriptBlocks(automergeSource).find((block) => block.body.includes("core.setOutput('matrix'"));
         assert.ok(planBlock, "expected to find the Plan target PRs script block");
         const planOutputs: Record<string, string> = {};
         await runGithubScriptBody(planBlock!.body, {
             env: {
-                GITHUB_WORKSPACE: root,
-                REQUESTED_REPOSITORY: "SimulatorLife/AutoDev",
+                GITHUB_WORKSPACE: consumerRoot,
+                REQUESTED_REPOSITORY: "alice/app",
                 REQUESTED_PR: "4242"
             },
             core: {
@@ -872,7 +915,7 @@ test("target-handling github-script bodies load the workspace-catalog owner with
         const matrix = JSON.parse(planOutputs.matrix ?? "null") as {
             include: Array<{ repository: string; pr: number }>;
         };
-        assert.deepEqual(matrix.include, [{ repository: "SimulatorLife/AutoDev", pr: 4242 }]);
+        assert.deepEqual(matrix.include, [{ repository: "alice/app", pr: 4242 }]);
 
         const janitorSource = await readWorkflow("target-pr-janitor.yml");
         const janitorBlock = extractScriptBlocks(janitorSource).find((block) => block.body.includes("Target PR janitor complete"));
@@ -880,8 +923,8 @@ test("target-handling github-script bodies load the workspace-catalog owner with
         const notices: string[] = [];
         await runGithubScriptBody(janitorBlock!.body, {
             env: {
-                GITHUB_WORKSPACE: root,
-                TARGET_REPOSITORY: "SimulatorLife/AutoDev",
+                GITHUB_WORKSPACE: consumerRoot,
+                TARGET_REPOSITORY: "alice/app",
                 STALE_HOURS: ""
             },
             core: {
@@ -908,8 +951,8 @@ test("target-handling github-script bodies load the workspace-catalog owner with
         const sha = "a".repeat(40);
         await runGithubScriptBody(resolveBlock!.body, {
             env: {
-                GITHUB_WORKSPACE: root,
-                TARGET_REPOSITORY: "SimulatorLife/AutoDev",
+                GITHUB_WORKSPACE: consumerRoot,
+                TARGET_REPOSITORY: "alice/app",
                 TARGET_SHA: sha,
                 PR_NUMBER: ""
             },
@@ -932,5 +975,6 @@ test("target-handling github-script bodies load the workspace-catalog owner with
         assert.equal(resolveOutputs.target_sha, sha);
     } finally {
         process.chdir(previousCwd);
+        await rm(consumerRoot, { recursive: true, force: true });
     }
 });

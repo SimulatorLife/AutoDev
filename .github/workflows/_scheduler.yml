@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   plan-and-dispatch:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.AUTODEV_RUNNER_LABEL || 'ubuntu-latest' }}
     steps:
       - name: Checkout AutoDev policy
         uses: actions/checkout@v6
@@ -30,6 +30,7 @@ jobs:
         uses: actions/github-script@v8
         env:
           CFG_JSON: ${{ steps.cfg.outputs.cfg }}
+          DEFAULT_DISTRIBUTION_REPOSITORY: ${{ vars.AUTODEV_DISTRIBUTION_REPOSITORY || github.repository }}
         with:
           script: |
             const path = require('node:path');
@@ -103,9 +104,10 @@ jobs:
             const prompts = (cfg.prompts || []).map((raw, index) => {
               const name = typeof raw?.name === 'string' ? raw.name.trim() : '';
               const promptPath = typeof raw?.path === 'string' ? raw.path.trim() : '';
+              const defaultDistributionRepo = (process.env.DEFAULT_DISTRIBUTION_REPOSITORY || `${context.repo.owner}/${context.repo.repo}`).trim();
               const promptRepository = typeof raw?.promptRepository === 'string' && raw.promptRepository.trim()
                 ? raw.promptRepository.trim()
-                : 'SimulatorLife/AutoDev';
+                : defaultDistributionRepo;
               const title = typeof raw?.title === 'string' && raw.title.trim() ? raw.title.trim() : `Agent: ${name}`;
               if (!name || !PROMPT_PATH_PATTERN.test(promptPath)) throw new Error(`prompts[${index}] must define a safe Markdown path.`);
               if (!WORKSPACE_ID_PATTERN.test(promptRepository)) throw new Error(`prompts[${index}].promptRepository must use owner/name.`);
@@ -143,7 +145,7 @@ jobs:
                 if (agent.minComplexity !== undefined && prompt.complexity < agent.minComplexity) continue;
                 if (agent.maxComplexity !== undefined && prompt.complexity > agent.maxComplexity) continue;
                 for (const repository of repositories) {
-                  if (!repository.enabled || repository.weight <= 0) continue;
+                  if (!repository.enabled || repository.kind === 'local' || repository.weight <= 0) continue;
                   if (Array.isArray(repository.agentRoles) && !repository.agentRoles.includes(agent.name)) continue;
                   const weight = agent.weight * prompt.weight * repository.weight;
                   if (!Number.isFinite(weight) || weight <= 0) continue;

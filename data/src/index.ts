@@ -1,5 +1,7 @@
 export * from "./clickhouse/clickhouse-client.ts";
 export * from "./config/config-repository.ts";
+export * from "./config/consumer-config.ts";
+export * from "./config/consumer-paths.ts";
 export {
     type AntigravityCliPermissionDefaults,
     approvalPolicyFromConfig,
@@ -14,14 +16,24 @@ export {
     readPermissionPolicySource
 } from "./config/permission-policy.ts";
 export {
+    ensureWorkspaceCatalogFile,
+    isGithubCatalogEntry,
+    readWorkspaceCatalogFile,
     readWorkspaceCatalogRevision,
+    removeWorkspaceCatalogEntry,
     updateWorkspaceCatalogEntry,
+    upsertWorkspaceCatalogEntry,
+    WORKSPACE_CATALOG_SCHEMA,
+    WORKSPACE_ID_PATTERN,
     WorkspaceCatalogConflictError,
+    type WorkspaceCatalogEntry,
     type WorkspaceCatalogField,
+    type WorkspaceCatalogKind,
     workspaceCatalogRevision,
     WorkspaceCatalogUnknownWorkspaceError,
     type WorkspaceCatalogUpdate,
     WorkspaceCatalogValidationError,
+    type WorkspaceCatalogVisibility,
     type WorkspaceCatalogWrite
 } from "./config/workspace-catalog.ts";
 export * from "./control-api/operation-history.ts";

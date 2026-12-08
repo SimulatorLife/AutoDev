@@ -6,16 +6,17 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { compareStrings } from "@simulatorlife/autodev-core";
-
 import {
     doesWorkspaceAdmitRole,
+    ensureWorkspaceCatalogFile,
     listEnabled,
     loadWorkspaceCatalog,
     parseWorkspaceCatalog,
     readWorkspaceCatalogFile,
+    removeWorkspaceCatalogEntry,
     resolvePrompt,
     resolveTarget,
+    upsertWorkspaceCatalogEntry,
     WORKSPACE_CATALOG_SCHEMA,
     WORKSPACE_ID_PATTERN,
     WorkspaceCatalogError
@@ -76,25 +77,43 @@ test("the catalog owner exposes the canonical schema and identity regex", () => 
     assert.equal(typeof WorkspaceCatalogError, "function");
 });
 
-test("the owner validates and indexes the canonical registry", () => {
+test("the distribution default workspace catalog ships empty and valid", () => {
     const catalog = loadWorkspaceCatalog(canonicalCatalogPath);
-    assert.ok(catalog.workspaces instanceof Map);
-    assert.equal(catalog.workspaces.get("SimulatorLife/AutoDev")?.baseBranch, "main");
-    assert.equal(catalog.workspaces.get("SimulatorLife/Colourful-Life")?.baseBranch, "master");
-    for (const workspace of catalog.list) {
-        assert.equal(workspace.id, workspace.id.match(WORKSPACE_ID_PATTERN)?.[0]);
-    }
+    assert.deepEqual(catalog.list, []);
 });
 
-test("the canonical catalog names exactly the current SimulatorLife workspaces", () => {
-    const catalog = loadWorkspaceCatalog(canonicalCatalogPath);
-    assert.deepEqual(catalog.list.map((workspace) => workspace.id).sort(compareStrings), [
-        "SimulatorLife/3DSpider",
-        "SimulatorLife/AutoDev",
-        "SimulatorLife/Colourful-Life",
-        "SimulatorLife/GMLoop",
-        "SimulatorLife/RacingGame"
-    ]);
+test("the owner validates and indexes multi-owner and local-only registries", () => {
+    const file = writeCatalog("multi-owner", {
+        schema: "autodev-workspaces-v1",
+        workspaces: [
+            makeWorkspace({ id: "alice/web-app", baseBranch: "main" }),
+            makeWorkspace({ id: "acme-org/web-app", baseBranch: "master" }),
+            {
+                id: "local/scratch-notes",
+                baseBranch: "main",
+                enabled: true,
+                agentRoles: null,
+                kind: "local",
+                localPath: path.join(tmpdir(), "notes"),
+                visibility: "local"
+            }
+        ]
+    });
+    try {
+        const catalog = loadWorkspaceCatalog(file);
+        assert.ok(catalog.workspaces instanceof Map);
+        assert.equal(catalog.workspaces.get("alice/web-app")?.baseBranch, "main");
+        assert.equal(catalog.workspaces.get("acme-org/web-app")?.baseBranch, "master");
+        assert.equal(catalog.workspaces.get("local/scratch-notes")?.kind, "local");
+        assert.deepEqual(listEnabled(catalog), ["alice/web-app", "acme-org/web-app"]);
+        const localTarget = resolveTarget(catalog, "local/scratch-notes");
+        assert.equal(localTarget.ok, false);
+        for (const workspace of catalog.list) {
+            assert.equal(workspace.id, workspace.id.match(WORKSPACE_ID_PATTERN)?.[0]);
+        }
+    } finally {
+        rmSync(file, { force: true });
+    }
 });
 
 test("every canonical workspace names a usable branch", () => {
@@ -170,20 +189,28 @@ test("the owner normalises every string it reads", () => {
 });
 
 test("resolveTarget enforces id form, presence, enabled, base branch, and role", () => {
-    const catalog = loadWorkspaceCatalog(canonicalCatalogPath);
-    const known = resolveTarget(catalog, "SimulatorLife/AutoDev");
-    assert.equal(known.ok, true);
-    if (known.ok) {
-        assert.equal(known.workspace.baseBranch, "main");
+    const file = writeCatalog("resolve-target-fixture", {
+        schema: "autodev-workspaces-v1",
+        workspaces: [makeWorkspace({ id: "alice/app", baseBranch: "main" }), makeWorkspace({ id: "acme-org/app", baseBranch: "develop" })]
+    });
+    try {
+        const catalog = loadWorkspaceCatalog(file);
+        const known = resolveTarget(catalog, "alice/app");
+        assert.equal(known.ok, true);
+        if (known.ok) {
+            assert.equal(known.workspace.baseBranch, "main");
+        }
+
+        const badForm = resolveTarget(catalog, "no-slash");
+        assert.equal(badForm.ok, false);
+        if (!badForm.ok) assert.match(badForm.reason, /owner\/name form/);
+
+        const unknown = resolveTarget(catalog, "alice/Missing");
+        assert.equal(unknown.ok, false);
+        if (!unknown.ok) assert.match(unknown.reason, /Unconfigured target repository/);
+    } finally {
+        rmSync(file, { force: true });
     }
-
-    const badForm = resolveTarget(catalog, "no-slash");
-    assert.equal(badForm.ok, false);
-    if (!badForm.ok) assert.match(badForm.reason, /owner\/name form/);
-
-    const unknown = resolveTarget(catalog, "SimulatorLife/Missing");
-    assert.equal(unknown.ok, false);
-    if (!unknown.ok) assert.match(unknown.reason, /Unconfigured target repository/);
 
     const restrictedFile = writeCatalog("restricted", {
         schema: "autodev-workspaces-v1",
@@ -213,23 +240,23 @@ test("resolveTarget enforces id form, presence, enabled, base branch, and role",
 
     const disabledFile = writeCatalog("disabled", {
         schema: "autodev-workspaces-v1",
-        workspaces: [makeWorkspace({ id: "SimulatorLife/Off", enabled: false })]
+        workspaces: [makeWorkspace({ id: "alice/Off", enabled: false }), makeWorkspace({ id: "acme/legacy", baseBranch: "master" })]
     });
     const disabledCatalog = loadWorkspaceCatalog(disabledFile);
-    const disabled = resolveTarget(disabledCatalog, "SimulatorLife/Off");
+    const disabled = resolveTarget(disabledCatalog, "alice/Off");
     assert.equal(disabled.ok, false);
     if (!disabled.ok) assert.match(disabled.reason, /disabled in the canonical workspace catalog/);
-    rmSync(disabledFile, { force: true });
 
-    const baseMatch = resolveTarget(catalog, "SimulatorLife/Colourful-Life", {
+    const baseMatch = resolveTarget(disabledCatalog, "acme/legacy", {
         baseBranch: "master"
     });
     assert.equal(baseMatch.ok, true);
-    const baseMismatch = resolveTarget(catalog, "SimulatorLife/Colourful-Life", {
+    const baseMismatch = resolveTarget(disabledCatalog, "acme/legacy", {
         baseBranch: "main"
     });
     assert.equal(baseMismatch.ok, false);
     if (!baseMismatch.ok) assert.match(baseMismatch.reason, /base_branch must match/);
+    rmSync(disabledFile, { force: true });
 });
 
 test("a workspace with no role scope admits every agent", () => {
@@ -259,12 +286,17 @@ test("a workspace with no role scope admits every agent", () => {
 });
 
 test("resolvePrompt requires an enabled workspace", () => {
-    const catalog = loadWorkspaceCatalog(canonicalCatalogPath);
-    const allowed = resolvePrompt(catalog, "SimulatorLife/AutoDev");
+    const file = writeCatalog("prompt-enabled", {
+        schema: "autodev-workspaces-v1",
+        workspaces: [makeWorkspace({ id: "alice/prompts" })]
+    });
+    const catalog = loadWorkspaceCatalog(file);
+    const allowed = resolvePrompt(catalog, "alice/prompts");
     assert.equal(allowed.ok, true);
-    const missing = resolvePrompt(catalog, "SimulatorLife/Ghost");
+    const missing = resolvePrompt(catalog, "alice/Ghost");
     assert.equal(missing.ok, false);
     if (!missing.ok) assert.match(missing.reason, /not present in the canonical workspace catalog/);
+    rmSync(file, { force: true });
 
     const disabledFile = writeCatalog("prompt-disabled", {
         schema: "autodev-workspaces-v1",
@@ -308,7 +340,7 @@ test("the tolerant reader distinguishes missing, broken, and valid catalogs", ()
 
     const valid = readWorkspaceCatalogFile(canonicalCatalogPath);
     assert.equal(valid.status, "valid");
-    assert.ok(valid.workspaces.length > 0);
+    assert.deepEqual(valid.workspaces, []);
 });
 
 test("parseWorkspaceCatalog validates a document it is handed", () => {
@@ -321,34 +353,68 @@ test("parseWorkspaceCatalog validates a document it is handed", () => {
 });
 
 test("the CLI surfaces success JSON and fail-closed exit codes", () => {
-    const ok = runCli(["resolve-target", canonicalCatalogPath, "SimulatorLife/AutoDev"]);
-    assert.equal(ok.status, 0);
-    const parsed = JSON.parse(ok.stdout) as Workspace;
-    assert.equal(parsed.id, "SimulatorLife/AutoDev");
-    assert.equal(parsed.enabled, true);
+    const cliFixture = writeCatalog("cli-ok", {
+        schema: "autodev-workspaces-v1",
+        workspaces: [makeWorkspace({ id: "alice/web-app" }), makeWorkspace({ id: "acme-org/api-service" })]
+    });
+    try {
+        const ok = runCli(["resolve-target", cliFixture, "alice/web-app"]);
+        assert.equal(ok.status, 0);
+        const parsed = JSON.parse(ok.stdout) as Workspace;
+        assert.equal(parsed.id, "alice/web-app");
+        assert.equal(parsed.enabled, true);
 
-    const unknown = runCli(["resolve-target", canonicalCatalogPath, "SimulatorLife/Ghost"]);
-    assert.equal(unknown.status, 1);
-    assert.match(unknown.stderr, /Unconfigured target repository/);
+        const unknown = runCli(["resolve-target", cliFixture, "alice/Ghost"]);
+        assert.equal(unknown.status, 1);
+        assert.match(unknown.stderr, /Unconfigured target repository/);
+
+        const prompt = runCli(["resolve-prompt", cliFixture, "acme-org/api-service"]);
+        assert.equal(prompt.status, 0);
+        assert.equal(JSON.parse(prompt.stdout).id, "acme-org/api-service");
+
+        const list = runCli(["list-enabled", cliFixture]);
+        assert.equal(list.status, 0);
+        const ids = JSON.parse(list.stdout) as string[];
+        assert.deepEqual(ids, ["alice/web-app", "acme-org/api-service"]);
+    } finally {
+        rmSync(cliFixture, { force: true });
+    }
 
     const disabledFile = writeCatalog("cli-disabled", {
         schema: "autodev-workspaces-v1",
-        workspaces: [makeWorkspace({ id: "SimulatorLife/Off", enabled: false })]
+        workspaces: [makeWorkspace({ id: "alice/Off", enabled: false })]
     });
-    const disabled = runCli(["resolve-target", disabledFile, "SimulatorLife/Off"]);
+    const disabled = runCli(["resolve-target", disabledFile, "alice/Off"]);
     assert.equal(disabled.status, 1);
     assert.match(disabled.stderr, /disabled in the canonical workspace catalog/);
     rmSync(disabledFile, { force: true });
 
-    const prompt = runCli(["resolve-prompt", canonicalCatalogPath, "SimulatorLife/AutoDev"]);
-    assert.equal(prompt.status, 0);
-    assert.equal(JSON.parse(prompt.stdout).id, "SimulatorLife/AutoDev");
-
-    const list = runCli(["list-enabled", canonicalCatalogPath]);
-    assert.equal(list.status, 0);
-    const ids = JSON.parse(list.stdout) as string[];
-    assert.ok(ids.includes("SimulatorLife/AutoDev"));
-
     const unknownCommand = runCli(["nope", canonicalCatalogPath]);
     assert.equal(unknownCommand.status, 1);
+});
+
+test("ensureWorkspaceCatalogFile, upsertWorkspaceCatalogEntry, and removeWorkspaceCatalogEntry manage consumer catalogs atomically", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "workspace-crud-"));
+    try {
+        const file = path.join(dir, "workspaces.json");
+        const created = ensureWorkspaceCatalogFile(file);
+        assert.equal(created.created, true);
+        assert.deepEqual(readWorkspaceCatalogFile(file).workspaces, []);
+
+        upsertWorkspaceCatalogEntry(file, makeWorkspace({ id: "alice/app" }));
+        upsertWorkspaceCatalogEntry(file, makeWorkspace({ id: "acme/app", kind: "local", visibility: "local", commandProfile: "none" }));
+        assert.deepEqual(
+            readWorkspaceCatalogFile(file).workspaces.map((w) => w.id),
+            ["alice/app", "acme/app"]
+        );
+
+        const removed = removeWorkspaceCatalogEntry(file, "alice/app");
+        assert.equal(removed.removed, true);
+        assert.deepEqual(
+            readWorkspaceCatalogFile(file).workspaces.map((w) => w.id),
+            ["acme/app"]
+        );
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
 });

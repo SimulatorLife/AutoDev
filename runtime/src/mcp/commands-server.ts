@@ -36,7 +36,8 @@ import {
     commandResultSchema,
     isWorkspaceChangePossible,
     MAX_COMMAND_INPUT_ELEMENTS,
-    parseCommandCatalogue
+    parseCommandCatalogue,
+    resolveProfileCommands
 } from "./commands-catalogue.ts";
 import { type ApprovedCommandScope, prepareCommand, runApprovedCommand } from "./commands-execution.ts";
 import {
@@ -98,6 +99,7 @@ export interface CommandsServerGrant {
   The canonical workspace id (`owner/repository`), when the caller has one.
   */
     readonly workspaceId: string | null;
+    readonly commandProfile?: string | null;
     readonly catalogue: CommandCatalogue;
     readonly catalogueRevision?: string;
     readonly scope: ApprovedCommandScope;
@@ -171,15 +173,18 @@ export function isCommandEligibleInWorkspace(definition: CommandDefinition, work
 /**
 The command ids one role may run, and the definitions behind them.
 */
-export function effectiveCommands(grant: Pick<CommandsServerGrant, "role" | "workspaceId" | "catalogue">): Map<string, CommandDefinition> {
+export function effectiveCommands(
+    grant: Pick<CommandsServerGrant, "role" | "workspaceId" | "commandProfile" | "catalogue">
+): Map<string, CommandDefinition> {
     const contract = roleContract(grant.role, grant.workspaceId);
     if (contract.readOnly === true || !contract.mcp.includes("commands")) {
         throw new Error("Role is not authorized for command execution.");
     }
     const allowed = new Set(contract.mcpTools?.commands);
     const catalogue = parseCommandCatalogue(grant.catalogue);
+    const commands = resolveProfileCommands(catalogue, grant.commandProfile);
     const effective = new Map<string, CommandDefinition>();
-    for (const [commandId, definition] of Object.entries(catalogue.commands)) {
+    for (const [commandId, definition] of Object.entries(commands)) {
         if (!allowed.has(commandId) || !isCommandEligibleInWorkspace(definition, grant.workspaceId)) continue;
         effective.set(commandId, definition);
     }

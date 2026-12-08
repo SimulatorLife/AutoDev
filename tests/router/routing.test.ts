@@ -9,7 +9,7 @@ import {
     type RoutingRuntime,
     validateRoutingConfig
 } from "@simulatorlife/autodev-runtime/router/routing";
-import { CONFIGURED_ORCHESTRATOR_MODEL, ROUTING_POLICY } from "@simulatorlife/autodev-runtime/router/routing-state";
+import { ROUTING_POLICY } from "@simulatorlife/autodev-runtime/router/routing-state";
 import { getFinishedSpans, resetTelemetryExporter, setTelemetryExporter } from "@simulatorlife/autodev-runtime/router/telemetry";
 
 import { useNonDelegatingContract } from "./non-delegating-contract.ts";
@@ -40,42 +40,51 @@ function seeded(seed: number): () => number {
     };
 }
 
-test("typed routing policy resolves aliases, concrete models, credentials, and catalog ids", () => {
-    const minimaxModels = new Set(Object.values(ROUTING_POLICY.config.providers.minimax?.models ?? {}));
-    assert.ok(minimaxModels.size > 0);
-    assert.equal(ROUTING_POLICY.roleForModel("autodev/explorer"), "explorer");
-    assert.equal(ROUTING_POLICY.roleForModel(CONFIGURED_ORCHESTRATOR_MODEL), null);
-    for (const model of minimaxModels) {
-        assert.equal(ROUTING_POLICY.isModelAvailableForProvider("minimax", model), true);
-    }
-    assert.ok(ROUTING_POLICY.providerIds().every((provider) => !ROUTING_POLICY.isModelAvailableForProvider(provider, "unknown-model")));
-    assert.equal(ROUTING_POLICY.providerRoute("unknown-provider"), null);
-    const minimaxRoute = ROUTING_POLICY.providerRoute("minimax");
+test("typed routing policy resolves aliases, discovered models, and credentials", () => {
+    const policy = new RoutingPolicy(structuredClone(ROUTING_POLICY.config), ROUTING_POLICY.configFile);
+    policy.setDiscoveredProviderModels("minimax", [{ id: MINIMAX_TEST_MODEL, displayName: "MiniMax Test", routeability: { status: "supported" } }], {
+        status: "observed"
+    });
+    assert.equal(policy.roleForModel("autodev/explorer"), "explorer");
+    assert.equal(policy.roleForModel("gpt-6-luna"), null);
+    assert.equal(policy.isModelAvailableForProvider("minimax", MINIMAX_TEST_MODEL), true);
+    assert.ok(policy.providerIds().every((provider) => !policy.isModelAvailableForProvider(provider, "unknown-model")));
+    assert.equal(policy.providerRoute("unknown-provider"), null);
+    const minimaxRoute = policy.providerRoute("minimax");
     assert.equal(
-        ROUTING_POLICY.routeCredentialAvailable(minimaxRoute, {
+        policy.routeCredentialAvailable(minimaxRoute, {
             MINIMAX_API_KEY: "key"
         }),
         true
     );
-    assert.equal(ROUTING_POLICY.routeCredentialAvailable(minimaxRoute, {}), false);
+    assert.equal(policy.routeCredentialAvailable(minimaxRoute, {}), false);
 });
 
-test("providers can configure the same model ID and retain independent routes and enablement", () => {
+test("providers can serve the same model ID and retain independent routes and enablement", () => {
     const config = structuredClone(ROUTING_POLICY.config);
     const sharedModel = "shared-fixture-model";
     const providers = ["codex", "claude"] as const;
     for (const provider of providers) {
-        const route = config.routes?.[provider];
         const providerConfig = config.providers[provider];
-        assert.ok(route && providerConfig);
-        route.pattern = `(?:${route.pattern})|^${sharedModel}$`;
-        providerConfig.models.default = sharedModel;
+        assert.ok(providerConfig);
+        providerConfig.pattern = `(?:${providerConfig.pattern})|^${sharedModel}$`;
     }
-    config.providerGroups.default = [["codex"], ["claude"]];
 
-    const policy = new RoutingPolicy(validateRoutingConfig(config), "model-routing.json", {});
+    const policy = new RoutingPolicy(
+        validateRoutingConfig({ providers: { codex: config.providers.codex!, claude: config.providers.claude! } }),
+        "providers.jsonc",
+        {}
+    );
+    policy.setProviderAssignment("codex", "subagent", { priority: 1, model: sharedModel });
+    policy.setProviderAssignment("claude", "subagent", { priority: 2, model: sharedModel });
+    for (const provider of providers) {
+        policy.setDiscoveredProviderModels(provider, [{ id: sharedModel, displayName: sharedModel, routeability: { status: "supported" } }], {
+            status: "observed"
+        });
+    }
+
     assert.deepEqual(
-        policy.tierCandidates("default").map(({ provider, model, baseUrl }) => ({
+        policy.scopeCandidates("subagent").map(({ provider, model, baseUrl }) => ({
             provider,
             model,
             baseUrl
@@ -83,13 +92,13 @@ test("providers can configure the same model ID and retain independent routes an
         providers.map((provider) => ({
             provider,
             model: sharedModel,
-            baseUrl: config.routes?.[provider]?.baseUrl
+            baseUrl: config.providers[provider]?.baseUrl
         }))
     );
 
     policy.setModelEnabled("codex", sharedModel, false);
     assert.deepEqual(
-        policy.tierCandidates("default").map(({ provider }) => provider),
+        policy.scopeCandidates("subagent").map(({ provider }) => provider),
         ["claude"]
     );
 });
@@ -102,33 +111,34 @@ test("provider IDs unify configured providers and route-only providers for disco
     assert.equal(new Set(ROUTING_POLICY.providerIds()).size, expected.length, "the provider inventory must contain each identifier once");
 });
 
-test("MiniMax's configured smart assignment is reachable for the smart role", () => {
-    const configuredModel = ROUTING_POLICY.configuredModel("minimax", "smart");
-    assert.ok(configuredModel);
-
-    const candidate = ROUTING_POLICY.roleCandidates("smart", seeded(1)).find(({ provider }) => provider === "minimax");
+test("MiniMax discovered models are reachable for the smart role", () => {
+    const policy = new RoutingPolicy(structuredClone(ROUTING_POLICY.config), ROUTING_POLICY.configFile);
+    policy.setDiscoveredProviderModels("minimax", [{ id: MINIMAX_TEST_MODEL, displayName: null, routeability: { status: "supported" } }], {
+        status: "observed"
+    });
+    const candidate = policy.roleCandidates("smart", seeded(1)).find(({ provider }) => provider === "minimax");
     assert.ok(candidate);
-    assert.equal(candidate.model, configuredModel);
+    assert.equal(candidate.model, MINIMAX_TEST_MODEL);
 });
 
-test("typed routing validation rejects malformed tiers and unknown providers", () => {
+test("typed routing validation rejects legacy static keys and malformed entries", () => {
     const valid = ROUTING_POLICY.config;
     assert.doesNotThrow(() => validateRoutingConfig(valid));
+    assert.throws(() => validateRoutingConfig({ ...valid, providerGroups: { default: [["claude"]] } }), /must not define static 'providerGroups'/);
+    assert.throws(() => validateRoutingConfig({ ...valid, roles: { explorer: { tier: "default" } } }), /must not define static 'roles'/);
     assert.throws(
-        () =>
-            validateRoutingConfig({
-                ...valid,
-                providerGroups: { ...valid.providerGroups, default: [["missing"]] }
-            }),
-        /references unknown provider/
+        () => validateRoutingConfig({ ...valid, orchestrator: { alias: "autodev/orchestrator", tier: "orchestrator" } }),
+        /must not define static 'orchestrator'/
     );
     assert.throws(
         () =>
             validateRoutingConfig({
-                ...valid,
-                roles: { ...valid.roles, explorer: { tier: "" } }
+                providers: {
+                    ...valid.providers,
+                    claude: { ...valid.providers.claude!, models: { default: "sonnet" } }
+                }
             }),
-        /role explorer must define a tier/
+        /must not define static models/
     );
 });
 
@@ -147,88 +157,36 @@ test("every configured provider link is an https URL and malformed links are rej
         providers: { ...valid.providers, claude: { ...claude, links } }
     });
     assert.doesNotThrow(() => validateRoutingConfig(withLinks({ usage: "https://example.test/usage" })));
-    assert.throws(() => validateRoutingConfig(withLinks("https://example.test")), /provider claude links must be an object/);
-    assert.throws(() => validateRoutingConfig(withLinks({ usage: "http://example.test/usage" })), /provider claude link usage must be an https URL/);
-    assert.throws(() => validateRoutingConfig(withLinks({ documentation: "not a url" })), /provider claude link documentation must be an https URL/);
-    assert.throws(() => validateRoutingConfig(withLinks({ status: "https://example.test" })), /provider claude has unknown link status/);
+    assert.throws(() => validateRoutingConfig(withLinks("https://example.test")), /entry 'claude' links must be an object/);
+    assert.throws(() => validateRoutingConfig(withLinks({ usage: "http://example.test/usage" })), /entry 'claude' link 'usage' must be an https URL/);
+    assert.throws(
+        () => validateRoutingConfig(withLinks({ documentation: "not a url" })),
+        /entry 'claude' link 'documentation' must be an https URL/
+    );
+    assert.throws(() => validateRoutingConfig(withLinks({ status: "https://example.test" })), /entry 'claude' has unknown link 'status'/);
 });
 
-test("typed routing validation narrows providers, routes, and orchestrator blocks before use", () => {
+test("typed routing validation rejects missing pattern or baseUrl and invalid regex", () => {
     const valid = structuredClone(ROUTING_POLICY.config);
-
     assert.throws(
         () =>
             validateRoutingConfig({
-                ...valid,
                 providers: {
                     ...valid.providers,
-                    claude: { models: { smart: "sonnet" } }
+                    claude: { baseUrl: "acp://claude-agent-acp" }
                 }
             }),
-        /provider claude must define a default model/
+        /must define pattern and baseUrl/
     );
-
-    const claudeProvider = valid.providers.claude;
-    assert.ok(claudeProvider);
-
     assert.throws(
         () =>
             validateRoutingConfig({
-                ...valid,
                 providers: {
                     ...valid.providers,
-                    claude: {
-                        ...claudeProvider,
-                        models: {
-                            ...claudeProvider.models,
-                            default: MINIMAX_TEST_MODEL
-                        }
-                    }
+                    claude: { pattern: "[unclosed", baseUrl: "acp://claude-agent-acp" }
                 }
             }),
-        new RegExp(`provider claude default model "${MINIMAX_TEST_MODEL}" does not match its provider route`)
-    );
-
-    assert.throws(
-        () =>
-            validateRoutingConfig({
-                ...valid,
-                routes: { ...valid.routes, claude: { baseUrl: "http://example" } }
-            }),
-        /provider claude must define a route with pattern and baseUrl/
-    );
-
-    assert.throws(
-        () =>
-            validateRoutingConfig({
-                ...valid,
-                orchestrator: { ...valid.orchestrator, alias: "not-an-alias" }
-            }),
-        /orchestrator\.alias must be an autodev\/<name> alias/
-    );
-
-    assert.throws(
-        () =>
-            validateRoutingConfig({
-                ...valid,
-                orchestrator: {
-                    ...valid.orchestrator,
-                    reasoningEffort: { "no-such-provider": "high" }
-                }
-            }),
-        /orchestrator\.reasoningEffort references unknown provider no-such-provider/
-    );
-
-    assert.throws(
-        () =>
-            validateRoutingConfig({
-                ...valid,
-                orchestrator: {
-                    ...valid.orchestrator,
-                    reasoningEffort: { codex: "" }
-                }
-            }),
-        /orchestrator\.reasoningEffort\.codex must be a non-empty string/
+        /invalid pattern regex/
     );
 });
 
@@ -238,6 +196,12 @@ test("routing policy preserves seeded ordering while honoring load and disabled-
         liveProviderCount: (provider) => (provider === "antigravity" ? 1 : 0)
     };
     const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: process.env, runtime: runtime });
+    policy.setDiscoveredProviderModels("claude", [{ id: CLAUDE_DEFAULT_TEST_MODEL, displayName: null, routeability: { status: "supported" } }], {
+        status: "observed"
+    });
+    policy.setDiscoveredProviderModels("minimax", [{ id: MINIMAX_DEFAULT_TEST_MODEL, displayName: null, routeability: { status: "supported" } }], {
+        status: "observed"
+    });
     const baseline = policy.roleCandidates("default", seeded(0xc0_ff_ee));
     assert.ok(baseline.length > 0);
     policy.setProviderAssignment("claude", "subagent", DISABLED_ASSIGNMENT);
@@ -253,6 +217,12 @@ test("routing policy preserves seeded ordering while honoring load and disabled-
 
 test("a role turn prefers the provider whose tool calls it is answering", () => {
     const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: process.env });
+    policy.setDiscoveredProviderModels("claude", [{ id: CLAUDE_DEFAULT_TEST_MODEL, displayName: null, routeability: { status: "supported" } }], {
+        status: "observed"
+    });
+    policy.setDiscoveredProviderModels("minimax", [{ id: MINIMAX_DEFAULT_TEST_MODEL, displayName: null, routeability: { status: "supported" } }], {
+        status: "observed"
+    });
     const baseline = policy.roleCandidates("worker", seeded(7)).map((candidate) => candidate.provider);
     const owner = baseline.at(-1)!;
     const preferred = policy.roleCandidates("worker", seeded(7), owner).map((candidate) => candidate.provider);
@@ -272,6 +242,9 @@ test("a role turn prefers the provider whose tool calls it is answering", () => 
 
 test("provider role administration is independent", () => {
     const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: process.env });
+    policy.setDiscoveredProviderModels("claude", [{ id: CLAUDE_DEFAULT_TEST_MODEL, displayName: null, routeability: { status: "supported" } }], {
+        status: "observed"
+    });
 
     policy.setProviderAssignment("claude", "orchestrator", DISABLED_ASSIGNMENT);
     assert.equal(policy.isProviderEnabledForRole("claude", "orchestrator"), false);

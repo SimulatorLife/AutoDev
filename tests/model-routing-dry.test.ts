@@ -4,65 +4,58 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { type RoutingConfig, RoutingPolicy } from "@simulatorlife/autodev-runtime/router/routing";
-import { CONFIGURED_ORCHESTRATOR_MODEL, CONFIGURED_SMART_MODEL, ROUTING_POLICY } from "@simulatorlife/autodev-runtime/router/routing-state";
+import { parseJsoncObject } from "@simulatorlife/autodev-data/files";
+import { RoutingPolicy, validateRoutingConfig } from "@simulatorlife/autodev-runtime/router/routing";
+import { ROUTING_POLICY } from "@simulatorlife/autodev-runtime/router/routing-state";
 
 const REPO_ROOT = fileURLToPath(new URL("../", import.meta.url));
-const ROUTING_CONFIG_PATH = join(REPO_ROOT, "config/model-routing.json");
+const PROVIDERS_CONFIG_PATH = join(REPO_ROOT, "config/providers.jsonc");
 
-test("config/model-routing.json is the single source of truth for model versions", async () => {
-    const raw = await readFile(ROUTING_CONFIG_PATH, "utf8");
-    const config = JSON.parse(raw) as RoutingConfig;
-    const codexConfig = config.providers.codex;
-    assert.ok(codexConfig, "routing config must define the Codex provider");
+const REQUIRED_HEADER_INVARIANTS = [
+    "Zero hardcoded model names in routing configuration.",
+    "Zero predefined model tiers or provider priority groups.",
+    "Zero static agent-to-model assignments.",
+    "Zero static reasoning-effort assignments.",
+    "No duplicated provider registries.",
+    "Automatic model discovery.",
+    "Persistent, dynamically editable user preferences.",
+    "Consistent routing across CLI, ChatGPT web, XACPX and other supported clients.",
+    "Provider-neutral, quota-aware allocation.",
+    "No configuration-file edits required when models are released, renamed or retired."
+] as const;
 
-    // Single-source-of-truth invariants
-    assert.equal(
-        CONFIGURED_ORCHESTRATOR_MODEL,
-        codexConfig.models.orchestrator,
-        "CONFIGURED_ORCHESTRATOR_MODEL must match config/model-routing.json"
-    );
-    assert.equal(CONFIGURED_SMART_MODEL, codexConfig.models.smart, "CONFIGURED_SMART_MODEL must match config/model-routing.json");
-    assert.equal(ROUTING_POLICY.orchestratorModel, codexConfig.models.orchestrator);
-    assert.equal(ROUTING_POLICY.smartModel, codexConfig.models.smart);
-    assert.equal(ROUTING_POLICY.configuredModel("codex", "orchestrator"), codexConfig.models.orchestrator);
-    assert.equal(ROUTING_POLICY.configuredModel("codex", "smart"), codexConfig.models.smart);
+test("config/providers.jsonc is a minimal static JSONC provider registry with documented invariants", async () => {
+    const raw = await readFile(PROVIDERS_CONFIG_PATH, "utf8");
+    for (const invariant of REQUIRED_HEADER_INVARIANTS) {
+        assert.ok(raw.includes(invariant), `config/providers.jsonc header must state invariant: ${invariant}`);
+    }
+
+    const parsed = parseJsoncObject(raw, PROVIDERS_CONFIG_PATH);
+    const config = validateRoutingConfig(parsed);
+    assert.ok(Object.keys(config.providers).length > 0, "provider registry must define providers");
+    assert.deepEqual(Object.keys(parsed), ["providers"], "provider registry must contain only the providers block");
+
+    for (const [provider, entry] of Object.entries(config.providers)) {
+        assert.equal("models" in (entry as unknown as Record<string, unknown>), false, `${provider} must not carry static models`);
+        assert.ok(entry.pattern.length > 0, `${provider} must define a route pattern`);
+        assert.ok(entry.baseUrl.length > 0, `${provider} must define a baseUrl`);
+    }
 });
 
-test("changing model in a single config field dynamically propagates through RoutingPolicy without code changes", () => {
-    const baseConfig = structuredClone(ROUTING_POLICY.config) as RoutingConfig;
-    const codexConfig = baseConfig.providers.codex;
-    assert.ok(codexConfig, "routing config must define the Codex provider");
+test("newly discovered models propagate dynamically through RoutingPolicy without config edits", () => {
+    const dynamicPolicy = new RoutingPolicy(structuredClone(ROUTING_POLICY.config), ROUTING_POLICY.configFile);
+    const futureModel = "gpt-future-9000";
 
-    // Simulate updating the model versions in ONE config file, ONE field each
-    const customOrchestrator = "gpt-future-orchestrator-9000";
-    const customSmart = "gpt-future-smart-9000";
+    dynamicPolicy.setDiscoveredProviderModels(
+        "codex",
+        [{ id: futureModel, displayName: "GPT Future 9000", routeability: { status: "supported" } }],
+        { status: "observed" }
+    );
 
-    codexConfig.models.orchestrator = customOrchestrator;
-    codexConfig.models.default = customOrchestrator;
-    codexConfig.models.smart = customSmart;
-
-    const dynamicPolicy = new RoutingPolicy(baseConfig, ROUTING_POLICY.configFile);
-
-    // 1. Configured model accessors reflect the new model immediately
-    assert.equal(dynamicPolicy.configuredModel("codex", "orchestrator"), customOrchestrator);
-    assert.equal(dynamicPolicy.configuredModel("codex", "smart"), customSmart);
-    assert.equal(dynamicPolicy.orchestratorModel, customOrchestrator);
-    assert.equal(dynamicPolicy.smartModel, customSmart);
-
-    // 2. Role candidates resolve to the new model dynamically
     const orchestratorCandidates = dynamicPolicy.orchestratorCandidates();
-    assert.ok(orchestratorCandidates.length > 0);
-    assert.equal(orchestratorCandidates[0]!.provider, "codex");
-    assert.equal(orchestratorCandidates[0]!.model, customOrchestrator);
+    assert.ok(orchestratorCandidates.some((candidate) => candidate.provider === "codex" && candidate.model === futureModel));
 
     const smartCandidates = dynamicPolicy.roleCandidates("smart");
-    const codexSmartCandidate = smartCandidates.find((c) => c.provider === "codex");
-    assert.ok(codexSmartCandidate, "codex candidate must exist for smart role");
-    assert.equal(codexSmartCandidate.model, customSmart);
-
-    // 3. Concrete models remain available on the explicitly selected provider.
-    assert.equal(dynamicPolicy.providerRoute("codex")?.provider, "codex");
-    assert.equal(dynamicPolicy.isModelAvailableForProvider("codex", customOrchestrator), true);
-    assert.equal(dynamicPolicy.isModelAvailableForProvider("codex", customSmart), true);
+    assert.ok(smartCandidates.some((candidate) => candidate.provider === "codex" && candidate.model === futureModel));
+    assert.equal(dynamicPolicy.isModelAvailableForProvider("codex", futureModel), true);
 });

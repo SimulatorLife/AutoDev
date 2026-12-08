@@ -116,6 +116,8 @@ test("a command invoked without its subcommand names the values it accepts", () 
     // named, because `--help` listed them all -- then told the caller to "complete
     // the owning subsystem migration", which is not something a caller can do.
     for (const [command, label, expected] of [
+        ["config", "config subcommand", "show, init, set, validate, or import"],
+        ["workspaces", "workspaces subcommand", "list, discover, add, remove, enable, or disable"],
         ["render", "render target", "contract or mcp"],
         ["router", "router command", "run, ensure, status, or rollback"],
         ["provider", "provider", "claude, mcode, copilot, or antigravity"],
@@ -123,7 +125,7 @@ test("a command invoked without its subcommand names the values it accepts", () 
         ["repo", "repo subcommand", "bootstrap"],
         ["playtest", "playtest subcommand", "init, check, or conformance"],
         ["lease", "lease subcommand", "list or release"],
-        ["gateway", "gateway command", "check-tasks, check-tools, check-xacpx, external, goals, or goal-tabs"],
+        ["gateway", "gateway command", "check-tasks, check-tools, check-xacpx, conversations, external, goals, or goal-tabs"],
         ["xacpx", "xacpx recovery command", "list, inspect, reconcile, inspect-live, reconcile-live, inspect-offline, or reconcile-offline"]
     ] as const) {
         assert.throws(
@@ -141,6 +143,8 @@ test("a command invoked without its subcommand names the values it accepts", () 
 
 test("an unusable value reports what was accepted, not just what was typed", () => {
     for (const [command, label] of [
+        ["config", "config subcommand"],
+        ["workspaces", "workspaces subcommand"],
         ["render", "render target"],
         ["router", "router command"],
         ["provider", "provider"],
@@ -170,6 +174,12 @@ The values each command family accepts, spelled the way the CLI prints them.
 */
 function acceptedList(command: string): string {
     switch (command) {
+        case "config": {
+            return "show, init, set, validate, or import";
+        }
+        case "workspaces": {
+            return "list, discover, add, remove, enable, or disable";
+        }
         case "render": {
             return "contract or mcp";
         }
@@ -192,7 +202,7 @@ function acceptedList(command: string): string {
             return "list or release";
         }
         case "gateway": {
-            return "check-tasks, check-tools, check-xacpx, external, goals, or goal-tabs";
+            return "check-tasks, check-tools, check-xacpx, conversations, external, goals, or goal-tabs";
         }
         case "xacpx": {
             return "list, inspect, reconcile, inspect-live, reconcile-live, inspect-offline, or reconcile-offline";
@@ -209,7 +219,7 @@ test("an unknown command lists the families instead of blaming a migration", () 
         (error: unknown) => {
             assert.equal(
                 messageOf(error),
-                "unsupported command: definitely-not-a-command (expected one of: check, render, router, provider, hook, repo, diagnostics, playtest, install, lease, gateway, or xacpx)"
+                "unsupported command: definitely-not-a-command (expected one of: check, config, workspaces, render, router, provider, hook, repo, diagnostics, playtest, install, lease, gateway, or xacpx)"
             );
             return true;
         }
@@ -225,6 +235,8 @@ test("help advertises exactly what each command accepts", async () => {
     const rows = advertisedCommands(await capture(["--", "--help"]));
     assert.deepEqual(rows.keys().toArray(), [
         "check",
+        "config",
+        "workspaces",
         "render",
         "router",
         "provider",
@@ -302,7 +314,7 @@ test("help documents the gateway's external family", async () => {
     // row alone would leave a reader guessing which of the two levels the
     // subcommands belong to.
     const help = await capture(["--", "--help"]);
-    assert.match(help, / {2}gateway check-tasks\|check-tools\|check-xacpx\|external/u);
+    assert.match(help, / {2}gateway check-tasks\|check-tools\|check-xacpx\|conversations\|external/u);
     for (const subcommand of EXTERNAL_SUBCOMMANDS) assert.ok(help.includes(`external ${subcommand}`), `help omits gateway external ${subcommand}`);
     for (const flag of ["--conversation", "--role", "--workspace", "--rebind"]) assert.ok(help.includes(flag), `help omits ${flag}`);
 });

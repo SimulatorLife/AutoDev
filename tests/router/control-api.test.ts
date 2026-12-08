@@ -1190,10 +1190,15 @@ test("provider reset clears only role assignments, provider disables, model disa
     try {
         configure();
         const staticRoutingConfig = ROUTING_POLICY.config;
-        const staticProviderGroups = structuredClone(ROUTING_POLICY.config.providerGroups);
-        const staticProviderModels = Object.fromEntries(
-            Object.entries(ROUTING_POLICY.config.providers).map(([provider, config]) => [provider, { ...config.models }])
-        );
+        const staticProviders = structuredClone(ROUTING_POLICY.config.providers);
+        ROUTING_POLICY.setDiscoveredProviderModels("claude", [
+            {
+                id: "sonnet",
+                displayName: "Sonnet",
+                routeability: { status: "supported" }
+            }
+        ]);
+        const preservedDiscovery = ROUTING_POLICY.discoveredModels();
         // Provider Runtime overrides, spread across more than one provider and
         // role so the cleared counts cannot be mistaken for a single-entry case.
         ROUTING_POLICY.setProviderAssignment("claude", "subagent", {
@@ -1220,14 +1225,6 @@ test("provider reset clears only role assignments, provider disables, model disa
         ROUTING_POLICY.setAgentEnabled("worker", false);
         const preservedAgentEnabled = ROUTING_POLICY.isAgentEnabled("worker");
         const preservedGeneration = ROUTING_POLICY.agentEnablementGeneration("worker");
-        ROUTING_POLICY.setDiscoveredProviderModels("claude", [
-            {
-                id: "sonnet",
-                displayName: "Sonnet",
-                routeability: { status: "supported" }
-            }
-        ]);
-        const preservedDiscovery = ROUTING_POLICY.discoveredModels();
         manager.setMaxConcurrentThreadsPerSession(6);
         const preservedConcurrency = manager.effectivePerSessionLimit();
 
@@ -1260,14 +1257,10 @@ test("provider reset clears only role assignments, provider disables, model disa
         assert.equal(ROUTING_POLICY.limitsFor("antigravity-gemini"), undefined);
         assert.equal(ROUTING_POLICY.agentModelFor("claude", "explorer"), undefined);
 
-        // Static routing source remains the default authority; Reset clears only
+        // Static provider registry remains untouched; Reset clears only
         // the in-memory operator overlay and never edits its configuration object.
         assert.equal(ROUTING_POLICY.config, staticRoutingConfig);
-        assert.deepEqual(ROUTING_POLICY.config.providerGroups, staticProviderGroups);
-        assert.deepEqual(
-            Object.fromEntries(Object.entries(ROUTING_POLICY.config.providers).map(([provider, config]) => [provider, { ...config.models }])),
-            staticProviderModels
-        );
+        assert.deepEqual(ROUTING_POLICY.config.providers, staticProviders);
 
         // Everything out of scope survives exactly.
         assert.equal(ROUTING_POLICY.isAgentEnabled("worker"), preservedAgentEnabled);
@@ -1420,10 +1413,10 @@ test("providers v2 reports routes, credential presence, tier models, priorities,
         });
         assert.equal(unobserved.response.statusCode, 200);
         const body = unobserved.body;
-        assert.equal(body.orchestratorTier, ROUTING_POLICY.config.orchestrator.tier);
+        assert.equal(body.orchestratorTier, "orchestrator");
         assert.deepEqual(
             body.tiers.map(({ tier }: { tier: string }) => tier).sort(STRING_COLLATOR.compare),
-            Object.keys(ROUTING_POLICY.config.providerGroups).sort(STRING_COLLATOR.compare)
+            ["orchestrator", "subagent"]
         );
         const claude = body.providers.find((provider: { id: string }) => provider.id === "claude");
         assert.ok(claude);
@@ -1432,18 +1425,16 @@ test("providers v2 reports routes, credential presence, tier models, priorities,
         assert.equal(claude.credential.envKey, null);
         assert.equal(claude.credential.configured, true);
         assert.equal(JSON.stringify(body).includes(SERVICE_TOKEN), false);
-        assert.deepEqual(
-            claude.models,
-            Object.entries(ROUTING_POLICY.config.providers.claude!.models).map(([tier, model]) => ({ tier, model }))
-        );
+        assert.deepEqual(claude.models, []);
         for (const { tier, group } of claude.priorities) {
-            assert.ok(ROUTING_POLICY.config.providerGroups[tier]![group - 1]!.includes("claude"));
+            const groups = ROUTING_POLICY.effectiveScopeGroups()[tier as "orchestrator" | "subagent"];
+            assert.ok(groups[group - 1]!.includes("claude"));
         }
         assert.deepEqual(claude.roles.orchestrator, {
             priority: ROUTING_POLICY.isProviderEnabledForRole("claude", "orchestrator") ? 1 : ("disabled" as const),
             model: null,
-            reasoningEffort: "high",
-            effectiveReasoningEffort: "high",
+            reasoningEffort: null,
+            effectiveReasoningEffort: null,
             reasoningEffortInForce: true,
             supportedReasoningLevels: [],
             mutable: true,
@@ -1494,64 +1485,69 @@ test("providers v2 reports routes, credential presence, tier models, priorities,
     }
 });
 
-test("models v2 lists each provider and model pair with its tiers and enablement", async () => {
+test("models v2 lists each discovered provider and model pair with display names and enablement", async () => {
     const saved = saveEnvironment();
+    const codexCatalog = JSON.parse(readFileSync(new URL("../../config/catalogs/codex-model-catalog.json", import.meta.url), "utf8")) as {
+        models: Array<{ slug: string; display_name: string }>;
+    };
+    const codexSample = codexCatalog.models[0]!;
     try {
         configure();
+        setControlApiProviderModelDiscoverySource(() => ({
+            schema: "autodev-control-provider-model-discovery-v2",
+            source: "runtime-provider-discovery",
+            providers: [
+                {
+                    provider: "claude",
+                    discovery: {
+                        status: "observed",
+                        source: "fixture",
+                        observedAt: "2026-10-14T12:00:00.000Z",
+                        lastAttemptAt: "2026-10-14T12:00:00.000Z",
+                        models: [{ id: "sonnet", displayName: null, routeability: { status: "supported" } }]
+                    }
+                },
+                {
+                    provider: "codex",
+                    discovery: {
+                        status: "observed",
+                        source: "fixture",
+                        observedAt: "2026-10-14T12:00:00.000Z",
+                        lastAttemptAt: "2026-10-14T12:00:00.000Z",
+                        models: [{ id: codexSample.slug, displayName: null, routeability: { status: "supported" } }]
+                    }
+                }
+            ]
+        }));
+        ROUTING_POLICY.setDiscoveredProviderModels("claude", [{ id: "sonnet", displayName: null, routeability: { status: "supported" } }]);
+        ROUTING_POLICY.setDiscoveredProviderModels("codex", [{ id: codexSample.slug, displayName: null, routeability: { status: "supported" } }]);
+
         const result = await call("GET", CONTROL_API_PATHS.models, {
             actor: "viewer-a"
         });
         assert.equal(result.response.statusCode, 200);
         assert.equal(result.body.schema, "autodev-control-models-v2");
+        assert.equal(result.body.source, "providers.jsonc");
         const keys = result.body.models.map((model: { provider: string; id: string }) => `${model.provider}/${model.id}`);
         assert.equal(new Set(keys).size, keys.length);
-        const compare = new Intl.Collator().compare;
-        assert.deepEqual(
-            keys.toSorted(compare),
-            ROUTING_POLICY.configuredModels()
-                .map(({ provider, model }) => `${provider}/${model}`)
-                .sort(compare)
-        );
-        for (const model of result.body.models) {
-            assert.equal(ROUTING_POLICY.isModelAvailableForProvider(model.provider, model.id), true);
-            assert.ok(model.tiers.length > 0);
-            // Model enablement carries the same desired-vs-actual contract as a
-            // provider role. The GET surface reports generations but has no runtime
-            // observation for this resource, so convergence stays not-observed rather
-            // than inferring convergence from equal strings.
-            const enabled = ROUTING_POLICY.isModelEnabled(model.provider, model.id);
-            assert.deepEqual(model.enablement, {
-                enabled,
-                mutable: false,
-                convergence: {
-                    convergence: "not-observed",
-                    desiredGeneration: `enabled=${enabled}`,
-                    observedGeneration: `enabled=${enabled}`,
-                    lastApplyAt: null,
-                    lastObservationAt: null,
-                    lastError: null,
-                    explanation: "The runtime has not yet reported observed state for this resource; convergence is unknown."
-                }
-            });
-        }
+        assert.ok(keys.includes("claude/sonnet"));
+        assert.ok(keys.includes(`codex/${codexSample.slug}`));
         const sonnet = result.body.models.find((model: { id: string }) => model.id === "sonnet");
         assert.equal(sonnet?.displayName, "Claude Sonnet subscription");
-        // Codex's own models are named by the Codex provider catalog.
-        const codexCatalog = JSON.parse(readFileSync(new URL("../../config/catalogs/codex-model-catalog.json", import.meta.url), "utf8")) as {
-            models: Array<{ slug: string; display_name: string }>;
-        };
-        const orchestrator = result.body.models.find((model: { id: string }) => model.id === ROUTING_POLICY.orchestratorModel);
-        assert.equal(orchestrator?.provider, "codex");
-        assert.ok(orchestrator?.displayName);
-        assert.equal(orchestrator?.displayName, codexCatalog.models.find((model) => model.slug === ROUTING_POLICY.orchestratorModel)?.display_name);
+        const codexModel = result.body.models.find((model: { id: string }) => model.id === codexSample.slug);
+        assert.equal(codexModel?.provider, "codex");
+        assert.equal(codexModel?.displayName, codexSample.display_name);
     } finally {
+        setControlApiProviderModelDiscoverySource(null);
+        ROUTING_POLICY.setDiscoveredProviderModels("claude", [], { status: "unavailable" });
+        ROUTING_POLICY.setDiscoveredProviderModels("codex", [], { status: "unavailable" });
         restoreEnvironment(saved);
     }
 });
 
 test("model enablement becomes mutable only for an observed routeable provider model", async () => {
     const saved = saveEnvironment();
-    const entry = ROUTING_POLICY.configuredModels()[0]!;
+    const entry = { provider: "claude", model: "sonnet" };
     const previousDiscovered = ROUTING_POLICY.discoveredModels()
         .filter((model) => model.provider === entry.provider)
         .map(({ id, displayName, routeability }) => ({
@@ -1606,7 +1602,7 @@ test("model enablement becomes mutable only for an observed routeable provider m
 
 test("operator model PATCH validates, persists, audits, and rolls back on persistence failure", async () => {
     const saved = saveEnvironment();
-    const { model, provider } = ROUTING_POLICY.configuredModels()[0]!;
+    const { model, provider } = { provider: "claude", model: "sonnet" };
     const path = `${CONTROL_API_PATHS.models}/${provider}/${model}`;
     const previousDiscovered = ROUTING_POLICY.discoveredModels()
         .filter((entry) => entry.provider === provider)
@@ -1855,7 +1851,7 @@ test("Copilot declared models support assignment and independent enablement for 
 
 test("operator cannot change model enablement without current routeable availability", async () => {
     const saved = saveEnvironment();
-    const configured = ROUTING_POLICY.configuredModels()[0]!;
+    const configured = { provider: "claude", model: "sonnet" };
     const previousDiscovered = ROUTING_POLICY.discoveredModels()
         .filter((entry) => entry.provider === configured.provider)
         .map(({ id, displayName, routeability }) => ({

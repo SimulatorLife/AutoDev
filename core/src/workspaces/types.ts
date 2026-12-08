@@ -1,11 +1,14 @@
 import type { AgentRole } from "../agents/types.ts";
 
+export type WorkspaceKind = "github" | "local";
+export type WorkspaceVisibility = "public" | "private" | "local";
+
 /**
 Canonical AutoDev workspace/repository configuration.
 */
 export interface WorkspaceEntry {
     /**
-  Stable workspace key; currently the canonical GitHub owner/repository.
+  Stable workspace key; GitHub `owner/repository`, or `local/<slug>` for local-only workspaces.
   */
     readonly id: string;
     readonly baseBranch: string;
@@ -14,6 +17,19 @@ export interface WorkspaceEntry {
   Null means workspace role scope has not been configured.
   */
     readonly agentRoles: readonly AgentRole[] | null;
+    readonly kind?: WorkspaceKind;
+    readonly localPath?: string;
+    readonly commandProfile?: string;
+    readonly validationProfile?: string;
+    readonly visibility?: WorkspaceVisibility;
+}
+
+export function workspaceKind(workspace: Pick<WorkspaceEntry, "kind">): WorkspaceKind {
+    return workspace.kind ?? "github";
+}
+
+export function isGithubWorkspace(workspace: Pick<WorkspaceEntry, "kind">): boolean {
+    return workspaceKind(workspace) === "github";
 }
 
 export type WorkspaceCatalogStatus = "valid" | "invalid" | "unavailable";

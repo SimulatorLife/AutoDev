@@ -1317,17 +1317,43 @@ test("RuleSync hook state distinguishes absent, valid JSONC, and invalid source"
     }
 });
 
-test("ConfigRepository reads agent role identifiers and workspaces", () => {
+test("ConfigRepository reads agent role identifiers and workspaces with consumer precedence", async () => {
     const repository = new ConfigRepository();
     const agentRoles = repository.loadAgentRoles();
     assert.ok(agentRoles.length > 0);
     assert.ok(agentRoles.includes("orchestrator"));
 
-    const workspaceCatalog = repository.readWorkspaceCatalog();
-    assert.equal(workspaceCatalog.status, "valid");
-    const workspaces = workspaceCatalog.workspaces;
-    assert.ok(workspaces.length > 0);
-    assert.ok(workspaces.some((w) => w.id === "SimulatorLife/AutoDev"));
+    const defaultCatalog = repository.readWorkspaceCatalog();
+    assert.equal(defaultCatalog.status, "valid");
+    assert.deepEqual(defaultCatalog.workspaces, []);
+
+    const isolatedAutodevHome = await mkdtemp(path.join(tmpdir(), "autodev-consumer-workspaces-"));
+    try {
+        await mkdir(path.join(isolatedAutodevHome, "config"), { recursive: true });
+        await writeFile(
+            path.join(isolatedAutodevHome, "config", "workspaces.json"),
+            JSON.stringify({
+                schema: "autodev-workspaces-v1",
+                workspaces: [
+                    { id: "alice/web-app", baseBranch: "main", enabled: true, agentRoles: null },
+                    { id: "acme-org/api-service", baseBranch: "develop", enabled: true, agentRoles: ["worker"], kind: "github" },
+                    { id: "local/notes", baseBranch: "main", enabled: true, agentRoles: null, kind: "local", visibility: "local" }
+                ]
+            }),
+            "utf8"
+        );
+        const scoped = new ConfigRepository(repository.repositoryRoot, {
+            environment: { AUTODEV_HOME: isolatedAutodevHome }
+        });
+        const scopedCatalog = scoped.readWorkspaceCatalog();
+        assert.equal(scopedCatalog.status, "valid");
+        assert.deepEqual(
+            scopedCatalog.workspaces.map((w) => w.id),
+            ["alice/web-app", "acme-org/api-service", "local/notes"]
+        );
+    } finally {
+        await rm(isolatedAutodevHome, { recursive: true, force: true });
+    }
 
     const policy = readPermissionPolicyFile(repository.permissionPolicyPath());
     assert.equal(policy.status, "valid");

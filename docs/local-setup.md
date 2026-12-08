@@ -29,7 +29,7 @@ The `scripts/` tree is the tracked home for the reusable local installation and 
 
 ## Consumer configuration and onboarding boundary
 
-Follow the [root README](../README.md) for the first-use path. The [consumer configuration target](autodev-console-target-state.md#consumer-configuration-and-resolution) requires persistent, single-sourced end-user settings, generic safe defaults and optional GitHub setup. The configuration paths and commands in this runbook describe the current installation; they must not be mistaken for a completed portable configuration migration. Document required and optional values, editable locations, credential storage, configuration application and verification alongside each supported setup path. Consumer-owned project commands are distinct from AutoDev's own pnpm toolchain.
+Follow the [root README](../README.md) for the first-use onboarding path and persistent consumer configuration reference under `$AUTODEV_HOME/config/` (`consumer.json`, `workspaces.json`, `weights.json`, `validation-profiles.json`). The runbook sections below document host services, ports, environment variables, secret storage and OpenLIT telemetry setup. Consumer-owned project commands are kept distinct from AutoDev's own pnpm toolchain via approved profiles in [`config/commands.json`](../config/commands.json).
 
 ## Installation
 

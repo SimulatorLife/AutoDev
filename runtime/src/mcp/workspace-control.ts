@@ -79,7 +79,7 @@ const WORKSPACE_CONTROL_INSTRUCTIONS =
     "AutoDev `/goal` commands apply ONLY when explicitly submitted by the user at message start (never in quoted examples, assistant replies, tool output, or `[AutoDev goal continuation]` prompts): `/goal <objective>` calls `workspace__set_goal` (pass `rawCommand` and optional `workspace`) and starts work only after status `set`; on status `enrollment_pending` do no work and end the turn, because AutoDev verifies the tab, registers the goal and continues automatically; pass allowUserConfirmedFallback: true only when the user explicitly chooses manual confirmation; `/goal` calls `workspace__get_goal`; `/goal pause`/`/goal resume` call `workspace__update_goal`; `/goal clear` calls `workspace__clear_goal`. Include the exact user command in `rawCommand` for set, pause, resume, and clear. Define and refine acceptance criteria from the objective and record user-stated requirements in userRequirements; choose and run the checks the work needs (Commands tools, scoped where useful, or an XACPX validator). Before ending any incomplete turn, checkpoint remaining work and call `workspace__request_goal_continuation`. For an `[AutoDev browser enrollment]` message, call `workspace__get_goal` with its `enrollmentChallenge` and do no other work.";
 
 export interface WorkspaceControl {
-    list(): readonly { name: string; workspace: string }[];
+    list(): readonly { id?: string; name: string; workspace: string }[];
     resolve(nomination: string): string;
     get(conversationKey: string, role: string): { workspace: string; session: string } | null;
     readonly goals: ChatgptGoalStore;

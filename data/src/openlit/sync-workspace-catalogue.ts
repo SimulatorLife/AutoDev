@@ -8,6 +8,7 @@ import { promisify } from "node:util";
 import type { WorkspaceEntry } from "@simulatorlife/autodev-core";
 
 import { ConfigRepository } from "../config/config-repository.ts";
+import { loadEffectiveConsumerConfig } from "../config/consumer-config.ts";
 import { atomicWriteSync } from "../files/atomic-write.ts";
 
 const execFileAsync = promisify(execFile);
@@ -103,10 +104,31 @@ export function loadWorkspaceCatalogue(repositoryRoot: string): readonly Workspa
     return catalog.workspaces;
 }
 
-export function buildPrismaSyncScript(workspaceIds: readonly string[]): string {
+export interface OpenlitOrganisationIdentity {
+    readonly name: string;
+    readonly slug: string;
+}
+
+export function resolveOpenlitOrganisationIdentity(environment: NodeJS.ProcessEnv = process.env): OpenlitOrganisationIdentity {
+    const consumer = loadEffectiveConsumerConfig({ environment });
+    const name = environment.AUTODEV_OPENLIT_ORG_NAME?.trim() || consumer.openlit.organisationName;
+    const slug = environment.AUTODEV_OPENLIT_ORG_SLUG?.trim() || consumer.openlit.organisationSlug;
+    return { name, slug };
+}
+
+const DEFAULT_ORGANISATION: OpenlitOrganisationIdentity = { name: "AutoDev", slug: "autodev" };
+
+export function buildPrismaSyncScript(
+    workspaceIds: readonly string[],
+    organisation: OpenlitOrganisationIdentity = DEFAULT_ORGANISATION
+): string {
+    const orgNameJson = JSON.stringify(organisation.name);
+    const orgSlugJson = JSON.stringify(organisation.slug);
     return `
 const { PrismaClient } = require("@prisma/client");
 const prisma = new PrismaClient();
+const ORGANISATION_NAME = ${orgNameJson};
+const ORGANISATION_SLUG = ${orgSlugJson};
 
 async function run() {
   let org = await prisma.organisation.findFirst();
@@ -114,15 +136,15 @@ async function run() {
     const user = await prisma.user.findFirst();
     org = await prisma.organisation.create({
       data: {
-        name: "SimulatorLife",
-        slug: "simulatorlife",
+        name: ORGANISATION_NAME,
+        slug: ORGANISATION_SLUG,
         createdByUserId: user ? user.id : "system"
       }
     });
-  } else if (org.name !== "SimulatorLife" || org.slug !== "simulatorlife") {
+  } else if (org.name !== ORGANISATION_NAME || org.slug !== ORGANISATION_SLUG) {
     org = await prisma.organisation.update({
       where: { id: org.id },
-      data: { name: "SimulatorLife", slug: "simulatorlife" }
+      data: { name: ORGANISATION_NAME, slug: ORGANISATION_SLUG }
     });
   }
 
@@ -323,15 +345,16 @@ run()
 }
 
 /**
-Synchronize the canonical SimulatorLife/AutoDev OpenLIT project and workspace catalogue architecture.
+Synchronize the canonical OpenLIT project and workspace catalogue architecture.
 */
 export async function syncWorkspaceCatalogue(options: SyncWorkspacesOptions = {}): Promise<SyncWorkspacesResult> {
     const repositoryRoot = options.repositoryRoot || path.resolve(import.meta.dirname, "../../..");
     const containerName = options.containerName || "openlit";
+    const organisation = resolveOpenlitOrganisationIdentity();
 
     const workspaces = loadWorkspaceCatalogue(repositoryRoot);
     const workspaceIds = workspaces.map((workspace) => workspace.id);
-    const script = buildPrismaSyncScript(workspaceIds);
+    const script = buildPrismaSyncScript(workspaceIds, organisation);
     const stamp = createHash("sha256").update(containerName).update("\0").update(script).digest("hex");
 
     if (process.env.AUTODEV_FORCE_OPENLIT_SYNC !== "1") {
@@ -355,7 +378,7 @@ export async function syncWorkspaceCatalogue(options: SyncWorkspacesOptions = {}
     };
 
     const result: SyncWorkspacesResult = {
-        organisation: parsed.organisation ?? "SimulatorLife",
+        organisation: parsed.organisation ?? organisation.name,
         project: parsed.project ?? "AutoDev",
         environment: parsed.environment ?? "production",
         totalWorkspaces: workspaces.length,

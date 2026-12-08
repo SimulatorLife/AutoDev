@@ -15,7 +15,14 @@ import {
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 
-import { RuleSyncRepository } from "@simulatorlife/autodev-data";
+import {
+    ensureConsumerConfigFile,
+    ensureWorkspaceCatalogFile,
+    loadEffectiveConsumerConfig,
+    RuleSyncRepository,
+    updateConsumerConfig,
+    writableWorkspaceCatalogFilePath
+} from "@simulatorlife/autodev-data";
 import { atomicWriteSync, parseJsoncObject } from "@simulatorlife/autodev-data/files";
 import { SUBAGENTS_SOURCE } from "@simulatorlife/autodev-data/rulesync-subagents";
 import {
@@ -35,6 +42,7 @@ import { findAgyBinary, findCopilotBinary, resolveCommandOnPath } from "@simulat
 import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
+import { migrateLegacyRoutingConfig } from "../shared/routing-migration.ts";
 import { tryAcquireRuntimeDirectoryLease } from "../shared/runtime-directory-lease.ts";
 import type { RuntimeSourceTree } from "../shared/runtime-source-release.ts";
 import { compareStrings } from "../shared/sorting.ts";
@@ -282,6 +290,9 @@ export const RUNTIME_MODULES = [
     "runtime/src/mcp/chatgpt-filesystem-sandbox.ts",
     "runtime/src/shared/role-subagents.ts",
     "runtime/src/cli/diagnostics.ts",
+    "runtime/src/cli/command-choice.ts",
+    "runtime/src/cli/config.ts",
+    "runtime/src/cli/workspaces.ts",
     "runtime/src/cli/router-status.ts",
     "runtime/src/cli/router-status-client.ts",
     "runtime/src/cli/provider-agent.ts",
@@ -1723,67 +1734,11 @@ export function materializeCurrentCommandProjections(options: { readonly reposit
     return materializeCommands({ repositoryRoot: options.repositoryRoot }, path.join(options.codexHome, "prompts"));
 }
 
-const STALE_ORCHESTRATOR_DEFAULTS: Record<
-    string,
-    {
-        readonly applies: (entry: Record<string, unknown>) => boolean;
-        readonly patch: Record<string, unknown>;
-    }
-> = {
-    claude: {
-        applies: (entry) => entry.priority === 2 && entry.model === "claude-opus-5-5" && entry.reasoningEffort === "medium",
-        patch: { reasoningEffort: "high" }
-    },
-    "antigravity-claude-gpt": {
-        applies: (entry) => entry.priority === 2 && entry.model === "claude-opus-5-5-medium",
-        patch: { model: "claude-opus-5-5-high" }
-    },
-    "antigravity-gemini": {
-        applies: (entry) => entry.priority === 2 && (entry.model === null || entry.model === "gemini-3.8-flash-high"),
-        patch: { priority: 3 }
-    }
-};
-
-/**
-Upgrade known legacy degraded orchestrator entries in a persisted router
-state file so stale snapshots from older defaults cannot shadow updated
-`config/model-routing.json` priorities or reasoning efforts.
-*/
-export function didReconcileStaleOrchestratorState(codexHome: string): boolean {
-    const statePath = path.join(codexHome, "codex-router-state.json");
-    if (!doesFileExist(statePath)) return false;
-    let parsed: Record<string, unknown>;
-    try {
-        parsed = JSON.parse(readFileSync(statePath, "utf8")) as Record<string, unknown>;
-    } catch {
-        return false;
-    }
-    const assignments = parsed.roleAssignments;
-    if (!assignments || typeof assignments !== "object" || Array.isArray(assignments)) return false;
-    let isChanged = false;
-    const record = assignments as Record<string, Record<string, unknown>>;
-    for (const [provider, rule] of Object.entries(STALE_ORCHESTRATOR_DEFAULTS)) {
-        const providerEntry = record[provider];
-        const orchestrator = providerEntry?.orchestrator;
-        if (!orchestrator || typeof orchestrator !== "object" || Array.isArray(orchestrator)) continue;
-        const current = orchestrator as Record<string, unknown>;
-        if (!rule.applies(current)) continue;
-        providerEntry.orchestrator = { ...current, ...rule.patch };
-        isChanged = true;
-    }
-    if (!isChanged) return false;
-    atomicWriteSync(statePath, JSON.stringify(parsed, null, 2) + "\n", {
-        mode: 0o644,
-        skipUnchanged: true
-    });
-    return true;
-}
-
 function composeAndLinkConfigs(options: MaterializeOptions, source: FileTarget): void {
     if (isSymlink(path.join(options.codexHome, "config.toml")))
         throw new Error(`refusing-symlinked-user-config ${path.join(options.codexHome, "config.toml")}`);
-    linkRuntimeSource(source("config/model-routing.json"), path.join(options.codexHome, "codex-model-routing.json"));
-    didReconcileStaleOrchestratorState(options.codexHome);
+    migrateLegacyRoutingConfig(options.codexHome);
+    linkRuntimeSource(source("config/providers.jsonc"), path.join(options.codexHome, "providers.jsonc"));
     writeCodexUserHooks(options.repositoryRoot, options.codexHome);
     writeUserInstructions(options);
     syncHookTrust(path.join(options.codexHome, CONFIG_TOML_FILE), options.codexHome, options.repositoryRoot);
@@ -2385,6 +2340,18 @@ export function materializeInstallation(options: MaterializeOptions): void {
         materializeRuntimeFile(source("config/execution-contract.json"), path.join(autodevHome, "config", "execution-contract.json"), 0o644);
         prepareRunLogs(autodevHome);
     }
+    const consumerEnvironment: NodeJS.ProcessEnv = {
+        ...process.env,
+        HOME: options.home,
+        CODEX_HOME: options.codexHome,
+        AUTODEV_HOME: autodevHome
+    };
+    reconcileConsumerConfigHome({
+        home: options.home,
+        codexHome: options.codexHome,
+        autodevHome,
+        environment: consumerEnvironment
+    });
     approveCommandCatalogue(options, [options.codexHome, autodevHome]);
     // The MiniMax Code provider runs against the profile in the AutoDev home,
     // wherever that home is, so the profile is materialized either way. The
@@ -2396,6 +2363,44 @@ export function materializeInstallation(options: MaterializeOptions): void {
     });
     for (const conflict of mcode.operator.conflicts) writeLine(`MiniMax Code operator profile not fully enrolled: ${conflict}`);
     applyClaudeCodeTelemetryIfInstalled(options, autodevHome);
+}
+
+/**
+Initialize persistent consumer configuration files under `$AUTODEV_HOME/config/`
+if absent and migrate legacy discovery roots without overwriting existing settings.
+*/
+export function reconcileConsumerConfigHome(options: {
+    readonly home: string;
+    readonly codexHome: string;
+    readonly autodevHome: string;
+    readonly environment?: NodeJS.ProcessEnv;
+}): void {
+    const consumerEnvironment: NodeJS.ProcessEnv = options.environment ?? {
+        ...process.env,
+        HOME: options.home,
+        CODEX_HOME: options.codexHome,
+        AUTODEV_HOME: options.autodevHome
+    };
+    ensureConsumerConfigFile({ environment: consumerEnvironment, home: options.home });
+    ensureWorkspaceCatalogFile(writableWorkspaceCatalogFilePath(consumerEnvironment, options.home));
+    const legacyRootsPath = path.join(options.codexHome, "mcp-gateway", "external-workspace-roots.json");
+    if (existsSync(legacyRootsPath)) {
+        try {
+            const parsedLegacy = JSON.parse(readFileSync(legacyRootsPath, "utf8")) as { roots?: unknown };
+            if (Array.isArray(parsedLegacy.roots)) {
+                const validRoots = parsedLegacy.roots.filter((value): value is string => typeof value === "string" && path.isAbsolute(value));
+                if (validRoots.length > 0) {
+                    const current = loadEffectiveConsumerConfig({ environment: consumerEnvironment, home: options.home });
+                    const merged = Array.from(new Set([...current.discovery.roots, ...validRoots]));
+                    if (merged.length > current.discovery.roots.length) {
+                        updateConsumerConfig({ discovery: { roots: merged } }, { environment: consumerEnvironment, home: options.home });
+                    }
+                }
+            }
+        } catch {
+            // Preserve invalid legacy roots files untouched; discovery reads valid config.
+        }
+    }
 }
 
 /**

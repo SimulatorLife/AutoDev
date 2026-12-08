@@ -49,6 +49,11 @@ export const controlApiWorkspaceRecordSchema = z
         baseBranch: z.string(),
         enabled: z.boolean(),
         agentRoles: z.array(agentRoleSchema).readonly().nullable(),
+        kind: z.enum(["github", "local"]).exactOptional(),
+        localPath: z.string().exactOptional(),
+        commandProfile: z.string().exactOptional(),
+        validationProfile: z.string().exactOptional(),
+        visibility: z.enum(["public", "private", "local"]).exactOptional(),
         configuration: workspaceConfigHealthSchema,
         runtime: workspaceRuntimeAvailabilitySchema
     })

@@ -20,9 +20,19 @@ on:
         default: ""
         type: string
       prompt_repository:
-        description: "Repository that owns the prompt."
+        description: "Repository that owns the prompt (defaults to distribution repository)."
         required: false
-        default: "SimulatorLife/AutoDev"
+        default: ""
+        type: string
+      distribution_repository:
+        description: "AutoDev distribution repository owning runtime scripts and built-in prompts."
+        required: false
+        default: ""
+        type: string
+      policy_repository:
+        description: "Automation/policy repository owning config/workspaces.json and .github/workflows/weights.json."
+        required: false
+        default: ""
         type: string
       base_branch:
         required: false
@@ -53,7 +63,7 @@ permissions:
 
 jobs:
   open_and_ping:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.AUTODEV_RUNNER_LABEL || 'ubuntu-latest' }}
     outputs:
       pr_number: ${{ fromJSON(steps.pr.outputs.result).number }}
       branch: ${{ steps.select_agent.outputs.branch }}
@@ -90,10 +100,41 @@ jobs:
         env:
           GH_USER_TOKEN: ${{ secrets.GH_USER_TOKEN }}
 
-      - name: Checkout AutoDev policy repository
+      - name: Resolve distribution and policy repositories
+        id: hosting
+        shell: bash
+        env:
+          INPUT_DISTRIBUTION_REPOSITORY: ${{ inputs.distribution_repository }}
+          VAR_DISTRIBUTION_REPOSITORY: ${{ vars.AUTODEV_DISTRIBUTION_REPOSITORY }}
+          INPUT_POLICY_REPOSITORY: ${{ inputs.policy_repository }}
+          VAR_POLICY_REPOSITORY: ${{ vars.AUTODEV_POLICY_REPOSITORY }}
+          INPUT_PROMPT_REPOSITORY: ${{ inputs.prompt_repository }}
+          CURRENT_REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          dist_repo="${INPUT_DISTRIBUTION_REPOSITORY:-${VAR_DISTRIBUTION_REPOSITORY:-${CURRENT_REPOSITORY}}}"
+          policy_repo="${INPUT_POLICY_REPOSITORY:-${VAR_POLICY_REPOSITORY:-${CURRENT_REPOSITORY}}}"
+          prompt_repo="${INPUT_PROMPT_REPOSITORY:-${dist_repo}}"
+          echo "distribution_repository=${dist_repo}" >> "$GITHUB_OUTPUT"
+          echo "policy_repository=${policy_repo}" >> "$GITHUB_OUTPUT"
+          echo "prompt_repository=${prompt_repo}" >> "$GITHUB_OUTPUT"
+          echo "distinct_policy=$([ "${policy_repo}" != "${dist_repo}" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout AutoDev distribution repository
         uses: actions/checkout@v6
         with:
+          repository: ${{ steps.hosting.outputs.distribution_repository }}
+          token: ${{ secrets.GH_USER_TOKEN }}
           path: .autodev
+          fetch-depth: 1
+
+      - name: Checkout AutoDev policy repository
+        if: ${{ steps.hosting.outputs.distinct_policy == 'true' }}
+        uses: actions/checkout@v6
+        with:
+          repository: ${{ steps.hosting.outputs.policy_repository }}
+          token: ${{ secrets.GH_USER_TOKEN }}
+          path: .autodev-policy
           fetch-depth: 1
 
       # The catalog owner is TypeScript, so the Node that runs it has to be
@@ -108,39 +149,42 @@ jobs:
         id: workspace_catalog
         env:
           PROMPT_PATH: ${{ inputs.prompt_path }}
-          PROMPT_REPOSITORY: ${{ inputs.prompt_repository }}
+          PROMPT_REPOSITORY: ${{ steps.hosting.outputs.prompt_repository }}
+          DISTRIBUTION_REPOSITORY: ${{ steps.hosting.outputs.distribution_repository }}
           TARGET_REPOSITORY: ${{ inputs.target_repository }}
           REQUESTED_BASE_BRANCH: ${{ inputs.base_branch }}
         run: |
           set -euo pipefail
-          cp .autodev/.github/workflows/weights.json "$RUNNER_TEMP/autodev-weights.json"
+          policy_root=".autodev"
+          if [ -d ".autodev-policy" ]; then policy_root=".autodev-policy"; fi
+          cp "${policy_root}/.github/workflows/weights.json" "$RUNNER_TEMP/autodev-weights.json"
 
           target_workspace=$(node .autodev/data/src/config/workspace-catalog.ts resolve-target \
-            .autodev/config/workspaces.json "${TARGET_REPOSITORY}" \
+            "${policy_root}/config/workspaces.json" "${TARGET_REPOSITORY}" \
             --base-branch "${REQUESTED_BASE_BRANCH}")
           canonical_base_branch=$(jq -r '.baseBranch' <<<"${target_workspace}")
           echo "base_branch=${canonical_base_branch}" >> "$GITHUB_OUTPUT"
 
-          if [ -n "${PROMPT_PATH}" ]; then
+          if [ -n "${PROMPT_PATH}" ] && [ "${PROMPT_REPOSITORY}" != "${DISTRIBUTION_REPOSITORY}" ]; then
             node .autodev/data/src/config/workspace-catalog.ts resolve-prompt \
-              .autodev/config/workspaces.json "${PROMPT_REPOSITORY}" >/dev/null
+              "${policy_root}/config/workspaces.json" "${PROMPT_REPOSITORY}" >/dev/null
           fi
-          if [ -n "${PROMPT_PATH}" ] && [ "${PROMPT_REPOSITORY}" = "SimulatorLife/AutoDev" ]; then
-            case "${PROMPT_PATH}" in .rulesync/commands/*.md) ;; *) echo "AutoDev-owned prompt_path must be .rulesync/commands/*.md" >&2; exit 1 ;; esac
+          if [ -n "${PROMPT_PATH}" ] && [ "${PROMPT_REPOSITORY}" = "${DISTRIBUTION_REPOSITORY}" ]; then
+            case "${PROMPT_PATH}" in .rulesync/commands/*.md) ;; *) echo "Distribution-owned prompt_path must be .rulesync/commands/*.md" >&2; exit 1 ;; esac
             cp ".autodev/${PROMPT_PATH}" "$RUNNER_TEMP/autodev-prompt.md"
           fi
 
       - name: Checkout external prompt repository
-        if: ${{ inputs.prompt_path != '' && inputs.prompt_repository != 'SimulatorLife/AutoDev' && inputs.prompt_repository != inputs.target_repository }}
+        if: ${{ inputs.prompt_path != '' && steps.hosting.outputs.prompt_repository != steps.hosting.outputs.distribution_repository && steps.hosting.outputs.prompt_repository != inputs.target_repository }}
         uses: actions/checkout@v6
         with:
-          repository: ${{ inputs.prompt_repository }}
+          repository: ${{ steps.hosting.outputs.prompt_repository }}
           token: ${{ secrets.GH_USER_TOKEN }}
           path: .prompt-repository
           fetch-depth: 1
 
       - name: Stage external prompt
-        if: ${{ inputs.prompt_path != '' && inputs.prompt_repository != 'SimulatorLife/AutoDev' && inputs.prompt_repository != inputs.target_repository }}
+        if: ${{ inputs.prompt_path != '' && steps.hosting.outputs.prompt_repository != steps.hosting.outputs.distribution_repository && steps.hosting.outputs.prompt_repository != inputs.target_repository }}
         env:
           PROMPT_PATH: ${{ inputs.prompt_path }}
         run: cp ".prompt-repository/${PROMPT_PATH}" "$RUNNER_TEMP/external-prompt.md"
@@ -159,15 +203,16 @@ jobs:
         shell: bash
         env:
           PROMPT_PATH: ${{ inputs.prompt_path }}
-          PROMPT_REPOSITORY: ${{ inputs.prompt_repository }}
+          PROMPT_REPOSITORY: ${{ steps.hosting.outputs.prompt_repository }}
+          DISTRIBUTION_REPOSITORY: ${{ steps.hosting.outputs.distribution_repository }}
           TARGET_REPOSITORY: ${{ inputs.target_repository }}
         run: |
           set -euo pipefail
           case "${PROMPT_PATH}" in
             .agents/prompts/*.md|.rulesync/commands/*.md) ;;
-            *) echo "prompt_path must be a repository-relative .agents/prompts/*.md path (target repository) or .rulesync/commands/*.md path (AutoDev-owned)" >&2; exit 1 ;;
+            *) echo "prompt_path must be a repository-relative .agents/prompts/*.md path (target repository) or .rulesync/commands/*.md path (distribution repository)" >&2; exit 1 ;;
           esac
-          if [ "${PROMPT_REPOSITORY}" = "SimulatorLife/AutoDev" ]; then
+          if [ "${PROMPT_REPOSITORY}" = "${DISTRIBUTION_REPOSITORY}" ]; then
             prompt_file="$RUNNER_TEMP/autodev-prompt.md"
           elif [ "${PROMPT_REPOSITORY}" = "${TARGET_REPOSITORY}" ]; then
             prompt_file="${PROMPT_PATH}"
@@ -354,8 +399,8 @@ jobs:
       - name: Create empty commit on new branch (from latest base)
         run: |
           # Prefer user-provided identity; otherwise leave Git defaults (will still push with your PAT)
-          if [ -n "${AUTHOR_NAME}" ]; then git config user.name  "${AUTHOR_NAME}"; fi
-          if [ -n "${AUTHOR_EMAIL}" ]; then git config user.email "${AUTHOR_EMAIL}"; fi
+          git config user.name "${AUTHOR_NAME:-autodev-bot}"
+          git config user.email "${AUTHOR_EMAIL:-autodev-bot@users.noreply.github.com}"
 
           git fetch origin "$BASE_BRANCH"
           git switch -c "$BRANCH_NAME" "origin/$BASE_BRANCH"

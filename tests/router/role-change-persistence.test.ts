@@ -28,7 +28,6 @@ one of the places that change could have been lost.
 */
 
 const SERVICE_TOKEN = "role-change-persistence-token-0123456789abcdef";
-const ORCHESTRATOR_TIER = routing.config.orchestrator.tier;
 const ENV_KEYS = [
     "AUTODEV_CONTROL_API_TOKEN",
     "AUTODEV_CONTROL_API_BASE_URL",
@@ -39,7 +38,7 @@ const ENV_KEYS = [
 ] as const;
 
 function orchestratorCandidates(): string[] {
-    return routing.providerPriority(ORCHESTRATOR_TIER, () => 0, "orchestrator");
+    return routing.providerPriority("orchestrator", () => 0);
 }
 
 function persistedOrchestrator(file: string): unknown {
@@ -128,6 +127,11 @@ test("a Console role change reaches routing, is persisted, and survives restarts
 
     // The state the session met: Claude the orchestrator's first choice.
     routing.restoreRuntimeState({});
+    for (const provider of routing.providerIds()) {
+        if (provider !== "claude") {
+            routing.setProviderAssignment(provider, "orchestrator", { priority: 2, model: null });
+        }
+    }
     routing.setProviderAssignment("claude", "orchestrator", {
         priority: 1,
         model: "claude-opus-5-5",
@@ -161,7 +165,7 @@ test("a Console role change reaches routing, is persisted, and survives restarts
     assert.doesNotMatch(await setOrchestratorRole("2"), /control=failed/u);
     restartRouter();
     assert.equal(routing.assignmentFor("claude", "orchestrator")?.priority, 2);
-    const groups = routing.effectiveProviderGroups(ORCHESTRATOR_TIER, "orchestrator");
+    const groups = routing.effectiveProviderGroups("orchestrator");
     assert.ok(groups.findIndex((group) => group.includes("claude")) >= 0 && orchestratorCandidates().includes("claude"));
 });
 

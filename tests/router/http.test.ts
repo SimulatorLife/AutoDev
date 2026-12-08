@@ -191,15 +191,16 @@ test("an ACP session whose pinned provider is under a hard cooldown makes no ups
     let calls = 0;
     const policy = new RoutingPolicy(
         {
-            ...ROUTING_POLICY.config,
-            providerGroups: {
-                ...ROUTING_POLICY.config.providerGroups,
-                default: [["claude"]]
+            providers: {
+                claude: ROUTING_POLICY.config.providers.claude!
             }
         },
         ROUTING_POLICY.configFile,
         {}
     );
+    policy.setDiscoveredProviderModels("claude", [{ id: "sonnet", displayName: "Sonnet", routeability: { status: "supported" } }], {
+        status: "observed"
+    });
     const manager = new XacpxSessionManager({
         policy,
         acpTransportFactory: async () => {

@@ -1,4 +1,5 @@
 export * from "./agents/types.ts";
+export * from "./config/consumer-config.ts";
 export * from "./control/types.ts";
 export * from "./control-api/contract.ts";
 export * from "./control-api/provider-health.ts";

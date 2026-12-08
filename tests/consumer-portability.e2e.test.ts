@@ -1,0 +1,236 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+import { ConfigRepository, readConsumerConfig } from "@simulatorlife/autodev-data";
+
+import { resolveCommandsScope } from "../runtime/src/mcp/commands-main.ts";
+import { applyCommandCatalogueApproval } from "../runtime/src/platform/command-catalogue-approval.ts";
+import { reconcileConsumerConfigHome } from "../runtime/src/platform/install-materializer.ts";
+
+const repositoryRoot = fileURLToPath(new URL("..", import.meta.url));
+const configCliPath = path.join(repositoryRoot, "runtime", "src", "cli", "config.ts");
+const workspacesCliPath = path.join(repositoryRoot, "runtime", "src", "cli", "workspaces.ts");
+
+function runSubcommandCli(
+    cliFile: string,
+    arguments_: readonly string[],
+    environment: Record<string, string | undefined>
+): { status: number; stdout: string; stderr: string } {
+    const result = spawnSync(process.execPath, [cliFile, ...arguments_], {
+        env: { ...process.env, ...environment },
+        encoding: "utf8"
+    });
+    if (result.error) throw result.error;
+    return {
+        status: result.status ?? 1,
+        stdout: result.stdout,
+        stderr: result.stderr
+    };
+}
+
+function runAutodevCli(arguments_: readonly string[], environment: Record<string, string | undefined>): { status: number; stdout: string; stderr: string } {
+    const [family, ...rest] = arguments_;
+    if (family === "config") return runSubcommandCli(configCliPath, rest, environment);
+    if (family === "workspaces") return runSubcommandCli(workspacesCliPath, rest, environment);
+    return runSubcommandCli(path.join(repositoryRoot, "runtime", "src", "cli", "autodev.ts"), arguments_, environment);
+}
+
+function initGitProject(directory: string, remoteUrl?: string): void {
+    mkdirSync(directory, { recursive: true });
+    execFileSync("git", ["init", "-q", "-b", "main"], { cwd: directory });
+    execFileSync("git", ["config", "user.name", "Test User"], { cwd: directory });
+    execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: directory });
+    writeFileSync(path.join(directory, "README.md"), "# Project\n", "utf8");
+    execFileSync("git", ["add", "README.md"], { cwd: directory });
+    execFileSync("git", ["commit", "-q", "-m", "init"], { cwd: directory });
+    if (remoteUrl) {
+        execFileSync("git", ["remote", "add", "origin", remoteUrl], { cwd: directory });
+    }
+}
+
+test("end-to-end clean install, multi-owner onboarding, multi-toolchain profile isolation, and upgrade persistence", () => {
+    const createdRoot = mkdtempSync(path.join(tmpdir(), "autodev-e2e-portability-"));
+    const root = realpathSync(createdRoot);
+    const home = path.join(root, "home");
+    const autodevHome = path.join(home, ".autodev");
+    const codexHome = path.join(home, ".codex");
+    const projectsRoot = path.join(home, "work-repos");
+    const legacyRootsDirectory = path.join(codexHome, "mcp-gateway");
+    mkdirSync(home, { recursive: true });
+    mkdirSync(legacyRootsDirectory, { recursive: true });
+    mkdirSync(projectsRoot, { recursive: true });
+
+    const aliceApp = path.join(projectsRoot, "personal", "app");
+    const acmeApp = path.join(projectsRoot, "client", "app");
+    const localNotes = path.join(projectsRoot, "scratch");
+    initGitProject(aliceApp, "https://github.com/alice/app.git");
+    writeFileSync(path.join(aliceApp, "package.json"), JSON.stringify({ name: "app" }), "utf8");
+    initGitProject(acmeApp, "git@github.com:acme-org/app.git");
+    writeFileSync(path.join(acmeApp, "pyproject.toml"), '[project]\nname = "acme-app"\n', "utf8");
+    initGitProject(localNotes);
+
+    // Pre-seed legacy discovery roots to verify automatic consolidation into consumer.json.
+    writeFileSync(path.join(legacyRootsDirectory, "external-workspace-roots.json"), JSON.stringify({ version: 1, roots: [projectsRoot] }), "utf8");
+
+    const previousAutodevHome = process.env.AUTODEV_HOME;
+    const previousDisableKeychain = process.env.AUTODEV_DISABLE_KEYCHAIN;
+    try {
+        process.env.AUTODEV_DISABLE_KEYCHAIN = "1";
+        process.env.AUTODEV_HOME = autodevHome;
+        const approvedDigest = `sha256:${createHash("sha256")
+            .update(readFileSync(path.join(repositoryRoot, "config", "commands.json"), "utf8"))
+            .digest("hex")}`;
+
+        // 1. Clean installation materializes safe empty defaults and approves reviewed commands catalogue.
+        reconcileConsumerConfigHome({ home, codexHome, autodevHome });
+        const approval = applyCommandCatalogueApproval(repositoryRoot, autodevHome, { approvedDigest });
+        assert.equal(approval.state, "approved");
+
+        const initialConsumer = readConsumerConfig({ environment: { AUTODEV_HOME: autodevHome }, home });
+        assert.equal(initialConsumer.status, "valid");
+        assert.equal(initialConsumer.config.github.automationRepository, null);
+        assert.equal(initialConsumer.config.openlit.organisationName, "AutoDev");
+        assert.deepEqual(initialConsumer.config.discovery.roots, [projectsRoot]);
+
+        const initialRepository = new ConfigRepository(repositoryRoot, { environment: { AUTODEV_HOME: autodevHome }, home });
+        const initialCatalog = initialRepository.readWorkspaceCatalog();
+        assert.equal(initialCatalog.status, "valid");
+        assert.deepEqual(initialCatalog.workspaces, []);
+
+        // 2. Consumer configures GitHub automation + OpenLIT label + discovers multi-owner & local workspaces via CLI.
+        const cliEnvironment = { HOME: home, AUTODEV_HOME: autodevHome, CODEX_HOME: codexHome };
+        const initResult = runAutodevCli(
+            ["config", "init", "--automation-repo", "acme-org/autodev-ops", "--org-name", "Acme Ops", "--org-slug", "acme-ops"],
+            cliEnvironment
+        );
+        assert.equal(initResult.status, 0, `${initResult.stdout}\n${initResult.stderr}`);
+        const discover = runAutodevCli(["workspaces", "discover", "--register", "--root", projectsRoot, "--json"], cliEnvironment);
+        assert.equal(discover.status, 0, discover.stderr);
+
+        const listed = runAutodevCli(["workspaces", "list", "--json"], cliEnvironment);
+        assert.equal(listed.status, 0, listed.stderr);
+        const parsedList = JSON.parse(listed.stdout) as {
+            workspaces: Array<{
+                id: string;
+                kind?: string;
+                commandProfile?: string;
+                validationProfile?: string;
+                enabled: boolean;
+            }>;
+        };
+        assert.deepEqual(
+            parsedList.workspaces.map((entry) => entry.id),
+            ["acme-org/app", "alice/app", "local/scratch"]
+        );
+        assert.equal(parsedList.workspaces.find((w) => w.id === "acme-org/app")?.commandProfile, "python-uv");
+        assert.equal(parsedList.workspaces.find((w) => w.id === "alice/app")?.commandProfile, "npm-node");
+        assert.equal(parsedList.workspaces.find((w) => w.id === "local/scratch")?.kind, "local");
+
+        // Disable one workspace and validate config cleanly.
+        assert.equal(runAutodevCli(["workspaces", "disable", "alice/app"], cliEnvironment).status, 0);
+        const validated = runAutodevCli(["config", "validate", "--json"], cliEnvironment);
+        assert.equal(validated.status, 0, validated.stderr);
+        assert.equal((JSON.parse(validated.stdout) as { ok: boolean }).ok, true);
+
+        // 3. Commands MCP isolation per consumer workspace profile against approved installed catalogue.
+        const runtimeMcpDirectory = path.join(autodevHome, "src", "mcp");
+        mkdirSync(runtimeMcpDirectory, { recursive: true });
+        const acmeScope = resolveCommandsScope({
+            moduleDirectory: runtimeMcpDirectory,
+            env: { HOME: home, AUTODEV_HOME: autodevHome },
+            home,
+            args: ["--role", "worker", "--workspace", acmeApp, "--workspace-id", "acme-org/app"]
+        });
+        assert.equal(acmeScope.commandProfile, "python-uv");
+
+        // 4. Reinstall / upgrade preserves custom consumer config and disabled workspace state.
+        reconcileConsumerConfigHome({ home, codexHome, autodevHome });
+        const afterUpgradeConsumer = readConsumerConfig({ environment: { AUTODEV_HOME: autodevHome }, home });
+        assert.equal(afterUpgradeConsumer.status, "valid");
+        assert.equal(afterUpgradeConsumer.config.github.automationRepository, "acme-org/autodev-ops");
+        assert.equal(afterUpgradeConsumer.config.openlit.organisationName, "Acme Ops");
+
+        const afterUpgradeCatalog = new ConfigRepository(repositoryRoot, {
+            environment: { AUTODEV_HOME: autodevHome },
+            home
+        }).readWorkspaceCatalog();
+        assert.equal(afterUpgradeCatalog.status, "valid");
+        assert.equal(afterUpgradeCatalog.workspaces.find((w) => w.id === "alice/app")?.enabled, false);
+        assert.equal(afterUpgradeCatalog.workspaces.find((w) => w.id === "acme-org/app")?.enabled, true);
+
+        // 5. Ordinary SimulatorLife deployment imports through the exact same consumer config mechanism.
+        const migratedHome = path.join(root, "migrated-autodev");
+        const bundleFile = path.join(root, "bundle.json");
+        writeFileSync(
+            bundleFile,
+            JSON.stringify({
+                consumer: {
+                    github: { automationRepository: "SimulatorLife/AutoDev", defaultOwner: "SimulatorLife" },
+                    openlit: { organisationName: "AutoDev", organisationSlug: "autodev" }
+                },
+                workspaces: [
+                    {
+                        id: "SimulatorLife/AutoDev",
+                        baseBranch: "main",
+                        enabled: true,
+                        agentRoles: null,
+                        commandProfile: "autodev",
+                        validationProfile: "pnpm-monorepo"
+                    },
+                    {
+                        id: "SimulatorLife/RacingGame",
+                        baseBranch: "main",
+                        enabled: true,
+                        agentRoles: null,
+                        commandProfile: "pnpm-node",
+                        validationProfile: "pnpm-node"
+                    }
+                ]
+            }),
+            "utf8"
+        );
+        const imported = runAutodevCli(["config", "import", "--file", bundleFile], {
+            HOME: home,
+            AUTODEV_HOME: migratedHome,
+            CODEX_HOME: codexHome
+        });
+        assert.equal(imported.status, 0, imported.stderr);
+        assert.equal(existsSync(path.join(migratedHome, "config", "workspaces.json")), true);
+        const migratedRepository = new ConfigRepository(repositoryRoot, { environment: { AUTODEV_HOME: migratedHome }, home });
+        assert.deepEqual(
+            migratedRepository.readWorkspaceCatalog().workspaces.map((w) => w.id),
+            ["SimulatorLife/AutoDev", "SimulatorLife/RacingGame"]
+        );
+    } finally {
+        if (previousAutodevHome === undefined) delete process.env.AUTODEV_HOME;
+        else process.env.AUTODEV_HOME = previousAutodevHome;
+        if (previousDisableKeychain === undefined) delete process.env.AUTODEV_DISABLE_KEYCHAIN;
+        else process.env.AUTODEV_DISABLE_KEYCHAIN = previousDisableKeychain;
+        rmSync(root, { recursive: true, force: true });
+    }
+});
+
+test("CI validation-profiles.json resolves reusable toolchain profiles and per-repo overrides cleanly", () => {
+    const profiles = JSON.parse(readFileSync(path.join(repositoryRoot, ".github", "ci", "validation-profiles.json"), "utf8")) as {
+        profiles: Record<string, { packageManager: string; commands: unknown[] }>;
+        repositories: Record<string, unknown>;
+    };
+    assert.deepEqual(profiles.repositories, {});
+    for (const [name, expectedPm] of [
+        ["pnpm-monorepo", "pnpm"],
+        ["pnpm-node", "pnpm"],
+        ["npm-node", "npm"],
+        ["python-uv", "uv"],
+        ["rust-cargo", "cargo"],
+        ["go", "go"],
+        ["none", "none"]
+    ] as const) {
+        assert.equal(profiles.profiles[name]?.packageManager, expectedPm);
+    }
+});

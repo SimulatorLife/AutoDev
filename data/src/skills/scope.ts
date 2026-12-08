@@ -71,7 +71,7 @@ export function resolveSkillScopes(names: readonly string[], options: SkillScope
 /**
 The workspace the repository belongs to, from its own git remote.
 
-A repository's remote says which project it is: `SimulatorLife/AutoDev` is
+A repository's remote says which project it is: `owner/repo` is
 the workspace id the catalogue uses, and it is the only place that mapping
 exists. The remote is read from the repository rather than configured,
 because a skill's scope follows the repository it lives in and a setting

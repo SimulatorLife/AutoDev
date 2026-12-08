@@ -25,17 +25,10 @@ export type GithubSchedulerPolicyStatus = "valid" | "invalid" | "unavailable";
 export type GithubRepositoryWeightStatus = "configured" | "zero_weight" | "missing_policy";
 
 export type GithubRepositoryScheduleEligibility =
-    | "eligible"
-    | "disabled_workspace"
-    | "disabled_zero_weight"
-    | "missing_policy"
-    | "no_eligible_candidates";
+    "eligible" | "disabled_workspace" | "disabled_zero_weight" | "missing_policy" | "no_eligible_candidates" | "local_only";
 
 export type GithubApplicableWorkflowScheduleMode =
-    | "shared_weighted_tick"
-    | "all_positive_weight_workspaces"
-    | "all_enabled_workspaces"
-    | "all_registered_workspaces";
+    "shared_weighted_tick" | "all_positive_weight_workspaces" | "all_enabled_workspaces" | "all_registered_workspaces";
 
 export type GithubRunStatus = "completed" | "in_progress" | "queued" | "requested" | "waiting" | "pending";
 

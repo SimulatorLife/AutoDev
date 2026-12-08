@@ -2,10 +2,13 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
+import { parseJsoncObject } from "@simulatorlife/autodev-data/files";
 import { type RoutingConfig, RoutingPolicy, validateRoutingConfig } from "@simulatorlife/autodev-runtime/router/routing";
 import { antigravityProvider, isProviderRequestModel } from "@simulatorlife/autodev-runtime/shared/provider-model-ids";
 
-const ROUTING_CONFIG = JSON.parse(readFileSync(new URL("../config/model-routing.json", import.meta.url), "utf8")) as RoutingConfig;
+const ROUTING_CONFIG: RoutingConfig = validateRoutingConfig(
+    parseJsoncObject(readFileSync(new URL("../config/providers.jsonc", import.meta.url), "utf8"), "config/providers.jsonc")
+);
 
 const AGY_CLAUDE_IDS = [
     "claude-opus-5-5-low",
@@ -16,7 +19,7 @@ const AGY_CLAUDE_IDS = [
     "claude-sonnet-5-5-high"
 ];
 
-const policy = new RoutingPolicy(validateRoutingConfig(ROUTING_CONFIG), "config/model-routing.json");
+const policy = new RoutingPolicy(ROUTING_CONFIG, "config/providers.jsonc");
 
 // Runtime routing now selects the provider explicitly. Test the configured
 // pattern ownership, rather than reviving model-only first-match routing.
@@ -118,41 +121,29 @@ test("the antigravity and claude lifecycle gates never both claim a model", () =
     }
 });
 
-// Selecting an agy Claude id as an antigravity tier must validate. This is the
-// load-time throw that took the whole router down before the route patterns
-// excluded effort-suffixed Claude ids from the claude provider.
-test("each agy Claude id is accepted as an antigravity-claude-gpt routing model", () => {
+test("each agy Claude id is routeable under antigravity-claude-gpt when discovered", () => {
+    const probePolicy = new RoutingPolicy(structuredClone(ROUTING_CONFIG), "config/providers.jsonc");
+    probePolicy.setDiscoveredProviderModels(
+        "antigravity-claude-gpt",
+        AGY_CLAUDE_IDS.map((id) => ({ id, displayName: id, routeability: { status: "supported" as const } })),
+        { status: "observed" }
+    );
     for (const model of AGY_CLAUDE_IDS) {
-        const probe = structuredClone(ROUTING_CONFIG);
-        probe.providers["antigravity-claude-gpt"]!.models.claude_probe = model;
-        assert.doesNotThrow(() => validateRoutingConfig(probe), `${model} must validate under antigravity-claude-gpt`);
+        assert.equal(probePolicy.modelRouteability("antigravity-claude-gpt", model).status, "supported", `${model} must be routeable`);
+        assert.equal(probePolicy.isModelAvailableForProvider("antigravity-claude-gpt", model), true, `${model} must be selectable`);
     }
 });
 
-test("antigravity-claude-gpt exposes the Claude 5.5 families as selectable models", () => {
-    const configured = policy.configuredModels();
-    for (const model of ["claude-opus-5-5-high", "claude-sonnet-5-5-medium"]) {
-        const entry = configured.find((candidate) => candidate.model === model);
-        assert.ok(entry, `${model} must be selectable`);
-        assert.equal(entry.provider, "antigravity-claude-gpt");
-        assert.ok(policy.isConfiguredModel(model), `${model} must be assignable`);
-    }
-});
-
-test("every model the routing config assigns to an Antigravity provider has a catalog entry", () => {
+test("every Antigravity catalog model matches its provider route and has a display name", () => {
     for (const provider of ["antigravity-gemini", "antigravity-claude-gpt"]) {
         const catalog = JSON.parse(readFileSync(new URL(`../config/catalogs/${provider}-model-catalog.json`, import.meta.url), "utf8")) as {
             models: Array<{ slug: string; display_name: string }>;
         };
-        const slugs = new Set(catalog.models.map((model) => model.slug));
-        const assigned = Object.values(ROUTING_CONFIG.providers[provider]!.models);
-        assert.ok(assigned.length > 0, provider);
-        for (const model of assigned) {
-            assert.ok(slugs.has(model), `missing ${provider} catalog entry for "${model}"`);
-        }
+        assert.ok(catalog.models.length > 0, provider);
         for (const model of catalog.models) {
             // Each catalog names only models its own provider serves.
             assert.equal(antigravityProvider(model.slug), provider, model.slug);
+            assert.equal(policy.modelRouteability(provider, model.slug).status, "supported", model.slug);
             // A catalog entry with no display name renders as a bare id in the Console.
             assert.ok(model.display_name.trim().length > 0, `${model.slug} needs a display name`);
         }

@@ -17,6 +17,7 @@ import { runCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess
 
 import { requireSupportedNodeRuntime } from "../config/node-runtime.ts";
 import { unsupportedChoice } from "./command-choice.ts";
+import { CONFIG_SUBCOMMANDS, dispatchConfigCommand } from "./config.ts";
 import { runDiagnosticsCommand } from "./diagnostics.ts";
 import {
     CONVERSATIONS_SUBCOMMAND_USAGE,
@@ -38,6 +39,7 @@ import { defaultPlaytestBackend, dispatchPlaytestCommand, type PlaytestCommandBa
 import { dispatchProviderCommand, PROVIDER_NAMES, type ProviderCommandBackend } from "./provider.ts";
 import { dispatchRepositoryCommand, REPO_SUBCOMMANDS, type RepositoryCommandBackend } from "./repository.ts";
 import { dispatchRouterCommand, ROUTER_COMMANDS, type RouterCommandBackend } from "./router.ts";
+import { dispatchWorkspacesCommand, WORKSPACE_SUBCOMMANDS } from "./workspaces.ts";
 import { dispatchXacpxRecoveryCommand, XACPX_RECOVERY_COMMANDS } from "./xacpx-recovery.ts";
 
 /**
@@ -138,6 +140,8 @@ reading `--help` is enough rather than running a command to fail.
 */
 const COMMAND_ROWS: readonly (readonly [string, string])[] = [
     ["check", ""],
+    ["config", CONFIG_SUBCOMMANDS.join("|")],
+    ["workspaces", WORKSPACE_SUBCOMMANDS.join("|")],
     ["render", RENDER_TARGETS.join("|")],
     ["router", ROUTER_COMMANDS.join("|")],
     ["provider", PROVIDER_NAMES.join("|")],
@@ -198,6 +202,21 @@ function usage(): void {
             "      Automatically use the exclusive offline journal lease or authenticated live owner.",
             "      Optional -live or -offline suffix forces that recovery path.",
             "      Reconciliation requires independent operator verification.",
+            "",
+            'Consumer config arguments (after "config"):',
+            "    show [--json]",
+            "    init [--automation-repo <owner/repo>] [--default-owner <owner>] [--org-name <name>] [--org-slug <slug>] [--command-profile <profile>] [--root <abs-path>]",
+            "    set <key> <value>",
+            "    validate [--json]",
+            "    import --file <bundle.json>",
+            "",
+            'Workspace registry arguments (after "workspaces"):',
+            "    list [--json]",
+            "    discover [--root <dir>]... [--register] [--json]",
+            "    add <owner/repo|local/slug> [--base-branch <branch>] [--disabled] [--kind github|local] [--local-path <abs-path>] [--command-profile <profile>] [--validation-profile <profile>]",
+            "    remove <owner/repo|local/slug>",
+            "    enable <owner/repo|local/slug>",
+            "    disable <owner/repo|local/slug>",
             ""
         ].join("\n")
     );
@@ -222,6 +241,12 @@ export function runMain(argv: string[] = process.argv.slice(2), backends: CliBac
         return 0;
     }
     if (command === "check") return checkRepository();
+    if (command === "config") {
+        return dispatchConfigCommand(subcommand ?? "", rest);
+    }
+    if (command === "workspaces") {
+        return dispatchWorkspacesCommand(subcommand ?? "", rest);
+    }
     // No `&& subcommand` guard: a family invoked bare must reach its own
     // validation so it can name the values it accepts, rather than falling
     // through to the unknown-command branch below and being reported as a command

@@ -4,6 +4,13 @@ import { fileURLToPath } from "node:url";
 
 import type { WorkspaceEntry } from "@simulatorlife/autodev-core";
 
+import { type ConsumerConfigRead, readConsumerConfig } from "./consumer-config.ts";
+import {
+    consumerConfigFilePath,
+    resolveSchedulerPolicyFilePath,
+    resolveValidationProfilesFilePath,
+    resolveWorkspaceCatalogFilePath
+} from "./consumer-paths.ts";
 import { readWorkspaceCatalogFile } from "./workspace-catalog.ts";
 
 const DEFAULT_REPO_ROOT = fileURLToPath(new URL("../../..", import.meta.url));
@@ -21,11 +28,20 @@ export interface WorkspaceCatalogRead {
     readonly revision?: string | null;
 }
 
+export interface ConfigRepositoryOptions {
+    readonly environment?: NodeJS.ProcessEnv;
+    readonly home?: string;
+}
+
 export class ConfigRepository {
     readonly repositoryRoot: string;
+    readonly environment: NodeJS.ProcessEnv | undefined;
+    readonly home: string | undefined;
 
-    constructor(repositoryRoot: string = DEFAULT_REPO_ROOT) {
+    constructor(repositoryRoot: string = DEFAULT_REPO_ROOT, options?: ConfigRepositoryOptions) {
         this.repositoryRoot = repositoryRoot;
+        this.environment = options?.environment;
+        this.home = options?.home;
     }
 
     loadAgentRoles(): string[] {
@@ -41,15 +57,27 @@ export class ConfigRepository {
         }
     }
 
+    consumerConfigPath(): string {
+        return consumerConfigFilePath(this.environment, this.home);
+    }
+
+    readConsumerConfig(): ConsumerConfigRead {
+        return readConsumerConfig({ environment: this.environment, home: this.home });
+    }
+
     /**
-  Where the canonical workspace catalog lives under this repository root.
-  
-  The catalog's own rules live in the module that owns them; where the file
-  sits is this repository's decision, and a writer that has to name the file
-  asks here rather than building the path itself.
+  Where the canonical workspace catalog lives (consumer config directory when present, else repository fallback).
   */
     workspaceCatalogPath(): string {
-        return path.join(this.repositoryRoot, "config", "workspaces.json");
+        return resolveWorkspaceCatalogFilePath(this.repositoryRoot, this.environment, this.home);
+    }
+
+    schedulerPolicyPath(): string {
+        return resolveSchedulerPolicyFilePath(this.repositoryRoot, this.environment, this.home);
+    }
+
+    validationProfilesPath(): string {
+        return resolveValidationProfilesFilePath(this.repositoryRoot, this.environment, this.home);
     }
 
     /**
@@ -77,7 +105,12 @@ export class ConfigRepository {
                 id: workspace.id,
                 baseBranch: workspace.baseBranch,
                 enabled: workspace.enabled,
-                agentRoles: workspace.agentRoles
+                agentRoles: workspace.agentRoles,
+                ...((workspace.kind !== undefined) && { kind: workspace.kind }),
+                ...((workspace.localPath !== undefined) && { localPath: workspace.localPath }),
+                ...((workspace.commandProfile !== undefined) && { commandProfile: workspace.commandProfile }),
+                ...((workspace.validationProfile !== undefined) && { validationProfile: workspace.validationProfile }),
+                ...((workspace.visibility !== undefined) && { visibility: workspace.visibility })
             })),
             revision: read.revision
         };

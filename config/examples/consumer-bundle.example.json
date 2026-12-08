@@ -1,0 +1,54 @@
+{
+    "consumer": {
+        "github": {
+            "automationRepository": "acme-org/autodev-ops",
+            "defaultOwner": "acme-org",
+            "tokenSecretName": "AUTODEV_GITHUB_TOKEN",
+            "commitIdentity": {
+                "name": "AutoDev Bot",
+                "email": "autodev-bot@users.noreply.github.com"
+            }
+        },
+        "discovery": {
+            "roots": [],
+            "includeDefaultDirectories": true
+        },
+        "openlit": {
+            "organisationName": "AutoDev",
+            "organisationSlug": "autodev"
+        },
+        "commandProfile": null
+    },
+    "workspaces": [
+        {
+            "id": "alice/web-app",
+            "baseBranch": "main",
+            "enabled": true,
+            "agentRoles": null,
+            "kind": "github",
+            "commandProfile": "npm-node",
+            "validationProfile": "npm-node",
+            "visibility": "public"
+        },
+        {
+            "id": "acme-org/api-service",
+            "baseBranch": "main",
+            "enabled": true,
+            "agentRoles": ["worker", "validator"],
+            "kind": "github",
+            "commandProfile": "python-uv",
+            "validationProfile": "python-uv",
+            "visibility": "private"
+        },
+        {
+            "id": "local/scratch-notes",
+            "baseBranch": "main",
+            "enabled": true,
+            "agentRoles": null,
+            "kind": "local",
+            "commandProfile": "none",
+            "validationProfile": "none",
+            "visibility": "local"
+        }
+    ]
+}

@@ -8,8 +8,19 @@ on:
         required: true
         type: string
       prompt_repository:
-        description: "Repository that owns the prompt."
-        required: true
+        description: "Repository that owns the prompt (defaults to distribution repository)."
+        required: false
+        default: ""
+        type: string
+      distribution_repository:
+        description: "AutoDev distribution repository owning prompts/tools (defaults to AUTODEV_DISTRIBUTION_REPOSITORY or current repository)."
+        required: false
+        default: ""
+        type: string
+      policy_repository:
+        description: "Policy repository owning config/workspaces.json and weights.json (defaults to AUTODEV_POLICY_REPOSITORY or current repository)."
+        required: false
+        default: ""
         type: string
       prompt_path:
         description: "Markdown prompt under .agents/prompts/."
@@ -46,6 +57,8 @@ jobs:
       base_branch: ${{ inputs.base_branch }}
       prompt_path: ${{ inputs.prompt_path }}
       prompt_repository: ${{ inputs.prompt_repository }}
+      distribution_repository: ${{ inputs.distribution_repository }}
+      policy_repository: ${{ inputs.policy_repository }}
       prompt: ""
       agent: ${{ inputs.agent }}
       pr_title: ${{ inputs.prompt_title }}

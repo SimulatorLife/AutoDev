@@ -69,10 +69,11 @@ if (!isPreserveLiveEnvironment && (!process.env.CODEX_HOME?.trim() || isWithinOr
 
 if (
     !isPreserveLiveEnvironment &&
-    process.env.AUTODEV_HOME?.trim() &&
-    (isWithinOrEqual(liveAutodevHome, process.env.AUTODEV_HOME) || isWithinOrEqual(liveCodexHome, process.env.AUTODEV_HOME))
+    (!process.env.AUTODEV_HOME?.trim() ||
+        isWithinOrEqual(liveAutodevHome, process.env.AUTODEV_HOME) ||
+        isWithinOrEqual(liveCodexHome, process.env.AUTODEV_HOME))
 ) {
-    delete process.env.AUTODEV_HOME;
+    process.env.AUTODEV_HOME = isolatedDirectory("autodev-test-autodev-home-");
 }
 
 if (

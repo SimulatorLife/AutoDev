@@ -10,6 +10,7 @@ export * from "./live-feed.ts";
 export * from "./metric-label.ts";
 export * from "./persistence/index.ts";
 export * from "./proxy.ts";
+export { migrateLegacyRoutingConfig } from "../shared/routing-migration.ts";
 export * from "./routing.ts";
 export * from "./routing-state.ts";
 export * from "./status.ts";

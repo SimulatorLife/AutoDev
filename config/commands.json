@@ -1,948 +1,1052 @@
 {
-  "version": 1,
-  "commands": {
-    "install_dependencies": {
-      "description": "Install dependencies and regenerate the lockfile.",
-      "executable": "pnpm",
-      "args": [
-        "install",
-        "--no-frozen-lockfile"
-      ],
-      "timeoutMs": 600000,
-      "executionClass": "dependency_install",
-      "concurrency": "exclusive"
-    },
-    "typecheck": {
-      "description": "Run type checking. With no selector, checks every project. `workspaces` and `paths` check the selected packages, the packages owning the selected paths, and every package that depends on them.",
-      "executable": "pnpm",
-      "args": [
-        {
-          "when": [
-            "workspaces",
-            "paths"
-          ],
-          "args": [
-            "run",
-            "check:scoped",
-            "--",
-            "typecheck",
-            {
-              "each": "workspaces",
-              "prefix": "--workspace="
+    "version": 1,
+    "commands": {
+        "git_status": {
+            "description": "Inspect working tree status, optionally only for literal files or directories.",
+            "executable": "git",
+            "args": [
+                "--no-optional-locks",
+                "--literal-pathspecs",
+                "status",
+                "--short",
+                "--branch",
+                "--",
+                {
+                    "each": "paths"
+                }
+            ],
+            "timeoutMs": 15000,
+            "executionClass": "validation",
+            "concurrency": "read_only",
+            "selectors": {
+                "paths": {
+                    "description": "Literal workspace-relative files or directories; no glob expansion.",
+                    "kinds": ["file", "directory"],
+                    "mustExist": false
+                }
             }
-          ],
-          "otherwise": [
-            "run",
-            "typecheck"
-          ]
-        }
-      ],
-      "timeoutMs": 300000,
-      "executionClass": "validation",
-      "concurrency": "exclusive",
-      "coalescing": "verified_inputs",
-      "isolatedPaths": [
-        "tmp",
-        ".cocoindex_code"
-      ],
-      "generatedOutputs": [
-        {
-          "path": "console/.next",
-          "kind": "directory"
         },
-        {
-          "path": "console/next-env.d.ts",
-          "kind": "file"
-        },
-        {
-          "path": "runtime/dist/browser-types",
-          "kind": "directory"
-        },
-        {
-          "path": "tsconfig.tsbuildinfo",
-          "kind": "file"
-        },
-        {
-          "path": "core/tsconfig.tsbuildinfo",
-          "kind": "file"
-        },
-        {
-          "path": "data/tsconfig.tsbuildinfo",
-          "kind": "file"
-        },
-        {
-          "path": "runtime/tsconfig.tsbuildinfo",
-          "kind": "file"
-        },
-        {
-          "path": "console/tsconfig.tsbuildinfo",
-          "kind": "file"
-        },
-        {
-          "path": "node_modules/.pnpm-task-run-state-v1",
-          "kind": "directory"
-        }
-      ],
-      "selectors": {
-        "workspaces": {
-          "description": "pnpm workspace packages by directory (\".\" for the root package) or package name.",
-          "maxItems": 16,
-          "includeDependents": true
-        },
-        "paths": {
-          "description": "Workspace-relative changed files or directories; each selects the package that owns it.",
-          "kinds": [
-            "file",
-            "directory"
-          ],
-          "mustExist": true,
-          "toWorkspaces": true
-        }
-      }
-    },
-    "test": {
-      "description": "Run tests. With no selector, runs the full regression suite. `workspaces` runs each selected package's suite, `paths` runs the test files in the selected files or directories, and `testNamePattern` keeps only tests whose names match it; selectors combine.",
-      "executable": "pnpm",
-      "args": [
-        {
-          "when": [
-            "workspaces",
-            "paths",
-            "testNamePattern"
-          ],
-          "args": [
-            "run",
-            "check:scoped",
-            "--",
-            "test",
-            {
-              "each": "workspaces",
-              "prefix": "--workspace="
+        "git_diff": {
+            "description": "Inspect changes without external diff drivers or text conversion. Defaults to unstaged changes as a patch across the workspace; `staged` inspects the index instead, `format` selects patch, stat, name_only or name_status output, and `paths` limits it to literal files or directories.",
+            "executable": "git",
+            "args": [
+                "--no-pager",
+                "--literal-pathspecs",
+                "diff",
+                "--no-ext-diff",
+                "--no-textconv",
+                {
+                    "when": ["staged"],
+                    "args": ["--cached"]
+                },
+                {
+                    "when": ["format"],
+                    "equals": "stat",
+                    "args": ["--stat"]
+                },
+                {
+                    "when": ["format"],
+                    "equals": "name_only",
+                    "args": ["--name-only"]
+                },
+                {
+                    "when": ["format"],
+                    "equals": "name_status",
+                    "args": ["--name-status"]
+                },
+                "--",
+                {
+                    "each": "paths"
+                }
+            ],
+            "timeoutMs": 15000,
+            "executionClass": "validation",
+            "concurrency": "read_only",
+            "parameters": {
+                "staged": {
+                    "type": "boolean",
+                    "description": "Compare the index with HEAD (staged changes) instead of the working tree with the index."
+                },
+                "format": {
+                    "type": "string",
+                    "optional": true,
+                    "description": "Output format: patch (default), stat, name_only or name_status.",
+                    "minLength": 1,
+                    "maxLength": 16,
+                    "enum": ["patch", "stat", "name_only", "name_status"]
+                }
             },
-            {
-              "each": "paths",
-              "prefix": "--path="
+            "selectors": {
+                "paths": {
+                    "description": "Literal workspace-relative files or directories; no glob expansion.",
+                    "kinds": ["file", "directory"],
+                    "mustExist": false
+                }
+            }
+        },
+        "git_log": {
+            "description": "Inspect the latest 30 commits reachable from HEAD, optionally only those affecting literal files or directories.",
+            "executable": "git",
+            "args": [
+                "--no-pager",
+                "--literal-pathspecs",
+                "log",
+                "-n",
+                "30",
+                "--format=oneline",
+                "--abbrev-commit",
+                "--no-notes",
+                "--no-show-signature",
+                "--",
+                {
+                    "each": "paths"
+                }
+            ],
+            "timeoutMs": 15000,
+            "executionClass": "validation",
+            "concurrency": "read_only",
+            "selectors": {
+                "paths": {
+                    "description": "Literal workspace-relative files or directories; no glob expansion.",
+                    "kinds": ["file", "directory"],
+                    "mustExist": false
+                }
+            }
+        },
+        "git_show": {
+            "description": "Inspect a commit or Git revision without external diff drivers or text conversion, optionally limited to literal files or directories.",
+            "executable": "git",
+            "args": [
+                "--no-pager",
+                "--literal-pathspecs",
+                "show",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--no-notes",
+                "--no-show-signature",
+                "--end-of-options",
+                "{revision}",
+                "--",
+                {
+                    "each": "paths"
+                }
+            ],
+            "parameters": {
+                "revision": {
+                    "description": "A Git revision such as HEAD or a commit hash, not an option.",
+                    "minLength": 1,
+                    "maxLength": 256
+                }
             },
-            {
-              "each": "testNamePattern",
-              "prefix": "--name="
+            "timeoutMs": 15000,
+            "executionClass": "validation",
+            "concurrency": "read_only",
+            "selectors": {
+                "paths": {
+                    "description": "Literal workspace-relative files or directories; no glob expansion.",
+                    "kinds": ["file", "directory"],
+                    "mustExist": false
+                }
             }
-          ],
-          "otherwise": [
-            "test"
-          ]
-        }
-      ],
-      "timeoutMs": 900000,
-      "executionClass": "validation",
-      "concurrency": "exclusive",
-      "coalescing": "verified_inputs",
-      "isolatedPaths": [
-        "tmp",
-        ".cocoindex_code"
-      ],
-      "requiresPackageRegistry": true,
-      "allowsLocalListening": true,
-      "generatedOutputs": [
-        {
-          "path": "node_modules/.pnpm-task-run-state-v1",
-          "kind": "directory"
-        }
-      ],
-      "selectors": {
-        "workspaces": {
-          "description": "pnpm workspace packages by directory (\".\" for the root package) or package name.",
-          "maxItems": 16
         },
-        "paths": {
-          "description": "Workspace-relative test files or directories containing tests.",
-          "kinds": [
-            "file",
-            "directory"
-          ],
-          "mustExist": true
-        }
-      },
-      "parameters": {
-        "testNamePattern": {
-          "type": "string",
-          "optional": true,
-          "description": "Run only tests whose names match this pattern (node --test-name-pattern).",
-          "minLength": 1,
-          "maxLength": 200,
-          "pattern": "^[^\\u0000-\\u001F\\u007F]+$",
-          "forbidLeadingDash": true
-        }
-      }
-    },
-    "lint": {
-      "description": "Run lint checks without applying fixes. With no selector, lints the whole project; `workspaces` and `paths` lint only the selected package directories, files and directories.",
-      "executable": "pnpm",
-      "args": [
-        {
-          "when": [
-            "workspaces",
-            "paths"
-          ],
-          "args": [
-            "run",
-            "check:scoped",
-            "--",
-            "lint",
-            {
-              "each": "workspaces",
-              "prefix": "--workspace="
+        "git_blame": {
+            "description": "Inspect line-level authorship of one tracked file without text conversion.",
+            "executable": "git",
+            "args": [
+                "--no-pager",
+                "--literal-pathspecs",
+                "blame",
+                "--no-textconv",
+                "--",
+                {
+                    "each": "paths"
+                }
+            ],
+            "timeoutMs": 15000,
+            "executionClass": "validation",
+            "concurrency": "read_only",
+            "selectors": {
+                "paths": {
+                    "description": "Exactly one literal workspace-relative tracked file.",
+                    "kinds": ["file"],
+                    "mustExist": true,
+                    "minItems": 1,
+                    "maxItems": 1
+                }
+            }
+        },
+        "git_ls_files": {
+            "description": "List tracked files in the authorized workspace, optionally only under literal files or directories.",
+            "executable": "git",
+            "args": [
+                "--no-pager",
+                "--literal-pathspecs",
+                "ls-files",
+                "--cached",
+                "--",
+                {
+                    "each": "paths"
+                }
+            ],
+            "timeoutMs": 15000,
+            "executionClass": "validation",
+            "concurrency": "read_only",
+            "selectors": {
+                "paths": {
+                    "description": "Literal workspace-relative files or directories; no glob expansion.",
+                    "kinds": ["file", "directory"],
+                    "mustExist": false
+                }
+            }
+        },
+        "git_branches": {
+            "description": "List local and remote-tracking branches without network access.",
+            "executable": "git",
+            "args": ["--no-pager", "branch", "--list", "--all", "--no-color"],
+            "timeoutMs": 15000,
+            "executionClass": "validation",
+            "concurrency": "read_only"
+        },
+        "git_head": {
+            "description": "Report the full object ID of the current HEAD commit.",
+            "executable": "git",
+            "args": ["rev-parse", "--verify", "HEAD"],
+            "timeoutMs": 15000,
+            "executionClass": "validation",
+            "concurrency": "read_only"
+        },
+        "git_merge_base": {
+            "description": "Find a common ancestor of two Git revisions without network access.",
+            "executable": "git",
+            "args": ["merge-base", "--", "{left}", "{right}"],
+            "parameters": {
+                "left": {
+                    "description": "Git revision such as HEAD, a branch name or commit hash; not an option.",
+                    "minLength": 1,
+                    "maxLength": 256
+                },
+                "right": {
+                    "description": "Git revision such as HEAD, a branch name or commit hash; not an option.",
+                    "minLength": 1,
+                    "maxLength": 256
+                }
             },
-            {
-              "each": "paths",
-              "prefix": "--path="
-            }
-          ],
-          "otherwise": [
-            "run",
-            "lint"
-          ]
-        }
-      ],
-      "timeoutMs": 300000,
-      "executionClass": "validation",
-      "concurrency": "exclusive",
-      "coalescing": "verified_inputs",
-      "isolatedPaths": [
-        "tmp",
-        ".cocoindex_code"
-      ],
-      "generatedOutputs": [
-        {
-          "path": ".eslintcache",
-          "kind": "file"
+            "timeoutMs": 15000,
+            "executionClass": "validation",
+            "concurrency": "read_only"
         },
-        {
-          "path": "node_modules/.pnpm-task-run-state-v1",
-          "kind": "directory"
-        }
-      ],
-      "selectors": {
-        "workspaces": {
-          "description": "pnpm workspace packages by directory (\".\" for the root package) or package name.",
-          "maxItems": 16
-        },
-        "paths": {
-          "description": "Workspace-relative files or directories to limit the check to.",
-          "kinds": [
-            "file",
-            "directory"
-          ],
-          "mustExist": true
-        }
-      }
-    },
-    "lint_fix": {
-      "description": "Apply automated lint corrections. With no selector, fixes the whole project; `workspaces` and `paths` limit fixes to the selected package directories, files and directories.",
-      "executable": "pnpm",
-      "args": [
-        {
-          "when": [
-            "workspaces",
-            "paths"
-          ],
-          "args": [
-            "run",
-            "check:scoped",
-            "--",
-            "lint:fix",
-            {
-              "each": "workspaces",
-              "prefix": "--workspace="
+        "git_add": {
+            "description": "Stage changes. Requires exactly one of `paths` (literal files or directories, no glob expansion) or `all: true` (every change in the workspace).",
+            "executable": "git",
+            "args": [
+                "--literal-pathspecs",
+                "add",
+                {
+                    "when": ["all"],
+                    "args": ["--all"]
+                },
+                "--",
+                {
+                    "each": "paths"
+                }
+            ],
+            "timeoutMs": 30000,
+            "executionClass": "workspace_mutation",
+            "concurrency": "exclusive",
+            "parameters": {
+                "all": {
+                    "type": "boolean",
+                    "description": "Stage every change in the workspace, including other agents' edits."
+                }
             },
-            {
-              "each": "paths",
-              "prefix": "--path="
-            }
-          ],
-          "otherwise": [
-            "run",
-            "lint:fix"
-          ]
-        }
-      ],
-      "timeoutMs": 300000,
-      "executionClass": "workspace_mutation",
-      "concurrency": "exclusive",
-      "selectors": {
-        "workspaces": {
-          "description": "pnpm workspace packages by directory (\".\" for the root package) or package name.",
-          "maxItems": 16
-        },
-        "paths": {
-          "description": "Workspace-relative files or directories to limit the check to.",
-          "kinds": [
-            "file",
-            "directory"
-          ],
-          "mustExist": true
-        }
-      }
-    },
-    "format_check": {
-      "description": "Check formatting without writing changes. With no selector, checks the whole project; `workspaces` and `paths` limit it to the selected package directories, files and directories.",
-      "executable": "pnpm",
-      "args": [
-        {
-          "when": [
-            "workspaces",
-            "paths"
-          ],
-          "args": [
-            "run",
-            "check:scoped",
-            "--",
-            "format:check",
-            {
-              "each": "workspaces",
-              "prefix": "--workspace="
+            "selectors": {
+                "paths": {
+                    "description": "Literal workspace-relative files or directories to stage; no glob expansion.",
+                    "kinds": ["file", "directory"],
+                    "mustExist": false
+                }
             },
-            {
-              "each": "paths",
-              "prefix": "--path="
-            }
-          ],
-          "otherwise": [
-            "run",
-            "format:check"
-          ]
-        }
-      ],
-      "selectors": {
-        "workspaces": {
-          "description": "pnpm workspace packages by directory (\".\" for the root package) or package name.",
-          "maxItems": 16
+            "exactlyOneOf": ["paths", "all"]
         },
-        "paths": {
-          "description": "Workspace-relative files or directories to limit the check to.",
-          "kinds": [
-            "file",
-            "directory"
-          ],
-          "mustExist": true
-        }
-      },
-      "timeoutMs": 300000,
-      "executionClass": "validation",
-      "concurrency": "exclusive",
-      "coalescing": "verified_inputs",
-      "isolatedPaths": [
-        "tmp",
-        ".cocoindex_code"
-      ],
-      "generatedOutputs": [
-        {
-          "path": "node_modules/.pnpm-task-run-state-v1",
-          "kind": "directory"
-        },
-        {
-          "path": "node_modules/.cache/prettier",
-          "kind": "directory"
-        }
-      ]
-    },
-    "format_fix": {
-      "description": "Apply the project's canonical formatting. With no selector, formats the whole project; `workspaces` and `paths` limit it to the selected package directories, files and directories.",
-      "executable": "pnpm",
-      "args": [
-        {
-          "when": [
-            "workspaces",
-            "paths"
-          ],
-          "args": [
-            "run",
-            "check:scoped",
-            "--",
-            "format",
-            {
-              "each": "workspaces",
-              "prefix": "--workspace="
+        "git_unstage": {
+            "description": "Unstage changes against HEAD without modifying working-tree contents. Requires exactly one of `paths` (literal files or directories) or `all: true` (the whole index).",
+            "executable": "git",
+            "args": [
+                "--literal-pathspecs",
+                "restore",
+                "--staged",
+                "--",
+                {
+                    "when": ["all"],
+                    "args": ["."]
+                },
+                {
+                    "each": "paths"
+                }
+            ],
+            "timeoutMs": 30000,
+            "executionClass": "workspace_mutation",
+            "concurrency": "exclusive",
+            "parameters": {
+                "all": {
+                    "type": "boolean",
+                    "description": "Unstage every staged change in the workspace."
+                }
             },
-            {
-              "each": "paths",
-              "prefix": "--path="
-            }
-          ],
-          "otherwise": [
-            "run",
-            "format"
-          ]
-        }
-      ],
-      "timeoutMs": 300000,
-      "executionClass": "workspace_mutation",
-      "concurrency": "exclusive",
-      "selectors": {
-        "workspaces": {
-          "description": "pnpm workspace packages by directory (\".\" for the root package) or package name.",
-          "maxItems": 16
-        },
-        "paths": {
-          "description": "Workspace-relative files or directories to limit the check to.",
-          "kinds": [
-            "file",
-            "directory"
-          ],
-          "mustExist": true
-        }
-      }
-    },
-    "build": {
-      "description": "Run the project's build, allowing generated build outputs within the authorized workspace. With no selector, runs the project build; `workspaces` builds only the selected packages that declare a build script.",
-      "executable": "pnpm",
-      "args": [
-        {
-          "when": [
-            "workspaces"
-          ],
-          "args": [
-            "run",
-            "check:scoped",
-            "--",
-            "build",
-            {
-              "each": "workspaces",
-              "prefix": "--workspace="
-            }
-          ],
-          "otherwise": [
-            "run",
-            "build"
-          ]
-        }
-      ],
-      "timeoutMs": 900000,
-      "executionClass": "workspace_mutation",
-      "concurrency": "exclusive",
-      "selectors": {
-        "workspaces": {
-          "description": "pnpm workspace packages by directory (\".\" for the root package) or package name.",
-          "maxItems": 16
-        }
-      }
-    },
-    "knip": {
-      "description": "Analyze the project for unused files, exports and dependencies with its Knip configuration. `production` analyzes production code only; `workspaces` limits the analysis to the selected packages.",
-      "executable": "pnpm",
-      "args": [
-        {
-          "when": [
-            "workspaces",
-            "production"
-          ],
-          "args": [
-            "run",
-            "check:scoped",
-            "--",
-            "knip",
-            {
-              "each": "workspaces",
-              "prefix": "--workspace="
+            "selectors": {
+                "paths": {
+                    "description": "Literal workspace-relative files or directories to unstage; no glob expansion.",
+                    "kinds": ["file", "directory"],
+                    "mustExist": false
+                }
             },
-            {
-              "when": [
-                "production"
-              ],
-              "args": [
-                "--production"
-              ]
-            }
-          ],
-          "otherwise": [
-            "run",
-            "knip"
-          ]
-        }
-      ],
-      "timeoutMs": 300000,
-      "executionClass": "validation",
-      "concurrency": "exclusive",
-      "coalescing": "verified_inputs",
-      "isolatedPaths": [
-        "tmp",
-        ".cocoindex_code"
-      ],
-      "generatedOutputs": [
-        {
-          "path": "node_modules/.pnpm-task-run-state-v1",
-          "kind": "directory"
-        }
-      ],
-      "selectors": {
-        "workspaces": {
-          "description": "pnpm workspace packages by directory (\".\" for the root package) or package name.",
-          "maxItems": 16
-        }
-      },
-      "parameters": {
-        "production": {
-          "type": "boolean",
-          "description": "Analyze only production code (no tests or devDependencies)."
-        }
-      }
-    },
-    "duplicates": {
-      "description": "Detect duplicated code with the project's jscpd configuration. `similarity` reports near-duplicate functions instead of token clones; `paths` limits the scan to the selected files and directories.",
-      "executable": "pnpm",
-      "args": [
-        {
-          "when": [
-            "paths",
-            "similarity"
-          ],
-          "args": [
-            "run",
-            "check:scoped",
-            "--",
-            "duplicates",
-            {
-              "each": "paths",
-              "prefix": "--path="
+            "exactlyOneOf": ["paths", "all"]
+        },
+        "git_commit": {
+            "description": "Commit the staged changes with the given message.",
+            "executable": "git",
+            "args": ["commit", "-m", "{message}"],
+            "parameters": {
+                "message": {
+                    "description": "The commit message for the staged changes.",
+                    "minLength": 1,
+                    "maxLength": 500
+                }
             },
-            {
-              "when": [
-                "similarity"
-              ],
-              "args": [
-                "--similarity"
-              ]
+            "timeoutMs": 60000,
+            "executionClass": "workspace_mutation",
+            "concurrency": "exclusive"
+        }
+    },
+    "profiles": {
+        "autodev": {
+            "install_dependencies": {
+                "description": "Install dependencies and regenerate the lockfile.",
+                "executable": "pnpm",
+                "args": ["install", "--no-frozen-lockfile"],
+                "timeoutMs": 600000,
+                "executionClass": "dependency_install",
+                "concurrency": "exclusive"
+            },
+            "typecheck": {
+                "description": "Run type checking. With no selector, checks every project. `workspaces` and `paths` check the selected packages, the packages owning the selected paths, and every package that depends on them.",
+                "executable": "pnpm",
+                "args": [
+                    {
+                        "when": ["workspaces", "paths"],
+                        "args": [
+                            "run",
+                            "check:scoped",
+                            "--",
+                            "typecheck",
+                            {
+                                "each": "workspaces",
+                                "prefix": "--workspace="
+                            }
+                        ],
+                        "otherwise": ["run", "typecheck"]
+                    }
+                ],
+                "timeoutMs": 300000,
+                "executionClass": "validation",
+                "concurrency": "exclusive",
+                "coalescing": "verified_inputs",
+                "isolatedPaths": ["tmp", ".cocoindex_code"],
+                "generatedOutputs": [
+                    {
+                        "path": "console/.next",
+                        "kind": "directory"
+                    },
+                    {
+                        "path": "console/next-env.d.ts",
+                        "kind": "file"
+                    },
+                    {
+                        "path": "runtime/dist/browser-types",
+                        "kind": "directory"
+                    },
+                    {
+                        "path": "tsconfig.tsbuildinfo",
+                        "kind": "file"
+                    },
+                    {
+                        "path": "core/tsconfig.tsbuildinfo",
+                        "kind": "file"
+                    },
+                    {
+                        "path": "data/tsconfig.tsbuildinfo",
+                        "kind": "file"
+                    },
+                    {
+                        "path": "runtime/tsconfig.tsbuildinfo",
+                        "kind": "file"
+                    },
+                    {
+                        "path": "console/tsconfig.tsbuildinfo",
+                        "kind": "file"
+                    },
+                    {
+                        "path": "node_modules/.pnpm-task-run-state-v1",
+                        "kind": "directory"
+                    }
+                ],
+                "selectors": {
+                    "workspaces": {
+                        "description": "pnpm workspace packages by directory (\".\" for the root package) or package name.",
+                        "maxItems": 16,
+                        "includeDependents": true
+                    },
+                    "paths": {
+                        "description": "Workspace-relative changed files or directories; each selects the package that owns it.",
+                        "kinds": ["file", "directory"],
+                        "mustExist": true,
+                        "toWorkspaces": true
+                    }
+                }
+            },
+            "test": {
+                "description": "Run tests. With no selector, runs the full regression suite. `workspaces` runs each selected package's suite, `paths` runs the test files in the selected files or directories, and `testNamePattern` keeps only tests whose names match it; selectors combine.",
+                "executable": "pnpm",
+                "args": [
+                    {
+                        "when": ["workspaces", "paths", "testNamePattern"],
+                        "args": [
+                            "run",
+                            "check:scoped",
+                            "--",
+                            "test",
+                            {
+                                "each": "workspaces",
+                                "prefix": "--workspace="
+                            },
+                            {
+                                "each": "paths",
+                                "prefix": "--path="
+                            },
+                            {
+                                "each": "testNamePattern",
+                                "prefix": "--name="
+                            }
+                        ],
+                        "otherwise": ["test"]
+                    }
+                ],
+                "timeoutMs": 900000,
+                "executionClass": "validation",
+                "concurrency": "exclusive",
+                "coalescing": "verified_inputs",
+                "isolatedPaths": ["tmp", ".cocoindex_code"],
+                "requiresPackageRegistry": true,
+                "allowsLocalListening": true,
+                "generatedOutputs": [
+                    {
+                        "path": "node_modules/.pnpm-task-run-state-v1",
+                        "kind": "directory"
+                    }
+                ],
+                "selectors": {
+                    "workspaces": {
+                        "description": "pnpm workspace packages by directory (\".\" for the root package) or package name.",
+                        "maxItems": 16
+                    },
+                    "paths": {
+                        "description": "Workspace-relative test files or directories containing tests.",
+                        "kinds": ["file", "directory"],
+                        "mustExist": true
+                    }
+                },
+                "parameters": {
+                    "testNamePattern": {
+                        "type": "string",
+                        "optional": true,
+                        "description": "Run only tests whose names match this pattern (node --test-name-pattern).",
+                        "minLength": 1,
+                        "maxLength": 200,
+                        "pattern": "^[^\\u0000-\\u001F\\u007F]+$",
+                        "forbidLeadingDash": true
+                    }
+                }
+            },
+            "lint": {
+                "description": "Run lint checks without applying fixes. With no selector, lints the whole project; `workspaces` and `paths` lint only the selected package directories, files and directories.",
+                "executable": "pnpm",
+                "args": [
+                    {
+                        "when": ["workspaces", "paths"],
+                        "args": [
+                            "run",
+                            "check:scoped",
+                            "--",
+                            "lint",
+                            {
+                                "each": "workspaces",
+                                "prefix": "--workspace="
+                            },
+                            {
+                                "each": "paths",
+                                "prefix": "--path="
+                            }
+                        ],
+                        "otherwise": ["run", "lint"]
+                    }
+                ],
+                "timeoutMs": 300000,
+                "executionClass": "validation",
+                "concurrency": "exclusive",
+                "coalescing": "verified_inputs",
+                "isolatedPaths": ["tmp", ".cocoindex_code"],
+                "generatedOutputs": [
+                    {
+                        "path": ".eslintcache",
+                        "kind": "file"
+                    },
+                    {
+                        "path": "node_modules/.pnpm-task-run-state-v1",
+                        "kind": "directory"
+                    }
+                ],
+                "selectors": {
+                    "workspaces": {
+                        "description": "pnpm workspace packages by directory (\".\" for the root package) or package name.",
+                        "maxItems": 16
+                    },
+                    "paths": {
+                        "description": "Workspace-relative files or directories to limit the check to.",
+                        "kinds": ["file", "directory"],
+                        "mustExist": true
+                    }
+                }
+            },
+            "lint_fix": {
+                "description": "Apply automated lint corrections. With no selector, fixes the whole project; `workspaces` and `paths` limit fixes to the selected package directories, files and directories.",
+                "executable": "pnpm",
+                "args": [
+                    {
+                        "when": ["workspaces", "paths"],
+                        "args": [
+                            "run",
+                            "check:scoped",
+                            "--",
+                            "lint:fix",
+                            {
+                                "each": "workspaces",
+                                "prefix": "--workspace="
+                            },
+                            {
+                                "each": "paths",
+                                "prefix": "--path="
+                            }
+                        ],
+                        "otherwise": ["run", "lint:fix"]
+                    }
+                ],
+                "timeoutMs": 300000,
+                "executionClass": "workspace_mutation",
+                "concurrency": "exclusive",
+                "selectors": {
+                    "workspaces": {
+                        "description": "pnpm workspace packages by directory (\".\" for the root package) or package name.",
+                        "maxItems": 16
+                    },
+                    "paths": {
+                        "description": "Workspace-relative files or directories to limit the check to.",
+                        "kinds": ["file", "directory"],
+                        "mustExist": true
+                    }
+                }
+            },
+            "format_check": {
+                "description": "Check formatting without writing changes. With no selector, checks the whole project; `workspaces` and `paths` limit it to the selected package directories, files and directories.",
+                "executable": "pnpm",
+                "args": [
+                    {
+                        "when": ["workspaces", "paths"],
+                        "args": [
+                            "run",
+                            "check:scoped",
+                            "--",
+                            "format:check",
+                            {
+                                "each": "workspaces",
+                                "prefix": "--workspace="
+                            },
+                            {
+                                "each": "paths",
+                                "prefix": "--path="
+                            }
+                        ],
+                        "otherwise": ["run", "format:check"]
+                    }
+                ],
+                "selectors": {
+                    "workspaces": {
+                        "description": "pnpm workspace packages by directory (\".\" for the root package) or package name.",
+                        "maxItems": 16
+                    },
+                    "paths": {
+                        "description": "Workspace-relative files or directories to limit the check to.",
+                        "kinds": ["file", "directory"],
+                        "mustExist": true
+                    }
+                },
+                "timeoutMs": 300000,
+                "executionClass": "validation",
+                "concurrency": "exclusive",
+                "coalescing": "verified_inputs",
+                "isolatedPaths": ["tmp", ".cocoindex_code"],
+                "generatedOutputs": [
+                    {
+                        "path": "node_modules/.pnpm-task-run-state-v1",
+                        "kind": "directory"
+                    },
+                    {
+                        "path": "node_modules/.cache/prettier",
+                        "kind": "directory"
+                    }
+                ]
+            },
+            "format_fix": {
+                "description": "Apply the project's canonical formatting. With no selector, formats the whole project; `workspaces` and `paths` limit it to the selected package directories, files and directories.",
+                "executable": "pnpm",
+                "args": [
+                    {
+                        "when": ["workspaces", "paths"],
+                        "args": [
+                            "run",
+                            "check:scoped",
+                            "--",
+                            "format",
+                            {
+                                "each": "workspaces",
+                                "prefix": "--workspace="
+                            },
+                            {
+                                "each": "paths",
+                                "prefix": "--path="
+                            }
+                        ],
+                        "otherwise": ["run", "format"]
+                    }
+                ],
+                "timeoutMs": 300000,
+                "executionClass": "workspace_mutation",
+                "concurrency": "exclusive",
+                "selectors": {
+                    "workspaces": {
+                        "description": "pnpm workspace packages by directory (\".\" for the root package) or package name.",
+                        "maxItems": 16
+                    },
+                    "paths": {
+                        "description": "Workspace-relative files or directories to limit the check to.",
+                        "kinds": ["file", "directory"],
+                        "mustExist": true
+                    }
+                }
+            },
+            "build": {
+                "description": "Run the project's build, allowing generated build outputs within the authorized workspace. With no selector, runs the project build; `workspaces` builds only the selected packages that declare a build script.",
+                "executable": "pnpm",
+                "args": [
+                    {
+                        "when": ["workspaces"],
+                        "args": [
+                            "run",
+                            "check:scoped",
+                            "--",
+                            "build",
+                            {
+                                "each": "workspaces",
+                                "prefix": "--workspace="
+                            }
+                        ],
+                        "otherwise": ["run", "build"]
+                    }
+                ],
+                "timeoutMs": 900000,
+                "executionClass": "workspace_mutation",
+                "concurrency": "exclusive",
+                "selectors": {
+                    "workspaces": {
+                        "description": "pnpm workspace packages by directory (\".\" for the root package) or package name.",
+                        "maxItems": 16
+                    }
+                }
+            },
+            "knip": {
+                "description": "Analyze the project for unused files, exports and dependencies with its Knip configuration. `production` analyzes production code only; `workspaces` limits the analysis to the selected packages.",
+                "executable": "pnpm",
+                "args": [
+                    {
+                        "when": ["workspaces", "production"],
+                        "args": [
+                            "run",
+                            "check:scoped",
+                            "--",
+                            "knip",
+                            {
+                                "each": "workspaces",
+                                "prefix": "--workspace="
+                            },
+                            {
+                                "when": ["production"],
+                                "args": ["--production"]
+                            }
+                        ],
+                        "otherwise": ["run", "knip"]
+                    }
+                ],
+                "timeoutMs": 300000,
+                "executionClass": "validation",
+                "concurrency": "exclusive",
+                "coalescing": "verified_inputs",
+                "isolatedPaths": ["tmp", ".cocoindex_code"],
+                "generatedOutputs": [
+                    {
+                        "path": "node_modules/.pnpm-task-run-state-v1",
+                        "kind": "directory"
+                    }
+                ],
+                "selectors": {
+                    "workspaces": {
+                        "description": "pnpm workspace packages by directory (\".\" for the root package) or package name.",
+                        "maxItems": 16
+                    }
+                },
+                "parameters": {
+                    "production": {
+                        "type": "boolean",
+                        "description": "Analyze only production code (no tests or devDependencies)."
+                    }
+                }
+            },
+            "duplicates": {
+                "description": "Detect duplicated code with the project's jscpd configuration. `similarity` reports near-duplicate functions instead of token clones; `paths` limits the scan to the selected files and directories.",
+                "executable": "pnpm",
+                "args": [
+                    {
+                        "when": ["paths", "similarity"],
+                        "args": [
+                            "run",
+                            "check:scoped",
+                            "--",
+                            "duplicates",
+                            {
+                                "each": "paths",
+                                "prefix": "--path="
+                            },
+                            {
+                                "when": ["similarity"],
+                                "args": ["--similarity"]
+                            }
+                        ],
+                        "otherwise": ["run", "duplicates"]
+                    }
+                ],
+                "timeoutMs": 300000,
+                "executionClass": "validation",
+                "concurrency": "exclusive",
+                "coalescing": "verified_inputs",
+                "isolatedPaths": ["tmp", ".cocoindex_code"],
+                "generatedOutputs": [
+                    {
+                        "path": "node_modules/.pnpm-task-run-state-v1",
+                        "kind": "directory"
+                    }
+                ],
+                "selectors": {
+                    "paths": {
+                        "description": "Workspace-relative files or directories to scan.",
+                        "kinds": ["file", "directory"],
+                        "mustExist": true
+                    }
+                },
+                "parameters": {
+                    "similarity": {
+                        "type": "boolean",
+                        "description": "Report near-duplicate functions (structural similarity) instead of token clones."
+                    }
+                }
             }
-          ],
-          "otherwise": [
-            "run",
-            "duplicates"
-          ]
-        }
-      ],
-      "timeoutMs": 300000,
-      "executionClass": "validation",
-      "concurrency": "exclusive",
-      "coalescing": "verified_inputs",
-      "isolatedPaths": [
-        "tmp",
-        ".cocoindex_code"
-      ],
-      "generatedOutputs": [
-        {
-          "path": "node_modules/.pnpm-task-run-state-v1",
-          "kind": "directory"
-        }
-      ],
-      "selectors": {
-        "paths": {
-          "description": "Workspace-relative files or directories to scan.",
-          "kinds": [
-            "file",
-            "directory"
-          ],
-          "mustExist": true
-        }
-      },
-      "parameters": {
-        "similarity": {
-          "type": "boolean",
-          "description": "Report near-duplicate functions (structural similarity) instead of token clones."
-        }
-      }
-    },
-    "git_status": {
-      "description": "Inspect working tree status, optionally only for literal files or directories.",
-      "executable": "git",
-      "args": [
-        "--no-optional-locks",
-        "--literal-pathspecs",
-        "status",
-        "--short",
-        "--branch",
-        "--",
-        {
-          "each": "paths"
-        }
-      ],
-      "timeoutMs": 15000,
-      "executionClass": "validation",
-      "concurrency": "read_only",
-      "selectors": {
-        "paths": {
-          "description": "Literal workspace-relative files or directories; no glob expansion.",
-          "kinds": [
-            "file",
-            "directory"
-          ],
-          "mustExist": false
-        }
-      }
-    },
-    "git_diff": {
-      "description": "Inspect changes without external diff drivers or text conversion. Defaults to unstaged changes as a patch across the workspace; `staged` inspects the index instead, `format` selects patch, stat, name_only or name_status output, and `paths` limits it to literal files or directories.",
-      "executable": "git",
-      "args": [
-        "--no-pager",
-        "--literal-pathspecs",
-        "diff",
-        "--no-ext-diff",
-        "--no-textconv",
-        {
-          "when": [
-            "staged"
-          ],
-          "args": [
-            "--cached"
-          ]
         },
-        {
-          "when": [
-            "format"
-          ],
-          "equals": "stat",
-          "args": [
-            "--stat"
-          ]
+        "pnpm-node": {
+            "install_dependencies": {
+                "description": "Install dependencies with pnpm.",
+                "executable": "pnpm",
+                "args": ["install", "--no-frozen-lockfile"],
+                "timeoutMs": 600000,
+                "executionClass": "dependency_install",
+                "concurrency": "exclusive"
+            },
+            "typecheck": {
+                "description": "Run project type checking via pnpm.",
+                "executable": "pnpm",
+                "args": ["run", "typecheck"],
+                "timeoutMs": 300000,
+                "executionClass": "validation",
+                "concurrency": "exclusive"
+            },
+            "test": {
+                "description": "Run project tests via pnpm.",
+                "executable": "pnpm",
+                "args": ["test"],
+                "timeoutMs": 600000,
+                "executionClass": "validation",
+                "concurrency": "exclusive",
+                "allowsLocalListening": true
+            },
+            "lint": {
+                "description": "Run project lint checks via pnpm.",
+                "executable": "pnpm",
+                "args": ["run", "lint"],
+                "timeoutMs": 300000,
+                "executionClass": "validation",
+                "concurrency": "exclusive"
+            },
+            "lint_fix": {
+                "description": "Apply automatic lint fixes via pnpm.",
+                "executable": "pnpm",
+                "args": ["run", "lint:fix"],
+                "timeoutMs": 300000,
+                "executionClass": "workspace_mutation",
+                "concurrency": "exclusive"
+            },
+            "format_check": {
+                "description": "Verify code formatting via pnpm.",
+                "executable": "pnpm",
+                "args": ["run", "format:check"],
+                "timeoutMs": 180000,
+                "executionClass": "validation",
+                "concurrency": "exclusive"
+            },
+            "format_fix": {
+                "description": "Format source files via pnpm.",
+                "executable": "pnpm",
+                "args": ["run", "format"],
+                "timeoutMs": 180000,
+                "executionClass": "workspace_mutation",
+                "concurrency": "exclusive"
+            },
+            "build": {
+                "description": "Build the project via pnpm.",
+                "executable": "pnpm",
+                "args": ["run", "build"],
+                "timeoutMs": 600000,
+                "executionClass": "workspace_mutation",
+                "concurrency": "exclusive"
+            }
         },
-        {
-          "when": [
-            "format"
-          ],
-          "equals": "name_only",
-          "args": [
-            "--name-only"
-          ]
+        "npm-node": {
+            "install_dependencies": {
+                "description": "Install dependencies with npm.",
+                "executable": "npm",
+                "args": ["install"],
+                "timeoutMs": 600000,
+                "executionClass": "dependency_install",
+                "concurrency": "exclusive"
+            },
+            "typecheck": {
+                "description": "Run project type checking via npm.",
+                "executable": "npm",
+                "args": ["run", "typecheck"],
+                "timeoutMs": 300000,
+                "executionClass": "validation",
+                "concurrency": "exclusive"
+            },
+            "test": {
+                "description": "Run project tests via npm.",
+                "executable": "npm",
+                "args": ["test"],
+                "timeoutMs": 600000,
+                "executionClass": "validation",
+                "concurrency": "exclusive",
+                "allowsLocalListening": true
+            },
+            "lint": {
+                "description": "Run project lint checks via npm.",
+                "executable": "npm",
+                "args": ["run", "lint"],
+                "timeoutMs": 300000,
+                "executionClass": "validation",
+                "concurrency": "exclusive"
+            },
+            "lint_fix": {
+                "description": "Apply automatic lint fixes via npm.",
+                "executable": "npm",
+                "args": ["run", "lint:fix"],
+                "timeoutMs": 300000,
+                "executionClass": "workspace_mutation",
+                "concurrency": "exclusive"
+            },
+            "format_check": {
+                "description": "Verify code formatting via npm.",
+                "executable": "npm",
+                "args": ["run", "format:check"],
+                "timeoutMs": 180000,
+                "executionClass": "validation",
+                "concurrency": "exclusive"
+            },
+            "format_fix": {
+                "description": "Format source files via npm.",
+                "executable": "npm",
+                "args": ["run", "format"],
+                "timeoutMs": 180000,
+                "executionClass": "workspace_mutation",
+                "concurrency": "exclusive"
+            },
+            "build": {
+                "description": "Build the project via npm.",
+                "executable": "npm",
+                "args": ["run", "build"],
+                "timeoutMs": 600000,
+                "executionClass": "workspace_mutation",
+                "concurrency": "exclusive"
+            }
         },
-        {
-          "when": [
-            "format"
-          ],
-          "equals": "name_status",
-          "args": [
-            "--name-status"
-          ]
+        "python-uv": {
+            "install_dependencies": {
+                "description": "Sync Python dependencies with uv.",
+                "executable": "uv",
+                "args": ["sync"],
+                "timeoutMs": 600000,
+                "executionClass": "dependency_install",
+                "concurrency": "exclusive"
+            },
+            "typecheck": {
+                "description": "Run mypy type checks via uv.",
+                "executable": "uv",
+                "args": ["run", "mypy", "."],
+                "timeoutMs": 300000,
+                "executionClass": "validation",
+                "concurrency": "exclusive"
+            },
+            "test": {
+                "description": "Run pytest via uv.",
+                "executable": "uv",
+                "args": ["run", "pytest"],
+                "timeoutMs": 600000,
+                "executionClass": "validation",
+                "concurrency": "exclusive",
+                "allowsLocalListening": true
+            },
+            "lint": {
+                "description": "Run ruff lint checks via uv.",
+                "executable": "uv",
+                "args": ["run", "ruff", "check", "."],
+                "timeoutMs": 180000,
+                "executionClass": "validation",
+                "concurrency": "exclusive"
+            },
+            "lint_fix": {
+                "description": "Apply ruff lint fixes via uv.",
+                "executable": "uv",
+                "args": ["run", "ruff", "check", "--fix", "."],
+                "timeoutMs": 180000,
+                "executionClass": "workspace_mutation",
+                "concurrency": "exclusive"
+            },
+            "format_check": {
+                "description": "Check formatting with ruff via uv.",
+                "executable": "uv",
+                "args": ["run", "ruff", "format", "--check", "."],
+                "timeoutMs": 180000,
+                "executionClass": "validation",
+                "concurrency": "exclusive"
+            },
+            "format_fix": {
+                "description": "Format Python files with ruff via uv.",
+                "executable": "uv",
+                "args": ["run", "ruff", "format", "."],
+                "timeoutMs": 180000,
+                "executionClass": "workspace_mutation",
+                "concurrency": "exclusive"
+            }
         },
-        "--",
-        {
-          "each": "paths"
-        }
-      ],
-      "timeoutMs": 15000,
-      "executionClass": "validation",
-      "concurrency": "read_only",
-      "parameters": {
-        "staged": {
-          "type": "boolean",
-          "description": "Compare the index with HEAD (staged changes) instead of the working tree with the index."
+        "rust-cargo": {
+            "typecheck": {
+                "description": "Run cargo check across all targets.",
+                "executable": "cargo",
+                "args": ["check", "--all-targets"],
+                "timeoutMs": 300000,
+                "executionClass": "validation",
+                "concurrency": "exclusive"
+            },
+            "test": {
+                "description": "Run cargo test.",
+                "executable": "cargo",
+                "args": ["test"],
+                "timeoutMs": 600000,
+                "executionClass": "validation",
+                "concurrency": "exclusive",
+                "allowsLocalListening": true
+            },
+            "lint": {
+                "description": "Run clippy lints across all targets.",
+                "executable": "cargo",
+                "args": ["clippy", "--all-targets"],
+                "timeoutMs": 300000,
+                "executionClass": "validation",
+                "concurrency": "exclusive"
+            },
+            "lint_fix": {
+                "description": "Apply clippy fixes across the workspace.",
+                "executable": "cargo",
+                "args": ["clippy", "--fix", "--allow-dirty", "--allow-staged"],
+                "timeoutMs": 300000,
+                "executionClass": "workspace_mutation",
+                "concurrency": "exclusive"
+            },
+            "format_check": {
+                "description": "Check Rust formatting with cargo fmt.",
+                "executable": "cargo",
+                "args": ["fmt", "--check"],
+                "timeoutMs": 180000,
+                "executionClass": "validation",
+                "concurrency": "exclusive"
+            },
+            "format_fix": {
+                "description": "Format Rust sources with cargo fmt.",
+                "executable": "cargo",
+                "args": ["fmt"],
+                "timeoutMs": 180000,
+                "executionClass": "workspace_mutation",
+                "concurrency": "exclusive"
+            },
+            "build": {
+                "description": "Build the Rust project.",
+                "executable": "cargo",
+                "args": ["build"],
+                "timeoutMs": 600000,
+                "executionClass": "workspace_mutation",
+                "concurrency": "exclusive"
+            }
         },
-        "format": {
-          "type": "string",
-          "optional": true,
-          "description": "Output format: patch (default), stat, name_only or name_status.",
-          "minLength": 1,
-          "maxLength": 16,
-          "enum": [
-            "patch",
-            "stat",
-            "name_only",
-            "name_status"
-          ]
-        }
-      },
-      "selectors": {
-        "paths": {
-          "description": "Literal workspace-relative files or directories; no glob expansion.",
-          "kinds": [
-            "file",
-            "directory"
-          ],
-          "mustExist": false
-        }
-      }
-    },
-    "git_log": {
-      "description": "Inspect the latest 30 commits reachable from HEAD, optionally only those affecting literal files or directories.",
-      "executable": "git",
-      "args": [
-        "--no-pager",
-        "--literal-pathspecs",
-        "log",
-        "-n",
-        "30",
-        "--format=oneline",
-        "--abbrev-commit",
-        "--no-notes",
-        "--no-show-signature",
-        "--",
-        {
-          "each": "paths"
-        }
-      ],
-      "timeoutMs": 15000,
-      "executionClass": "validation",
-      "concurrency": "read_only",
-      "selectors": {
-        "paths": {
-          "description": "Literal workspace-relative files or directories; no glob expansion.",
-          "kinds": [
-            "file",
-            "directory"
-          ],
-          "mustExist": false
-        }
-      }
-    },
-    "git_show": {
-      "description": "Inspect a commit or Git revision without external diff drivers or text conversion, optionally limited to literal files or directories.",
-      "executable": "git",
-      "args": [
-        "--no-pager",
-        "--literal-pathspecs",
-        "show",
-        "--no-ext-diff",
-        "--no-textconv",
-        "--no-notes",
-        "--no-show-signature",
-        "--end-of-options",
-        "{revision}",
-        "--",
-        {
-          "each": "paths"
-        }
-      ],
-      "parameters": {
-        "revision": {
-          "description": "A Git revision such as HEAD or a commit hash, not an option.",
-          "minLength": 1,
-          "maxLength": 256
-        }
-      },
-      "timeoutMs": 15000,
-      "executionClass": "validation",
-      "concurrency": "read_only",
-      "selectors": {
-        "paths": {
-          "description": "Literal workspace-relative files or directories; no glob expansion.",
-          "kinds": [
-            "file",
-            "directory"
-          ],
-          "mustExist": false
-        }
-      }
-    },
-    "git_blame": {
-      "description": "Inspect line-level authorship of one tracked file without text conversion.",
-      "executable": "git",
-      "args": [
-        "--no-pager",
-        "--literal-pathspecs",
-        "blame",
-        "--no-textconv",
-        "--",
-        {
-          "each": "paths"
-        }
-      ],
-      "timeoutMs": 15000,
-      "executionClass": "validation",
-      "concurrency": "read_only",
-      "selectors": {
-        "paths": {
-          "description": "Exactly one literal workspace-relative tracked file.",
-          "kinds": [
-            "file"
-          ],
-          "mustExist": true,
-          "minItems": 1,
-          "maxItems": 1
-        }
-      }
-    },
-    "git_ls_files": {
-      "description": "List tracked files in the authorized workspace, optionally only under literal files or directories.",
-      "executable": "git",
-      "args": [
-        "--no-pager",
-        "--literal-pathspecs",
-        "ls-files",
-        "--cached",
-        "--",
-        {
-          "each": "paths"
-        }
-      ],
-      "timeoutMs": 15000,
-      "executionClass": "validation",
-      "concurrency": "read_only",
-      "selectors": {
-        "paths": {
-          "description": "Literal workspace-relative files or directories; no glob expansion.",
-          "kinds": [
-            "file",
-            "directory"
-          ],
-          "mustExist": false
-        }
-      }
-    },
-    "git_branches": {
-      "description": "List local and remote-tracking branches without network access.",
-      "executable": "git",
-      "args": [
-        "--no-pager",
-        "branch",
-        "--list",
-        "--all",
-        "--no-color"
-      ],
-      "timeoutMs": 15000,
-      "executionClass": "validation",
-      "concurrency": "read_only"
-    },
-    "git_head": {
-      "description": "Report the full object ID of the current HEAD commit.",
-      "executable": "git",
-      "args": [
-        "rev-parse",
-        "--verify",
-        "HEAD"
-      ],
-      "timeoutMs": 15000,
-      "executionClass": "validation",
-      "concurrency": "read_only"
-    },
-    "git_merge_base": {
-      "description": "Find a common ancestor of two Git revisions without network access.",
-      "executable": "git",
-      "args": [
-        "merge-base",
-        "--",
-        "{left}",
-        "{right}"
-      ],
-      "parameters": {
-        "left": {
-          "description": "Git revision such as HEAD, a branch name or commit hash; not an option.",
-          "minLength": 1,
-          "maxLength": 256
+        "go": {
+            "typecheck": {
+                "description": "Run go vet across packages.",
+                "executable": "go",
+                "args": ["vet", "./..."],
+                "timeoutMs": 300000,
+                "executionClass": "validation",
+                "concurrency": "exclusive"
+            },
+            "test": {
+                "description": "Run go test across packages.",
+                "executable": "go",
+                "args": ["test", "./..."],
+                "timeoutMs": 600000,
+                "executionClass": "validation",
+                "concurrency": "exclusive",
+                "allowsLocalListening": true
+            },
+            "build": {
+                "description": "Build Go packages.",
+                "executable": "go",
+                "args": ["build", "./..."],
+                "timeoutMs": 600000,
+                "executionClass": "workspace_mutation",
+                "concurrency": "exclusive"
+            }
         },
-        "right": {
-          "description": "Git revision such as HEAD, a branch name or commit hash; not an option.",
-          "minLength": 1,
-          "maxLength": 256
-        }
-      },
-      "timeoutMs": 15000,
-      "executionClass": "validation",
-      "concurrency": "read_only"
-    },
-    "git_add": {
-      "description": "Stage changes. Requires exactly one of `paths` (literal files or directories, no glob expansion) or `all: true` (every change in the workspace).",
-      "executable": "git",
-      "args": [
-        "--literal-pathspecs",
-        "add",
-        {
-          "when": [
-            "all"
-          ],
-          "args": [
-            "--all"
-          ]
-        },
-        "--",
-        {
-          "each": "paths"
-        }
-      ],
-      "timeoutMs": 30000,
-      "executionClass": "workspace_mutation",
-      "concurrency": "exclusive",
-      "parameters": {
-        "all": {
-          "type": "boolean",
-          "description": "Stage every change in the workspace, including other agents' edits."
-        }
-      },
-      "selectors": {
-        "paths": {
-          "description": "Literal workspace-relative files or directories to stage; no glob expansion.",
-          "kinds": [
-            "file",
-            "directory"
-          ],
-          "mustExist": false
-        }
-      },
-      "exactlyOneOf": [
-        "paths",
-        "all"
-      ]
-    },
-    "git_unstage": {
-      "description": "Unstage changes against HEAD without modifying working-tree contents. Requires exactly one of `paths` (literal files or directories) or `all: true` (the whole index).",
-      "executable": "git",
-      "args": [
-        "--literal-pathspecs",
-        "restore",
-        "--staged",
-        "--",
-        {
-          "when": [
-            "all"
-          ],
-          "args": [
-            "."
-          ]
-        },
-        {
-          "each": "paths"
-        }
-      ],
-      "timeoutMs": 30000,
-      "executionClass": "workspace_mutation",
-      "concurrency": "exclusive",
-      "parameters": {
-        "all": {
-          "type": "boolean",
-          "description": "Unstage every staged change in the workspace."
-        }
-      },
-      "selectors": {
-        "paths": {
-          "description": "Literal workspace-relative files or directories to unstage; no glob expansion.",
-          "kinds": [
-            "file",
-            "directory"
-          ],
-          "mustExist": false
-        }
-      },
-      "exactlyOneOf": [
-        "paths",
-        "all"
-      ]
-    },
-    "git_commit": {
-      "description": "Commit the staged changes with the given message.",
-      "executable": "git",
-      "args": [
-        "commit",
-        "-m",
-        "{message}"
-      ],
-      "parameters": {
-        "message": {
-          "description": "The commit message for the staged changes.",
-          "minLength": 1,
-          "maxLength": 500
-        }
-      },
-      "timeoutMs": 60000,
-      "executionClass": "workspace_mutation",
-      "concurrency": "exclusive"
+        "none": {}
     }
-  }
 }

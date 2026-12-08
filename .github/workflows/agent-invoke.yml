@@ -45,7 +45,7 @@ jobs:
       should_request_merge_conflict_resolution: ${{ steps.evaluate_merge_conflicts.outputs.should_request_merge_conflict_resolution || 'false' }}
       target_pr_number: ${{ steps.evaluate_merge_conflicts.outputs.target_pr_number || '' }}
       follow_up_agent: ${{ steps.evaluate_merge_conflicts.outputs.follow_up_agent || '' }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.AUTODEV_RUNNER_LABEL || 'ubuntu-latest' }}
     env:
       OPENAI_API_TYPE: openai
       OPENAI_BASE_URL: ${{ inputs.openai_base_url }}
@@ -254,10 +254,10 @@ jobs:
         run: |
           set -euo pipefail
 
-          git config user.name "${GH_USER_NAME}"
-          git config user.email "${GH_USER_EMAIL}"
-          git config --global user.name "${GH_USER_NAME}"
-          git config --global user.email "${GH_USER_EMAIL}"
+          git config user.name "${GH_USER_NAME:-autodev-bot}"
+          git config user.email "${GH_USER_EMAIL:-autodev-bot@users.noreply.github.com}"
+          git config --global user.name "${GH_USER_NAME:-autodev-bot}"
+          git config --global user.email "${GH_USER_EMAIL:-autodev-bot@users.noreply.github.com}"
 
       - name: Add PATH shims (return 99 after successful git push)
         shell: bash
@@ -317,7 +317,14 @@ jobs:
             configured_package_manager="$(node -p "require('./package.json').packageManager || ''")"
             case "${configured_package_manager}" in
               pnpm@*) package_manager=pnpm ;;
-              *) echo "Target JavaScript projects must declare packageManager pnpm@<version>; got '${configured_package_manager}'." >&2; exit 1 ;;
+              npm@*) package_manager=npm ;;
+              *)
+                if [ -f pnpm-lock.yaml ]; then
+                  package_manager=pnpm
+                else
+                  package_manager=npm
+                fi
+                ;;
             esac
           fi
           echo "package_manager=${package_manager}" >> "$GITHUB_OUTPUT"
@@ -348,10 +355,18 @@ jobs:
           PACKAGE_MANAGER: ${{ steps.toolchain.outputs.package_manager }}
         run: |
           set -euo pipefail
-          if [ -f pnpm-lock.yaml ]; then
-            pnpm install --frozen-lockfile --recursive
-          else
-            pnpm install --recursive
+          if [ "${PACKAGE_MANAGER}" = "pnpm" ]; then
+            if [ -f pnpm-lock.yaml ]; then
+              pnpm install --frozen-lockfile --recursive
+            else
+              pnpm install --recursive
+            fi
+          elif [ "${PACKAGE_MANAGER}" = "npm" ]; then
+            if [ -f package-lock.json ]; then
+              npm ci
+            else
+              npm install
+            fi
           fi
 
       - name: Build target TypeScript (best effort)
@@ -365,7 +380,7 @@ jobs:
             echo "No build:ts script is defined; skipping target TypeScript build."
             exit 0
           fi
-          pnpm run build:ts
+          "${PACKAGE_MANAGER}" run build:ts
         continue-on-error: true
 
       - name: Start and validate local OpenAI-compatible endpoint
@@ -632,7 +647,7 @@ jobs:
               printf '%s\n' 'Start from real command output and repository files you read; do not speculate.'
               printf '%s\n' 'Keep command and tool output small. If lint is requested: discover the repository'\''s documented lint command, fix exactly one deterministic issue, then rerun the relevant lint, build, and test checks.'
               printf '%s\n' 'Do not finish with only analysis or a plan. Leave a concrete repository diff in the worktree.'
-              printf '%s\n' 'When executing user-requested tasks, do not edit golden .gml fixtures, generated files, dist files, workflow files, or configuration files unless explicitly requested.'
+              printf '%s\n' 'When executing user-requested tasks, do not edit golden fixtures, generated files, dist files, workflow files, or configuration files unless explicitly requested.'
               printf '\n'
               printf '%s\n' 'User task from PR comment:'
               printf '%s\n' "${additional_context}"
@@ -1098,7 +1113,7 @@ jobs:
           echo "[agent] PR #${PR_NUMBER} is conflict-dirty after the agent push; requesting merge-conflict resolution with @${FOLLOW_UP_AGENT}."
           write_outputs true "${PR_NUMBER}" "${FOLLOW_UP_AGENT}"
 
-      - name: Dispatch private RacingGame validation through AutoDev
+      - name: Dispatch target validation through AutoDev
         if: always() && steps.report_outcome.outputs.agent_failed != 'true'
         uses: actions/github-script@v8
         env:

@@ -4,9 +4,10 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { roleSubagent } from "../src/shared/role-subagents.ts";
-import { ROLE_NAMES } from "../src/router/routing.ts";
+import { RoutingPolicy } from "../src/router/routing.ts";
 import { ROUTING_POLICY } from "../src/router/routing-state.ts";
+import { declaredDelegatedRoleNames } from "../src/shared/execution-contract.ts";
+import { roleSubagent } from "../src/shared/role-subagents.ts";
 
 const repositoryRoot = fileURLToPath(new URL("../../", import.meta.url));
 
@@ -14,23 +15,25 @@ test("playtester and playtest-analyst are declared as role subagents", () => {
     for (const role of ["playtester", "playtest-analyst"]) assert.equal(roleSubagent(role, repositoryRoot).kind, "leaf", role);
 });
 
-test("router resolves playtest role names, aliases, and tier model assignments", () => {
-    assert.ok(ROLE_NAMES.includes("playtester"), "ROLE_NAMES must include playtester");
-    assert.ok(ROLE_NAMES.includes("playtest-analyst"), "ROLE_NAMES must include playtest-analyst");
+test("router resolves playtest role names, aliases, and dynamic candidates", () => {
+    const delegatedRoles = declaredDelegatedRoleNames();
+    assert.ok(delegatedRoles.includes("playtester"), "declared delegated roles must include playtester");
+    assert.ok(delegatedRoles.includes("playtest-analyst"), "declared delegated roles must include playtest-analyst");
 
-    assert.equal(ROUTING_POLICY.roleForModel("autodev/playtester"), "playtester");
-    assert.equal(ROUTING_POLICY.roleForModel("autodev/playtest-analyst"), "playtest-analyst");
+    const policy = new RoutingPolicy(structuredClone(ROUTING_POLICY.config), ROUTING_POLICY.configFile);
+    assert.equal(policy.roleForModel("autodev/playtester"), "playtester");
+    assert.equal(policy.roleForModel("autodev/playtest-analyst"), "playtest-analyst");
+    assert.equal(policy.scopeForRole("playtester"), "subagent");
+    assert.equal(policy.scopeForRole("playtest-analyst"), "subagent");
 
-    const defaultTier = ROUTING_POLICY.config.roles.playtester?.tier;
-    assert.equal(defaultTier, "default", "playtester must map to default tier");
+    policy.setDiscoveredProviderModels("codex", [{ id: "gpt-6-luna", displayName: "GPT-6 Luna", routeability: { status: "supported" } }], {
+        status: "observed"
+    });
 
-    const smartTier = ROUTING_POLICY.config.roles["playtest-analyst"]?.tier;
-    assert.equal(smartTier, "smart", "playtest-analyst must map to smart tier");
-
-    const playtesterCandidates = ROUTING_POLICY.roleCandidates("playtester");
+    const playtesterCandidates = policy.roleCandidates("playtester");
     assert.ok(playtesterCandidates.length > 0);
 
-    const analystCandidates = ROUTING_POLICY.roleCandidates("playtest-analyst");
+    const analystCandidates = policy.roleCandidates("playtest-analyst");
     assert.ok(analystCandidates.length > 0);
 });
 

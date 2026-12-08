@@ -43,7 +43,8 @@ import {
     defaultCommandArguments,
     parseCommandCatalogue,
     parseCommandCatalogueText,
-    parseCommandInput
+    parseCommandInput,
+    resolveProfileCommands
 } from "../src/mcp/commands-catalogue.ts";
 import {
     type ApprovedCommandScope,
@@ -2009,49 +2010,11 @@ test(
     }
 );
 
-test("the installed catalogue is a valid, generic catalogue", () => {
+test("the installed catalogue separates universal git commands from reusable toolchain profiles", () => {
     const cataloguePath = path.join(import.meta.dirname, "..", "..", "config", "commands.json");
     const parsed = parseCommandCatalogueText(readFileSync(cataloguePath, "utf8"));
-    assert.deepEqual(parsed.commands.typecheck?.generatedOutputs, [
-        { path: "console/.next", kind: "directory" },
-        { path: "console/next-env.d.ts", kind: "file" },
-        { path: "runtime/dist/browser-types", kind: "directory" },
-        { path: "tsconfig.tsbuildinfo", kind: "file" },
-        { path: "core/tsconfig.tsbuildinfo", kind: "file" },
-        { path: "data/tsconfig.tsbuildinfo", kind: "file" },
-        { path: "runtime/tsconfig.tsbuildinfo", kind: "file" },
-        { path: "console/tsconfig.tsbuildinfo", kind: "file" },
-        { path: "node_modules/.pnpm-task-run-state-v1", kind: "directory" }
-    ]);
-    // Every verified-input command runs through pnpm, which records each run
-    // in its task ledger: an output of the command, never one of its inputs.
-    for (const definition of Object.values(parsed.commands)) {
-        if (definition.coalescing !== "verified_inputs") continue;
-        assert.ok(
-            definition.generatedOutputs?.some((output) => output.path === "node_modules/.pnpm-task-run-state-v1"),
-            definition.description
-        );
-    }
-    // Only the regression suites start real local servers.
-    assert.deepEqual(
-        Object.entries(parsed.commands)
-            .filter(([, definition]) => definition.allowsLocalListening)
-            .map(([id]) => id),
-        ["test"]
-    );
-    // One canonical command per operation: the scoped variants are options
-    // and selectors of these, never separate commands.
+    // Top-level commands carry only universal repository-independent git_* tools.
     assert.deepEqual(Object.keys(parsed.commands), [
-        "install_dependencies",
-        "typecheck",
-        "test",
-        "lint",
-        "lint_fix",
-        "format_check",
-        "format_fix",
-        "build",
-        "knip",
-        "duplicates",
         "git_status",
         "git_diff",
         "git_log",
@@ -2065,9 +2028,72 @@ test("the installed catalogue is a valid, generic catalogue", () => {
         "git_unstage",
         "git_commit"
     ]);
+    assert.ok(parsed.profiles);
+    assert.deepEqual(Object.keys(parsed.profiles).sort(), ["autodev", "go", "none", "npm-node", "pnpm-node", "python-uv", "rust-cargo"]);
+
+    const autodevProfile = parsed.profiles.autodev!;
+    assert.deepEqual(autodevProfile.typecheck?.generatedOutputs, [
+        { path: "console/.next", kind: "directory" },
+        { path: "console/next-env.d.ts", kind: "file" },
+        { path: "runtime/dist/browser-types", kind: "directory" },
+        { path: "tsconfig.tsbuildinfo", kind: "file" },
+        { path: "core/tsconfig.tsbuildinfo", kind: "file" },
+        { path: "data/tsconfig.tsbuildinfo", kind: "file" },
+        { path: "runtime/tsconfig.tsbuildinfo", kind: "file" },
+        { path: "console/tsconfig.tsbuildinfo", kind: "file" },
+        { path: "node_modules/.pnpm-task-run-state-v1", kind: "directory" }
+    ]);
+    // Every verified-input command in autodev profile runs through pnpm, which records each run
+    // in its task ledger: an output of the command, never one of its inputs.
+    for (const definition of Object.values(autodevProfile)) {
+        if (definition.coalescing !== "verified_inputs") continue;
+        assert.ok(
+            definition.generatedOutputs?.some((output) => output.path === "node_modules/.pnpm-task-run-state-v1"),
+            definition.description
+        );
+    }
+    assert.deepEqual(
+        Object.entries(autodevProfile)
+            .filter(([, definition]) => definition.allowsLocalListening)
+            .map(([id]) => id),
+        ["test"]
+    );
+    const effectiveAutodev = resolveProfileCommands(parsed, "autodev");
+    assert.deepEqual(Object.keys(effectiveAutodev), [
+        "git_status",
+        "git_diff",
+        "git_log",
+        "git_show",
+        "git_blame",
+        "git_ls_files",
+        "git_branches",
+        "git_head",
+        "git_merge_base",
+        "git_add",
+        "git_unstage",
+        "git_commit",
+        "install_dependencies",
+        "typecheck",
+        "test",
+        "lint",
+        "lint_fix",
+        "format_check",
+        "format_fix",
+        "build",
+        "knip",
+        "duplicates"
+    ]);
+    // Consumer profiles must not carry AutoDev-specific scripts or monorepo paths.
+    for (const consumerProfile of ["pnpm-node", "npm-node", "python-uv", "rust-cargo", "go", "none"] as const) {
+        const commands = resolveProfileCommands(parsed, consumerProfile);
+        assert.equal(Object.hasOwn(commands, "knip"), false, consumerProfile);
+        assert.equal(Object.hasOwn(commands, "duplicates"), false, consumerProfile);
+        const serialized = JSON.stringify(commands);
+        assert.doesNotMatch(serialized, /check:scoped|console\/\.next|runtime\/dist\/browser-types/u, consumerProfile);
+    }
     // Git inspection must use the no-write profile; mutations must never
     // bypass the durable workspace recovery guard.
-    for (const definition of Object.values(parsed.commands)) {
+    for (const definition of Object.values(effectiveAutodev)) {
         if (definition.executable !== "git") continue;
         assert.equal(definition.concurrency, definition.executionClass === "validation" ? "read_only" : "exclusive");
         assert.equal(definition.coalescing, undefined);
@@ -2075,7 +2101,7 @@ test("the installed catalogue is a valid, generic catalogue", () => {
     // The Git capabilities are exactly the ones the migration names: no push,
     // no reset, no configuration change.
     const gitArguments = new Set(
-        Object.entries(parsed.commands)
+        Object.entries(effectiveAutodev)
             .filter(([, definition]) => definition.executable === "git")
             .flatMap(([, definition]) => definition.args)
     );
@@ -2083,26 +2109,23 @@ test("the installed catalogue is a valid, generic catalogue", () => {
         assert.ok(!gitArguments.has(forbidden), `git ${forbidden} is not granted`);
     }
     // The commit message is a validated parameter, not free-form argv.
-    assert.deepEqual(parsed.commands.git_commit!.parameters.message, {
+    assert.deepEqual(effectiveAutodev.git_commit!.parameters.message, {
         type: "string",
         description: "The commit message for the staged changes.",
         minLength: 1,
         maxLength: 500
     });
-    assert.deepEqual(parsed.commands.git_commit!.args, ["commit", "-m", "{message}"]);
+    assert.deepEqual(effectiveAutodev.git_commit!.args, ["commit", "-m", "{message}"]);
     for (const id of ["typecheck", "test", "lint", "format_check", "knip", "duplicates"]) {
-        assert.equal(parsed.commands[id]!.executionClass, "validation", id);
-        assert.equal(parsed.commands[id]!.coalescing, "verified_inputs", id);
+        assert.equal(effectiveAutodev[id]!.executionClass, "validation", id);
+        assert.equal(effectiveAutodev[id]!.coalescing, "verified_inputs", id);
     }
     for (const id of ["lint_fix", "format_fix", "build", "git_add", "git_unstage", "git_commit"]) {
-        assert.equal(parsed.commands[id]!.executionClass, "workspace_mutation", id);
-        assert.equal(parsed.commands[id]!.coalescing, undefined, id);
+        assert.equal(effectiveAutodev[id]!.executionClass, "workspace_mutation", id);
+        assert.equal(effectiveAutodev[id]!.coalescing, undefined, id);
     }
-    assert.equal(parsed.commands.build!.concurrency, "exclusive");
-    // A no-argument call keeps the whole-project default where one is
-    // meaningful; a call that would otherwise be ambiguous or destructive
-    // has none.
-    const defaults = Object.fromEntries(Object.entries(parsed.commands).map(([id, definition]) => [id, defaultCommandArguments(definition)]));
+    assert.equal(effectiveAutodev.build!.concurrency, "exclusive");
+    const defaults = Object.fromEntries(Object.entries(effectiveAutodev).map(([id, definition]) => [id, defaultCommandArguments(definition)]));
     assert.deepEqual(defaults.typecheck, ["run", "typecheck"]);
     assert.deepEqual(defaults.test, ["test"]);
     assert.deepEqual(defaults.lint, ["run", "lint"]);
@@ -2138,9 +2161,9 @@ function selectorWorkspace(): string {
     return workspace;
 }
 
-function installedCommands() {
+function installedCommands(profile = "autodev") {
     const cataloguePath = path.join(import.meta.dirname, "..", "..", "config", "commands.json");
-    return parseCommandCatalogueText(readFileSync(cataloguePath, "utf8")).commands;
+    return resolveProfileCommands(parseCommandCatalogueText(readFileSync(cataloguePath, "utf8")), profile);
 }
 
 function assertRejected(run: () => unknown, code: string): void {
