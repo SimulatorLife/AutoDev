@@ -13,113 +13,37 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import {
-    PLAYTEST_LAUNCH_REQUEST_SCHEMA,
-    type PlaytestEpisode,
-    type PlaytestLaunchRequest,
-    type WorkspaceVisualPlaytestTargetApproval
-} from "@simulatorlife/autodev-core";
-import type { WorkspaceCatalogRead } from "@simulatorlife/autodev-data";
+import { PLAYTEST_LAUNCH_REQUEST_SCHEMA, type PlaytestEpisode, type PlaytestLaunchRequest } from "@simulatorlife/autodev-core";
 import { WorkspaceVisualPlaytestTargetRepository } from "@simulatorlife/autodev-data/workspaces";
 
 import { PlaytestArtifactStore } from "../src/playtesting/artifact-store.ts";
-import { createPlaytestRunControl, type PlaytestingRepositoryOps, type PlaytestMcpSession } from "../src/playtesting/run-control.ts";
+import { createPlaytestRunControl } from "../src/playtesting/run-control.ts";
 import { SmartDirectPolicyError } from "../src/playtesting/smart-direct-policy.ts";
 import { type PlaytestVisualDriverOpener } from "../src/playtesting/visual-browser-driver.ts";
 import { inMemoryPlaytestLaunchIntentRepository } from "./support/playtesting-launch-intents.ts";
+import { visualEpisodeFixture } from "./support/playtesting-visual-episode.ts";
 
 const WORKSPACE_ID = "fixture/visual-budget-exhaustion";
 const TARGET_ID = "racing-game-local";
-const ORIGIN = "http://127.0.0.1:5173";
 
-function approval(): WorkspaceVisualPlaytestTargetApproval {
-    return {
-        schema: "autodev-workspace-visual-playtest-target-v1",
-        workspaceId: WORKSPACE_ID,
-        targetId: TARGET_ID,
-        revision: 1,
-        approvalId: "visual-approval-budget-exhaustion-1",
-        name: "Visual budget exhaustion fixture",
-        entryUrl: ORIGIN + "/",
-        allowedOrigins: [ORIGIN],
-        inputCapabilities: ["keyboard", "pointer"],
-        controlTimingClass: "turn-based",
-        entryRequirements: "none",
-        sandboxProfile: "transient-browser-profile",
-        capturePolicy: "screenshots-only-redact-or-refuse",
-        limits: {
-            episodeCount: 1,
-            maxStepsPerEpisode: 3,
-            wallTimeMs: 30_000,
-            smartRequestsPerEpisode: 5,
-            smartTokensPerEpisode: 20_000,
-            screenshotCountPerEpisode: 10,
-            artifactBytesPerEpisode: 1_073_741_824
-        },
-        approvedAt: "2026-10-20T00:00:00.000Z",
-        approvedBy: "operator-1",
-        revokedAt: null,
-        revokedBy: null,
-        revocationReason: null
-    };
-}
-
-function enabledWorkspaceCatalog(): () => WorkspaceCatalogRead {
-    return () => ({
-        status: "valid",
-        workspaces: [
-            {
-                id: WORKSPACE_ID,
-                baseBranch: "main",
-                enabled: true,
-                agentRoles: null
-            }
-        ]
-    });
-}
-
-function session(): PlaytestMcpSession {
-    return {
-        workspaceId: WORKSPACE_ID,
-        role: "playtester",
-        actor: "operator-1"
-    };
-}
-
-function inMemoryRepository(episodes: PlaytestEpisode[]): PlaytestingRepositoryOps {
-    return {
-        getBatch: async () => null,
-        listBatches: async () => ({ rows: [], total: 0, nextCursor: null }),
-        listEpisodes: async () => ({ rows: [], total: 0, nextCursor: null }),
-        listFindings: async () => ({ rows: [], total: 0, nextCursor: null }),
-        listComparisons: async () => ({ rows: [], total: 0, nextCursor: null }),
-        listBenchmarks: async () => ({ rows: [], total: 0, nextCursor: null }),
-        listExperiments: async () => ({ rows: [], total: 0, nextCursor: null }),
-        listHumanStudies: async () => ({ rows: [], total: 0, nextCursor: null }),
-        getEpisode: async () => null,
-        getLatestReviewForEpisode: async () => null,
-        getLatestDiscoveryReviewForEpisode: async () => null,
-        getLatestReview: async () => null,
-        getLatestComparison: async () => null,
-        insertDiscoveryReview: async () => {},
-        getFinding: async () => null,
-        getLatestFindingByFingerprint: async () => null,
-        insertComparison: async () => {},
-        insertBatch: async () => {},
-        insertEpisode: async (episode) => {
-            episodes.push(episode);
-        },
-        insertCrossSessionSynthesis: async () => {},
-        getCrossSessionSynthesisForAnalysis: async () => null,
-        listCrossSessionSyntheses: async () => ({
-            rows: [],
-            total: 0,
-            nextCursor: null
-        }),
-        insertReview: async () => {},
-        insertFinding: async () => {}
-    };
-}
+/**
+The fixture this suite runs against: the approval, the catalog, the session
+and the repository, with the budgets the episode runs out of.
+*/
+const FIXTURE = visualEpisodeFixture({
+    workspaceId: WORKSPACE_ID,
+    approvalId: "visual-approval-budget-exhaustion-1",
+    name: "Visual budget exhaustion fixture",
+    limits: {
+        episodeCount: 1,
+        maxStepsPerEpisode: 3,
+        wallTimeMs: 30_000,
+        smartRequestsPerEpisode: 5,
+        smartTokensPerEpisode: 20_000,
+        screenshotCountPerEpisode: 10,
+        artifactBytesPerEpisode: 1_073_741_824
+    }
+});
 
 /**
 A driver that observes a playable page and never leaves the approved origin.
@@ -174,17 +98,17 @@ test("a visual episode that exhausts an approved budget is truncated, not a runt
     const episodes: PlaytestEpisode[] = [];
     try {
         const visualTargetRepository = new WorkspaceVisualPlaytestTargetRepository(visualRoot);
-        visualTargetRepository.approve(approval(), null);
+        visualTargetRepository.approve(FIXTURE.approval(), null);
         const artifacts = new PlaytestArtifactStore({
             workspaceId: WORKSPACE_ID,
             rootDirectory: artifactRoot
         });
         const control = createPlaytestRunControl({
             artifactStoreForWorkspace: () => artifacts,
-            playtestRepository: inMemoryRepository(episodes),
+            playtestRepository: FIXTURE.repository(episodes),
             launchIntentRepository: inMemoryPlaytestLaunchIntentRepository(),
             visualTargetRepository,
-            readWorkspaceCatalog: enabledWorkspaceCatalog(),
+            readWorkspaceCatalog: FIXTURE.workspaceCatalog,
             openVisualDriver: observedDriver(artifacts),
             createVisualPolicy: () => ({
                 backendId: "smart-direct",
@@ -214,10 +138,10 @@ test("a visual episode that exhausts an approved budget is truncated, not a runt
             targetId: TARGET_ID,
             policyId: "smart-direct",
             areasOfFocus: "Explore the visible controls.",
-            limits: approval().limits
+            limits: FIXTURE.approval().limits
         };
-        const receipt = await control.startRun(session(), request);
-        await control.waitForRun(session(), WORKSPACE_ID, receipt.batchId, 20_000);
+        const receipt = await control.startRun(FIXTURE.session(), request);
+        await control.waitForRun(FIXTURE.session(), WORKSPACE_ID, receipt.batchId, 20_000);
 
         const terminal = episodes.at(-1);
         assert.ok(terminal, "the episode must be persisted");

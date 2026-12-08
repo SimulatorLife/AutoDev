@@ -109,6 +109,113 @@ function session(): PlaytestMcpSession {
 }
 
 /**
+The fixture a visual episode test runs against.
+
+The approval, the catalog, the session and the repository an episode reads
+and writes are the same in every visual episode test; only the workspace,
+the approval's own name and its budgets differ. One owner keeps them from
+drifting apart.
+*/
+export interface VisualEpisodeFixture {
+    readonly workspaceId: string;
+    readonly targetId: string;
+    readonly origin: string;
+    readonly approval: () => WorkspaceVisualPlaytestTargetApproval;
+    readonly workspaceCatalog: () => WorkspaceCatalogRead;
+    readonly session: () => PlaytestMcpSession;
+    readonly repository: (episodes: PlaytestEpisode[]) => PlaytestingRepositoryOps;
+}
+
+export function visualEpisodeFixture(options: {
+    readonly workspaceId: string;
+    readonly approvalId: string;
+    readonly name: string;
+    readonly limits: WorkspaceVisualPlaytestTargetApproval["limits"];
+}): VisualEpisodeFixture {
+    return {
+        workspaceId: options.workspaceId,
+        targetId: TARGET_ID,
+        origin: ORIGIN,
+        approval: () => ({
+            schema: "autodev-workspace-visual-playtest-target-v1",
+            workspaceId: options.workspaceId,
+            targetId: TARGET_ID,
+            revision: 1,
+            approvalId: options.approvalId,
+            name: options.name,
+            entryUrl: ORIGIN + "/",
+            allowedOrigins: [ORIGIN],
+            inputCapabilities: ["keyboard", "pointer"],
+            controlTimingClass: "turn-based",
+            entryRequirements: "none",
+            sandboxProfile: "transient-browser-profile",
+            capturePolicy: "screenshots-only-redact-or-refuse",
+            limits: options.limits,
+            approvedAt: "2026-10-20T00:00:00.000Z",
+            approvedBy: "operator-1",
+            revokedAt: null,
+            revokedBy: null,
+            revocationReason: null
+        }),
+        workspaceCatalog: () => ({
+            status: "valid",
+            workspaces: [
+                {
+                    id: options.workspaceId,
+                    baseBranch: "main",
+                    enabled: true,
+                    agentRoles: null
+                }
+            ]
+        }),
+        session: () => ({
+            workspaceId: options.workspaceId,
+            role: "playtester",
+            actor: "operator-1"
+        }),
+        repository: (episodes) => inMemoryRepository(episodes)
+    };
+}
+
+/**
+The repository an episode writes to, with nothing else in it.
+*/
+function inMemoryRepository(episodes: PlaytestEpisode[]): PlaytestingRepositoryOps {
+    return {
+        getBatch: async () => null,
+        listBatches: async () => ({ rows: [], total: 0, nextCursor: null }),
+        listEpisodes: async () => ({ rows: [], total: 0, nextCursor: null }),
+        listFindings: async () => ({ rows: [], total: 0, nextCursor: null }),
+        listComparisons: async () => ({ rows: [], total: 0, nextCursor: null }),
+        listBenchmarks: async () => ({ rows: [], total: 0, nextCursor: null }),
+        listExperiments: async () => ({ rows: [], total: 0, nextCursor: null }),
+        listHumanStudies: async () => ({ rows: [], total: 0, nextCursor: null }),
+        getEpisode: async () => null,
+        getLatestReviewForEpisode: async () => null,
+        getLatestDiscoveryReviewForEpisode: async () => null,
+        getLatestReview: async () => null,
+        getLatestComparison: async () => null,
+        insertDiscoveryReview: async () => {},
+        getFinding: async () => null,
+        getLatestFindingByFingerprint: async () => null,
+        insertComparison: async () => {},
+        insertBatch: async () => {},
+        insertEpisode: async (episode) => {
+            episodes.push(episode);
+        },
+        insertCrossSessionSynthesis: async () => {},
+        getCrossSessionSynthesisForAnalysis: async () => null,
+        listCrossSessionSyntheses: async () => ({
+            rows: [],
+            total: 0,
+            nextCursor: null
+        }),
+        insertReview: async () => {},
+        insertFinding: async () => {}
+    };
+}
+
+/**
 A browser the test drives by hand.
 
 The driver refuses the actions the test scripts, in order, and dispatches
@@ -329,38 +436,7 @@ export async function runVisualEpisode(options: {
             workspaceId: WORKSPACE_ID,
             rootDirectory: artifactRoot
         });
-        const repository: PlaytestingRepositoryOps = {
-            getBatch: async () => null,
-            listBatches: async () => ({ rows: [], total: 0, nextCursor: null }),
-            listEpisodes: async () => ({ rows: [], total: 0, nextCursor: null }),
-            listFindings: async () => ({ rows: [], total: 0, nextCursor: null }),
-            listComparisons: async () => ({ rows: [], total: 0, nextCursor: null }),
-            listBenchmarks: async () => ({ rows: [], total: 0, nextCursor: null }),
-            listExperiments: async () => ({ rows: [], total: 0, nextCursor: null }),
-            listHumanStudies: async () => ({ rows: [], total: 0, nextCursor: null }),
-            getEpisode: async () => null,
-            getLatestReviewForEpisode: async () => null,
-            getLatestDiscoveryReviewForEpisode: async () => null,
-            insertDiscoveryReview: async () => {},
-            getFinding: async () => null,
-            getLatestFindingByFingerprint: async () => null,
-            insertComparison: async () => {},
-            insertBatch: async () => {},
-            insertEpisode: async (episode) => {
-                episodes.push(episode);
-            },
-            insertCrossSessionSynthesis: async () => {},
-            getCrossSessionSynthesisForAnalysis: async () => null,
-            listCrossSessionSyntheses: async () => ({
-                rows: [],
-                total: 0,
-                nextCursor: null
-            }),
-            insertReview: async () => {},
-            insertFinding: async () => {},
-            getLatestReview: async () => null,
-            getLatestComparison: async () => null
-        };
+        const repository: PlaytestingRepositoryOps = inMemoryRepository(episodes);
         const openVisualDriver: PlaytestVisualDriverOpener = async (driverOptions) => {
             driver = new ScriptedVisualDriver(
                 driverOptions.artifacts,
