@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 
 import { type ControlApiProvidersResponse, publicQuotaEntry } from "@simulatorlife/autodev-core";
 
-import { quotaAxiArgs as quotaAxiArguments } from "../../runtime/src/router/quota-poll.ts";
+import { quotaAxiArguments } from "../../runtime/src/router/quota-poll.ts";
 import { createRouterIngressTemporaryDirectory } from "../support/test-helpers.ts";
 
 const CONTROL_API_TOKEN = "quota-axi-integration-test-token-0123456789";

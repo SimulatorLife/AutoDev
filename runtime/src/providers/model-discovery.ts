@@ -258,13 +258,26 @@ export function createAntigravityModelDiscoveryAdapters(
     timeoutMs: number = ANTIGRAVITY_CLI_TIMEOUT_MS
 ): Readonly<Record<AntigravityProvider, ProviderModelDiscoveryAdapter>> {
     let listing: Promise<readonly ProviderModelDiscoveryItem[]> | null = null;
+    // The identity of the listing the shared slot currently holds. It is
+    // created before the work starts, so the completion handler can tell
+    // whether the listing it finished is still the shared one without
+    // referring to the promise it is completing.
+    let listingIdentity: symbol | null = null;
     const sharedListing = (signal: AbortSignal): Promise<readonly ProviderModelDiscoveryItem[]> => {
         if (listing === null) {
+            const identity = Symbol("agy-model-listing");
+            listingIdentity = identity;
             const started = (async () => {
                 try {
                     return await listAgyModels(environment, timeoutMs, signal);
                 } finally {
-                    if (listing === started) listing = null;
+                    // A listing that replaced this one must survive it; only
+                    // release the shared slot while it still holds this
+                    // listing.
+                    if (listingIdentity === identity) {
+                        listingIdentity = null;
+                        listing = null;
+                    }
                 }
             })();
             listing = started;

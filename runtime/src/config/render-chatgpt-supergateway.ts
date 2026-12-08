@@ -616,6 +616,20 @@ interface RulesyncExternalMcpState {
 }
 
 /**
+Deny one tool of one server. The server's allowed list gives the tool up, and
+a server left with no allowed tool is removed rather than kept as an empty
+list.
+*/
+function denyRulesyncExternalMcpTool(state: RulesyncExternalMcpState, server: string, tool: string): void {
+    (state.deniedTools[server] ??= new Set<string>()).add(tool);
+    const allowed = state.allowedTools[server];
+    if (!allowed) return;
+    const remaining = allowed.filter((candidate) => candidate !== tool);
+    if (remaining.length === 0) delete state.allowedTools[server];
+    else state.allowedTools[server] = remaining;
+}
+
+/**
 Apply one canonical `.rulesync/permissions.jsonc` MCP rule to the grants and
 denials the tunnel publishes.
 */
@@ -639,11 +653,7 @@ function applyRulesyncExternalMcpRule(key: string, rule: unknown, state: Rulesyn
     const tool = remainder.slice(separator + 2);
     if (!identifier.safeParse(server).success || !toolIdentifier.safeParse(tool).success) return;
     if (verdict === "deny") {
-        (state.deniedTools[server] ??= new Set<string>()).add(tool);
-        if (Object.hasOwn(state.allowedTools, server)) {
-            state.allowedTools[server] = state.allowedTools[server].filter((t) => t !== tool);
-            if (state.allowedTools[server].length === 0) delete state.allowedTools[server];
-        }
+        denyRulesyncExternalMcpTool(state, server, tool);
     } else if (!state.deniedServers.has(server) && !state.deniedTools[server]?.has(tool)) {
         const list = (state.allowedTools[server] ??= []);
         if (!list.includes(tool)) list.push(tool);

@@ -78,7 +78,7 @@ export async function probeNativeTaskListing(
             const result = await client.request(
                 {
                     method: "tasks/list",
-                    params: grant ? { _meta: { [SESSION_GRANT_META_KEY]: grant() } } : {}
+                    params: options.grant ? { _meta: { [SESSION_GRANT_META_KEY]: options.grant() } } : {}
                 },
                 ListTasksResultSchema,
                 timeout

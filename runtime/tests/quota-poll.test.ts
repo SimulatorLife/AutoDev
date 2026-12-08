@@ -7,13 +7,7 @@ import type { QuotaAxiResponse } from "quota-axi";
 
 import { claudeCollectorCredential, isClaudeSubscriptionQuotaRead, readClaudeQuotaCredential } from "../src/providers/claude-credential.ts";
 import { readCodexQuotaCredential } from "../src/providers/codex-auth.ts";
-import {
-    mergeQuotaPollPersistence,
-    QUOTA_READ_INTERVAL_MS,
-    quotaAxiArgs as quotaAxiArguments,
-    QuotaPoll,
-    type QuotaPollPlan
-} from "../src/router/quota-poll.ts";
+import { mergeQuotaPollPersistence, QUOTA_READ_INTERVAL_MS, quotaAxiArguments, QuotaPoll, type QuotaPollPlan } from "../src/router/quota-poll.ts";
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
 
 type QuotaProvider = QuotaAxiResponse["providers"][number];

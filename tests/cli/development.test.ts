@@ -473,10 +473,13 @@ test("dev Control API probe passes against the in-tree authenticated listener", 
         await once(server, "listening");
         const address = server.address();
         assert.ok(address && typeof address !== "string");
-        await verifyControlApiCompatibility({
-            baseUrl: `http://127.0.0.1:${address.port}`,
-            serviceToken
-        });
+        await verifyControlApiCompatibility(
+            {
+                baseUrl: `http://127.0.0.1:${address.port}`,
+                serviceToken
+            },
+            undefined
+        );
     } finally {
         if (server?.listening) {
             const closed = once(server, "close");

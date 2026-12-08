@@ -481,6 +481,10 @@ function invalidateSnapshotCacheForRepository(owner: string, repository: string)
 /**
 The GitHub Actions workflow that matches the catalog definition and may be
 written, or the reason the write must not proceed.
+
+The resolved workflow's state is narrowed to the mutable vocabulary the
+resolver proved it belongs to, so a caller that publishes the previous
+state cannot widen it back to whatever GitHub happened to say.
 */
 function resolveMutableGithubWorkflow(
     apiWorkflows: readonly GithubApiWorkflow[],
@@ -488,7 +492,7 @@ function resolveMutableGithubWorkflow(
     expectedState: string,
     repository: string
 ):
-    | { readonly ok: true; readonly workflow: GithubApiWorkflow }
+    | { readonly ok: true; readonly workflow: GithubApiWorkflow & { readonly state: GithubWorkflowMutableState } }
     | {
           readonly ok: false;
           readonly failure: { readonly ok: false; readonly status: number; readonly code: string; readonly message: string };
@@ -539,7 +543,7 @@ function resolveMutableGithubWorkflow(
             }
         };
     }
-    return { ok: true, workflow };
+    return { ok: true, workflow: { ...workflow, state: workflow.state } };
 }
 
 /**

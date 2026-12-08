@@ -481,6 +481,12 @@ export function createWorkspaceCommitObserver(options: WorkspaceCommitObserverOp
             };
         }
 
+        // The baseline this observation started from. The cursor advances
+        // below through the commits it measured, but the reported baseline
+        // stays the one the observation began at, so a caller reading it
+        // learns where the scan began rather than where it ended.
+        const observationBaselineHead = baselineHead;
+
         const range = baselineHead === null ? (currentHead ?? "") : `${baselineHead}..${currentHead ?? ""}`;
         const listed = await listCommitsInRange(root, range, runGit);
 

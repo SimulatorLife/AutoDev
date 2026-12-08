@@ -339,11 +339,12 @@ export function buildAcpProviderLaunchSpec(options: AcpProfileOptions): AcpProvi
         }
         case "mcode": {
             const mcodeHome = path.join(baseEnvironment.AUTODEV_HOME!, "providers", "mcode");
-            const minimaxApiKey = resolveManagedSecret("MINIMAX_API_KEY", options.env);
+            const minimaxApiKey = resolveManagedSecret("MINIMAX_API_KEY", options.env ?? process.env);
             // Lattice's key belongs to the Lattice provider alone: the executor
             // reads it from its own environment only when a Lattice model is
             // selected, so a MiniMax turn never carries it.
-            const latticeApiKey = options.routingProvider?.trim() === "lattice" ? resolveManagedSecret("LATTICE_API_KEY", options.env) : null;
+            const latticeApiKey =
+                options.routingProvider?.trim() === "lattice" ? resolveManagedSecret("LATTICE_API_KEY", options.env ?? process.env) : null;
             return {
                 ...sharedFields,
                 provider: "mcode",

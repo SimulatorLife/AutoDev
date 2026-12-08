@@ -166,7 +166,7 @@ test("command execution spans reuse the MCP tracer without double-counting or le
                 calls += 1;
                 return outcome;
             },
-            { sessionId: "private-session-id" }
+            { metadata: { sessionId: "private-session-id" } }
         );
         assert.equal(result, outcome);
         const failure = new Error("private-exception-message");

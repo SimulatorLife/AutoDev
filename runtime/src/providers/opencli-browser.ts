@@ -767,7 +767,7 @@ export class OpencliBrowser {
         shouldOpenPage: boolean
     ): Promise<{ endpoint: string; generation: number }> {
         const canLease = (): boolean => !this.closing && !this.creatingTarget && (!requiresVisiblePage || this.visibleLease === null);
-        const isBrowserStarting = (): boolean => this.starting || this.port === null;
+        const isBrowserStarting = (): boolean => this.starting !== null || this.port === null;
         const isLeaseStillFree = (generation: number): boolean => generation === this.generation && canLease();
         const canOpenSiteTab = (slots: readonly string[]): boolean => slots.length < this.options.siteTabs[site] && this.visibleLease === null;
         const lease = (endpoint: string, generation: number): { endpoint: string; generation: number } => {

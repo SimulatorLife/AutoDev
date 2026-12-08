@@ -22,7 +22,7 @@ import {
     setTelemetryExporter,
     setTelemetryMetricExporterForTest
 } from "../src/router/telemetry.ts";
-import { gitCommitIdentity, gitCommitIdentityEnv as gitCommitIdentityEnvironment } from "../src/shared/git-commit-identity.ts";
+import { gitCommitIdentity, gitCommitIdentityEnvironment } from "../src/shared/git-commit-identity.ts";
 import { createWorkspaceCommitObserver, gitCommitObservationToRecordOptions, type RunGit } from "../src/telemetry/workspace-commit-observer.ts";
 import { XACPX_TURN_OBSERVATION } from "../src/xacpx/http.ts";
 import { XacpxSessionManager } from "../src/xacpx/manager.ts";

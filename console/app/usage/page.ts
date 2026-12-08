@@ -551,12 +551,16 @@ function renderExecutionScope(scope: ExecutionScope, selection: UsageFilterSelec
 
 /**
 The typed goal's own scope, with the session it can also be read as.
+
+A lookup that did not resolve to one goal still reaches this scope, because the
+scope is the typed id's page: the lookup notice says why the goal is not there
+and the session link stays available.
 */
 async function renderTypedGoalScope(
     section: CanonicalNavSection,
     state: ReturnType<typeof usageViewStateFromSearchParameters>,
     typedGoal: string,
-    goalLookup: GoalLookup & { readonly kind: "found" },
+    goalLookup: GoalLookup,
     config: ControlApiConfig | null
 ): Promise<React.JSX.Element> {
     const scope = { kind: "goal", id: typedGoal } as const;

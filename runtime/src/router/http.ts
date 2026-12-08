@@ -1109,7 +1109,10 @@ function resolveWorkspaceMatchEntry(
     resolvableKeys: string[],
     workspaceKeys: string[]
 ): Record<string, unknown> | null {
-    if (workspacePath && Object.hasOwn(workspaces, workspacePath)) return workspaces[workspacePath];
+    if (workspacePath) {
+        const match = workspaces[workspacePath];
+        if (match) return match;
+    }
     if (resolvableKeys.length === 1) {
         const key = resolvableKeys[0];
         return key ? (workspaces[key] ?? null) : null;

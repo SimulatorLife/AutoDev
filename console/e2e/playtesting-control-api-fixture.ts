@@ -3789,11 +3789,23 @@ const GITHUB_WORKFLOW_PATCH_ROUTE = /^\/control\/github\/workflows\/([^/]+)$/u;
 const SCHEDULER_WORKFLOW_FILE = "_scheduler.yml";
 const GITHUB_JOB_PATCH_ROUTE = /^\/control\/github\/jobs\/([^/]+)$/u;
 
+/**
+The outcome a GitHub write settles as: the successful write, or one of the
+refusals the fixture can be told to answer with.
+*/
+type GithubMutationMode = "ok" | "conflict" | "forbidden" | "failed";
+
+const GITHUB_MUTATION_FAILURE_MODES = new Set<string>(["conflict", "forbidden", "failed"]);
+
+function isGithubMutationFailureMode(state: string): state is Exclude<GithubMutationMode, "ok"> {
+    return GITHUB_MUTATION_FAILURE_MODES.has(state);
+}
+
 interface GithubFixtureState {
     workflowStates: Record<string, string>;
     jobStates: Record<string, boolean>;
     policyRevisionCounter: number;
-    mutationMode: "ok" | "conflict" | "forbidden" | "failed";
+    mutationMode: GithubMutationMode;
 }
 
 function initialGithubFixtureState(): GithubFixtureState {
@@ -4196,7 +4208,7 @@ async function didHandleGithubMutations(request: IncomingMessage, response: Serv
         } else if (state === "unavailable") {
             runtimeState.isGithubUnavailable = true;
             githubFixtureState.mutationMode = "ok";
-        } else if (["conflict", "forbidden", "failed"].includes(state)) {
+        } else if (isGithubMutationFailureMode(state)) {
             runtimeState.isGithubUnavailable = false;
             githubFixtureState.mutationMode = state;
         } else {
