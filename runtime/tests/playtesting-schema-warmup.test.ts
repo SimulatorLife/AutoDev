@@ -64,7 +64,7 @@ test("router startup warms the shared Playtesting schema without blocking other 
     process.env.AUTODEV_CONTROL_OPERATORS = "warmup-operator";
     delete process.env.AUTODEV_CONTROL_API_LISTEN_HOST;
     delete process.env.AUTODEV_CONTROL_API_LISTEN_PORT;
-    t.mock.method(globalThis, "fetch", async (input, init) => {
+    t.mock.method(globalThis, "fetch", async (input: string | URL | Request, init?: RequestInit) => {
         const url = input instanceof URL ? input : new URL(typeof input === "string" ? input : input.url);
         if (url.hostname === "clickhouse.test") {
             const query = url.searchParams.get("query") ?? "";

@@ -176,7 +176,7 @@ test("UsagePage commits a cold-cache navigation as pending and renders the snaps
     const restore = withUsageConfig();
     try {
         const requests: { url: string; init: RequestInit | undefined }[] = [];
-        t.mock.method(globalThis, "fetch", async (input, init) => {
+        t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
             const url = String(input);
             requests.push({ url, init });
             if (url === "http://openlit.test/api/autodev/usage") {
@@ -342,7 +342,7 @@ test("a session id in the top bar scopes the whole page to that session", async 
     const restoreControl = withControlApiConfig();
     try {
         const requests: string[] = [];
-        t.mock.method(globalThis, "fetch", async (input, init) => {
+        t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
             const url = String(input);
             requests.push(url);
             if (url.startsWith("http://control.test/control/diagnostics/sessions/")) {
@@ -799,7 +799,7 @@ test("an invalid session id is refused before anything is read", async (t) => {
     const restoreControl = withControlApiConfig();
     try {
         const requests: string[] = [];
-        t.mock.method(globalThis, "fetch", async (input) => {
+        t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
             requests.push(String(input));
             throw new Error("nothing should be read");
         });
@@ -827,7 +827,7 @@ test("UsagePage loads Control API MCP inventory and runtime observations server-
     const restoreControl = withControlApiConfig();
     try {
         const requests: string[] = [];
-        t.mock.method(globalThis, "fetch", async (input) => {
+        t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
             const url = String(input);
             requests.push(url);
             if (url === "http://openlit.test/api/autodev/usage") {
@@ -933,7 +933,7 @@ test("UsagePage renders explicit unavailable MCP inventory when Control API retu
     const restore = withUsageConfig();
     const restoreControl = withControlApiConfig();
     try {
-        t.mock.method(globalThis, "fetch", async (input) => {
+        t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
             const url = String(input);
             if (url === "http://openlit.test/api/autodev/usage") {
                 return Response.json(usageResponse);
@@ -998,7 +998,7 @@ test("UsagePage Active Sessions loads nativeTaskScopes and degrades independentl
     };
 
     try {
-        const fetchMock = t.mock.method(globalThis, "fetch", async (input) => {
+        const fetchMock = t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
             const url = String(input);
             if (url === "http://control.test/control/runtime") {
                 return Response.json(runtimePayload);
@@ -1051,7 +1051,7 @@ test("UsagePage Active Sessions loads nativeTaskScopes and degrades independentl
             /commands \/ test — 1 working \(last reported\); role: validator; workspace: owner\/repository; session: sess-liv…4455/u
         );
 
-        fetchMock.mock.mockImplementation(async (input) => {
+        fetchMock.mock.mockImplementation(async (input: RequestInfo | URL) => {
             const url = String(input);
             if (url === "http://control.test/control/runtime") {
                 return Response.json(runtimePayload);
@@ -1084,7 +1084,7 @@ test("typed and explicit delegated task lookups show the task in the shared sess
     const parentSession = "local:orchestrator:01a0ba14-d54c-78f2-9367-3f80e9a8f75f";
     try {
         const requests: string[] = [];
-        t.mock.method(globalThis, "fetch", async (input) => {
+        t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
             const url = String(input);
             requests.push(url);
             if (url.includes("/control/diagnostics/tasks/lookup")) {

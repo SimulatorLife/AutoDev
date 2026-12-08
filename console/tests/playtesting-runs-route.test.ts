@@ -38,7 +38,7 @@ test("same-origin route forwards the canonical 1,000-assignment batch without tr
     const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
     process.env.AUTODEV_CONTROL_API_TOKEN = "r".repeat(64);
     let forwarded: unknown = null;
-    t.mock.method(globalThis, "fetch", (async (_input, init) => {
+    t.mock.method(globalThis, "fetch", (async (_input: RequestInfo | URL, init?: RequestInit) => {
         forwarded = JSON.parse(String(init?.body));
         return Response.json(
             {
@@ -105,7 +105,7 @@ test("active-runs GET reads the typed owner and rejects a non-canonical workspac
     const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
     process.env.AUTODEV_CONTROL_API_TOKEN = "r".repeat(64);
     let requested = "";
-    t.mock.method(globalThis, "fetch", (async (input) => {
+    t.mock.method(globalThis, "fetch", (async (input: RequestInfo | URL) => {
         requested = String(input);
         return Response.json(
             {
@@ -242,7 +242,7 @@ test("request recovery reads the actor/workspace-scoped immutable receipt withou
     const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
     process.env.AUTODEV_CONTROL_API_TOKEN = "r".repeat(64);
     let requested = "";
-    const fetchMock = t.mock.method(globalThis, "fetch", (async (input) => {
+    const fetchMock = t.mock.method(globalThis, "fetch", (async (input: RequestInfo | URL) => {
         requested = String(input);
         return Response.json(
             {
@@ -338,7 +338,7 @@ test("autonomous-visual launch accepts strictly valid payload and forwards to Ru
     const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
     process.env.AUTODEV_CONTROL_API_TOKEN = "r".repeat(64);
     let forwarded: unknown = null;
-    t.mock.method(globalThis, "fetch", (async (_input, init) => {
+    t.mock.method(globalThis, "fetch", (async (_input: RequestInfo | URL, init?: RequestInit) => {
         forwarded = JSON.parse(String(init?.body));
         return Response.json(
             {
