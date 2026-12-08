@@ -100,8 +100,8 @@ export const RUNTIME_OBSERVATION_SIGNAL_INVENTORY: ObservationSignalInventory = 
         },
         {
             id: "served-model",
-            availability: NOT_PUBLISHED,
-            reason: "No provider reports the model it served for an attempt. The Runtime publishes the model it requested, and the served model stays unobserved rather than being inferred from the request."
+            availability: PUBLISHED,
+            reason: null
         }
     ]
 };

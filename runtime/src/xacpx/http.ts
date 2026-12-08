@@ -211,7 +211,11 @@ function endTurnSpans(event: Exclude<XacpxTurnEvent, { readonly type: "turn_star
         endAttemptSpan(open.attempt, {
             status: "ok",
             finishReason: event.stopReason,
-            usage: event.usage
+            usage: event.usage,
+            // The served model is what the provider confirmed for the
+            // session, which is not always the id the Router allocated. It
+            // stays absent when the provider confirmed none.
+            ...(event.servedModel !== null && { responseModel: event.servedModel })
         });
         endLogicalRequestSpan(open.logical, {
             status: "ok",
@@ -223,7 +227,11 @@ function endTurnSpans(event: Exclude<XacpxTurnEvent, { readonly type: "turn_star
     // executor that never started is a launch failure, kept apart from a
     // turn that failed while doing its work.
     const errorType = event.cancelled ? "cancelled" : event.started ? "turn_failed" : "failed_before_start";
-    endAttemptSpan(open.attempt, { status: "error", errorType });
+    endAttemptSpan(open.attempt, {
+        status: "error",
+        errorType,
+        ...(event.servedModel !== null && { responseModel: event.servedModel })
+    });
     endLogicalRequestSpan(open.logical, {
         status: "error",
         errorMessage: errorType,

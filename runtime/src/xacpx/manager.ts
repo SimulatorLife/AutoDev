@@ -201,10 +201,21 @@ export type XacpxTurnEvent = {
           readonly type: "turn_completed";
           readonly stopReason: string;
           readonly usage: XacpxTurnUsage | null;
+          /**
+    The model the provider confirmed for this turn's session, or null when
+    it confirmed none. It is the provider's own model identity, which is
+    not always the id the Router allocated.
+    */
+          readonly servedModel: string | null;
       }
     | {
           readonly type: "turn_failed";
           readonly cancelled: boolean;
+          /**
+    The model the provider confirmed for this turn's session, or null when
+    it confirmed none.
+    */
+          readonly servedModel: string | null;
           /**
       Whether the turn reached a running executor: a live ACP session, or
       an OpenCLI run handed to its site. False when the executor never
@@ -678,6 +689,16 @@ interface LiveAcpSessionHandle {
     readonly connection: ClientConnection;
     readonly activeSession: ActiveSession;
     readonly acpSessionId: string;
+    /**
+  The model the provider confirmed for this session, or null when it
+  confirmed none.
+
+  It is the provider's own model identity, which is not always the id the
+  Router allocated: an adapter may split a compound id into a model and a
+  reasoning effort, or name the model by a family alias. It is published as
+  the served model, and it is never inferred from the requested one.
+  */
+    readonly servedModel: string | null;
     readonly systemPrompt: string;
     readonly injectSystemPromptOnFirstTurn: boolean;
     promptSent: boolean;
@@ -1058,6 +1079,19 @@ function hasAcpOptionValue(candidate: SessionConfigOption | undefined, value: st
 }
 
 /**
+The model the provider confirmed for a session.
+
+The provider's own configuration carries it: the model option's current
+value is what the adapter says it serves. A transport that publishes no
+configuration confirms no model, and the served model stays unknown.
+*/
+export function confirmedAcpModel(options: readonly SessionConfigOption[] | null | undefined): string | null {
+    const option = findAcpModelOption(options);
+    if (option?.type !== "select") return null;
+    return option.currentValue;
+}
+
+/**
 MiniMax Code advertises each model as `m:<vendor>:<model id>:v:<variant>`
 (`m:minimax:MiniMax-M3.1-Flash:v:thinking`), not by the model id the Router
 allocates, and a model it offers without a variant as `m:<vendor>:<model id>:u`.
@@ -1078,11 +1112,12 @@ async function confirmAcpSessionAllocation(
     activeSession: ActiveSession,
     launch: AcpProviderLaunchSpec,
     optionsForRequest?: SendRequestOptions
-): Promise<void> {
+): Promise<string | null> {
     let options = activeSession.newSessionResponse.configOptions;
     // Older transports may omit config options; the documented launch
-    // override remains the model input in that case.
-    if (!options) return;
+    // override remains the model input in that case, and no model is
+    // confirmed by the provider.
+    if (!options) return null;
 
     const isRequireModelOption = launch.provider === "codex";
     const initialModelOption = findAcpModelOption(options);
@@ -1121,7 +1156,7 @@ async function confirmAcpSessionAllocation(
     const shouldCheckModel =
         isRequireModelOption || (initialModelOption?.type === "select" && (launch.provider !== "copilot" || launch.model !== COPILOT_DEFAULT_MODEL));
     const shouldCheckEffort = Boolean(desiredEffort && (isRequireModelOption || initialEffortOption?.type === "select"));
-    if (!shouldCheckModel && !shouldCheckEffort) return;
+    if (!shouldCheckModel && !shouldCheckEffort) return confirmedAcpModel(options);
 
     const confirm = async (
         label: "model" | "reasoning_effort",
@@ -1165,6 +1200,7 @@ async function confirmAcpSessionAllocation(
             throw new AcpConfigRejected(`${launch.provider} ACP changed the allocated model during configuration.`, "model_changed");
         }
     }
+    return confirmedAcpModel(options);
 }
 
 /** Read-only ACP auth capability. An explicit unauthenticated verdict is
@@ -1314,7 +1350,7 @@ async function connectLiveAcpSession(
         startupSignal.throwIfAborted();
         stage = "configuration";
         observe("ACP session configuration; verifying allocated model and effort");
-        await confirmAcpSessionAllocation(connection, activeSession, launch, optionsForRequest);
+        const servedModel = await confirmAcpSessionAllocation(connection, activeSession, launch, optionsForRequest);
         signal?.throwIfAborted();
         startupSignal.throwIfAborted();
         return {
@@ -1322,6 +1358,7 @@ async function connectLiveAcpSession(
             connection,
             activeSession,
             acpSessionId: activeSession.sessionId,
+            servedModel,
             systemPrompt: launch.systemPrompt,
             injectSystemPromptOnFirstTurn: launch.isolation.systemPromptInjection === "initial_turn",
             promptSent: false
@@ -1821,7 +1858,10 @@ export class XacpxSessionManager {
                     ...turn,
                     type: "turn_completed",
                     stopReason: "end_turn",
-                    usage: null
+                    usage: null,
+                    // The browser-backed transport confirms no model: it runs
+                    // the conversation the operator's own session carries.
+                    servedModel: null
                 });
                 return {
                     session: plan.session,
@@ -1902,7 +1942,8 @@ export class XacpxSessionManager {
                 ...turn,
                 type: "turn_completed",
                 stopReason: promptResponse.stopReason,
-                usage: reportedTurnUsage(promptResponse)
+                usage: reportedTurnUsage(promptResponse),
+                servedModel: handle.servedModel
             });
             return {
                 session: plan.session,
@@ -1946,7 +1987,8 @@ export class XacpxSessionManager {
                 cancelled,
                 started: isExecutorStarted,
                 detail,
-                failureClass: effectiveFailureClass
+                failureClass: effectiveFailureClass,
+                servedModel: this.liveSessions.get(request.sessionId)?.servedModel ?? null
             });
             // Retire a provider-failed ACP executor at the transport owner, not
             // only at delegate.request: peer and direct ACP turns share this path.

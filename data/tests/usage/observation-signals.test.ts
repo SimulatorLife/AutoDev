@@ -157,3 +157,74 @@ test("an observed event in the window is evidence that the signal is published",
         ["provider-hop", "served-model"]
     );
 });
+
+test("the served model is a published signal, so its panel answers with the attempts it groups", async () => {
+    const payload = zeroPayload();
+    const widgets = payload.widgets as Record<string, unknown>[];
+    // The attempts-by-model widget groups physical attempts by the model the
+    // provider confirmed, and requires that attribute to exist: an attempt
+    // whose provider confirmed no model carries none.
+    const attempts = widgets.find((widget) => widget.key === "attempts-by-model");
+    assert.ok(attempts);
+    attempts.observed = true;
+    attempts.xAxis = "g0";
+    attempts.yAxis = "attempts";
+    attempts.rows = [
+        { g0: "gemini-4-neon", attempts: "7" },
+        { g0: "gpt-6-luna", attempts: "5" }
+    ];
+
+    const result = await readSnapshot(payload, {
+        signals: [
+            { id: "context-compaction", availability: "not-published", reason: "A compaction happens inside the agent." },
+            { id: "provider-hop", availability: "not-published", reason: "A session is pinned to one provider." },
+            { id: "served-model", availability: "published", reason: null }
+        ]
+    });
+    assert.equal(result.kind, "ok");
+    if (result.kind !== "ok") return;
+
+    // The Runtime declares it publishes the served model, so the panel
+    // answers with the attempts it grouped rather than reporting the signal
+    // as unobserved.
+    assert.deepEqual(result.data.metrics.attemptsByModel, [
+        { model: "gemini-4-neon", count: 7 },
+        { model: "gpt-6-luna", count: 5 }
+    ]);
+    assert.deepEqual(
+        result.data.metrics.unobservedSignals.map((entry) => entry.signal),
+        ["context-compaction", "provider-hop"]
+    );
+});
+
+test("a served model the Runtime publishes but no attempt confirmed leaves the panel empty, not unobserved", async () => {
+    const payload = zeroPayload();
+    const widgets = payload.widgets as Record<string, unknown>[];
+    // The widget's query succeeded and grouped nothing: no attempt in the
+    // window carried a confirmed served model.
+    const attempts = widgets.find((widget) => widget.key === "attempts-by-model");
+    assert.ok(attempts);
+    attempts.observed = true;
+    attempts.xAxis = "g0";
+    attempts.yAxis = "attempts";
+    attempts.rows = [];
+
+    const result = await readSnapshot(payload, {
+        signals: [
+            { id: "context-compaction", availability: "not-published", reason: "A compaction happens inside the agent." },
+            { id: "provider-hop", availability: "not-published", reason: "A session is pinned to one provider." },
+            { id: "served-model", availability: "published", reason: null }
+        ]
+    });
+    assert.equal(result.kind, "ok");
+    if (result.kind !== "ok") return;
+
+    // The signal is published and the window contains no attempt that
+    // confirmed a served model. The panel is empty -- it is not reported as
+    // unobserved, and it does not borrow the requested model as a stand-in.
+    assert.deepEqual(result.data.metrics.attemptsByModel, []);
+    assert.deepEqual(
+        result.data.metrics.unobservedSignals.map((entry) => entry.signal),
+        ["context-compaction", "provider-hop"]
+    );
+});
