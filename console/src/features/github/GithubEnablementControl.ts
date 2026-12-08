@@ -8,7 +8,7 @@ import React from "react";
 
 import { NOT_OBSERVED_LABEL, NOT_OBSERVED_STATUS, StatusBadge } from "../../components/status/StatusBadge.ts";
 import { namedAfterVisible } from "../../components/ui/accessible-name.ts";
-import { STATE_PILL_BUTTON_CLASS, STATE_PILL_TONE_CLASS } from "../../components/ui/state-pill.ts";
+import { StatePillButton, type StatePillState } from "../../components/ui/state-pill.ts";
 import { MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
 
 const MUTABLE_WORKFLOW_STATES = new Set(["active", "disabled_manually", "disabled_inactivity"]);
@@ -18,7 +18,7 @@ function isMutableState(state: GithubWorkflowDefinition["actionsState"]): state 
 }
 
 function workflowStatePresentation(state: GithubWorkflowDefinition["actionsState"]): {
-    readonly pillState: "on" | "off" | "unknown";
+    readonly pillState: StatePillState;
     readonly badgeStatus: "active" | "disabled" | "error" | "unavailable" | typeof NOT_OBSERVED_STATUS;
     readonly label: string;
     readonly nextEnabled: boolean;
@@ -135,19 +135,16 @@ export function GithubWorkflowEnablementControl({
         React.createElement("input", { type: "hidden", name: "enabled", value: String(presentation.nextEnabled) }),
         React.createElement("input", { type: "hidden", name: "expectedState", value: mutableState! }),
         React.createElement("input", { type: "hidden", name: "returnTo", value: returnTo }),
-        React.createElement(
-            "button",
-            {
-                type: "submit",
-                "aria-label": accessibleName,
-                title: accessibleName,
-                "data-enablement": "github-workflow",
-                "data-enablement-target": workflow.id,
-                "data-status": presentation.badgeStatus,
-                className: `${STATE_PILL_BUTTON_CLASS} ${STATE_PILL_TONE_CLASS[presentation.pillState]}`
-            },
-            presentation.label
-        )
+        React.createElement(StatePillButton, {
+            state: presentation.pillState,
+            label: presentation.label,
+            accessibleName: accessibleName,
+            disabled: false,
+            kind: "github-workflow",
+            target: workflow.id,
+            status: presentation.badgeStatus,
+            unavailable: false
+        })
     );
 }
 
@@ -199,18 +196,15 @@ export function GithubManagedJobEnablementControl({
         React.createElement("input", { type: "hidden", name: "enabled", value: String(isNextEnabled) }),
         React.createElement("input", { type: "hidden", name: "expectedRevision", value: revision! }),
         React.createElement("input", { type: "hidden", name: "returnTo", value: returnTo }),
-        React.createElement(
-            "button",
-            {
-                type: "submit",
-                "aria-label": accessibleName,
-                title: accessibleName,
-                "data-enablement": "github-managed-job",
-                "data-enablement-target": job.id,
-                "data-status": job.enabled ? "enabled" : "disabled",
-                className: `${STATE_PILL_BUTTON_CLASS} ${STATE_PILL_TONE_CLASS[pillState]}`
-            },
-            label
-        )
+        React.createElement(StatePillButton, {
+            state: pillState,
+            label,
+            accessibleName: accessibleName,
+            disabled: false,
+            kind: "github-managed-job",
+            target: job.id,
+            status: job.enabled ? "enabled" : "disabled",
+            unavailable: false
+        })
     );
 }

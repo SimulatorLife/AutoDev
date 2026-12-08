@@ -3,7 +3,7 @@ import React from "react";
 
 import { NOT_OBSERVED_LABEL } from "../../components/status/StatusBadge.ts";
 import { namedAfterVisible } from "../../components/ui/accessible-name.ts";
-import { STATE_PILL_BUTTON_CLASS, STATE_PILL_TONE_CLASS } from "../../components/ui/state-pill.ts";
+import { StatePillButton } from "../../components/ui/state-pill.ts";
 
 const NOT_OBSERVED_REASON = "Current state is not observed, so it cannot be changed here.";
 const IMMUTABLE_REASON = "A current provider listing and a routeable Runtime model are required to change enablement.";
@@ -85,22 +85,15 @@ export function ModelToggle({
             name: "returnTo",
             value: returnTo
         }),
-        React.createElement(
-            "button",
-            {
-                type: "submit",
-                disabled: unavailableReason !== null,
-                "aria-label": name,
-                title: name,
-                "data-enablement": "model",
-                "data-enablement-target": model,
-                "data-status": state === "on" ? "valid" : state === "off" ? "unavailable" : "not-observed",
-                ...(unavailableReason !== null && {
-                    "data-enablement-unavailable": "true"
-                }),
-                className: `${STATE_PILL_BUTTON_CLASS} ${STATE_PILL_TONE_CLASS[state]}`
-            },
-            stateLabel
-        )
+        React.createElement(StatePillButton, {
+            state,
+            label: stateLabel,
+            accessibleName: name,
+            disabled: unavailableReason !== null,
+            kind: "model",
+            target: model,
+            status: state === "on" ? "valid" : state === "off" ? "unavailable" : "not-observed",
+            unavailable: unavailableReason !== null
+        })
     );
 }

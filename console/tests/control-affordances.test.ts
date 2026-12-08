@@ -204,10 +204,17 @@ test("the state-coloured button is one vocabulary, and it is a pointer target", 
     assert.match(STATE_PILL_BUTTON_CLASS, /\bcursor-pointer\b/u, "a pill that applies a change is a pointer target");
     assert.match(STATE_PILL_BUTTON_CLASS, /disabled:cursor-not-allowed/u);
 
-    // The two features must not spell the vocabulary themselves.
-    for (const source of ["../src/features/agents/AgentEnablementControl.ts", "../src/features/providers/ModelToggle.ts"]) {
+    // The features must not spell the vocabulary themselves. They render the
+    // shared control, which owns the chrome and the tones, so a feature cannot
+    // drift from it by editing a class string.
+    for (const source of [
+        "../src/features/agents/AgentEnablementControl.ts",
+        "../src/features/providers/ModelToggle.ts",
+        "../src/features/github/GithubEnablementControl.ts"
+    ]) {
         const text = readFileSync(new URL(source, import.meta.url), "utf8");
-        assert.match(text, /STATE_PILL_BUTTON_CLASS/u, `${source} must use the shared state-pill vocabulary`);
+        assert.match(text, /StatePillButton/u, `${source} must render the shared state-pill control`);
+        assert.doesNotMatch(text, /STATE_PILL_BUTTON_CLASS/u, `${source} must not spell the chrome itself`);
         assert.doesNotMatch(text, /bg-success\/15 text-success border-success\/60/u, `${source} must not spell the tones itself`);
     }
 });

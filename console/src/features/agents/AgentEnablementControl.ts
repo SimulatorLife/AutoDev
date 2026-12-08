@@ -3,7 +3,7 @@ import React from "react";
 
 import { NOT_OBSERVED_LABEL, NOT_OBSERVED_STATUS, StatusBadge } from "../../components/status/StatusBadge.ts";
 import { namedAfterVisible } from "../../components/ui/accessible-name.ts";
-import { STATE_PILL_BUTTON_CLASS, STATE_PILL_TONE_CLASS } from "../../components/ui/state-pill.ts";
+import { StatePillButton, type StatePillState } from "../../components/ui/state-pill.ts";
 import { MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
 
 const UNAVAILABLE_LABEL = "Runtime did not report this agent's enablement.";
@@ -16,7 +16,7 @@ opposite, so one control carries both. Showing a status badge next to a
 separate "Enable"/"Disable" button would repeat the same fact twice and force
 every Agents row to wrap.
 */
-type AgentEnablementVisualState = "on" | "off" | "unknown";
+type AgentEnablementVisualState = StatePillState;
 
 function presentationFor(enablement: AgentEnablementState): {
     readonly state: AgentEnablementVisualState;
@@ -143,28 +143,16 @@ export function AgentEnablementControl({
                 name: "returnTo",
                 value: returnTo
             }),
-            React.createElement(
-                "button",
-                {
-                    type: "submit",
-                    disabled: presentation.reason !== null,
-                    // The name carries the state and the action, because the pill shows
-                    // the state and activates the opposite. Naming only the action left
-                    // the state reachable by sight alone: every row's pill announced
-                    // "Disable <role>", so a screen reader could not tell an enabled
-                    // agent from a disabled one.
-                    "aria-label": name,
-                    title: name,
-                    "data-enablement": "agent",
-                    "data-enablement-target": role,
-                    "data-status": presentation.status,
-                    ...(presentation.reason !== null && {
-                        "data-enablement-unavailable": "true"
-                    }),
-                    className: `${STATE_PILL_BUTTON_CLASS} ${STATE_PILL_TONE_CLASS[presentation.state]}`
-                },
-                presentation.stateLabel
-            )
+            React.createElement(StatePillButton, {
+                state: presentation.state,
+                label: presentation.stateLabel,
+                accessibleName: name,
+                disabled: presentation.reason !== null,
+                kind: "agent",
+                target: role,
+                status: presentation.status,
+                unavailable: presentation.reason !== null
+            })
         ),
         convergenceNotice(enablement, convergence)
     );

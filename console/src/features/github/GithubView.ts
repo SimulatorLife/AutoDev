@@ -28,6 +28,7 @@ import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
 import {
     ACTION_LINK_CLASS,
     ENTITY_LINK_CLASS,
+    MONO_ID_CLASS,
     MONO_META_CLASS,
     MONO_VALUE_CLASS,
     MUTED_META_CLASS,
@@ -500,7 +501,7 @@ function perRepositorySchedulingSection(scheduling: ControlApiGithubSchedulingPo
             id: "workspaceId",
             header: "Repository",
             cell: ({ row: { original: entry } }) =>
-                React.createElement("span", { className: `${MONO_VALUE_CLASS} font-semibold text-fg` }, entry.workspaceId),
+                React.createElement("span", { className: MONO_ID_CLASS }, entry.workspaceId),
             meta: { align: "tokens", weight: 160 }
         },
         {

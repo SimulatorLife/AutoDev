@@ -1,3 +1,5 @@
+import React from "react";
+
 import { SUCCESS_TONE_CLASS } from "./tones.ts";
 
 /**
@@ -44,3 +46,116 @@ that enables and disables an agent role was the smallest target on the page.
 */
 export const STATE_PILL_BUTTON_CLASS =
     "inline-flex min-h-6 items-center whitespace-nowrap rounded border px-2 py-0.5 text-xs font-medium transition-colors cursor-pointer disabled:cursor-not-allowed";
+
+/**
+The state a state-coloured button shows.
+
+`on` is the affirmative state, `off` the negative one, and `unknown` the
+state that says the value was not observed. It is a closed set because the
+tone map above is, and a control that showed a fourth state would need a
+fourth tone that no one has named.
+*/
+export type StatePillState = keyof typeof STATE_PILL_TONE_CLASS;
+
+/**
+The state-coloured submit button.
+
+Every control that shows a state and applies its opposite is this button: the
+agent role's enablement pill, the model enablement pill, the GitHub workflow
+and managed-job pills. They are the same control -- same chrome, same three
+tones, same target floor, same accessible-name rule -- and each of them used
+to spell the whole `<button>` element itself, so the four drifted apart
+wherever one of them was edited.
+
+They drifted in the two ways this control can drift. The agent pill carried
+a `disabled` attribute the model pill did not, so one of them refused the
+click and the other let the browser take a form submission the Runtime would
+refuse. And the accessible name -- the one thing that says the state to a
+screen reader, since the visible word is the state and the activation is its
+opposite -- was spelled per feature, so the agent pill and the model pill
+announced their state with two different rules.
+
+This component owns the element, so the four call sites own only what is
+actually different between them: which state they show, what they are
+called, and where they apply the change.
+*/
+export interface StatePillButtonProperties {
+    /**
+  The state the button shows. Its word is the button's visible label, and
+  its tone is the button's colour.
+  */
+    readonly state: StatePillState;
+    /**
+  The visible label. The button shows the state, so this is the state's
+  word rather than the action's.
+  */
+    readonly label: string;
+    /**
+  The accessible name and the hover title.
+
+  `aria-label` replaces the button's content, so this has to carry the
+  visible word as well as the action: a name that carried only the action
+  left the state reachable by sight alone, and every row's pill announced
+  the same "Disable" whatever it was showing.
+  */
+    readonly accessibleName: string;
+    /**
+  The control cannot apply the change, and says so in its name.
+  */
+    readonly disabled: boolean;
+    /**
+  The `data-enablement` value that identifies which control this is, such
+  as `agent` or `model`.
+  */
+    readonly kind: string;
+    /**
+  The `data-enablement-target` value that identifies what it acts on.
+  */
+    readonly target: string;
+    /**
+  The `data-status` value that reports the observed state.
+  */
+    readonly status: string;
+    /**
+  The control is unavailable rather than disabled: it still reports its
+  state, but the reason it cannot act travels with it.
+  */
+    readonly unavailable: boolean;
+}
+
+/**
+The one state-coloured submit button.
+
+It renders a native `<button type="submit">` because these controls apply a
+change by submitting a form to a typed Console route: there is no client
+state to hold the choice, and the page that renders after the redirect shows
+the Runtime-confirmed value. Only the chrome is shared.
+*/
+export function StatePillButton({
+    state,
+    label,
+    accessibleName,
+    disabled,
+    kind,
+    target,
+    status,
+    unavailable
+}: StatePillButtonProperties): React.JSX.Element {
+    return React.createElement(
+        "button",
+        {
+            type: "submit",
+            disabled,
+            "aria-label": accessibleName,
+            title: accessibleName,
+            "data-enablement": kind,
+            "data-enablement-target": target,
+            "data-status": status,
+            ...(unavailable && {
+                "data-enablement-unavailable": "true"
+            }),
+            className: `${STATE_PILL_BUTTON_CLASS} ${STATE_PILL_TONE_CLASS[state]}`
+        },
+        label
+    );
+}
