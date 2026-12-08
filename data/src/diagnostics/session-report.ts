@@ -1,4 +1,17 @@
 /**
+Whether a thread carries any activity.
+
+A thread whose rollout holds nothing the report answers for is not part of
+the report: a scoped report that listed every rollout file of a session would
+show the session's other work as if it were the scope's.
+*/
+function threadHasActivity(thread: SessionThreadTrace): boolean {
+    if (thread.turns.length > 0) return true;
+    if ((thread.items?.length ?? 0) > 0) return true;
+    return Object.keys(thread.counts).length > 0;
+}
+
+/**
 The session report composer.
 
 This is where the pieces of one session's evidence are joined: the rollouts
@@ -307,6 +320,38 @@ export function computeAggregates(threads: readonly SessionThreadTrace[], router
 }
 
 /**
+The delegated task a report answers for.
+
+A task runs in a worker session, and a worker session may be reused by a
+later task of the same coordinator. The scope therefore carries the task's
+own window: the report is the window of the worker session plus the work
+attributable to the task's descendants, and never the session's other work.
+*/
+export interface TaskReportScope {
+    readonly taskId: string;
+    /**
+  The session that delegated the task.
+  */
+    readonly parentSessionId: string;
+    /**
+  The session the task ran in.
+  */
+    readonly workerSession: string;
+    /**
+  When the task started.
+  */
+    readonly startedAt: string;
+    /**
+  When the task reached a terminal state, when it has.
+  */
+    readonly endedAt: string | null;
+    /**
+  True when another retained task ran in the same worker session.
+  */
+    readonly sharedWorker: boolean;
+}
+
+/**
 How one session's diagnostics should be read.
 */
 export interface SessionDiagnosticsOptions {
@@ -336,6 +381,10 @@ export interface SessionDiagnosticsOptions {
   The router's status, read in-process instead of over loopback.
   */
     readonly routerStatus?: (() => unknown) | undefined;
+    /**
+  Scope the report to one delegated task instead of the whole session.
+  */
+    readonly taskScope?: TaskReportScope | undefined;
 }
 
 /**
@@ -582,7 +631,11 @@ export async function buildSessionDiagnosticsReport(options: SessionDiagnosticsO
         return [pin.sessionId, ...(pin.acpSessionId ? [pin.acpSessionId] : []), ...(coordinatorId ? [coordinatorId] : [])];
     });
     const rollouts = findSessionRollouts(rolloutRoots(options.codexHome), options.id, [...pinExtraIds, ...xacpxEvidence.discoveredChildSessionIds]);
-    const threads = rollouts.map((file) => traceThread(file, { items: options.includeItems }));
+    const taskScope = options.taskScope;
+    const window = taskScope === undefined ? undefined : { start: taskScope.startedAt, end: taskScope.endedAt };
+    const threads = rollouts
+        .map((file) => traceThread(file, { items: options.includeItems, window }))
+        .filter((thread) => window === undefined || threadHasActivity(thread));
     const seedIds = new Set<string>(initialSeeds);
     for (const thread of threads) {
         seedIds.add(thread.id);
@@ -596,28 +649,55 @@ export async function buildSessionDiagnosticsReport(options: SessionDiagnosticsO
     }
     const standalonePins = acpPins.filter((pin) => !matchedPinIds.has(pin.sessionId));
 
+    // A task's report answers for the task and the work attributable to it:
+    // the descendants it delegated, and not the siblings it shares a
+    // coordinator with.
+    const delegatedTasks =
+        taskScope === undefined
+            ? xacpxEvidence.delegatedTasks
+            : xacpxEvidence.delegatedTasks.filter((task) => task.coordinatorSession === taskScope.workerSession);
+    const peerRequests =
+        taskScope === undefined
+            ? xacpxEvidence.peerRequests
+            : xacpxEvidence.peerRequests.filter((peer) => peer.coordinatorSession === taskScope.workerSession);
+
     const stamps = [
         ...threads.flatMap((thread) => [thread.start, thread.end]),
         ...acpPins.flatMap((pin) => [pin.createdAt, pin.updatedAt, pin.closedAt]),
-        ...xacpxEvidence.delegatedTasks.flatMap((task) => [task.createdAt, task.updatedAt])
+        ...delegatedTasks.flatMap((task) => [task.createdAt, task.updatedAt])
     ]
         .filter((value): value is string => typeof value === "string" && Number.isFinite(Date.parse(value)))
         .sort(compareStrings);
-    const rows = stamps.length > 0 ? readRouterEvents(options.routerLog, shift(stamps[0]!, -5), shift(stamps.at(-1)!, 60)) : [];
+    // The router's log is read over the window the report answers for, so a
+    // task's report cannot carry the requests of the session's other work.
+    const routerRange =
+        taskScope === undefined
+            ? stamps.length > 0
+                ? { start: shift(stamps[0]!, -5), end: shift(stamps.at(-1)!, 60) }
+                : null
+            : { start: shift(taskScope.startedAt, -5), end: shift(taskScope.endedAt ?? new Date().toISOString(), 60) };
+    const rows = routerRange === null ? [] : readRouterEvents(options.routerLog, routerRange.start, routerRange.end);
     const router = [
         ...threads.map((thread) => summarizeRouter(thread, rows, options.includeEvents, matchThreadAcpPin(thread, acpPins))),
         ...standalonePins.map((pin) => summarizeRouterForPin(pin, rows, options.includeEvents))
     ];
-    const bridgeAlerts = readBridgeLogAlerts(options.codexHome);
-    const liveResult = await collectLiveDiagnostics({
-        codexHome: options.codexHome,
-        offline: options.offline,
-        ...(options.repoRoot !== undefined && { repoRoot: options.repoRoot }),
-        ...(options.routerStatus !== undefined && {
-            routerStatus: options.routerStatus
-        })
-    });
-    const efficiency = options.includeEfficiency ? buildEfficiencySummary(options.codexHome, liveResult.status) : null;
+    // The bridge alerts, the live runtime state and the persisted router state
+    // are facts about the machine rather than about one task, so a task's
+    // report does not carry them.
+    const bridgeAlerts = taskScope === undefined ? readBridgeLogAlerts(options.codexHome) : [];
+    const liveResult =
+        taskScope === undefined
+            ? await collectLiveDiagnostics({
+                  codexHome: options.codexHome,
+                  offline: options.offline,
+                  ...(options.repoRoot !== undefined && { repoRoot: options.repoRoot }),
+                  ...(options.routerStatus !== undefined && {
+                      routerStatus: options.routerStatus
+                  })
+              })
+            : { live: null, status: null };
+    const efficiency =
+        taskScope === undefined && options.includeEfficiency ? buildEfficiencySummary(options.codexHome, liveResult.status) : null;
     const { native, linkedGoals, hasNativeChatgptEvidence } = resolveNativeContext({
         codexHome: options.codexHome,
         routerLog: options.routerLog,
@@ -650,21 +730,33 @@ export async function buildSessionDiagnosticsReport(options: SessionDiagnosticsO
             threads.length > 0 ||
             native !== undefined ||
             acpPins.length > 0 ||
-            xacpxEvidence.delegatedTasks.length > 0 ||
-            xacpxEvidence.peerRequests.length > 0 ||
+            delegatedTasks.length > 0 ||
+            peerRequests.length > 0 ||
             hasNativeChatgptEvidence,
         requestedId: options.id,
         rootSessionId,
         matchedByThreadId: isMatchedByThreadId,
         clientSurface,
+        scope:
+            taskScope === undefined
+                ? { kind: "session", id: options.id }
+                : {
+                      kind: "task",
+                      id: taskScope.taskId,
+                      parentSessionId: taskScope.parentSessionId,
+                      workerSession: taskScope.workerSession,
+                      startedAt: taskScope.startedAt,
+                      endedAt: taskScope.endedAt,
+                      sharedWorker: taskScope.sharedWorker
+                  },
         ...(nativeSession && { nativeSession }),
         ...(acpPins.length > 0 && { acpPins }),
-        ...(xacpxEvidence.delegatedTasks.length > 0 && { delegatedTasks: xacpxEvidence.delegatedTasks }),
-        ...(xacpxEvidence.peerRequests.length > 0 && { peerRequests: xacpxEvidence.peerRequests }),
+        ...(delegatedTasks.length > 0 && { delegatedTasks }),
+        ...(peerRequests.length > 0 && { peerRequests }),
         ...(linkedGoals.length > 0 && { linkedGoals }),
         threads,
         router,
-        logs: readLogSummaries(options.codexHome),
+        logs: taskScope === undefined ? readLogSummaries(options.codexHome) : [],
         bridgeAlerts,
         live: liveResult.live,
         efficiency,

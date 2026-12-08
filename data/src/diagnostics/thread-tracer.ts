@@ -444,6 +444,31 @@ interface TokenAccumulatorState {
     peakInputTokens: number;
     prevLastInput: number;
     cacheDrops: number;
+    /**
+    The cumulative usage as of the last snapshot at or before the window's
+    start. The window's own totals are the difference between the cumulative
+    usage at the window's end and this one.
+    */
+    windowStartCumulative: TokenCumulative | null;
+    /**
+    The cumulative usage as of the last snapshot inside the window.
+    */
+    windowEndCumulative: TokenCumulative | null;
+    /**
+    How many snapshots fell inside the window.
+    */
+    windowSamples: number;
+}
+
+/**
+The cumulative token usage of a thread at one point of its history.
+*/
+interface TokenCumulative {
+    readonly input: number;
+    readonly cached: number;
+    readonly output: number;
+    readonly reasoning: number;
+    readonly total: number;
 }
 
 interface CompactionAccumulatorState {
@@ -530,7 +555,10 @@ function createTraceAccumulator(meta: SessionMetaPayload): ThreadTraceAccumulato
             prevRawTotal: null,
             peakInputTokens: 0,
             prevLastInput: 0,
-            cacheDrops: 0
+            cacheDrops: 0,
+            windowStartCumulative: null,
+            windowEndCumulative: null,
+            windowSamples: 0
         },
         compaction: {
             compactedRecords: 0,
@@ -905,7 +933,29 @@ function round1(value: number): number {
     return Math.round(value * 10) / 10;
 }
 
-function recordTokenEfficiency(payload: Record<string, unknown>, accumulator: ThreadTraceAccumulator): void {
+/**
+The cumulative usage the accumulator holds right now.
+
+The accumulator keeps its totals as an offset plus the latest raw snapshot,
+because a provider's cumulative total can reset. The sum is the thread's
+cumulative usage at this point of its history.
+*/
+function tokenCumulative(state: TokenAccumulatorState): TokenCumulative {
+    return {
+        input: state.offsetIn + (state.prevRawIn ?? 0),
+        cached: state.offsetCached + state.prevRawCached,
+        output: state.offsetOut + state.prevRawOut,
+        reasoning: state.offsetReas + state.prevRawReas,
+        total: state.offsetTotal + (state.prevRawTotal ?? 0)
+    };
+}
+
+function recordTokenEfficiency(
+    payload: Record<string, unknown>,
+    accumulator: ThreadTraceAccumulator,
+    at: string | null,
+    window: TraceWindow | undefined
+): void {
     if (payload.type !== "token_count" || !isRecord(payload.info)) return;
     const total = isRecord(payload.info.total_token_usage) ? payload.info.total_token_usage : null;
     const rawTotal = finiteNonNegative(total, "total_tokens");
@@ -932,6 +982,22 @@ function recordTokenEfficiency(payload: Record<string, unknown>, accumulator: Th
     state.prevRawTotal = rawTotal;
     state.observed = true;
     state.samples += 1;
+
+    // The window's totals are the difference between the cumulative usage at
+    // the window's end and the cumulative usage at its start, so a snapshot
+    // before the window fixes the baseline and a snapshot inside it moves the
+    // end. A snapshot after a closed window changes neither.
+    if (window !== undefined) {
+        const position = recordPosition(at, window);
+        if (position === "before") {
+            // The baseline is the cumulative usage as of the window's start, so
+            // a snapshot that arrives after an in-window one does not move it.
+            if (state.windowEndCumulative === null) state.windowStartCumulative = tokenCumulative(state);
+        } else if (position === "inside") {
+            state.windowEndCumulative = tokenCumulative(state);
+            state.windowSamples += 1;
+        }
+    }
 
     const last = isRecord(payload.info.last_token_usage) ? payload.info.last_token_usage : null;
     const lastIn = finiteNonNegative(last, "input_tokens");
@@ -969,7 +1035,12 @@ function incrementCount(accumulator: ThreadTraceAccumulator, key: string): void 
     accumulator.counts[key] = (accumulator.counts[key] ?? 0) + 1;
 }
 
-function accumulateTraceRecord(record: RolloutPayload, shouldIncludeItems: boolean, accumulator: ThreadTraceAccumulator): void {
+function accumulateTraceRecord(
+    record: RolloutPayload,
+    shouldIncludeItems: boolean,
+    accumulator: ThreadTraceAccumulator,
+    window: TraceWindow | undefined
+): void {
     const at = typeof record.timestamp === "string" ? record.timestamp : null;
     recordCompactionRecord(record, accumulator);
     if (record.type === "response_item") {
@@ -985,7 +1056,7 @@ function accumulateTraceRecord(record: RolloutPayload, shouldIncludeItems: boole
         recordGapAndItems(record, at, payload, shouldIncludeItems, accumulator);
         recordTurnEvent(record, at, payload, accumulator);
         if (payload) {
-            recordTokenEfficiency(payload, accumulator);
+            recordTokenEfficiency(payload, accumulator, at, window);
             recordInvestigation(record, at, payload, accumulator);
         }
         return;
@@ -1003,19 +1074,28 @@ function skillReadSummary(counts: ReadonlyMap<string, number>): {
     return { skillsRead, skillReadCounts };
 }
 
-function buildThreadEfficiency(accumulator: ThreadTraceAccumulator): SessionThreadEfficiency {
+function buildThreadEfficiency(accumulator: ThreadTraceAccumulator, window: TraceWindow | undefined): SessionThreadEfficiency {
     const state = accumulator.tokenState;
-    const inputTokens = state.offsetIn + (state.prevRawIn ?? 0);
-    const cachedInputTokens = state.offsetCached + state.prevRawCached;
-    const outputTokens = state.offsetOut + state.prevRawOut;
-    const reasoningOutputTokens = state.offsetReas + state.prevRawReas;
-    const totalTokens = state.offsetTotal + (state.prevRawTotal ?? 0);
+    // A windowed trace answers for the window: its token usage is the
+    // difference between the cumulative usage at the window's end and the
+    // cumulative usage at its start, so the work a reused worker session did
+    // for an earlier task is not counted as this task's.
+    const cumulative = tokenCumulative(state);
+    const baseline = state.windowStartCumulative;
+    const end = state.windowEndCumulative;
+    const windowed = window !== undefined;
+    const observed = windowed ? end !== null : state.observed;
+    const inputTokens = windowed ? (end === null ? 0 : end.input - (baseline?.input ?? 0)) : cumulative.input;
+    const cachedInputTokens = windowed ? (end === null ? 0 : end.cached - (baseline?.cached ?? 0)) : cumulative.cached;
+    const outputTokens = windowed ? (end === null ? 0 : end.output - (baseline?.output ?? 0)) : cumulative.output;
+    const reasoningOutputTokens = windowed ? (end === null ? 0 : end.reasoning - (baseline?.reasoning ?? 0)) : cumulative.reasoning;
+    const totalTokens = windowed ? (end === null ? 0 : end.total - (baseline?.total ?? 0)) : cumulative.total;
     const compaction = accumulator.compaction;
     const prompt = accumulator.prompt;
     return {
         tokens: {
-            observed: state.observed,
-            samples: state.samples,
+            observed,
+            samples: windowed ? state.windowSamples : state.samples,
             inputTokens,
             cachedInputTokens,
             outputTokens,
@@ -1048,8 +1128,23 @@ function buildThreadEfficiency(accumulator: ThreadTraceAccumulator): SessionThre
     };
 }
 
-function buildThreadTrace(file: string, state: ThreadTraceState, options: { shouldIncludeItems: boolean }): SessionThreadTrace {
-    const { meta, context, accumulator } = state;
+function buildThreadTrace(
+    file: string,
+    state: ThreadTraceState,
+    options: { shouldIncludeItems: boolean; window?: TraceWindow | undefined }
+): SessionThreadTrace {
+    const { meta, accumulator } = state;
+    // A windowed trace answers for the window, so it reports the turn context
+    // that was in effect inside it.
+    const context = options.window !== undefined && state.windowContextSeen ? state.windowContext : state.context;
+    const efficiency = buildThreadEfficiency(accumulator, options.window);
+    // The investigation's token count is the same measurement the efficiency
+    // reports, so a windowed trace reports the window's count rather than the
+    // thread's whole history.
+    const investigation =
+        options.window !== undefined && efficiency.tokens.observed
+            ? { ...accumulator.investigation, tokens: efficiency.tokens.totalTokens }
+            : accumulator.investigation;
     const id = typeof meta.id === "string" ? meta.id : file;
     const sessionId = typeof meta.session_id === "string" ? meta.session_id : null;
     return {
@@ -1078,8 +1173,8 @@ function buildThreadTrace(file: string, state: ThreadTraceState, options: { shou
                 samples: accumulator.tagOnlySamples
             }
         }),
-        efficiency: buildThreadEfficiency(accumulator),
-        investigation: accumulator.investigation,
+        efficiency: efficiency,
+        investigation: investigation,
         ...(options.shouldIncludeItems && {
             items: accumulator.items.map((item) => ({ ...item, threadId: id }))
         })
@@ -1104,28 +1199,52 @@ interface ThreadTraceState {
     metaSeen: boolean;
     context: TurnContextPayload;
     contextSeen: boolean;
+    /**
+    The turn context that was in effect inside the window, when one was read.
+    */
+    windowContext: TurnContextPayload;
+    windowContextSeen: boolean;
     start: string | null;
     end: string | null;
     accumulator: ThreadTraceAccumulator;
 }
 
-function foldTraceRecord(state: ThreadTraceState, record: RolloutPayload, shouldIncludeItems: boolean): void {
-    if (!state.contextSeen && record.type === "turn_context") {
-        state.contextSeen = true;
-        state.context = (record.payload as TurnContextPayload | undefined) ?? {};
-    }
+function foldTraceRecord(
+    state: ThreadTraceState,
+    record: RolloutPayload,
+    shouldIncludeItems: boolean,
+    window: TraceWindow | undefined
+): void {
     const at = record.timestamp;
+    const position = recordPosition(typeof at === "string" ? at : null, window);
+    // The turn context is metadata: it says which model the thread was on.
+    // A windowed trace prefers the context that was in effect inside the
+    // window, and falls back to the one that was in effect when it opened.
+    if (record.type === "turn_context") {
+        const payload = (record.payload as TurnContextPayload | undefined) ?? {};
+        if (!state.contextSeen) {
+            state.contextSeen = true;
+            state.context = payload;
+        }
+        if (position === "inside" && !state.windowContextSeen) {
+            state.windowContextSeen = true;
+            state.windowContext = payload;
+        }
+        incrementCount(state.accumulator, record.type);
+        return;
+    }
+    if (position === "before" || position === "after") return;
     if (typeof at === "string") {
         if (state.start === null || compareStrings(at, state.start) < 0) state.start = at;
         if (state.end === null || compareStrings(at, state.end) > 0) state.end = at;
     }
-    accumulateTraceRecord(record, shouldIncludeItems, state.accumulator);
+    accumulateTraceRecord(record, shouldIncludeItems, state.accumulator, window);
 }
 
 /**
 Fold a whole rollout's records, with the metadata found first.
 */
-function traceStateOf(records: readonly RolloutPayload[], shouldIncludeItems: boolean): ThreadTraceState {
+function traceStateOf(records: readonly RolloutPayload[], shouldIncludeItems: boolean, window: TraceWindow | undefined): ThreadTraceState {
     const metaRecord = records.find((record) => record.type === "session_meta");
     const meta = (metaRecord?.payload as SessionMetaPayload | undefined) ?? {};
     const state: ThreadTraceState = {
@@ -1133,11 +1252,13 @@ function traceStateOf(records: readonly RolloutPayload[], shouldIncludeItems: bo
         metaSeen: metaRecord !== undefined,
         context: {},
         contextSeen: false,
+        windowContext: {},
+        windowContextSeen: false,
         start: null,
         end: null,
         accumulator: createTraceAccumulator(meta)
     };
-    for (const record of records) foldTraceRecord(state, record, shouldIncludeItems);
+    for (const record of records) foldTraceRecord(state, record, shouldIncludeItems, window);
     return state;
 }
 
@@ -1150,6 +1271,43 @@ function doesChangeMetadata(state: ThreadTraceState, record: RolloutPayload): bo
 }
 
 /**
+The window of a rollout a trace answers for.
+
+A rollout file is a session's whole history, and one session may have run
+more than one delegated task. The window is what separates one task's
+activity from the session's other activity: a record before the window
+belongs to earlier work, and a record after it belongs to later work.
+
+`end` is null while the work it describes is still open, so the window has
+no upper bound yet.
+*/
+export interface TraceWindow {
+    readonly start: string;
+    readonly end: string | null;
+}
+
+/**
+Where a record sits relative to the window.
+*/
+type RecordPosition = "before" | "inside" | "after" | "unplaced";
+
+/**
+A record's position in the window.
+
+A record without a timestamp cannot be placed, and is reported as unplaced:
+the tracer keeps it, because dropping a record nobody can date would
+understate the window, and the window's own totals are computed from the
+cumulative token usage rather than from the record count.
+*/
+function recordPosition(at: string | null, window: TraceWindow | undefined): RecordPosition {
+    if (window === undefined) return "inside";
+    if (at === null) return "unplaced";
+    if (at < window.start) return "before";
+    if (window.end !== null && at > window.end) return "after";
+    return "inside";
+}
+
+/**
 How a thread's rollout should be read.
 */
 export interface TraceThreadOptions {
@@ -1157,6 +1315,13 @@ export interface TraceThreadOptions {
   Collect the truncated rollout items as well as the summary.
   */
     readonly items: boolean;
+    /**
+  Answer only for the activity inside this window.
+
+  Absent, the whole rollout is the answer, which is what a session's own
+  report asks for.
+  */
+    readonly window?: TraceWindow | undefined;
 }
 
 interface CachedThreadTrace {
@@ -1208,10 +1373,10 @@ function readRolloutRecords(file: string, cursor: AppendedLinesCursor | null) {
 /**
 A whole-file trace, read without the cache.
 */
-function traceWholeRollout(file: string, shouldIncludeItems: boolean): SessionThreadTrace {
+function traceWholeRollout(file: string, shouldIncludeItems: boolean, window?: TraceWindow | undefined): SessionThreadTrace {
     const whole = readRolloutRecords(file, null);
     const records = whole ? [...whole.records, ...(whole.tail ? [whole.tail] : [])] : [];
-    return buildThreadTrace(file, traceStateOf(records, shouldIncludeItems), { shouldIncludeItems });
+    return buildThreadTrace(file, traceStateOf(records, shouldIncludeItems, window), { shouldIncludeItems, window });
 }
 
 /**
@@ -1237,17 +1402,17 @@ function traceSummary(file: string): SessionThreadTrace {
     let state: ThreadTraceState;
     if (cached && next.read.wasResumed && next.records.every((record) => !doesChangeMetadata(cached.state, record))) {
         state = cached.state;
-        for (const record of next.records) foldTraceRecord(state, record, false);
+        for (const record of next.records) foldTraceRecord(state, record, false, undefined);
     } else {
         if (cached && next.read.wasResumed) next = readRolloutRecords(file, null) ?? next;
-        state = traceStateOf(next.records, false);
+        state = traceStateOf(next.records, false, undefined);
     }
     rememberTrace(next.read.cursor.identity, { cursor: next.read.cursor, state });
     const tail = next.tail;
     if (!tail) return structuredClone(buildThreadTrace(file, state, { shouldIncludeItems: false }));
     if (doesChangeMetadata(state, tail)) return traceWholeRollout(file, false);
     const withTail = structuredClone(state);
-    foldTraceRecord(withTail, tail, false);
+    foldTraceRecord(withTail, tail, false, undefined);
     return buildThreadTrace(file, withTail, { shouldIncludeItems: false });
 }
 
@@ -1261,6 +1426,10 @@ the same file; an items read always reads the whole file, because the items
 are a page of the transcript rather than a running total.
 */
 export function traceThread(file: string, options: TraceThreadOptions): SessionThreadTrace {
+    // A windowed trace answers a different question from the thread's own
+    // summary, so it never reads the cached summary: the cache holds the
+    // thread's whole history, and a window needs the file.
+    if (options.window !== undefined) return traceWholeRollout(file, options.items, options.window);
     return options.items ? traceWholeRollout(file, true) : traceSummary(file);
 }
 

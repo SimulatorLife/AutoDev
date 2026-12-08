@@ -147,7 +147,9 @@ test("evaluatePreToolUse handles malformed or empty inputs gracefully", () => {
 test("runBlockCccCli exits with code 2 on ccc command and logs denial without logging allowed commands", () => {
     const home = mkdtempSync(path.join(tmpdir(), "autodev-block-ccc-"));
     const previousCodexHome = process.env.CODEX_HOME;
+    const previousAutodevHome = process.env.AUTODEV_HOME;
     process.env.CODEX_HOME = home;
+    process.env.AUTODEV_HOME = home;
     try {
         const allowedPayload = JSON.stringify({
             session_id: "sess-1",
@@ -178,6 +180,8 @@ test("runBlockCccCli exits with code 2 on ccc command and logs denial without lo
     } finally {
         if (previousCodexHome === undefined) delete process.env.CODEX_HOME;
         else process.env.CODEX_HOME = previousCodexHome;
+        if (previousAutodevHome === undefined) delete process.env.AUTODEV_HOME;
+        else process.env.AUTODEV_HOME = previousAutodevHome;
         rmSync(home, { recursive: true, force: true });
     }
 });

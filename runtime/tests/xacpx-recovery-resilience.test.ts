@@ -176,6 +176,18 @@ function makeTemporaryRoot(prefix: string): string {
     return realpathSync(mkdtempSync(path.join(directory, prefix)));
 }
 
+const RECOVERY_TEST_MODELS: Readonly<Record<string, string>> = {
+    claude: "sonnet",
+    codex: "gpt-6-luna",
+    minimax: "MiniMax-M3",
+    "antigravity-gemini": "gemini-3.8-flash-medium",
+    "antigravity-claude-gpt": "claude-sonnet-5-5-medium",
+    copilot: "copilot",
+    lattice: "lattice-auto",
+    "opencli-chatgpt": "opencli-chatgpt-balanced",
+    "opencli-gemini": "opencli-gemini-4-hydrogen"
+};
+
 function makeSubagentPolicy(providers: readonly string[]): RoutingPolicy {
     const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} });
     for (const id of policy.providerIds()) {
@@ -184,6 +196,12 @@ function makeSubagentPolicy(providers: readonly string[]): RoutingPolicy {
             priority: index === -1 ? "disabled" : index === 0 ? 1 : 2,
             model: null
         });
+        const model = RECOVERY_TEST_MODELS[id];
+        if (index !== -1 && model) {
+            policy.setDiscoveredProviderModels(id, [{ id: model, displayName: model, routeability: { status: "supported" } }], {
+                status: "observed"
+            });
+        }
     }
     return policy;
 }

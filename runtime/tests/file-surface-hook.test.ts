@@ -78,7 +78,7 @@ test("the installed hook answers Codex with a deny decision and logs it", () => 
     try {
         const result = spawnSync(process.execPath, [hookPath, CODEX_HOST_ARGUMENT], {
             input: payload("view_image", "explorer"),
-            env: { ...process.env, CODEX_HOME: codexHome },
+            env: { ...process.env, AUTODEV_HOME: codexHome, CODEX_HOME: codexHome },
             encoding: "utf8"
         });
         assert.equal(result.status, 0, result.stderr);

@@ -39,7 +39,7 @@ export function resolveAcpProviderId(provider: string): AcpProviderId | null {
         return "antigravity";
     }
     if (provider === "copilot") return "copilot";
-    if (provider === "mcode" || provider === "minimax") return "mcode";
+    if (provider === "mcode" || provider === "minimax" || provider === "lattice") return "mcode";
     if (provider === "codex") return "codex";
     return null;
 }

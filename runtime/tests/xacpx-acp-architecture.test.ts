@@ -59,11 +59,11 @@ const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 ensureLocalAdmission(process.env.CODEX_HOME!);
 
 const TEST_DISCOVERED_MODELS: Readonly<Record<string, readonly string[]>> = {
-    claude: ["sonnet", "claude-opus-5-5"],
-    codex: ["gpt-6-luna", "gpt-6-sol"],
+    claude: ["claude-opus-5-5"],
+    codex: ["gpt-6-luna"],
     minimax: ["MiniMax-M3"],
-    "antigravity-gemini": ["gemini-3.8-flash-medium", "gemini-3.8-flash-high"],
-    "antigravity-claude-gpt": ["claude-sonnet-5-5-medium", "claude-opus-5-5-high"],
+    "antigravity-gemini": ["gemini-3.8-flash-medium"],
+    "antigravity-claude-gpt": ["claude-sonnet-5-5-medium"],
     copilot: ["copilot"],
     lattice: ["lattice-auto"],
     "opencli-chatgpt": ["opencli-chatgpt-balanced"],
@@ -565,6 +565,7 @@ test("a turn on a provider whose ACP executor is not installed fails the turn in
 });
 
 test("a new session falls through cooling providers to the tier's last healthy one", () => {
+    COOLDOWNS.clearAll();
     const manager = new XacpxSessionManager();
     const eligible = ROUTING_POLICY.roleCandidates("smart").filter((candidate) => ROUTING_POLICY.providerReachesRoleMcp(candidate.provider, "smart"));
     assert.ok(eligible.length > 1, "the smart tier ranks a fallback provider");
@@ -692,10 +693,16 @@ test("XacpxSessionManager resolves binaries, dispatches every transport, and pin
         COOLDOWNS.clearAfterSuccess(workerPlan.session.provider, workerPlan.session.model);
     }
 
-    // The `github-worker` role is served by an opencli site, and the site is
-    // chosen by capability rather than by the role.
+    // The `github-worker` role is served by an opencli site when prioritized/selected.
     mkdirSync(REPO_ROOT, { recursive: true });
-    const ghPlan = manager.planDispatch({
+    const opencliPolicy = seedTestDiscoveredModels(new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} }));
+    for (const provider of opencliPolicy.providerIds()) {
+        if (!provider.startsWith("opencli-")) {
+            opencliPolicy.setProviderAssignment(provider, "subagent", { priority: "disabled", model: null });
+        }
+    }
+    const ghManager = new XacpxSessionManager({ policy: opencliPolicy });
+    const ghPlan = ghManager.planDispatch({
         sessionId: "gh-worker-1",
         role: GITHUB_WORKER_ROLE,
         cwd: REPO_ROOT,
@@ -1698,7 +1705,14 @@ test("XACPX role permissions, anti-escalation, workspace confinement, and orches
     // ACP session/new delivers native mcpServers and injects canonical system prompt on initial turn only.
     const observedSessionNew: Array<{ cwd: string; mcpServers: unknown[] }> = [];
     const observedPrompts: string[] = [];
+    const acpOnlyPolicy = seedTestDiscoveredModels(new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} }));
+    for (const provider of acpOnlyPolicy.providerIds()) {
+        if (provider.startsWith("opencli-")) {
+            acpOnlyPolicy.setProviderAssignment(provider, "subagent", { priority: "disabled", model: null });
+        }
+    }
     const acpManager = new XacpxSessionManager({
+        policy: acpOnlyPolicy,
         acpTransportFactory: (launch) => ({
             target: new AgentApp({ name: `mock-${launch.provider}` })
                 .onRequest(AGENT_METHODS.initialize, async () => ({

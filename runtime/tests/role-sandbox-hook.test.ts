@@ -280,7 +280,9 @@ function runHookCapturing(
     const ownedTemporary = codexHome ? null : mkdtempSync(path.join(tmpdir(), "autodev-hook-test-"));
     const targetHome = codexHome ?? ownedTemporary!;
     const previousCodexHome = process.env.CODEX_HOME;
+    const previousAutodevHome = process.env.AUTODEV_HOME;
     process.env.CODEX_HOME = targetHome;
+    process.env.AUTODEV_HOME = targetHome;
     const chunks: string[] = [];
     const originalWrite = process.stdout.write.bind(process.stdout);
     const originalError = process.stderr.write.bind(process.stderr);
@@ -302,6 +304,8 @@ function runHookCapturing(
         process.stderr.write = originalError;
         if (previousCodexHome === undefined) delete process.env.CODEX_HOME;
         else process.env.CODEX_HOME = previousCodexHome;
+        if (previousAutodevHome === undefined) delete process.env.AUTODEV_HOME;
+        else process.env.AUTODEV_HOME = previousAutodevHome;
         if (ownedTemporary) rmSync(ownedTemporary, { recursive: true, force: true });
     }
 }
