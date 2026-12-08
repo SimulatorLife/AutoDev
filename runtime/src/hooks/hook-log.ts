@@ -31,11 +31,18 @@ const SHELL_COMMAND_TOOLS = new Set(["exec_command", "execcommand", "execute_com
 
 const COMMAND_KEYS = ["cmd", "command", "exec", "input"] as const;
 
-const REDACT_RULES: ReadonlyArray<readonly [RegExp, string]> = [
-    [/\bBearer\s+[A-Za-z0-9._~+/=-]+/giu, "Bearer [REDACTED]"],
-    [/\b(?:sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9_]{12,}|AIza[A-Za-z0-9_-]{16,}|xox[baprs]-[A-Za-z0-9-]{10,})\b/gu, "[REDACTED]"],
-    [/\b([A-Za-z_]\w*(?:TOKEN|SECRET|KEY|PASSWORD|PASSWD|AUTH|CREDENTIAL)\w*)=("[^"]*"|'[^']*'|\S+)/giu, "$1=[REDACTED]"],
-    [/(--(?:token|api-key|apikey|secret|password|auth)(?:=|\s+))("[^"]*"|'[^']*'|\S+)/giu, "$1[REDACTED]"]
+/**
+A redaction rule and the replacer that rewrites a match. The replacer is a
+function so a captured credential name is inserted literally and a secret that
+contains `$` cannot be read as a replacement pattern.
+*/
+type RedactionRule = readonly [RegExp, (match: string, firstCapture: string | undefined) => string];
+
+const REDACT_RULES: readonly RedactionRule[] = [
+    [/\bBearer\s+[A-Za-z0-9._~+/=-]+/giu, () => "Bearer [REDACTED]"],
+    [/\b(?:sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9_]{12,}|AIza[A-Za-z0-9_-]{16,}|xox[baprs]-[A-Za-z0-9-]{10,})\b/gu, () => "[REDACTED]"],
+    [/\b([A-Za-z_]\w*(?:TOKEN|SECRET|KEY|PASSWORD|PASSWD|AUTH|CREDENTIAL)\w*)=("[^"]*"|'[^']*'|\S+)/giu, (_match, name) => `${name}=[REDACTED]`],
+    [/(--(?:token|api-key|apikey|secret|password|auth)(?:=|\s+))("[^"]*"|'[^']*'|\S+)/giu, (_match, flag) => `${flag}[REDACTED]`]
 ];
 
 function truncateText(value: string, maxLength: number): string {
@@ -78,7 +85,7 @@ command string before writing it to `hooks.log`.
 export function sanitizeCommandHead(command: string): string {
     let cleaned = command.replaceAll(/\s+/gu, " ").trim();
     for (const [pattern, replacement] of REDACT_RULES) {
-        cleaned = cleaned.replaceAll(pattern, replacement);
+        cleaned = cleaned.replaceAll(pattern, (match: string, firstCapture: string | undefined) => replacement(match, firstCapture));
     }
     return truncateText(cleaned, MAX_COMMAND_HEAD_LENGTH);
 }
@@ -103,12 +110,11 @@ export function extractShellCommandHead(toolName: string | null, toolInput: unkn
                 raw = value;
                 break;
             }
-            if (isRecord(value)) {
-                const nested = value.cmd ?? value.command;
-                if (typeof nested === "string") {
-                    raw = nested;
-                    break;
-                }
+            if (!isRecord(value)) continue;
+            const nested = value.cmd ?? value.command;
+            if (typeof nested === "string") {
+                raw = nested;
+                break;
             }
         }
     }

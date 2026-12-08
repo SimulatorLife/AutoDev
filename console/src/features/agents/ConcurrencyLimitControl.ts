@@ -18,7 +18,7 @@ const STEP_BUTTON_CLASS = "inline-flex shrink-0 items-center justify-center lead
 
 function stepped(current: number | null | undefined, delta: number, fallbackLimit?: number | null): number {
     if (current === null || current === undefined) {
-        const base = fallbackLimit === null || fallbackLimit === undefined ? DEFAULT_STEP_LIMIT : fallbackLimit;
+        const base = fallbackLimit ?? DEFAULT_STEP_LIMIT;
         return Math.min(MAX_LIMIT, Math.max(MIN_LIMIT, base + (delta < 0 ? -1 : 1)));
     }
     return Math.min(MAX_LIMIT, Math.max(MIN_LIMIT, current + delta));

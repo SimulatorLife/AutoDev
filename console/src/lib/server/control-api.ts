@@ -419,7 +419,7 @@ function isValidPlaytestFramePath(path: string): boolean {
         FRAME_ID_PATTERN.test(match[2]!) &&
         workspaceValues.length === 1 &&
         WORKSPACE_ID_PATTERN.test(workspaceValues[0]!) &&
-        [...url.searchParams.keys()].every((key) => key === "workspaceId")
+        url.searchParams.keys().every((key) => key === "workspaceId")
     );
 }
 

@@ -1,6 +1,6 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { existsSync } from "node:fs";
-import { type IncomingMessage, type ServerResponse } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import { brotliDecompressSync, gunzipSync, inflateSync } from "node:zlib";
 
@@ -14,6 +14,7 @@ import {
     type ControlApiProviderHealth,
     type ControlApiProviderModelDiscovery,
     isRecord,
+    type ManagedTurnDenial,
     providerActiveFailure,
     SIGN_IN_REQUIRED_FAILURE_CLASS
 } from "@simulatorlife/autodev-core";
@@ -115,12 +116,21 @@ const GIT_EXTENSION_PATTERN = /\.git$/i;
 const REPO_ID_SANITIZE_PATTERN = /[^A-Za-z0-9._-]/g;
 const URL_QUERY_FRAGMENT_SPLIT_PATTERN = /[?#]/;
 
+/**
+The number an environment variable names, or NaN when it names none. An unset
+or empty variable names no number, so the caller's own default applies.
+*/
+function environmentNumber(value: string | undefined): number {
+    if (!value) return NaN;
+    return Math.trunc(Number(value));
+}
+
 export const HOST = process.env.CODEX_MODEL_ROUTER_HOST ?? "127.0.0.1";
-export const PORT = Number.parseInt(process.env.CODEX_MODEL_ROUTER_PORT ?? "4100");
+export const PORT = environmentNumber(process.env.CODEX_MODEL_ROUTER_PORT ?? "4100");
 getDefaultUsageTracker().setActivityTracker(agentActivity);
 const CODEX_HOME = process.env.CODEX_HOME ?? `${process.env.HOME ?? process.cwd()}/.codex`;
 const ROUTER_STARTED_AT = new Date().toISOString();
-const SHUTDOWN_DRAIN_TIMEOUT_MS = Number.parseInt(process.env.CODEX_ROUTER_SHUTDOWN_DRAIN_MS ?? "30000");
+const SHUTDOWN_DRAIN_TIMEOUT_MS = environmentNumber(process.env.CODEX_ROUTER_SHUTDOWN_DRAIN_MS ?? "30000");
 
 export const providerTelemetry = new Map(
     ROUTES.map(({ provider }) => [
@@ -152,7 +162,7 @@ const routerLifecycle = new RouterLifecycle({
 });
 setDefaultRouterLifecycle(routerLifecycle);
 
-const MAX_RECENT_EVENTS = Number.parseInt(process.env.CODEX_ROUTER_MAX_RECENT_EVENTS ?? "100");
+const MAX_RECENT_EVENTS = environmentNumber(process.env.CODEX_ROUTER_MAX_RECENT_EVENTS ?? "100");
 const liveFeedEvents = new LiveFeedRecorder();
 
 function usageWorkspaceForEvent(
@@ -1099,7 +1109,7 @@ function resolveWorkspaceMatchEntry(
     resolvableKeys: string[],
     workspaceKeys: string[]
 ): Record<string, unknown> | null {
-    if (workspacePath && workspaces[workspacePath]) return workspaces[workspacePath];
+    if (workspacePath && Object.hasOwn(workspaces, workspacePath)) return workspaces[workspacePath];
     if (resolvableKeys.length === 1) {
         const key = resolvableKeys[0];
         return key ? (workspaces[key] ?? null) : null;
@@ -1216,7 +1226,7 @@ async function handleSkillReadObservation(request: IncomingMessage, response: Se
         if (request.headers["content-encoding"]) throw new Error("Encoded observations are not supported");
         observed = skillReadObservationSchema.parse(JSON.parse(await requestBody(request, SKILL_READ_EVENT_LIMIT)));
     } catch {
-        sendJson(response, 400, errorBody("Invalid skill read observation"));
+        sendJson(response, 400, errorBody("Invalid skill read observation", "invalid_request_error"));
         return;
     }
     const accepted = getDefaultUsageTracker().recordSkillRead(observed);
@@ -1269,7 +1279,7 @@ async function handleNativeSessionObservation(request: IncomingMessage, response
         const sessionId = nativeSessionIdentity(observed)!;
         const activity = agentActivity.observeNativeSession(observed);
         if (!activity) {
-            sendJson(response, 409, errorBody("Native session observation unavailable"));
+            sendJson(response, 409, errorBody("Native session observation unavailable", "invalid_request_error"));
             return;
         }
         recordRouterEvent({
@@ -1286,7 +1296,7 @@ async function handleNativeSessionObservation(request: IncomingMessage, response
         });
         sendJson(response, 200, { accepted: true });
     } catch {
-        sendJson(response, 400, errorBody("Invalid native session observation"));
+        sendJson(response, 400, errorBody("Invalid native session observation", "invalid_request_error"));
     }
 }
 
@@ -1303,7 +1313,7 @@ export async function handleRequest(request: IncomingMessage, response: ServerRe
     }
     if (await didHandleAcpRoute(request, response, pathname)) return;
 
-    sendJson(response, 404, errorBody("not found"));
+    sendJson(response, 404, errorBody("not found", "invalid_request_error"));
 }
 
 async function didHandlePreflightRoutes(pathname: string, request: IncomingMessage, response: ServerResponse): Promise<boolean> {
@@ -1448,7 +1458,7 @@ export async function initializeWorkerSharedState(): Promise<SharedRouterStateCl
             ) {
                 throw new Error("Invalid shared managed turn admission response.");
             }
-            return response.reason as import("@simulatorlife/autodev-core").ManagedTurnDenial | null;
+            return response.reason as ManagedTurnDenial | null;
         },
         release: async (id) => {
             await client.call("release_managed_turn", { id });

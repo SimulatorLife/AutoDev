@@ -67,9 +67,24 @@ export const CHANGE_ATTRIBUTION_KNOWN_GAPS = [
 export type ChangeAttributionKnownGap = (typeof CHANGE_ATTRIBUTION_KNOWN_GAPS)[number];
 
 const COMMIT_SHA_PATTERN = /^[0-9a-f]{40}$/u;
+const LEADING_DOT_SEGMENT_PATTERN = /^\.\//u;
+const WINDOWS_DRIVE_PATTERN = /^[a-zA-Z]:\//u;
 const DIGEST_PATTERN = /^[0-9a-f]{16,64}$/u;
-// eslint-disable-next-line no-control-regex
-const CONTROL_CHAR_PATTERN = /[\u{0}-\u{1F}\u{7F}]/u;
+/**
+Whether the value carries a control character.
+
+A control character in a path can hide the end of the path from whoever
+reads it, so a path that carries one is not a path the evidence store holds.
+*/
+function hasControlCharacter(value: string): boolean {
+    for (const character of value) {
+        const code = character.codePointAt(0) ?? 0;
+        if (code === 0x7f || code <= 0x1f) {
+            return true;
+        }
+    }
+    return false;
+}
 
 /**
 Normalize and validate a repository-relative POSIX path for bounded private
@@ -79,9 +94,9 @@ and oversized paths.
 export function safeRepositoryRelativePath(value: unknown): string | null {
     if (typeof value !== "string") return null;
     const trimmed = value.trim();
-    if (trimmed.length === 0 || trimmed.length > MAX_REPO_RELATIVE_PATH_LENGTH || CONTROL_CHAR_PATTERN.test(trimmed)) return null;
-    const posix = trimmed.replaceAll("\\", "/").replace(/^\.\//u, "");
-    if (posix.length === 0 || posix.startsWith("/") || /^[a-zA-Z]:\//u.test(posix)) return null;
+    if (trimmed.length === 0 || trimmed.length > MAX_REPO_RELATIVE_PATH_LENGTH || hasControlCharacter(trimmed)) return null;
+    const posix = trimmed.replaceAll("\\", "/").replace(LEADING_DOT_SEGMENT_PATTERN, "");
+    if (posix.length === 0 || posix.startsWith("/") || WINDOWS_DRIVE_PATTERN.test(posix)) return null;
     const segments = posix.split("/");
     const normalized: string[] = [];
     for (const segment of segments) {

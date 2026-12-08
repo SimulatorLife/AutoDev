@@ -313,7 +313,7 @@ export async function queryOpencliRoleTurn(
     } catch (error) {
         return { status: "unavailable", message: errorMessage(error) };
     }
-    const payload: unknown = await response.json().catch(() => null);
+    const payload: unknown = await readJsonOrNull(response);
     const parsed = executionLookupResponseSchema.safeParse(payload);
     if (!parsed.success) {
         return {
@@ -367,7 +367,7 @@ export async function cancelOpencliRoleTurn(
     } catch (error) {
         return { status: "unavailable", message: errorMessage(error) };
     }
-    const payload: unknown = await response.json().catch(() => null);
+    const payload: unknown = await readJsonOrNull(response);
     const parsed = executionLookupResponseSchema.safeParse(payload);
     if (!parsed.success) {
         return {
@@ -386,6 +386,53 @@ export async function cancelOpencliRoleTurn(
         return { status: "not_found", durable: parsed.data.durable === true };
     }
     return { status: "unavailable", message: parsed.data.error.message };
+}
+
+/**
+The response body as JSON, or null when the body is not JSON.
+*/
+async function readJsonOrNull(response: Response): Promise<unknown> {
+    try {
+        return (await response.json()) as unknown;
+    } catch {
+        return null;
+    }
+}
+
+/**
+Run the Gemini ask command, falling back through the thinking level and then
+the model when the site refuses the selection.
+*/
+async function runGeminiAsk(
+    run: RunSite,
+    baseAskArguments: (model: string | null, thinking: string | null) => string[],
+    siteModel: string,
+    requestedThinking: string | null,
+    signal: AbortSignal
+): Promise<Record<string, unknown>[]> {
+    let rows: Record<string, unknown>[];
+    try {
+        rows = await run({ args: baseAskArguments(siteModel, requestedThinking), signal });
+    } catch (error) {
+        if (requestedThinking !== null && isGeminiThinkingSelectionFailure(error)) {
+            writeErrorLine(`opencli gemini could not switch to ${requestedThinking}: ${errorMessage(error)}`);
+            try {
+                rows = await run({ args: baseAskArguments(siteModel, null), signal });
+            } catch (retryError) {
+                if (!isGeminiModelSelectionFailure(retryError)) {
+                    throw geminiModelLimit(retryError) ?? retryError;
+                }
+                writeErrorLine(`opencli gemini could not switch to ${siteModel}: ${errorMessage(retryError)}`);
+                rows = await run({ args: baseAskArguments(null, null), signal });
+            }
+        } else if (isGeminiModelSelectionFailure(error)) {
+            writeErrorLine(`opencli gemini could not switch to ${siteModel}: ${errorMessage(error)}`);
+            rows = await run({ args: baseAskArguments(null, null), signal });
+        } else {
+            throw geminiModelLimit(error) ?? error;
+        }
+    }
+    return rows;
 }
 
 /**
@@ -414,33 +461,7 @@ export async function executeOpencliRoleTurn(task: RoleTurn, run: RunSite, signa
     if (site === "gemini") {
         const requestedThinking =
             typeof task.reasoningEffort === "string" && GEMINI_THINKING_LEVELS.includes(task.reasoningEffort) ? task.reasoningEffort : null;
-        try {
-            rows = await run({
-                args: baseAskArguments(parsed.siteModel, requestedThinking),
-                signal
-            });
-        } catch (error) {
-            if (requestedThinking !== null && isGeminiThinkingSelectionFailure(error)) {
-                writeErrorLine(`opencli gemini could not switch to ${requestedThinking}: ${errorMessage(error)}`);
-                try {
-                    rows = await run({
-                        args: baseAskArguments(parsed.siteModel, null),
-                        signal
-                    });
-                } catch (retryError) {
-                    if (!isGeminiModelSelectionFailure(retryError)) {
-                        throw geminiModelLimit(retryError) ?? retryError;
-                    }
-                    writeErrorLine(`opencli gemini could not switch to ${parsed.siteModel}: ${errorMessage(retryError)}`);
-                    rows = await run({ args: baseAskArguments(null, null), signal });
-                }
-            } else if (isGeminiModelSelectionFailure(error)) {
-                writeErrorLine(`opencli gemini could not switch to ${parsed.siteModel}: ${errorMessage(error)}`);
-                rows = await run({ args: baseAskArguments(null, null), signal });
-            } else {
-                throw geminiModelLimit(error) ?? error;
-            }
-        }
+        rows = await runGeminiAsk(run, baseAskArguments, parsed.siteModel, requestedThinking, signal);
     } else {
         rows = await run({
             args: baseAskArguments(parsed.siteModel, null),
@@ -550,7 +571,7 @@ export async function runOpencliRoleTurn(task: OpencliRoleTaskSpec, signal?: Abo
             signal: requestSignal
         });
     } catch {
-        return await recoverFromAuthority(
+        return recoverFromAuthority(
             new OpencliCommandError(
                 signal?.aborted
                     ? "OpenCLI turn cancelled."
@@ -563,10 +584,10 @@ export async function runOpencliRoleTurn(task: OpencliRoleTaskSpec, signal?: Abo
             )
         );
     }
-    const bodyResult: unknown = await response.json().catch(() => null);
+    const bodyResult: unknown = await readJsonOrNull(response);
     const parsed = responseSchema.safeParse(bodyResult);
     if (!parsed.success) {
-        return await recoverFromAuthority(
+        return recoverFromAuthority(
             new OpencliCommandError(`OpenCLI browser service returned an invalid result (HTTP ${response.status}).`, "INVALID_OUTPUT", null, {
                 settled: false,
                 executionId: body.executionId
@@ -593,7 +614,7 @@ export async function runOpencliRoleTurn(task: OpencliRoleTaskSpec, signal?: Abo
         });
     }
     if (!response.ok) {
-        return await recoverFromAuthority(
+        return recoverFromAuthority(
             new OpencliCommandError(`OpenCLI browser service returned HTTP ${response.status}.`, "COMMAND_EXEC", null, {
                 settled: false,
                 executionId: body.executionId

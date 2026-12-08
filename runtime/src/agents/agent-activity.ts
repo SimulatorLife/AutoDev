@@ -5,6 +5,7 @@ import {
     safeAutoDevelopmentSessionId
 } from "@simulatorlife/autodev-core";
 
+import { parseIntegerPrefix } from "../shared/environment.ts";
 import { nativeSessionIdentity, type NativeSessionObservation } from "../shared/native-session-observation.ts";
 import { compareStrings } from "../shared/sorting.ts";
 
@@ -197,19 +198,6 @@ interface AgentActivityOptions {
     clientSurface?: ClientSurface | null;
 }
 
-/**
-Session IDs are attribution metadata, never activity filters or metric dimensions.
-*/
-type AgentActivityFilter = Omit<AgentActivityOptions, "sessionId" | "clientSurface">;
-
-/**
-A normalized untrusted lifecycle event; session identity is router-owned.
-*/
-type AgentLifecycleEvent = Omit<AgentActivityOptions, "sessionId"> & {
-    state?: string | undefined;
-    eventId?: unknown;
-};
-
 const FILTER_FIELDS = ["tag", "provider", "model", "role", "origin", "workspace"] as const;
 
 function hasTrackedEventId(set: Set<string>, eventId: unknown): boolean {
@@ -228,7 +216,7 @@ function hasTrackedEventId(set: Set<string>, eventId: unknown): boolean {
 Reads the TTL from the environment, falling back to the documented default for anything unset or invalid.
 */
 export function resolveAgentActivityTtlMs(environment: Record<string, string | undefined> = process.env): number {
-    const parsed = Number.parseInt(environment?.[AGENT_ACTIVITY_TTL_ENV] ?? "");
+    const parsed = parseIntegerPrefix(environment?.[AGENT_ACTIVITY_TTL_ENV] ?? "");
     return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : DEFAULT_AGENT_ACTIVITY_TTL_MS;
 }
 
@@ -332,6 +320,19 @@ export function createAgentActivityTracker({
 }: { ttlMs?: number; now?: () => number } = {}) {
     const effectiveTtlMs = Number.isSafeInteger(ttlMs) && ttlMs > 0 ? ttlMs : DEFAULT_AGENT_ACTIVITY_TTL_MS;
     const subjects = new Map<string, ActivityRecord>();
+
+    /**
+  Session IDs are attribution metadata, never activity filters or metric dimensions.
+  */
+    type AgentActivityFilter = Omit<AgentActivityOptions, "sessionId" | "clientSurface">;
+
+    /**
+  A normalized untrusted lifecycle event; session identity is router-owned.
+  */
+    type AgentLifecycleEvent = Omit<AgentActivityOptions, "sessionId"> & {
+        state?: string | undefined;
+        eventId?: unknown;
+    };
 
     /**
   A caller-supplied timestamp when it is a finite number, otherwise the tracker clock.
@@ -669,7 +670,10 @@ export function createAgentActivityTracker({
         let rec = subjects.get(sessionId);
         if (rec && rec.origin !== "native_session") return null;
         if (!rec) {
-            const native = [...subjects.values()].filter((record) => record.origin === "native_session");
+            const native = subjects
+                .values()
+                .filter((record) => record.origin === "native_session")
+                .toArray();
             // Bound this independently supplied activity source; do not evict a
             // known-live session or any managed agent activity to admit one.
             if (native.length >= 1024) {
@@ -836,8 +840,8 @@ export function createAgentActivityTracker({
                 const value = activity[field];
                 if (value === null) return;
                 if (
-                    !(activity.updatedAt > times[field]) &&
-                    (activity.updatedAt !== times[field] || (identity[field] !== null && !(value < identity[field]!)))
+                    activity.updatedAt <= times[field] &&
+                    (activity.updatedAt !== times[field] || (identity[field] !== null && value >= identity[field]!))
                 ) {
                     return;
                 }

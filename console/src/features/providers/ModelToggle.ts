@@ -44,7 +44,7 @@ export function ModelToggle({
     const state = enablement === undefined ? "unknown" : enablement.enabled ? "on" : "off";
     const stateLabel = state === "unknown" ? NOT_OBSERVED_LABEL : state === "on" ? "Enabled" : "Disabled";
     const unavailableReason = enablement === undefined ? NOT_OBSERVED_REASON : enablement.mutable ? null : IMMUTABLE_REASON;
-    const isNextEnabled = enablement === undefined ? true : !enablement.enabled;
+    const isNextEnabled = enablement === undefined || !enablement.enabled;
     const buttonLabel = isNextEnabled ? "Enable" : "Disable";
     // One string for both the accessible name and the hover title.
     //

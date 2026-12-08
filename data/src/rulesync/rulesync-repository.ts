@@ -97,10 +97,7 @@ export function clearRuleSyncCachesForTests(): void {
 
 async function withSourceUpdateLock<T>(sourcePath: string, update: () => Promise<T>): Promise<T> {
     const previous = SOURCE_UPDATE_QUEUES.get(sourcePath) ?? Promise.resolve();
-    let release!: () => void;
-    const current = new Promise<void>((resolve) => {
-        release = resolve;
-    });
+    const { promise: current, resolve: release } = Promise.withResolvers<void>();
     SOURCE_UPDATE_QUEUES.set(sourcePath, current);
     await previous;
     try {
@@ -1764,7 +1761,7 @@ export class RuleSyncRepository {
         }
         // A revision nobody committed is an unknown version, not an unavailable
         // history: the repository answered, and its answer was "no such commit".
-        if (tryGit(git, ["cat-file", "-e", `${versionHash}^{commit}`], 1024) === null) {
+        if (tryGit(git, ["cat-file", "-e", versionHash + "^{commit}"], 1024) === null) {
             return { status: "not-found" };
         }
         const changedPaths = tryGit(git, ["diff-tree", "--root", "--no-commit-id", "--name-only", "-r", versionHash, "--", command.path], 8192);

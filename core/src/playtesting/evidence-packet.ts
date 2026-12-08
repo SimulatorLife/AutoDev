@@ -4,6 +4,7 @@ Deterministic selection and validation for bounded confirmatory analyst evidence
 
 import { isCount, isRecord } from "../shared/object-guards.ts";
 import { SHA256_PATTERN } from "../shared/sha256.ts";
+import { compareStrings } from "../shared/sorting.ts";
 import {
     type PlaytestAdapterEpisode,
     type PlaytestCoverageManifest,
@@ -317,7 +318,7 @@ export function playtestCrossSessionInventoryHashInput(candidates: readonly Play
             episodeRevision: episode.revision,
             assignmentId: assignment.assignmentId
         }))
-        .sort((left, right) => (left.episodeId < right.episodeId ? -1 : left.episodeId > right.episodeId ? 1 : 0));
+        .sort((left, right) => compareStrings(left.episodeId, right.episodeId));
     return canonicalPlaytestJson(identities);
 }
 
@@ -335,7 +336,7 @@ function buildCrossSessionContext(input: { readonly data: BuildPlaytestEvidenceP
                 candidate
             })
         )
-        .sort((left, right) => (left.episodeId < right.episodeId ? -1 : left.episodeId > right.episodeId ? 1 : 0));
+        .sort((left, right) => compareStrings(left.episodeId, right.episodeId));
     if (
         new Set(summaries.map((summary) => summary.episodeId)).size !== summaries.length ||
         new Set(summaries.map((summary) => summary.assignmentId)).size !== summaries.length

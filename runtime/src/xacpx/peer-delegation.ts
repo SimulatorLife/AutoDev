@@ -127,11 +127,10 @@ function requireNonEmptyString(parameters: Record<string, unknown>, key: string,
 
 function optionalString(parameters: Record<string, unknown>, key: string, createError: (message: string) => Error): string | undefined {
     const value = parameters[key];
-    if (value === undefined) return undefined;
-    if (typeof value !== "string" || value.trim().length === 0) {
+    if (value !== undefined && (typeof value !== "string" || value.trim().length === 0)) {
         throw createError(`${key} must be a non-empty string when provided`);
     }
-    return value.trim();
+    return typeof value === "string" ? value.trim() : undefined;
 }
 
 function optionalIntegerInRange(
@@ -142,20 +141,18 @@ function optionalIntegerInRange(
     createError: (message: string) => Error
 ): number | undefined {
     const value = parameters[key];
-    if (value === undefined) return undefined;
-    if (typeof value !== "number" || !Number.isSafeInteger(value) || value < min || value > max) {
+    if (value !== undefined && (typeof value !== "number" || !Number.isSafeInteger(value) || value < min || value > max)) {
         throw createError(`${key} must be an integer between ${min} and ${max}`);
     }
-    return value;
+    return typeof value === "number" ? value : undefined;
 }
 
 function optionalPeerStatus(parameters: Record<string, unknown>, createError: (message: string) => Error): XacpxPeerRequestStatus | undefined {
     const value = parameters.status;
-    if (value === undefined) return undefined;
-    if (typeof value !== "string" || !PEER_STATUSES.has(value as XacpxPeerRequestStatus)) {
+    if (value !== undefined && (typeof value !== "string" || !PEER_STATUSES.has(value as XacpxPeerRequestStatus))) {
         throw createError(`Invalid peer request status '${String(value)}'`);
     }
-    return value as XacpxPeerRequestStatus;
+    return typeof value === "string" ? (value as XacpxPeerRequestStatus) : undefined;
 }
 
 function isTargetWorkspaceMatching(requestedWorkspace: string, target: PinnedSessionRecord, boundWorkspaceRoot: string | null): boolean {
@@ -190,11 +187,15 @@ export class PeerDelegationController {
         for (const wake of set) wake();
     }
 
-    private async withRequestLock<T>(requestId: string, operation: () => Promise<T>): Promise<T> {
+    private async withRequestLock<T>(requestId: string, operation: () => T | Promise<T>): Promise<T> {
         const previous = this.locks.get(requestId) ?? Promise.resolve();
         const { promise: gate, resolve: release } = Promise.withResolvers<void>();
         this.locks.set(requestId, gate);
-        await previous.catch(() => {});
+        try {
+            await previous;
+        } catch {
+            // A failed earlier holder must not block the next one.
+        }
         try {
             return await operation();
         } finally {
@@ -364,7 +365,7 @@ export class PeerDelegationController {
             "peer approve requires a binding-derived coordinatorSession"
         );
 
-        const running = await this.withRequestLock(requestId, async () => {
+        const running = await this.withRequestLock(requestId, () => {
             if (this.closed) throw error("Peer delegation controller is shutting down.");
             const record = this.requireRecord(requestId);
             if (record.status !== "needs_confirmation") {
@@ -391,15 +392,27 @@ export class PeerDelegationController {
             });
         });
 
-        const finished = this.runExecution(running)
-            .catch((error: unknown) => this.backfillIfRunning(requestId, { error: errorMessage(error) }))
-            .finally(() => this.executions.delete(requestId));
+        const finished = this.trackExecution(requestId, running);
         this.executions.set(requestId, {
             coordinator: running.coordinator,
             finished
         });
         void finished.catch(() => undefined);
         return running;
+    }
+
+    /**
+    Runs a delegated peer turn and records its outcome, so a failed peer turn
+    still resolves the waiting request instead of leaving it running.
+    */
+    private async trackExecution(requestId: string, record: XacpxPeerRequestRecord): Promise<void> {
+        try {
+            await this.runExecution(record);
+        } catch (executionError) {
+            await this.backfillIfRunning(requestId, { error: errorMessage(executionError) });
+        } finally {
+            this.executions.delete(requestId);
+        }
     }
 
     private async watch(parameters: Record<string, unknown>): Promise<XacpxPeerWatchResult> {
@@ -418,38 +431,60 @@ export class PeerDelegationController {
         }
 
         const deadline = Date.now() + timeoutMs;
-        while (!this.closed && Date.now() < deadline) {
-            const current = this.requireRecord(requestId);
-            if (isPeerRequestTerminal(current.status)) {
-                return { status: "terminal", request: current };
-            }
-            const remaining = Math.max(0, deadline - Date.now());
-            if (remaining === 0) break;
-            await new Promise<void>((resolve) => {
-                const set = this.waiters.get(requestId) ?? new Set<() => void>();
-                const wake = () => {
-                    clearTimeout(timer);
-                    set.delete(wake);
-                    resolve();
-                };
-                const timer = setTimeout(wake, remaining);
-                timer.unref();
-                set.add(wake);
-                this.waiters.set(requestId, set);
-            });
+        let terminalRecord: XacpxPeerRequestRecord | null = null;
+        for await (const record of this.watchPeerUpdates(requestId, deadline)) {
+            terminalRecord = record;
+        }
+        if (terminalRecord) {
+            return { status: "terminal", request: terminalRecord };
         }
 
         const finalRecord = this.requireRecord(requestId);
-        return isPeerRequestTerminal(finalRecord.status) ? { status: "terminal", request: finalRecord } : { status: "timeout", request: finalRecord };
+        return { status: isPeerRequestTerminal(finalRecord.status) ? "terminal" : "timeout", request: finalRecord };
     }
 
-    private async confirm(parameters: Record<string, unknown>): Promise<XacpxPeerRequestRecord> {
+    /**
+    Yields the peer request once it reaches a terminal status, or nothing when
+    the watch deadline passes first.
+    */
+    private async *watchPeerUpdates(requestId: string, deadline: number): AsyncGenerator<XacpxPeerRequestRecord> {
+        if (this.closed || Date.now() >= deadline) return;
+        const current = this.requireRecord(requestId);
+        if (isPeerRequestTerminal(current.status)) {
+            yield current;
+            return;
+        }
+        const remaining = Math.max(0, deadline - Date.now());
+        if (remaining === 0) return;
+        await this.waitForPeerWake(requestId, remaining);
+        yield* this.watchPeerUpdates(requestId, deadline);
+    }
+
+    /**
+    Resolves once the request changes or the timeout elapses.
+    */
+    private waitForPeerWake(requestId: string, timeoutMs: number): Promise<void> {
+        const { promise, resolve } = Promise.withResolvers<void>();
+        const waiters = this.waiters.get(requestId) ?? new Set<() => void>();
+        const wake = () => {
+            clearTimeout(timer);
+            waiters.delete(wake);
+            resolve();
+        };
+        const timer = setTimeout(wake, timeoutMs);
+        timer.unref();
+        waiters.add(wake);
+        this.waiters.set(requestId, waiters);
+        return promise;
+    }
+
+    private confirm(parameters: Record<string, unknown>): Promise<XacpxPeerRequestRecord> {
         const error = this.deps.createInvalidRequestError;
         requireOnlyKeys(parameters, ["requestId", "originatorAlias"], error);
         const requestId = requireNonEmptyString(parameters, "requestId", error);
         const originatorAlias = requireNonEmptyString(parameters, "originatorAlias", error);
 
-        return this.withRequestLock(requestId, async () => {
+        return this.withRequestLock(requestId, () => {
             const record = this.requireRecord(requestId);
             if (record.status !== "completed") {
                 throw error(`only a completed peer request can be confirmed as delivered (status=${record.status})`);
@@ -467,13 +502,13 @@ export class PeerDelegationController {
         });
     }
 
-    private async cancel(parameters: Record<string, unknown>): Promise<XacpxPeerRequestRecord> {
+    private cancel(parameters: Record<string, unknown>): Promise<XacpxPeerRequestRecord> {
         const error = this.deps.createInvalidRequestError;
         requireOnlyKeys(parameters, ["requestId", "originatorAlias"], error);
         const requestId = requireNonEmptyString(parameters, "requestId", error);
         const originatorAlias = requireNonEmptyString(parameters, "originatorAlias", error);
 
-        return this.withRequestLock(requestId, async () => {
+        return this.withRequestLock(requestId, () => {
             const record = this.requireRecord(requestId);
             if (record.status !== "running" && record.status !== "needs_confirmation") {
                 throw error(`only a running or unapproved peer request can be cancelled (status=${record.status})`);
@@ -574,7 +609,7 @@ export class PeerDelegationController {
                     return;
                 }
 
-                const shouldProceed = await this.withRequestLock(record.requestId, async () => {
+                const shouldProceed = await this.withRequestLock(record.requestId, () => {
                     const latest = this.records.get(record.requestId);
                     if (!latest || latest.status !== "running") return false;
                     this.upsert({
@@ -603,7 +638,7 @@ export class PeerDelegationController {
     }
 
     private async backfillIfRunning(requestId: string, outcome: { readonly result: string } | { readonly error: string }): Promise<void> {
-        await this.withRequestLock(requestId, async () => {
+        await this.withRequestLock(requestId, () => {
             const record = this.records.get(requestId);
             if (!record || record.status !== "running") return;
             const now = this.now().toISOString();
@@ -703,10 +738,10 @@ export class PeerDelegationController {
         return this.records.get(requestId)?.coordinator;
     }
 
-    async handleMethod(method: string, parameters: Record<string, unknown>): Promise<unknown> {
+    handleMethod(method: string, parameters: Record<string, unknown>): Promise<unknown> {
         switch (method) {
             case "peer.delegate": {
-                return this.delegate(parameters);
+                return Promise.resolve(this.delegate(parameters));
             }
             case "peer.approve": {
                 return this.approve(parameters);
@@ -721,13 +756,13 @@ export class PeerDelegationController {
                 return this.cancel(parameters);
             }
             case "peer.list": {
-                return this.list(parameters);
+                return Promise.resolve(this.list(parameters));
             }
             case "peer.get": {
-                return this.get(parameters);
+                return Promise.resolve(this.get(parameters));
             }
             default: {
-                throw this.deps.createInvalidRequestError(`Unsupported peer orchestration RPC method: ${method}`);
+                return Promise.reject(this.deps.createInvalidRequestError(`Unsupported peer orchestration RPC method: ${method}`));
             }
         }
     }

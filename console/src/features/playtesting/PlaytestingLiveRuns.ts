@@ -16,6 +16,20 @@ import { isTerminal, PlaytestingActiveRunsPanel, type UsePlaytestingActiveRunsRe
 import { responseMessage } from "./playtesting-run-messages.ts";
 import type { PlaytestingScope } from "./playtesting-url.ts";
 
+/**
+The response body as JSON, or `null` when the body is not JSON at all.
+
+A body the browser cannot parse is not a fact the surface can show, so the
+reply's own status is what the caller reads instead.
+*/
+async function readJsonOrNull(response: Response): Promise<unknown> {
+    try {
+        return await response.json();
+    } catch {
+        return null;
+    }
+}
+
 async function postCancel(workspaceId: string, batchId: string): Promise<{ ok: true } | { ok: false; message: string }> {
     // The route ID already identifies the batch; its form contract accepts only
     // workspaceId, so do not send a redundant, rejected body field.
@@ -28,7 +42,7 @@ async function postCancel(workspaceId: string, batchId: string): Promise<{ ok: t
         },
         body
     });
-    const payload: unknown = await response.json().catch(() => null);
+    const payload: unknown = await readJsonOrNull(response);
     if (!response.ok) return { ok: false, message: responseMessage(payload) };
     return { ok: true };
 }
@@ -45,7 +59,7 @@ async function isBatchStillRunning(workspaceId: string, batchId: string, expecte
     // supplies Runtime's waitMs=0 parameter itself.
     const query = new URLSearchParams({ workspaceId });
     const response = await fetch(`/api/playtesting/runs/${encodeURIComponent(batchId)}?${query}`, { headers: { accept: "application/json" } });
-    const payload: unknown = await response.json().catch(() => null);
+    const payload: unknown = await readJsonOrNull(response);
     if (!response.ok) return false;
     const envelope = payload as {
         kind?: unknown;

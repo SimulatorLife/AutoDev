@@ -27,6 +27,20 @@ const ANALYSIS_STATUS_POLL_MS = 1500;
 const ANALYSIS_STATUS_MAX_POLL_MS = 8000;
 const ANALYSIS_RUN_COLLATOR = new Intl.Collator(undefined, { numeric: true });
 
+/**
+The response body as JSON, or `null` when the body is not JSON at all.
+
+A body the browser cannot parse is not a fact the surface can show, so the
+reply's own status is what the caller reads instead.
+*/
+async function readJsonOrNull(response: Response): Promise<unknown> {
+    try {
+        return await response.json();
+    } catch {
+        return null;
+    }
+}
+
 export async function dispatchAnalystReview(
     workspaceId: string,
     episodeIds: readonly string[],
@@ -51,7 +65,7 @@ export async function dispatchAnalystReview(
         },
         body
     });
-    const payload: unknown = await response.json().catch(() => null);
+    const payload: unknown = await readJsonOrNull(response);
     if (!response.ok) {
         return { ok: false, message: responseMessage(payload) };
     }
@@ -127,7 +141,7 @@ export function PlaytestingSelectionPanel({
                     headers: { accept: "application/json" },
                     signal: controller.signal
                 });
-                const payload: unknown = await response.json().catch(() => null);
+                const payload: unknown = await readJsonOrNull(response);
                 const envelope = isRecord(payload) ? payload : null;
                 const parsed = controlApiPlaytestingAnalysesResponseSchema.safeParse(envelope?.data);
                 if (!response.ok || envelope?.kind !== "ok" || !parsed.success || parsed.data.workspaceId !== workspaceId) {

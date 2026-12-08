@@ -185,9 +185,13 @@ export async function startGenericAdapterHost(options: GenericAdapterHostOptions
     // Requests are answered strictly in order. A protocol whose replies can
     // overtake each other makes revision binding ambiguous.
     let queue: Promise<void> = Promise.resolve();
+    const enqueue = async (previous: Promise<void>, message: string): Promise<void> => {
+        await previous;
+        await handle(message);
+    };
     const onData = (chunk: Buffer): void => {
         for (const line of framer.push(chunk)) {
-            queue = queue.then(() => handle(line.toString("utf8")));
+            queue = enqueue(queue, line.toString("utf8"));
         }
     };
     options.input.on("data", onData);

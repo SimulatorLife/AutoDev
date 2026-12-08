@@ -1122,7 +1122,10 @@ export function FormNavigationOwner({ router: routerProperty, initialFeedback }:
                 ? {
                       prefetch: (href) => router.prefetch(href),
                       push: (href, options) => startTransition(() => router.push(href, options)),
-                      replace: (href, options) => startTransition(() => router.replace(href, options)),
+                      // Next decides the scroll from `scroll === false` alone, so
+                      // the default is spelled out here rather than left to the
+                      // router's own default.
+                      replace: (href, options) => startTransition(() => router.replace(href, { scroll: options?.scroll ?? true })),
                       refresh: () => startTransition(() => router.refresh())
                   }
                 : null,

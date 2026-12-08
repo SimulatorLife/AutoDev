@@ -41,7 +41,7 @@ import {
     safeAutoDevelopmentSessionId,
     safeRepositoryRelativePath
 } from "@simulatorlife/autodev-core";
-import { safeAutoDevWorkspaceKey } from "@simulatorlife/autodev-runtime/telemetry/resource-context";
+import { safeAutoDevelopmentWorkspaceKey } from "@simulatorlife/autodev-runtime/telemetry/resource-context";
 
 import { safeAutoDevelopmentAgentRole } from "../shared/execution-contract.ts";
 import { runCommand } from "../shared/subprocess.ts";
@@ -58,8 +58,6 @@ const MAX_DEDUPE_CACHE_PER_LEDGER = 8192;
 const GIT_TIMEOUT_MS = 10_000;
 const COMMIT_SHA_PATTERN = /^[0-9a-f]{40}$/iu;
 const SHORT_OR_FULL_SHA_PATTERN = /^[0-9a-f]{7,40}$/u;
-
-
 
 export const FILESYSTEM_MUTATION_TOOLS = new Set([
     "write_file",
@@ -138,7 +136,7 @@ function boundedOptionalString(value: string | null | undefined, maxLength = 160
 
 function sanitizeContext(context: AuthenticatedAttributionContext) {
     return {
-        workspaceKey: safeAutoDevWorkspaceKey(context.workspaceKey) ?? boundedOptionalString(context.workspaceKey, 100),
+        workspaceKey: safeAutoDevelopmentWorkspaceKey(context.workspaceKey) ?? boundedOptionalString(context.workspaceKey, 100),
         sessionId: safeAutoDevelopmentSessionId(context.sessionId) ?? null,
         taskId: boundedOptionalString(context.taskId, 128),
         parentSessionId: safeAutoDevelopmentSessionId(context.parentSessionId) ?? null,
@@ -635,7 +633,7 @@ function capturePayloadProof(
     tool: string,
     toolArguments: Readonly<Record<string, unknown>>,
     beforeFile: FileSnapshot | undefined
-): FilesystemMutationPayloadProof | undefined {
+): FilesystemMutationPayloadProof | null {
     if (tool === "write_file" && typeof toolArguments.content === "string") {
         const buffer = Buffer.from(toolArguments.content, "utf8");
         const isBinary = isBinaryBuffer(buffer);
@@ -663,7 +661,7 @@ function capturePayloadProof(
             expectedLines: !isBinaryBuffer(appendBuffer) && appendBuffer.length <= MAX_TEXT_DIFF_BYTES ? splitLines(toolArguments.content) : null
         };
     }
-    return undefined;
+    return null;
 }
 
 export async function snapshotFilesystemMutation(
@@ -699,7 +697,7 @@ export async function snapshotFilesystemMutation(
         repositoryRootDigest,
         targets,
         before,
-        ...(payloadProof !== undefined && { payloadProof }),
+        ...(payloadProof !== null && { payloadProof }),
         fallbackOperationId: randomUUID(),
         leaseKeys,
         leaseToken
@@ -888,76 +886,128 @@ function confirmWriteOrAppendOrEditMutation(
     if (!repositoryPath) return [];
 
     if (snapshot.tool === "edit_file") {
-        const diffCounts = parseUnifiedDiffLineCounts(proof?.resultText);
-        if (diffCounts) {
-            if (diffCounts.linesAdded === 0 && diffCounts.linesRemoved === 0) return [];
-            return [
-                buildFileMutationRecord(snapshot, context, {
-                    source: "mcp_filesystem",
-                    tool: snapshot.tool,
-                    operation: "modified",
-                    path: repositoryPath,
-                    previousPath: null,
-                    linesAdded: diffCounts.linesAdded,
-                    linesRemoved: diffCounts.linesRemoved,
-                    lineStatus: "measured",
-                    timestamp,
-                    transitionDigest: `diff:+${diffCounts.linesAdded}/-${diffCounts.linesRemoved}:${beforeFile.sha256 ?? "none"}`
-                })
-            ];
-        }
+        return confirmEditFileMutation(snapshot, beforeFile, context, proof, repositoryPath, timestamp);
     }
-
-    if (snapshot.tool === "write_file" && snapshot.payloadProof?.expectedContentSha256) {
-        const expectedSha = snapshot.payloadProof.expectedContentSha256;
-        if (beforeFile.exists && beforeFile.sha256 === expectedSha) return [];
-        const hasCrossProcessRace = afterFile.sha256 !== null && afterFile.sha256 !== expectedSha;
-        const operation: FileMutationOperation = beforeFile.exists ? "modified" : "created";
-        const lineStats =
-            beforeFile.exists || snapshot.payloadProof.expectedLines === null || snapshot.payloadProof.expectedLines === undefined
-                ? computeFileLineStats(beforeFile, afterFile, hasConcurrentOverlap || hasCrossProcessRace)
-                : { linesAdded: snapshot.payloadProof.expectedLines.length, linesRemoved: 0, lineStatus: "measured" as const };
-        return [
-            buildFileMutationRecord(snapshot, context, {
-                source: "mcp_filesystem",
-                tool: snapshot.tool,
-                operation,
-                path: repositoryPath,
-                previousPath: null,
-                linesAdded: lineStats.linesAdded,
-                linesRemoved: lineStats.linesRemoved,
-                lineStatus: lineStats.lineStatus,
-                timestamp,
-                transitionDigest: `${beforeFile.sha256 ?? "none"}->${expectedSha}`
-            })
-        ];
+    const payloadProof = snapshot.payloadProof;
+    if (snapshot.tool === "write_file" && payloadProof?.expectedContentSha256) {
+        return confirmWriteFileMutation(snapshot, payloadProof, beforeFile, afterFile, context, hasConcurrentOverlap, repositoryPath, timestamp);
     }
-
-    if (snapshot.tool === "append_file" && snapshot.payloadProof?.appendByteLength !== undefined && snapshot.payloadProof.appendByteLength !== null) {
-        if (beforeFile.exists && snapshot.payloadProof.appendByteLength === 0) return [];
-        const expectedSha = snapshot.payloadProof.expectedAppendedSha256 ?? null;
-        const hasCrossProcessRace = expectedSha !== null && afterFile.sha256 !== null && afterFile.sha256 !== expectedSha;
-        const operation: FileMutationOperation = beforeFile.exists ? "modified" : "created";
-        const lineStats =
-            beforeFile.exists || snapshot.payloadProof.expectedLines === null || snapshot.payloadProof.expectedLines === undefined
-                ? computeFileLineStats(beforeFile, afterFile, hasConcurrentOverlap || hasCrossProcessRace)
-                : { linesAdded: snapshot.payloadProof.expectedLines.length, linesRemoved: 0, lineStatus: "measured" as const };
-        return [
-            buildFileMutationRecord(snapshot, context, {
-                source: "mcp_filesystem",
-                tool: snapshot.tool,
-                operation,
-                path: repositoryPath,
-                previousPath: null,
-                linesAdded: lineStats.linesAdded,
-                linesRemoved: lineStats.linesRemoved,
-                lineStatus: lineStats.lineStatus,
-                timestamp,
-                transitionDigest: `${beforeFile.sha256 ?? "none"}->${expectedSha ?? afterFile.sha256 ?? "append"}`
-            })
-        ];
+    if (snapshot.tool === "append_file" && payloadProof?.appendByteLength !== undefined && payloadProof.appendByteLength !== null) {
+        return confirmAppendFileMutation(snapshot, payloadProof, beforeFile, afterFile, context, hasConcurrentOverlap, repositoryPath, timestamp);
     }
+    return confirmObservedFileMutation(snapshot, beforeFile, afterFile, context, hasConcurrentOverlap, repositoryPath, timestamp);
+}
 
+/**
+The attribution of an `edit_file` mutation, measured from the diff the tool returned.
+*/
+function confirmEditFileMutation(
+    snapshot: FilesystemMutationSnapshot,
+    beforeFile: FileSnapshot,
+    context: AuthenticatedAttributionContext,
+    proof: FilesystemMutationConfirmProof | undefined,
+    repositoryPath: string,
+    timestamp: string
+): readonly FileMutationAttributionRecord[] {
+    const diffCounts = parseUnifiedDiffLineCounts(proof?.resultText);
+    if (!diffCounts) return [];
+    if (diffCounts.linesAdded === 0 && diffCounts.linesRemoved === 0) return [];
+    return [
+        buildFileMutationRecord(snapshot, context, {
+            source: "mcp_filesystem",
+            tool: snapshot.tool,
+            operation: "modified",
+            path: repositoryPath,
+            previousPath: null,
+            linesAdded: diffCounts.linesAdded,
+            linesRemoved: diffCounts.linesRemoved,
+            lineStatus: "measured",
+            timestamp,
+            transitionDigest: `diff:+${diffCounts.linesAdded}/-${diffCounts.linesRemoved}:${beforeFile.sha256 ?? "none"}`
+        })
+    ];
+}
+
+/**
+The attribution of a `write_file` mutation, measured from the hash of the bytes the tool wrote.
+*/
+function confirmWriteFileMutation(
+    snapshot: FilesystemMutationSnapshot,
+    payloadProof: FilesystemMutationPayloadProof,
+    beforeFile: FileSnapshot,
+    afterFile: FileSnapshot,
+    context: AuthenticatedAttributionContext,
+    hasConcurrentOverlap: boolean,
+    repositoryPath: string,
+    timestamp: string
+): readonly FileMutationAttributionRecord[] {
+    const expectedSha = payloadProof.expectedContentSha256 ?? null;
+    if (beforeFile.exists && beforeFile.sha256 === expectedSha) return [];
+    const hasCrossProcessRace = afterFile.sha256 !== null && afterFile.sha256 !== expectedSha;
+    const operation: FileMutationOperation = beforeFile.exists ? "modified" : "created";
+    const lineStats = payloadLineStats(beforeFile, afterFile, payloadProof, hasConcurrentOverlap || hasCrossProcessRace);
+    return [
+        buildFileMutationRecord(snapshot, context, {
+            source: "mcp_filesystem",
+            tool: snapshot.tool,
+            operation,
+            path: repositoryPath,
+            previousPath: null,
+            linesAdded: lineStats.linesAdded,
+            linesRemoved: lineStats.linesRemoved,
+            lineStatus: lineStats.lineStatus,
+            timestamp,
+            transitionDigest: `${beforeFile.sha256 ?? "none"}->${expectedSha}`
+        })
+    ];
+}
+
+/**
+The attribution of an `append_file` mutation, measured from the hash of the bytes the tool appended.
+*/
+function confirmAppendFileMutation(
+    snapshot: FilesystemMutationSnapshot,
+    payloadProof: FilesystemMutationPayloadProof,
+    beforeFile: FileSnapshot,
+    afterFile: FileSnapshot,
+    context: AuthenticatedAttributionContext,
+    hasConcurrentOverlap: boolean,
+    repositoryPath: string,
+    timestamp: string
+): readonly FileMutationAttributionRecord[] {
+    if (beforeFile.exists && payloadProof.appendByteLength === 0) return [];
+    const expectedSha = payloadProof.expectedAppendedSha256 ?? null;
+    const hasCrossProcessRace = expectedSha !== null && afterFile.sha256 !== null && afterFile.sha256 !== expectedSha;
+    const operation: FileMutationOperation = beforeFile.exists ? "modified" : "created";
+    const lineStats = payloadLineStats(beforeFile, afterFile, payloadProof, hasConcurrentOverlap || hasCrossProcessRace);
+    return [
+        buildFileMutationRecord(snapshot, context, {
+            source: "mcp_filesystem",
+            tool: snapshot.tool,
+            operation,
+            path: repositoryPath,
+            previousPath: null,
+            linesAdded: lineStats.linesAdded,
+            linesRemoved: lineStats.linesRemoved,
+            lineStatus: lineStats.lineStatus,
+            timestamp,
+            transitionDigest: `${beforeFile.sha256 ?? "none"}->${expectedSha ?? afterFile.sha256 ?? "append"}`
+        })
+    ];
+}
+
+/**
+The attribution of a mutation with no payload of its own, measured from the two files.
+*/
+function confirmObservedFileMutation(
+    snapshot: FilesystemMutationSnapshot,
+    beforeFile: FileSnapshot,
+    afterFile: FileSnapshot,
+    context: AuthenticatedAttributionContext,
+    hasConcurrentOverlap: boolean,
+    repositoryPath: string,
+    timestamp: string
+): readonly FileMutationAttributionRecord[] {
     if (afterFile.kind !== "file") return [];
     if (!hasConcurrentOverlap && beforeFile.exists && beforeFile.sha256 !== null && beforeFile.sha256 === afterFile.sha256) {
         return [];
@@ -978,6 +1028,22 @@ function confirmWriteOrAppendOrEditMutation(
             transitionDigest: `${beforeFile.sha256 ?? "none"}->${afterFile.sha256 ?? "none"}`
         })
     ];
+}
+
+/**
+The line counts of a mutation whose payload carried its own line count, or a
+measurement of the two files when the payload did not.
+*/
+function payloadLineStats(
+    beforeFile: FileSnapshot,
+    afterFile: FileSnapshot,
+    payloadProof: FilesystemMutationPayloadProof,
+    hasConcurrentOverlap: boolean
+): { readonly linesAdded: number | null; readonly linesRemoved: number | null; readonly lineStatus: LineMeasurementStatus } {
+    if (beforeFile.exists || payloadProof.expectedLines === null || payloadProof.expectedLines === undefined) {
+        return computeFileLineStats(beforeFile, afterFile, hasConcurrentOverlap);
+    }
+    return { linesAdded: payloadProof.expectedLines.length, linesRemoved: 0, lineStatus: "measured" };
 }
 
 /**
@@ -1035,7 +1101,7 @@ export function confirmFilesystemMutation(
     if (snapshot.tool === "delete_file") {
         const beforeFile = snapshot.before[0];
         const afterFile = after[0];
-        if (!beforeFile || !beforeFile.exists || !beforeFile.repoRelativePath || !afterFile || afterFile.exists) {
+        if (!beforeFile || !afterFile || !beforeFile.exists || !beforeFile.repoRelativePath || afterFile.exists) {
             return [];
         }
         const lineStats = computeFileLineStats(beforeFile, afterFile, hasConcurrentOverlap);
@@ -1216,4 +1282,4 @@ export function isChangeAttributionLedgerReadable(codexHome?: string): boolean {
     }
 }
 
-export {CHANGE_ATTRIBUTION_CAPTURED_PATHS, CHANGE_ATTRIBUTION_KNOWN_GAPS, type ChangeAttributionKnownGap} from "@simulatorlife/autodev-core";
+export { CHANGE_ATTRIBUTION_CAPTURED_PATHS, CHANGE_ATTRIBUTION_KNOWN_GAPS, type ChangeAttributionKnownGap } from "@simulatorlife/autodev-core";

@@ -34,6 +34,7 @@ import {
     canRequestGoalCompletion,
     type ChatgptGoal,
     chatgptGoalClearToolInputSchema,
+    type ChatgptGoalDispatchAttempt,
     chatgptGoalLookupInputSchema,
     chatgptGoalLookupOutputSchema,
     chatgptGoalMutationOutputSchema,
@@ -125,6 +126,43 @@ function continuationActivityBlocker(activity: WorkspaceScopeActivity | undefine
     if (!activity) return "Workspace activity could not be verified.";
     if (activity.requiresHumanInput) return activity.summary || "Human input or approval is required before continuing.";
     return activity.busy ? activity.summary || "Workspace work is still in progress." : null;
+}
+
+/**
+Whether the delegated work behind a continuation request is worth inspecting.
+
+The goal store stays authoritative; a skipped inspection is never proof that
+work is settled if the state changes before the reservation.
+*/
+function isContinuationActivityInspectable(
+    mode: "user_confirmed" | "automatic",
+    hasContinuationWidget: boolean,
+    goal: ChatgptGoal | null,
+    revision: number,
+    expectedRevision: number
+): boolean {
+    return (
+        mode === "user_confirmed" &&
+        hasContinuationWidget &&
+        revision === expectedRevision &&
+        goal?.status === "open" &&
+        goal.inFlightDispatch?.status !== "ambiguous"
+    );
+}
+
+/**
+The pending dispatch a worker can no longer claim, because the request's
+permit is no longer unclaimed for the goal's current revision.
+*/
+function findUnclaimableDispatchId(
+    mode: "user_confirmed" | "automatic",
+    hasContinuationWidget: boolean,
+    attempt: ChatgptGoalDispatchAttempt | null | undefined,
+    scope: ChatgptGoalScope,
+    permits: ReturnType<typeof createGoalContinuationPermits>
+): string | null {
+    if (mode !== "user_confirmed" || !hasContinuationWidget || attempt?.status !== "pending" || permits.hasUnclaimed(scope, attempt.dispatchId, attempt.revision)) return null;
+    return attempt.dispatchId;
 }
 
 // Gateway-owned permit stores survive idle backend disposal. Keeping permits
@@ -696,24 +734,25 @@ export function createWorkspaceControlServer(options: {
                         // Avoid querying delegated work for requests that cannot reserve a turn.
                         // The store remains authoritative; a skipped inspection is never proof
                         // that work is settled if state changes before the reservation.
-                        const shouldInspect =
-                            mode === "user_confirmed" &&
-                            continuationWidget &&
-                            initial.revision === expectedRevision &&
-                            initial.goal?.status === "open" &&
-                            initial.goal.inFlightDispatch?.status !== "ambiguous";
+                        const shouldInspect = isContinuationActivityInspectable(
+                            mode,
+                            continuationWidget,
+                            initial.goal,
+                            initial.revision,
+                            expectedRevision
+                        );
                         const activity = shouldInspect ? await inspectCurrentScopeActivity(scope, extra._meta) : undefined;
                         const current = shouldInspect ? options.control.goals.get(scope) : initial;
                         const isPermitCapacityExhausted = mode === "user_confirmed" && continuationWidget && !continuationPermits.hasCapacity(scope);
                         const transport = isPermitCapacityExhausted ? "unavailable" : continuationTransport;
                         const attempt = current.goal?.inFlightDispatch;
-                        const unclaimableDispatchId =
-                            mode === "user_confirmed" &&
-                            continuationWidget &&
-                            attempt?.status === "pending" &&
-                            !continuationPermits.hasUnclaimed(scope, attempt.dispatchId, attempt.revision)
-                                ? attempt.dispatchId
-                                : undefined;
+                        const unclaimableDispatchId = findUnclaimableDispatchId(
+                            mode,
+                            continuationWidget,
+                            attempt,
+                            scope,
+                            continuationPermits
+                        );
                         const outcome = options.control.goals.beginContinuationDispatch(scope, {
                             mode,
                             expectedRevision,

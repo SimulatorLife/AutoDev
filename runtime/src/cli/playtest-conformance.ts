@@ -196,10 +196,11 @@ export async function runPlaytestConformance(checkoutRoot: string, options: Conf
             input: clientToHost,
             output: hostToClient
         });
-        const closingLateHost = startingHost.then(async (started) => {
+        const closingLateHost = (async () => {
+            const started = await startingHost;
             if (isAbandonedHostStart) await started.close();
             return started;
-        });
+        })();
         host = await beforeDeadline(closingLateHost, deadline, "loading the game entry");
     } catch (error) {
         isAbandonedHostStart = true;

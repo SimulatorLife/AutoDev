@@ -542,13 +542,7 @@ function partitionParticipantCandidates(
         throw new TypeError("Existing preference responses contain duplicate active participants.");
     }
 
-    const grouped = new Map<string, Candidate[]>();
-    for (const candidate of candidates) {
-        const participantId = candidate.response.pseudonymousParticipantId;
-        const group = grouped.get(participantId) ?? [];
-        group.push(candidate);
-        grouped.set(participantId, group);
-    }
+    const grouped = Map.groupBy(candidates, (candidate) => candidate.response.pseudonymousParticipantId);
     const quarantined: HumanStudyPreferenceDuplicateQuarantine[] = [];
     const quarantinedResponses: HumanStudyPreferenceResponse[] = [];
     const accepted: HumanStudyPreferenceResponse[] = [];

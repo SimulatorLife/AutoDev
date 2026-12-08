@@ -31,6 +31,14 @@ const DEVELOPMENT_DIRECTORIES = ["Desktop", "Developer", "Documents", "Projects"
 const MAX_SCAN_ENTRIES = 512;
 const MAX_PROJECTS = 128;
 const STANDING_ROOTS_FILE = "external-workspace-roots.json";
+/**
+The order project paths are reported in.
+*/
+const PATH_COLLATOR = new Intl.Collator();
+/**
+An owner/repository identifier, as opposed to a bare project name.
+*/
+const OWNER_REPOSITORY_PATTERN = /^[^/\s\\]+\/[^/\s\\]+$/u;
 const rootsSchema = z
     .object({
         version: z.literal(1),
@@ -86,7 +94,7 @@ function directories(parent: string, budget: { remaining: number }): string[] {
     } catch {
         // Unreadable locations are not eligible for discovery.
     }
-    return result.sort((a, b) => a.localeCompare(b));
+    return result.sort((a, b) => PATH_COLLATOR.compare(a, b));
 }
 
 export function createExternalProjectPolicy(context: ExternalProjectPolicyContext) {
@@ -126,10 +134,12 @@ export function createExternalProjectPolicy(context: ExternalProjectPolicyContex
         const legacyRoots = raw ? rootsSchema.parse(JSON.parse(raw)).roots : [];
         const defaults = includeDefaults ? DEVELOPMENT_DIRECTORIES.map((name) => path.join(home, name)) : [];
         const candidates = Array.from(new Set([...defaults, ...consumerRoots, ...legacyRoots]));
-        return candidates.flatMap((configured) => {
-            const physical = admittedDirectory(configured);
-            return physical && physical === configured ? [physical] : [];
-        });
+        return candidates
+            .map((configured) => {
+                const physical = admittedDirectory(configured);
+                return physical && physical === configured ? physical : null;
+            })
+            .filter((physical): physical is string => physical !== null);
     }
 
     function isEligible(workspace: string, parents: readonly string[]): boolean {
@@ -160,14 +170,17 @@ export function createExternalProjectPolicy(context: ExternalProjectPolicyContex
         if (trustedRepository) add(trustedRepository);
         for (const candidate of directories(home, budget)) add(candidate);
         // Bound the total work and never recursively crawl the host.
-        for (const parent of parents) {
+        const scanParent = (parent: string): void => {
             for (const candidate of directories(parent, budget)) {
                 add(candidate);
                 if (!projects.has(candidate)) {
                     for (const child of directories(candidate, budget)) add(child);
                 }
-                if (projects.size >= MAX_PROJECTS) break;
+                if (projects.size >= MAX_PROJECTS) return;
             }
+        };
+        for (const parent of parents) {
+            scanParent(parent);
             if (projects.size >= MAX_PROJECTS || budget.remaining <= 0) break;
         }
         const consumerEnvironment = {
@@ -189,7 +202,7 @@ export function createExternalProjectPolicy(context: ExternalProjectPolicyContex
         }
         return {
             projects: [...projects]
-                .sort((a, b) => a.localeCompare(b))
+                .sort((a, b) => PATH_COLLATOR.compare(a, b))
                 .map((workspace) => {
                     const id = registeredByPath.get(workspace) ?? readRepositoryWorkspaceId(workspace) ?? undefined;
                     return {
@@ -202,40 +215,45 @@ export function createExternalProjectPolicy(context: ExternalProjectPolicyContex
         };
     }
 
+    function resolveAbsolute(value: string, isContaining: boolean, parents: string[]): string[] {
+        let physical: string;
+        try {
+            physical = resolvePathWithExistingAncestor(value);
+        } catch {
+            throw new Error("The nominated workspace path could not be resolved.");
+        }
+        const lexical = path.resolve(value);
+        if (lexical !== physical) throw new Error("Workspace selection cannot follow a redirected path.");
+        if (!isContaining) return isEligible(lexical, parents) ? [lexical] : [];
+        const matches: string[] = [];
+        for (let candidate = lexical; ; candidate = path.dirname(candidate)) {
+            if (isEligible(candidate, parents)) matches.push(candidate);
+            if (candidate === path.dirname(candidate)) break;
+        }
+        return matches;
+    }
+
+    function resolveDiscovered(value: string, isMatchingById: boolean): string[] {
+        const discovered = discover();
+        if (!discovered.complete) {
+            throw new Error("Project discovery reached its bound; use an exact eligible workspace path.");
+        }
+        if (isMatchingById) {
+            return discovered.projects.filter(({ id }) => id?.toLowerCase() === value.toLowerCase()).map(({ workspace }) => workspace);
+        }
+        return discovered.projects.filter(({ name }) => name.toLowerCase() === value.toLowerCase()).map(({ workspace }) => workspace);
+    }
+
     function resolve(nomination: string, isContaining = false): string {
         const value = nomination.trim();
         if (!value || value.length > 4096) throw new Error("A project name or absolute workspace path is required.");
         let matches: string[] = [];
         if (path.isAbsolute(value)) {
-            const parents = developmentParents();
-            let physical: string;
-            try {
-                physical = resolvePathWithExistingAncestor(value);
-            } catch {
-                throw new Error("The nominated workspace path could not be resolved.");
-            }
-            const lexical = path.resolve(value);
-            if (lexical !== physical) throw new Error("Workspace selection cannot follow a redirected path.");
-            if (isContaining) {
-                for (let candidate = lexical; ; candidate = path.dirname(candidate)) {
-                    if (isEligible(candidate, parents)) matches.push(candidate);
-                    if (candidate === path.dirname(candidate)) break;
-                }
-            } else {
-                if (isEligible(lexical, parents)) matches = [lexical];
-            }
-        } else if (!isContaining && /^[^/\s\\]+\/[^/\s\\]+$/u.test(value)) {
-            const discovered = discover();
-            if (!discovered.complete) {
-                throw new Error("Project discovery reached its bound; use an exact eligible workspace path.");
-            }
-            matches = discovered.projects.filter(({ id }) => id?.toLowerCase() === value.toLowerCase()).map(({ workspace }) => workspace);
+            matches = resolveAbsolute(value, isContaining, developmentParents());
+        } else if (!isContaining && OWNER_REPOSITORY_PATTERN.test(value)) {
+            matches = resolveDiscovered(value, true);
         } else if (!isContaining && !value.includes("/") && !value.includes("\\")) {
-            const discovered = discover();
-            if (!discovered.complete) {
-                throw new Error("Project discovery reached its bound; use an exact eligible workspace path.");
-            }
-            matches = discovered.projects.filter(({ name }) => name.toLowerCase() === value.toLowerCase()).map(({ workspace }) => workspace);
+            matches = resolveDiscovered(value, false);
         }
         if (matches.length !== 1) {
             throw new Error(

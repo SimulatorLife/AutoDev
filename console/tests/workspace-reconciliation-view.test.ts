@@ -23,9 +23,11 @@ the list and the workspace's own page both render the Runtime's verdict
 rather than deciding one of their own.
 */
 
-function workspace(id: string): ControlApiWorkspaceRecord {
+const WORKSPACE_ID = "SimulatorLife/AutoDev";
+
+function workspace(): ControlApiWorkspaceRecord {
     return {
-        id,
+        id: WORKSPACE_ID,
         baseBranch: "main",
         enabled: true,
         agentRoles: null,
@@ -52,7 +54,7 @@ function reconciliation(convergence: "converged" | "pending" | "error" | "not-ob
 test("the workspaces list renders the Runtime's verdict on the canonical catalog", () => {
     const markup = renderToStaticMarkup(
         React.createElement(WorkspacesView, {
-            workspaces: [workspace("SimulatorLife/AutoDev")],
+            workspaces: [workspace()],
             approvals: new Map(),
             revision: "a".repeat(64),
             catalogStatus: "valid",
@@ -67,7 +69,7 @@ test("the workspaces list renders the Runtime's verdict on the canonical catalog
 test("a catalog the runtime has not observed is not rendered as converged", () => {
     const markup = renderToStaticMarkup(
         React.createElement(WorkspacesView, {
-            workspaces: [workspace("SimulatorLife/AutoDev")],
+            workspaces: [workspace()],
             approvals: new Map(),
             revision: "a".repeat(64),
             catalogStatus: "valid",
@@ -82,7 +84,7 @@ test("a catalog the runtime has not observed is not rendered as converged", () =
 test("the workspace's own page renders the same verdict as the list", () => {
     const markup = renderToStaticMarkup(
         React.createElement(WorkspaceDetailView, {
-            workspace: workspace("SimulatorLife/AutoDev"),
+            workspace: workspace(),
             approval: null,
             revision: "a".repeat(64),
             catalogStatus: "valid",
@@ -97,7 +99,7 @@ test("the workspace's own page renders the same verdict as the list", () => {
 test("a surface with no reconciliation renders no panel rather than an empty one", () => {
     const markup = renderToStaticMarkup(
         React.createElement(WorkspacesView, {
-            workspaces: [workspace("SimulatorLife/AutoDev")],
+            workspaces: [workspace()],
             approvals: new Map(),
             revision: "a".repeat(64),
             catalogStatus: "valid"

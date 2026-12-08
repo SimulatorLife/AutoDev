@@ -19,6 +19,7 @@ capabilities are reported as unsupported rather than quietly absent, and a
 failed call is thrown rather than dressed up as a decision.
 */
 import { createHash, randomUUID } from "node:crypto";
+import type { Stats } from "node:fs";
 import { mkdir, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
@@ -140,6 +141,28 @@ const PROVIDER_RETRY_POLICY = retry(
     { maxAttempts: MAX_PROVIDER_ATTEMPTS - 1, backoff: new ConstantBackoff(0) }
 );
 const REASON_CODE_PATTERN = /^[a-z][a-z0-9._-]{0,63}$/u;
+
+/**
+The stats of a path, or null when the path cannot be read.
+*/
+async function readStatsOrNull(target: string): Promise<Stats | null> {
+    try {
+        return await stat(target);
+    } catch {
+        return null;
+    }
+}
+
+/**
+Run a cleanup whose failure must not fail the operation it follows.
+*/
+async function ignoreFailure(operation: () => Promise<unknown> | undefined): Promise<void> {
+    try {
+        await operation();
+    } catch {
+        // The operation the cleanup follows already decided the outcome.
+    }
+}
 
 /**
 The directory the upstream `qev serve --image-root` was started with.
@@ -732,7 +755,7 @@ export class OneJevLocalVisualPolicy implements PlaytestVisualPolicy {
         if (root === null) {
             throw new OneJevLocalPolicyError("onejev-image-root-unavailable", "The local OneJev server's image root is not configured.");
         }
-        const stats = await stat(root).catch(() => null);
+        const stats = await readStatsOrNull(root);
         if (stats === null || !stats.isDirectory()) {
             throw new OneJevLocalPolicyError("onejev-image-root-unavailable", "The local OneJev server's image root is not a directory.");
         }
@@ -742,7 +765,7 @@ export class OneJevLocalVisualPolicy implements PlaytestVisualPolicy {
             await writeFile(absolute, request.frameBytes);
         } catch (error) {
             // A half-written frame would be read by the upstream as the screen.
-            await rm(absolute, { force: true }).catch(() => undefined);
+            await ignoreFailure(() => rm(absolute, { force: true }));
             throw error;
         }
     }
@@ -758,7 +781,7 @@ export class OneJevLocalVisualPolicy implements PlaytestVisualPolicy {
         if (root === null) return;
         // A frame that cannot be removed is litter in the operator's directory,
         // not a failure of the decision that already succeeded.
-        await rm(path.join(root, framePath), { force: true }).catch(() => undefined);
+        await ignoreFailure(() => rm(path.join(root, framePath), { force: true }));
     }
 
     private buildRequestBody(
@@ -832,7 +855,7 @@ export class OneJevLocalVisualPolicy implements PlaytestVisualPolicy {
             // A refused response's body is never read: drain it so the connection
             // is released before a retry opens the next one.
             if (!attemptResponse.ok) {
-                await attemptResponse.body?.cancel().catch(() => undefined);
+                await ignoreFailure(() => attemptResponse.body?.cancel());
             }
             return attemptResponse;
         });

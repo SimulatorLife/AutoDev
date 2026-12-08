@@ -263,13 +263,11 @@ export function resolvePlaytestAdapterBinding(value: unknown): PlaytestBindingRe
     const rawBindings = value.bindings as Record<string, PlaytestBindingReference>;
     const gaps = PLAYTESTS_REQUIRED_BINDINGS.flatMap((method) =>
         rawBindings[method] === undefined
-            ? [
-                  {
-                      kind: "missing-required" as const,
-                      method,
-                      message: `The game has no declared ${method} binding; AutoDev will not supply a default for it.`
-                  }
-              ]
+            ? {
+                  kind: "missing-required" as const,
+                  method,
+                  message: `The game has no declared ${method} binding; AutoDev will not supply a default for it.`
+              }
             : []
     );
     const methods = Object.fromEntries(

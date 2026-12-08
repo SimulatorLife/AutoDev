@@ -873,6 +873,256 @@ export class PlaytestArtifactStore {
         ensureOwnedDirectory(safeJoin(this.root, this.workspaceId), this.root, this.fileSystem);
     }
 
+    private writeBlobIfMissing(blobFile: string, bytes: Uint8Array): void {
+        if (this.fileSystem.existsSync(blobFile)) return;
+        const blobTemporary = `${blobFile}${TMP_SUFFIX}.${mintToken(this.randomToken)}`;
+        try {
+            this.fileSystem.writeFileSync(blobTemporary, bytes, FILE_MODE);
+            this.fileSystem.chmodSync(blobTemporary, FILE_MODE);
+            // Retained rename: failed blob writes keep their partial .tmp file as evidence.
+            this.fileSystem.renameSync(blobTemporary, blobFile);
+        } catch (error) {
+            if (this.fileSystem.existsSync(blobTemporary)) {
+                // Preserve partial evidence for diagnostics; do not auto-delete.
+                try {
+                    this.fileSystem.chmodSync(blobTemporary, FILE_MODE);
+                } catch {
+                    // Ignore secondary chmod error.
+                }
+            }
+            throw error;
+        }
+    }
+
+    private writeBlobMetadata(input: {
+        readonly request: PlaytestArtifactWriteRequest;
+        readonly artifactId: string;
+        readonly sha256: string;
+        readonly now: number;
+        readonly expiresAt: number;
+    }): void {
+        const metadataFile = metadataPath(this.root, this.workspaceId, input.artifactId);
+        if (this.fileSystem.existsSync(metadataFile)) {
+            const existing = readMetadata(metadataFile, this.fileSystem);
+            assertExistingBlobCompatible(existing, input.request, this.workspaceId, input.sha256);
+            if (existing.pendingCommitId === null && input.request.pendingCommitId !== undefined) {
+                writeMetadata(metadataFile, { ...existing, pendingCommitId: input.request.pendingCommitId }, this.fileSystem);
+            }
+            return;
+        }
+        writeMetadata(
+            metadataFile,
+            {
+                artifactId: input.artifactId,
+                workspaceId: this.workspaceId,
+                kind: "blob",
+                sha256: input.sha256,
+                bytes: input.request.bytes.byteLength,
+                mediaType: input.request.mediaType,
+                lineCount: 0,
+                createdAt: input.now,
+                expiresAt: input.expiresAt,
+                pendingCommitId: input.request.pendingCommitId ?? null
+            },
+            this.fileSystem
+        );
+    }
+
+    /**
+  Verify stored size and content hash after the caller authorizes the file.
+  */
+    private readVerifiedBytes(file: string, metadata: Pick<PlaytestArtifactMetadata, "artifactId" | "bytes" | "sha256">): Uint8Array {
+        const raw = this.fileSystem.readFileSync(file);
+        const bytes = new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength);
+        if (bytes.byteLength !== metadata.bytes) {
+            throw new PlaytestArtifactIntegrityError(metadata.artifactId, metadata.sha256, `size-mismatch:${bytes.byteLength}`);
+        }
+        const actual = this.hash(bytes);
+        if (actual !== metadata.sha256) {
+            throw new PlaytestArtifactIntegrityError(metadata.artifactId, metadata.sha256, actual);
+        }
+        return bytes;
+    }
+
+    /**
+  Remove every reference whose expiresAt is at or before now, along
+  with their underlying blobs / windows when no other reference still
+  points at the same content hash. Returns a structured summary so
+  callers can report retention work without reading internal paths.
+  */
+    private collectRetainedReferences(
+        referencesDirectory: string,
+        now: number
+    ): {
+        readonly removedRefs: number;
+        readonly expiredRefs: readonly string[];
+        readonly blobHashes: ReadonlySet<string>;
+        readonly windowIds: ReadonlySet<string>;
+    } {
+        const expiredReferences: string[] = [];
+        const blobHashes = new Set<string>();
+        const windowIds = new Set<string>();
+        let removedReferences = 0;
+        const entries = this.fileSystem.readdirSync(referencesDirectory, {
+            withFileTypes: true
+        });
+        for (const entry of entries) {
+            if (!entry.isFile()) continue;
+            const metadataFile = safeJoin(referencesDirectory, entry.name);
+            let metadata: PlaytestArtifactMetadata;
+            try {
+                metadata = readMetadata(metadataFile, this.fileSystem);
+            } catch {
+                this.removeOwnedFile(metadataFile);
+                removedReferences += 1;
+                continue;
+            }
+            if (metadata.expiresAt > now) {
+                if (metadata.kind === "blob") blobHashes.add(metadata.sha256);
+                else windowIds.add(metadata.artifactId);
+                continue;
+            }
+            expiredReferences.push(metadata.artifactId);
+            this.removeOwnedFile(metadataFile);
+            removedReferences += 1;
+        }
+        return {
+            removedRefs: removedReferences,
+            expiredRefs: expiredReferences,
+            blobHashes,
+            windowIds
+        };
+    }
+
+    private removeUnreferencedBlobs(blobsDirectory: string, referencedHashes: ReadonlySet<string>): number {
+        if (!this.fileSystem.existsSync(blobsDirectory)) return 0;
+        let removed = 0;
+        const entries = this.fileSystem.readdirSync(blobsDirectory, {
+            withFileTypes: true
+        });
+        for (const entry of entries) {
+            const entryPath = safeJoin(blobsDirectory, entry.name);
+            if (!this.fileSystem.existsSync(entryPath)) continue;
+            const lstat = this.fileSystem.lstatSync(entryPath);
+            if (lstat.isFile()) {
+                if (!referencedHashes.has(entry.name)) {
+                    this.removeOwnedFile(entryPath);
+                    removed += 1;
+                }
+                continue;
+            }
+            if (!lstat.isDirectory()) continue;
+            const shardFiles = this.fileSystem.readdirSync(entryPath, {
+                withFileTypes: true
+            });
+            for (const shardFile of shardFiles) {
+                if (!shardFile.isFile() || referencedHashes.has(shardFile.name)) continue;
+                this.removeOwnedFile(safeJoin(entryPath, shardFile.name));
+                removed += 1;
+            }
+        }
+        return removed;
+    }
+
+    private removeUnreferencedWindows(windowsDirectory: string, referencedIds: ReadonlySet<string>): number {
+        if (!this.fileSystem.existsSync(windowsDirectory)) return 0;
+        let removed = 0;
+        const windows = this.fileSystem.readdirSync(windowsDirectory, {
+            withFileTypes: true
+        });
+        for (const window of windows) {
+            const fileName = window.name.endsWith(".jsonl") ? window.name.slice(0, -".jsonl".length) : null;
+            if (fileName === null || !window.isFile() || referencedIds.has(fileName)) {
+                continue;
+            }
+            this.removeOwnedFile(safeJoin(windowsDirectory, window.name));
+            removed += 1;
+        }
+        return removed;
+    }
+
+    /**
+  Authorize a reference: returns the stored metadata when the reference
+  resolves under the bound workspace, otherwise null. The reference
+  is never resolved against any other workspace; cross-workspace
+  references always return null so the caller can report
+  not-authorized without learning anything about the other workspace.
+  */
+    private authorize(reference: PlaytestArtifactReference): {
+        readonly metadata: PlaytestArtifactMetadata | null;
+    } {
+        if (!reference || typeof reference.artifactId !== "string" || reference.artifactId.length === 0) {
+            return { metadata: null };
+        }
+        let metadataFile: string;
+        try {
+            metadataFile = metadataPath(this.root, this.workspaceId, reference.artifactId);
+        } catch {
+            return { metadata: null };
+        }
+        if (!this.fileSystem.existsSync(metadataFile)) {
+            return { metadata: null };
+        }
+        let metadata: PlaytestArtifactMetadata;
+        try {
+            metadata = readMetadata(metadataFile, this.fileSystem);
+        } catch {
+            return { metadata: null };
+        }
+        if (
+            metadata.workspaceId !== this.workspaceId ||
+            metadata.artifactId !== reference.artifactId ||
+            (reference.sha256 && metadata.sha256 !== reference.sha256) ||
+            (reference.bytes !== undefined && metadata.bytes !== reference.bytes)
+        ) {
+            return { metadata: null };
+        }
+        return { metadata };
+    }
+
+    private hasOtherBlobReference(sha256: string, excludeArtifactId: string): boolean {
+        const referencesDirectory = safeJoin(this.root, this.workspaceId, "refs");
+        if (!this.fileSystem.existsSync(referencesDirectory)) return false;
+        const entries = this.fileSystem.readdirSync(referencesDirectory, {
+            withFileTypes: true
+        });
+        for (const entry of entries) {
+            if (!entry.isFile()) continue;
+            const metadataFile = safeJoin(referencesDirectory, entry.name);
+            let metadata: PlaytestArtifactMetadata;
+            try {
+                metadata = readMetadata(metadataFile, this.fileSystem);
+            } catch {
+                continue;
+            }
+            if (metadata.artifactId !== excludeArtifactId && metadata.kind === "blob" && metadata.sha256 === sha256) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private removeOwnedFile(target: string): void {
+        if (!isPathWithin(appendSeparator(this.root), target)) {
+            throw new PlaytestArtifactConfigError(`Refusing to remove path ${target} outside the canonical root.`);
+        }
+        if (!this.fileSystem.existsSync(target)) return;
+        const lstat = this.fileSystem.lstatSync(target);
+        if (lstat.isSymbolicLink()) {
+            // A symbolic link under the root is never a managed artifact and
+            // must never be unlinked via the artifact store API.
+            return;
+        }
+        try {
+            this.fileSystem.unlinkSync(target);
+        } catch (error) {
+            this.fileSystem.rmSync(target, { force: true });
+            if (this.fileSystem.existsSync(target)) {
+                throw error;
+            }
+        }
+    }
+
     /**
   Returns the canonical, real-path root the store was bound to.
   */
@@ -980,61 +1230,6 @@ export class PlaytestArtifactStore {
         }
         writeMetadata(metadataPath(this.root, this.workspaceId, reference.artifactId), { ...auth.metadata, pendingCommitId: null }, this.fileSystem);
         return true;
-    }
-
-    private writeBlobIfMissing(blobFile: string, bytes: Uint8Array): void {
-        if (this.fileSystem.existsSync(blobFile)) return;
-        const blobTemporary = `${blobFile}${TMP_SUFFIX}.${mintToken(this.randomToken)}`;
-        try {
-            this.fileSystem.writeFileSync(blobTemporary, bytes, FILE_MODE);
-            this.fileSystem.chmodSync(blobTemporary, FILE_MODE);
-            // Retained rename: failed blob writes keep their partial .tmp file as evidence.
-            this.fileSystem.renameSync(blobTemporary, blobFile);
-        } catch (error) {
-            if (this.fileSystem.existsSync(blobTemporary)) {
-                // Preserve partial evidence for diagnostics; do not auto-delete.
-                try {
-                    this.fileSystem.chmodSync(blobTemporary, FILE_MODE);
-                } catch {
-                    // Ignore secondary chmod error.
-                }
-            }
-            throw error;
-        }
-    }
-
-    private writeBlobMetadata(input: {
-        readonly request: PlaytestArtifactWriteRequest;
-        readonly artifactId: string;
-        readonly sha256: string;
-        readonly now: number;
-        readonly expiresAt: number;
-    }): void {
-        const metadataFile = metadataPath(this.root, this.workspaceId, input.artifactId);
-        if (this.fileSystem.existsSync(metadataFile)) {
-            const existing = readMetadata(metadataFile, this.fileSystem);
-            assertExistingBlobCompatible(existing, input.request, this.workspaceId, input.sha256);
-            if (existing.pendingCommitId === null && input.request.pendingCommitId !== undefined) {
-                writeMetadata(metadataFile, { ...existing, pendingCommitId: input.request.pendingCommitId }, this.fileSystem);
-            }
-            return;
-        }
-        writeMetadata(
-            metadataFile,
-            {
-                artifactId: input.artifactId,
-                workspaceId: this.workspaceId,
-                kind: "blob",
-                sha256: input.sha256,
-                bytes: input.request.bytes.byteLength,
-                mediaType: input.request.mediaType,
-                lineCount: 0,
-                createdAt: input.now,
-                expiresAt: input.expiresAt,
-                pendingCommitId: input.request.pendingCommitId ?? null
-            },
-            this.fileSystem
-        );
     }
 
     /**
@@ -1172,22 +1367,6 @@ export class PlaytestArtifactStore {
     }
 
     /**
-  Verify stored size and content hash after the caller authorizes the file.
-  */
-    private readVerifiedBytes(file: string, metadata: Pick<PlaytestArtifactMetadata, "artifactId" | "bytes" | "sha256">): Uint8Array {
-        const raw = this.fileSystem.readFileSync(file);
-        const bytes = new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength);
-        if (bytes.byteLength !== metadata.bytes) {
-            throw new PlaytestArtifactIntegrityError(metadata.artifactId, metadata.sha256, `size-mismatch:${bytes.byteLength}`);
-        }
-        const actual = this.hash(bytes);
-        if (actual !== metadata.sha256) {
-            throw new PlaytestArtifactIntegrityError(metadata.artifactId, metadata.sha256, actual);
-        }
-        return bytes;
-    }
-
-    /**
   Read a blob artifact and verify its content hash. Throws when the
   reference is not authorized for the bound workspace, when the
   artifact has expired, or when the on-disk bytes do not match the
@@ -1258,103 +1437,6 @@ export class PlaytestArtifactStore {
     }
 
     /**
-  Remove every reference whose expiresAt is at or before now, along
-  with their underlying blobs / windows when no other reference still
-  points at the same content hash. Returns a structured summary so
-  callers can report retention work without reading internal paths.
-  */
-    private collectRetainedReferences(
-        referencesDirectory: string,
-        now: number
-    ): {
-        readonly removedRefs: number;
-        readonly expiredRefs: readonly string[];
-        readonly blobHashes: ReadonlySet<string>;
-        readonly windowIds: ReadonlySet<string>;
-    } {
-        const expiredReferences: string[] = [];
-        const blobHashes = new Set<string>();
-        const windowIds = new Set<string>();
-        let removedReferences = 0;
-        const entries = this.fileSystem.readdirSync(referencesDirectory, {
-            withFileTypes: true
-        });
-        for (const entry of entries) {
-            if (!entry.isFile()) continue;
-            const metadataFile = safeJoin(referencesDirectory, entry.name);
-            let metadata: PlaytestArtifactMetadata;
-            try {
-                metadata = readMetadata(metadataFile, this.fileSystem);
-            } catch {
-                this.removeOwnedFile(metadataFile);
-                removedReferences += 1;
-                continue;
-            }
-            if (metadata.expiresAt > now) {
-                if (metadata.kind === "blob") blobHashes.add(metadata.sha256);
-                else windowIds.add(metadata.artifactId);
-                continue;
-            }
-            expiredReferences.push(metadata.artifactId);
-            this.removeOwnedFile(metadataFile);
-            removedReferences += 1;
-        }
-        return {
-            removedRefs: removedReferences,
-            expiredRefs: expiredReferences,
-            blobHashes,
-            windowIds
-        };
-    }
-
-    private removeUnreferencedBlobs(blobsDirectory: string, referencedHashes: ReadonlySet<string>): number {
-        if (!this.fileSystem.existsSync(blobsDirectory)) return 0;
-        let removed = 0;
-        const entries = this.fileSystem.readdirSync(blobsDirectory, {
-            withFileTypes: true
-        });
-        for (const entry of entries) {
-            const entryPath = safeJoin(blobsDirectory, entry.name);
-            if (!this.fileSystem.existsSync(entryPath)) continue;
-            const lstat = this.fileSystem.lstatSync(entryPath);
-            if (lstat.isFile()) {
-                if (!referencedHashes.has(entry.name)) {
-                    this.removeOwnedFile(entryPath);
-                    removed += 1;
-                }
-                continue;
-            }
-            if (!lstat.isDirectory()) continue;
-            const shardFiles = this.fileSystem.readdirSync(entryPath, {
-                withFileTypes: true
-            });
-            for (const shardFile of shardFiles) {
-                if (!shardFile.isFile() || referencedHashes.has(shardFile.name)) continue;
-                this.removeOwnedFile(safeJoin(entryPath, shardFile.name));
-                removed += 1;
-            }
-        }
-        return removed;
-    }
-
-    private removeUnreferencedWindows(windowsDirectory: string, referencedIds: ReadonlySet<string>): number {
-        if (!this.fileSystem.existsSync(windowsDirectory)) return 0;
-        let removed = 0;
-        const windows = this.fileSystem.readdirSync(windowsDirectory, {
-            withFileTypes: true
-        });
-        for (const window of windows) {
-            const fileName = window.name.endsWith(".jsonl") ? window.name.slice(0, -".jsonl".length) : null;
-            if (fileName === null || !window.isFile() || referencedIds.has(fileName)) {
-                continue;
-            }
-            this.removeOwnedFile(safeJoin(windowsDirectory, window.name));
-            removed += 1;
-        }
-        return removed;
-    }
-
-    /**
   Remove expired references and garbage-collect unreferenced content while
   preserving active content-addressed blobs shared by multiple references.
   */
@@ -1406,88 +1488,6 @@ export class PlaytestArtifactStore {
             removed: true,
             reason: priorState
         };
-    }
-
-    /**
-  Authorize a reference: returns the stored metadata when the reference
-  resolves under the bound workspace, otherwise null. The reference
-  is never resolved against any other workspace; cross-workspace
-  references always return null so the caller can report
-  not-authorized without learning anything about the other workspace.
-  */
-    private authorize(reference: PlaytestArtifactReference): {
-        readonly metadata: PlaytestArtifactMetadata | null;
-    } {
-        if (!reference || typeof reference.artifactId !== "string" || reference.artifactId.length === 0) {
-            return { metadata: null };
-        }
-        let metadataFile: string;
-        try {
-            metadataFile = metadataPath(this.root, this.workspaceId, reference.artifactId);
-        } catch {
-            return { metadata: null };
-        }
-        if (!this.fileSystem.existsSync(metadataFile)) {
-            return { metadata: null };
-        }
-        let metadata: PlaytestArtifactMetadata;
-        try {
-            metadata = readMetadata(metadataFile, this.fileSystem);
-        } catch {
-            return { metadata: null };
-        }
-        if (
-            metadata.workspaceId !== this.workspaceId ||
-            metadata.artifactId !== reference.artifactId ||
-            (reference.sha256 && metadata.sha256 !== reference.sha256) ||
-            (reference.bytes !== undefined && metadata.bytes !== reference.bytes)
-        ) {
-            return { metadata: null };
-        }
-        return { metadata };
-    }
-
-    private hasOtherBlobReference(sha256: string, excludeArtifactId: string): boolean {
-        const referencesDirectory = safeJoin(this.root, this.workspaceId, "refs");
-        if (!this.fileSystem.existsSync(referencesDirectory)) return false;
-        const entries = this.fileSystem.readdirSync(referencesDirectory, {
-            withFileTypes: true
-        });
-        for (const entry of entries) {
-            if (!entry.isFile()) continue;
-            const metadataFile = safeJoin(referencesDirectory, entry.name);
-            let metadata: PlaytestArtifactMetadata;
-            try {
-                metadata = readMetadata(metadataFile, this.fileSystem);
-            } catch {
-                continue;
-            }
-            if (metadata.artifactId !== excludeArtifactId && metadata.kind === "blob" && metadata.sha256 === sha256) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private removeOwnedFile(target: string): void {
-        if (!isPathWithin(appendSeparator(this.root), target)) {
-            throw new PlaytestArtifactConfigError(`Refusing to remove path ${target} outside the canonical root.`);
-        }
-        if (!this.fileSystem.existsSync(target)) return;
-        const lstat = this.fileSystem.lstatSync(target);
-        if (lstat.isSymbolicLink()) {
-            // A symbolic link under the root is never a managed artifact and
-            // must never be unlinked via the artifact store API.
-            return;
-        }
-        try {
-            this.fileSystem.unlinkSync(target);
-        } catch (error) {
-            this.fileSystem.rmSync(target, { force: true });
-            if (this.fileSystem.existsSync(target)) {
-                throw error;
-            }
-        }
     }
 }
 

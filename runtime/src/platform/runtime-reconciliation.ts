@@ -57,11 +57,15 @@ function isKind(value: string | undefined): value is ReconciliationKind {
     return value !== undefined && RECONCILIATION_KINDS.has(value);
 }
 
-if (isEntryPoint(import.meta.url)) {
+function runEntryPoint(): void {
     try {
         process.exitCode = cli(process.argv.slice(2));
     } catch (error) {
         writeErrorLine(`runtime-reconciliation: ${errorMessage(error)}`);
         process.exitCode = 1;
     }
+}
+
+if (isEntryPoint(import.meta.url)) {
+    runEntryPoint();
 }

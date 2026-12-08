@@ -92,11 +92,16 @@ function readChild(value: unknown, key: string): ChildValue {
 }
 
 function leafFieldPath(tree: PathNode, currentPath: string): string {
-    if (tree.terminal || tree.children.size === 0) return currentPath;
-    const firstEntry = tree.children.entries().next().value;
-    if (!firstEntry) return currentPath;
-    const [key, child] = firstEntry;
-    return leafFieldPath(child, currentPath ? `${currentPath}.${key}` : key);
+    let node = tree;
+    let path = currentPath;
+    while (!node.terminal && node.children.size > 0) {
+        const firstEntry = node.children.entries().next().value;
+        if (!firstEntry) return path;
+        const [key, child] = firstEntry;
+        path = path ? `${path}.${key}` : key;
+        node = child;
+    }
+    return path;
 }
 
 function projectNode(value: unknown, tree: PathNode, path: string): PlaytestJsonValue {
@@ -106,7 +111,7 @@ function projectNode(value: unknown, tree: PathNode, path: string): PlaytestJson
     }
     if (Array.isArray(value)) {
         const indices = Array.from(tree.children.keys(), Number);
-        const output = Array.from({ length: Math.max(...indices) + 1 }).fill(null) as PlaytestJsonValue[];
+        const output = Array.from({ length: Math.max(...indices) + 1 }, (_value) => null) as PlaytestJsonValue[];
         for (const [key, childTree] of tree.children) {
             const child = readChild(value, key);
             if (!child.found) {

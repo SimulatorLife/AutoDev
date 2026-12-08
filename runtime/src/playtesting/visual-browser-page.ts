@@ -87,7 +87,7 @@ export function hasPageRenderedInBrowser(): Promise<boolean> {
             // counts the text of hidden descendants too, and a booting page is full
             // of markup that is not on the screen.
             // eslint-disable-next-line unicorn/prefer-dom-node-text-content -- textContent is the hidden text, which is exactly what this must not count
-            if ((document.body?.innerText ?? "").trim().length > 0) {
+            if ((globalThis.document?.body?.innerText ?? "").trim().length > 0) {
                 resolve(true);
                 return;
             }
@@ -209,8 +209,10 @@ export function pageReadInBrowser<Role extends string>(input: PageReadInput<Role
             if (text) return text.slice(0, 512);
         }
         if ("labels" in element) {
-            const labels = Array.from((element as HTMLInputElement).labels ?? [])
-                .map((label) => label.textContent ?? "")
+            const labels = Array.from(
+                (element as HTMLInputElement).labels ?? [],
+                (label) => label.textContent ?? ""
+            )
                 .join(" ")
                 .trim();
             if (labels) return labels.slice(0, 512);
@@ -295,7 +297,8 @@ export function pageReadInBrowser<Role extends string>(input: PageReadInput<Role
         readonly loading: boolean;
     } => {
         const element = document.querySelector('[role="progressbar"],progress');
-        const isBusy = document.body?.getAttribute("aria-busy") === "true" || document.documentElement?.getAttribute("aria-busy") === "true";
+        const isBusy =
+            globalThis.document?.body?.getAttribute("aria-busy") === "true" || globalThis.document?.documentElement?.getAttribute("aria-busy") === "true";
         if (element === null) {
             return { progress: null, loading: isBusy };
         }

@@ -246,6 +246,38 @@ function sumObserved(
     return isObservedAny ? total : null;
 }
 
+/**
+The cards that count what the Runtime observed rather than what the catalogue
+declares.
+
+A total the Runtime has not observed is not a zero: it says the evidence is
+absent, so the card shows the unobserved label until the evidence arrives.
+*/
+function observedStatCards(
+    isObserved: boolean,
+    exposure: number | null,
+    use: number | null,
+    failures: number | null
+): readonly React.JSX.Element[] {
+    return [
+        React.createElement(StatCard, {
+            title: "Observed Exposure",
+            value: exposure !== null && isObserved ? exposure : NOT_OBSERVED_LABEL,
+            subtitle: exposure !== null && isObserved ? "times a skill was exposed to an agent" : "Awaiting OTel evidence"
+        }),
+        React.createElement(StatCard, {
+            title: "Usage Evidence",
+            value: use !== null && isObserved ? use : NOT_OBSERVED_LABEL,
+            subtitle: use !== null && isObserved ? "times a skill was used" : "Awaiting OTel evidence"
+        }),
+        React.createElement(StatCard, {
+            title: "Observed Failures",
+            value: failures !== null && isObserved ? failures : NOT_OBSERVED_LABEL,
+            subtitle: failures !== null && isObserved ? "times a skill operation failed" : "Awaiting OTel evidence"
+        })
+    ];
+}
+
 export function SkillsView({
     skills,
     eligibility,
@@ -463,21 +495,7 @@ export function SkillsView({
                     subtitle: `of ${skills.length} in the catalog`
                 })
             }),
-            React.createElement(StatCard, {
-                title: "Observed Exposure",
-                value: observedExposureTotal !== null && telemetry.observed ? observedExposureTotal : NOT_OBSERVED_LABEL,
-                subtitle: observedExposureTotal !== null && telemetry.observed ? "times a skill was exposed to an agent" : "Awaiting OTel evidence"
-            }),
-            React.createElement(StatCard, {
-                title: "Usage Evidence",
-                value: observedUseTotal !== null && telemetry.observed ? observedUseTotal : NOT_OBSERVED_LABEL,
-                subtitle: observedUseTotal !== null && telemetry.observed ? "times a skill was used" : "Awaiting OTel evidence"
-            }),
-            React.createElement(StatCard, {
-                title: "Observed Failures",
-                value: observedErrorTotal !== null && telemetry.observed ? observedErrorTotal : NOT_OBSERVED_LABEL,
-                subtitle: observedErrorTotal !== null && telemetry.observed ? "times a skill operation failed" : "Awaiting OTel evidence"
-            })
+            ...observedStatCards(telemetry.observed, observedExposureTotal, observedUseTotal, observedErrorTotal)
         ),
         unresolvedAssignmentsSection(unresolvedAssignments),
         React.createElement(

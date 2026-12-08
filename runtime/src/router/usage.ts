@@ -428,8 +428,11 @@ export function restoreUsageBucket(target: UsageBucket, saved: Record<string, un
 }
 
 export function usageBucket(collection: Record<string, UsageBucket>, key: string): UsageBucket {
-    if (!collection[key]) collection[key] = emptyUsageBucket();
-    return collection[key];
+    const existing = collection[key];
+    if (existing !== undefined) return existing;
+    const created = emptyUsageBucket();
+    collection[key] = created;
+    return created;
 }
 
 function mergeUsageBucketInto(target: UsageBucket, source: UsageBucket): void {
@@ -502,8 +505,10 @@ function normalizeWorkspaceBucket(bucket: WorkspaceUsageBucket, cwd: string | nu
 }
 
 export function workspaceBucket(collection: Record<string, WorkspaceUsageBucket>, key: string, cwd: string | null = null): WorkspaceUsageBucket {
-    if (!collection[key]) collection[key] = createWorkspaceBucket(cwd);
-    return normalizeWorkspaceBucket(collection[key], cwd);
+    const existing = collection[key];
+    const bucket = existing === undefined ? createWorkspaceBucket(cwd) : existing;
+    if (existing === undefined) collection[key] = bucket;
+    return normalizeWorkspaceBucket(bucket, cwd);
 }
 
 export function workspaceSkillBucket(wsBucket: WorkspaceUsageBucket, skillName: string): WorkspaceSkill {
@@ -529,7 +534,7 @@ export function workspaceDimensionBuckets(
     { role, provider, model }: { role?: string | null; provider: string; model: string }
 ): UsageBucket[] {
     return [
-        usageBucket(bucket.byRole, role ? role : "unattributed"),
+        usageBucket(bucket.byRole, role || "unattributed"),
         usageBucket(bucket.byModel, `${provider}/${model}`),
         usageBucket(bucket.byProvider, provider)
     ];
@@ -607,7 +612,7 @@ function addMissingLiveSnapshotKeys(
     extraFilter: Record<string, unknown>
 ): void {
     for (const key of keys) {
-        if (result[key]) continue;
+        if (Object.hasOwn(result, key)) continue;
         const active = projection.allLiveAgents.filter((agent) => doesMatchProjectedAgent(agent, dimension, key, extraFilter)).length;
         if (active > 0 || (dimension === "role" && key === "orchestrator")) {
             result[key] = { ...emptyUsageBucket(), active, averageDurationMs: 0 };
@@ -638,21 +643,30 @@ function withoutWorkspaceTransientFields(bucket: WorkspaceUsageBucket): Omit<Wor
 }
 
 export class UsageTracker {
-    readonly roleNames: readonly string[];
-    activityTracker: AgentActivityTracker | null;
-    readonly usageTelemetry: UsageTelemetryState;
-    readonly inFlightUsage: Map<string, { startedAt: number; buckets: UsageBucket[] }>;
     // Ephemeral per-agent (per-thread) cumulative usage, keyed by subject.
     // Not part of usageTelemetry, never persisted, and pruned to the live
     // subject set whenever activeUsageSnapshot() is called.
     private readonly activeUsageBySubject: Map<string, SubjectUsageAccumulator>;
+
     // First observed client surface per validated session ID. Bounded, oldest first.
     private readonly sessionClientSurfaces: Map<string, ClientSurface>;
-    readonly workspaceIdRegistry: Map<string, string>;
-    readonly workspaceIdConflicts: Set<string>;
-    readonly attributionDiagnostics: AttributionDiagnostics;
+
     // Recent skill-read identities, oldest first, so a retried post is one read.
     private readonly skillReadIds = new Set<string>();
+
+    readonly roleNames: readonly string[];
+
+    activityTracker: AgentActivityTracker | null;
+
+    readonly usageTelemetry: UsageTelemetryState;
+
+    readonly inFlightUsage: Map<string, { startedAt: number; buckets: UsageBucket[] }>;
+
+    readonly workspaceIdRegistry: Map<string, string>;
+
+    readonly workspaceIdConflicts: Set<string>;
+
+    readonly attributionDiagnostics: AttributionDiagnostics;
 
     constructor(options: UsageTrackerOptions = {}) {
         this.roleNames = options.roleNames ?? declaredDelegatedRoleNames();
@@ -679,6 +693,211 @@ export class UsageTracker {
             },
             unknownWorkspaceIds: new Set()
         };
+    }
+
+    private collectUsageBuckets({
+        role,
+        provider,
+        model,
+        workspace,
+        origin: originOverride,
+        subject = null
+    }: {
+        role: RecordUsageEventParameters["role"];
+        provider: RecordUsageEventParameters["provider"];
+        model: RecordUsageEventParameters["model"];
+        workspace: RecordUsageEventParameters["workspace"];
+        origin: RecordUsageEventParameters["origin"];
+        subject?: RecordUsageEventParameters["subject"];
+    }): UsageBucket[] {
+        const workspaceContext = typeof workspace === "string" ? { key: workspace, cwd: null } : workspace;
+        const origin = originOverride ?? usageOrigin(role);
+        const roleKey = role ?? (origin === "orchestrator" ? "orchestrator" : "unattributed");
+        const modelKey = `${provider}/${model}`;
+        const buckets: UsageBucket[] = [
+            this.usageTelemetry.totals,
+            usageBucket(this.usageTelemetry.byRole, roleKey),
+            usageBucket(this.usageTelemetry.byModel, modelKey),
+            usageBucket(this.usageTelemetry.byOrigin, origin)
+        ];
+        if (subject) {
+            const activeSnapshot = this.subjectUsageSnapshot(subject);
+            buckets.push(
+                activeSnapshot.totals,
+                usageBucket(activeSnapshot.byRole, roleKey),
+                usageBucket(activeSnapshot.byModel, modelKey),
+                usageBucket(activeSnapshot.byOrigin, origin)
+            );
+            if (workspaceContext?.key) {
+                const workspaceAccumulator = this.subjectWorkspaceAccumulator(activeSnapshot, workspaceContext.key, workspaceContext.cwd ?? null);
+                buckets.push(
+                    workspaceAccumulator.bucket,
+                    usageBucket(workspaceAccumulator.byRole, roleKey),
+                    usageBucket(workspaceAccumulator.byModel, modelKey)
+                );
+            }
+        }
+        if (!workspaceContext?.key) return buckets;
+        if (workspaceContext.workspace_id) {
+            this.registerWorkspaceId(workspaceContext.workspace_id, workspaceContext.key);
+        }
+        const workspaceUsage = workspaceBucket(this.usageTelemetry.byWorkspace, workspaceContext.key, workspaceContext.cwd);
+        buckets.push(
+            workspaceUsage,
+            ...workspaceDimensionBuckets(workspaceUsage, {
+                role: role ?? (origin === "orchestrator" ? "orchestrator" : null),
+                provider,
+                model
+            })
+        );
+        return buckets;
+    }
+
+    private subjectUsageSnapshot(subject: string): SubjectUsageAccumulator {
+        let snapshot = this.activeUsageBySubject.get(subject);
+        if (snapshot) {
+            // Keep recently active subjects at the end of the bounded map so that
+            // older inactive identities are the first to leave if no status polls
+            // are available to prune them.
+            this.activeUsageBySubject.delete(subject);
+        } else {
+            while (this.activeUsageBySubject.size >= MAX_ACTIVE_USAGE_SUBJECTS) {
+                const oldest = this.activeUsageBySubject.keys().next().value;
+                if (oldest === undefined) break;
+                this.activeUsageBySubject.delete(oldest);
+            }
+            snapshot = {
+                totals: emptyUsageBucket(),
+                byRole: {},
+                byModel: {},
+                byOrigin: {},
+                byWorkspace: {},
+                skillUses: 0,
+                bySkill: new Map()
+            };
+        }
+        this.activeUsageBySubject.set(subject, snapshot);
+        return snapshot;
+    }
+
+    private subjectWorkspaceAccumulator(snapshot: SubjectUsageAccumulator, key: string, cwd: string | null): SubjectWorkspaceAccumulator {
+        let workspaceAccumulator = snapshot.byWorkspace[key];
+        if (!workspaceAccumulator) {
+            workspaceAccumulator = {
+                bucket: emptyUsageBucket(),
+                cwd,
+                byRole: {},
+                byModel: {},
+                skillUses: 0,
+                bySkill: new Map()
+            };
+            snapshot.byWorkspace[key] = workspaceAccumulator;
+        } else if (cwd && !workspaceAccumulator.cwd) {
+            workspaceAccumulator.cwd = cwd;
+        }
+        return workspaceAccumulator;
+    }
+
+    private recordSelectedPhase(key: string, buckets: UsageBucket[], timestamp: string): void {
+        this.inFlightUsage.set(key, { startedAt: Date.now(), buckets });
+        for (const bucket of buckets) {
+            bucket.attempts += 1;
+            bucket.lastUsedAt = timestamp;
+        }
+    }
+
+    private recordSkippedPhase(buckets: UsageBucket[]): void {
+        for (const bucket of buckets) bucket.skipped += 1;
+    }
+
+    private recordResultPhase({
+        key,
+        buckets,
+        outcome,
+        elapsedMs,
+        toolCalls,
+        timestamp,
+        failureClass,
+        status
+    }: {
+        key: string;
+        buckets: UsageBucket[];
+        outcome: RecordUsageEventParameters["outcome"];
+        elapsedMs: RecordUsageEventParameters["elapsedMs"];
+        toolCalls: number;
+        timestamp: string;
+        failureClass: RecordUsageEventParameters["failureClass"];
+        status: RecordUsageEventParameters["status"];
+    }): void {
+        const active = this.inFlightUsage.get(key);
+        const duration = this.resolveUsageDuration(elapsedMs, active);
+        const resultBuckets = active?.buckets ?? buckets;
+        for (const bucket of resultBuckets) {
+            this.applyUsageResultToBucket({
+                bucket,
+                outcome,
+                duration,
+                toolCalls,
+                timestamp,
+                failureClass,
+                status
+            });
+        }
+        this.inFlightUsage.delete(key);
+    }
+
+    private resolveUsageDuration(
+        elapsedMs: RecordUsageEventParameters["elapsedMs"],
+        active: { startedAt: number; buckets: UsageBucket[] } | undefined
+    ): number {
+        if (Number.isFinite(elapsedMs)) {
+            return Math.max(0, elapsedMs!);
+        }
+        if (!active) return 0;
+        return Math.max(0, Date.now() - active.startedAt);
+    }
+
+    private applyUsageResultToBucket({
+        bucket,
+        outcome,
+        duration,
+        toolCalls,
+        timestamp,
+        failureClass,
+        status
+    }: {
+        bucket: UsageBucket;
+        outcome: RecordUsageEventParameters["outcome"];
+        duration: number;
+        toolCalls: number;
+        timestamp: string;
+        failureClass: RecordUsageEventParameters["failureClass"];
+        status: RecordUsageEventParameters["status"];
+    }): void {
+        if (outcome === "success") bucket.successes += 1;
+        else bucket.failures += 1;
+        bucket.durationMs += duration;
+        bucket.maxDurationMs = Math.max(bucket.maxDurationMs, duration);
+        bucket.toolCalls += Number.isSafeInteger(toolCalls) && toolCalls > 0 ? toolCalls : 0;
+        if (outcome !== "success") {
+            bucket.lastFailure = {
+                timestamp,
+                ...(failureClass !== undefined && { class: failureClass }),
+                ...(status !== undefined && { status })
+            };
+        }
+    }
+
+    /**
+  Adds an unresolvable workspace id to the bounded diagnostic ring.
+  
+  The ring is a sample of the ids the router could not attribute, kept here
+  rather than exposed as `attributionDiagnostics.unknownWorkspaceIds` so that
+  the bound and the insertion policy have one owner. A caller observing the
+  id must not have to know how many are retained to add one correctly.
+  */
+    private rememberUnknownWorkspaceId(id: string): void {
+        rememberRecentId(this.attributionDiagnostics.unknownWorkspaceIds, id, MAX_UNKNOWN_WORKSPACE_IDS);
     }
 
     setActivityTracker(tracker: AgentActivityTracker): void {
@@ -805,18 +1024,6 @@ export class UsageTracker {
         }
     }
 
-    /**
-  Adds an unresolvable workspace id to the bounded diagnostic ring.
-  
-  The ring is a sample of the ids the router could not attribute, kept here
-  rather than exposed as `attributionDiagnostics.unknownWorkspaceIds` so that
-  the bound and the insertion policy have one owner. A caller observing the
-  id must not have to know how many are retained to add one correctly.
-  */
-    private rememberUnknownWorkspaceId(id: string): void {
-        rememberRecentId(this.attributionDiagnostics.unknownWorkspaceIds, id, MAX_UNKNOWN_WORKSPACE_IDS);
-    }
-
     recordUsageEvent({
         phase,
         requestId,
@@ -863,109 +1070,6 @@ export class UsageTracker {
         });
     }
 
-    private collectUsageBuckets({
-        role,
-        provider,
-        model,
-        workspace,
-        origin: originOverride,
-        subject = null
-    }: {
-        role: RecordUsageEventParameters["role"];
-        provider: RecordUsageEventParameters["provider"];
-        model: RecordUsageEventParameters["model"];
-        workspace: RecordUsageEventParameters["workspace"];
-        origin: RecordUsageEventParameters["origin"];
-        subject?: RecordUsageEventParameters["subject"];
-    }): UsageBucket[] {
-        const workspaceContext = typeof workspace === "string" ? { key: workspace, cwd: null } : workspace;
-        const origin = originOverride ?? usageOrigin(role);
-        const roleKey = role ?? (origin === "orchestrator" ? "orchestrator" : "unattributed");
-        const modelKey = `${provider}/${model}`;
-        const buckets: UsageBucket[] = [
-            this.usageTelemetry.totals,
-            usageBucket(this.usageTelemetry.byRole, roleKey),
-            usageBucket(this.usageTelemetry.byModel, modelKey),
-            usageBucket(this.usageTelemetry.byOrigin, origin)
-        ];
-        if (subject) {
-            const activeSnapshot = this.subjectUsageSnapshot(subject);
-            buckets.push(
-                activeSnapshot.totals,
-                usageBucket(activeSnapshot.byRole, roleKey),
-                usageBucket(activeSnapshot.byModel, modelKey),
-                usageBucket(activeSnapshot.byOrigin, origin)
-            );
-            if (workspaceContext?.key) {
-                const workspaceAccumulator = this.subjectWorkspaceAccumulator(activeSnapshot, workspaceContext.key, workspaceContext.cwd ?? null);
-                buckets.push(
-                    workspaceAccumulator.bucket,
-                    usageBucket(workspaceAccumulator.byRole, roleKey),
-                    usageBucket(workspaceAccumulator.byModel, modelKey)
-                );
-            }
-        }
-        if (!workspaceContext?.key) return buckets;
-        if (workspaceContext.workspace_id) {
-            this.registerWorkspaceId(workspaceContext.workspace_id, workspaceContext.key);
-        }
-        const workspaceUsage = workspaceBucket(this.usageTelemetry.byWorkspace, workspaceContext.key, workspaceContext.cwd);
-        buckets.push(
-            workspaceUsage,
-            ...workspaceDimensionBuckets(workspaceUsage, {
-                role: role ?? (origin === "orchestrator" ? "orchestrator" : null),
-                provider,
-                model
-            })
-        );
-        return buckets;
-    }
-
-    private subjectUsageSnapshot(subject: string): SubjectUsageAccumulator {
-        let snapshot = this.activeUsageBySubject.get(subject);
-        if (snapshot) {
-            // Keep recently active subjects at the end of the bounded map so that
-            // older inactive identities are the first to leave if no status polls
-            // are available to prune them.
-            this.activeUsageBySubject.delete(subject);
-        } else {
-            while (this.activeUsageBySubject.size >= MAX_ACTIVE_USAGE_SUBJECTS) {
-                const oldest = this.activeUsageBySubject.keys().next().value;
-                if (oldest === undefined) break;
-                this.activeUsageBySubject.delete(oldest);
-            }
-            snapshot = {
-                totals: emptyUsageBucket(),
-                byRole: {},
-                byModel: {},
-                byOrigin: {},
-                byWorkspace: {},
-                skillUses: 0,
-                bySkill: new Map()
-            };
-        }
-        this.activeUsageBySubject.set(subject, snapshot);
-        return snapshot;
-    }
-
-    private subjectWorkspaceAccumulator(snapshot: SubjectUsageAccumulator, key: string, cwd: string | null): SubjectWorkspaceAccumulator {
-        let workspaceAccumulator = snapshot.byWorkspace[key];
-        if (!workspaceAccumulator) {
-            workspaceAccumulator = {
-                bucket: emptyUsageBucket(),
-                cwd,
-                byRole: {},
-                byModel: {},
-                skillUses: 0,
-                bySkill: new Map()
-            };
-            snapshot.byWorkspace[key] = workspaceAccumulator;
-        } else if (cwd && !workspaceAccumulator.cwd) {
-            workspaceAccumulator.cwd = cwd;
-        }
-        return workspaceAccumulator;
-    }
-
     /**
   Add a confirmed skill use to the exact live thread/workspace projection.
   */
@@ -991,96 +1095,6 @@ export class UsageTracker {
         const row = this.subjectWorkspaceAccumulator(snapshot, workspace.trim(), null);
         row.skillUses += count;
         row.bySkill.set(skillName, (row.bySkill.get(skillName) ?? 0) + count);
-    }
-
-    private recordSelectedPhase(key: string, buckets: UsageBucket[], timestamp: string): void {
-        this.inFlightUsage.set(key, { startedAt: Date.now(), buckets });
-        for (const bucket of buckets) {
-            bucket.attempts += 1;
-            bucket.lastUsedAt = timestamp;
-        }
-    }
-
-    private recordSkippedPhase(buckets: UsageBucket[]): void {
-        for (const bucket of buckets) bucket.skipped += 1;
-    }
-
-    private recordResultPhase({
-        key,
-        buckets,
-        outcome,
-        elapsedMs,
-        toolCalls,
-        timestamp,
-        failureClass,
-        status
-    }: {
-        key: string;
-        buckets: UsageBucket[];
-        outcome: RecordUsageEventParameters["outcome"];
-        elapsedMs: RecordUsageEventParameters["elapsedMs"];
-        toolCalls: number;
-        timestamp: string;
-        failureClass: RecordUsageEventParameters["failureClass"];
-        status: RecordUsageEventParameters["status"];
-    }): void {
-        const active = this.inFlightUsage.get(key);
-        const duration = this.resolveUsageDuration(elapsedMs, active);
-        const resultBuckets = active?.buckets ?? buckets;
-        for (const bucket of resultBuckets) {
-            this.applyUsageResultToBucket({
-                bucket,
-                outcome,
-                duration,
-                toolCalls,
-                timestamp,
-                failureClass,
-                status
-            });
-        }
-        this.inFlightUsage.delete(key);
-    }
-
-    private resolveUsageDuration(
-        elapsedMs: RecordUsageEventParameters["elapsedMs"],
-        active: { startedAt: number; buckets: UsageBucket[] } | undefined
-    ): number {
-        if (Number.isFinite(elapsedMs)) {
-            return Math.max(0, elapsedMs!);
-        }
-        if (!active) return 0;
-        return Math.max(0, Date.now() - active.startedAt);
-    }
-
-    private applyUsageResultToBucket({
-        bucket,
-        outcome,
-        duration,
-        toolCalls,
-        timestamp,
-        failureClass,
-        status
-    }: {
-        bucket: UsageBucket;
-        outcome: RecordUsageEventParameters["outcome"];
-        duration: number;
-        toolCalls: number;
-        timestamp: string;
-        failureClass: RecordUsageEventParameters["failureClass"];
-        status: RecordUsageEventParameters["status"];
-    }): void {
-        if (outcome === "success") bucket.successes += 1;
-        else bucket.failures += 1;
-        bucket.durationMs += duration;
-        bucket.maxDurationMs = Math.max(bucket.maxDurationMs, duration);
-        bucket.toolCalls += Number.isSafeInteger(toolCalls) && toolCalls > 0 ? toolCalls : 0;
-        if (outcome !== "success") {
-            bucket.lastFailure = {
-                timestamp,
-                ...(failureClass !== undefined && { class: failureClass }),
-                ...(status !== undefined && { status })
-            };
-        }
     }
 
     resetUsageTelemetry(): void {
@@ -1411,7 +1425,7 @@ export class UsageTracker {
                     }
                 ])
             ),
-            workspaceRegistry: [...this.workspaceIdRegistry.entries()]
+            workspaceRegistry: this.workspaceIdRegistry.entries().toArray()
         };
     }
 
@@ -1422,6 +1436,7 @@ export class UsageTracker {
         restoreWorkspaceSnapshots(this, savedUsage);
         restoreUsageTotals(this, savedUsage);
     }
+
 }
 
 function isValidUsageSnapshot(saved: Record<string, unknown>): boolean {
@@ -1516,14 +1531,14 @@ function restoreUsageTotals(tracker: UsageTracker, saved: Record<string, unknown
     if (isPlainRecord(saved.totals)) restoreUsageBucket(tracker.usageTelemetry.totals, saved.totals);
 }
 
-let defaultUsageTracker = new UsageTracker();
+const usageTrackerHolder: { tracker: UsageTracker } = { tracker: new UsageTracker() };
 
 export function getDefaultUsageTracker(): UsageTracker {
-    return defaultUsageTracker;
+    return usageTrackerHolder.tracker;
 }
 
 export function setDefaultUsageTracker(tracker: UsageTracker): void {
-    defaultUsageTracker = tracker;
+    usageTrackerHolder.tracker = tracker;
 }
 
 /*

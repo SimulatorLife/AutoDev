@@ -4,12 +4,20 @@ import { createServer } from "node:net";
 
 import { defineConfig, devices } from "@playwright/test";
 
-if (!process.env.PLAYWRIGHT_BROWSERS_PATH) {
+/**
+Where the Playwright browsers are, when the environment does not say.
+
+The fallback is this machine's own browser cache; a machine that keeps them
+elsewhere names its own path in the environment instead.
+*/
+function publishBrowserPath(): void {
+    if (process.env.PLAYWRIGHT_BROWSERS_PATH) return;
     const fallback = "/Users/henrykirk/Library/Caches/ms-playwright";
-    if (existsSync(fallback)) {
-        process.env.PLAYWRIGHT_BROWSERS_PATH = fallback;
-    }
+    if (!existsSync(fallback)) return;
+    process.env.PLAYWRIGHT_BROWSERS_PATH = fallback;
 }
+
+publishBrowserPath();
 
 async function availablePort(): Promise<number> {
     const server = createServer();
@@ -41,10 +49,26 @@ const consolePort = configuredPort(process.env.AUTODEV_CONSOLE_PORT, "AUTODEV_CO
 const usageFixturePort =
     configuredPort(process.env.AUTODEV_OPENLIT_USAGE_FIXTURE_PORT, "AUTODEV_OPENLIT_USAGE_FIXTURE_PORT") ?? (await availablePort());
 const stateProxyPort = configuredPort(process.env.AUTODEV_STATE_PROXY_PORT, "AUTODEV_STATE_PROXY_PORT") ?? (await availablePort());
-process.env.AUTODEV_PLAYTEST_FIXTURE_PORT = String(fixturePort);
-process.env.AUTODEV_CONSOLE_PORT = String(consolePort);
-process.env.AUTODEV_OPENLIT_USAGE_FIXTURE_PORT = String(usageFixturePort);
-process.env.AUTODEV_STATE_PROXY_PORT = String(stateProxyPort);
+/**
+The ports the acceptance's own fixtures and the Console are reached on.
+
+The specs read these from the environment rather than from the configuration,
+and Playwright's workers inherit the configuration process's environment, so
+the ports are published here rather than passed to each spec.
+*/
+function publishPorts(ports: {
+    readonly fixturePort: number;
+    readonly consolePort: number;
+    readonly usageFixturePort: number;
+    readonly stateProxyPort: number;
+}): void {
+    process.env.AUTODEV_PLAYTEST_FIXTURE_PORT = String(ports.fixturePort);
+    process.env.AUTODEV_CONSOLE_PORT = String(ports.consolePort);
+    process.env.AUTODEV_OPENLIT_USAGE_FIXTURE_PORT = String(ports.usageFixturePort);
+    process.env.AUTODEV_STATE_PROXY_PORT = String(ports.stateProxyPort);
+}
+
+publishPorts({ fixturePort, consolePort, usageFixturePort, stateProxyPort });
 const e2eDistDir = `.next-staging-e2e-${process.pid}-${consolePort}`;
 /**
 Where the Console server's own output is kept.

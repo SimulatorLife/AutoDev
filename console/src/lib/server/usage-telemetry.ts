@@ -245,8 +245,10 @@ export function readUsageTelemetryWithTimestamp(
     if (inFlight !== undefined) return inFlight;
 
     const load = options.load ?? loadUsageWithRuntimeSignals;
-    const read = load(selection).then(
-        (result) => {
+    const loadPromise = load(selection);
+    const read = (async (): Promise<UsageTelemetrySnapshot> => {
+        try {
+            const result = await loadPromise;
             USAGE_TELEMETRY_IN_FLIGHT.delete(key);
             const completedAt = now();
             const observedAt = new Date(completedAt).toISOString();
@@ -263,15 +265,14 @@ export function readUsageTelemetryWithTimestamp(
                 });
             }
             return { result, observedAt };
-        },
-        (error: unknown) => {
+        } catch (error) {
             // A read that threw is not cached either, but the callers waiting on
             // it still share it: the failure they all see is one failure, not one
             // per caller.
             USAGE_TELEMETRY_IN_FLIGHT.delete(key);
             throw error;
         }
-    );
+    })();
     USAGE_TELEMETRY_IN_FLIGHT.set(key, read);
     return read;
 }
@@ -318,8 +319,9 @@ async function startUsageTelemetryRead(selection: UsageFilterSelection, options:
 /**
 Read the Usage telemetry, from the cache when the cache can answer.
 */
-export function readUsageTelemetry(selection: UsageFilterSelection, options: UsageTelemetryOptions = {}): Promise<ConsoleUsageResult> {
-    return readUsageTelemetryWithTimestamp(selection, options).then((snapshot) => snapshot.result);
+export async function readUsageTelemetry(selection: UsageFilterSelection, options: UsageTelemetryOptions = {}): Promise<ConsoleUsageResult> {
+    const snapshot = await readUsageTelemetryWithTimestamp(selection, options);
+    return snapshot.result;
 }
 
 /**

@@ -78,17 +78,6 @@ import {
 } from "../shared/tool-names.ts";
 import { XACPX_WORKSPACE_RETIRE_METHOD } from "../shared/xacpx-coordinator-session.ts";
 import { resolveXacpxOrchestrationSocketPath } from "../shared/xacpx-socket-path.ts";
-import { readXacpxCoordinatorCheckpoint, XACPX_COORDINATOR_JOURNAL_ENV, xacpxCoordinatorJournalDirectory } from "../xacpx/coordinator-journal.ts";
-import {
-    TERMINAL_XACPX_PEER_STATES,
-    TERMINAL_XACPX_TASK_STATES,
-    type XacpxPeerRequestRecord,
-    xacpxRpcResponseSchema,
-    xacpxScopeActivitySchema,
-    type XacpxTaskRecord,
-    xacpxTaskRecordSchema,
-    xacpxTaskStatusSchema
-} from "../xacpx/orchestration-contracts.ts";
 import {
     abortFilesystemMutationSnapshot,
     appendChangeAttributionRecord,
@@ -102,6 +91,17 @@ import {
     snapshotFilesystemMutation,
     snapshotGitCommitCommand
 } from "../telemetry/change-attribution-ledger.ts";
+import { readXacpxCoordinatorCheckpoint, XACPX_COORDINATOR_JOURNAL_ENV, xacpxCoordinatorJournalDirectory } from "../xacpx/coordinator-journal.ts";
+import {
+    TERMINAL_XACPX_PEER_STATES,
+    TERMINAL_XACPX_TASK_STATES,
+    type XacpxPeerRequestRecord,
+    xacpxRpcResponseSchema,
+    xacpxScopeActivitySchema,
+    type XacpxTaskRecord,
+    xacpxTaskRecordSchema,
+    xacpxTaskStatusSchema
+} from "../xacpx/orchestration-contracts.ts";
 import { createBrowserContinuationCoordinator, requestGoalTabEnrollment } from "./chatgpt-browser-continuation.ts";
 import type { ChatgptBrowserTabDriver } from "./chatgpt-browser-turns.ts";
 import { observeGoalFilesystemPaths } from "./chatgpt-filesystem-sandbox.ts";
@@ -1036,6 +1036,7 @@ class PooledBackendController {
     private readonly observations: GatewayCallObservations | null;
     private readonly chatgptSessions: ChatgptSessionObserver | undefined;
     private readonly codexHome: string | undefined;
+    private readonly goals: WorkspaceControl["goals"] | undefined;
     /**
   Hosted command calls running as native tasks, by owner, tool and
   arguments, to the task that serves them.
@@ -1104,6 +1105,7 @@ class PooledBackendController {
         this.observations = options.observations ?? null;
         this.chatgptSessions = this.name.startsWith("local.") ? undefined : options.chatgptSessions;
         this.codexHome = options.codexHome;
+        this.goals = options.admission?.workspaceControl?.goals;
         this.ensureCodeGraphWorkspace = options.ensureCodeGraphWorkspace;
         this.acquireCodeGraphReadLease = options.acquireCodeGraphReadLease;
         this.ensureCocoIndexDaemon = options.ensureCocoIndexDaemon;
@@ -1232,7 +1234,11 @@ class PooledBackendController {
         if (!pin.changeCapture) return;
         const pending = pin.changeCapture;
         delete pin.changeCapture;
-        pin.changeCaptureSettlement = finishChangeAttributionCapture(pending, response, this.codexHome, taskId);
+        pin.changeCaptureSettlement = finishChangeAttributionCapture(pending, response, {
+            codexHome: this.codexHome,
+            goals: this.goals,
+            mcpTaskId: taskId
+        });
     }
 
     private pruneTaskPins(): void {
@@ -3722,31 +3728,6 @@ function recordGoalValidatorFailure(goals: WorkspaceControl["goals"], scope: Cha
     });
 }
 
-function recordGoalDelegatedDeliverables(
-    goals: WorkspaceControl["goals"],
-    scope: ChatgptGoalScope,
-    expectedGoalId: string,
-    tasks: readonly XacpxTaskRecord[]
-): void {
-    const deliverables = tasks
-        .filter(
-            (task) =>
-                taskGoalAttribution(task, expectedGoalId) === "associated" &&
-                task.workspace === scope.workspace &&
-                task.status === "completed" &&
-                Number.isFinite(Date.parse(task.updatedAt))
-        )
-        .map((task) => ({
-            taskId: task.taskId,
-            role: task.role,
-            status: "completed" as const,
-            updatedAt: new Date(task.updatedAt).toISOString()
-        }));
-    if (deliverables.length > 0) {
-        goals.recordDelegatedProgress(scope, { expectedGoalId, deliverables });
-    }
-}
-
 function latestGoalTaskSettlement(
     tasks: readonly XacpxTaskRecord[]
 ): { readonly lastSettlementAt: string; readonly lastSettlementSummary: string } | null {
@@ -3771,11 +3752,14 @@ async function observeFilesystemMutation(
         goalScope,
         attempt,
         isFailed,
+        isLedgerCredited,
         signal
     }: {
         goalScope: ChatgptGoalScope | undefined;
         attempt: GoalToolAttempt;
         isFailed: boolean;
+        /** A written ledger record is this call's progress credit; the gateway only invalidates stale checks. */
+        isLedgerCredited: boolean;
         signal: AbortSignal | undefined;
     }
 ): Promise<void> {
@@ -3789,6 +3773,7 @@ async function observeFilesystemMutation(
         goals.recordWorkspaceMutation(goalScope, {
             expectedGoalId: attempt.expectedGoalId,
             ...(!isFailed &&
+                !isLedgerCredited &&
                 after && {
                     observedProgress: createHash("sha256").update(workspace).update("\0").update(after).digest("hex")
                 })
@@ -3801,6 +3786,12 @@ type PendingChangeAttribution = (
           readonly kind: "filesystem";
           readonly snapshot: FilesystemMutationSnapshot;
           readonly context: AuthenticatedAttributionContext;
+          /**
+          The authenticated goal this call's confirmed file changes progress.
+          Set only when admission bound the call to an active goal; a written
+          ledger record is then the single progress credit for that change.
+          */
+          readonly goal?: { readonly scope: ChatgptGoalScope; readonly goalId: string };
       }
     | {
           readonly kind: "git_commit";
@@ -3842,9 +3833,15 @@ async function beginChangeAttributionCapture(
 
     try {
         if (isFilesystem) {
-            const args = isRecord(rawArguments) ? rawArguments : {};
-            const snapshot = await snapshotFilesystemMutation(resolution.toolWorkspace, toolName, args);
-            return snapshot ? { kind: "filesystem", snapshot, context } : null;
+            const arguments_ = isRecord(rawArguments) ? rawArguments : {};
+            const snapshot = await snapshotFilesystemMutation(resolution.toolWorkspace, toolName, arguments_);
+            if (!snapshot) return null;
+            return {
+                kind: "filesystem",
+                snapshot,
+                context,
+                ...(resolution.goalScope && goalId && { goal: { scope: resolution.goalScope, goalId } })
+            };
         }
         const snapshot = await snapshotGitCommitCommand(resolution.toolWorkspace, toolName);
         return snapshot ? { kind: "git_commit", snapshot, context } : null;
@@ -3873,8 +3870,7 @@ function extractToolResultText(resultObject: JsonRecord | null): string | null {
 async function finishChangeAttributionCapture(
     pending: PendingChangeAttribution | null,
     response: JsonRecord | null,
-    codexHome?: string,
-    mcpTaskId?: string
+    { codexHome, goals, mcpTaskId }: { codexHome?: string | undefined; goals?: WorkspaceControl["goals"] | undefined; mcpTaskId?: string } = {}
 ): Promise<void> {
     if (!pending) return;
     const resultObject = isRecord(response?.result) ? response.result : null;
@@ -3885,7 +3881,18 @@ async function finishChangeAttributionCapture(
         if (pending.kind === "filesystem") {
             const resultText = extractToolResultText(resultObject);
             const records = confirmFilesystemMutation(pending.snapshot, baseContext, !isFailed, undefined, resultText ? { resultText } : undefined);
-            for (const record of records) appendChangeAttributionRecord(record, { codexHome });
+            for (const record of records) {
+                const outcome = appendChangeAttributionRecord(record, { codexHome });
+                // The ledger's eventId dedupes retries, replays and restarts: only
+                // a newly written record of a confirmed change is progress.
+                if (outcome === "written" && pending.goal && goals) {
+                    goals.recordWorkspaceMutation(pending.goal.scope, {
+                        expectedGoalId: pending.goal.goalId,
+                        observedAt: record.timestamp,
+                        observedProgress: createHash("sha256").update("ledger:").update(record.eventId).digest("hex")
+                    });
+                }
+            }
             return;
         }
         const structured = isRecord(resultObject?.structuredContent) ? resultObject.structuredContent : null;
@@ -3910,6 +3917,7 @@ async function observeGoalToolOutcome(
     { goalScope, toolWorkspace, server, message }: AdmittedScope,
     response: JsonRecord | null,
     attempt: GoalToolAttempt | null,
+    isLedgerCredited: boolean,
     signal?: AbortSignal
 ): Promise<void> {
     if (!attempt || !workspaceControl || !server || message.method !== TOOL_CALL_METHOD) {
@@ -3927,6 +3935,7 @@ async function observeGoalToolOutcome(
                 goalScope,
                 attempt,
                 isFailed,
+                isLedgerCredited,
                 signal
             });
             return;
@@ -3959,7 +3968,6 @@ async function observeGoalToolOutcome(
             const task = xacpxTaskRecordSchema.safeParse(structured.task ?? structured);
             if (task.success) {
                 recordGoalValidatorFailure(workspaceControl.goals, goalScope, attempt.expectedGoalId, task.data);
-                recordGoalDelegatedDeliverables(workspaceControl.goals, goalScope, attempt.expectedGoalId, [task.data]);
             }
         }
     } catch {
@@ -4215,7 +4223,14 @@ class ScopedController {
                     changeCapture
                 );
                 if (!goalCommand) {
-                    await observeGoalToolOutcome(workspaceControl, resolution, response, attempt, signal);
+                    await observeGoalToolOutcome(
+                        workspaceControl,
+                        resolution,
+                        response,
+                        attempt,
+                        changeCapture?.kind === "filesystem" && changeCapture.goal !== undefined,
+                        signal
+                    );
                 } else if (workspaceControl && toolName) {
                     const taskResult = isRecord(response?.result) ? response.result : null;
                     if (response?.error || !isRecord(taskResult?.task)) {
@@ -4236,7 +4251,10 @@ class ScopedController {
                 changeCapture = null;
                 if (pendingCapture && !pendingCapture.handedOff) {
                     if (parameters?.task === undefined) {
-                        await finishChangeAttributionCapture(pendingCapture, response, this.options.codexHome);
+                        await finishChangeAttributionCapture(pendingCapture, response, {
+                            codexHome: this.options.codexHome,
+                            goals: workspaceControl?.goals
+                        });
                     } else {
                         abortChangeAttributionCapture(pendingCapture);
                     }
@@ -4754,7 +4772,7 @@ export async function startChatgptBackendPool(
                     requiresHumanInput: true,
                     summary: "Delegated XACPX work is waiting for human input or approval.",
                     prerequisiteIds: activeTaskIds,
-                    ...(settlement && settlement)
+                    ...(settlement)
                 };
             }
             if (active.length > 0) {
@@ -4762,7 +4780,7 @@ export async function startChatgptBackendPool(
                     busy: true,
                     summary: `${String(active.length)} delegated XACPX task(s) or approval(s) are still active.`,
                     prerequisiteIds: activeTaskIds,
-                    ...(settlement && settlement)
+                    ...(settlement)
                 };
             }
             const provision = admission.provision(MCP_SERVER_XACPX, scope.role, scope.workspace, scope.session, "external");
@@ -4785,14 +4803,14 @@ export async function startChatgptBackendPool(
                     busy: true,
                     requiresHumanInput: true,
                     summary: "An XACPX peer request is waiting for approval.",
-                    ...(settlement && settlement)
+                    ...(settlement)
                 };
             }
             if (observed.data === "busy") {
                 return {
                     busy: true,
                     summary: "The XACPX coordinator still has active work.",
-                    ...(settlement && settlement)
+                    ...(settlement)
                 };
             }
             const commandsAfterDelegation = await inspectGoalWorkspaceActivity(scope, isReadOnly);
@@ -4800,13 +4818,12 @@ export async function startChatgptBackendPool(
             if (!isReadOnly && goals && goal) {
                 const latestFailure = latestFailedValidatorTask(structured.tasks, scope.workspace, goal.id);
                 if (latestFailure) recordGoalValidatorFailure(goals, scope, goal.id, latestFailure);
-                recordGoalDelegatedDeliverables(goals, scope, goal.id, associatedTasks);
             }
             const providerBlocker = goal ? latestTaskAllocationBlocker(structured.tasks, scope.workspace, goal.id) : null;
             return {
                 busy: false,
                 prerequisiteIds: [],
-                ...(settlement && settlement),
+                ...(settlement),
                 ...(providerBlocker && { providerBlocker })
             };
         } catch {

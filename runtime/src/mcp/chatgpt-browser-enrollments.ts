@@ -343,37 +343,37 @@ export interface BrowserEnrollmentStoreOptions {
     }) => void;
 }
 
+function invalidStore(message: string, error?: z.ZodError): Error {
+    const fields = error ? [...new Set(error.issues.map((issue) => issue.path.map(String).join(".") || "root"))].slice(0, 8).join(", ") : "";
+    return new Error(
+        "Browser tab enrollment store " +
+            message +
+            "; the existing file was left unchanged." +
+            (fields ? " Invalid fields: " + fields + "." : "") +
+            " Restore a valid backup or re-enroll only after the record is repaired."
+    );
+}
+
+function migrateVersionOne(entry: z.infer<typeof versionOneEnrollmentSchema>): BrowserTabEnrollment {
+    const { tabPage, ...historical } = entry;
+    const parsedPageId = pageIdSchema.safeParse(tabPage);
+    if (parsedPageId.success) return enrollmentSchema.parse({ ...historical, pageId: parsedPageId.data });
+    if (entry.status === "revoked") return enrollmentSchema.parse({ ...historical, pageId: null });
+
+    return revokedEnrollmentSchema.parse({
+        ...historical,
+        pageId: null,
+        status: "revoked",
+        challengeDigest: null,
+        challengeExpiresAt: null,
+        revokedAt: entry.verifiedAt ?? entry.createdAt,
+        revokedReason: "Legacy enrollment has no valid page identity; re-enrollment is required."
+    });
+}
+
 export function createBrowserEnrollmentStore(directory: string, options: BrowserEnrollmentStoreOptions = {}): BrowserEnrollmentStore {
     const root = path.resolve(directory);
     const file = path.join(root, FILE_NAME);
-
-    function invalidStore(message: string, error?: z.ZodError): Error {
-        const fields = error ? [...new Set(error.issues.map((issue) => issue.path.map(String).join(".") || "root"))].slice(0, 8).join(", ") : "";
-        return new Error(
-            "Browser tab enrollment store " +
-                message +
-                "; the existing file was left unchanged." +
-                (fields ? " Invalid fields: " + fields + "." : "") +
-                " Restore a valid backup or re-enroll only after the record is repaired."
-        );
-    }
-
-    function migrateVersionOne(entry: z.infer<typeof versionOneEnrollmentSchema>): BrowserTabEnrollment {
-        const { tabPage, ...historical } = entry;
-        const parsedPageId = pageIdSchema.safeParse(tabPage);
-        if (parsedPageId.success) return enrollmentSchema.parse({ ...historical, pageId: parsedPageId.data });
-        if (entry.status === "revoked") return enrollmentSchema.parse({ ...historical, pageId: null });
-
-        return revokedEnrollmentSchema.parse({
-            ...historical,
-            pageId: null,
-            status: "revoked",
-            challengeDigest: null,
-            challengeExpiresAt: null,
-            revokedAt: entry.verifiedAt ?? entry.createdAt,
-            revokedReason: "Legacy enrollment has no valid page identity; re-enrollment is required."
-        });
-    }
 
     function readLocked(): BrowserTabEnrollment[] {
         const stat = lstatSync(file, { throwIfNoEntry: false });

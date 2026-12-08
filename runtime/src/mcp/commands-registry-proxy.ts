@@ -50,6 +50,19 @@ than the proxy serves.
 export const REGISTRY_PROXY_MAX_ACTIVE_REQUESTS = 8;
 const UPSTREAM_DEADLINE_MS = 120_000;
 
+/**
+The failure a caller sees when the registry's response is larger than the
+kind's byte limit allows.
+*/
+const RESPONSE_EXCEEDS_LIMIT = "registry response exceeds limit";
+
+/**
+The JSON object an unknown value holds, or null when it holds something else.
+*/
+function asRecord(value: unknown): Record<string, unknown> | null {
+    return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+}
+
 export interface RegistryProxyOptions {
     /**
   The registry the proxy is allowed to reach.
@@ -142,10 +155,8 @@ export function rewriteRegistryUrls(body: string, registry: string, endpoint: st
     const origin = new URL(registry).origin;
     const proxy = new URL(endpoint).origin;
     const metadata: unknown = JSON.parse(body);
-    const object = (value: unknown): Record<string, unknown> | null =>
-        value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
     const rewrite = (value: unknown): void => {
-        const distribution = object(object(value)?.dist);
+        const distribution = asRecord(asRecord(value)?.dist);
         if (!distribution || typeof distribution.tarball !== "string") return;
         let target: URL;
         try {
@@ -165,7 +176,7 @@ export function rewriteRegistryUrls(body: string, registry: string, endpoint: st
         }
     };
     rewrite(metadata);
-    const versions = object(object(metadata)?.versions);
+    const versions = asRecord(asRecord(metadata)?.versions);
     if (versions) {
         for (const version of Object.values(versions)) rewrite(version);
     }
@@ -223,7 +234,7 @@ function relay(
             const declaredLength = Number(upstreamResponse.headers["content-length"]);
             if (Number.isFinite(declaredLength) && declaredLength > limit) {
                 upstreamResponse.destroy();
-                fail(response, 502, "registry response exceeds limit");
+                fail(response, 502, RESPONSE_EXCEEDS_LIMIT);
                 return;
             }
             if (client.method === "HEAD") {
@@ -237,7 +248,7 @@ function relay(
                 const bound = new Transform({
                     transform(chunk: Buffer, _encoding, callback) {
                         bytes += chunk.length;
-                        if (bytes > limit) callback(new Error("registry response exceeds limit"));
+                        if (bytes > limit) callback(new Error(RESPONSE_EXCEEDS_LIMIT));
                         else callback(null, chunk);
                     }
                 });
@@ -255,7 +266,7 @@ function relay(
                 bytes += chunk.length;
                 if (bytes > limit) {
                     upstreamResponse.destroy();
-                    fail(response, 502, "registry response exceeds limit");
+                    fail(response, 502, RESPONSE_EXCEEDS_LIMIT);
                     return;
                 }
                 chunks.push(chunk);
@@ -268,7 +279,7 @@ function relay(
                         ? Buffer.from(rewriteRegistryUrls(raw.toString("utf8"), options.registry, options.endpoint))
                         : raw;
                     if (body.length > limit) {
-                        fail(response, 502, "registry response exceeds limit");
+                        fail(response, 502, RESPONSE_EXCEEDS_LIMIT);
                         return;
                     }
                     response.writeHead(status, {

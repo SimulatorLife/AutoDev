@@ -11,6 +11,15 @@ function consumeEscapedTokenChar(segment: string, index: number, quote: '"' | "'
 }
 
 /**
+Consume one character inside a quoted run. The closing quote ends the run and
+contributes no character of its own.
+*/
+function consumeQuotedCharacter(character: string, quote: '"' | "'"): { readonly quote: '"' | "'" | null; readonly character: string } {
+    if (character === quote) return { quote: null, character: "" };
+    return { quote, character };
+}
+
+/**
 Split one shell segment into its command and arguments.
 
 Quoting is honoured so that a quoted argument is one argument: a command
@@ -30,8 +39,9 @@ export function tokenize(segment: string): string[] {
         }
         const character = segment[index]!;
         if (quote) {
-            if (character === quote) quote = null;
-            else current += character;
+            const quoted = consumeQuotedCharacter(character, quote);
+            quote = quoted.quote;
+            current += quoted.character;
             continue;
         }
         if (character === '"' || character === "'") {

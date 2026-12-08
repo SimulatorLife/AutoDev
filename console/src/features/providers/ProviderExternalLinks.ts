@@ -23,7 +23,7 @@ export function ProviderExternalLinks({
 }): React.JSX.Element | null {
     const entries = (Object.keys(LINK_LABELS) as (keyof ControlApiProviderLinks)[]).flatMap((kind) => {
         const href = links[kind];
-        return href === null ? [] : [{ kind, href }];
+        return href === null ? [] : { kind, href };
     });
     if (entries.length === 0) return null;
     return React.createElement(

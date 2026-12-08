@@ -81,7 +81,7 @@ test("every page shares one guard, and names its own surface in it", () => {
         const source = readFileSync(file, "utf8");
         const at = relative(APP, file);
         if (source.includes("autodev_control_api_disabled")) spelling.push(at);
-        const calls = [...source.matchAll(/controlApiCredentialUnavailable\(\s*"([^"]*)"\s*\)/gu)];
+        const calls = source.matchAll(/controlApiCredentialUnavailable\(\s*"([^"]*)"\s*\)/gu).toArray();
         if (calls.length === 0) {
             continue;
         }

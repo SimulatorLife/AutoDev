@@ -478,6 +478,47 @@ function declarationEditor(serverName: string, applied: ControlApiMcpAppliedResp
     });
 }
 
+/**
+The server's own configuration, as the fields an operator can act on.
+
+A field the declaration does not carry is left out rather than shown as
+empty: an absent command is a server the Runtime launches some other way,
+not a server with a blank command.
+*/
+function serverConfigList(server: McpServerResource): React.JSX.Element {
+    return React.createElement(
+        "dl",
+        { className: gridRowClass(2, "gap-3") },
+        React.createElement(
+            FieldBox,
+            {
+                label: "Transport",
+                valueClassName: "text-sm text-fg uppercase font-semibold"
+            },
+            server.transport
+        ),
+        server.command ? React.createElement(FieldBox, { label: "Command" }, server.command) : null,
+        server.args && server.args.length > 0
+            ? React.createElement(FieldBox, { label: "Arguments", className: "col-span-2" }, server.args.join(" "))
+            : null,
+        server.url ? React.createElement(FieldBox, { label: "Endpoint URL" }, server.url) : null,
+        server.cwd ? React.createElement(FieldBox, { label: "Working directory" }, server.cwd) : null,
+        server.envKeys && server.envKeys.length > 0
+            ? React.createElement(FieldBox, { label: "Environment keys (values withheld)" }, server.envKeys.join(", "))
+            : null,
+        server.defaultToolsApprovalMode
+            ? React.createElement(
+                  FieldBox,
+                  {
+                      label: "Default tools approval mode",
+                      valueClassName: "text-sm text-fg"
+                  },
+                  server.defaultToolsApprovalMode
+              )
+            : null
+    );
+}
+
 export function McpDetailView({
     server,
     runtime,
@@ -534,37 +575,6 @@ export function McpDetailView({
             runtime,
             server: server.name
         })
-    );
-    const serverConfigList = React.createElement(
-        "dl",
-        { className: gridRowClass(2, "gap-3") },
-        React.createElement(
-            FieldBox,
-            {
-                label: "Transport",
-                valueClassName: "text-sm text-fg uppercase font-semibold"
-            },
-            server.transport
-        ),
-        server.command ? React.createElement(FieldBox, { label: "Command" }, server.command) : null,
-        server.args && server.args.length > 0
-            ? React.createElement(FieldBox, { label: "Arguments", className: "col-span-2" }, server.args.join(" "))
-            : null,
-        server.url ? React.createElement(FieldBox, { label: "Endpoint URL" }, server.url) : null,
-        server.cwd ? React.createElement(FieldBox, { label: "Working directory" }, server.cwd) : null,
-        server.envKeys && server.envKeys.length > 0
-            ? React.createElement(FieldBox, { label: "Environment keys (values withheld)" }, server.envKeys.join(", "))
-            : null,
-        server.defaultToolsApprovalMode
-            ? React.createElement(
-                  FieldBox,
-                  {
-                      label: "Default tools approval mode",
-                      valueClassName: "text-sm text-fg"
-                  },
-                  server.defaultToolsApprovalMode
-              )
-            : null
     );
     const serverIdentity = React.createElement(
         "div",
@@ -628,7 +638,7 @@ export function McpDetailView({
                 "data-section": "mcp-configuration"
             },
             React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Server configuration"),
-            serverConfigList,
+            serverConfigList(server),
             React.createElement(
                 "div",
                 { className: "mt-4" },

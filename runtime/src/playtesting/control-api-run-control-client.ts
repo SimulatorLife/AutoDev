@@ -441,7 +441,7 @@ export function createPlaytestControlApiRunClient(options: PlaytestControlApiRun
                         run.batchId.length === 0 ||
                         typeof run.assignmentCount !== "number" ||
                         !Number.isSafeInteger(run.assignmentCount) ||
-                        !(run.assignmentCount > 0) ||
+                        run.assignmentCount <= 0 ||
                         typeof run.createdAt !== "string" ||
                         !Array.isArray(run.sessions) ||
                         run.sessions.length !== run.assignmentCount ||

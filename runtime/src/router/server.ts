@@ -9,7 +9,6 @@ import { agentActivity } from "@simulatorlife/autodev-runtime/agents";
 import { getDefaultRouterLifecycle } from "@simulatorlife/autodev-runtime/router/lifecycle";
 import {
     didLoadRouterState,
-    effectiveStateFile,
     persistRouterStateNow,
     scheduleRouterStatePersist
 } from "@simulatorlife/autodev-runtime/router/persistence";
@@ -46,7 +45,7 @@ import { checkProvider, getRouterStatus, handle, HOST, initializeWorkerSharedSta
 import { WORKER_EXECUTIONS_MESSAGE } from "./ingress.ts";
 import { closePlaytesting } from "./playtesting-shutdown.ts";
 import { isClientDisconnectError, ROUTER_INSTANCE_ID, transportErrorInfo } from "./proxy.ts";
-import { QUOTA_POLL, quotaAxiArgs as quotaAxiArguments } from "./quota-poll.ts";
+import { QUOTA_POLL, quotaAxiArguments } from "./quota-poll.ts";
 import { ROUTING_POLICY } from "./routing-state.ts";
 import type { SharedRouterStateClient } from "./shared-state-ipc.ts";
 

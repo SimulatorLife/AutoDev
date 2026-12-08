@@ -113,16 +113,24 @@ export async function didEnsureOpencliProxy(
     return false;
 }
 
+function reportOpencliEnsureOutcome(isReady: boolean): void {
+    if (!isReady) writeErrorLine("opencli runner did not become ready; router will route around it.");
+    process.exitCode = isReady ? 0 : 1;
+}
+
+function reportOpencliEnsureFailure(error: unknown): void {
+    writeErrorLine(`opencli-ensure: ${errorMessage(error)}`);
+    process.exitCode = 1;
+}
+
+async function runEntryPoint(): Promise<void> {
+    try {
+        reportOpencliEnsureOutcome(await didEnsureOpencliProxy());
+    } catch (error) {
+        reportOpencliEnsureFailure(error);
+    }
+}
+
 if (isEntryPoint(import.meta.url)) {
-    didEnsureOpencliProxy()
-        .then((ready) => {
-            if (!ready) writeErrorLine("opencli runner did not become ready; router will route around it.");
-            process.exitCode = ready ? 0 : 1;
-            return ready ? 0 : 1;
-        })
-        .catch((error) => {
-            writeErrorLine(`opencli-ensure: ${errorMessage(error)}`);
-            process.exitCode = 1;
-            return 1;
-        });
+    await runEntryPoint();
 }

@@ -83,9 +83,14 @@ export function resolveLaunchAgentValues(paths: LaunchAgentPaths, environment: N
     };
 }
 
+/**
+Escape the characters a launchd property list treats as markup.
+*/
+function escapeXml(value: string): string {
+    return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&apos;");
+}
+
 function renderedTemplate(templatePath: string, template: string, values: LaunchAgentValues): string {
-    const escapeXml = (value: string): string =>
-        value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&apos;");
     const rendered = template
         .replaceAll("__CODEX_HOME__", () => values.codexHome)
         .replaceAll("__HOME__", () => values.home)
@@ -94,7 +99,7 @@ function renderedTemplate(templatePath: string, template: string, values: Launch
         .replaceAll("__CODEX_BIN__", () => values.codexBin)
         .replaceAll("__AGY_CLI_PATH__", () => escapeXml(values.agyBin ?? ""))
         .replaceAll("__AUTODEV_CONSOLE_PORT__", () => values.consolePort)
-        .replaceAll("__AUTODEV_ROUTER_EXIT_TIMEOUT__", String(ROUTER_LAUNCHD_EXIT_TIMEOUT_SECONDS))
+        .replaceAll("__AUTODEV_ROUTER_EXIT_TIMEOUT__", () => String(ROUTER_LAUNCHD_EXIT_TIMEOUT_SECONDS))
         .replaceAll("__SERVICE_HOME__", () => escapeXml(values.home))
         .replaceAll(/__SERVICE_([A-Z_]+)__/gu, (placeholder, name: string) => {
             const field = SERVICE_PLACEHOLDERS[name];
@@ -155,11 +160,15 @@ function cli(argv: string[]): number {
     return 0;
 }
 
-if (isEntryPoint(import.meta.url)) {
+function runEntryPoint(): void {
     try {
         process.exitCode = cli(process.argv.slice(2));
     } catch (error) {
         writeErrorLine(`launchagent: ${errorMessage(error)}`);
         process.exitCode = 1;
     }
+}
+
+if (isEntryPoint(import.meta.url)) {
+    runEntryPoint();
 }

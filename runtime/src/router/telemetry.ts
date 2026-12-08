@@ -232,7 +232,7 @@ interface RouterMetricInstruments {
     gitLinesRemoved: ReturnType<Meter["createCounter"]>;
 }
 
-let instruments: RouterMetricInstruments | null = null;
+const routerInstruments: { current: RouterMetricInstruments | null } = { current: null };
 
 function safeTrim(value: string | null | undefined): string | null {
     if (typeof value !== "string") return null;
@@ -311,11 +311,11 @@ function initializeMetrics(): void {
             }
             state.meter = state.meterProvider.getMeter(TRACER_NAME, TRACER_VERSION);
         }
-        instruments = createMetricInstruments(state.meter);
+        routerInstruments.current = createMetricInstruments(state.meter);
     } catch {
         state.meterProvider = null;
         state.meter = metrics.getMeter(TRACER_NAME, TRACER_VERSION);
-        instruments = createMetricInstruments(state.meter);
+        routerInstruments.current = createMetricInstruments(state.meter);
         logTelemetryError("metric_provider_initialization_failed");
     }
 }
@@ -417,24 +417,24 @@ function metricAttributes(options: {
 }
 
 function recordTokenMetrics(attributes: Record<string, string>, usage: AttemptUsage | null | undefined): void {
-    if (!instruments || !usage) return;
+    if (!usage || !routerInstruments.current) return;
     const input = finiteTokenCount(usage.input);
     const output = finiteTokenCount(usage.output);
     const cacheRead = finiteTokenCount(usage.cacheRead);
     if (input !== null) {
-        instruments.genAiTokenUsage.record(input, {
+        routerInstruments.current.genAiTokenUsage.record(input, {
             ...attributes,
             [ATTR_GEN_AI_TOKEN_TYPE]: "input"
         });
     }
     if (output !== null) {
-        instruments.genAiTokenUsage.record(output, {
+        routerInstruments.current.genAiTokenUsage.record(output, {
             ...attributes,
             [ATTR_GEN_AI_TOKEN_TYPE]: "output"
         });
     }
     if (cacheRead !== null && input !== null && cacheRead <= input) {
-        instruments.cacheReadTokens.record(cacheRead, attributes);
+        routerInstruments.current.cacheReadTokens.record(cacheRead, attributes);
     }
 }
 
@@ -629,7 +629,7 @@ not resolved are the attempted count less those three.
 */
 export function recordAgentLaunchStage(options: RecordAgentLaunchStageOptions): void {
     ensureOtelInitialized();
-    if (!instruments) return;
+    if (!routerInstruments.current) return;
     const attributes = metricAttributes({
         provider: options.provider,
         model: options.model,
@@ -640,7 +640,7 @@ export function recordAgentLaunchStage(options: RecordAgentLaunchStageOptions): 
     attributes[ATTR_AUTODEV_LAUNCH_STAGE] = options.stage;
     if (options.reason) attributes[ATTR_AUTODEV_LAUNCH_REASON] = options.reason;
     try {
-        instruments.agentLaunches.add(1, attributes);
+        routerInstruments.current.agentLaunches.add(1, attributes);
     } catch {
         logTelemetryError("agent_launch_recording_failed");
     }
@@ -666,12 +666,12 @@ export function didRecordGitCommit(options: RecordGitCommitOptions): boolean {
     }
 
     ensureOtelInitialized();
-    if (!instruments) return false;
 
     // Claim only after the measurement and telemetry sink are usable. A failed
     // or unavailable observation must not consume the commit's one idempotency
-    // slot before any counters were emitted.
-    if (!didClaimGitCommit(options.commit)) return false;
+    // slot before any counters were emitted. The short circuit keeps the claim
+    // behind the sink check.
+    if (!routerInstruments.current || !didClaimGitCommit(options.commit)) return false;
 
     const attributes: Record<string, string> = metricAttributes({
         // Actor dimensions are only carried when the commit itself established
@@ -686,12 +686,12 @@ export function didRecordGitCommit(options: RecordGitCommitOptions): boolean {
     if (options.partial) attributes[ATTR_AUTODEV_GIT_PARTIAL] = "true";
 
     try {
-        instruments.gitCommits.add(1, attributes);
-        instruments.gitFilesChanged.add(options.filesChanged, attributes);
-        instruments.gitFilesAdded.add(options.filesAdded, attributes);
-        instruments.gitFilesDeleted.add(options.filesDeleted, attributes);
-        instruments.gitLinesAdded.add(options.linesAdded, attributes);
-        instruments.gitLinesRemoved.add(options.linesRemoved, attributes);
+        routerInstruments.current.gitCommits.add(1, attributes);
+        routerInstruments.current.gitFilesChanged.add(options.filesChanged, attributes);
+        routerInstruments.current.gitFilesAdded.add(options.filesAdded, attributes);
+        routerInstruments.current.gitFilesDeleted.add(options.filesDeleted, attributes);
+        routerInstruments.current.gitLinesAdded.add(options.linesAdded, attributes);
+        routerInstruments.current.gitLinesRemoved.add(options.linesRemoved, attributes);
         return true;
     } catch {
         logTelemetryError("git_commit_recording_failed");
@@ -858,14 +858,14 @@ export function endLogicalRequestSpan(span: Span, options: EndLogicalRequestSpan
             span.setStatus({ code: SpanStatusCode.OK });
         }
         const metricContext = logicalMetricContexts.get(span);
-        if (metricContext && instruments) {
+        if (metricContext && routerInstruments.current) {
             const outcome = options.status === "error" ? "error" : "success";
             const attributes = {
                 ...metricContext.attributes,
                 "autodev.router.outcome": outcome
             };
-            instruments.logicalRequests.add(1, attributes);
-            instruments.logicalRequestDuration.record(elapsedSeconds(metricContext.startedAt), attributes);
+            routerInstruments.current.logicalRequests.add(1, attributes);
+            routerInstruments.current.logicalRequestDuration.record(elapsedSeconds(metricContext.startedAt), attributes);
             logicalMetricContexts.delete(span);
         }
         span.end();
@@ -905,7 +905,7 @@ export function didRecordSkillReadTelemetry(options: { skill: string; role: stri
         span.setStatus({ code: SpanStatusCode.OK });
         span.end();
 
-        instruments?.skillEvents.add(1, {
+        routerInstruments.current?.skillEvents.add(1, {
             "autodev.skill.event": "used",
             ...(role && METRIC_AGENT_ROLES.has(role) && { [ATTR_AUTODEV_AGENT_ROLE]: role }),
             ...(workspace && { [ATTR_AUTODEV_WORKSPACE]: workspace })
@@ -1173,20 +1173,20 @@ function attachUsageAttributes(span: Span, usage: AttemptUsage): void {
 
 function recordAttemptMetrics(span: Span, options: EndAttemptSpanOptions): void {
     const metricContext = attemptMetricContexts.get(span);
-    if (!metricContext || !instruments) return;
+    if (!metricContext || !routerInstruments.current) return;
     const attributes = { ...metricContext.attributes };
     const responseModel = safeModelName(options.responseModel);
     const errorType = safeTrim(options.errorType);
     if (responseModel) attributes[ATTR_GEN_AI_RESPONSE_MODEL] = responseModel;
     if (errorType) attributes[ATTR_GEN_AI_ERROR_TYPE] = errorType;
-    instruments.genAiOperationDuration.record(elapsedSeconds(metricContext.startedAt), attributes);
+    routerInstruments.current.genAiOperationDuration.record(elapsedSeconds(metricContext.startedAt), attributes);
     recordTokenMetrics(attributes, options.usage);
     if (options.phases) {
-        instruments.providerPhaseDuration.record(options.phases.queuedMs / 1000, {
+        routerInstruments.current.providerPhaseDuration.record(options.phases.queuedMs / 1000, {
             ...attributes,
             [ATTR_AUTODEV_PROVIDER_PHASE]: "queued"
         });
-        instruments.providerPhaseDuration.record(options.phases.onSiteMs / 1000, {
+        routerInstruments.current.providerPhaseDuration.record(options.phases.onSiteMs / 1000, {
             ...attributes,
             [ATTR_AUTODEV_PROVIDER_PHASE]: "on_site"
         });

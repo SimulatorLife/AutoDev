@@ -436,10 +436,13 @@ const dispatchAttemptSchema = z.strictObject({
 export type ChatgptGoalDispatchAttempt = z.infer<typeof dispatchAttemptSchema>;
 
 const MAX_PROGRESS_EVALUATIONS = 16;
+/**
+The prefix a recovery progress summary already carries.
+*/
+const RECOVERY_PROGRESS_PREFIX = /^Recovery required: /u;
 const MAX_PREREQUISITE_IDS = 16;
 
 const progressEvidenceKindSchema = z.enum(["workspace_mutation", "delegated_deliverable", "validation_check"]);
-type ProgressEvidenceKind = z.infer<typeof progressEvidenceKindSchema>;
 
 const progressBreakdownSchema = z.strictObject({
     workspaceMutations: z.number().int().nonnegative(),
@@ -1130,18 +1133,6 @@ export interface ChatgptGoalStore {
             readonly observedProgress?: string;
         }
     ): boolean;
-    recordDelegatedProgress(
-        binding: ChatgptGoalScope,
-        input: {
-            readonly expectedGoalId: string;
-            readonly deliverables: readonly {
-                readonly taskId: string;
-                readonly role: string;
-                readonly status: "completed";
-                readonly updatedAt: string;
-            }[];
-        }
-    ): boolean;
     recordLiveness(
         binding: ChatgptGoalScope,
         update: {
@@ -1480,6 +1471,7 @@ function buildProgressEvaluation(
     const nextNoProgress = countNoProgressDispatch(usage, observedProgress);
     const current = progressBreakdown(goal);
     const prior = usage.lastDispatchBreakdown ?? { workspaceMutations: 0, delegatedDeliverables: 0, validationChecks: 0 };
+    type ProgressEvidenceKind = z.infer<typeof progressEvidenceKindSchema>;
     const evidenceKinds: ProgressEvidenceKind[] = [];
     if (current.workspaceMutations > prior.workspaceMutations) evidenceKinds.push("workspace_mutation");
     if (current.delegatedDeliverables > prior.delegatedDeliverables) evidenceKinds.push("delegated_deliverable");
@@ -1723,7 +1715,44 @@ function assertSettledDispatchBeforeResume(goal: ChatgptGoal): void {
 const RECOVERY_REQUIRED_MESSAGE =
     "Recoverable or unsubstantiated blocker: investigate failures, determine whether they relate to this goal, remediate regressions, coordinate overlapping changes and rerun or choose the relevant checks. Continue within the existing budget; report a concrete external action only if recovery cannot safely proceed.";
 
-function callerBlockNeedsRecovery(goal: ChatgptGoal, input: ChatgptGoalUpdateInput): boolean {
+/**
+The reopen guard a goal update applies before it reopens a stopped goal.
+*/
+function assertGoalUpdateCanReopen(input: {
+    readonly goal: ChatgptGoal;
+    readonly now: number;
+    readonly options: ChatgptGoalUpdateOptions;
+    readonly isStopped: boolean;
+    readonly hasPendingCommand: () => boolean;
+}): void {
+    assertGoalCanReopen(input.goal, input.now, input.options);
+    if (input.isStopped && input.hasPendingCommand()) {
+        throw new Error(ACTIVE_COMMAND_MESSAGE);
+    }
+}
+
+/**
+The dispatch state a goal update leaves behind.
+
+An update that preempts the goal cancels the dispatch it has not claimed yet,
+so the preempted work cannot land after the update.
+*/
+function goalUpdateDispatchState(input: {
+    readonly goal: ChatgptGoal;
+    readonly nowIso: string;
+    readonly requestedStatus: ChatgptGoalStatus | "completion_requested";
+    readonly humanSteering: boolean;
+}): ChatgptGoal | Pick<ChatgptGoal, "inFlightDispatch" | "recentDispatches"> {
+    const shouldPreempt = input.humanSteering || continuationPreemptingStatuses.has(input.requestedStatus);
+    if (!shouldPreempt) return input.goal;
+    return cancelUnclaimedDispatch(
+        input.goal,
+        input.nowIso,
+        input.humanSteering ? "Preempted by explicit user steering" : `Preempted by status transition to ${input.requestedStatus}`
+    );
+}
+
+function doesCallerBlockNeedRecovery(goal: ChatgptGoal, input: ChatgptGoalUpdateInput): boolean {
     if (input.status !== "blocked" || !isGoalExecutionActive(goal.status)) return false;
     // The gateway cannot independently observe the native ChatGPT account quota.
     if (input.stopCode === "provider_quota_or_rate_limit") return !input.stopMessage;
@@ -2947,25 +2976,26 @@ export function createChatgptGoalStore(
                                   reason: stopMessage ?? `Reconciled as ${reconcileOutcome} on update`
                               })
                             : current.goal;
-                    const isRecoveryRequired = callerBlockNeedsRecovery(reconciledGoal, input);
+                    const isRecoveryRequired = doesCallerBlockNeedRecovery(reconciledGoal, input);
                     const requestedStatus = isRecoveryRequired ? "open" : (patch.status ?? current.goal.status);
                     const isStopped = current.goal.status === "paused" || current.goal.status === "blocked";
                     const isReopening = current.goal.status !== "open" && requestedStatus === "open";
                     if (isReopening) {
-                        assertGoalCanReopen(reconciledGoal, now, options);
-                        if (isStopped && hasPendingWorkspaceCommand(binding.workspace)) {
-                            throw new Error(ACTIVE_COMMAND_MESSAGE);
-                        }
+                        assertGoalUpdateCanReopen({
+                            goal: reconciledGoal,
+                            now,
+                            options,
+                            isStopped,
+                            hasPendingCommand: () => hasPendingWorkspaceCommand(binding.workspace)
+                        });
                     }
 
-                    const shouldPreempt = humanSteering === true || continuationPreemptingStatuses.has(requestedStatus);
-                    const dispatchState = shouldPreempt
-                        ? cancelUnclaimedDispatch(
-                              reconciledGoal,
-                              nowIso,
-                              humanSteering === true ? "Preempted by explicit user steering" : `Preempted by status transition to ${requestedStatus}`
-                          )
-                        : reconciledGoal;
+                    const dispatchState = goalUpdateDispatchState({
+                        goal: reconciledGoal,
+                        nowIso,
+                        requestedStatus,
+                        humanSteering: humanSteering === true
+                    });
                     const nextObservedUsage = bankActiveElapsed(reconciledGoal, now, requestedStatus, nowIso);
                     const candidate = goalSchema.parse({
                         ...current.goal,
@@ -2974,7 +3004,7 @@ export function createChatgptGoalStore(
                         ...(isRecoveryRequired && {
                             continuationRequest: "requested",
                             progressSummary:
-                                `Recovery required: ${(patch.progressSummary ?? stopMessage ?? current.goal.progressSummary).replace(/^Recovery required: /u, "")}`.slice(
+                                `Recovery required: ${(patch.progressSummary ?? stopMessage ?? current.goal.progressSummary).replace(RECOVERY_PROGRESS_PREFIX, "")}`.slice(
                                     0,
                                     500
                                 )
@@ -3182,41 +3212,6 @@ export function createChatgptGoalStore(
             });
         },
 
-        recordDelegatedProgress(binding, { expectedGoalId, deliverables }) {
-            if (deliverables.length === 0) return false;
-            const { conversation, scope } = goalBindingDigests(binding);
-            return withWriteLock(() => {
-                const { v2 } = inspectStore(conversation, scope);
-                if (!v2?.goal || v2.ownerScopeDigest !== scope) return false;
-                if (v2.goal.status === "cancelled" || v2.goal.status === "completed" || v2.goal.id !== expectedGoalId) {
-                    return false;
-                }
-                const createdAtMs = Date.parse(v2.goal.createdAt);
-                const existing = new Set(v2.goal.delegatedProgressDeliverables);
-                const next = [...v2.goal.delegatedProgressDeliverables];
-                let changed = false;
-                for (const deliverable of deliverables) {
-                    if (deliverable.status !== "completed") continue;
-                    const updatedMs = Date.parse(deliverable.updatedAt);
-                    if (!Number.isFinite(updatedMs) || updatedMs < createdAtMs) continue;
-                    const signature = digest(canonical(["delegated_task", expectedGoalId, deliverable.taskId]));
-                    if (existing.has(signature) || next.length >= MAX_WORKSPACE_PROGRESS_OPERATIONS) continue;
-                    existing.add(signature);
-                    next.push(signature);
-                    changed = true;
-                }
-                if (!changed) return false;
-                write({
-                    ...v2,
-                    goal: {
-                        ...v2.goal,
-                        delegatedProgressDeliverables: next
-                    }
-                });
-                return true;
-            });
-        },
-
         recordLiveness(binding, update) {
             const { conversation, scope } = goalBindingDigests(binding);
             return withWriteLock(() => {
@@ -3225,20 +3220,20 @@ export function createChatgptGoalStore(
                 if (update.expectedGoalId !== undefined && v2.goal.id !== update.expectedGoalId) return false;
                 const previous = v2.goal.liveness ?? continuationLivenessSchema.parse({});
                 const next = continuationLivenessSchema.parse({
-                    pendingTurnKey: update.pendingTurnKey !== undefined ? update.pendingTurnKey : previous.pendingTurnKey,
-                    pendingEnrollmentId: update.pendingEnrollmentId !== undefined ? update.pendingEnrollmentId : previous.pendingEnrollmentId,
-                    pendingSince: update.pendingSince !== undefined ? update.pendingSince : previous.pendingSince,
+                    pendingTurnKey: update.pendingTurnKey === undefined ? previous.pendingTurnKey : update.pendingTurnKey,
+                    pendingEnrollmentId: update.pendingEnrollmentId === undefined ? previous.pendingEnrollmentId : update.pendingEnrollmentId,
+                    pendingSince: update.pendingSince === undefined ? previous.pendingSince : update.pendingSince,
                     prerequisiteIds:
-                        update.prerequisiteIds !== undefined ? [...new Set(update.prerequisiteIds)].slice(0, MAX_PREREQUISITE_IDS) : previous.prerequisiteIds,
-                    waitReason: update.waitReason !== undefined ? update.waitReason?.slice(0, 80) ?? null : previous.waitReason,
-                    waitDetail: update.waitDetail !== undefined ? update.waitDetail?.slice(0, 240) ?? null : previous.waitDetail,
-                    lastObservedAt: update.lastObservedAt !== undefined ? update.lastObservedAt : previous.lastObservedAt,
-                    lastSettlementAt: update.lastSettlementAt !== undefined ? update.lastSettlementAt : previous.lastSettlementAt,
+                        update.prerequisiteIds === undefined ? previous.prerequisiteIds : [...new Set(update.prerequisiteIds)].slice(0, MAX_PREREQUISITE_IDS),
+                    waitReason: update.waitReason === undefined ? previous.waitReason : update.waitReason?.slice(0, 80) ?? null,
+                    waitDetail: update.waitDetail === undefined ? previous.waitDetail : update.waitDetail?.slice(0, 240) ?? null,
+                    lastObservedAt: update.lastObservedAt === undefined ? previous.lastObservedAt : update.lastObservedAt,
+                    lastSettlementAt: update.lastSettlementAt === undefined ? previous.lastSettlementAt : update.lastSettlementAt,
                     lastSettlementSummary:
-                        update.lastSettlementSummary !== undefined ? update.lastSettlementSummary?.slice(0, 240) ?? null : previous.lastSettlementSummary,
+                        update.lastSettlementSummary === undefined ? previous.lastSettlementSummary : update.lastSettlementSummary?.slice(0, 240) ?? null,
                     nextRecoveryAction:
-                        update.nextRecoveryAction !== undefined ? update.nextRecoveryAction?.slice(0, 80) ?? null : previous.nextRecoveryAction,
-                    overdue: update.overdue !== undefined ? update.overdue : previous.overdue
+                        update.nextRecoveryAction === undefined ? previous.nextRecoveryAction : update.nextRecoveryAction?.slice(0, 80) ?? null,
+                    overdue: update.overdue === undefined ? previous.overdue : update.overdue
                 });
                 if (v2.goal.liveness && canonical(v2.goal.liveness) === canonical(next)) return false;
                 write({

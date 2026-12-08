@@ -194,20 +194,21 @@ export function assertPlaytestJsonRpcError(value: unknown): asserts value is Pla
     if (!isNonEmptyString(error.message)) {
         throw new TypeError("JSON-RPC error message must be a non-empty string.");
     }
-    if (isAppErrorCode(error.code)) {
-        if (value.id === null) {
-            throw new TypeError("Game-adapter application errors must retain their request id.");
-        }
-        const data = error.data;
-        if (!isRecord(data) || !hasOnlyKeys(data, ["category", "retryable", "episodeDisposition"])) {
-            throw new TypeError("Application error data must declare category, retryable, and episodeDisposition.");
-        }
-        if (!isNonEmptyString(data.category) || typeof data.retryable !== "boolean") {
-            throw new TypeError("Application error category and retryable fields are invalid.");
-        }
-        if (typeof data.episodeDisposition !== "string" || !["unchanged", "aborted", "unknown"].includes(data.episodeDisposition)) {
-            throw new TypeError("Application error episodeDisposition is invalid.");
-        }
+    if (!isAppErrorCode(error.code)) {
+        return;
+    }
+    if (value.id === null) {
+        throw new TypeError("Game-adapter application errors must retain their request id.");
+    }
+    const data = error.data;
+    if (!isRecord(data) || !hasOnlyKeys(data, ["category", "retryable", "episodeDisposition"])) {
+        throw new TypeError("Application error data must declare category, retryable, and episodeDisposition.");
+    }
+    if (!isNonEmptyString(data.category) || typeof data.retryable !== "boolean") {
+        throw new TypeError("Application error category and retryable fields are invalid.");
+    }
+    if (typeof data.episodeDisposition !== "string" || !["unchanged", "aborted", "unknown"].includes(data.episodeDisposition)) {
+        throw new TypeError("Application error episodeDisposition is invalid.");
     }
 }
 

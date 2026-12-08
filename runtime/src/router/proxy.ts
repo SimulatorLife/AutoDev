@@ -46,20 +46,29 @@ function pickBool(value: unknown): boolean | null {
     return typeof value === "boolean" ? value : null;
 }
 
+/**
+The number a duration environment variable names, or NaN when it names none.
+An unset or empty variable names no duration, so the caller's default applies.
+*/
+function durationValue(value: string | undefined): number {
+    if (!value) return NaN;
+    return Number(value);
+}
+
 export function positiveDuration(value: string | undefined, fallback: number): number {
-    const parsed = Number.parseInt(value ?? "");
+    const parsed = durationValue(value);
     return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
 
 export function nonNegativeDuration(value: string | undefined, fallback: number): number {
-    const parsed = Number.parseInt(value ?? "");
+    const parsed = durationValue(value);
     return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
 }
 
 export const PROBE_TIMEOUT_MS = positiveDuration(process.env.CODEX_ROUTER_PROBE_TIMEOUT_MS, 700);
 export const LAST_RESORT_MAX_ATTEMPTS = positiveDuration(process.env.CODEX_ROUTER_LAST_RESORT_MAX_ATTEMPTS, 2);
-export const EXHAUSTION_WAIT_MS =
-    Number.parseInt(process.env.CODEX_ROUTER_EXHAUSTION_WAIT_MS ?? "") >= 0 ? Number.parseInt(process.env.CODEX_ROUTER_EXHAUSTION_WAIT_MS!) : 20_000;
+const exhaustionWaitMs = durationValue(process.env.CODEX_ROUTER_EXHAUSTION_WAIT_MS);
+export const EXHAUSTION_WAIT_MS = Number.isFinite(exhaustionWaitMs) && exhaustionWaitMs >= 0 ? exhaustionWaitMs : 20_000;
 export const CHAIN_SELECTION_DEADLINE_MS = positiveDuration(process.env.CODEX_ROUTER_CHAIN_SELECTION_DEADLINE_MS, 120_000);
 export const STREAM_IDLE_TIMEOUT_MS = positiveDuration(process.env.CODEX_ROUTER_STREAM_IDLE_TIMEOUT_MS, 900_000);
 export const UPSTREAM_TIMEOUT_MS = nonNegativeDuration(process.env.CODEX_ROUTER_UPSTREAM_TIMEOUT_MS, 7_200_000);
@@ -71,10 +80,10 @@ export const PROBE_RETRY_TIMEOUT_MS = Math.max(1500, PROBE_TIMEOUT_MS * 2);
 
 export const activeProviderRequests = new Map<string, number>();
 const externalProviderRequests = new Map<string, number>();
-let localProviderRequestsListener: ((counts: Record<string, number>) => void) | null = null;
+const localProviderRequestsHolder: { listener: ((counts: Record<string, number>) => void) | null } = { listener: null };
 
 export function setLocalProviderRequestsListener(listener: ((counts: Record<string, number>) => void) | null): void {
-    localProviderRequestsListener = listener;
+    localProviderRequestsHolder.listener = listener;
 }
 
 export function setExternalProviderRequests(counts: Record<string, number>): void {
@@ -104,7 +113,7 @@ export function getGlobalActiveRequestsSnapshot(): Record<string, number> {
 export function incrementActiveRequests(provider: string): void {
     const local = (activeProviderRequests.get(provider) ?? 0) + 1;
     activeProviderRequests.set(provider, local);
-    localProviderRequestsListener?.(Object.fromEntries(activeProviderRequests));
+    localProviderRequestsHolder.listener?.(Object.fromEntries(activeProviderRequests));
 }
 
 export function decrementActiveRequests(provider: string): void {
@@ -114,7 +123,7 @@ export function decrementActiveRequests(provider: string): void {
     } else {
         activeProviderRequests.set(provider, current - 1);
     }
-    localProviderRequestsListener?.(Object.fromEntries(activeProviderRequests));
+    localProviderRequestsHolder.listener?.(Object.fromEntries(activeProviderRequests));
 }
 
 export function isClientDisconnectError(error: unknown): boolean {
@@ -312,6 +321,18 @@ export interface ProviderProbeResult {
     detail?: string;
 }
 
+/**
+The body a probe response carries, or an empty body when the response cannot
+be read. An unreadable body is a missing body, not a probe failure.
+*/
+async function readProbeBody(response: Awaited<ReturnType<typeof fetch>>): Promise<string> {
+    try {
+        return await response.text();
+    } catch {
+        return "";
+    }
+}
+
 function isProbeTimeout(error: unknown): boolean {
     return (
         error instanceof Error &&
@@ -373,7 +394,7 @@ export async function probeProvider(route: ProviderRoute, environment: NodeJS.Pr
                 try {
                     const response = await fetch(route.healthUrl!, { signal });
                     if (response.ok) return { ok: true, status: response.status };
-                    const body = await response.text().catch(() => "");
+                    const body = await readProbeBody(response);
                     return { ok: false, status: response.status, body };
                 } catch (error) {
                     if (isProbeTimeout(error)) throw error;
@@ -424,7 +445,7 @@ export function sendJson(response: ServerResponse, status: number, body: unknown
 
 export function errorBody(
     message: string,
-    type = "invalid_request_error",
+    type: string,
     context: {
         code?: string | null;
         retryable?: boolean | null;

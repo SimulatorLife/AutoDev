@@ -12,6 +12,8 @@ const ENVIRONMENT_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/u;
 const ENVIRONMENT_REFERENCE = /^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$/u;
 // Match malformed/unclosed placeholders too, so they cannot escape validation.
 const ENVIRONMENT_TEMPLATE = /\$\{[^}]*(?:\}|$)/gu;
+// A server label is echoed into an error message, so only plain names are safe.
+const SERVER_LABEL = /^[A-Za-z0-9_.-]+$/u;
 
 // The MCP SDK owns these protocol/stream headers, and the HTTP client owns
 // connection and message framing. Configuration must not override either.
@@ -102,7 +104,7 @@ export function resolveRemoteMcpHeaders(spec: RemoteBackendSpec, server: string,
             throw new Error("Remote MCP credential resolution failed.");
         }
         if (!value) {
-            const label = /^[A-Za-z0-9_.-]+$/u.test(server) ? server : "unknown";
+            const label = SERVER_LABEL.test(server) ? server : "unknown";
             throw new Error(`Missing credential for remote MCP server ${label}: ${name}`);
         }
         return value;

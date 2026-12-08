@@ -500,14 +500,13 @@ export function createAdmittedCodeGraphEnsurer(
         startCodeGraphWorker(root, environment, spawnWorker);
         lastAttempt.delete(root);
         lastAttempt.set(root, time);
-        if (lastAttempt.size > maxRetainedWorkspaces) {
-            const oldest = lastAttempt.keys().next();
-            if (!oldest.done) lastAttempt.delete(oldest.value);
-        }
+        if (lastAttempt.size <= maxRetainedWorkspaces) return;
+        const oldest = lastAttempt.keys().next();
+        if (!oldest.done) lastAttempt.delete(oldest.value);
     };
 }
 
-if (isEntryPoint(import.meta.url)) {
+function runEntryPoint(): void {
     const [flag, root] = process.argv.slice(2);
     if (flag === WORKER_FLAG && root) {
         const result = runCodeGraphWorker(root);
@@ -517,4 +516,8 @@ if (isEntryPoint(import.meta.url)) {
         writeErrorLine(`usage: code-graph-ensure.ts ${WORKER_FLAG} <repo-root>`);
         process.exitCode = 2;
     }
+}
+
+if (isEntryPoint(import.meta.url)) {
+    runEntryPoint();
 }

@@ -4,6 +4,7 @@ export const FIXTURE_TASK_ID = "task-fc1d24ba-803";
 export const FIXTURE_GOAL_ID = "00000000-0000-4000-8000-000000000010";
 const FIXTURE_TASK_PARENT_SESSION = "local:orchestrator:01a0ba14-d54c-78f2-9367-3f80e9a8f75f";
 const FIXTURE_TASK_WORKER_SESSION = "child-explorer-9f2c1ab3";
+const FIXTURE_OBSERVED_AT = "2026-12-02T20:55:00.000Z";
 
 export function fixtureTaskLookup(taskId: string | null): DelegatedTaskLookup {
     if (taskId !== FIXTURE_TASK_ID) return { status: "unresolved" };
@@ -69,7 +70,7 @@ export const GOALS_FIXTURE: ChatgptGoalsStatus = {
                     name: "typecheck",
                     scope: "workspaces=runtime",
                     outcome: "passed",
-                    observedAt: "2026-12-02T20:55:00.000Z",
+                    observedAt: FIXTURE_OBSERVED_AT,
                     stale: false,
                     invalidatedAt: null
                 },
@@ -117,7 +118,7 @@ export const GOALS_FIXTURE: ChatgptGoalsStatus = {
                 totalTasks: 1,
                 unobservedTasks: 0,
                 tasks: [
-                    { taskId: "task-9", agent: "explorer", role: "explorer", status: "waiting_for_human", updatedAt: "2026-12-02T20:55:00.000Z" }
+                    { taskId: "task-9", agent: "explorer", role: "explorer", status: "waiting_for_human", updatedAt: FIXTURE_OBSERVED_AT }
                 ],
                 peers: {
                     total: 2,
@@ -135,7 +136,7 @@ export const GOALS_FIXTURE: ChatgptGoalsStatus = {
                 consecutiveNoProgress: 0,
                 activeElapsedMs: 600_000,
                 lastResumedAt: "2026-12-02T20:50:00.000Z",
-                lastDispatchAt: "2026-12-02T20:55:00.000Z"
+                lastDispatchAt: FIXTURE_OBSERVED_AT
             },
             remainingBudget: {
                 continuationsRemaining: 17,
@@ -150,7 +151,7 @@ export const GOALS_FIXTURE: ChatgptGoalsStatus = {
                 mode: "user_confirmed",
                 status: "ambiguous",
                 progressFingerprint: "0123456789abcdef",
-                requestedAt: "2026-12-02T20:55:00.000Z",
+                requestedAt: FIXTURE_OBSERVED_AT,
                 claimedAt: "2026-12-02T20:55:02.000Z",
                 settledAt: "2026-12-02T20:55:17.000Z",
                 reason: "Message acknowledgment timed out"

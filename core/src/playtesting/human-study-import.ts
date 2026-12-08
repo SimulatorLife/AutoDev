@@ -1035,12 +1035,7 @@ interface ExistingIndex {
 }
 
 function indexExisting(existing: readonly HumanStudyResponse[]): ExistingIndex {
-    const byResponseId = new Map<string, HumanStudyResponse[]>();
-    for (const response of existing) {
-        const group = byResponseId.get(response.responseId) ?? [];
-        group.push(response);
-        byResponseId.set(response.responseId, group);
-    }
+    const byResponseId = Map.groupBy(existing, (response) => response.responseId);
     const supersededIds = new Set<string>();
     for (const response of existing) {
         if (response.supersedes !== null) supersededIds.add(response.supersedes);

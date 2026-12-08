@@ -43,6 +43,11 @@ How many tasks one listing page returns.
 const PAGE_SIZE = 10;
 const TASK_ID = /^[a-f0-9]{32}$/u;
 /**
+The temporary file a backend writes before it renames its record into place.
+The capture group holds the writer's process id.
+*/
+const PENDING_RECORD_FILE = /^[a-f0-9]{32}\.json\.(\d+)\.\d+\.tmp$/u;
+/**
 The status a task that outlived its backend is reconciled to.
 */
 const INTERRUPTED_TASK_STATUS_MESSAGE = "The command's backend process ended before the task completed.";
@@ -331,7 +336,7 @@ export class DurableCommandTaskStore implements TaskStore {
         // so it is removed once its writer is gone rather than kept forever.
         try {
             for (const entry of readdirSync(this.directory)) {
-                const writer = /^[a-f0-9]{32}\.json\.(\d+)\.\d+\.tmp$/u.exec(entry);
+                const writer = PENDING_RECORD_FILE.exec(entry);
                 if (writer && !isProcessAlive(Number(writer[1]))) {
                     rmSync(path.join(this.directory, entry), { force: true });
                 }

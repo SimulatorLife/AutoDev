@@ -26,10 +26,10 @@ const RETURN_TO = `/workspaces/${WORKSPACE_OWNER}/${WORKSPACE_REPOSITORY}`;
 const APPROVAL_PATH = `/api/workspaces/${WORKSPACE_OWNER}/${WORKSPACE_REPOSITORY}/playtesting-approval`;
 const REVOKE_PATH = `${APPROVAL_PATH}/revoke`;
 
-function parameters(workspaceId: string = WORKSPACE_ID): {
+function parameters(): {
     params: Promise<{ owner: string; repository: string }>;
 } {
-    const [owner, repository] = workspaceId.split("/", 2);
+    const [owner, repository] = WORKSPACE_ID.split("/", 2);
     return {
         params: Promise.resolve({
             owner: owner ?? "",

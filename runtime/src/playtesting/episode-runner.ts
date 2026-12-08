@@ -492,15 +492,13 @@ function eventReferences(context: EpisodeExecutionContext, ids: readonly string[
     return ids.flatMap((id) => {
         const event = context.eventById.get(id);
         if (event === undefined) return [];
-        return [
-            {
-                kind: "event" as const,
-                id,
-                step: event.step,
-                revision: event.revision,
-                ...(event.phaseId !== null && { phaseId: event.phaseId })
-            }
-        ];
+        return {
+            kind: "event" as const,
+            id,
+            step: event.step,
+            revision: event.revision,
+            ...(event.phaseId !== null && { phaseId: event.phaseId })
+        };
     });
 }
 
@@ -862,11 +860,12 @@ async function didRunOneStep(context: EpisodeExecutionContext, loopGuard: Playte
         authoritativeOutcome: outcome.value.state === "terminal" ? (options.projectPublicOutcome?.(outcome.value.outcome) ?? null) : null,
         simulationWallMs: Math.round(context.simulationWallMs - simulationStarted)
     };
-    if (stepResult.value.terminal !== (outcome.value.state === "terminal")) {
+    const isTerminalOutcome = outcome.value.state === "terminal";
+    if (stepResult.value.terminal !== isTerminalOutcome) {
         throw new TypeError("game.step terminal flag disagrees with game.outcome.");
     }
     context.outcome = outcome.value;
-    return outcome.value.state === "terminal";
+    return isTerminalOutcome;
 }
 
 function importBranchSnapshot(context: EpisodeExecutionContext): void {

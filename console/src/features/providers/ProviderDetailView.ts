@@ -291,7 +291,7 @@ function RoutingPanel({
     const served = tiers.flatMap(({ tier, groups }) => {
         const index = groups.findIndex((group) => group.includes(provider.id));
         if (index === -1) return [];
-        return [{ tier, group: index + 1, peers: groups[index] ?? [] }];
+        return { tier, group: index + 1, peers: groups[index] ?? [] };
     });
     return React.createElement(
         "section",

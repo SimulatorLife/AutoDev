@@ -13,7 +13,7 @@ export const OTEL_RESOURCE_ATTRIBUTES_ENV = "OTEL_RESOURCE_ATTRIBUTES";
 /**
 Validate an opaque workspace key without accepting a filesystem path or URL.
 */
-export function safeAutoDevWorkspaceKey(value: unknown): string | null {
+export function safeAutoDevelopmentWorkspaceKey(value: unknown): string | null {
     if (typeof value !== "string") return null;
     const key = value.trim();
     const isCanonicalWorkspaceKey = CANONICAL_WORKSPACE_KEY_PATTERN.test(key);
@@ -33,3 +33,8 @@ export function safeAutoDevWorkspaceKey(value: unknown): string | null {
     }
     return key;
 }
+
+// The published name predates the spelled-out `Development` in the function's
+// own name and is imported across the Runtime's telemetry, MCP and Router
+// layers, so the export keeps the name those callers already depend on.
+export { safeAutoDevelopmentWorkspaceKey as safeAutoDevWorkspaceKey };

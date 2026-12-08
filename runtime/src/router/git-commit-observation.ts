@@ -88,9 +88,9 @@ export function createRouterWorkspaceGitCommitObserver(didRecordGitCommit: (opti
     readonly workspacePath: string | null;
     readonly routerInstanceId: string;
 }) => Promise<void> {
-    return (arguments_) => {
+    return async (arguments_) => {
         const workspace = workspaceContext(arguments_.workspaceKey, arguments_.workspacePath);
-        if (!workspace) return Promise.resolve();
+        if (!workspace) return;
         const observer = observerFor(workspace);
         if (!observer) {
             reportObservationFailure(
@@ -101,32 +101,29 @@ export function createRouterWorkspaceGitCommitObserver(didRecordGitCommit: (opti
                 },
                 arguments_.routerInstanceId
             );
-            return Promise.resolve();
+            return;
         }
 
-        return observer
-            .observe()
-            .then((observation) => {
-                for (const commit of observation.recordableCommits) {
-                    didRecordGitCommit(gitCommitObservationToRecordOptions(observation, commit));
-                }
-                if (observation.error) {
-                    reportObservationFailure(workspace, observation.error, arguments_.routerInstanceId);
-                } else {
-                    reportedFailures.delete(`${workspace.key}\0${workspace.repositoryRoot}`);
-                }
-                return undefined;
-            })
-            .catch(() => {
-                reportObservationFailure(
-                    workspace,
-                    {
-                        kind: "head_unreadable",
-                        reason: "workspace Git observation failed"
-                    },
-                    arguments_.routerInstanceId
-                );
-            });
+        try {
+            const observation = await observer.observe();
+            for (const commit of observation.recordableCommits) {
+                didRecordGitCommit(gitCommitObservationToRecordOptions(observation, commit));
+            }
+            if (observation.error) {
+                reportObservationFailure(workspace, observation.error, arguments_.routerInstanceId);
+            } else {
+                reportedFailures.delete(`${workspace.key}\0${workspace.repositoryRoot}`);
+            }
+        } catch {
+            reportObservationFailure(
+                workspace,
+                {
+                    kind: "head_unreadable",
+                    reason: "workspace Git observation failed"
+                },
+                arguments_.routerInstanceId
+            );
+        }
     };
 }
 

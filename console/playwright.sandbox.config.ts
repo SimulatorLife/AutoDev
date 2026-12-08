@@ -11,12 +11,7 @@ the timeouts -- is the repository's, so a spec that passes here is a spec
 that passes there.
 */
 const consoleUrl = process.env.SANDBOX_CONSOLE_URL ?? "http://localhost:50100";
-// The state proxy's port, so the state spec finds the proxy the running
-// Console reads through.
-process.env.AUTODEV_STATE_PROXY_PORT = process.env.AUTODEV_STATE_PROXY_PORT ?? "4371";
-// The fixture's port, so the specs that reach the fixture's own control
-// routes find it.
-process.env.AUTODEV_PLAYTEST_FIXTURE_PORT = process.env.AUTODEV_PLAYTEST_FIXTURE_PORT ?? "4368";
+
 /**
 A single-process browser, for a machine that cannot register the Mach port
 rendezvous a multi-process browser needs.
@@ -32,9 +27,7 @@ const isSingleProcess = process.env.AUTODEV_ACCEPTANCE_SINGLE_PROCESS === "1";
 // pages at once: the second `newPage()` takes it down. The responsive-layout
 // acceptance opens a batch of pages in parallel, so the batch is one page
 // there. The multi-process browser holds the default batch of four.
-if (isSingleProcess) {
-    process.env.AUTODEV_ACCEPTANCE_ROUTES_PER_BATCH = process.env.AUTODEV_ACCEPTANCE_ROUTES_PER_BATCH ?? "1";
-}
+
 
 /**
 How long a page may take to answer with its heading.
@@ -51,6 +44,31 @@ all, so the expectation silently ran to the test's own ten-minute clock
 and every failure was reported ten minutes late, as the test timing out
 rather than as the page that never answered.
 */
+/**
+The ports and the batch size the sandbox's specs are run with.
+
+The specs read these from the environment rather than from the configuration,
+and Playwright's workers inherit the configuration process's environment, so
+the defaults are published here rather than passed to each spec.
+*/
+function publishSandboxEnvironment(): void {
+    // The state proxy's port, so the state spec finds the proxy the running
+    // Console reads through.
+    process.env.AUTODEV_STATE_PROXY_PORT ??= "4371";
+    // The fixture's port, so the specs that reach the fixture's own control
+    // routes find it.
+    process.env.AUTODEV_PLAYTEST_FIXTURE_PORT ??= "4368";
+    // One route at a time under a single-process browser, which cannot hold four
+    // pages at once: the second `newPage()` takes it down. The responsive-layout
+    // acceptance opens a batch of pages in parallel, so the batch is one page
+    // there. The multi-process browser holds the default batch of four.
+    if (isSingleProcess) {
+        process.env.AUTODEV_ACCEPTANCE_ROUTES_PER_BATCH ??= "1";
+    }
+}
+
+publishSandboxEnvironment();
+
 export function expectTimeoutMs(): number {
     const raw = process.env.AUTODEV_ACCEPTANCE_EXPECT_TIMEOUT;
     if (raw === undefined) return 15_000;

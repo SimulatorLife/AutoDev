@@ -92,7 +92,7 @@ const ACTIVE_COUNTS: ControlApiLiveAgentCounts = {
     missingModel: 2
 };
 
-function runtime(liveAgents: ControlApiLiveAgentCounts | null): ControlApiRuntimeResponse {
+function runtime(): ControlApiRuntimeResponse {
     return {
         schema: "autodev-control-runtime-v3",
         routerInstanceId: "router-fixture",
@@ -105,7 +105,7 @@ function runtime(liveAgents: ControlApiLiveAgentCounts | null): ControlApiRuntim
         concurrency: {},
         inFlightRequestCount: 0,
         liveSessions: null,
-        liveAgents
+        liveAgents: ACTIVE_COUNTS
     };
 }
 
@@ -158,7 +158,7 @@ test("agent, provider, and model views render counts from one Runtime projection
         React.createElement(AgentsView, {
             executionContractObserved: true,
             agents: [agent],
-            runtime: runtime(ACTIVE_COUNTS)
+            runtime: runtime()
         })
     );
     assert.match(agentsMarkup, /Active instances: 2/);
@@ -169,7 +169,7 @@ test("agent, provider, and model views render counts from one Runtime projection
         React.createElement(AgentDetailView, {
             agent,
             reconciliation: { status: NO_CONVERGENCE, history: [] },
-            runtime: runtime(ACTIVE_COUNTS)
+            runtime: runtime()
         })
     );
     assert.match(agentDetailMarkup, /data-live-agent-role="role-fixture"/);
@@ -214,7 +214,7 @@ test("agent, provider, and model views render counts from one Runtime projection
                 status: "unavailable",
                 message: "Fixture not observed."
             },
-            runtime: runtime(ACTIVE_COUNTS),
+            runtime: runtime(),
             activeTab: "models"
         })
     );
@@ -234,7 +234,7 @@ test("agent, provider, and model views render counts from one Runtime projection
                 status: "unavailable",
                 message: "Fixture not observed."
             },
-            runtime: runtime(ACTIVE_COUNTS)
+            runtime: runtime()
         })
     );
     assert.match(providerDetailMarkup, /data-live-agent-provider="provider-fixture"/);
@@ -317,7 +317,7 @@ test("a live count's hover spells out the roles it is made of", () => {
                 status: "unavailable",
                 message: "Fixture not observed."
             },
-            runtime: runtime(ACTIVE_COUNTS),
+            runtime: runtime(),
             activeTab: "providers"
         })
     );

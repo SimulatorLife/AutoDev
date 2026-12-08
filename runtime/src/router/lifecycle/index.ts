@@ -38,7 +38,8 @@ export class RouterLifecycle {
 
     constructor(options: RouterLifecycleOptions = {}) {
         this.lifecycleStateChangedAt = options.startedAt ?? new Date().toISOString();
-        this.defaultDrainTimeoutMs = options.drainTimeoutMs ?? Number.parseInt(process.env.CODEX_ROUTER_SHUTDOWN_DRAIN_MS ?? "30000");
+        const rawDrainMs = process.env.CODEX_ROUTER_SHUTDOWN_DRAIN_MS ?? "30000";
+        this.defaultDrainTimeoutMs = options.drainTimeoutMs ?? (rawDrainMs ? Math.trunc(Number(rawDrainMs)) : NaN);
         this.routerInstanceId = options.routerInstanceId ?? "router-lifecycle";
     }
 
@@ -179,7 +180,7 @@ async function waitForActiveRequestsToDrain(lifecycle: RouterLifecycle, draining
     return undefined;
 }
 
-let defaultRouterLifecycle: RouterLifecycle | null = null;
+const routerLifecycleHolder: { lifecycle: RouterLifecycle | null } = { lifecycle: null };
 
 /**
 The router's lifecycle, which is the owner of every fact about it.
@@ -192,12 +193,12 @@ capability is two paths into it, and a reader of the router's public surface
 could not tell which one the runtime actually used.
 */
 export function getDefaultRouterLifecycle(options?: RouterLifecycleOptions): RouterLifecycle {
-    if (!defaultRouterLifecycle) {
-        defaultRouterLifecycle = new RouterLifecycle(options);
+    if (!routerLifecycleHolder.lifecycle) {
+        routerLifecycleHolder.lifecycle = new RouterLifecycle(options);
     }
-    return defaultRouterLifecycle;
+    return routerLifecycleHolder.lifecycle;
 }
 
 export function setDefaultRouterLifecycle(lifecycle: RouterLifecycle | null): void {
-    defaultRouterLifecycle = lifecycle;
+    routerLifecycleHolder.lifecycle = lifecycle;
 }

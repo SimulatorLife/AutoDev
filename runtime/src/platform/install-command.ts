@@ -50,6 +50,14 @@ interface InstallFlags {
     approveCommandCatalogue?: string;
 }
 
+/**
+The ChatGPT tunnel mode a flag selects; only one of them may be chosen.
+*/
+function parseChatgptTunnelMode(current: InstallFlags["chatgptTunnel"], argument: string): InstallFlags["chatgptTunnel"] {
+    if (current !== "reconcile") throw new ConfigError("Choose only one ChatGPT tunnel option");
+    return argument === "--enable-chatgpt-tunnel" ? "enable" : "disable";
+}
+
 function parseFlags(arguments_: readonly string[]): InstallFlags {
     const flags: InstallFlags = {
         materializeOnly: false,
@@ -62,8 +70,7 @@ function parseFlags(arguments_: readonly string[]): InstallFlags {
         else if (argument === "--materialize-only") flags.materializeOnly = true;
         else if (argument === "--rotate-ingress-secret") flags.rotateIngressSecret = true;
         else if (argument === "--enable-chatgpt-tunnel" || argument === "--disable-chatgpt-tunnel") {
-            if (flags.chatgptTunnel !== "reconcile") throw new ConfigError("Choose only one ChatGPT tunnel option");
-            flags.chatgptTunnel = argument === "--enable-chatgpt-tunnel" ? "enable" : "disable";
+            flags.chatgptTunnel = parseChatgptTunnelMode(flags.chatgptTunnel, argument);
         } else if (argument === "--check") {
             throw new ConfigError("autodev install --check is still owned by the installer check boundary; run scripts/install.sh --check");
         } else {
@@ -94,7 +101,7 @@ function runNodeModule(modulePath: string, arguments_: readonly string[], enviro
 /**
 Typed normal-install coordinator; `autodev install --check` is owned by the typed install-check boundary.
 */
-export async function runInstallCommand(arguments_: readonly string[] = [], overrides: InstallCommandOptions = {}): Promise<number> {
+export async function runInstallCommand(arguments_: readonly string[], overrides: InstallCommandOptions = {}): Promise<number> {
     const flags = parseFlags(arguments_);
     const repositoryRoot = path.resolve(overrides.repositoryRoot ?? process.env.AUTODEV_REPO_ROOT ?? resolveRuntimeSourceRoot(import.meta.dirname));
     requireSupportedNodeRuntime(repositoryRoot);

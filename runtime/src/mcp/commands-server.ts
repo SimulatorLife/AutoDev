@@ -77,8 +77,7 @@ function formatLiveProgressMessage(progress: SupervisedCommandProgress): string 
         `lastActivity=${progress.lastActivityAt}`
     ];
     if (progress.rootPid !== null) {
-        parts.push(`pid=${progress.rootPid}`);
-        parts.push(`descendants=${progress.descendantCount}`);
+        parts.push(`pid=${progress.rootPid}`, `descendants=${progress.descendantCount}`);
     }
     const header = `${parts.join(", ")})${progress.possiblyStalled ? " [no output for >60s; possibly stalled]" : ""}.`;
     const tail = progress.latestOutput.trim();
@@ -258,12 +257,14 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
     authorize();
     const effective = effectiveCommands(grant);
     const commandIds: string[] = [];
-    let mcpServer: McpServer | undefined;
+    // The MCP server is created after the task store it carries, so the
+    // store's status notifications reach it through this holder.
+    const mcpServer: { current: McpServer | undefined } = { current: undefined };
     const store = new DurableCommandTaskStore({
         directory: grant.taskDirectory,
         authorize,
         onStatusChange: (task) => {
-            void mcpServer?.server
+            void mcpServer.current?.server
                 .notification({
                     method: "notifications/tasks/status",
                     params: task
@@ -293,7 +294,7 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
             maxToolInputElements: MAX_COMMAND_INPUT_ELEMENTS
         }
     );
-    mcpServer = server;
+    mcpServer.current = server;
     for (const [commandId, definition] of effective) {
         const inputSchema = commandInputSchema(definition);
         // Do not advertise a tool the scope cannot actually launch.
@@ -417,8 +418,10 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
                                                     lease.supervisorDescriptor,
                                                     onProgress
                                                 ),
-                                            extra._meta,
-                                            admittedContext
+                                            {
+                                                metadata: extra._meta,
+                                                admittedContext
+                                            }
                                         ),
                                     observeProgress: (() => {
                                         let lastUpdateAt = 0;
@@ -529,20 +532,21 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
         close() {
             if (closing) return closing;
             isClosed = true;
-            const executions = [...active.values()];
-            const outstanding = [...active.keys()];
+            const executions = active.values().toArray();
+            const outstanding = active.keys().toArray();
             for (const execution of executions) {
                 execution.cancelling = true;
                 execution.controller.abort();
             }
-            closing = Promise.allSettled(executions.map((execution) => execution.done)).then(async () => {
+            closing = (async () => {
+                await Promise.allSettled(executions.map((execution) => execution.done));
                 // A command that was still running when the backend closed has an
                 // unknown outcome. It is recorded as failed, never as completed.
                 for (const taskId of outstanding) {
                     store.interrupt(taskId, "The command was interrupted when the backend closed before it produced a result.");
                 }
                 await server.close();
-            });
+            })();
             return closing;
         }
     };

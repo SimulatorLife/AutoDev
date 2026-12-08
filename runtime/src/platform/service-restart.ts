@@ -367,7 +367,7 @@ function defaultDependencies(options: ServiceRestartOptions): ServiceRestartDepe
                         ? "Running Router ingress uses a newer contract; refusing an implicit downgrade."
                         : `Router ingress maintenance required: ${maintenance}.`
                 );
-                return maintenance === "newer-contract" ? "failed" : "restart-required";
+                return maintenance === "newer-contract" ? "failed" : RESTART_REQUIRED;
             }
             // A matching wire contract does not establish that the ingress runs
             // the published admission policy. Compare its own protected release,
@@ -375,7 +375,7 @@ function defaultDependencies(options: ServiceRestartOptions): ServiceRestartDepe
             try {
                 if (await doesIngressReleaseNeedReplacement(status, release, tree)) {
                     writeErrorLine("Router ingress maintenance required: supervisor executable closure changed.");
-                    return "restart-required";
+                    return RESTART_REQUIRED;
                 }
             } catch (error) {
                 writeErrorLine(`Cannot verify Router ingress release compatibility; keeping the running ingress: ${errorText(error)}`);
@@ -385,35 +385,73 @@ function defaultDependencies(options: ServiceRestartOptions): ServiceRestartDepe
                 writeErrorLine(`Router generation ${status.activeGenerationId} already active on zero-downtime ingress.`);
                 return "activated";
             }
-            let currentStatus = status;
-            for (let attempt = 0; attempt < 2; attempt += 1) {
-                const nextGenerationId = generationIdForRelease(release.entry, currentStatus);
-                try {
-                    const result = await activateIngressGeneration(controlSocket, token, nextGenerationId, release.entry);
-                    writeErrorLine(
-                        `Activated Router generation ${result.activeGenerationId} via zero-downtime ingress (retiring: ${result.retiringGenerationId ?? "none"}).`
-                    );
-                    return "activated";
-                } catch (error) {
-                    const reason = errorText(error);
-                    if (attempt === 0 && reason.includes("Worker listener announcement timed out")) {
-                        writeErrorLine(`Router generation ${nextGenerationId} announcement timed out during cold start; retrying once...`);
-                        const refreshed = await queryIngressStatus(controlSocket, token);
-                        if (refreshed) {
-                            currentStatus = refreshed;
-                            continue;
-                        }
-                    }
-                    writeErrorLine(
-                        `Router zero-downtime generation activation failed; keeping active generation ${currentStatus.activeGenerationId ?? "none"}: ${reason}`
-                    );
-                    return "failed";
-                }
-            }
-            return "failed";
+            return activateRouterGeneration(controlSocket, token, release, status);
         }
     };
 }
+
+/**
+Activate a Router generation through the zero-downtime ingress.
+
+A cold start can time out while the worker announces its listener; that is
+retried once against a freshly observed ingress status.
+*/
+function activateRouterGeneration(
+    controlSocket: string,
+    token: string,
+    release: RuntimeWorkerRelease,
+    status: IngressStatusResponse
+): Promise<"activated" | "failed"> {
+    // The retry observes the same ingress, so the attempts are sequential.
+    const activate = async (attempt: number, currentStatus: IngressStatusResponse): Promise<"activated" | "failed"> => {
+        const nextGenerationId = generationIdForRelease(release.entry, currentStatus);
+        try {
+            const result = await activateIngressGeneration(controlSocket, token, nextGenerationId, release.entry);
+            writeErrorLine(
+                `Activated Router generation ${result.activeGenerationId} via zero-downtime ingress (retiring: ${result.retiringGenerationId ?? "none"}).`
+            );
+            return "activated";
+        } catch (error) {
+            const reason = errorText(error);
+            if (attempt === 0 && reason.includes("Worker listener announcement timed out")) {
+                writeErrorLine(`Router generation ${nextGenerationId} announcement timed out during cold start; retrying once...`);
+                const refreshed = await queryIngressStatus(controlSocket, token);
+                if (refreshed) return activate(attempt + 1, refreshed);
+            }
+            writeErrorLine(
+                `Router zero-downtime generation activation failed; keeping active generation ${currentStatus.activeGenerationId ?? "none"}: ${reason}`
+            );
+            return "failed";
+        }
+    };
+    return activate(0, status);
+}
+
+/**
+Build the Console artifact, letting the Usage stack reconciliation finish
+first so the build failure stays the primary error.
+*/
+async function didBuildConsoleArtifact(dependencies: ServiceRestartDependencies, usageStackPromise?: Promise<boolean>): Promise<boolean> {
+    try {
+        dependencies.buildConsole();
+        return true;
+    } catch (error) {
+        if (usageStackPromise) {
+            try {
+                await usageStackPromise;
+            } catch {
+                // Preserve the Console build failure as the primary error.
+            }
+        }
+        writeErrorLine(`Console production build failed; the currently served build was preserved: ${errorText(error)}`);
+        return false;
+    }
+}
+
+/**
+The outcome that asks the caller to restart the Router ingress.
+*/
+const RESTART_REQUIRED = "restart-required";
 
 /**
 Compare verified immutable ingress code, not worker generation IDs.
@@ -504,7 +542,7 @@ interface ServiceOwnership {
 }
 
 function escapeRegExp(value: string): string {
-    return value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+    return value.replaceAll(/[.*+?^${}()|[\]\\]/gu, String.raw`\$&`);
 }
 
 function releasePathPatterns(codexHome: string, executables: readonly (readonly string[])[]): RegExp[] {
@@ -520,7 +558,7 @@ function releasePathPatterns(codexHome: string, executables: readonly (readonly 
         const relative = executable.slice(1).join(path.sep);
         for (const root of roots) {
             const prefix = escapeRegExp(root.endsWith(path.sep) ? root : `${root}${path.sep}`);
-            patterns.push(new RegExp(`${prefix}\\.src-[0-9a-f]{16}${escapeRegExp(`${path.sep}${relative}`)}(?:\\s|$)`, "u"));
+            patterns.push(new RegExp(String.raw`${prefix}\.src-[0-9a-f]{16}${escapeRegExp(`${path.sep}${relative}`)}(?:\s|$)`, "u"));
         }
     }
     return patterns;
@@ -592,11 +630,15 @@ function errorText(error: unknown): string {
     return error instanceof Error ? error.message.trim() : String(error);
 }
 
-async function didWaitForPortRelease(dependencies: ServiceRestartDependencies, port: number, pid: number, attempts: number): Promise<boolean> {
-    if (!(dependencies.listeningPids(port) ?? []).includes(pid)) return true;
-    if (attempts <= 0) return false;
-    await dependencies.sleep(REAP_DELAY_MS);
-    return didWaitForPortRelease(dependencies, port, pid, attempts - 1);
+function didWaitForPortRelease(dependencies: ServiceRestartDependencies, port: number, pid: number, attempts: number): Promise<boolean> {
+    // Each wait observes the same port, so the attempts are sequential.
+    const didRelease = async (remaining: number): Promise<boolean> => {
+        if (!(dependencies.listeningPids(port) ?? []).includes(pid)) return true;
+        if (remaining <= 0) return false;
+        await dependencies.sleep(REAP_DELAY_MS);
+        return didRelease(remaining - 1);
+    };
+    return didRelease(attempts);
 }
 
 /**
@@ -604,35 +646,39 @@ Stop a process this CODEX_HOME's hook runs outside launchd, and wait until
 it has let go of the port: bootstrapping while it still listens starts a
 KeepAlive EADDRINUSE crash loop.
 */
-async function didReapUnmanaged(
+function didReapUnmanaged(
     options: ServiceRestartOptions,
     label: ManagedServiceLabel,
     dependencies: ServiceRestartDependencies,
     pids: readonly number[] = dependencies.listeningPids(servicePort(options, label)) ?? []
 ): Promise<boolean> {
-    const [pid, ...rest] = pids;
-    if (pid === undefined) return true;
-    const port = servicePort(options, label);
-    if (!isOwnedServiceProcess(options, label, pid, dependencies)) {
-        writeErrorLine(`port ${port} held by a process this installer does not own (pid ${pid}); ${label} not started`);
-        return false;
-    }
-    writeErrorLine(`reaping unmanaged ${label} on port ${port} (pid ${pid})`);
-    dependencies.kill(pid, "SIGTERM");
-    if (!(await didWaitForPortRelease(dependencies, port, pid, REAP_TERM_ATTEMPTS))) {
-        dependencies.kill(pid, "SIGKILL");
-        if (!(await didWaitForPortRelease(dependencies, port, pid, REAP_KILL_ATTEMPTS))) {
-            writeErrorLine(`pid ${pid} still holds port ${port}; ${label} not started`);
+    // Each port holder is reaped in turn, and the next one is only reaped
+    // after the previous one has let the port go.
+    const didReapNext = async (remaining: readonly number[]): Promise<boolean> => {
+        const [pid, ...rest] = remaining;
+        if (pid === undefined) return true;
+        const port = servicePort(options, label);
+        if (!isOwnedServiceProcess(options, label, pid, dependencies)) {
+            writeErrorLine(`port ${port} held by a process this installer does not own (pid ${pid}); ${label} not started`);
             return false;
         }
-    }
-    return didReapUnmanaged(options, label, dependencies, rest);
+        writeErrorLine(`reaping unmanaged ${label} on port ${port} (pid ${pid})`);
+        dependencies.kill(pid, "SIGTERM");
+        if (!(await didWaitForPortRelease(dependencies, port, pid, REAP_TERM_ATTEMPTS))) {
+            dependencies.kill(pid, "SIGKILL");
+            if (!(await didWaitForPortRelease(dependencies, port, pid, REAP_KILL_ATTEMPTS))) {
+                writeErrorLine(`pid ${pid} still holds port ${port}; ${label} not started`);
+                return false;
+            }
+        }
+        return didReapNext(rest);
+    };
+    return didReapNext(pids);
 }
 
 async function runDirectEnsures(options: ServiceRestartOptions, dependencies: ServiceRestartDependencies): Promise<number> {
     await Promise.resolve();
-    const run = (script: string, input?: string, environment?: NodeJS.ProcessEnv): number =>
-        dependencies.run("/bin/bash", [script], input, environment);
+    const run = (script: string): number => dependencies.run("/bin/bash", [script]);
     if (run(path.join(options.repositoryRoot, "scripts", "ensure-autodev-model-router.sh")) !== 0) return 1;
     if (run(path.join(options.repositoryRoot, "scripts", "ensure-autodev-opencli-proxy.sh")) !== 0)
         writeErrorLine("bridge start failed: ensure-autodev-opencli-proxy.sh (router will route around it)");
@@ -655,8 +701,8 @@ function parseJobState(jobDump: string): JobState {
     const pid = JOB_PID_PATTERN.exec(jobDump)?.[1];
     const exit = JOB_LAST_EXIT_PATTERN.exec(jobDump)?.[1];
     return {
-        pid: pid === undefined ? null : Number.parseInt(pid),
-        lastExitCode: exit === undefined ? null : Number.parseInt(exit),
+        pid: pid === undefined ? null : Number(pid),
+        lastExitCode: exit === undefined ? null : Number(exit),
         stderrPath: JOB_STDERR_PATTERN.exec(jobDump)?.[1]?.trim() ?? null
     };
 }
@@ -723,27 +769,30 @@ it is crash-looping under KeepAlive: report that as soon as it is seen
 instead of waiting out the readiness budget on a process that will never
 answer.
 */
-async function checkService(
+function checkService(
     dependencies: ServiceRestartDependencies,
     options: ServiceRestartOptions,
-    spec: ServiceSpec,
-    attempt = 0
+    spec: ServiceSpec
 ): Promise<ServiceCheck> {
-    if (await dependencies.probe(spec.probe, spec.jsonBody)) return confirmOwner(dependencies, spec);
-    const isLastAttempt = attempt + 1 >= options.readyAttempts;
-    if (isLastAttempt || attempt % JOB_STATE_EVERY_ATTEMPTS === 0) {
-        const job = parseJobState(readLaunchdJobDump(dependencies, spec.label));
-        const crashed = crashLoop(job);
-        if (crashed) return crashed;
-        if (isLastAttempt)
-            return {
-                ready: false,
-                reason: `did not become ready within ${options.readyAttempts * options.readyDelayMs}ms${retryingReason(job)}`,
-                stderrPath: job.stderrPath
-            };
-    }
-    await dependencies.sleep(options.readyDelayMs);
-    return checkService(dependencies, options, spec, attempt + 1);
+    // Each attempt observes the same job, so the attempts are sequential.
+    const checkAttempt = async (currentAttempt: number): Promise<ServiceCheck> => {
+        if (await dependencies.probe(spec.probe, spec.jsonBody)) return confirmOwner(dependencies, spec);
+        const isLastAttempt = currentAttempt + 1 >= options.readyAttempts;
+        if (isLastAttempt || currentAttempt % JOB_STATE_EVERY_ATTEMPTS === 0) {
+            const job = parseJobState(readLaunchdJobDump(dependencies, spec.label));
+            const crashed = crashLoop(job);
+            if (crashed) return crashed;
+            if (isLastAttempt)
+                return {
+                    ready: false,
+                    reason: `did not become ready within ${options.readyAttempts * options.readyDelayMs}ms${retryingReason(job)}`,
+                    stderrPath: job.stderrPath
+                };
+        }
+        await dependencies.sleep(options.readyDelayMs);
+        return checkAttempt(currentAttempt + 1);
+    };
+    return checkAttempt(0);
 }
 
 /**
@@ -847,7 +896,7 @@ async function reconcileBootstrappedRouter(dependencies: ServiceRestartDependenc
         // eslint-disable-next-line no-await-in-loop -- only one cutover request may be in flight.
         const result = await activate(options);
         if (result === "activated") return "ok";
-        if (result === "restart-required") {
+        if (result === RESTART_REQUIRED) {
             writeErrorLine(
                 "Router ingress remains incompatible or its required IPC listener is unavailable after bootstrap; refusing another restart."
             );
@@ -881,7 +930,7 @@ async function reloadOneLabel(
         const activationOutcome = await dependencies.tryActivateRouterGeneration(options);
         if (activationOutcome === "activated") return "ok";
         if (activationOutcome === "failed") return ACTIVATION_FAILED;
-        if (activationOutcome === "restart-required")
+        if (activationOutcome === RESTART_REQUIRED)
             writeErrorLine(
                 "Automatically replacing the managed Router ingress to apply required supervisor maintenance. Existing sessions may lose their worker affinity."
             );
@@ -964,7 +1013,7 @@ function didEnsureConsoleBuildBeforeLaunch(dependencies: ServiceRestartDependenc
     return true;
 }
 
-async function reloadLabels(
+function reloadLabels(
     dependencies: ServiceRestartDependencies,
     options: ServiceRestartOptions,
     index = 0,
@@ -972,24 +1021,34 @@ async function reloadLabels(
     logOffsets?: Map<ManagedServiceLabel, number>,
     usageStackPromise?: Promise<boolean>
 ): Promise<ReloadResult[]> {
-    const label = MANAGED_SERVICE_LABELS[index];
-    if (label === undefined) return results;
-    // Reconcile the Usage stack concurrently with reloading the Model Router
-    // and OpenCLI proxy so it is ready by the time the Console needs it.
-    const activeUsageStackPromise =
-        usageStackPromise ?? (MANAGED_SERVICE_LABELS.includes(CONSOLE_SERVICE_LABEL) ? dependencies.ensureUsageStack() : undefined);
-    const dependency = await awaitDependency(dependencies, options, label, activeUsageStackPromise);
-    if (!dependency.ready) {
-        writeErrorLine(`${label} was not reloaded: ${dependency.reason}.`);
-        results.push("blocked");
-        return results;
-    }
-    if (label === CONSOLE_SERVICE_LABEL && !didEnsureConsoleBuildBeforeLaunch(dependencies, options)) {
-        results.push("build-failed");
-        return results;
-    }
-    results.push(await reloadOneLabel(dependencies, options, label, logOffsets));
-    return reloadLabels(dependencies, options, index + 1, results, logOffsets, activeUsageStackPromise);
+    // Each label is reloaded in turn, and the next one waits for the previous
+    // one to settle.
+    const reloadNext = async (
+        currentIndex: number,
+        currentResults: ReloadResult[],
+        currentLogOffsets?: Map<ManagedServiceLabel, number>,
+        currentUsageStackPromise?: Promise<boolean>
+    ): Promise<ReloadResult[]> => {
+        const label = MANAGED_SERVICE_LABELS[currentIndex];
+        if (label === undefined) return currentResults;
+        // Reconcile the Usage stack concurrently with reloading the Model Router
+        // and OpenCLI proxy so it is ready by the time the Console needs it.
+        const activeUsageStackPromise =
+            currentUsageStackPromise ?? (MANAGED_SERVICE_LABELS.includes(CONSOLE_SERVICE_LABEL) ? dependencies.ensureUsageStack() : undefined);
+        const dependency = await awaitDependency(dependencies, options, label, activeUsageStackPromise);
+        if (!dependency.ready) {
+            writeErrorLine(`${label} was not reloaded: ${dependency.reason}.`);
+            currentResults.push("blocked");
+            return currentResults;
+        }
+        if (label === CONSOLE_SERVICE_LABEL && !didEnsureConsoleBuildBeforeLaunch(dependencies, options)) {
+            currentResults.push("build-failed");
+            return currentResults;
+        }
+        currentResults.push(await reloadOneLabel(dependencies, options, label, currentLogOffsets));
+        return reloadNext(currentIndex + 1, currentResults, currentLogOffsets, activeUsageStackPromise);
+    };
+    return reloadNext(index, results, logOffsets, usageStackPromise);
 }
 
 export async function restartServices(
@@ -1024,19 +1083,7 @@ export async function restartServices(
     // `scripts/openlit/up.sh` runs in its own OS process concurrently with
     // `next build` instead of waiting until the build finishes.
     const usageStackPromise = MANAGED_SERVICE_LABELS.includes(CONSOLE_SERVICE_LABEL) ? dependencies.ensureUsageStack() : undefined;
-    try {
-        dependencies.buildConsole();
-    } catch (error) {
-        if (usageStackPromise) {
-            try {
-                await usageStackPromise;
-            } catch {
-                // Preserve the Console build failure as the primary error.
-            }
-        }
-        writeErrorLine(`Console production build failed; the currently served build was preserved: ${errorText(error)}`);
-        return 1;
-    }
+    if (!(await didBuildConsoleArtifact(dependencies, usageStackPromise))) return 1;
     const logOffsets = new Map<ManagedServiceLabel, number>();
     const results = await reloadLabels(dependencies, options, 0, [], logOffsets, usageStackPromise);
     if (results.includes("build-failed") || results.includes(ACTIVATION_FAILED)) return 1;
@@ -1057,15 +1104,19 @@ export async function restartServices(
     return verifySupervisedServices(dependencies, options, logOffsets);
 }
 
+function reportServiceRestartFailure(error: unknown): void {
+    writeErrorLine(`service-restart: ${errorMessage(error)}`);
+    process.exitCode = 1;
+}
+
+async function runEntryPoint(): Promise<void> {
+    try {
+        process.exitCode = await restartServices();
+    } catch (error) {
+        reportServiceRestartFailure(error);
+    }
+}
+
 if (isEntryPoint(import.meta.url)) {
-    restartServices()
-        .then((status) => {
-            process.exitCode = status;
-            return status;
-        })
-        .catch((error) => {
-            writeErrorLine(`service-restart: ${errorMessage(error)}`);
-            process.exitCode = 1;
-            return 1;
-        });
+    await runEntryPoint();
 }

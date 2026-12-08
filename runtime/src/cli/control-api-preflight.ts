@@ -212,10 +212,14 @@ async function verifyControlApiCompatibilityOnce(
             headers,
             signal: AbortSignal.timeout(Math.max(1, probeTimeoutMs))
         });
-        return {
-            response,
-            body: await response.json().catch(() => null)
-        };
+        let body: unknown;
+        try {
+            body = await response.json();
+        } catch {
+            // A body that is not JSON is reported by the schema check.
+            body = null;
+        }
+        return { response, body };
     };
 
     let contract: Awaited<ReturnType<typeof request>>;
@@ -311,7 +315,7 @@ individual endpoint schemas happen to overlap the current Console.
 */
 export async function verifyControlApiCompatibility(
     config: ControlApiCompatibilityConfig,
-    fetchImpl: typeof fetch = fetch,
+    fetchImpl: typeof fetch | undefined,
     waitOptions: ControlApiWaitOptions = {}
 ): Promise<void> {
     const timeoutMs = Math.max(0, waitOptions.timeoutMs ?? 0);
@@ -322,5 +326,5 @@ export async function verifyControlApiCompatibility(
             new Promise<void>((resolve) => {
                 setTimeout(resolve, ms);
             }));
-    await verifyWithDeadline(config, fetchImpl, timeoutMs, Date.now() + timeoutMs, retryDelayMs, sleepImpl);
+    await verifyWithDeadline(config, fetchImpl ?? fetch, timeoutMs, Date.now() + timeoutMs, retryDelayMs, sleepImpl);
 }

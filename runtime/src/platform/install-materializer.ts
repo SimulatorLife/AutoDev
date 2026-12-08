@@ -343,6 +343,7 @@ export const RUNTIME_MODULES = [
     "runtime/src/platform/mcp-gateway-replacement.ts",
     "runtime/src/platform/mcp-gateway-service.ts",
     "runtime/src/platform/install-check.ts",
+    "runtime/src/platform/install-check-tools.ts",
     "runtime/src/platform/toolchain-preflight.ts",
     "runtime/src/platform/codex-mcp-source.ts",
     "runtime/src/platform/codex-permissions-source.ts",

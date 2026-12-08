@@ -185,7 +185,8 @@ export class RouterEventRecorder {
     private readonly onEventListener?: ((event: RouterEvent, input: RecordRouterEventInput) => void) | undefined;
 
     constructor(options: RouterEventRecorderOptions = {}) {
-        const rawMax = options.maxRecentEvents ?? Number.parseInt(process.env.CODEX_ROUTER_MAX_RECENT_EVENTS ?? "100");
+        const rawMaxEvents = process.env.CODEX_ROUTER_MAX_RECENT_EVENTS ?? "100";
+        const rawMax = options.maxRecentEvents ?? (rawMaxEvents ? Math.trunc(Number(rawMaxEvents)) : NaN);
         this.maxRecentEvents = Math.max(1, Number.isFinite(rawMax) ? rawMax : 100);
         this.routerInstanceId = options.routerInstanceId ?? "router-event-recorder";
         this.logger = options.logger === undefined ? (event) => writeErrorLine(JSON.stringify(event)) : options.logger;
@@ -210,11 +211,11 @@ export class RouterEventRecorder {
         this.clear();
         if (!Array.isArray(events)) return;
         const valid = events
-            .filter((e): e is RouterEvent => e !== null && typeof e === "object")
-            .map((e) => {
-                if (!Object.hasOwn(e, "clientSurface")) return e;
-                if (isClientSurface(e.clientSurface)) return e;
-                const { clientSurface: _discarded, ...rest } = e;
+            .filter((event): event is RouterEvent => event !== null && typeof event === "object")
+            .map((event) => {
+                if (!Object.hasOwn(event, "clientSurface")) return event;
+                if (isClientSurface(event.clientSurface)) return event;
+                const { clientSurface: _discarded, ...rest } = event;
                 return rest as RouterEvent;
             });
         this.recentEvents.push(...valid.slice(-this.maxRecentEvents));
@@ -315,17 +316,17 @@ export class RouterEventRecorder {
     }
 }
 
-let defaultRouterEventRecorder: RouterEventRecorder | null = null;
+const routerEventRecorderHolder: { recorder: RouterEventRecorder | null } = { recorder: null };
 
 export function getDefaultRouterEventRecorder(): RouterEventRecorder {
-    if (!defaultRouterEventRecorder) {
-        defaultRouterEventRecorder = new RouterEventRecorder();
+    if (!routerEventRecorderHolder.recorder) {
+        routerEventRecorderHolder.recorder = new RouterEventRecorder();
     }
-    return defaultRouterEventRecorder;
+    return routerEventRecorderHolder.recorder;
 }
 
 export function setDefaultRouterEventRecorder(recorder: RouterEventRecorder | null): void {
-    defaultRouterEventRecorder = recorder;
+    routerEventRecorderHolder.recorder = recorder;
 }
 
 export function recordRouterEvent(input: RecordRouterEventInput): RouterEvent {

@@ -172,10 +172,10 @@ function readDeclaredMcpServers(mcpSourcePath: string): Set<string> {
     );
 }
 
-export function renderExecutionContract(subagentsDir: string, rootConfigPath: string, contractPath: string): ExecutionContract {
+export function renderExecutionContract(subagentsDirectory: string, rootConfigPath: string, contractPath: string): ExecutionContract {
     const template = readJsonFile(contractPath, "execution contract");
     const roles: Record<string, RoleProjection> = {};
-    for (const subagent of readRuleSyncSubagents(subagentsDir)) roles[subagent.name] = projectRole(subagent);
+    for (const subagent of readRuleSyncSubagents(subagentsDirectory)) roles[subagent.name] = projectRole(subagent);
 
     for (const roleName of WEB_RESEARCH_MCP_ROLES) {
         if (!roles[roleName]?.mcp.includes("exa"))
@@ -198,8 +198,8 @@ export function renderExecutionContract(subagentsDir: string, rootConfigPath: st
     };
 }
 
-export function runExecutionContract(subagentsDir: string, rootConfigPath: string, contractPath: string, output: string): number {
-    atomicWriteSync(output, JSON.stringify(renderExecutionContract(subagentsDir, rootConfigPath, contractPath), null, 2) + "\n", {
+export function runExecutionContract(subagentsDirectory: string, rootConfigPath: string, contractPath: string, output: string): number {
+    atomicWriteSync(output, JSON.stringify(renderExecutionContract(subagentsDirectory, rootConfigPath, contractPath), null, 2) + "\n", {
         mode: 0o644,
         skipUnchanged: true
     });
@@ -207,7 +207,7 @@ export function runExecutionContract(subagentsDir: string, rootConfigPath: strin
     return 0;
 }
 
-if (isEntryPoint(import.meta.url)) {
+function runEntryPoint(): void {
     try {
         const { values } = parseArguments(process.argv.slice(2));
         process.exitCode = runExecutionContract(
@@ -220,4 +220,8 @@ if (isEntryPoint(import.meta.url)) {
         writeErrorLine(`render-execution-contract: ${errorMessage(error)}`);
         process.exitCode = 2;
     }
+}
+
+if (isEntryPoint(import.meta.url)) {
+    runEntryPoint();
 }

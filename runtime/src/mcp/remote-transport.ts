@@ -13,7 +13,7 @@ export function createRemoteMcpTransport(spec: RemoteBackendSpec, server: string
     try {
         url = new URL(spec.url);
         if ((url.protocol !== "https:" && url.protocol !== "http:") || url.username || url.password || url.hash) {
-            throw new Error();
+            throw new Error("Invalid remote MCP endpoint.");
         }
     } catch {
         throw new Error("Invalid remote MCP endpoint.");

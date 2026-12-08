@@ -13,7 +13,7 @@ import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point"
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { resolveCodexBinary } from "@simulatorlife/autodev-runtime/shared/executables";
 import { declaredRoleNames, hasRoleContract, providerCapabilities, roleContract } from "@simulatorlife/autodev-runtime/shared/execution-contract";
-import { gitCommitIdentityEnv } from "@simulatorlife/autodev-runtime/shared/git-commit-identity";
+import { gitCommitIdentityEnvironment } from "@simulatorlife/autodev-runtime/shared/git-commit-identity";
 import { managedToolchainPath } from "@simulatorlife/autodev-runtime/shared/managed-toolchain";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { roleSubagent, roleSubagents } from "@simulatorlife/autodev-runtime/shared/role-subagents";
@@ -127,10 +127,9 @@ function resolveAnalystCodexHomes(environment: NodeJS.ProcessEnv): AnalystCodexH
     };
 }
 
-function copyRegularFileIfPresent(source: string, destination: string, description: string, isRequired = false): void {
+function copyRegularFileIfPresent(source: string, destination: string, description: string): void {
     if (!existsSync(source)) {
-        if (isRequired) throw new Error(`${description} is unavailable.`);
-        return;
+        throw new Error(`${description} is unavailable.`);
     }
     const sourceStat = lstatSync(source);
     if (!sourceStat.isFile() || sourceStat.isSymbolicLink()) {
@@ -170,16 +169,14 @@ function prepareAnalystCodexHome(environment: NodeJS.ProcessEnv): NodeJS.Process
     copyRegularFileIfPresent(
         path.join(homes.sourceCodexHome, CODEX_CONFIG_FILE),
         path.join(homes.codexHome, CODEX_CONFIG_FILE),
-        "The source Codex configuration",
-        true
+        "The source Codex configuration"
     );
     // The analyst's isolated home still receives the user-level agent baseline
     // every AutoDev agent reads.
     copyRegularFileIfPresent(
         path.join(homes.sourceCodexHome, CODEX_INSTRUCTIONS_FILE),
         path.join(homes.codexHome, CODEX_INSTRUCTIONS_FILE),
-        "The user-level agent instructions",
-        true
+        "The user-level agent instructions"
     );
     linkCodexLogin(homes.sourceCodexHome, homes.codexHome);
     copyAnalystSkill(environment, homes, trustedRepositoryRoot);
@@ -193,51 +190,66 @@ function prepareAnalystCodexHome(environment: NodeJS.ProcessEnv): NodeJS.Process
     };
 }
 
-export function parseProviderAgentArguments(argv: readonly string[], environment: NodeJS.ProcessEnv = process.env): ProviderAgentOptions {
-    let role = "default";
-    let workspace = environment.AUTODEV_REPO_ROOT?.trim() || repositoryRoot;
-    let prompt = "";
-    let promptFile = "";
-    let isCheckOnly = false;
-    for (let index = 0; index < argv.length; index += 1) {
-        const argument = argv[index];
-        switch (argument) {
-            case "--role": {
-                role = argv[(index += 1)] ?? "";
-                break;
-            }
-            case "--prompt": {
-                prompt = argv[(index += 1)] ?? "";
-                break;
-            }
-            case "--prompt-file": {
-                promptFile = argv[(index += 1)] ?? "";
-                break;
-            }
-            case "--cwd":
-            case "-C": {
-                workspace = argv[(index += 1)] ?? "";
-                break;
-            }
-            case "--check": {
-                isCheckOnly = true;
-                break;
-            }
-            case "--help":
-            case "-h": {
-                throw new Error(usage());
-            }
-            case "--provider": {
-                throw new Error("--provider is obsolete; select a capability role with --role instead.");
-            }
-            default: {
-                throw new Error(`Unknown option: ${argument ?? ""}\n${usage()}`);
-            }
-        }
+/**
+The provider agent options one argument contributes to.
+*/
+interface ProviderAgentArgumentState {
+    role: string;
+    workspace: string;
+    prompt: string;
+    promptFile: string;
+    isCheckOnly: boolean;
+}
+
+/**
+Apply one argument, returning the index the next argument starts at.
+*/
+function applyProviderAgentArgument(argument: string | undefined, argv: readonly string[], index: number, state: ProviderAgentArgumentState): number {
+    if (argument === "--role") {
+        state.role = argv[index + 1] ?? "";
+        return index + 2;
     }
+    if (argument === "--prompt") {
+        state.prompt = argv[index + 1] ?? "";
+        return index + 2;
+    }
+    if (argument === "--prompt-file") {
+        state.promptFile = argv[index + 1] ?? "";
+        return index + 2;
+    }
+    if (argument === "--cwd" || argument === "-C") {
+        state.workspace = argv[index + 1] ?? "";
+        return index + 2;
+    }
+    if (argument === "--check") {
+        state.isCheckOnly = true;
+        return index + 1;
+    }
+    if (argument === "--help" || argument === "-h") {
+        throw new Error(usage());
+    }
+    if (argument === "--provider") {
+        throw new Error("--provider is obsolete; select a capability role with --role instead.");
+    }
+    throw new Error(`Unknown option: ${argument ?? ""}\n${usage()}`);
+}
+
+export function parseProviderAgentArguments(argv: readonly string[], environment: NodeJS.ProcessEnv = process.env): ProviderAgentOptions {
+    const state: ProviderAgentArgumentState = {
+        role: "default",
+        workspace: environment.AUTODEV_REPO_ROOT?.trim() || repositoryRoot,
+        prompt: "",
+        promptFile: "",
+        isCheckOnly: false
+    };
+    let index = 0;
+    while (index < argv.length) {
+        index = applyProviderAgentArgument(argv[index], argv, index, state);
+    }
+    const { role, workspace, promptFile, isCheckOnly } = state;
     if (!isRole(role)) throw new Error(`Unsupported role: ${role}\n${usage()}`);
-    if (promptFile) prompt = readPromptFile(promptFile);
     if (!workspace || !existsSync(workspace)) throw new Error(`Workspace is not a directory: ${workspace}`);
+    const prompt = promptFile ? readPromptFile(promptFile) : state.prompt;
     const normalizedWorkspace = path.resolve(workspace);
     const isAnalystDispatch = environment.AUTODEV_PLAYTEST_ANALYSIS_MODE === "1";
     const sourceHome = environment.AUTODEV_PLAYTEST_ANALYST_SOURCE_HOME?.trim() || environment.HOME?.trim() || homedir();
@@ -555,7 +567,7 @@ function providerCodexEnvironment(
     if (options.role === PLAYTESTER_ROLE) {
         return bindPlaytesterMcpContext(providerEnvironment, options);
     }
-    const gitIdentity = options.role === PLAYTEST_ANALYST_ROLE ? {} : gitCommitIdentityEnv({ role: options.role, provider: "codex" });
+    const gitIdentity = options.role === PLAYTEST_ANALYST_ROLE ? {} : gitCommitIdentityEnvironment({ role: options.role, provider: "codex" });
     return {
         ...providerEnvironment,
         ...gitIdentity
@@ -700,31 +712,31 @@ export function runCodex(
             signal?.removeEventListener("abort", onAbort);
             isSettled = true;
             if (forceKill) clearTimeout(forceKill);
-            for (const [signal, handler] of handlers) {
-                process.removeListener(signal, handler);
+            for (const [terminationSignal, handler] of handlers) {
+                process.removeListener(terminationSignal, handler);
             }
             resolve(interruptedBy === null ? (exitCode ?? 1) : interruptedBy === "SIGINT" ? 130 : interruptedBy === "SIGHUP" ? 129 : 143);
         };
-        for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+        for (const terminationSignal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
             const handler = (): void => {
                 if (interruptedBy !== null) return;
-                interruptedBy = signal;
-                child.kill(signal);
+                interruptedBy = terminationSignal;
+                child.kill(terminationSignal);
                 forceKill = setTimeout(() => child.kill("SIGKILL"), 3000);
                 forceKill.unref();
             };
-            handlers.set(signal, handler);
+            handlers.set(terminationSignal, handler);
             // Keep the handler installed until the child settles. A repeated
             // termination signal must not kill the launcher and disconnect
             // its Router reservation while the native turn is still running.
-            process.on(signal, handler);
+            process.on(terminationSignal, handler);
         }
         signal?.addEventListener("abort", onAbort, { once: true });
         if (signal?.aborted) onAbort();
         child.once("error", () => {
             signal?.removeEventListener("abort", onAbort);
-            for (const [signal, handler] of handlers) {
-                process.removeListener(signal, handler);
+            for (const [terminationSignal, handler] of handlers) {
+                process.removeListener(terminationSignal, handler);
             }
             if (isSettled) {
                 return;
@@ -832,8 +844,8 @@ export async function allocateSpecializedRole(role: string, codexHome: string): 
 }
 
 export async function runProviderAgent(
-    argv: readonly string[] = process.argv.slice(2),
-    environment: NodeJS.ProcessEnv = process.env,
+    argv: readonly string[],
+    environment: NodeJS.ProcessEnv,
     dependencies: ProviderAgentDependencies = {}
 ): Promise<number> {
     if (argv.some((argument) => argument === "--help" || argument === "-h")) {
@@ -873,15 +885,32 @@ export async function runProviderAgent(
         const arguments_ = providerCodexArguments(options, settings, runtimeEnvironment.analystDispatch, runtimeEnvironment.execution, allocation);
         return await execute(options.codexBinary, arguments_, providerEnvironment, false, allocation.signal);
     } finally {
-        await allocation.release().catch(() => writeErrorLine("Specialized Router allocation release failed."));
+        try {
+            await allocation.release();
+        } catch {
+            writeErrorLine("Specialized Router allocation release failed.");
+        }
+    }
+}
+
+function reportProviderAgentFailure(error: unknown): void {
+    writeErrorLine(`run-provider-agent: ${errorMessage(error)}`);
+    process.exitCode = 2;
+}
+
+function reportProviderAgentStatus(status: number): void {
+    process.exitCode = status;
+}
+
+async function runEntryPoint(): Promise<void> {
+    try {
+        const status = await runProviderAgent(process.argv.slice(2), process.env);
+        reportProviderAgentStatus(status);
+    } catch (error: unknown) {
+        reportProviderAgentFailure(error);
     }
 }
 
 if (isEntryPoint(import.meta.url)) {
-    try {
-        process.exitCode = await runProviderAgent();
-    } catch (error: unknown) {
-        writeErrorLine(`run-provider-agent: ${errorMessage(error)}`);
-        process.exitCode = 2;
-    }
+    await runEntryPoint();
 }

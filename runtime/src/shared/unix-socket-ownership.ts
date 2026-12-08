@@ -6,7 +6,7 @@ import { flockSync } from "fs-ext";
 /**
 Bounded connect-only observation; never sends an RPC or claims ownership.
 */
-export async function isUnixSocketListening(socketPath: string, timeoutMs = 250): Promise<boolean> {
+export function isUnixSocketListening(socketPath: string, timeoutMs = 250): Promise<boolean> {
     return new Promise<boolean>((resolve) => {
         let isSettled = false;
         const socket = createConnection({ path: socketPath });

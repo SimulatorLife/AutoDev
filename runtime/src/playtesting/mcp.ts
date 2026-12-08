@@ -139,7 +139,11 @@ function assertPlaytestRepositoryCapability<T extends object, K extends keyof T>
     session: PlaytestMcpSession,
     message: string
 ): asserts repository is T & { [Property in K]-?: NonNullable<T[Property]> } {
-    if (repository?.[capability]) return;
+    // The capability is a repository method, so it lives on the prototype and
+    // `Object.hasOwn` would report it as absent. The value itself is what
+    // decides whether the capability is bound.
+    const capabilityValue = repository?.[capability];
+    if (capabilityValue) return;
     authorizeWorkspace(workspaceId, session);
     throw new PlaytestMcpUnavailableError(message);
 }
@@ -1671,13 +1675,13 @@ export function createPlaytestMcpServer(options: PlaytestMcpOptions): PlaytestMc
                 if (allWords.some((text) => text.trim().split(REVIEW_NARRATIVE_WORD_SEPARATOR_PATTERN).filter(Boolean).length < 5)) {
                     throw new PlaytestReviewNarrativeValidationError();
                 }
-                const evidenceReferences = [
-                    ...new Map(
-                        [...allClaims.flatMap((claim) => claim.evidenceRefs), ...experiments.flatMap((experiment) => experiment.evidenceRefs)].map(
-                            (reference) => [JSON.stringify(reference), reference]
-                        )
-                    ).values()
-                ] as PlaytestEvidenceLocator[];
+                const evidenceReferences = new Map(
+                    [...allClaims.flatMap((claim) => claim.evidenceRefs), ...experiments.flatMap((experiment) => experiment.evidenceRefs)].map(
+                        (reference) => [JSON.stringify(reference), reference]
+                    )
+                )
+                    .values()
+                    .toArray() as PlaytestEvidenceLocator[];
                 const status = allClaims.some((claim) => claim.status === "hypothesis") ? "hypothesis" : "not observed";
                 const reviewId =
                     "discovery-review-" +

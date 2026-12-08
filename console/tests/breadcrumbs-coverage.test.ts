@@ -88,7 +88,8 @@ test("the browser acceptance drives every detail route", () => {
     // detail route that is added without being driven fails here.
     const spec = readFileSync(ACCEPTANCE_SPEC, "utf8");
     for (const route of detailRoutes()) {
-        for (const segment of route.segments.filter((part) => !part.startsWith("["))) {
+        for (const segment of route.segments) {
+            if (segment.startsWith("[")) continue;
             assert.ok(spec.includes(`/${segment}/`), `the browser acceptance does not drive ${routePath(route)}`);
         }
     }

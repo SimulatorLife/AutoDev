@@ -292,7 +292,7 @@ export async function didHandleWorkspacePlaytestingApprovalRequest(
     const url = new URL(request.url ?? pathname, "http://127.0.0.1");
     const route = routeFor(request, pathname);
     if (route === null) return false;
-    if ([...url.searchParams.keys()].length > 0) {
+    if (url.searchParams.keys().toArray().length > 0) {
         sendWorkspaceApprovalError(
             response,
             400,

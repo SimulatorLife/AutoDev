@@ -3786,6 +3786,7 @@ was never loaded, one that declares no trigger event and one that declares
 no schedule.
 */
 const GITHUB_WORKFLOW_PATCH_ROUTE = /^\/control\/github\/workflows\/([^/]+)$/u;
+const SCHEDULER_WORKFLOW_FILE = "_scheduler.yml";
 const GITHUB_JOB_PATCH_ROUTE = /^\/control\/github\/jobs\/([^/]+)$/u;
 
 interface GithubFixtureState {
@@ -3798,7 +3799,7 @@ interface GithubFixtureState {
 function initialGithubFixtureState(): GithubFixtureState {
     return {
         workflowStates: {
-            "_scheduler.yml": "active",
+            [SCHEDULER_WORKFLOW_FILE]: "active",
             "ci.yml": "disabled_manually",
             "release.yml": "unavailable",
             "nightly.yml": "active"
@@ -3812,7 +3813,7 @@ function initialGithubFixtureState(): GithubFixtureState {
     };
 }
 
-let githubFixtureState: GithubFixtureState = initialGithubFixtureState();
+const githubFixtureState: GithubFixtureState = initialGithubFixtureState();
 
 function githubPolicyRevision(): string {
     return String(githubFixtureState.policyRevisionCounter).padStart(64, "0");
@@ -3821,12 +3822,12 @@ function githubPolicyRevision(): string {
 function githubWorkflows(): readonly Record<string, unknown>[] {
     return [
         {
-            id: "_scheduler.yml",
+            id: SCHEDULER_WORKFLOW_FILE,
             name: "Scheduler",
             path: ".github/workflows/_scheduler.yml",
             events: ["push", "schedule", "workflow_dispatch"],
             schedules: ["0 3 * * *"],
-            actionsState: githubFixtureState.workflowStates["_scheduler.yml"] ?? "active",
+            actionsState: githubFixtureState.workflowStates[SCHEDULER_WORKFLOW_FILE] ?? "active",
             actionsWorkflowId: 101,
             actionsHtmlUrl: "https://github.com/SimulatorLife/AutoDev/actions/workflows/101",
             recentRunsCount: 12,
@@ -3891,7 +3892,7 @@ function githubSchedulingFixture(): Record<string, unknown> {
         revision: githubPolicyRevision(),
         message: null,
         sharedScheduler: {
-            workflowId: "_scheduler.yml",
+            workflowId: SCHEDULER_WORKFLOW_FILE,
             workflowPath: ".github/workflows/_scheduler.yml",
             schedules: ["*/15 * * * *"],
             tickIntervalMinutes: 15,
@@ -3933,7 +3934,7 @@ function githubSchedulingFixture(): Record<string, unknown> {
                 derivedExpectedRunsPerDay: 96,
                 applicableSchedules: [
                     {
-                        workflowId: "_scheduler.yml",
+                        workflowId: SCHEDULER_WORKFLOW_FILE,
                         workflowName: "Scheduler",
                         cron: "*/15 * * * *",
                         mode: "shared_weighted_tick"
@@ -3955,7 +3956,7 @@ function githubSchedulingFixture(): Record<string, unknown> {
         managedJobs: [
             {
                 id: "scheduler:plan-and-dispatch",
-                workflowId: "_scheduler.yml",
+                workflowId: SCHEDULER_WORKFLOW_FILE,
                 jobId: "plan-and-dispatch",
                 name: "Weighted Prompt Planner",
                 description: "Plans and dispatches weighted prompt runs on the shared scheduler tick.",
@@ -4052,111 +4053,137 @@ The read is read-only in the product as well as here: dispatch, cancel,
 rerun and schedule controls are unimplemented, so the fixture answers no
 mutation of its own.
 */
-async function didHandleGithubMutations(request: IncomingMessage, response: ServerResponse, url: URL): Promise<boolean> {
-    const wfMatch = GITHUB_WORKFLOW_PATCH_ROUTE.exec(url.pathname);
-    if (wfMatch) {
-        if (request.method !== "PATCH") {
-            response.writeHead(405).end();
-            return true;
-        }
-        const workflowId = decodeURIComponent(wfMatch[1]!);
-        const body = await readJsonBody(request);
-        if (!body || typeof body.enabled !== "boolean" || typeof body.expectedState !== "string") {
-            sendJson(response, { error: { code: "autodev_control_api_invalid_body", message: "Invalid body.", status: 400 } }, 400);
-            return true;
-        }
-        if (githubFixtureState.mutationMode === "forbidden") {
-            sendJson(response, { error: { code: "autodev_control_api_forbidden", message: "Operator authorization required.", status: 403 } }, 403);
-            return true;
-        }
-        if (githubFixtureState.mutationMode === "conflict") {
-            sendJson(response, { error: { code: "autodev_control_github_state_conflict", message: "Workflow state changed.", status: 409 } }, 409);
-            return true;
-        }
-        if (githubFixtureState.mutationMode === "failed") {
-            sendJson(response, { error: { code: "autodev_control_github_unconfirmed", message: "State unconfirmed.", status: 502 } }, 502);
-            return true;
-        }
-        const currentState = githubFixtureState.workflowStates[workflowId];
-        if (!currentState) {
-            sendJson(response, { error: { code: "autodev_control_github_unknown_workflow", message: "Unknown workflow.", status: 404 } }, 404);
-            return true;
-        }
-        if (currentState !== body.expectedState) {
-            sendJson(response, { error: { code: "autodev_control_github_state_conflict", message: "Stale expectedState.", status: 409 } }, 409);
-            return true;
-        }
-        const nextState = body.enabled ? "active" : "disabled_manually";
-        githubFixtureState.workflowStates[workflowId] = nextState;
-        sendJson(response, {
-            schema: "autodev-control-github-workflow-enablement-v1",
-            repository: "SimulatorLife/AutoDev",
-            workflowId,
-            actionsWorkflowId: workflowId === "_scheduler.yml" ? 101 : 102,
-            enabled: body.enabled,
-            previousState: currentState,
-            observedState: nextState,
-            confirmed: true,
-            actor: "operator"
-        });
-        return true;
-    }
+/**
+The failure the fixture answers a GitHub mutation with.
 
-    const jobMatch = GITHUB_JOB_PATCH_ROUTE.exec(url.pathname);
-    if (jobMatch) {
-        if (request.method !== "PATCH") {
-            response.writeHead(405).end();
-            return true;
-        }
-        const jobId = decodeURIComponent(jobMatch[1]!);
-        const body = await readJsonBody(request);
-        if (!body || typeof body.enabled !== "boolean" || typeof body.expectedRevision !== "string") {
-            sendJson(response, { error: { code: "autodev_control_api_invalid_body", message: "Invalid body.", status: 400 } }, 400);
-            return true;
-        }
-        if (githubFixtureState.mutationMode === "forbidden") {
-            sendJson(response, { error: { code: "autodev_control_api_forbidden", message: "Operator authorization required.", status: 403 } }, 403);
-            return true;
-        }
-        if (githubFixtureState.mutationMode === "conflict" || body.expectedRevision !== githubPolicyRevision()) {
-            sendJson(
-                response,
-                { error: { code: "autodev_control_github_job_revision_conflict", message: "Policy revision conflict.", status: 409 } },
-                409
-            );
-            return true;
-        }
-        if (githubFixtureState.mutationMode === "failed") {
-            sendJson(response, { error: { code: "autodev_control_github_unconfirmed", message: "Job write unconfirmed.", status: 502 } }, 502);
-            return true;
-        }
-        const previous = githubFixtureState.jobStates[jobId];
-        if (previous === undefined) {
-            sendJson(response, { error: { code: "autodev_control_github_unknown_job", message: "Unknown managed job.", status: 404 } }, 404);
-            return true;
-        }
-        githubFixtureState.jobStates[jobId] = body.enabled;
-        githubFixtureState.policyRevisionCounter += 1;
-        sendJson(response, {
-            schema: "autodev-control-github-managed-job-patch-v1",
-            jobId,
-            workflowId: jobId === "scheduler:plan-and-dispatch" ? "_scheduler.yml" : "target-automerge.yml",
-            enabled: body.enabled,
-            previous,
-            revision: githubPolicyRevision(),
-            observedEnabled: body.enabled,
-            confirmed: true,
-            policyScope: "local_checkout",
-            remoteApplied: false,
-            actor: "operator"
-        });
-        return true;
-    }
-
-    return false;
+Every mutation failure is the same shape -- a code, a sentence, and the
+status the Control API would answer with -- so it is written once.
+*/
+function sendGithubMutationFailure(response: ServerResponse, code: string, message: string, status: number): void {
+    sendJson(response, { error: { code, message, status } }, status);
 }
 
-function didHandleGithubRead(request: IncomingMessage, response: ServerResponse, url: URL): boolean {
+/**
+A write to one workflow's enablement.
+*/
+async function didHandleGithubWorkflowMutation(request: IncomingMessage, response: ServerResponse, url: URL): Promise<boolean> {
+    const wfMatch = GITHUB_WORKFLOW_PATCH_ROUTE.exec(url.pathname);
+    if (!wfMatch) {
+        return false;
+    }
+    if (request.method !== "PATCH") {
+        response.writeHead(405).end();
+        return true;
+    }
+    const workflowId = decodeURIComponent(wfMatch[1]!);
+    const body = await readJsonBody(request);
+    if (!body || typeof body.enabled !== "boolean" || typeof body.expectedState !== "string") {
+        sendGithubMutationFailure(response, "autodev_control_api_invalid_body", "Invalid body.", 400);
+        return true;
+    }
+    if (githubFixtureState.mutationMode === "forbidden") {
+        sendGithubMutationFailure(response, "autodev_control_api_forbidden", "Operator authorization required.", 403);
+        return true;
+    }
+    if (githubFixtureState.mutationMode === "conflict") {
+        sendGithubMutationFailure(response, "autodev_control_github_state_conflict", "Workflow state changed.", 409);
+        return true;
+    }
+    if (githubFixtureState.mutationMode === "failed") {
+        sendGithubMutationFailure(response, "autodev_control_github_unconfirmed", "State unconfirmed.", 502);
+        return true;
+    }
+    const currentState = githubFixtureState.workflowStates[workflowId];
+    if (!currentState) {
+        sendGithubMutationFailure(response, "autodev_control_github_unknown_workflow", "Unknown workflow.", 404);
+        return true;
+    }
+    if (currentState !== body.expectedState) {
+        sendGithubMutationFailure(response, "autodev_control_github_state_conflict", "Stale expectedState.", 409);
+        return true;
+    }
+    const nextState = body.enabled ? "active" : "disabled_manually";
+    githubFixtureState.workflowStates[workflowId] = nextState;
+    sendJson(response, {
+        schema: "autodev-control-github-workflow-enablement-v1",
+        repository: "SimulatorLife/AutoDev",
+        workflowId,
+        actionsWorkflowId: workflowId === SCHEDULER_WORKFLOW_FILE ? 101 : 102,
+        enabled: body.enabled,
+        previousState: currentState,
+        observedState: nextState,
+        confirmed: true,
+        actor: "operator"
+    });
+    return true;
+}
+
+/**
+A write to one managed job's enablement.
+*/
+async function didHandleGithubJobMutation(request: IncomingMessage, response: ServerResponse, url: URL): Promise<boolean> {
+    const jobMatch = GITHUB_JOB_PATCH_ROUTE.exec(url.pathname);
+    if (!jobMatch) {
+        return false;
+    }
+    if (request.method !== "PATCH") {
+        response.writeHead(405).end();
+        return true;
+    }
+    const jobId = decodeURIComponent(jobMatch[1]!);
+    const body = await readJsonBody(request);
+    if (!body || typeof body.enabled !== "boolean" || typeof body.expectedRevision !== "string") {
+        sendGithubMutationFailure(response, "autodev_control_api_invalid_body", "Invalid body.", 400);
+        return true;
+    }
+    if (githubFixtureState.mutationMode === "forbidden") {
+        sendGithubMutationFailure(response, "autodev_control_api_forbidden", "Operator authorization required.", 403);
+        return true;
+    }
+    if (githubFixtureState.mutationMode === "conflict" || body.expectedRevision !== githubPolicyRevision()) {
+        sendGithubMutationFailure(response, "autodev_control_github_job_revision_conflict", "Policy revision conflict.", 409);
+        return true;
+    }
+    if (githubFixtureState.mutationMode === "failed") {
+        sendGithubMutationFailure(response, "autodev_control_github_unconfirmed", "Job write unconfirmed.", 502);
+        return true;
+    }
+    const previous = githubFixtureState.jobStates[jobId];
+    if (previous === undefined) {
+        sendGithubMutationFailure(response, "autodev_control_github_unknown_job", "Unknown managed job.", 404);
+        return true;
+    }
+    githubFixtureState.jobStates[jobId] = body.enabled;
+    githubFixtureState.policyRevisionCounter += 1;
+    sendJson(response, {
+        schema: "autodev-control-github-managed-job-patch-v1",
+        jobId,
+        workflowId: jobId === "scheduler:plan-and-dispatch" ? SCHEDULER_WORKFLOW_FILE : "target-automerge.yml",
+        enabled: body.enabled,
+        previous,
+        revision: githubPolicyRevision(),
+        observedEnabled: body.enabled,
+        confirmed: true,
+        policyScope: "local_checkout",
+        remoteApplied: false,
+        actor: "operator"
+    });
+    return true;
+}
+
+/**
+The GitHub workflow catalog and the observed Actions runtime state.
+
+The read is read-only in the product as well as here: dispatch, cancel,
+rerun and schedule controls are unimplemented, so the fixture answers no
+mutation of its own.
+*/
+async function didHandleGithubMutations(request: IncomingMessage, response: ServerResponse, url: URL): Promise<boolean> {
+    if (await didHandleGithubWorkflowMutation(request, response, url)) {
+        return true;
+    }
+    return didHandleGithubJobMutation(request, response, url);
+}function didHandleGithubRead(request: IncomingMessage, response: ServerResponse, url: URL): boolean {
     if (url.pathname === "/fixture/github/state") {
         if (request.method !== "POST") {
             response.writeHead(405).end();
@@ -4164,12 +4191,12 @@ function didHandleGithubRead(request: IncomingMessage, response: ServerResponse,
         }
         const state = url.searchParams.get("state") ?? "observed";
         if (state === "reset") {
-            githubFixtureState = initialGithubFixtureState();
+            Object.assign(githubFixtureState, initialGithubFixtureState());
             runtimeState.isGithubUnavailable = false;
         } else if (state === "unavailable") {
             runtimeState.isGithubUnavailable = true;
             githubFixtureState.mutationMode = "ok";
-        } else if (state === "conflict" || state === "forbidden" || state === "failed") {
+        } else if (["conflict", "forbidden", "failed"].includes(state)) {
             runtimeState.isGithubUnavailable = false;
             githubFixtureState.mutationMode = state;
         } else {

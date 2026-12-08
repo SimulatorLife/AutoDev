@@ -799,9 +799,7 @@ function payloadFingerprint(request: RecoverablePlaytestLaunchRequest): string {
 
 function withPlaytestLaunchLock<Result>(workspaceId: string | null, operation: () => Promise<Result>): Promise<Result> {
     if (!workspaceId || !navigator.locks) return operation();
-    return navigator.locks
-        .request<Promise<Result>>(`autodev-playtest-launch:${workspaceId}`, { mode: "exclusive" }, operation)
-        .then((result) => result);
+    return navigator.locks.request<Promise<Result>>(`autodev-playtest-launch:${workspaceId}`, { mode: "exclusive" }, operation);
 }
 
 function requestForConcurrentTab(

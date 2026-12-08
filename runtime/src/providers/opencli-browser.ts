@@ -77,6 +77,10 @@ const DEFAULT_CDP_COMMAND_TIMEOUT_MS = 3000;
 const VISIBILITY_READ_ATTEMPTS = 3;
 const VISIBILITY_READ_DELAY_MS = 150;
 
+const NON_LOOPBACK_TARGET_MESSAGE = "CDP returned a non-loopback target";
+const SHUTTING_DOWN_MESSAGE = "dedicated opencli browser is shutting down";
+const LOOPBACK_CDP_WS_PREFIX = "ws://127.0.0.1:";
+
 export type OpencliCdpCommand = (
     wsUrl: string,
     method: string,
@@ -92,11 +96,11 @@ function assertLoopbackCdpWs(wsUrl: string): void {
         throw new OpencliBrowserUnavailableError("CDP returned an invalid WebSocket URL");
     }
     if (parsed.protocol !== "ws:" || !["127.0.0.1", "localhost", "[::1]"].includes(parsed.hostname)) {
-        throw new OpencliBrowserUnavailableError("CDP returned a non-loopback target");
+        throw new OpencliBrowserUnavailableError(NON_LOOPBACK_TARGET_MESSAGE);
     }
 }
 
-async function defaultCdpCommand(
+function defaultCdpCommand(
     wsUrl: string,
     method: string,
     parameters: Record<string, unknown> = {},
@@ -230,7 +234,7 @@ export class OpencliBrowser {
 
     private notify(): void {
         this.changeRevision += 1;
-        for (const wake of [...this.waiters]) wake();
+        for (const wake of this.waiters) wake();
     }
 
     private waitForChange(signal: AbortSignal, observedRevision: number): Promise<void> {
@@ -462,16 +466,20 @@ export class OpencliBrowser {
 
     private async ensureReady(): Promise<void> {
         if (this.closing) {
-            throw new OpencliBrowserUnavailableError("dedicated opencli browser is shutting down");
+            throw new OpencliBrowserUnavailableError(SHUTTING_DOWN_MESSAGE);
         }
         // Share the entire readiness transaction, including the health probe.
         // A caller must not bypass an in-progress start just because
         // /json/version already answers.
         if (!this.starting) {
-            this.starting = this.checkReady().finally(() => {
-                this.starting = null;
-                this.notify();
-            });
+            this.starting = (async () => {
+                try {
+                    await this.checkReady();
+                } finally {
+                    this.starting = null;
+                    this.notify();
+                }
+            })();
         }
         await this.starting;
     }
@@ -489,12 +497,12 @@ export class OpencliBrowser {
     // Startup is intentionally one guarded transaction: any partial side effect is rolled back.
     // eslint-disable-next-line sonarjs/cognitive-complexity -- splitting the rollback path weakens lifecycle guarantees.
     private async start(): Promise<void> {
-        if (this.closing) throw new OpencliBrowserUnavailableError("dedicated opencli browser is shutting down");
+        if (this.closing) throw new OpencliBrowserUnavailableError(SHUTTING_DOWN_MESSAGE);
         if (!this.options.executable) throw new OpencliBrowserUnavailableError(EXECUTABLE_MISSING);
         await this.stopChild();
         this.resetState();
         if (this.closing) {
-            throw new OpencliBrowserUnavailableError("dedicated opencli browser is shutting down");
+            throw new OpencliBrowserUnavailableError(SHUTTING_DOWN_MESSAGE);
         }
         mkdirSync(this.profileDirectory, { recursive: true, mode: 0o700 });
         chmodSync(this.profileDirectory, 0o700);
@@ -544,7 +552,7 @@ export class OpencliBrowser {
         const deadline = Date.now() + (this.options.readinessTimeoutMs ?? 20_000);
         try {
             while (Date.now() < deadline) {
-                if (this.closing) throw new Error("dedicated opencli browser is shutting down");
+                if (this.closing) throw new Error(SHUTTING_DOWN_MESSAGE);
                 if (this.launchError) throw this.launchError;
                 if (child.exitCode !== null) throw new Error("dedicated opencli browser exited before CDP became ready");
                 let port: number | null = null;
@@ -560,7 +568,7 @@ export class OpencliBrowser {
                     // eslint-disable-next-line no-await-in-loop -- the browser is ready once CDP answers.
                     if (await this.version()) {
                         if (this.closing) {
-                            throw new Error("dedicated opencli browser is shutting down");
+                            throw new Error(SHUTTING_DOWN_MESSAGE);
                         }
                         this.lastError = null;
                         this.notify();
@@ -616,8 +624,8 @@ export class OpencliBrowser {
 
     private async version(): Promise<boolean> {
         const port = this.port;
-        const generation = this.generation;
         if (port === null) return false;
+        const generation = this.generation;
         try {
             const response = await this.fetcher(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(1000) });
             if (!response.ok) return false;
@@ -626,7 +634,7 @@ export class OpencliBrowser {
                     webSocketDebuggerUrl?: unknown;
                 };
                 if (generation !== this.generation || port !== this.port) return false;
-                if (typeof payload.webSocketDebuggerUrl === "string" && payload.webSocketDebuggerUrl.startsWith("ws://127.0.0.1:")) {
+                if (typeof payload.webSocketDebuggerUrl === "string" && payload.webSocketDebuggerUrl.startsWith(LOOPBACK_CDP_WS_PREFIX)) {
                     this.browserWsUrl = payload.webSocketDebuggerUrl;
                 }
             } catch {
@@ -680,7 +688,7 @@ export class OpencliBrowser {
         const unclaimed = inventory.filter(
             (target) =>
                 (target.type === undefined || target.type === "page") &&
-                target.webSocketDebuggerUrl.startsWith("ws://127.0.0.1:") &&
+                target.webSocketDebuggerUrl.startsWith(LOOPBACK_CDP_WS_PREFIX) &&
                 !slotted.has(target.webSocketDebuggerUrl)
         );
         const siteHost = pageHost(SITE_HOME[site]);
@@ -713,15 +721,15 @@ export class OpencliBrowser {
                     const matched = listed.find(
                         (target) => target.id === created.targetId || target.webSocketDebuggerUrl.endsWith(`/${created.targetId}`)
                     );
-                    if (matched?.webSocketDebuggerUrl?.startsWith("ws://127.0.0.1:")) {
+                    if (matched?.webSocketDebuggerUrl?.startsWith(LOOPBACK_CDP_WS_PREFIX)) {
                         return matched.webSocketDebuggerUrl;
                     }
                     if (matched?.webSocketDebuggerUrl) {
-                        throw new OpencliBrowserUnavailableError("CDP returned a non-loopback target");
+                        throw new OpencliBrowserUnavailableError(NON_LOOPBACK_TARGET_MESSAGE);
                     }
                 }
             } catch (error) {
-                if (error instanceof OpencliBrowserUnavailableError && error.message === "CDP returned a non-loopback target") {
+                if (error instanceof OpencliBrowserUnavailableError && error.message === NON_LOOPBACK_TARGET_MESSAGE) {
                     throw error;
                 }
                 // Fall through to HTTP /json/new if Target.createTarget fails.
@@ -733,8 +741,7 @@ export class OpencliBrowser {
         });
         if (!response.ok) throw new OpencliBrowserUnavailableError(`could not create dedicated ${site} browser tab`);
         const target = (await response.json()) as { webSocketDebuggerUrl?: string };
-        if (!target.webSocketDebuggerUrl?.startsWith("ws://127.0.0.1:"))
-            throw new OpencliBrowserUnavailableError("CDP returned a non-loopback target");
+        if (!target.webSocketDebuggerUrl?.startsWith(LOOPBACK_CDP_WS_PREFIX)) throw new OpencliBrowserUnavailableError(NON_LOOPBACK_TARGET_MESSAGE);
         return target.webSocketDebuggerUrl;
     }
 
@@ -760,17 +767,20 @@ export class OpencliBrowser {
         shouldOpenPage: boolean
     ): Promise<{ endpoint: string; generation: number }> {
         const canLease = (): boolean => !this.closing && !this.creatingTarget && (!requiresVisiblePage || this.visibleLease === null);
+        const isBrowserStarting = (): boolean => this.starting || this.port === null;
+        const isLeaseStillFree = (generation: number): boolean => generation === this.generation && canLease();
+        const canOpenSiteTab = (slots: readonly string[]): boolean => slots.length < this.options.siteTabs[site] && this.visibleLease === null;
         const lease = (endpoint: string, generation: number): { endpoint: string; generation: number } => {
             this.busy.add(endpoint);
             if (requiresVisiblePage) this.visibleLease = endpoint;
             return { endpoint, generation };
         };
         while (!signal.aborted) {
-            const observedRevision = this.changeRevision;
             if (this.closing) {
-                throw new OpencliBrowserUnavailableError("dedicated opencli browser is shutting down");
+                throw new OpencliBrowserUnavailableError(SHUTTING_DOWN_MESSAGE);
             }
-            if (this.starting || this.port === null) {
+            const observedRevision = this.changeRevision;
+            if (isBrowserStarting()) {
                 // A probe never starts the browser it observes.
                 if (!shouldOpenPage) throw new OpencliSitePageNotOpenError(site);
                 // Recover transparently if Chromium exited while waiting.
@@ -789,30 +799,23 @@ export class OpencliBrowser {
             // A fresh target list is required to detect tabs closed since the last turn.
             // eslint-disable-next-line no-await-in-loop -- every retry needs a fresh target inventory.
             const inventory = await this.targets();
-            if (gen !== this.generation || !canLease()) continue;
+            if (!isLeaseStillFree(gen)) continue;
             const slots = this.pruneClosedTabs(site, inventory, known);
             const free = slots.find((endpoint) => !this.busy.has(endpoint) && !this.quarantined.has(endpoint));
             if (free) return lease(free, gen);
             // Opening a tab activates it, so none opens while a foreground turn
             // owns native input; re-evaluate after its release.
-            if (slots.length < this.options.siteTabs[site] && this.visibleLease === null) {
+            if (canOpenSiteTab(slots)) {
                 this.creatingTarget = true;
                 let endpoint: string | null;
                 try {
                     // eslint-disable-next-line no-await-in-loop -- the tab must exist before it is leased.
                     endpoint = await this.findOrOpenSiteTab(site, inventory, shouldOpenPage);
                 } finally {
-                    if (gen === this.generation) {
-                        this.creatingTarget = false;
-                        this.notify();
-                    }
+                    this.releaseTargetCreation(gen);
                 }
-                if (gen !== this.generation) continue;
-                if (endpoint === null) throw new OpencliSitePageNotOpenError(site);
-                const current = this.slots.get(site) ?? [];
-                current.push(endpoint);
-                this.slots.set(site, current);
-                if (canLease() && !signal.aborted) return lease(endpoint, gen);
+                const opened = this.recordOpenedSiteTab(site, endpoint, gen, canLease, signal);
+                if (opened !== null) return lease(opened.endpoint, opened.generation);
                 continue;
             }
             // Wait for a lease to free without spinning on target list fetches.
@@ -821,6 +824,36 @@ export class OpencliBrowser {
         }
         throw new Error("opencli browser command cancelled while waiting for a tab");
     }
+    /**
+  Stop marking a target as being created, but only while the browser that
+  opened it is still the current one.
+  */
+    private releaseTargetCreation(generation: number): void {
+        if (generation !== this.generation) return;
+        this.creatingTarget = false;
+        this.notify();
+    }
+
+    /**
+  Record the tab that was opened and lease it when the browser still allows it.
+  Returns null when the tab could not be leased.
+  */
+    private recordOpenedSiteTab(
+        site: OpencliSite,
+        endpoint: string | null,
+        generation: number,
+        canLease: () => boolean,
+        signal: AbortSignal
+    ): { endpoint: string; generation: number } | null {
+        if (generation !== this.generation) return null;
+        if (endpoint === null) throw new OpencliSitePageNotOpenError(site);
+        const current = this.slots.get(site) ?? [];
+        current.push(endpoint);
+        this.slots.set(site, current);
+        if (!canLease() || signal.aborted) return null;
+        return { endpoint, generation };
+    }
+
     /**
   Whether this owner is attached to a running browser.
   */
@@ -844,7 +877,7 @@ export class OpencliBrowser {
         options: OpencliRunOptions = {}
     ): Promise<T> {
         if (this.closing) {
-            throw new OpencliBrowserUnavailableError("dedicated opencli browser is shutting down");
+            throw new OpencliBrowserUnavailableError(SHUTTING_DOWN_MESSAGE);
         }
         const requiresVisiblePage = options.requiresVisiblePage ?? false;
         const shouldOpenPage = options.shouldOpenPage ?? true;
@@ -911,7 +944,11 @@ export class OpencliBrowser {
     async close(): Promise<void> {
         this.closing = true;
         this.notify();
-        await this.starting?.catch(() => undefined);
+        try {
+            await this.starting;
+        } catch {
+            // A start that failed is not this owner's failure to report.
+        }
         this.child = null;
         this.resetState();
     }

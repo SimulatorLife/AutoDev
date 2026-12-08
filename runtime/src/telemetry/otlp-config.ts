@@ -41,9 +41,9 @@ export function resolveOtlpSignalEndpoint(base: string, signal: OtlpSignal): str
         const endpoint = new URL(base);
         const path = endpoint.pathname.replace(TRAILING_SLASH_PATTERN, "");
         endpoint.pathname = SIGNAL_ENDPOINT_SUFFIX_PATTERN.test(path)
-            ? path.replace(SIGNAL_ENDPOINT_SUFFIX_PATTERN, `/v1/${signal}`)
+            ? path.replace(SIGNAL_ENDPOINT_SUFFIX_PATTERN, () => `/v1/${signal}`)
             : `${path}/v1/${signal}`;
-        return endpoint.toString();
+        return endpoint.href;
     } catch {
         return null;
     }

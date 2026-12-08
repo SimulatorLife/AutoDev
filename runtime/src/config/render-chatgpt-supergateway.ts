@@ -77,9 +77,26 @@ Every role the tunnel publishes gets its own named server at its own path,
 so a conversation that binds to one surface can only ever reach that role's
 tools.
 */
+/**
+One path segment of a role's published MCP surface.
+*/
+const ROLE_SURFACE_SEGMENT_PATTERN = /^[a-zA-Z0-9_-]+$/u;
+
+/**
+Whether a path is a role surface path: one or more `/segment` parts, each
+with a non-empty segment.
+*/
+function isChatgptRoleSurfacePath(value: string): boolean {
+    if (!value.startsWith("/")) return false;
+    return value
+        .slice(1)
+        .split("/")
+        .every((segment) => ROLE_SURFACE_SEGMENT_PATTERN.test(segment));
+}
+
 const chatgptRoleSurfaceSchema = z
     .object({
-        path: z.string().regex(/^(\/[a-zA-Z0-9_-]+)+$/u),
+        path: z.string().refine(isChatgptRoleSurfacePath),
         outputTransport: z.literal("streamableHttp"),
         streamableHttpPath: z.literal("/mcp"),
         stateful: z.literal(true),
@@ -125,7 +142,6 @@ export const supergatewayConfigSchema = z
         mcpServers: z.record(identifier, z.union([chatgptRoleSurfaceSchema, localServerSurfaceSchema]))
     })
     .strict();
-type GatewayServer = z.infer<typeof gatewayServerSchema>;
 export type ChatgptSupergatewayConfig = z.infer<typeof supergatewayConfigSchema>;
 export interface ChatgptSupergatewayHttpOptions {
     port: number;
@@ -227,6 +243,110 @@ Builds the confined backend command for one role's MCP server.
 */
 export type ChatgptConfinedBackend = (server: string, role: string) => { command: string; args: string[] };
 
+/**
+Claim a server's tool namespace, refusing a namespace or tool name that
+collides with another server's.
+*/
+function claimToolNamespace(name: string, uniqueTools: string[], prefixes: Set<string>, qualified: Set<string>): string {
+    const toolPrefix = name.replaceAll("-", "_") + "__";
+    if (prefixes.has(toolPrefix)) throw new Error(`Colliding MCP namespace: ${name}`);
+    prefixes.add(toolPrefix);
+    for (const tool of uniqueTools) {
+        const fullName = toolPrefix + tool;
+        if (fullName.length > 64) throw new Error(`ChatGPT MCP tool name exceeds 64 characters: ${name}`);
+        if (qualified.has(fullName)) throw new Error(`Colliding MCP qualified tool name: ${fullName}`);
+        qualified.add(fullName);
+    }
+    return toolPrefix;
+}
+
+/**
+The pooled backend of a stdio MCP server, confined to the admitted workspace.
+*/
+function resolveStdioExternalServer(
+    name: string,
+    descriptor: Record<string, unknown>,
+    workspace: string,
+    role: string,
+    uniqueTools: string[],
+    toolPrefix: string,
+    confinedBackend: ChatgptConfinedBackend | undefined
+): ValidatedExternalServer {
+    if (
+        typeof descriptor.command !== "string" ||
+        !descriptor.command.trim() ||
+        descriptor.bearer_token_env_var !== undefined ||
+        descriptor.http_headers !== undefined
+    )
+        throw new Error(`Unsupported external MCP transport or credentials: ${name}`);
+    const arguments_ = descriptor.args ?? [];
+    if (!Array.isArray(arguments_) || !arguments_.every((argument): argument is string => typeof argument === "string"))
+        throw new Error(`Invalid MCP arguments: ${name}`);
+    if (descriptor.cwd !== undefined && descriptor.cwd !== workspace)
+        throw new Error(`MCP cwd does not match the selected workspace: ${name}`);
+
+    const backend = confinedBackend?.(name, role) ?? {
+        command: descriptor.command,
+        args: arguments_
+    };
+    return {
+        name,
+        toolPrefix,
+        tools: uniqueTools,
+        poolSpec: {
+            kind: "stdio",
+            server: name,
+            command: backend.command,
+            args: backend.args,
+            cwd: workspace,
+            tools: uniqueTools,
+            env: chatgptRoleEnvironment(role, workspace),
+            // Delegation acts for one ChatGPT conversation: each conversation
+            // gets its own coordinator, so it can see and steer only the
+            // children it delegated.
+            ...(name === MCP_SERVER_XACPX && {
+                conversationScopedEnv: XACPX_COORDINATOR_SESSION_ENV
+            })
+        }
+    };
+}
+
+/**
+The pooled backend of a remote MCP server, shared by every role that grants it.
+*/
+function resolveRemoteExternalServer(
+    name: string,
+    descriptor: Record<string, unknown>,
+    role: string,
+    uniqueTools: string[],
+    toolPrefix: string
+): ValidatedExternalServer {
+    if (descriptor.command !== undefined || !isApprovedRemoteUrl(descriptor.url))
+        throw new Error(`Unsupported external MCP transport or credentials: ${name}`);
+    const bearerVariable = descriptor.bearer_token_env_var;
+    if (bearerVariable !== undefined && (typeof bearerVariable !== "string" || !ENV_VARIABLE_PATTERN.test(bearerVariable)))
+        throw new Error(`Unsupported external MCP transport or credentials: ${name}`);
+    const httpHeaders = descriptor.http_headers;
+    if (httpHeaders !== undefined && !isApprovedHeaderTemplates(httpHeaders))
+        throw new Error(`Unsupported external MCP transport or credentials: ${name}`);
+    return {
+        name,
+        toolPrefix,
+        tools: uniqueTools,
+        poolSpec: {
+            kind: "remote",
+            role,
+            server: name,
+            url: descriptor.url,
+            ...(bearerVariable !== undefined && {
+                bearer_token_env_var: bearerVariable
+            }),
+            ...(httpHeaders !== undefined && { http_headers: httpHeaders }),
+            tools: uniqueTools
+        }
+    };
+}
+
 function resolveValidatedExternalServers(
     catalogue: Catalogue,
     grants: unknown,
@@ -253,80 +373,13 @@ function resolveValidatedExternalServers(
         if (descriptor.env !== undefined) throw new Error(`Unsupported external MCP transport or credentials: ${name}`);
 
         const uniqueTools = [...new Set(tools)];
-        const toolPrefix = name.replaceAll("-", "_") + "__";
-        if (prefixes.has(toolPrefix)) throw new Error(`Colliding MCP namespace: ${name}`);
-        prefixes.add(toolPrefix);
-        for (const tool of uniqueTools) {
-            const fullName = toolPrefix + tool;
-            if (fullName.length > 64) throw new Error(`ChatGPT MCP tool name exceeds 64 characters: ${name}`);
-            if (qualified.has(fullName)) throw new Error(`Colliding MCP qualified tool name: ${fullName}`);
-            qualified.add(fullName);
-        }
+        const toolPrefix = claimToolNamespace(name, uniqueTools, prefixes, qualified);
 
-        if (descriptor.url === undefined) {
-            if (
-                typeof descriptor.command !== "string" ||
-                !descriptor.command.trim() ||
-                descriptor.bearer_token_env_var !== undefined ||
-                descriptor.http_headers !== undefined
-            )
-                throw new Error(`Unsupported external MCP transport or credentials: ${name}`);
-            const arguments_ = descriptor.args ?? [];
-            if (!Array.isArray(arguments_) || !arguments_.every((argument): argument is string => typeof argument === "string"))
-                throw new Error(`Invalid MCP arguments: ${name}`);
-            if (descriptor.cwd !== undefined && descriptor.cwd !== workspace)
-                throw new Error(`MCP cwd does not match the selected workspace: ${name}`);
-
-            const backend = confinedBackend?.(name, role) ?? {
-                command: descriptor.command,
-                args: arguments_
-            };
-            resolved.push({
-                name,
-                toolPrefix,
-                tools: uniqueTools,
-                poolSpec: {
-                    kind: "stdio",
-                    server: name,
-                    command: backend.command,
-                    args: backend.args,
-                    cwd: workspace,
-                    tools: uniqueTools,
-                    env: chatgptRoleEnvironment(role, workspace),
-                    // Delegation acts for one ChatGPT conversation: each conversation
-                    // gets its own coordinator, so it can see and steer only the
-                    // children it delegated.
-                    ...(name === MCP_SERVER_XACPX && {
-                        conversationScopedEnv: XACPX_COORDINATOR_SESSION_ENV
-                    })
-                }
-            });
-        } else {
-            if (descriptor.command !== undefined || !isApprovedRemoteUrl(descriptor.url))
-                throw new Error(`Unsupported external MCP transport or credentials: ${name}`);
-            const bearerVariable = descriptor.bearer_token_env_var;
-            if (bearerVariable !== undefined && (typeof bearerVariable !== "string" || !ENV_VARIABLE_PATTERN.test(bearerVariable)))
-                throw new Error(`Unsupported external MCP transport or credentials: ${name}`);
-            const httpHeaders = descriptor.http_headers;
-            if (httpHeaders !== undefined && !isApprovedHeaderTemplates(httpHeaders))
-                throw new Error(`Unsupported external MCP transport or credentials: ${name}`);
-            resolved.push({
-                name,
-                toolPrefix,
-                tools: uniqueTools,
-                poolSpec: {
-                    kind: "remote",
-                    role,
-                    server: name,
-                    url: descriptor.url,
-                    ...(bearerVariable !== undefined && {
-                        bearer_token_env_var: bearerVariable
-                    }),
-                    ...(httpHeaders !== undefined && { http_headers: httpHeaders }),
-                    tools: uniqueTools
-                }
-            });
-        }
+        resolved.push(
+            descriptor.url === undefined
+                ? resolveStdioExternalServer(name, descriptor, workspace, role, uniqueTools, toolPrefix, confinedBackend)
+                : resolveRemoteExternalServer(name, descriptor, role, uniqueTools, toolPrefix)
+        );
     }
     if (resolved.length === 0) throw new Error("No MCP tools granted to ChatGPT");
     return resolved;
@@ -349,8 +402,10 @@ export function renderChatgptBackendPoolConfig(
     local?: LocalGatewaySurfaces
 ): string {
     const servers: ChatgptBackendPoolConfig["servers"] = {};
-    for (const surface of local?.roles ?? []) {
-        for (const entry of resolveValidatedExternalServers(catalogue, surface.grants, workspace, surface.reviewed, confinedBackend, surface.role)) {
+    const localRoles = local?.roles ?? [];
+    for (const surface of localRoles) {
+        const surfaceServers = resolveValidatedExternalServers(catalogue, surface.grants, workspace, surface.reviewed, confinedBackend, surface.role);
+        for (const entry of surfaceServers) {
             // A local backend is provisioned per admitted workspace; a remote one
             // has no workspace and is shared.
             servers[localPoolServerKey(surface.role, entry.name)] =
@@ -433,7 +488,7 @@ export function renderChatgptSupergatewayConfig(
             if (control) resolvedServers.push(control);
             // Every member is served by the loopback backend pool: one backend
             // per role and server, shared by every Supergateway session.
-            const entries: Array<[string, GatewayServer]> = resolvedServers.map((entry) => [
+            const entries: Array<[string, z.infer<typeof gatewayServerSchema>]> = resolvedServers.map((entry) => [
                 entry.name,
                 {
                     url: `http://127.0.0.1:\${${CHATGPT_MCP_POOL_PORT_ENV}}/mcp/${chatgptPoolServerKey(surface.role, entry.name)}`,
@@ -486,8 +541,10 @@ function localSurfaces(
     confinedBackend: ChatgptConfinedBackend | undefined
 ): Record<string, z.infer<typeof localServerSurfaceSchema>> {
     const entries: Array<[string, z.infer<typeof localServerSurfaceSchema>]> = [];
-    for (const surface of local?.roles ?? []) {
-        for (const entry of resolveValidatedExternalServers(catalogue, surface.grants, workspace, surface.reviewed, confinedBackend, surface.role)) {
+    const localRoles = local?.roles ?? [];
+    for (const surface of localRoles) {
+        const surfaceServers = resolveValidatedExternalServers(catalogue, surface.grants, workspace, surface.reviewed, confinedBackend, surface.role);
+        for (const entry of surfaceServers) {
             entries.push([
                 localSurfaceName(surface.role, entry.name),
                 {
@@ -549,6 +606,51 @@ export function requiredRemoteSecretNames(descriptor: Record<string, unknown>): 
 }
 
 /**
+The grants and denials one canonical permission rule contributes.
+*/
+interface RulesyncExternalMcpState {
+    readonly allowedServers: Set<string>;
+    readonly deniedServers: Set<string>;
+    readonly allowedTools: Record<string, string[]>;
+    readonly deniedTools: Record<string, Set<string>>;
+}
+
+/**
+Apply one canonical `.rulesync/permissions.jsonc` MCP rule to the grants and
+denials the tunnel publishes.
+*/
+function applyRulesyncExternalMcpRule(key: string, rule: unknown, state: RulesyncExternalMcpState): void {
+    if (!rule || typeof rule !== "object" || !key.startsWith("mcp__") || Array.isArray(rule)) return;
+    const verdict = (rule as Record<string, unknown>)["*"];
+    if (verdict !== "allow" && verdict !== "deny") return;
+    const remainder = key.slice(5);
+    const separator = remainder.indexOf("__");
+    if (separator === -1) {
+        if (!identifier.safeParse(remainder).success) return;
+        if (verdict === "deny") {
+            state.deniedServers.add(remainder);
+            state.allowedServers.delete(remainder);
+        } else if (!state.deniedServers.has(remainder)) {
+            state.allowedServers.add(remainder);
+        }
+        return;
+    }
+    const server = remainder.slice(0, separator);
+    const tool = remainder.slice(separator + 2);
+    if (!identifier.safeParse(server).success || !toolIdentifier.safeParse(tool).success) return;
+    if (verdict === "deny") {
+        (state.deniedTools[server] ??= new Set<string>()).add(tool);
+        if (Object.hasOwn(state.allowedTools, server)) {
+            state.allowedTools[server] = state.allowedTools[server].filter((t) => t !== tool);
+            if (state.allowedTools[server].length === 0) delete state.allowedTools[server];
+        }
+    } else if (!state.deniedServers.has(server) && !state.deniedTools[server]?.has(tool)) {
+        const list = (state.allowedTools[server] ??= []);
+        if (!list.includes(tool)) list.push(tool);
+    }
+}
+
+/**
 Derive external MCP grants and denials from canonical `.rulesync/permissions.jsonc`
 so the ChatGPT tunnel does not duplicate MCP permission declarations.
 */
@@ -563,35 +665,9 @@ export function parseRulesyncExternalMcpPermissions(jsoncText: string): Rulesync
     const allowedTools: Record<string, string[]> = {};
     const deniedTools: Record<string, Set<string>> = {};
 
+    const state: RulesyncExternalMcpState = { allowedServers, deniedServers, allowedTools, deniedTools };
     for (const [key, rule] of Object.entries(permission)) {
-        if (!rule || typeof rule !== "object" || !key.startsWith("mcp__") || Array.isArray(rule)) continue;
-        const verdict = (rule as Record<string, unknown>)["*"];
-        if (verdict !== "allow" && verdict !== "deny") continue;
-        const remainder = key.slice(5);
-        const separator = remainder.indexOf("__");
-        if (separator === -1) {
-            if (!identifier.safeParse(remainder).success) continue;
-            if (verdict === "deny") {
-                deniedServers.add(remainder);
-                allowedServers.delete(remainder);
-            } else if (!deniedServers.has(remainder)) {
-                allowedServers.add(remainder);
-            }
-            continue;
-        }
-        const server = remainder.slice(0, separator);
-        const tool = remainder.slice(separator + 2);
-        if (!identifier.safeParse(server).success || !toolIdentifier.safeParse(tool).success) continue;
-        if (verdict === "deny") {
-            (deniedTools[server] ??= new Set<string>()).add(tool);
-            if (allowedTools[server]) {
-                allowedTools[server] = allowedTools[server].filter((t) => t !== tool);
-                if (allowedTools[server].length === 0) delete allowedTools[server];
-            }
-        } else if (!deniedServers.has(server) && !deniedTools[server]?.has(tool)) {
-            const list = (allowedTools[server] ??= []);
-            if (!list.includes(tool)) list.push(tool);
-        }
+        applyRulesyncExternalMcpRule(key, rule, state);
     }
 
     return { allowedServers, deniedServers, allowedTools, deniedTools };

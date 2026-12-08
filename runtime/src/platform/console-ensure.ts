@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
+import { parseIntegerPrefix } from "@simulatorlife/autodev-runtime/shared/environment";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 
@@ -59,7 +60,7 @@ export function resolveConsoleEnsureOptions(environment: NodeJS.ProcessEnv = pro
         plist: path.join(home, "Library", "LaunchAgents", `${LABEL_AUTODEV_CONSOLE}.plist`),
         launcher: path.join(codexHome, "hooks", "run-autodev-console.sh"),
         nodeBin: process.execPath,
-        readyTimeoutMs: Number.parseInt(environment.AUTODEV_CONSOLE_READY_TIMEOUT_MS ?? "5000") || DEFAULT_READY_TIMEOUT_MS,
+        readyTimeoutMs: parseIntegerPrefix(environment.AUTODEV_CONSOLE_READY_TIMEOUT_MS ?? "5000") || DEFAULT_READY_TIMEOUT_MS,
         logPath: path.join(codexHome, "run", "autodev-console.fallback.log")
     };
 }
@@ -143,15 +144,19 @@ export async function ensureConsole(
     return startFallback(options, dependencies);
 }
 
+function reportConsoleEnsureFailure(error: unknown): void {
+    writeErrorLine(`console-ensure: ${errorMessage(error)}`);
+    process.exitCode = 1;
+}
+
+async function runEntryPoint(): Promise<void> {
+    try {
+        process.exitCode = await ensureConsole();
+    } catch (error) {
+        reportConsoleEnsureFailure(error);
+    }
+}
+
 if (isEntryPoint(import.meta.url)) {
-    ensureConsole()
-        .then((status) => {
-            process.exitCode = status;
-            return status;
-        })
-        .catch((error) => {
-            writeErrorLine(`console-ensure: ${errorMessage(error)}`);
-            process.exitCode = 1;
-            return 1;
-        });
+    await runEntryPoint();
 }

@@ -197,7 +197,7 @@ file without those plaintext secrets.
 */
 export function migrateEnvironmentSecretsToKeychain(
     filePath: string,
-    environment: NodeJS.ProcessEnv = process.env,
+    environment: NodeJS.ProcessEnv,
     options: {
         readonly secrets?: readonly KeychainSecretName[];
         readonly deps?: KeychainDependencies;
@@ -212,10 +212,9 @@ export function migrateEnvironmentSecretsToKeychain(
     const extracted = new Map<KeychainSecretName, string>();
     for (const line of lines) {
         const parsed = parseEnvironmentAssignment(line);
-        if (parsed && targets.has(parsed.key)) {
-            const value = parsed.value.trim();
-            if (value) extracted.set(parsed.key as KeychainSecretName, value);
-        }
+        if (!parsed || !targets.has(parsed.key)) continue;
+        const value = parsed.value.trim();
+        if (value) extracted.set(parsed.key as KeychainSecretName, value);
     }
     if (extracted.size === 0) return [];
     const migrated: KeychainSecretName[] = [];
@@ -248,58 +247,74 @@ Verify that required API keys exist in macOS Keychain without writing or
 migrating Keychain entries or modifying `.env`. Returns any missing keys.
 */
 export function checkRequiredKeychainSecrets(
-    names: readonly KeychainSecretName[] = REQUIRED_INSTALL_KEYCHAIN_SECRETS,
-    environment: NodeJS.ProcessEnv = process.env,
+    names: readonly KeychainSecretName[] | undefined,
+    environment: NodeJS.ProcessEnv,
     dependencies: KeychainDependencies = {}
 ): KeychainSecretName[] {
     if (!isKeychainAvailable(environment, dependencies)) return [];
-    return names.filter((name) => readKeychainSecret(name, environment, { deps: dependencies }) === null);
+    const targets = names ?? REQUIRED_INSTALL_KEYCHAIN_SECRETS;
+    return targets.filter((name) => readKeychainSecret(name, environment, { deps: dependencies }) === null);
+}
+
+/**
+Reject a name that is not a managed Keychain secret.
+*/
+function assertKeychainSecretName(name: string): void {
+    if (!isKeychainSecretName(name)) {
+        throw new Error(`unsupported Keychain secret: ${name} (expected one of: ${KEYCHAIN_SECRET_NAMES.join(", ")})`);
+    }
+}
+
+function setKeychainSecret(target: string): number {
+    assertKeychainSecretName(target);
+    const value = readFileSync(0, "utf8").trim();
+    writeKeychainSecret(target, value, process.env);
+    writeLine(`stored ${target} in macOS Keychain`);
+    return 0;
+}
+
+function deleteKeychainSecret(target: string): number {
+    assertKeychainSecretName(target);
+    const deleted = didDeleteKeychainSecret(target, process.env);
+    writeLine(deleted ? `deleted ${target} from macOS Keychain` : `${target} was not present in macOS Keychain`);
+    return 0;
+}
+
+function reportKeychainSecretStatus(target: string | undefined): number {
+    const names = target ? [target] : [...KEYCHAIN_SECRET_NAMES];
+    for (const name of names) {
+        assertKeychainSecretName(name);
+        const isPresent = readKeychainSecret(name, process.env) !== null;
+        writeLine(`${name}: ${isPresent ? "present" : "missing"}`);
+    }
+    return 0;
+}
+
+function migrateKeychainSecrets(target: string): number {
+    migrateEnvironmentSecretsToKeychain(target, process.env);
+    return 0;
 }
 
 function cli(argv: string[]): number {
     const [command, subcommand, target, extra] = argv;
     if (command === "keychain") {
-        if (subcommand === "set" && target && extra === undefined) {
-            if (!isKeychainSecretName(target)) {
-                throw new Error(`unsupported Keychain secret: ${target} (expected one of: ${KEYCHAIN_SECRET_NAMES.join(", ")})`);
-            }
-            const value = readFileSync(0, "utf8").trim();
-            writeKeychainSecret(target, value);
-            writeLine(`stored ${target} in macOS Keychain`);
-            return 0;
-        }
-        if (subcommand === "delete" && target && extra === undefined) {
-            if (!isKeychainSecretName(target)) {
-                throw new Error(`unsupported Keychain secret: ${target} (expected one of: ${KEYCHAIN_SECRET_NAMES.join(", ")})`);
-            }
-            const deleted = didDeleteKeychainSecret(target);
-            writeLine(deleted ? `deleted ${target} from macOS Keychain` : `${target} was not present in macOS Keychain`);
-            return 0;
-        }
-        if (subcommand === "status" && extra === undefined) {
-            const names = target ? [target] : [...KEYCHAIN_SECRET_NAMES];
-            for (const name of names) {
-                if (!isKeychainSecretName(name)) {
-                    throw new Error(`unsupported Keychain secret: ${name} (expected one of: ${KEYCHAIN_SECRET_NAMES.join(", ")})`);
-                }
-                const isPresent = readKeychainSecret(name) !== null;
-                writeLine(`${name}: ${isPresent ? "present" : "missing"}`);
-            }
-            return 0;
-        }
-        if (subcommand === "migrate" && target && extra === undefined) {
-            migrateEnvironmentSecretsToKeychain(target);
-            return 0;
-        }
+        if (subcommand === "set" && target && extra === undefined) return setKeychainSecret(target);
+        if (subcommand === "delete" && target && extra === undefined) return deleteKeychainSecret(target);
+        if (subcommand === "status" && extra === undefined) return reportKeychainSecretStatus(target);
+        if (subcommand === "migrate" && target && extra === undefined) return migrateKeychainSecrets(target);
     }
     throw new Error("usage: install-state auth <env-file> | keychain <set|delete|status|migrate> [target]");
 }
 
-if (isEntryPoint(import.meta.url)) {
+function runCli(): void {
     try {
         process.exitCode = cli(process.argv.slice(2));
     } catch (error) {
         writeErrorLine(`install-state: ${errorMessage(error)}`);
         process.exitCode = 1;
     }
+}
+
+if (isEntryPoint(import.meta.url)) {
+    runCli();
 }

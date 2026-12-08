@@ -177,10 +177,31 @@ export interface GitCommitDetailedChange extends GitCommitChange {
     readonly files: readonly CommitFileChange[];
 }
 
+/**
+The brace form git uses for a renamed path: `before{old => new}after`.
+*/
+const GIT_RENAME_BRACE_PATTERN = /^(.*)\{([^{}]*) => ([^{}]*)\}(.*)$/u;
+
+/**
+The `--first-parent` history walk every detailed commit read uses.
+*/
+const GIT_FIRST_PARENT = "--first-parent";
+
 interface ParsedStatusEntry {
     readonly path: string;
     readonly previousPath: string | null;
     readonly status: CommitFileStatus;
+}
+
+/**
+The mutation a `--name-status` letter describes, or null for a letter this
+parser does not know.
+*/
+function statusForLetter(letter: string): CommitFileStatus | null {
+    if (letter === "A") return "added";
+    if (letter === "D") return "deleted";
+    if (["M", "T", "C"].includes(letter)) return "modified";
+    return null;
 }
 
 /**
@@ -205,8 +226,7 @@ export function parseDetailedChangeStatuses(stdout: string): {
             else isPartial = true;
             continue;
         }
-        const status: CommitFileStatus | null =
-            letter === "A" ? "added" : letter === "D" ? "deleted" : letter === "M" || letter === "T" || letter === "C" ? "modified" : null;
+        const status = statusForLetter(letter);
         if (!status) {
             isPartial = true;
             continue;
@@ -226,7 +246,7 @@ interface ParsedNumstatEntry {
 }
 
 function normalizeNumstatPath(rawPath: string): string | null {
-    const renameMatch = /^(.*)\{[^}]* => ([^}]*)\}(.*)$/u.exec(rawPath);
+    const renameMatch = GIT_RENAME_BRACE_PATTERN.exec(rawPath);
     if (renameMatch) {
         return safeRepositoryRelativePath(`${renameMatch[1] ?? ""}${renameMatch[2] ?? ""}${renameMatch[3] ?? ""}`);
     }
@@ -299,8 +319,8 @@ export async function measureGitCommitDetail(
     const [identity, parent, names, numstat] = await Promise.all([
         runGit(repositoryRoot, ["log", "-1", "--format=%ce", commit]),
         runGit(repositoryRoot, ["rev-parse", "--verify", `${commit}^1`]),
-        runGit(repositoryRoot, ["show", "--first-parent", "--name-status", "--format=", "-r", "-M", commit]),
-        runGit(repositoryRoot, ["show", "--first-parent", "--numstat", "--format=", "-M", commit])
+        runGit(repositoryRoot, ["show", GIT_FIRST_PARENT, "--name-status", "--format=", "-r", "-M", commit]),
+        runGit(repositoryRoot, ["show", GIT_FIRST_PARENT, "--numstat", "--format=", "-M", commit])
     ]);
     if (names.exitCode !== 0 || numstat.exitCode !== 0) return null;
 
@@ -357,8 +377,8 @@ export async function measureGitCommitChanges({
         // not depend on the caller knowing which actor ran in this workspace.
         const [identity, names, numstat] = await Promise.all([
             runGit(repositoryRoot, ["log", "-1", "--format=%ce", commit]),
-            runGit(repositoryRoot, ["show", "--first-parent", "--name-status", "--format=", "-r", "-M", commit]),
-            runGit(repositoryRoot, ["show", "--first-parent", "--numstat", "--format=", commit])
+            runGit(repositoryRoot, ["show", GIT_FIRST_PARENT, "--name-status", "--format=", "-r", "-M", commit]),
+            runGit(repositoryRoot, ["show", GIT_FIRST_PARENT, "--numstat", "--format=", commit])
         ]);
         if (names.exitCode !== 0 || numstat.exitCode !== 0) return null;
 

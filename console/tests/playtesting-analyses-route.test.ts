@@ -29,13 +29,15 @@ function request(workspaceId: string, episodeIds: unknown, init: { origin?: stri
     });
 }
 
-function withToken<T>(run: () => Promise<T>): Promise<T> {
+async function withToken<T>(run: () => Promise<T>): Promise<T> {
     const previous = process.env.AUTODEV_CONTROL_API_TOKEN;
     process.env.AUTODEV_CONTROL_API_TOKEN = "a".repeat(64);
-    return run().finally(() => {
+    try {
+        return await run();
+    } finally {
         if (previous === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;
         else process.env.AUTODEV_CONTROL_API_TOKEN = previous;
-    });
+    }
 }
 
 test("the route dispatches the selected packets and returns every receipt", async () => {

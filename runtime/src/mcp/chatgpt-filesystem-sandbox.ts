@@ -33,6 +33,20 @@ const manifestSchema = z.object({
     bin: z.union([z.string(), manifestBinRecordSchema])
 });
 
+/**
+A Seatbelt literal path rule.
+*/
+function sandboxLiteral(value: string): string {
+    return "(literal " + JSON.stringify(value) + ")";
+}
+
+/**
+A Seatbelt subpath rule.
+*/
+function sandboxSubtree(value: string): string {
+    return "(subpath " + JSON.stringify(value) + ")";
+}
+
 export interface ExternalBackend {
     command: string;
     args: string[];
@@ -140,9 +154,11 @@ export function externalMcpBackend(
     repositoryRoot: string,
     workspace: string,
     node: string,
-    home: string = homedir(),
-    codexHome: string = path.join(home, ".codex"),
-    options: ExternalMcpBackendOptions = {}
+    ...[home = homedir(), codexHome = path.join(home, ".codex"), options = {}]: [
+        home?: string,
+        codexHome?: string,
+        options?: ExternalMcpBackendOptions
+    ]
 ): ExternalBackend {
     if (process.platform !== "darwin" || !existsSync(sandboxExecutable)) throw new Error("External MCP confinement requires macOS sandbox-exec");
     const readOnly = options.readOnly === undefined ? (options.role === undefined ? false : isReadOnlyRole(options.role)) : options.readOnly;
@@ -153,39 +169,15 @@ export function externalMcpBackend(
     const runtimeSource = options.runtimeSource ?? OWN_RUNTIME_SOURCE;
 
     if (server === MCP_SERVER_FILESYSTEM) {
-        // The server package comes from the dependency closure of the Runtime
-        // tree the backends run from, never from the caller's checkout.
-        const packageDirectory = findRuntimePackageDirectory(packageName, path.join(runtimeSource, "mcp"));
-        if (!packageDirectory) throw new Error("Filesystem MCP package is not in the Runtime dependency tree");
-        const packageRoot = realpathSync(packageDirectory);
-        // The server reads its own manifest and dependencies from where they
-        // physically live. pnpm's isolated layout links the package out of the
-        // `node_modules/.pnpm` virtual store, which holds it and every dependency;
-        // a flat closure holds them in the `node_modules` containing the package.
-        const modules = pnpmVirtualStorePattern.exec(packageRoot)?.[1] ?? path.dirname(path.dirname(packageRoot));
-        const manifestPath = path.join(packageRoot, "package.json");
-        const manifest = manifestSchema.parse(JSON.parse(readFileSync(manifestPath, "utf8")));
-        const entry = typeof manifest.bin === "string" ? manifest.bin : manifest.bin["mcp-server-filesystem"];
-        if (!entry) throw new Error("Filesystem MCP executable is missing");
-        const script = realpathSync(path.join(packageRoot, entry));
-        const readOnlyRoots = filesystemReadOnlyRoots(physicalWorkspace, repositoryRoot, runtimeSource, physicalHome, options);
-        return {
-            command: sandboxExecutable,
-            args: [
-                "-p",
-                filesystemSandboxProfile(physicalWorkspace, modules, binary, {
-                    readOnly,
-                    readOnlyRoots
-                }),
-                binary,
-                script,
-                ...(readOnly ? ["--read-only"] : []),
-                "--confine-roots",
-                ...readOnlyRoots.flatMap((directory) => ["--read-only-dir", directory]),
-                "--",
-                physicalWorkspace
-            ]
-        };
+        return filesystemMcpBackend({
+            binary,
+            options,
+            physicalHome,
+            physicalWorkspace,
+            readOnly,
+            repositoryRoot,
+            runtimeSource
+        });
     }
 
     const launcher = resolveLauncherScript(runtimeSource);
@@ -319,18 +311,69 @@ interface WorkspaceToolSandboxOptions {
 }
 
 /**
+The confined launch command for the filesystem MCP server.
+*/
+function filesystemMcpBackend(input: {
+    readonly runtimeSource: string;
+    readonly repositoryRoot: string;
+    readonly physicalWorkspace: string;
+    readonly physicalHome: string;
+    readonly binary: string;
+    readonly readOnly: boolean;
+    readonly options: ExternalMcpBackendOptions;
+}): ExternalBackend {
+    // The server package comes from the dependency closure of the Runtime
+    // tree the backends run from, never from the caller's checkout.
+    const packageDirectory = findRuntimePackageDirectory(packageName, path.join(input.runtimeSource, "mcp"));
+    if (!packageDirectory) throw new Error("Filesystem MCP package is not in the Runtime dependency tree");
+    const packageRoot = realpathSync(packageDirectory);
+    // The server reads its own manifest and dependencies from where they
+    // physically live. pnpm's isolated layout links the package out of the
+    // `node_modules/.pnpm` virtual store, which holds it and every dependency;
+    // a flat closure holds them in the `node_modules` containing the package.
+    const modules = pnpmVirtualStorePattern.exec(packageRoot)?.[1] ?? path.dirname(path.dirname(packageRoot));
+    const manifestPath = path.join(packageRoot, "package.json");
+    const manifest = manifestSchema.parse(JSON.parse(readFileSync(manifestPath, "utf8")));
+    const entry = typeof manifest.bin === "string" ? manifest.bin : manifest.bin["mcp-server-filesystem"];
+    if (!entry) throw new Error("Filesystem MCP executable is missing");
+    const script = realpathSync(path.join(packageRoot, entry));
+    const readOnlyRoots = filesystemReadOnlyRoots(
+        input.physicalWorkspace,
+        input.repositoryRoot,
+        input.runtimeSource,
+        input.physicalHome,
+        input.options
+    );
+    return {
+        command: sandboxExecutable,
+        args: [
+            "-p",
+            filesystemSandboxProfile(input.physicalWorkspace, modules, input.binary, {
+                readOnly: input.readOnly,
+                readOnlyRoots
+            }),
+            input.binary,
+            script,
+            ...(input.readOnly ? ["--read-only"] : []),
+            "--confine-roots",
+            ...readOnlyRoots.flatMap((directory) => ["--read-only-dir", directory]),
+            "--",
+            input.physicalWorkspace
+        ]
+    };
+}
+
+/**
 Confinement profile for workspace code/orchestration servers (LSP, CocoIndex,
 CodeGraphContext, XACPX): enforces role-scoped write boundaries, blocks host
 secrets/tunnels/`.env*`, and blocks outbound non-local network traffic.
 */
 function workspaceCodeToolSandboxProfile(options: WorkspaceToolSandboxOptions): string {
-    const literal = (value: string) => "(literal " + JSON.stringify(value) + ")";
-    const subtree = (value: string) => "(subpath " + JSON.stringify(value) + ")";
     const writeTargets = [
-        ...(options.writableSubpaths ?? []).map(subtree),
-        subtree("/private/tmp"),
-        subtree("/private/var/folders"),
-        literal("/dev/null")
+        ...(options.writableSubpaths ?? []).map(sandboxSubtree),
+        sandboxSubtree("/private/tmp"),
+        sandboxSubtree("/private/var/folders"),
+        sandboxLiteral("/dev/null")
     ];
     // The gateway's bearer key and the tunnel's private profile.
     const deniedSecrets = [
@@ -339,7 +382,7 @@ function workspaceCodeToolSandboxProfile(options: WorkspaceToolSandboxOptions): 
         path.join(options.home, ".ssh"),
         path.join(options.home, ".aws"),
         path.join(options.home, ".gnupg")
-    ].map(subtree);
+    ].map(sandboxSubtree);
     const rules = [
         "(version 1)",
         "(deny default)",
@@ -352,9 +395,9 @@ function workspaceCodeToolSandboxProfile(options: WorkspaceToolSandboxOptions): 
         "(allow mach-lookup)",
         "(allow file-read*)",
         "(allow file-write* " + writeTargets.join(" ") + ")",
-        '(deny file-read-data (regex #"/\\.env(\\.[^/]*)?(/|$)"))',
-        "(allow file-read-data (require-all " + subtree(options.workspace) + ' (regex #"/\\.env\\.example$")))',
-        ...(options.readableEnvFiles ?? []).map((file) => "(allow file-read-data " + literal(file) + ")"),
+        String.raw`(deny file-read-data (regex #"/\.env(\.[^/]*)?(/|$)"))`,
+        "(allow file-read-data (require-all " + sandboxSubtree(options.workspace) + String.raw`(regex #"/\.env\.example$")))`,
+        ...(options.readableEnvFiles ?? []).map((file) => "(allow file-read-data " + sandboxLiteral(file) + ")"),
         "(deny file-read* " + deniedSecrets.join(" ") + ")"
     ];
     if (options.allowUnixSockets) {
@@ -392,39 +435,39 @@ secret files (except workspace `.env.example`) or host credentials.
 */
 export function filesystemSandboxProfile(workspace: string, modules: string, node: string, options: FilesystemSandboxProfileOptions = {}): string {
     const readOnly = options.readOnly ?? false;
-    const literal = (value: string) => "(literal " + JSON.stringify(value) + ")";
-    const subtree = (value: string) => "(subpath " + JSON.stringify(value) + ")";
     const roots = [workspace, ...(options.readOnlyRoots ?? []), modules, "/System", "/usr/lib", "/usr/share", "/Library/Apple/System"];
     const rules = [
         "(version 1)",
         "(deny default)",
         '(import "dyld-support.sb")',
-        "(allow process-exec " + literal(node) + ")",
+        "(allow process-exec " + sandboxLiteral(node) + ")",
         "(allow sysctl-read)",
         "(allow mach-lookup)",
         "(allow file-read-metadata)",
         "(allow file-read* " +
             [
-                ...roots.map(subtree),
-                literal(node),
-                literal("/dev/null"),
-                literal("/dev/random"),
-                literal("/dev/urandom"),
-                literal("/private/etc/localtime")
+                ...roots.map(sandboxSubtree),
+                sandboxLiteral(node),
+                sandboxLiteral("/dev/null"),
+                sandboxLiteral("/dev/random"),
+                sandboxLiteral("/dev/urandom"),
+                sandboxLiteral("/private/etc/localtime")
             ].join(" ") +
             ")",
         // Never expose local .env / .env.* secret files (including via symlinks)
         // through MCP reads; permit only .env.example inside the workspace.
-        '(deny file-read-data (regex #"/\\.env(\\.[^/]*)?(/|$)"))',
-        "(allow file-read-data (require-all " + subtree(workspace) + ' (regex #"/\\.env\\.example$")))',
-        "(allow file-write-data " + literal("/dev/null") + ")"
+        String.raw`(deny file-read-data (regex #"/\.env(\.[^/]*)?(/|$)"))`,
+        "(allow file-read-data (require-all " + sandboxSubtree(workspace) + String.raw`(regex #"/\.env\.example$")))`,
+        "(allow file-write-data " + sandboxLiteral("/dev/null") + ")"
     ];
     if (!readOnly) {
         // Permit workspace mutations strictly inside the confined workspace, while
         // blocking writes to .env* secret files and anything outside workspace.
-        rules.push("(allow file-write* " + subtree(workspace) + ")");
-        rules.push('(deny file-write* (regex #"/\\.env(\\.[^/]*)?(/|$)"))');
-        rules.push("(allow file-write* (require-all " + subtree(workspace) + ' (regex #"/\\.env\\.example$")))');
+        rules.push(
+            "(allow file-write* " + sandboxSubtree(workspace) + ")",
+            String.raw`(deny file-write* (regex #"/\.env(\.[^/]*)?(/|$)"))`,
+            "(allow file-write* (require-all " + sandboxSubtree(workspace) + String.raw`(regex #"/\.env\.example$")))`
+        );
     }
     return rules.join("\n");
 }

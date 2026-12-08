@@ -180,7 +180,7 @@ export function derivePlaytestPolicyValidity(input: DerivePlaytestPolicyValidity
     const records: PlaytestDerivedPolicyValidity[] = [];
     const unmeasurable: PlaytestUnmeasurablePolicyCell[] = [];
 
-    for (const pair of [...pairs.values()].sort(byPolicyThenCohort)) {
+    for (const pair of pairs.values().toArray().sort(byPolicyThenCohort)) {
         const counted = totals.get(JSON.stringify([pair.policyId, pair.cohortId])) ?? {
             eligibleOpportunities: 0,
             observedOpportunities: 0,

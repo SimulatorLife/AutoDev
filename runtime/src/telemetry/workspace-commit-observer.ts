@@ -40,7 +40,7 @@ import PQueue from "p-queue";
 
 import { runCommand } from "../shared/subprocess.ts";
 import { type GitCommitChange, listCommitsInRange, measureGitCommitChanges, type RecordGitCommitOptions } from "./git-change-metrics.ts";
-import { safeAutoDevWorkspaceKey as safeAutoDevelopmentWorkspaceKey } from "./resource-context/index.ts";
+import { safeAutoDevelopmentWorkspaceKey } from "./resource-context/index.ts";
 
 /**
 Timeout for each read-only git invocation (ms).
@@ -462,7 +462,6 @@ export function createWorkspaceCommitObserver(options: WorkspaceCommitObserverOp
             };
         }
         const currentHead = headRead.head;
-        const observationBaselineHead = baselineHead;
 
         if (currentHead === baselineHead) {
             // No work, and no need to ask git again. A fabricated "no new

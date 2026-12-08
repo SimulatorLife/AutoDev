@@ -989,11 +989,10 @@ export function isCurlCommandReadOnly(arguments_: readonly string[]): boolean {
     if (hasFlag(arguments_, CURL_OUTPUT_FLAGS) || hasFlag(arguments_, CURL_WRITE_FLAGS)) return false;
     for (let index = 0; index < arguments_.length; index += 1) {
         const argument = arguments_[index];
-        if (argument === "-X" || argument === "--method") {
-            const method = arguments_[index + 1];
-            if (method === undefined || !READ_ONLY_HTTP_METHODS.has(method.toUpperCase())) return false;
-            index += 1;
-        }
+        if (argument !== "-X" && argument !== "--method") continue;
+        const method = arguments_[index + 1];
+        if (method === undefined || !READ_ONLY_HTTP_METHODS.has(method.toUpperCase())) return false;
+        index += 1;
     }
     return true;
 }
@@ -1259,7 +1258,6 @@ function segmentIsReadOnly(segment: string, depth: number): { ok: boolean; why: 
     const tokens = tokenize(segment);
     const command = tokens[0];
     if (command === undefined) return { ok: true, why: "" };
-    const arguments_ = tokens.slice(1);
 
     // An environment override changes what the command resolves to or how it
     // runs -- `PATH` selects the binary, `GIT_PAGER` selects the program git
@@ -1278,6 +1276,7 @@ function segmentIsReadOnly(segment: string, depth: number): { ok: boolean; why: 
         };
 
     const name = command.slice(command.lastIndexOf("/") + 1);
+    const arguments_ = tokens.slice(1);
 
     // A shell runs the script it is given, so the script is what runs.
     if (SHELL_INTERPRETERS.has(name)) {

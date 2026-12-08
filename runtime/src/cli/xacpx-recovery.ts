@@ -33,7 +33,7 @@ export const XACPX_RECOVERY_COMMANDS = [
 
 const RECONCILED = "Coordinator reconciled by recorded operator attestation; original receipt evidence preserved and no task replayed.";
 
-async function requestOwnerRecovery(request: XacpxOperatorRecoveryRequest): Promise<unknown> {
+function requestOwnerRecovery(request: XacpxOperatorRecoveryRequest): Promise<unknown> {
     const codexHome = process.env.CODEX_HOME?.trim() || path.join(homedir(), ".codex");
     const token = readIngressControlSecret(codexHome);
     if (!token) throw new ConfigError("Router ingress control secret is not installed.");

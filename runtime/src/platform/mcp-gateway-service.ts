@@ -239,7 +239,8 @@ export async function withInstallLock<T>(directory: string, function_: () => Pro
     } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
         throw new Error(
-            `${directory} install is locked: ${installLockBlockReason(lock)}. Verify all installer processes and staged service state before removing install.lock.`
+            `${directory} install is locked: ${installLockBlockReason(lock)}. Verify all installer processes and staged service state before removing install.lock.`,
+            { cause: error }
         );
     }
     const identity = lstatSync(lock);
@@ -537,7 +538,17 @@ function createRemoteMcpTransport(
 
 const DISCOVERY_STDERR_TAIL_CHARS = 2000;
 
-async function discoverServerTools(
+/**
+The rendered Supergateway configuration file of a gateway generation.
+*/
+const SUPERGATEWAY_CONFIG_FILE = "supergateway.json";
+
+/**
+The rendered backend pool configuration file of a gateway generation.
+*/
+const BACKEND_POOL_CONFIG_FILE = "backend-pool.json";
+
+function discoverServerTools(
     server: string,
     descriptor: Record<string, unknown>,
     paths: ServicePaths,
@@ -815,15 +826,14 @@ async function resolveReviewedFromRoleContract(
                 if (cached) return cached;
                 const tools =
                     discoveredRemote !== undefined && descriptor.url !== undefined && dependencies.discoverTools === undefined
-                        ? (() => {
+                        ? (async (): Promise<string[]> => {
                               let rawPromise = discoveredRemote.get(server);
                               if (!rawPromise) {
                                   rawPromise = discoverRawRemoteServerTools(server, descriptor, environment);
                                   discoveredRemote.set(server, rawPromise);
                               }
-                              return rawPromise.then((entries) =>
-                                  entries.filter((entry) => !isReadOnly || entry.readOnlyHint).map((entry) => entry.name)
-                              );
+                              const entries = await rawPromise;
+                              return entries.filter((entry) => !isReadOnly || entry.readOnlyHint).map((entry) => entry.name);
                           })()
                         : discover(server, descriptor, paths, workspace, node, roleEnvironment, environment);
                 discovered?.set(key, tools);
@@ -832,12 +842,13 @@ async function resolveReviewedFromRoleContract(
             // Commands and required delegation must be discovered even when the
             // role names explicit tools: a grant is an authorization ceiling, not
             // proof that the installed backend actually exposes that capability.
-            const tools =
-                server === MCP_SERVER_COMMANDS || server === MCP_SERVER_XACPX
-                    ? (await discoverOnce()).filter((tool) => !explicit?.length || explicit.includes(tool))
-                    : explicit?.length
-                      ? explicit
-                      : await discoverOnce();
+            const isRequiredDiscovery = server === MCP_SERVER_COMMANDS || server === MCP_SERVER_XACPX;
+            const requiredTools = isRequiredDiscovery ? await discoverOnce() : [];
+            const tools = isRequiredDiscovery
+                ? requiredTools.filter((tool) => !explicit?.length || explicit.includes(tool))
+                : explicit?.length
+                  ? explicit
+                  : await discoverOnce();
             const filtered = denied ? tools.filter((tool) => !denied.has(tool)) : tools;
             return filtered.length > 0 ? ([server, filtered] as const) : null;
         })
@@ -874,7 +885,10 @@ next install re-projects it, while unreadable JSON still fails loudly.
 */
 export function readMcpGatewayState(codexHome: string): McpGatewayState | undefined {
     const text = privateRead(gatewayStateFile(codexHome));
-    if (!text) return undefined;
+    return text ? parseMcpGatewayState(text) : undefined;
+}
+
+function parseMcpGatewayState(text: string): McpGatewayState | undefined {
     let parsed: unknown;
     try {
         parsed = JSON.parse(text);
@@ -889,7 +903,7 @@ export function readInstalledMcpGatewayConfig(codexHome: string, state: McpGatew
     const generation = generationPath(mcpGatewayDirectory(codexHome), state.generation);
     let config: ChatgptSupergatewayConfig;
     try {
-        const raw = privateRead(path.join(generation, "supergateway.json"));
+        const raw = privateRead(path.join(generation, SUPERGATEWAY_CONFIG_FILE));
         config = supergatewayConfigSchema.parse(JSON.parse(raw));
     } catch {
         throw new Error("The installed gateway configuration is unavailable or invalid.");
@@ -926,18 +940,16 @@ export function readMcpGatewayStateRaw(codexHome: string): string {
 }
 
 /**
-Whether the LaunchAgent `label` owns the single listener on each port (or
-its direct child does) and each port answers `/readyz`.
+How a service's listeners and health are observed.
 */
-export async function isServiceReady(
-    launchd: Pick<LaunchdClient, "print">,
-    label: string,
-    ports: readonly number[],
-    dependencies: {
-        listeners: (value: number) => string[];
-        probe: (value: number) => Promise<boolean>;
-        parentPid?: (pid: string) => string | null;
-    } = {
+interface ServiceReadyDependencies {
+    readonly listeners: (value: number) => string[];
+    readonly probe: (value: number) => Promise<boolean>;
+    readonly parentPid?: (pid: string) => string | null;
+}
+
+function defaultServiceReadyDependencies(): ServiceReadyDependencies {
+    return {
         listeners: (value: number) =>
             runCommandSync("/usr/sbin/lsof", ["-nP", "-tiTCP:" + value, "-sTCP:LISTEN"], { stdio: "pipe", timeoutMs: 3000 })
                 .stdout.trim()
@@ -948,18 +960,35 @@ export async function isServiceReady(
                 stdio: "pipe",
                 timeoutMs: 3000
             }).stdout.trim() || null
-    }
+    };
+}
+
+/**
+Whether the LaunchAgent `label` owns the single listener on each port (or
+its direct child does) and each port answers `/readyz`.
+*/
+export async function isServiceReady(
+    launchd: Pick<LaunchdClient, "print">,
+    label: string,
+    ports: readonly number[],
+    dependencies: ServiceReadyDependencies = defaultServiceReadyDependencies()
 ): Promise<boolean> {
     try {
         const pid = LAUNCHD_PID_PATTERN.exec(launchd.print(label))?.[1];
         if (!pid) return false;
-        for (const port of ports) {
+        // Each port is observed in turn, and the next one is only observed
+        // after the previous one answered.
+        const arePortsReady = async (remaining: readonly number[]): Promise<boolean> => {
+            const [port, ...rest] = remaining;
+            if (port === undefined) return true;
             const listeners = dependencies.listeners(port);
             if (listeners.length !== 1 || !listeners[0]) return false;
             const isOwned = listeners[0] === pid || dependencies.parentPid?.(listeners[0]) === pid;
             if (!isOwned || !(await dependencies.probe(port))) return false;
-        }
-        return true;
+            return arePortsReady(rest);
+        };
+        const isReady: boolean = await arePortsReady(ports);
+        return isReady;
     } catch {
         return false;
     }
@@ -1167,8 +1196,8 @@ export async function isMcpGatewayReady(paths: ServicePaths, dependencies = defa
         if (state.node !== launchValues.nodeBin) return false;
         const directory = mcpGatewayDirectory(paths.codexHome);
         const generation = generationPath(directory, state.generation);
-        const supergatewayRaw = privateRead(path.join(generation, "supergateway.json"));
-        const poolRaw = privateRead(path.join(generation, "backend-pool.json"));
+        const supergatewayRaw = privateRead(path.join(generation, SUPERGATEWAY_CONFIG_FILE));
+        const poolRaw = privateRead(path.join(generation, BACKEND_POOL_CONFIG_FILE));
         if (!supergatewayRaw || !poolRaw || !isGatewayAuthValid(paths.codexHome) || !readLocalAdmission(paths.codexHome)) return false;
         const pool = chatgptBackendPoolConfigSchema.parse(JSON.parse(poolRaw));
         const config = supergatewayConfigSchema.parse(JSON.parse(supergatewayRaw));
@@ -1237,7 +1266,42 @@ export async function ensureMcpGateway(
     if (dependencies.platform !== "darwin") throw new Error("The AutoDev MCP gateway service currently requires macOS");
     const directory = mcpGatewayDirectory(paths.codexHome);
     ensurePrivateDirectory(directory);
-    return withInstallLock(directory, () => reconcileGateway(paths, directory, environment, config, dependencies));
+    const state: McpGatewayState = await withInstallLock(directory, () => reconcileGateway(paths, directory, environment, config, dependencies));
+    return state;
+}
+
+/**
+Restore the previous LaunchAgent configuration after a failed generation.
+*/
+function rollbackGatewayGeneration(launchd: ServiceLaunchd, plistFile: string, previousPlist: string, wasRunning: boolean): void {
+    launchd.bootout(MCP_GATEWAY_LABEL);
+    if (previousPlist) {
+        privateWrite(plistFile, previousPlist);
+        if (wasRunning) {
+            launchd.enable(MCP_GATEWAY_LABEL);
+            launchd.bootstrap(plistFile);
+        } else launchd.disable(MCP_GATEWAY_LABEL);
+    } else {
+        rmSync(plistFile, { force: true });
+        launchd.disable(MCP_GATEWAY_LABEL);
+    }
+}
+
+/**
+The grant selection the reconciliation publishes: the operator's explicit
+selection when there is one, and the previous review's narrowed selection
+otherwise.
+*/
+function resolveGatewayGrantSelection(
+    config_: McpGatewayConfig | undefined,
+    policyOverride: string | undefined,
+    policyFile: string,
+    prior: McpGatewayState | undefined,
+    role: string
+): Record<string, string[]> | undefined {
+    if (config_) return Object.keys(config_.grants).length > 0 ? config_.grants : undefined;
+    if (policyOverride) return chatgptGrantsSchema.parse(JSON.parse(readFileSync(policyFile, "utf8")));
+    return previousGrantSelection(prior, role, policyFile);
 }
 
 async function reconcileGateway(
@@ -1328,13 +1392,7 @@ async function reconcileGateway(
         ? createHash("sha256").update(readFileSync(policyFile, "utf8")).update("\n").update(canonical.policyDigest).digest("hex")
         : canonical.policyDigest;
     const reviewed = canonical.reviewed;
-    const grantSelection = config_
-        ? Object.keys(config_.grants).length > 0
-            ? config_.grants
-            : undefined
-        : policyOverride
-          ? chatgptGrantsSchema.parse(JSON.parse(readFileSync(policyFile, "utf8")))
-          : previousGrantSelection(prior, role, policyFile);
+    const grantSelection = resolveGatewayGrantSelection(config_, policyOverride, policyFile, prior, role);
     // Explicit operator input is validated by rendering and must fail if
     // outside policy. Automatic reconciliation retains the selection but
     // only publishes its currently authorized and discovered intersection.
@@ -1387,7 +1445,8 @@ async function reconcileGateway(
             servicePath
         });
 
-    if (prior) {
+    const isPriorGenerationReady = async (): Promise<boolean> => {
+        if (!prior) return false;
         const isUnchanged = JSON.stringify(nextState(prior.generation)) === JSON.stringify(prior);
         let active: string | undefined;
         try {
@@ -1398,110 +1457,105 @@ async function reconcileGateway(
         if (
             isUnchanged &&
             active &&
-            privateRead(path.join(active, "supergateway.json")) === rendered.supergateway.trim() &&
-            privateRead(path.join(active, "backend-pool.json")) === rendered.pool.trim() &&
+            privateRead(path.join(active, SUPERGATEWAY_CONFIG_FILE)) === rendered.supergateway.trim() &&
+            privateRead(path.join(active, BACKEND_POOL_CONFIG_FILE)) === rendered.pool.trim() &&
             (await isMcpGatewayReady(paths, dependencies))
         ) {
             writeLine(`AutoDev MCP gateway already ready: ${mcpGatewayRoleSurfaceUrl(mcpPort, role)}`);
-            return prior;
+            return true;
         }
-    }
+        return false;
+    };
+    if (await isPriorGenerationReady()) return prior!;
 
     const generation = mkdtempSync(path.join(directory, "generation-"));
     chmodSync(generation, 0o700);
-    const config = path.join(generation, "supergateway.json");
+    const config = path.join(generation, SUPERGATEWAY_CONFIG_FILE);
     const stagedFile = path.join(directory, "staged.json");
     const plistFile = serviceLaunchAgentPath(paths, MCP_GATEWAY_LABEL);
     const stateFile = gatewayStateFile(paths.codexHome);
     const previousPlist = existsSync(plistFile) ? readFileSync(plistFile, "utf8") : "";
     const wasRunning = launchd.isLoaded(MCP_GATEWAY_LABEL);
     const state = nextState(path.basename(generation));
-    let isStopped = false;
-    let isCommitted = false;
-    let isRollbackFailed = false;
-    let stage = "staging";
-    try {
-        privateWrite(path.join(generation, "backend-pool.json"), rendered.pool);
-        privateWrite(config, rendered.supergateway);
-        stage = "supergateway config check";
-        dependencies.run(supergateway, ["--config", config, "--checkConfig"], {
-            cwd: workspace,
-            env: {
-                ...gatewayEnvironment,
-                [CHATGPT_MCP_POOL_PORT_ENV]: "1",
-                [CHATGPT_MCP_POOL_TOKEN_ENV]: "check-config"
-            },
-            timeoutMs: 30_000
-        });
-        stage = "supergateway MCP probe";
-        dependencies.run(node, [path.join(paths.codexHome, "src/mcp/chatgpt-supergateway-probe.ts"), supergateway, config], {
-            cwd: workspace,
-            env: gatewayEnvironment,
-            timeoutMs: 60_000
-        });
-        const candidatePlist = path.join(generation, MCP_GATEWAY_LABEL + ".plist");
-        renderLaunchAgent(serviceTemplatePath(paths, MCP_GATEWAY_LABEL), candidatePlist, gatewayLaunchValues(paths, state, launchValues));
-
-        stage = "command drain";
-        const runningPid = wasRunning ? launchdJobPid(launchd.print(MCP_GATEWAY_LABEL)) : null;
-        if (runningPid !== null && (await dependencies.drainCommands(runningPid, paths.codexHome)) === "unsupported")
-            writeLine("The running MCP gateway predates command draining; replacing it cancels any command it is running");
-        stage = "launchd stop";
-        launchd.bootout(MCP_GATEWAY_LABEL);
-        isStopped = true;
-        stage = "gateway port check";
-        if (!dependencies.portFree(mcpPort)) throw new Error(`MCP gateway port ${mcpPort} is already in use or could not be checked`);
-        stage = "launchd start";
-        privateWrite(stagedFile, JSON.stringify(state, null, 2) + "\n");
-        privateWrite(plistFile, readFileSync(candidatePlist, "utf8"));
-        launchd.enable(MCP_GATEWAY_LABEL);
-        launchd.bootstrap(plistFile);
-        stage = "gateway readiness";
-        if (
-            !(await dependencies.wait(
-                {
-                    probe: () => dependencies.ready(launchd, MCP_GATEWAY_LABEL, mcpPort),
-                    sleep
+    const stageGeneration = async (): Promise<void> => {
+        let isStopped = false;
+        let isCommitted = false;
+        let isRollbackFailed = false;
+        let stage = "staging";
+        try {
+            privateWrite(path.join(generation, BACKEND_POOL_CONFIG_FILE), rendered.pool);
+            privateWrite(config, rendered.supergateway);
+            stage = "supergateway config check";
+            dependencies.run(supergateway, ["--config", config, "--checkConfig"], {
+                cwd: workspace,
+                env: {
+                    ...gatewayEnvironment,
+                    [CHATGPT_MCP_POOL_PORT_ENV]: "1",
+                    [CHATGPT_MCP_POOL_TOKEN_ENV]: "check-config"
                 },
-                60_000
-            ))
-        )
-            throw new Error("MCP gateway did not become ready");
-        stage = "live MCP inventory";
-        await dependencies.verifyPublishedInventory?.(
-            supergatewayConfigSchema.parse(JSON.parse(rendered.supergateway)),
-            privateRead(mcpGatewayAuthPaths(paths.codexHome).keyFile)
-        );
-        privateWrite(stateFile, JSON.stringify(state, null, 2) + "\n");
-        isCommitted = true;
-        writeLine(`AutoDev MCP gateway ready: ${roles.map((published) => mcpGatewayRoleSurfaceUrl(mcpPort, published)).join(", ")}`);
-    } catch (error) {
-        if (isStopped) {
-            try {
-                launchd.bootout(MCP_GATEWAY_LABEL);
-                if (previousPlist) {
-                    privateWrite(plistFile, previousPlist);
-                    if (wasRunning) {
-                        launchd.enable(MCP_GATEWAY_LABEL);
-                        launchd.bootstrap(plistFile);
-                    } else launchd.disable(MCP_GATEWAY_LABEL);
-                } else {
-                    rmSync(plistFile, { force: true });
-                    launchd.disable(MCP_GATEWAY_LABEL);
+                timeoutMs: 30_000
+            });
+            stage = "supergateway MCP probe";
+            dependencies.run(node, [path.join(paths.codexHome, "src/mcp/chatgpt-supergateway-probe.ts"), supergateway, config], {
+                cwd: workspace,
+                env: gatewayEnvironment,
+                timeoutMs: 60_000
+            });
+            const candidatePlist = path.join(generation, MCP_GATEWAY_LABEL + ".plist");
+            renderLaunchAgent(serviceTemplatePath(paths, MCP_GATEWAY_LABEL), candidatePlist, gatewayLaunchValues(paths, state, launchValues));
+
+            stage = "command drain";
+            const runningPid = wasRunning ? launchdJobPid(launchd.print(MCP_GATEWAY_LABEL)) : null;
+            if (runningPid !== null && (await dependencies.drainCommands(runningPid, paths.codexHome)) === "unsupported")
+                writeLine("The running MCP gateway predates command draining; replacing it cancels any command it is running");
+            stage = "launchd stop";
+            launchd.bootout(MCP_GATEWAY_LABEL);
+            isStopped = true;
+            stage = "gateway port check";
+            if (!dependencies.portFree(mcpPort)) throw new Error(`MCP gateway port ${mcpPort} is already in use or could not be checked`);
+            stage = "launchd start";
+            privateWrite(stagedFile, JSON.stringify(state, null, 2) + "\n");
+            privateWrite(plistFile, readFileSync(candidatePlist, "utf8"));
+            launchd.enable(MCP_GATEWAY_LABEL);
+            launchd.bootstrap(plistFile);
+            stage = "gateway readiness";
+            if (
+                !(await dependencies.wait(
+                    {
+                        probe: () => dependencies.ready(launchd, MCP_GATEWAY_LABEL, mcpPort),
+                        sleep
+                    },
+                    60_000
+                ))
+            )
+                throw new Error("MCP gateway did not become ready");
+            stage = "live MCP inventory";
+            await dependencies.verifyPublishedInventory?.(
+                supergatewayConfigSchema.parse(JSON.parse(rendered.supergateway)),
+                privateRead(mcpGatewayAuthPaths(paths.codexHome).keyFile)
+            );
+            privateWrite(stateFile, JSON.stringify(state, null, 2) + "\n");
+            isCommitted = true;
+            writeLine(`AutoDev MCP gateway ready: ${roles.map((published) => mcpGatewayRoleSurfaceUrl(mcpPort, published)).join(", ")}`);
+        } catch (error) {
+            if (isStopped) {
+                try {
+                    rollbackGatewayGeneration(launchd, plistFile, previousPlist, wasRunning);
+                } catch {
+                    isRollbackFailed = true;
+                    throw new Error(`MCP gateway setup (${stage}) and rollback failed; candidate generation retained for recovery`);
                 }
-            } catch {
-                isRollbackFailed = true;
-                throw new Error(`MCP gateway setup (${stage}) and rollback failed; candidate generation retained for recovery`);
             }
+            throw new Error(
+                `MCP gateway setup failed (${stage}): ${failureDetail(error)}; previous service configuration retained. Check ${path.join(directory, "stderr.log")}`,
+                { cause: error }
+            );
+        } finally {
+            rmSync(stagedFile, { force: true });
+            if (!isCommitted && !isRollbackFailed) rmSync(generation, { recursive: true, force: true });
         }
-        throw new Error(
-            `MCP gateway setup failed (${stage}): ${failureDetail(error)}; previous service configuration retained. Check ${path.join(directory, "stderr.log")}`,
-            { cause: error }
-        );
-    } finally {
-        rmSync(stagedFile, { force: true });
-        if (!isCommitted && !isRollbackFailed) rmSync(generation, { recursive: true, force: true });
-    }
+    };
+    await stageGeneration();
     // A previous generation is not needed after the new one is ready.
     if (prior?.generation && prior.generation !== state.generation)
         rmSync(path.join(directory, prior.generation), {
@@ -1517,7 +1571,7 @@ until Supergateway exits or launchd stops the service.
 */
 export async function runMcpGatewayDaemon(
     paths: ServicePaths,
-    environment: NodeJS.ProcessEnv = process.env,
+    environment: NodeJS.ProcessEnv | undefined,
     dependencies: {
         spawnProcess?: typeof spawn;
         backend?: typeof externalMcpBackend;
@@ -1527,6 +1581,7 @@ export async function runMcpGatewayDaemon(
         discoveryProbe?: XacpxDiscoveryProbe;
     } = {}
 ): Promise<number> {
+    const daemonEnvironment = environment ?? process.env;
     const directory = mcpGatewayDirectory(paths.codexHome);
     const stagedRaw = privateRead(path.join(directory, "staged.json"));
     const state = stagedRaw ? gatewayStateSchema.parse(JSON.parse(stagedRaw)) : readMcpGatewayState(paths.codexHome);
@@ -1535,8 +1590,8 @@ export async function runMcpGatewayDaemon(
         return 1;
     }
     const generation = generationPath(directory, state.generation);
-    const config = path.join(generation, "supergateway.json");
-    const poolRaw = privateRead(path.join(generation, "backend-pool.json"));
+    const config = path.join(generation, SUPERGATEWAY_CONFIG_FILE);
+    const poolRaw = privateRead(path.join(generation, BACKEND_POOL_CONFIG_FILE));
     if (!poolRaw || !existsSync(config) || !isGatewayAuthValid(paths.codexHome)) {
         process.stderr.write("AutoDev MCP gateway configuration or local auth files are missing\n");
         return 1;
@@ -1545,7 +1600,7 @@ export async function runMcpGatewayDaemon(
     // Commands and every agent executor this gateway serves use the managed
     // toolchain; report a missing or incompatible executable once, here.
     try {
-        const { problems } = inspectManagedToolchain(paths.repositoryRoot, { ...environment, HOME: paths.home, CODEX_HOME: paths.codexHome });
+        const { problems } = inspectManagedToolchain(paths.repositoryRoot, { ...daemonEnvironment, HOME: paths.home, CODEX_HOME: paths.codexHome });
         for (const problem of problems) process.stderr.write(`AutoDev MCP gateway preflight: managed toolchain: ${problem}\n`);
     } catch (error) {
         process.stderr.write(`AutoDev MCP gateway preflight: managed toolchain could not be inspected: ${errorMessage(error)}\n`);
@@ -1579,13 +1634,13 @@ export async function runMcpGatewayDaemon(
                 ensureCodeGraphWorkspace: createAdmittedCodeGraphEnsurer(gatewayEnvironment),
                 acquireCodeGraphReadLease: (workspace) => acquireCodeGraphReadLease(workspace, gatewayEnvironment),
                 ...(xacpxCatalogueSocket && { xacpxCatalogueSocket }),
-                secretEnv: environment,
+                secretEnv: daemonEnvironment,
                 observations: ledger.observations,
                 browserContinuation: { driver: createOpenCliChatgptTabDriver() },
                 chatgptSessions: createChatgptSessionObserver((observation) =>
                     postRuntimeObservation(NATIVE_SESSION_EVENTS_PATH, observation, {
                         ...gatewayEnvironment,
-                        CODEX_MODEL_ROUTER_PORT: environment.CODEX_MODEL_ROUTER_PORT
+                        CODEX_MODEL_ROUTER_PORT: daemonEnvironment.CODEX_MODEL_ROUTER_PORT
                     })
                 ),
                 admission: createGatewayAdmission({
@@ -1621,12 +1676,18 @@ export async function runMcpGatewayDaemon(
     // Supergateway builds its inventory eagerly. A catalogue launch must not
     // register against a Router that may still be booting or changing generation.
     // Actual tool/task calls still use the live Router socket in gatewayEnv.
-    if (Object.values(poolConfig.servers).every((spec) => spec.kind === "remote" || spec.server !== MCP_SERVER_XACPX)) return serve();
+    if (Object.values(poolConfig.servers).every((spec) => spec.kind === "remote" || spec.server !== MCP_SERVER_XACPX)) {
+        const servedStatus: number = await serve();
+        return servedStatus;
+    }
     if (!dependencies.discoveryProbe) {
         process.stderr.write("AutoDev MCP gateway catalogue needs the isolated XACPX coordinator probe, which the composition root must supply\n");
         return 1;
     }
-    return dependencies.discoveryProbe(state.workspace, paths.repositoryRoot, gatewayEnvironment, (probe) => serve(probe.XACPX_ORCHESTRATION_SOCKET));
+    const probedStatus: number = await dependencies.discoveryProbe(state.workspace, paths.repositoryRoot, gatewayEnvironment, (probe) =>
+        serve(probe.XACPX_ORCHESTRATION_SOCKET)
+    );
+    return probedStatus;
 }
 
 /**
@@ -1637,9 +1698,13 @@ export async function superviseChild(child: ChildProcess, name: string, cleanup:
     let isStopping = false;
     let cleanupPromise: Promise<void> | undefined;
     const beginCleanup = (): Promise<void> => {
-        cleanupPromise ??= Promise.resolve()
-            .then(cleanup)
-            .catch(() => {});
+        cleanupPromise ??= (async (): Promise<void> => {
+            try {
+                await cleanup();
+            } catch {
+                // A cleanup failure must not change the child's exit code.
+            }
+        })();
         return cleanupPromise;
     };
     const forward = (signal: NodeJS.Signals) => (): void => {
@@ -1660,7 +1725,10 @@ export async function superviseChild(child: ChildProcess, name: string, cleanup:
                 resolve(1);
             });
             child.once("exit", (code) => {
-                if (isStopping) return resolve(0);
+                if (isStopping) {
+                    resolve(0);
+                    return;
+                }
                 process.stderr.write(`${name} exited unexpectedly\n`);
                 resolve(code || 1);
             });

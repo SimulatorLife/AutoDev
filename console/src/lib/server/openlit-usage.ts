@@ -26,6 +26,7 @@ import { type OpenLITSessionResult, type OpenLITTraceResult, OpenLITUsageClient,
 import { readSecretFromFile } from "./secret-file.ts";
 
 const DEFAULT_OPENLIT_USAGE_BASE_URL = "http://127.0.0.1:3000";
+const NOT_CONFIGURED_KIND = "not-configured";
 const TRAILING_SLASHES = /\/+$/u;
 const VALID_RANGES = new Set<UsageTimeRange>(["24H", "7D", "1M", "3M", "CUSTOM", "ACTIVE_SESSIONS"]);
 
@@ -56,7 +57,7 @@ Console's operator-facing code, message, and remediation hint.
 */
 export function describeUsageEndpointFailure(result: Exclude<ConsoleUsageResult, { readonly kind: "ok" }>): UsageEndpointFailureDescription {
     switch (result.kind) {
-        case "not-configured": {
+        case NOT_CONFIGURED_KIND: {
             return {
                 title: "Usage telemetry credential is not configured",
                 code: "autodev_usage_credentials_disabled",
@@ -101,6 +102,18 @@ export function describeUsageEndpointFailure(result: Exclude<ConsoleUsageResult,
                 httpStatus: result.status
             };
         }
+        default: {
+            // The cases above cover every failure kind the Usage contract
+            // defines. A kind outside it is a contract mismatch, and the
+            // operator is told that rather than shown an empty failure.
+            return {
+                title: "Usage query failed",
+                code: "autodev_openlit_usage_unknown_failure",
+                message: "The Usage read failed for a reason the Console does not recognise.",
+                hint: "Check that the Console and the OpenLIT Usage service run the documented contract, then retry the read.",
+                httpStatus: null
+            };
+        }
     }
 }
 
@@ -125,7 +138,7 @@ export function loadOpenLITUsage(
     observationSignals: ObservationSignalInventory | null | Promise<ObservationSignalInventory | null> = null
 ): Promise<ConsoleUsageResult> {
     const config = readOpenLITUsageConfig(environment);
-    if (!config) return Promise.resolve({ kind: "not-configured" });
+    if (!config) return Promise.resolve({ kind: NOT_CONFIGURED_KIND });
     return new OpenLITUsageClient(config).query(selection, { observationSignals });
 }
 
@@ -136,13 +149,13 @@ export function loadOpenLITSessionUsage(
     environment: OpenLITUsageEnvironment = process.env
 ): Promise<ConsoleSessionUsageResult> {
     const config = readOpenLITUsageConfig(environment);
-    if (!config) return Promise.resolve({ kind: "not-configured" });
+    if (!config) return Promise.resolve({ kind: NOT_CONFIGURED_KIND });
     return new OpenLITUsageClient(config).querySession(sessionId, selection, pagination);
 }
 
 export function loadOpenLITTrace(spanId: string, environment: OpenLITUsageEnvironment = process.env): Promise<ConsoleTraceResult> {
     const config = readOpenLITUsageConfig(environment);
-    if (!config) return Promise.resolve({ kind: "not-configured" });
+    if (!config) return Promise.resolve({ kind: NOT_CONFIGURED_KIND });
     return new OpenLITUsageClient(config).queryTrace(spanId);
 }
 

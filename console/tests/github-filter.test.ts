@@ -184,7 +184,7 @@ test("the outcome counts are over the whole sample, and the chips show them", ()
     // Narrowing to one outcome does not shrink the other chips' counts.
     const markup = renderGithub("failed");
     const chip = (outcome: string): string | undefined =>
-        new RegExp(`<a\\b[^>]*data-run-outcome="${outcome}"[^>]*>([^<]*)</a>`, "u").exec(markup)?.[1];
+        new RegExp(String.raw`<a\b[^>]*data-run-outcome="${outcome}"[^>]*>([^<]*)</a>`, "u").exec(markup)?.[1];
     assert.equal(chip("all"), "All outcomes 5");
     assert.equal(chip("succeeded"), "Succeeded 1");
     assert.equal(chip("failed"), "Failed 1");

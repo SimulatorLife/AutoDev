@@ -233,9 +233,23 @@ export interface CliBackends {
     gateway?: GatewayCommandBackend;
 }
 
-export function runMain(argv: string[] = process.argv.slice(2), backends: CliBackends = {}): number | Promise<number> {
+/**
+A command family that takes no positional argument of its own.
+*/
+function dispatchFamilyCommand(
+    family: string,
+    subcommand: string | undefined,
+    rest: readonly string[],
+    dispatch: (subcommand: string) => number | Promise<number>
+): number | Promise<number> {
+    if (rest.length > 0) throw new ConfigError(`${family} commands do not accept positional arguments`);
+    return dispatch(subcommand ?? "");
+}
+
+export function runMain(argv: string[] | undefined, backends: CliBackends = {}): number | Promise<number> {
+    const commandArguments = argv ?? process.argv.slice(2);
     // pnpm forwards its argument separator to the script; it is not a command.
-    const [command, subcommand, ...rest] = argv[0] === "--" ? argv.slice(1) : argv;
+    const [command, subcommand, ...rest] = commandArguments[0] === "--" ? commandArguments.slice(1) : commandArguments;
     if (!command || command === "--help" || command === "-h") {
         usage();
         return 0;
@@ -253,16 +267,13 @@ export function runMain(argv: string[] = process.argv.slice(2), backends: CliBac
     // that does not exist.
     if (command === "render") return renderCommand(subcommand ?? "", rest);
     if (command === "router") {
-        if (rest.length > 0) throw new ConfigError("router commands do not accept positional arguments");
-        return dispatchRouterCommand(subcommand ?? "", backends.router);
+        return dispatchFamilyCommand("router", subcommand, rest, (name) => dispatchRouterCommand(name, backends.router));
     }
     if (command === "provider") {
-        if (rest.length > 0) throw new ConfigError("provider commands do not accept positional arguments");
-        return dispatchProviderCommand(subcommand ?? "", backends.provider);
+        return dispatchFamilyCommand("provider", subcommand, rest, (name) => dispatchProviderCommand(name, backends.provider));
     }
     if (command === "hook") {
-        if (rest.length > 0) throw new ConfigError("hook commands do not accept positional arguments");
-        return dispatchHookCommand(subcommand ?? "", backends.hook);
+        return dispatchFamilyCommand("hook", subcommand, rest, (name) => dispatchHookCommand(name, backends.hook));
     }
     if (command === "repo") {
         return dispatchRepositoryCommand(subcommand ?? "", rest, backends.repo);
@@ -295,11 +306,24 @@ export function runMain(argv: string[] = process.argv.slice(2), backends: CliBac
     );
 }
 
-if (isEntryPoint(import.meta.url)) {
+function reportAutodevStatus(status: number): void {
+    process.exitCode = status;
+}
+
+function reportAutodevFailure(error: unknown): void {
+    writeErrorLine(`autodev: ${error instanceof Error ? error.message : error}`);
+    process.exitCode = 2;
+}
+
+async function runEntryPoint(): Promise<void> {
     try {
-        process.exitCode = await runMain();
+        const status = await runMain(process.argv.slice(2));
+        reportAutodevStatus(status);
     } catch (error) {
-        writeErrorLine(`autodev: ${error instanceof Error ? error.message : error}`);
-        process.exitCode = 2;
+        reportAutodevFailure(error);
     }
+}
+
+if (isEntryPoint(import.meta.url)) {
+    await runEntryPoint();
 }

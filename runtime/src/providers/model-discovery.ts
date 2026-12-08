@@ -87,7 +87,7 @@ interface PersistedProviderModels {
 }
 
 const persistedProviderModels = new Map<string, PersistedProviderModels>();
-let isInvalidPersistedProviderModels = false;
+const persistedProviderModelsValidity = { isInvalid: false };
 
 export interface ProviderModelDiscoveryItem {
     readonly id: string;
@@ -152,10 +152,10 @@ Restore a bounded cache; Runtime will expose it as stale until refresh succeeds.
 */
 export function didRestoreProviderModelDiscoveryPersistence(value: unknown): boolean {
     persistedProviderModels.clear();
-    isInvalidPersistedProviderModels = false;
+    persistedProviderModelsValidity.isInvalid = false;
     if (value === null || value === undefined) return true;
     if (!isRecord(value) || value.schema !== DISCOVERY_PERSISTENCE_SCHEMA || !Array.isArray(value.providers) || value.providers.length > 64) {
-        isInvalidPersistedProviderModels = true;
+        persistedProviderModelsValidity.isInvalid = true;
         return false;
     }
 
@@ -179,7 +179,7 @@ export function didRestoreProviderModelDiscoveryPersistence(value: unknown): boo
             candidate.models.length > MAX_DISCOVERED_MODELS
         ) {
             persistedProviderModels.clear();
-            isInvalidPersistedProviderModels = true;
+            persistedProviderModelsValidity.isInvalid = true;
             return false;
         }
 
@@ -194,7 +194,7 @@ export function didRestoreProviderModelDiscoveryPersistence(value: unknown): boo
                 (model.displayName !== null && (typeof model.displayName !== "string" || model.displayName.length > DISPLAY_NAME_LIMIT))
             ) {
                 persistedProviderModels.clear();
-                isInvalidPersistedProviderModels = true;
+                persistedProviderModelsValidity.isInvalid = true;
                 return false;
             }
             modelIds.add(model.id);
@@ -231,10 +231,10 @@ export function parseAntigravityModelList(output: string): readonly ProviderMode
     for (const line of lines) {
         const separator = line.indexOf("\t");
         const id = (separator === -1 ? line : line.slice(0, separator)).trim();
-        const displayName = separator === -1 ? "" : line.slice(separator + 1).trim();
         if (!MODEL_ID_PATTERN.test(id) || seen.has(id)) {
             throw new Error("agy model list contained an invalid or duplicate model ID");
         }
+        const displayName = separator === -1 ? "" : line.slice(separator + 1).trim();
         if (displayName.length > DISPLAY_NAME_LIMIT) {
             throw new Error("agy model list contained an oversized display name");
         }
@@ -260,9 +260,13 @@ export function createAntigravityModelDiscoveryAdapters(
     let listing: Promise<readonly ProviderModelDiscoveryItem[]> | null = null;
     const sharedListing = (signal: AbortSignal): Promise<readonly ProviderModelDiscoveryItem[]> => {
         if (listing === null) {
-            const started: Promise<readonly ProviderModelDiscoveryItem[]> = listAgyModels(environment, timeoutMs, signal).finally(() => {
-                if (listing === started) listing = null;
-            });
+            const started = (async () => {
+                try {
+                    return await listAgyModels(environment, timeoutMs, signal);
+                } finally {
+                    if (listing === started) listing = null;
+                }
+            })();
             listing = started;
         }
         return listing;
@@ -346,6 +350,17 @@ async function boundedResponseText(response: Response, limitBytes: number): Prom
     ).toString("utf8");
 }
 
+/**
+The response text, or an empty string when the body cannot be read.
+*/
+async function boundedResponseTextOrEmpty(response: Response, limitBytes: number): Promise<string> {
+    try {
+        return await boundedResponseText(response, limitBytes);
+    } catch {
+        return "";
+    }
+}
+
 function parseOpenAiModelList(payload: unknown, label: string): readonly ProviderModelDiscoveryItem[] {
     if (!payload || typeof payload !== "object" || Array.isArray(payload) || !Array.isArray((payload as { data?: unknown }).data)) {
         throw new Error(`${label} model-list response did not contain a model list.`);
@@ -402,7 +417,7 @@ export async function discoverMiniMaxModels(
         payload = JSON.parse(await boundedResponseText(response, MAX_HTTP_RESPONSE_BYTES)) as unknown;
     } catch (error) {
         if (error instanceof Error && error.message.includes(SIZE_BOUND_MESSAGE)) throw error;
-        throw new Error("MiniMax model-list API returned invalid JSON.");
+        throw new Error("MiniMax model-list API returned invalid JSON.", { cause: error });
     }
     return parseOpenAiModelList(payload, "MiniMax");
 }
@@ -506,7 +521,7 @@ export async function discoverBridgeModels(
         signal
     });
     if (!response.ok) {
-        const signIn = providerSignInRequiredMessage(await boundedResponseText(response, MAX_HTTP_RESPONSE_BYTES).catch(() => ""));
+        const signIn = providerSignInRequiredMessage(await boundedResponseTextOrEmpty(response, MAX_HTTP_RESPONSE_BYTES));
         if (signIn !== null) throw new ProviderSignInRequiredError(signIn);
         throw new Error(`${source.label} bridge model list returned HTTP ${response.status}.`);
     }
@@ -515,7 +530,7 @@ export async function discoverBridgeModels(
         payload = JSON.parse(await boundedResponseText(response, MAX_HTTP_RESPONSE_BYTES)) as unknown;
     } catch (error) {
         if (error instanceof Error && error.message.includes(SIZE_BOUND_MESSAGE)) throw error;
-        throw new Error(`${source.label} bridge model list returned invalid JSON.`);
+        throw new Error(`${source.label} bridge model list returned invalid JSON.`, { cause: error });
     }
     const models = parseOpenAiModelList(payload, source.label);
     const prefix = source.modelPrefix;
@@ -608,7 +623,7 @@ export async function discoverClaudeModels(
         payload = JSON.parse(await boundedResponseText(response, MAX_HTTP_RESPONSE_BYTES)) as unknown;
     } catch (error) {
         if (error instanceof Error && error.message.includes(SIZE_BOUND_MESSAGE)) throw error;
-        throw new Error("Claude model-list API returned invalid JSON.");
+        throw new Error("Claude model-list API returned invalid JSON.", { cause: error });
     }
     return parseAnthropicModelList(payload);
 }
@@ -646,12 +661,10 @@ export function parseCodexModelList(payload: unknown): readonly ProviderModelDis
         // the automatic reviewer -- and offering them as role assignments would
         // be offering a choice the provider itself does not offer.
         if (entry.visibility !== "list" || entry.supported_in_api === false) return [];
-        return [
-            {
-                id,
-                displayName: typeof displayName === "string" ? displayName : null
-            }
-        ];
+        return {
+            id,
+            displayName: typeof displayName === "string" ? displayName : null
+        };
     });
 }
 
@@ -711,7 +724,7 @@ export async function discoverCodexModels(
         if (error instanceof Error && error.message.includes(SIZE_BOUND_MESSAGE)) {
             throw error;
         }
-        throw new Error("Codex model-list API returned invalid JSON.");
+        throw new Error("Codex model-list API returned invalid JSON.", { cause: error });
     }
     return parseCodexModelList(payload);
 }
@@ -813,7 +826,7 @@ export class ProviderModelDiscoveryService {
                 unavailable(
                     adapter.source,
                     null,
-                    isInvalidPersistedProviderModels
+                    persistedProviderModelsValidity.isInvalid
                         ? "The persisted model snapshot was invalid and was discarded; waiting for a fresh provider listing."
                         : "Model availability has not been observed yet."
                 )
@@ -998,12 +1011,15 @@ export class ProviderModelDiscoveryService {
         if (this.refreshInFlight) return this.refreshInFlight;
         const abortController = new AbortController();
         this.abortController = abortController;
-        this.refreshInFlight = this.refreshProviders(abortController.signal)
-            .then((unconfirmed) => this.scheduleRetry(unconfirmed))
-            .finally(() => {
+        this.refreshInFlight = (async () => {
+            try {
+                const unconfirmed = await this.refreshProviders(abortController.signal);
+                await this.scheduleRetry(unconfirmed);
+            } finally {
                 this.refreshInFlight = null;
                 if (this.abortController === abortController) this.abortController = null;
-            });
+            }
+        })();
         return this.refreshInFlight;
     }
 

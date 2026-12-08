@@ -73,8 +73,7 @@ test("a Providers read that outlasts even the Providers budget is still a deadli
             new Promise<Response>((_resolve, reject) => {
                 const signal = init?.signal;
                 if (!signal) return;
-                const abortError = new Error("This operation was aborted");
-                abortError.name = "AbortError";
+                const abortError = new DOMException("This operation was aborted", "AbortError");
                 signal.addEventListener("abort", () => reject(abortError), {
                     once: true
                 });

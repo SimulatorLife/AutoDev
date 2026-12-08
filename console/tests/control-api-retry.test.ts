@@ -10,9 +10,7 @@ const CONFIG = {
 };
 
 function transportError(code: string): Error {
-    const error = new TypeError("fetch failed");
-    (error as { cause?: unknown }).cause = { code };
-    return error;
+    return new TypeError("fetch failed", { cause: { code } });
 }
 
 /**

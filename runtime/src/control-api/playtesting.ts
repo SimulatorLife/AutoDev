@@ -78,31 +78,43 @@ const REVIEW_KINDS = ["discovery", "confirmatory"] as const;
 const WORKSPACE_ID_REQUIRED = "A valid workspaceId query parameter is required.";
 const FINDING_EVIDENCE_STATUSES = ["verified", "corroborated", "hypothesis", "not observed"] as const;
 
-let defaultPlaytestingRepository: PlaytestRepository | undefined;
-let defaultPlaytestingRepositorySchema: Promise<PlaytestRepository> | undefined;
-let defaultPlaytestingRepositorySchemaState: "idle" | "initializing" | "ready" | "unavailable" = "idle";
+/**
+The default Playtesting repository, the schema initialization it shares, and
+where that initialization stands. The state lives in one object so that
+creating the repository is a property write rather than a module-level
+rebinding.
+*/
+const defaultPlaytestingRepositoryState: {
+    repository: PlaytestRepository | undefined;
+    schema: Promise<PlaytestRepository> | undefined;
+    schemaState: "idle" | "initializing" | "ready" | "unavailable";
+} = {
+    repository: undefined,
+    schema: undefined,
+    schemaState: "idle"
+};
 
 /**
 Start the Data-owned schema initialization, sharing it with default reads.
 */
 export function warmupDefaultPlaytestingRepository(): Promise<PlaytestRepository> {
-    const repository = (defaultPlaytestingRepository ??= new PlaytestRepository());
-    if (!defaultPlaytestingRepositorySchema) {
-        defaultPlaytestingRepositorySchemaState = "initializing";
-        defaultPlaytestingRepositorySchema = repository
-            .ensureSchema()
-            .then(() => {
-                defaultPlaytestingRepositorySchemaState = "ready";
+    const repository = (defaultPlaytestingRepositoryState.repository ??= new PlaytestRepository());
+    if (!defaultPlaytestingRepositoryState.schema) {
+        defaultPlaytestingRepositoryState.schemaState = "initializing";
+        defaultPlaytestingRepositoryState.schema = (async () => {
+            try {
+                await repository.ensureSchema();
+                defaultPlaytestingRepositoryState.schemaState = "ready";
                 return repository;
-            })
-            .catch((error: unknown) => {
+            } catch (error) {
                 // A failed initialization must be retryable after the backend is repaired.
-                defaultPlaytestingRepositorySchemaState = "unavailable";
-                defaultPlaytestingRepositorySchema = undefined;
+                defaultPlaytestingRepositoryState.schemaState = "unavailable";
+                defaultPlaytestingRepositoryState.schema = undefined;
                 throw error;
-            });
+            }
+        })();
     }
-    return defaultPlaytestingRepositorySchema;
+    return defaultPlaytestingRepositoryState.schema;
 }
 
 function startDefaultPlaytestingRepositoryWarmup(): void {
@@ -110,9 +122,9 @@ function startDefaultPlaytestingRepositoryWarmup(): void {
 }
 
 function defaultPlaytestingRepositoryReadiness(): "initializing" | "ready" | "unavailable" {
-    return defaultPlaytestingRepositorySchemaState === "ready"
+    return defaultPlaytestingRepositoryState.schemaState === "ready"
         ? "ready"
-        : defaultPlaytestingRepositorySchemaState === "unavailable"
+        : defaultPlaytestingRepositoryState.schemaState === "unavailable"
           ? "unavailable"
           : "initializing";
 }
@@ -1010,7 +1022,7 @@ function didHandlePlaytestingReadinessRequest(
         sendPlaytestingReadiness(response, workspaceId, "ready");
         return true;
     }
-    if (defaultPlaytestingRepositorySchemaState === "idle") {
+    if (defaultPlaytestingRepositoryState.schemaState === "idle") {
         startDefaultPlaytestingRepositoryWarmup();
     }
     const status = defaultPlaytestingRepositoryReadiness();
@@ -1117,7 +1129,7 @@ function playtestingReadQuery(
 
 function isDefaultRepositoryReadyForRead(response: ServerResponse, options: PlaytestingControlApiOptions): boolean {
     if (options.repository !== undefined) return true;
-    if (defaultPlaytestingRepositorySchemaState === "idle") {
+    if (defaultPlaytestingRepositoryState.schemaState === "idle") {
         startDefaultPlaytestingRepositoryWarmup();
     }
     const readiness = defaultPlaytestingRepositoryReadiness();

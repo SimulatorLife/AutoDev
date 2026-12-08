@@ -54,10 +54,7 @@ test("the window is five minutes", () => {
 test("two concurrent reads share one read", async () => {
     clearUsageTelemetryCacheForTests();
     const calls = { count: 0 };
-    let release: (() => void) | undefined;
-    const gate = new Promise<void>((resolve) => {
-        release = resolve;
-    });
+    const { promise: gate, resolve: release } = Promise.withResolvers<void>();
     const load = async (_selection: UsageFilterSelection): Promise<ConsoleUsageResult> => {
         calls.count += 1;
         await gate;
@@ -65,7 +62,7 @@ test("two concurrent reads share one read", async () => {
     };
 
     const both = Promise.all([readUsageTelemetry(SELECTION, { load }), readUsageTelemetry(SELECTION, { load })]);
-    release?.();
+    release();
     const [first, second] = await both;
 
     assert.equal(calls.count, 1, "the fan-out behind the read ran once for two concurrent callers");
@@ -105,10 +102,7 @@ test("a failed read is not cached", async () => {
 test("concurrent callers share one failed read", async () => {
     clearUsageTelemetryCacheForTests();
     const calls = { count: 0 };
-    let release: (() => void) | undefined;
-    const gate = new Promise<void>((resolve) => {
-        release = resolve;
-    });
+    const { promise: gate, resolve: release } = Promise.withResolvers<void>();
     const load = async (): Promise<ConsoleUsageResult> => {
         calls.count += 1;
         await gate;
@@ -116,7 +110,7 @@ test("concurrent callers share one failed read", async () => {
     };
 
     const both = Promise.all([readUsageTelemetry(SELECTION, { load }), readUsageTelemetry(SELECTION, { load })]);
-    release?.();
+    release();
     const [first, second] = await both;
 
     assert.equal(calls.count, 1, "the failure was shared, not repeated");

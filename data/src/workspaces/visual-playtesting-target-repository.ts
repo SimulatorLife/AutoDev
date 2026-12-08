@@ -6,7 +6,11 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync,
 import { homedir } from "node:os";
 import path from "node:path";
 
-import { assertWorkspaceVisualPlaytestTargetApproval, type WorkspaceVisualPlaytestTargetApproval } from "@simulatorlife/autodev-core";
+import {
+    assertWorkspaceVisualPlaytestTargetApproval,
+    compareStrings,
+    type WorkspaceVisualPlaytestTargetApproval
+} from "@simulatorlife/autodev-core";
 
 import { atomicWriteSync } from "../files/atomic-write.ts";
 import { isPathWithin } from "../files/path-containment.ts";
@@ -196,7 +200,7 @@ export class WorkspaceVisualPlaytestTargetRepository {
             }
             return approval;
         });
-        return targets.sort((left, right) => (left.targetId < right.targetId ? -1 : left.targetId > right.targetId ? 1 : 0));
+        return targets.sort((left, right) => compareStrings(left.targetId, right.targetId));
     }
 
     approve(approval: WorkspaceVisualPlaytestTargetApproval, expectedRevision: number | null): WorkspaceVisualPlaytestTargetApproval {

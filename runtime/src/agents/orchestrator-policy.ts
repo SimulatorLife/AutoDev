@@ -82,11 +82,20 @@ function wrappedCommandIndex(tokens: readonly string[]): number {
         if (!COMMAND_WRAPPERS.has(wrapper)) return index;
         index += 1;
         // Wrapper flags and a `timeout` duration precede the wrapped command.
-        for (const argument of tokens.slice(index)) {
-            const skipped = argument.startsWith("-") || (wrapper === "timeout" && DURATION.test(argument));
-            if (!skipped) break;
-            index += 1;
-        }
+        index = wrappedCommandArgumentEnd(tokens, index, wrapper);
+    }
+    return index;
+}
+
+/**
+The index past the wrapper flags and duration that precede the wrapped command.
+*/
+function wrappedCommandArgumentEnd(tokens: readonly string[], startIndex: number, wrapper: string): number {
+    let index = startIndex;
+    for (const argument of tokens.slice(startIndex)) {
+        const skipped = argument.startsWith("-") || (wrapper === "timeout" && DURATION.test(argument));
+        if (!skipped) break;
+        index += 1;
     }
     return index;
 }
@@ -144,6 +153,10 @@ export function evaluateOrchestratorToolCall(input: { readonly toolName: string;
 The Copilot CLI `--deny-tool` arguments that apply the same boundary when
 Copilot runs the root's shell itself.
 */
-export function copilotOrchestratorDenyToolArgs(): string[] {
+export function copilotOrchestratorDenyToolArguments(): string[] {
     return GIT_HISTORY_SUBCOMMANDS.map((subcommand) => `--deny-tool=shell(git ${subcommand})`);
 }
+
+// The published name predates the spelled-out `Arguments` in the function's own
+// name, so the export keeps the name the Copilot policy already depends on.
+export { copilotOrchestratorDenyToolArguments as copilotOrchestratorDenyToolArgs };

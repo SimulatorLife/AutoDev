@@ -39,12 +39,12 @@ test("no template literal is quoted as a plain string", () => {
     for (const file of [...sourceFiles(join(ROOT, "src")), ...sourceFiles(join(ROOT, "app"))]) {
         const source = stripComments(readFileSync(file, "utf8"));
         const at = relative(ROOT, file);
-        source.split("\n").forEach((line, index) => {
+        for (const [index, line] of source.split("\n").entries()) {
             // A quote immediately wrapping a backtick-delimited expression.
             if (/"`[^"`]*\$\{/.test(line) || /'`[^'`]*\$\{/.test(line)) {
                 offenders.push(`${at}:${index + 1}  ${line.trim()}`);
             }
-        });
+        }
     }
     assert.deepEqual(offenders, [], offenders.join("\n"));
 });

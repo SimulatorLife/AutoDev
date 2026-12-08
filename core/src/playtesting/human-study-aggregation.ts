@@ -247,13 +247,7 @@ function aggregatePxiConstructs(study: HumanPlaytestStudy, responses: readonly H
 }
 
 function aggregateArms(responses: readonly HumanStudyResponse[]): HumanStudyArmItemAggregate[] {
-    const byArm = new Map<string, HumanStudyResponse[]>();
-    for (const response of responses) {
-        const key = `${response.itemId}\0${response.build.id}`;
-        const group = byArm.get(key) ?? [];
-        group.push(response);
-        byArm.set(key, group);
-    }
+    const byArm = Map.groupBy(responses, (response) => `${response.itemId}\0${response.build.id}`);
     const arms: HumanStudyArmItemAggregate[] = [];
     for (const [key, armResponses] of byArm) {
         const [itemId, armBuildId] = key.split("\0") as [string, string];

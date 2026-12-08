@@ -84,8 +84,17 @@ export interface CooldownRuntime {
 
 export const PROBE_FAILURE_CLASS = "probe_unavailable";
 
+/**
+The number a duration environment variable names, or NaN when it names none.
+An unset or empty variable names no duration, so the caller's default applies.
+*/
+function durationValue(value: string | undefined): number {
+    if (!value) return NaN;
+    return Number(value);
+}
+
 function positiveDuration(value: string | undefined, fallback: number): number {
-    const parsed = Number.parseInt(value ?? "");
+    const parsed = durationValue(value);
     return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
 
@@ -126,9 +135,15 @@ export class ProviderCooldowns {
 
     readonly config: Readonly<CooldownConfig>;
 
-    constructor(config: Readonly<CooldownConfig> = COOLDOWN_CONFIG, runtime: CooldownRuntime = {}) {
+    constructor(config: Readonly<CooldownConfig> = COOLDOWN_CONFIG, ...[runtime]: [CooldownRuntime?]) {
         this.config = config;
-        this.runtime = runtime;
+        this.runtime = runtime ?? {};
+    }
+
+    private emitMutation(): void {
+        if (!this.isApplyingRemoteSync) {
+            this.mutationListener?.(this.snapshotSyncState());
+        }
     }
 
     setRuntime(runtime: CooldownRuntime): void {
@@ -200,12 +215,6 @@ export class ProviderCooldowns {
             }
         } finally {
             this.isApplyingRemoteSync = false;
-        }
-    }
-
-    private emitMutation(): void {
-        if (!this.isApplyingRemoteSync) {
-            this.mutationListener?.(this.snapshotSyncState());
         }
     }
 

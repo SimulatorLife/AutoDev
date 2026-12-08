@@ -55,8 +55,7 @@ tasks. Distinguish a missing method from a generic transport failure.
 export async function probeNativeTaskListing(
     endpoint: URL,
     key: string,
-    grant?: () => string,
-    options?: { readonly expectUnboundRefusal?: boolean }
+    options: { readonly grant?: () => string; readonly expectUnboundRefusal?: boolean } = {}
 ): Promise<NativeTaskListingReport> {
     const client = new Client({
         name: "autodev-task-listing-check",
@@ -122,7 +121,7 @@ Check combined external and normally admitted local Commands independently.
 A combined aggregator can strip Tasks even while a single-server local
 route preserves them. Never infer one result from the other.
 */
-export async function checkGatewayTaskListing(codexHome: string, home = process.env.HOME?.trim() || homedir()): Promise<GatewayTaskListingReport[]> {
+export function checkGatewayTaskListing(codexHome: string, home = process.env.HOME?.trim() || homedir()): Promise<GatewayTaskListingReport[]> {
     const { state, key, config } = readInstalledGateway(codexHome);
     const probes: Promise<GatewayTaskListingReport>[] = [];
     for (const [name, surface] of Object.entries(config.mcpServers)) {
@@ -130,17 +129,18 @@ export async function checkGatewayTaskListing(codexHome: string, home = process.
             if ([MCP_SERVER_COMMANDS, MCP_SERVER_XACPX].every((server) => !Object.hasOwn(surface.mcpServers, server))) continue;
             const endpoint = new URL(`http://127.0.0.1:${config.port}${surface.path}${surface.streamableHttpPath}`);
             probes.push(
-                probeNativeTaskListing(endpoint, key, undefined, {
-                    expectUnboundRefusal: true
-                }).then((report) => ({
-                    role: name,
-                    surface: "combined",
-                    ...report
-                }))
+                (async (): Promise<GatewayTaskListingReport> => {
+                    const report = await probeNativeTaskListing(endpoint, key, { expectUnboundRefusal: true });
+                    return {
+                        role: name,
+                        surface: "combined",
+                        ...report
+                    };
+                })()
             );
             continue;
         }
-        const role = /^\/local\/([a-z0-9-]+)\/commands$/u.exec(surface.path)?.[1];
+        const role = LOCAL_COMMANDS_PATH_PATTERN.exec(surface.path)?.[1];
         if (!role) continue;
         probes.push(
             (async (): Promise<GatewayTaskListingReport> => {
@@ -157,13 +157,18 @@ export async function checkGatewayTaskListing(codexHome: string, home = process.
                 }
                 return {
                     ...base,
-                    ...(await probeNativeTaskListing(connection.url, connection.key, connection.grant))
+                    ...(await probeNativeTaskListing(connection.url, connection.key, { grant: connection.grant }))
                 };
             })()
         );
     }
     return Promise.all(probes);
 }
+
+/**
+The local Commands route a role is served on.
+*/
+const LOCAL_COMMANDS_PATH_PATTERN = /^\/local\/([a-z0-9-]+)\/commands$/u;
 
 export interface GatewayToolListingReport {
     readonly role: string;
@@ -234,7 +239,7 @@ Discover the actual combined role surfaces, without executing any tools or
 inventing a trusted ChatGPT conversation identity. This separates installed
 gateway discovery from tunnel/client-side inventory and task execution.
 */
-export async function checkGatewayTools(codexHome: string): Promise<GatewayToolListingReport[]> {
+export function checkGatewayTools(codexHome: string): Promise<GatewayToolListingReport[]> {
     const { state, key, config } = readInstalledGateway(codexHome);
     return Promise.all(
         state.roles.map(async (role) => {

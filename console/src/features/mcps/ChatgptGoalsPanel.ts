@@ -1,4 +1,5 @@
 import type {
+    ChatgptGoalBrowserRecoveryView,
     ChatgptGoalBrowserTabView,
     ChatgptGoalCheckpointView,
     ChatgptGoalDispatchAttemptView,
@@ -567,8 +568,30 @@ function diagnosticProbeCard(probe: ChatgptGoalProbeEvidence): React.ReactElemen
     );
 }
 
+/**
+The recovery state in words, with the next attempt when one is scheduled.
+*/
+function recoveryDescription(recovery: ChatgptGoalBrowserRecoveryView): React.ReactElement {
+    return React.createElement(
+        React.Fragment,
+        null,
+        `${recovery.state} (${String(recovery.attempts)} attempt${recovery.attempts === 1 ? "" : "s"}): ${recovery.reason}`,
+        recovery.nextAttemptAt
+            ? React.createElement(
+                  React.Fragment,
+                  null,
+                  " · next ",
+                  React.createElement(InstantDisplay, { value: recovery.nextAttemptAt, label: "Next recovery attempt" })
+              )
+            : null
+    );
+}
+
 function browserTabCard(tab: ChatgptGoalBrowserTabView): React.ReactElement {
     const decision = tab.lastDecision;
+    const recoveryDetail = tab.recovery
+        ? React.createElement(DetailValue, { label: "Recovery" }, recoveryDescription(tab.recovery))
+        : null;
     const details = React.createElement(
         DetailGrid,
         { columns: 2 },
@@ -587,24 +610,7 @@ function browserTabCard(tab: ChatgptGoalBrowserTabView): React.ReactElement {
         React.createElement(DetailValue, { label: "Last decision" }, decision ? `${decision.decision}: ${decision.reason}` : NOT_OBSERVED_LABEL),
         React.createElement(DetailValue, { label: "Decided" }, probeTimestamp(decision?.observedAt)),
         React.createElement(DetailValue, { label: "In-flight dispatch" }, tab.inFlightDispatchId ?? "None"),
-        tab.recovery &&
-            React.createElement(
-                DetailValue,
-                { label: "Recovery" },
-                React.createElement(
-                    React.Fragment,
-                    null,
-                    `${tab.recovery.state} (${String(tab.recovery.attempts)} attempt${tab.recovery.attempts === 1 ? "" : "s"}): ${tab.recovery.reason}`,
-                    tab.recovery.nextAttemptAt
-                        ? React.createElement(
-                              React.Fragment,
-                              null,
-                              " · next ",
-                              React.createElement(InstantDisplay, { value: tab.recovery.nextAttemptAt, label: "Next recovery attempt" })
-                          )
-                        : null
-                )
-            ),
+        recoveryDetail,
         tab.revokedReason && React.createElement(DetailValue, { label: "Revoked" }, tab.revokedReason)
     );
     return React.createElement(

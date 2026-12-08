@@ -18,11 +18,8 @@ function breakdown(rows: UsageWorkspaceRequestBreakdown["rows"], isPartial = fal
     return { rows, partial: isPartial };
 }
 
-function lookup(
-    source: Parameters<typeof workspaceRequestLookup>[0],
-    workspaceIds: readonly string[] = [WORKSPACE_ID, OTHER_WORKSPACE_ID]
-): WorkspaceRequestLookup {
-    return workspaceRequestLookup(source, workspaceIds);
+function lookup(source: Parameters<typeof workspaceRequestLookup>[0]): WorkspaceRequestLookup {
+    return workspaceRequestLookup(source, [WORKSPACE_ID, OTHER_WORKSPACE_ID]);
 }
 
 /**

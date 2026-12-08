@@ -180,7 +180,7 @@ export function providerModelRows(
         }
     }
 
-    return [...rows.values()].sort(
+    return rows.values().toArray().sort(
         (left, right) => PROVIDER_MODEL_COLLATOR.compare(left.provider, right.provider) || PROVIDER_MODEL_COLLATOR.compare(left.id, right.id)
     );
 }
@@ -191,15 +191,13 @@ export function unsupportedProviderModels(state: ProviderModelDiscoveryState): r
         if (discovery.status === "unavailable") return [];
         return discovery.models.flatMap((model) =>
             model.routeability.status === "unsupported"
-                ? [
-                      {
-                          provider,
-                          id: model.id,
-                          displayName: model.displayName,
-                          reason: model.routeability.reason,
-                          discoveryStatus: discovery.status
-                      }
-                  ]
+                ? {
+                      provider,
+                      id: model.id,
+                      displayName: model.displayName,
+                      reason: model.routeability.reason,
+                      discoveryStatus: discovery.status
+                  }
                 : []
         );
     });

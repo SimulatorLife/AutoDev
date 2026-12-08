@@ -367,8 +367,8 @@ const commandDefinitionSchema = z
                 message: "Generated output and isolated paths must be unique and non-overlapping"
             });
         }
-        for (const [name, parameter] of Object.entries(definition.parameters)) {
-            if (parameter.type === "boolean") continue;
+        const validateParameter = (name: string, parameter: CommandParameter): void => {
+            if (parameter.type === "boolean") return;
             if (parameter.minLength > parameter.maxLength) {
                 context.addIssue({
                     code: "custom",
@@ -387,20 +387,22 @@ const commandDefinitionSchema = z
                     });
                 }
             }
-            if (parameter.enum !== undefined) {
-                const seen = new Set<string>();
-                for (const option of parameter.enum) {
-                    if (seen.has(option) || option.includes("\0") || option.length < parameter.minLength || option.length > parameter.maxLength) {
-                        context.addIssue({
-                            code: "custom",
-                            path: ["parameters", name, "enum"],
-                            message: "enum values must be unique, NUL-free, and within minLength/maxLength"
-                        });
-                        break;
-                    }
-                    seen.add(option);
+            if (parameter.enum === undefined) return;
+            const seen = new Set<string>();
+            for (const option of parameter.enum) {
+                if (seen.has(option) || option.includes("\0") || option.length < parameter.minLength || option.length > parameter.maxLength) {
+                    context.addIssue({
+                        code: "custom",
+                        path: ["parameters", name, "enum"],
+                        message: "enum values must be unique, NUL-free, and within minLength/maxLength"
+                    });
+                    return;
                 }
+                seen.add(option);
             }
+        };
+        for (const [name, parameter] of Object.entries(definition.parameters)) {
+            validateParameter(name, parameter);
         }
         if (Object.keys(definition.parameters).length > 16) {
             context.addIssue({
@@ -640,21 +642,37 @@ function duplicateJsonKey(text: string): string | null {
         else if (character === "[") objects.push(null);
         else if (character === "}" || character === "]") objects.pop();
         else if (character === '"') {
-            let end = index + 1;
-            while (text[end] !== '"') end += text[end] === "\\" ? 2 : 1;
-            const token = text.slice(index, end + 1);
+            const { end, token } = readJsonString(text, index);
             index = end + 1;
             while (whitespacePattern.test(text[index] ?? "")) index += 1;
-            const keys = objects.at(-1);
-            if (keys && text[index] === ":") {
-                const key = JSON.parse(token) as string;
-                if (keys.has(key)) return key;
-                keys.add(key);
-            }
+            const duplicate = declaredJsonKey(text, index, token, objects.at(-1));
+            if (duplicate !== null) return duplicate;
             continue;
         }
         index += 1;
     }
+    return null;
+}
+
+/**
+The JSON string that starts at `start`, and the index just past its closing
+quote.
+*/
+function readJsonString(text: string, start: number): { end: number; token: string } {
+    let end = start + 1;
+    while (text[end] !== '"') end += text[end] === "\\" ? 2 : 1;
+    return { end, token: text.slice(start, end + 1) };
+}
+
+/**
+The key a JSON string declares twice, or null when it declares no key or
+declares one the enclosing object has not seen.
+*/
+function declaredJsonKey(text: string, index: number, token: string, keys: Set<string> | null | undefined): string | null {
+    if (!keys || text[index] !== ":") return null;
+    const key = JSON.parse(token) as string;
+    if (keys.has(key)) return key;
+    keys.add(key);
     return null;
 }
 

@@ -101,6 +101,11 @@ const READY_TIMEOUT_MS_DEFAULT = 5000;
 const INITIAL_BACKOFF_MS_DEFAULT = 50;
 const MAX_BACKOFF_MS_DEFAULT = 1000;
 const PID_PATTERN = /^\d+$/u;
+
+/**
+The number of trailing log lines a failure reports.
+*/
+const LOG_TAIL_LINES = 40;
 const LOG_LINE_SPLIT_PATTERN = /\r?\n/u;
 const PROCESS_EXIT_ATTEMPTS = 50;
 const PROCESS_EXIT_DELAY_MS = 100;
@@ -163,7 +168,7 @@ function readListenerPid(port: number): number | null {
     if (result.status !== 0) return null;
     const newlineIndex = result.stdout.indexOf("\n");
     const first = (newlineIndex === -1 ? result.stdout : result.stdout.slice(0, newlineIndex)).trim();
-    return PID_PATTERN.test(first) ? Number.parseInt(first) : null;
+    return PID_PATTERN.test(first) ? Number(first) : null;
 }
 
 function defaultStartLauncher(command: string, arguments_: readonly string[], logPath: string): StartedLauncher {
@@ -265,17 +270,21 @@ export function ensureModelRouter(environment: NodeJS.ProcessEnv, callerPid: num
     return runRouterEnsure(createDefaultRouterEnsureDependencies(options), options);
 }
 
-async function isRouterReadyWithBackoff(
+function isRouterReadyWithBackoff(
     dependencies: RouterEnsureDependencies,
     options: RouterEnsureOptions,
     deadline: number,
     backoff: number
 ): Promise<boolean> {
-    if (await dependencies.probe()) return true;
-    if (dependencies.now() >= deadline) return false;
-    await dependencies.sleep(backoff);
-    const nextBackoff = Math.min(backoff * 2, options.maxBackoffMs);
-    return isRouterReadyWithBackoff(dependencies, options, deadline, nextBackoff);
+    // The probes are sequential and each one depends on the previous backoff,
+    // so the wait is a recursion rather than a loop over concurrent probes.
+    const isReadyWithinDeadline = async (currentBackoff: number): Promise<boolean> => {
+        if (await dependencies.probe()) return true;
+        if (dependencies.now() >= deadline) return false;
+        await dependencies.sleep(currentBackoff);
+        return isReadyWithinDeadline(Math.min(currentBackoff * 2, options.maxBackoffMs));
+    };
+    return isReadyWithinDeadline(backoff);
 }
 
 function isProbeReady(dependencies: RouterEnsureDependencies, options: RouterEnsureOptions): Promise<boolean> {
@@ -287,11 +296,15 @@ function isProbeReady(dependencies: RouterEnsureDependencies, options: RouterEns
 Bounded wait for a signalled process to exit. The wait must terminate so the
 caller can escalate to SIGKILL when the process ignores SIGTERM.
 */
-async function didProcessExit(dependencies: RouterEnsureDependencies, pid: number, attempts = PROCESS_EXIT_ATTEMPTS): Promise<boolean> {
-    if (!dependencies.pidExists(pid)) return true;
-    if (attempts <= 0) return false;
-    await dependencies.sleep(PROCESS_EXIT_DELAY_MS);
-    return didProcessExit(dependencies, pid, attempts - 1);
+function didProcessExit(dependencies: RouterEnsureDependencies, pid: number, attempts = PROCESS_EXIT_ATTEMPTS): Promise<boolean> {
+    // Each wait observes the same process, so the attempts are sequential.
+    const didExitWithinAttempts = async (remaining: number): Promise<boolean> => {
+        if (!dependencies.pidExists(pid)) return true;
+        if (remaining <= 0) return false;
+        await dependencies.sleep(PROCESS_EXIT_DELAY_MS);
+        return didExitWithinAttempts(remaining - 1);
+    };
+    return didExitWithinAttempts(attempts);
 }
 
 async function secureLogFile(dependencies: RouterEnsureDependencies, filePath: string): Promise<void> {
@@ -320,7 +333,7 @@ async function didAcquireLock(dependencies: RouterEnsureDependencies, options: R
     if (await didMakeLockDirectory(dependencies, paths.lockDir, options.myPid)) return true;
 
     const ownerRaw = await dependencies.readFile(path.join(paths.lockDir, "pid"));
-    const owner = PID_PATTERN.test(ownerRaw.trim()) ? Number.parseInt(ownerRaw.trim()) : NaN;
+    const owner = PID_PATTERN.test(ownerRaw.trim()) ? Number(ownerRaw.trim()) : NaN;
     if (Number.isFinite(owner) && !dependencies.pidExists(owner)) {
         const stale = `${paths.lockDir}.stale.${options.myPid}`;
         try {
@@ -439,7 +452,7 @@ async function ensureViaFallback(dependencies: RouterEnsureDependencies, options
     }
 
     const existingPidRaw = await dependencies.readFile(options.paths.fallbackPidFile);
-    const existingPid = PID_PATTERN.test(existingPidRaw.trim()) ? Number.parseInt(existingPidRaw.trim()) : NaN;
+    const existingPid = PID_PATTERN.test(existingPidRaw.trim()) ? Number(existingPidRaw.trim()) : NaN;
 
     if (Number.isFinite(existingPid) && dependencies.pidExists(existingPid)) {
         if (isPidOwnedByFallback(dependencies, existingPid)) {
@@ -470,11 +483,11 @@ async function ensureViaFallback(dependencies: RouterEnsureDependencies, options
     return 2;
 }
 
-async function readLogTail(dependencies: RouterEnsureDependencies, logPath: string, lineCount = 40): Promise<string[]> {
+async function readLogTail(dependencies: RouterEnsureDependencies, logPath: string): Promise<string[]> {
     const raw = await dependencies.readFile(logPath);
     if (!raw) return [];
     const lines = raw.split(LOG_LINE_SPLIT_PATTERN);
-    return lines.slice(Math.max(0, lines.length - 1 - lineCount), -1).filter((line) => line.length > 0);
+    return lines.slice(Math.max(0, lines.length - 1 - LOG_TAIL_LINES), -1).filter((line) => line.length > 0);
 }
 
 function lockDirectoryCleanup(lockDirectory: string, isOwned: boolean): void {
@@ -572,19 +585,28 @@ export const __testing = {
     resolveRouterEnsureOptionsFromEnv: resolveRouterEnsureOptionsFromEnvironment
 };
 
-if (isEntryPoint(import.meta.url)) {
+function reportRouterEnsureOutcome(result: { readonly message?: string; readonly exitCode: number; readonly logTail?: readonly string[] }): void {
+    if (result.message && result.exitCode !== 0) process.stderr.write(`${result.message}\n`);
+    const logTail = result.logTail ?? [];
+    for (const line of logTail) process.stderr.write(`${line}\n`);
+    process.exitCode = result.exitCode;
+}
+
+function reportRouterEnsureFailure(error: unknown): void {
+    writeErrorLine(`router-ensure: ${errorMessage(error)}`);
+    process.exitCode = 1;
+}
+
+async function runEntryPoint(): Promise<void> {
     const options = resolveRouterEnsureOptionsFromEnvironment(process.env, process.pid);
-    runRouterEnsure(createDefaultRouterEnsureDependencies(options), options)
-        .then((result) => {
-            if (result.message && result.exitCode !== 0) process.stderr.write(`${result.message}\n`);
-            const logTail = result.logTail ?? [];
-            for (const line of logTail) process.stderr.write(`${line}\n`);
-            process.exitCode = result.exitCode;
-            return result.exitCode;
-        })
-        .catch((error) => {
-            writeErrorLine(`router-ensure: ${errorMessage(error)}`);
-            process.exitCode = 1;
-            return 1;
-        });
+    try {
+        const result = await runRouterEnsure(createDefaultRouterEnsureDependencies(options), options);
+        reportRouterEnsureOutcome(result);
+    } catch (error) {
+        reportRouterEnsureFailure(error);
+    }
+}
+
+if (isEntryPoint(import.meta.url)) {
+    await runEntryPoint();
 }

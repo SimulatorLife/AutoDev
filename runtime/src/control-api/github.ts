@@ -39,7 +39,12 @@ import { resolveRuntimeSourceRoot } from "../shared/runtime-source-root.ts";
 const GITHUB_WORKFLOW_YAML_SOURCE = ".github/workflows";
 const DEFAULT_REPO_ROOT = resolveRuntimeSourceRoot(import.meta.dirname, process.env.AUTODEV_REPO_ROOT);
 
-let githubActionsAdapterOverride: GithubActionsAdapter | null = null;
+/**
+The test override of the GitHub Actions adapter. The state lives in an object
+so that registering it is a property write rather than a module-level
+rebinding.
+*/
+const githubActionsAdapterState: { override: GithubActionsAdapter | null } = { override: null };
 interface CachedGithubSnapshot {
     readonly timestamp: number;
     readonly snapshot: GithubActionsRuntimeSnapshot;
@@ -52,7 +57,7 @@ export function clearGithubSnapshotCacheForTests(): void {
 }
 
 export function setGithubActionsAdapterForTests(adapter: GithubActionsAdapter | null): void {
-    githubActionsAdapterOverride = adapter;
+    githubActionsAdapterState.override = adapter;
     clearGithubSnapshotCacheForTests();
 }
 
@@ -347,7 +352,7 @@ Observed GitHub Actions workflow *definitions* parsed from
 bounded recent run statistics, operator enablement capabilities, and read-only
 per-repository scheduling policy from `.github/workflows/weights.json`.
 */
-export async function githubWorkflowsView(repositoryRoot?: string, options: GithubWorkflowsViewOptions = {}): Promise<ControlApiGithubResponse> {
+export async function githubWorkflowsView(repositoryRoot: string | undefined, options: GithubWorkflowsViewOptions = {}): Promise<ControlApiGithubResponse> {
     const root = repositoryRoot ?? DEFAULT_REPO_ROOT;
     const actorRole = options.actorRole ?? "operator";
     const catalog = new GithubWorkflowRepository(root).readWorkflowCatalog();
@@ -398,9 +403,9 @@ export async function githubWorkflowsView(repositoryRoot?: string, options: Gith
         });
     }
 
-    const adapter = options.actionsAdapter ?? githubActionsAdapterOverride ?? new GithubActionsAdapter();
+    const adapter = options.actionsAdapter ?? githubActionsAdapterState.override ?? new GithubActionsAdapter();
 
-    const isTestOverride = Boolean(githubActionsAdapterOverride || options.actionsAdapter);
+    const isTestOverride = Boolean(githubActionsAdapterState.override || options.actionsAdapter);
     const cacheKey = `${binding.owner}/${binding.repo}:${binding.token ? "auth" : "anon"}`;
     const now = Date.now();
     const cached = isTestOverride ? undefined : GITHUB_SNAPSHOT_CACHE.get(cacheKey);
@@ -474,6 +479,70 @@ function invalidateSnapshotCacheForRepository(owner: string, repository: string)
 }
 
 /**
+The GitHub Actions workflow that matches the catalog definition and may be
+written, or the reason the write must not proceed.
+*/
+function resolveMutableGithubWorkflow(
+    apiWorkflows: readonly GithubApiWorkflow[],
+    definition: { readonly id: string; readonly path: string },
+    expectedState: string,
+    repository: string
+):
+    | { readonly ok: true; readonly workflow: GithubApiWorkflow }
+    | {
+          readonly ok: false;
+          readonly failure: { readonly ok: false; readonly status: number; readonly code: string; readonly message: string };
+      } {
+    const matchingWorkflows = apiWorkflows.filter((entry) => entry.path === definition.path);
+    if (matchingWorkflows.length === 0) {
+        return {
+            ok: false,
+            failure: {
+                ok: false,
+                status: 404,
+                code: "autodev_control_github_workflow_not_observed",
+                message: `Workflow "${definition.path}" was not observed in GitHub Actions for ${repository}.`
+            }
+        };
+    }
+    if (matchingWorkflows.length > 1) {
+        return {
+            ok: false,
+            failure: {
+                ok: false,
+                status: 409,
+                code: "autodev_control_github_ambiguous_workflow",
+                message: `Multiple GitHub Actions workflows matched canonical path "${definition.path}" for ${repository}.`
+            }
+        };
+    }
+    const workflow = matchingWorkflows[0]!;
+    if (!isMutableGithubWorkflowState(workflow.state)) {
+        return {
+            ok: false,
+            failure: {
+                ok: false,
+                status: 409,
+                code: "autodev_control_github_state_not_mutable",
+                message: `Workflow "${definition.id}" is in non-mutable GitHub Actions state "${workflow.state}".`
+            }
+        };
+    }
+    if (workflow.state !== expectedState) {
+        return {
+            ok: false,
+            failure: {
+                ok: false,
+                status: 409,
+                code: "autodev_control_github_state_conflict",
+                message: `Workflow "${definition.id}" is currently "${workflow.state}" (expected "${expectedState}"); reload and retry.`
+            }
+        };
+    }
+    return { ok: true, workflow };
+}
+
+/**
 Operator-only workflow enable/disable write against the GitHub Actions API
 with server-resolved workflow identity, pre-write compare-and-swap on
 `expectedState`, and independent post-write re-read confirmation.
@@ -525,48 +594,17 @@ export async function updateGithubWorkflowEnablement(
         };
     }
 
-    const adapter = options.actionsAdapter ?? githubActionsAdapterOverride ?? new GithubActionsAdapter();
+    const adapter = options.actionsAdapter ?? githubActionsAdapterState.override ?? new GithubActionsAdapter();
 
     try {
         // Fresh uncached read from GitHub Actions; match strictly by exact
         // canonical workflow path (never basename fallback).
         const apiWorkflows = await adapter.listWorkflows(binding.owner, binding.repo, binding.token);
-        const matchingWorkflows = apiWorkflows.filter((entry) => entry.path === definition.path);
-        if (matchingWorkflows.length === 0) {
-            return {
-                ok: false,
-                status: 404,
-                code: "autodev_control_github_workflow_not_observed",
-                message: `Workflow "${definition.path}" was not observed in GitHub Actions for ${binding.repository}.`
-            };
+        const resolved = resolveMutableGithubWorkflow(apiWorkflows, definition, request.expectedState, binding.repository);
+        if (!resolved.ok) {
+            return resolved.failure;
         }
-        if (matchingWorkflows.length > 1) {
-            return {
-                ok: false,
-                status: 409,
-                code: "autodev_control_github_ambiguous_workflow",
-                message: `Multiple GitHub Actions workflows matched canonical path "${definition.path}" for ${binding.repository}.`
-            };
-        }
-        const apiWorkflow = matchingWorkflows[0]!;
-
-        if (!isMutableGithubWorkflowState(apiWorkflow.state)) {
-            return {
-                ok: false,
-                status: 409,
-                code: "autodev_control_github_state_not_mutable",
-                message: `Workflow "${definition.id}" is in non-mutable GitHub Actions state "${apiWorkflow.state}".`
-            };
-        }
-
-        if (apiWorkflow.state !== request.expectedState) {
-            return {
-                ok: false,
-                status: 409,
-                code: "autodev_control_github_state_conflict",
-                message: `Workflow "${definition.id}" is currently "${apiWorkflow.state}" (expected "${request.expectedState}"); reload and retry.`
-            };
-        }
+        const apiWorkflow = resolved.workflow;
 
         await adapter.setWorkflowEnabled(binding.owner, binding.repo, apiWorkflow.id, request.enabled, binding.token);
 
@@ -611,7 +649,7 @@ export async function updateGithubWorkflowEnablement(
         };
     } catch (error: unknown) {
         if (error instanceof GithubActionsApiError) {
-            const status = error.status === 401 || error.status === 403 || error.status === 404 || error.status === 429 ? error.status : 502;
+            const status = [401, 403, 404, 429].includes(error.status) ? error.status : 502;
             return {
                 ok: false,
                 status,

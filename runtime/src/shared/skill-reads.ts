@@ -56,9 +56,11 @@ const ARRAY_PATH_KEYS = ["files", "paths", "file_paths"] as const;
 
 const LEADING_SEPARATORS = /^[\\/]+/;
 
+const PATH_SEPARATORS = /[\\/]+/g;
+
 function normaliseSkillReadPath(raw: unknown, cwd: string | null = null): string | null {
-    const home = homedir();
     if (typeof raw !== "string") return null;
+    const home = homedir();
     const trimmed = raw.trim().replaceAll(/^['"]|['"]$/g, "");
     if (!trimmed) return null;
     let result = trimmed;
@@ -139,11 +141,11 @@ function matchSkillReadTarget(
 ): { skill: string; root: string } | null {
     const filePath = normaliseSkillReadPath(rawPath, cwd);
     if (!filePath) return null;
-    const normalised = path.normalize(filePath.replaceAll(/[\\/]+/g, path.sep));
+    const normalised = path.normalize(filePath.replaceAll(PATH_SEPARATORS, () => path.sep));
     if (!isSkillMarkdownPath(normalised)) return null;
     const roots = customRoots ?? resolveSkillRoots();
     for (const rootRaw of roots) {
-        const root = rootRaw.replaceAll(/[\\/]+/g, path.sep);
+        const root = rootRaw.replaceAll(PATH_SEPARATORS, () => path.sep);
         const rootWithSeparator = root.endsWith(path.sep) ? root : root + path.sep;
         if (!normalised.startsWith(rootWithSeparator)) continue;
         const relative = normalised.slice(root.length).replace(LEADING_SEPARATORS, "");

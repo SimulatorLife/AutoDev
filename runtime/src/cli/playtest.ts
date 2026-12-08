@@ -762,7 +762,7 @@ async function reportConformance(checkoutRoot: string): Promise<number> {
 
 export function dispatchPlaytestCommand(
     subcommand: string,
-    arguments_: readonly string[] = [],
+    arguments_: readonly string[],
     backend: PlaytestCommandBackend = defaultPlaytestBackend
 ): number | Promise<number> {
     if (subcommand === "init") return backend.init(arguments_);

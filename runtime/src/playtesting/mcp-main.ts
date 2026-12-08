@@ -69,8 +69,9 @@ export function assertPlaytestStdioSessionBinding(
     }
     const isPrivilegedControlRole = PRIVILEGED_CONTROL_ROLES.has(config.role);
     if (
-        (!isPrivilegedControlRole && !configuredRoles.has(config.role)) ||
-        (!isPrivilegedControlRole && workspace.agentRoles !== null && !workspace.agentRoles.includes(config.role))
+        !isPrivilegedControlRole &&
+        (!configuredRoles.has(config.role) ||
+            (workspace.agentRoles !== null && !workspace.agentRoles.includes(config.role)))
     ) {
         throw new Error("The configured playtesting role is invalid for this workspace.");
     }
@@ -145,13 +146,13 @@ function metricAggregationFromEnvironment(input: {
 
 export function playtestStdioConfig(environment: NodeJS.ProcessEnv = process.env): PlaytestStdioConfig {
     const workspaceId = requiredSessionValue(environment, "AUTODEV_PLAYTEST_WORKSPACE_ID");
+    if (!WORKSPACE_ID_PATTERN.test(workspaceId)) {
+        throw new Error("The trusted playtesting workspace identity is invalid.");
+    }
     const role = requiredSessionValue(environment, "AUTODEV_PLAYTEST_ROLE");
     const actor = requiredSessionValue(environment, "AUTODEV_PLAYTEST_ACTOR_ID");
     const taskId = requiredSessionValue(environment, "AUTODEV_PLAYTEST_TASK_ID");
     const runId = requiredSessionValue(environment, "AUTODEV_PLAYTEST_RUN_ID");
-    if (!WORKSPACE_ID_PATTERN.test(workspaceId)) {
-        throw new Error("The trusted playtesting workspace identity is invalid.");
-    }
     const repositoryRoot = environment.AUTODEV_PLAYTEST_REPOSITORY_ROOT?.trim() || null;
     const analysisId = role === ANALYST_ROLE ? requiredSessionValue(environment, "AUTODEV_PLAYTEST_ANALYSIS_ID") : undefined;
     const selectedEpisodeIds = role === ANALYST_ROLE ? selectedEpisodeIdsFromEnvironment(environment) : undefined;
@@ -252,9 +253,15 @@ export async function main(environment: NodeJS.ProcessEnv = process.env): Promis
     await servePlaytestMcpStdio(server);
 }
 
-if (isEntryPoint(import.meta.url)) {
-    main().catch((error) => {
+async function runEntryPoint(): Promise<void> {
+    try {
+        await main();
+    } catch (error) {
         writeErrorLine("playtest-mcp: " + errorMessage(error));
         process.exitCode = 1;
-    });
+    }
+}
+
+if (isEntryPoint(import.meta.url)) {
+    await runEntryPoint();
 }

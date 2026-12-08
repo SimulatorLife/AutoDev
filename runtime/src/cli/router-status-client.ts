@@ -11,7 +11,7 @@ export async function fetchRouterStatus(): Promise<RouterRuntimeStatus> {
         response = await fetch(endpoint);
     } catch (error) {
         const detail = errorMessage(error);
-        throw new Error(`Unable to reach router status endpoint ${endpoint}: ${detail}`);
+        throw new Error(`Unable to reach router status endpoint ${endpoint}: ${detail}`, { cause: error });
     }
 
     let body: RouterRuntimeStatus;
@@ -19,7 +19,7 @@ export async function fetchRouterStatus(): Promise<RouterRuntimeStatus> {
         body = parseRouterRuntimeStatus(await response.json());
     } catch (error) {
         const detail = errorMessage(error);
-        throw new Error(`Invalid router status response from ${endpoint}: ${detail}`);
+        throw new Error(`Invalid router status response from ${endpoint}: ${detail}`, { cause: error });
     }
 
     if (!response.ok) {

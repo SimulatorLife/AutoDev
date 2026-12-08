@@ -35,7 +35,7 @@ export function privateRead(file: string, maxBytes = Infinity): string {
         const code = (error as NodeJS.ErrnoException).code;
         if (code === "ENOENT") return "";
         // O_NOFOLLOW refuses a symlinked leaf: it is not a private regular file.
-        if (code === "ELOOP") throw new Error("Service file must be a private regular file: " + file);
+        if (code === "ELOOP") throw new Error("Service file must be a private regular file: " + file, { cause: error });
         throw error;
     }
     try {

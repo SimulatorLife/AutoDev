@@ -111,6 +111,16 @@ function expectedRevision(body: Record<string, unknown>): number | null | undefi
     return Number.isSafeInteger(value) && (value as number) > 0 ? (value as number) : undefined;
 }
 
+/**
+Order approved targets by their identifier. The comparison is by code unit so
+the order does not depend on the process locale.
+*/
+function compareTargetIds(left: WorkspaceVisualPlaytestTargetApproval, right: WorkspaceVisualPlaytestTargetApproval): number {
+    if (left.targetId < right.targetId) return -1;
+    if (left.targetId > right.targetId) return 1;
+    return 0;
+}
+
 function report(
     options: WorkspaceVisualPlaytestTargetControlApiOptions,
     actor: WorkspaceVisualPlaytestTargetActor,
@@ -234,9 +244,7 @@ async function approveTarget(
         assertWorkspaceVisualPlaytestTargetApproval(candidate);
         const previousTargets = repository.list(route.workspaceId);
         const saved = repository.approve(candidate, revision);
-        const targets = [...previousTargets.filter((target) => target.targetId !== saved.targetId), saved].sort((left, right) =>
-            left.targetId < right.targetId ? -1 : left.targetId > right.targetId ? 1 : 0
-        );
+        const targets = [...previousTargets.filter((target) => target.targetId !== saved.targetId), saved].sort(compareTargetIds);
         report(options, actor, action, route.workspaceId, saved.targetId, "ok", {
             origin: new URL(saved.entryUrl).origin,
             allowedOrigins: saved.allowedOrigins,
@@ -368,7 +376,7 @@ export async function didHandleWorkspaceVisualPlaytestTargetRequest(
     const route = routeFor(pathname);
     if (route === null) return false;
     const url = new URL(request.url ?? pathname, "http://127.0.0.1");
-    if ([...url.searchParams.keys()].length > 0) {
+    if (url.searchParams.keys().toArray().length > 0) {
         sendTargetError(response, 400, "autodev_workspace_visual_target_invalid_query", "Visual target routes do not accept query parameters.");
         return true;
     }

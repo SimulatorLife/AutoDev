@@ -84,115 +84,148 @@ function defaultCodexHome(environment: NodeJS.ProcessEnv): string {
 }
 
 /**
+Mutable state the argument parser fills in while it walks the arguments.
+*/
+interface DiagnosticsArgumentState {
+    id: string;
+    codexHome: string;
+    routerLog: string;
+    sinceDays: number;
+    recent: number | null;
+    scanRecent: number | null;
+    isOffline: boolean;
+    isJson: boolean;
+    isFailures: boolean;
+    isAllFailures: boolean;
+    isEfficiency: boolean;
+    isItems: boolean;
+    isEvents: boolean;
+    isHooks: boolean;
+    controlApiUrl: string;
+    isCustomPaths: boolean;
+}
+
+/**
+The flags that carry no value of their own.
+*/
+const BOOLEAN_DIAGNOSTICS_FLAGS = new Map<string, (state: DiagnosticsArgumentState) => void>([
+    ["--items", (state) => {
+        state.isItems = true;
+    }],
+    ["--events", (state) => {
+        state.isEvents = true;
+    }],
+    ["--failures", (state) => {
+        state.isFailures = true;
+    }],
+    ["--all-failures", (state) => {
+        state.isAllFailures = true;
+    }],
+    ["--efficiency", (state) => {
+        state.isEfficiency = true;
+    }],
+    ["--json", (state) => {
+        state.isJson = true;
+    }],
+    ["--offline", (state) => {
+        state.isOffline = true;
+    }],
+    ["--hooks", (state) => {
+        state.isHooks = true;
+    }]
+]);
+
+/**
+Apply one argument to the parser state.
+
+Returns how many of the following arguments the argument consumed.
+*/
+function applyDiagnosticsArgument(state: DiagnosticsArgumentState, argv: readonly string[], index: number): number {
+    const argument = argv[index]!;
+    const booleanFlag = BOOLEAN_DIAGNOSTICS_FLAGS.get(argument);
+    if (booleanFlag) {
+        booleanFlag(state);
+        return 0;
+    }
+    if (argument === "--since") {
+        state.sinceDays = parsePositiveNumber(argv[index + 1] ?? "", DEFAULT_HOOK_WINDOW_DAYS);
+        return 1;
+    }
+    if (argument === "--codex-home") {
+        state.codexHome = argv[index + 1] ?? state.codexHome;
+        state.isCustomPaths = true;
+        return 1;
+    }
+    if (argument === "--router-log") {
+        state.routerLog = argv[index + 1] ?? "";
+        state.isCustomPaths = true;
+        return 1;
+    }
+    if (argument === "--control-api-url") {
+        state.controlApiUrl = argv[index + 1] ?? state.controlApiUrl;
+        return 1;
+    }
+    if (argument === "--recent" || argument === "--scan-recent") {
+        const next = argv[index + 1] ?? "";
+        const limit = DIGITS_ONLY_REGEX.test(next) ? Number(next) : DEFAULT_RECENT_LIMIT;
+        if (argument === "--recent") {
+            state.recent = limit;
+        } else {
+            state.scanRecent = limit;
+        }
+        return DIGITS_ONLY_REGEX.test(next) ? 1 : 0;
+    }
+    if (!argument.startsWith("--")) state.id = argument;
+    return 0;
+}
+
+/**
 Read the command's arguments.
 
 Returns null when the arguments name nothing to read, which is the one
 case the command cannot act on.
 */
 export function parseDiagnosticsArguments(argv: readonly string[], environment: NodeJS.ProcessEnv = process.env): DiagnosticsCliOptions | null {
-    const codexHomeDefault = defaultCodexHome(environment);
-    let id = "";
-    let codexHome = codexHomeDefault;
-    let routerLog = "";
-    let sinceDays = DEFAULT_HOOK_WINDOW_DAYS;
-    let recent: number | null = null;
-    let scanRecent: number | null = null;
-    let isOffline = false;
-    let isJson = false;
-    let isFailures = false;
-    let isAllFailures = false;
-    let isEfficiency = false;
-    let isItems = false;
-    let isEvents = false;
-    let isHooks = false;
-    let controlApiUrl = environment.AUTODEV_CONTROL_API_BASE_URL?.trim() || DEFAULT_CONTROL_API_BASE_URL;
-    let isCustomPaths = false;
+    const state: DiagnosticsArgumentState = {
+        id: "",
+        codexHome: defaultCodexHome(environment),
+        routerLog: "",
+        sinceDays: DEFAULT_HOOK_WINDOW_DAYS,
+        recent: null,
+        scanRecent: null,
+        isOffline: false,
+        isJson: false,
+        isFailures: false,
+        isAllFailures: false,
+        isEfficiency: false,
+        isItems: false,
+        isEvents: false,
+        isHooks: false,
+        controlApiUrl: environment.AUTODEV_CONTROL_API_BASE_URL?.trim() || DEFAULT_CONTROL_API_BASE_URL,
+        isCustomPaths: false
+    };
 
     for (let index = 0; index < argv.length; index += 1) {
-        const argument = argv[index]!;
-        switch (argument) {
-            case "--items": {
-                isItems = true;
-                break;
-            }
-            case "--events": {
-                isEvents = true;
-                break;
-            }
-            case "--failures": {
-                isFailures = true;
-                break;
-            }
-            case "--all-failures": {
-                isAllFailures = true;
-                break;
-            }
-            case "--efficiency": {
-                isEfficiency = true;
-                break;
-            }
-            case "--json": {
-                isJson = true;
-                break;
-            }
-            case "--offline": {
-                isOffline = true;
-                break;
-            }
-            case "--hooks": {
-                isHooks = true;
-                break;
-            }
-            case "--since": {
-                sinceDays = parsePositiveNumber(argv[++index] ?? "", DEFAULT_HOOK_WINDOW_DAYS);
-                break;
-            }
-            case "--codex-home": {
-                codexHome = argv[++index] ?? codexHome;
-                isCustomPaths = true;
-                break;
-            }
-            case "--router-log": {
-                routerLog = argv[++index] ?? "";
-                isCustomPaths = true;
-                break;
-            }
-            case "--control-api-url": {
-                controlApiUrl = argv[++index] ?? controlApiUrl;
-                break;
-            }
-            case "--recent": {
-                recent = DIGITS_ONLY_REGEX.test(argv[index + 1] ?? "") ? Number(argv[++index]) : DEFAULT_RECENT_LIMIT;
-                break;
-            }
-            case "--scan-recent": {
-                scanRecent = DIGITS_ONLY_REGEX.test(argv[index + 1] ?? "") ? Number(argv[++index]) : DEFAULT_RECENT_LIMIT;
-                break;
-            }
-            default: {
-                if (!argument.startsWith("--")) id = argument;
-                break;
-            }
-        }
+        index += applyDiagnosticsArgument(state, argv, index);
     }
-    if (!id && recent === null && scanRecent === null && !isHooks) return null;
+    if (!state.id && state.recent === null && state.scanRecent === null && !state.isHooks) return null;
     return {
-        id,
-        codexHome,
-        routerLog: routerLog || `${codexHome}/run/${DEFAULT_ROUTER_LOG}`,
-        offline: isOffline,
-        json: isJson,
-        failures: isFailures || isAllFailures,
-        allFailures: isAllFailures,
-        efficiency: isEfficiency,
-        items: isItems,
-        events: isEvents,
-        recent,
-        scanRecent,
-        hooks: isHooks,
-        sinceDays,
-        controlApiUrl: controlApiUrl.replace(TRAILING_SLASHES, ""),
-        customPaths: isCustomPaths
+        id: state.id,
+        codexHome: state.codexHome,
+        routerLog: state.routerLog || `${state.codexHome}/run/${DEFAULT_ROUTER_LOG}`,
+        offline: state.isOffline,
+        json: state.isJson,
+        failures: state.isFailures || state.isAllFailures,
+        allFailures: state.isAllFailures,
+        efficiency: state.isEfficiency,
+        items: state.isItems,
+        events: state.isEvents,
+        recent: state.recent,
+        scanRecent: state.scanRecent,
+        hooks: state.isHooks,
+        sinceDays: state.sinceDays,
+        controlApiUrl: state.controlApiUrl.replace(TRAILING_SLASHES, ""),
+        customPaths: state.isCustomPaths
     };
 }
 
@@ -297,7 +330,13 @@ async function runLocalEngine(options: DiagnosticsCliOptions): Promise<string> {
         itemsOffset: 0,
         // The Runtime owns the router, so the CLI reads its status and hands it
         // to the engine rather than the engine reaching for it.
-        routerStatus: () => fetchRouterStatus().catch(() => null)
+        routerStatus: async () => {
+            try {
+                return await fetchRouterStatus();
+            } catch {
+                return null;
+            }
+        }
     });
     return options.json
         ? JSON.stringify(report, null, 2)

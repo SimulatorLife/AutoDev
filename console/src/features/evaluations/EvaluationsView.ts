@@ -999,11 +999,10 @@ function comparisonColumns(label: string): readonly ColumnDef<DataTableFeatures,
         {
             id: "target",
             header: label,
-            cell: ({
-                row: {
-                    original: [name]
-                }
-            }) => React.createElement("span", { className: MONO_ID_CLASS }, name),
+            cell: ({ row }) => {
+                const [name] = row.original;
+                return React.createElement("span", { className: MONO_ID_CLASS }, name);
+            },
             meta: {
                 weight: 260,
                 align: "tokens"
@@ -1012,11 +1011,10 @@ function comparisonColumns(label: string): readonly ColumnDef<DataTableFeatures,
         {
             id: "runs",
             header: "Runs",
-            cell: ({
-                row: {
-                    original: [, counts]
-                }
-            }) => React.createElement("span", { className: MONO_VALUE_CLASS }, counts.runs),
+            cell: ({ row }) => {
+                const [, counts] = row.original;
+                return React.createElement("span", { className: MONO_VALUE_CLASS }, counts.runs);
+            },
             meta: {
                 weight: 90
             }
@@ -1024,11 +1022,10 @@ function comparisonColumns(label: string): readonly ColumnDef<DataTableFeatures,
         {
             id: "passed",
             header: "Passed",
-            cell: ({
-                row: {
-                    original: [, counts]
-                }
-            }) => React.createElement("span", { className: MONO_VALUE_CLASS }, counts.passed),
+            cell: ({ row }) => {
+                const [, counts] = row.original;
+                return React.createElement("span", { className: MONO_VALUE_CLASS }, counts.passed);
+            },
             meta: {
                 weight: 100
             }
@@ -1036,11 +1033,10 @@ function comparisonColumns(label: string): readonly ColumnDef<DataTableFeatures,
         {
             id: "failed",
             header: "Failed",
-            cell: ({
-                row: {
-                    original: [, counts]
-                }
-            }) => React.createElement("span", { className: MONO_VALUE_CLASS }, counts.failed),
+            cell: ({ row }) => {
+                const [, counts] = row.original;
+                return React.createElement("span", { className: MONO_VALUE_CLASS }, counts.failed);
+            },
             meta: {
                 weight: 100
             }
@@ -1053,17 +1049,15 @@ function comparisonColumns(label: string): readonly ColumnDef<DataTableFeatures,
             // row whose only other reading was a pass rate -- a claim about quality
             // that the source never made. Only a non-zero count gets the badge, and
             // then it is the marker the column exists for.
-            cell: ({
-                row: {
-                    original: [, counts]
-                }
-            }) =>
-                counts.notObserved === 0
+            cell: ({ row }) => {
+                const [, counts] = row.original;
+                return counts.notObserved === 0
                     ? React.createElement("span", { className: MONO_VALUE_CLASS }, "0")
                     : React.createElement(StatusBadge, {
                           status: NOT_OBSERVED_STATUS,
                           label: String(counts.notObserved)
-                      }),
+                      });
+            },
             meta: {
                 weight: 150
             }
@@ -1071,11 +1065,10 @@ function comparisonColumns(label: string): readonly ColumnDef<DataTableFeatures,
         {
             id: "pass-rate",
             header: "Pass rate",
-            cell: ({
-                row: {
-                    original: [, counts]
-                }
-            }) => React.createElement("span", { className: MONO_VALUE_CLASS }, passRate(counts)),
+            cell: ({ row }) => {
+                const [, counts] = row.original;
+                return React.createElement("span", { className: MONO_VALUE_CLASS }, passRate(counts));
+            },
             meta: {
                 weight: 120
             }
@@ -1428,7 +1421,7 @@ function retainedResults({ shown, window, total, narrowed, truncated }: ResultCo
             subtitle: `${shown} of ${total} match these filters`
         };
     }
-    return truncated ? { value: total, subtitle: `the most recent ${window} in this view` } : { value: total, subtitle: null };
+    return { value: total, subtitle: truncated ? `the most recent ${window} in this view` : null };
 }
 
 export function EvaluationsView({

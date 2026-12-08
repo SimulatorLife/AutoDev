@@ -225,7 +225,9 @@ export async function createGenericAdapter(options: GenericAdapterOptions): Prom
         try {
             await closeGame();
         } catch (cleanupError) {
-            throw new AggregateError([error, cleanupError], "The game binding was refused and its entry resources could not be fully released.");
+            throw new AggregateError([error, cleanupError], "The game binding was refused and its entry resources could not be fully released.", {
+                cause: cleanupError
+            });
         }
         throw error;
     }

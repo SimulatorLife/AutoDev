@@ -28,9 +28,9 @@ Repository filters alone are not an authorization boundary: graph traversal
 can follow relationships that leave a repository in a shared graph.
 */
 export function scopedCodeGraphArguments(workspace: string, tool: string, input: unknown): Record<string, unknown> {
+    if (input !== undefined && !isRecord(input)) throw new Error("Invalid CodeGraphContext tool arguments.");
     const root = physicalPath(workspace);
     const graph = codeGraphWorkspaceName(root);
-    if (input !== undefined && !isRecord(input)) throw new Error("Invalid CodeGraphContext tool arguments.");
     const arguments_ = isRecord(input) ? input : {};
     if (arguments_.graph_name !== undefined && arguments_.graph_name !== graph)
         throw new Error("CodeGraphContext graph is outside the admitted workspace.");
@@ -74,10 +74,24 @@ function graphResult(result: unknown, invalid: () => Error): Record<string, unkn
 }
 
 /**
+The listing could not be verified as belonging to the admitted workspace.
+*/
+function invalidWorkspaceListing(): Error {
+    return new Error("CodeGraphContext workspace listing could not be verified.");
+}
+
+/**
+The statistics could not be verified as belonging to the admitted workspace.
+*/
+function invalidWorkspaceStatistics(): Error {
+    return new Error("CodeGraphContext workspace statistics could not be verified.");
+}
+
+/**
 Refuse graph access if the backend ignored the workspace namespace.
 */
 export function didVerifyCodeGraphWorkspaceListing(workspace: string, result: unknown): boolean {
-    const invalid = () => new Error("CodeGraphContext workspace listing could not be verified.");
+    const invalid = invalidWorkspaceListing;
     const listing = graphResult(result, invalid);
     if (!Array.isArray(listing.repositories)) throw invalid();
     const root = physicalPath(workspace);
@@ -91,7 +105,7 @@ export function didVerifyCodeGraphWorkspaceListing(workspace: string, result: un
 A registered repository with no files is not an operational index.
 */
 export function verifyCodeGraphWorkspaceStats(workspace: string, result: unknown): void {
-    const invalid = () => new Error("CodeGraphContext workspace statistics could not be verified.");
+    const invalid = invalidWorkspaceStatistics;
     const payload = graphResult(result, invalid);
     if (
         typeof payload.repository !== "string" ||

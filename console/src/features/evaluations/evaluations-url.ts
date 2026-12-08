@@ -181,8 +181,8 @@ export function singleValue(value: RawQueryValue): string | undefined {
     return value?.length === 1 ? value[0] : undefined;
 }
 
-function bounded(value: string | undefined, max = 256): string {
-    return (value ?? "").trim().slice(0, max);
+function bounded(value: string | undefined): string {
+    return (value ?? "").trim().slice(0, 256);
 }
 
 function resolveOutcomeFilter(value: RawQueryValue): EvaluationOutcomeFilter {
@@ -326,7 +326,7 @@ export function resolveEvaluationsPage(value: RawQueryValue): number {
     if (raw === undefined || !PAGE_NUMBER.test(raw)) {
         return FIRST_EVALUATIONS_PAGE;
     }
-    return Number.parseInt(raw);
+    return Number(raw);
 }
 
 /**
@@ -690,7 +690,8 @@ export function reportedPrompt(evaluation: EvaluationResult): string | undefined
 function doesMatchOutcome(evaluation: EvaluationResult, outcome: EvaluationOutcomeFilter): boolean {
     if (outcome === "all") return true;
     if (outcome === "not-observed") return !hasExplicitVerdict(evaluation);
-    return evaluation.passed === (outcome === "passed");
+    if (outcome === "passed") return evaluation.passed === true;
+    return evaluation.passed === false;
 }
 
 /**

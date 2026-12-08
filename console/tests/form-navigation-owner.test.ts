@@ -85,7 +85,10 @@ function createMockRouter(overrides?: Partial<FormNavigationRouter>): {
         },
         replace: (href, options) => {
             replacements.push(options ? { href, options } : { href });
-            overrides?.replace?.(href, options);
+            // The override's `replace` is a navigation, not a string replacement,
+            // so it is called through `call` rather than as a two-argument
+            // member call.
+            overrides?.replace?.call(overrides, href, options);
         },
         refresh: () => {
             refreshes++;
@@ -241,13 +244,13 @@ test("registerFormNavigation lifecycle: registers listeners on document and unre
 
     target.addEventListener = ((type: string, listener: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions) => {
         if (type === "click") clickListeners++;
-        if (type === "submit") submitListeners++;
+        else if (type === "submit") submitListeners++;
         return originalAdd(type, listener, options);
     }) as typeof target.addEventListener;
 
     target.removeEventListener = ((type: string, listener: EventListenerOrEventListenerObject, options?: boolean | EventListenerOptions) => {
         if (type === "click") clickListeners--;
-        if (type === "submit") submitListeners--;
+        else if (type === "submit") submitListeners--;
         return originalRemove(type, listener, options);
     }) as typeof target.removeEventListener;
 
@@ -271,7 +274,7 @@ test("registerFormNavigation intercepts submit events fired through EventTarget 
     const { router, pushes } = createMockRouter();
 
     const statuses: FormNavigationStatus[] = [];
-    cleanup = registerFormNavigation({
+    const cleanup = registerFormNavigation({
         router,
         target,
         currentUrl: "http://console.test/usage",
@@ -317,8 +320,6 @@ test("registerFormNavigation intercepts submit events fired through EventTarget 
 
     assert.equal(unhandledEvent.defaultPrevented, false);
 });
-
-let cleanup: () => void = () => {};
 
 test("registerFormNavigation tracks submitter click and includes memory stepper value", async () => {
     const target = new EventTarget();
@@ -832,10 +833,7 @@ test("POST followed redirect to same URL with failure refreshes without replace"
 });
 
 test("race conditions & duplicate submissions: concurrent submit on in-flight form is blocked", async () => {
-    let resolveFirstFetch!: (value: Response) => void;
-    const firstFetchPromise = new Promise<Response>((resolve) => {
-        resolveFirstFetch = resolve;
-    });
+    const { promise: firstFetchPromise, resolve: resolveFirstFetch } = Promise.withResolvers<Response>();
 
     let fetchCount = 0;
     const fetchImpl: typeof fetch = async () => {

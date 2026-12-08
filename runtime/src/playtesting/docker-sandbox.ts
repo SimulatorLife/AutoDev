@@ -496,7 +496,7 @@ export function getSanitizedHostEnvironment(dockerConfigDirectory: string, baseE
 /**
 Confirm that the socket path exists and is an active local Docker endpoint.
 */
-export function assertLocalDockerAvailable(socket = localDockerSocket(), fileSystem = DEFAULT_FILE_SYSTEM): void {
+export function assertLocalDockerAvailable(socket: string, fileSystem = DEFAULT_FILE_SYSTEM): void {
     try {
         fileSystem.accessSync(socket, constants.R_OK | constants.W_OK);
         if (!fileSystem.statSync(socket).isSocket()) {
@@ -551,7 +551,6 @@ export function buildDockerRunArguments(
         throw new PlaytestSandboxApprovalError("Isolated Docker config directory must be an absolute path.");
     }
     assertLocalDockerAvailable(socket);
-    const containerName = getPlaytestContainerName(runId);
     if (!Number.isSafeInteger(outputArtifactBytes) || outputArtifactBytes < 1 || outputArtifactBytes > request.limits.artifactBytes) {
         throw new PlaytestSandboxApprovalError("Sandbox output artifact quota exceeds the approved byte budget.");
     }
@@ -564,6 +563,7 @@ export function buildDockerRunArguments(
     ) {
         throw new PlaytestSandboxApprovalError("Playtest input artifact directory must be an existing absolute directory without commas.");
     }
+    const containerName = getPlaytestContainerName(runId);
     const workingDirectory = `${CONTAINER_WORKSPACE}${path.posix.sep}${path
         .relative(request.checkoutRoot, request.workingDirectory)
         .split(path.sep)
@@ -1135,9 +1135,9 @@ export async function launchPlaytestSandbox(
         stdinStream.pipe(child.stdin);
     }
 
-    function killProcess(signal: NodeJS.Signals = KILL_SIGNAL): void {
+    function killProcess(): void {
         try {
-            child.kill(signal);
+            child.kill(KILL_SIGNAL);
         } catch {
             // ignore
         }
@@ -1151,7 +1151,7 @@ export async function launchPlaytestSandbox(
             if (totalStdoutBytes + totalStderrBytes > maxOutputBytes) {
                 isOutputLimitExceeded = true;
                 stdoutStream.destroy();
-                killProcess(KILL_SIGNAL);
+                killProcess();
             } else {
                 stdoutStream.write(chunk);
             }
@@ -1171,7 +1171,7 @@ export async function launchPlaytestSandbox(
             if (totalStdoutBytes + totalStderrBytes > maxOutputBytes) {
                 isOutputLimitExceeded = true;
                 stderrStream.destroy();
-                killProcess(KILL_SIGNAL);
+                killProcess();
             } else {
                 stderrStream.write(chunk);
             }
@@ -1187,17 +1187,16 @@ export async function launchPlaytestSandbox(
     const wallTimeMs = prepared.limits.wallTimeMs;
     const wallTimer = setTimeout(() => {
         isTimedOut = true;
-        killProcess(KILL_SIGNAL);
+        killProcess();
     }, wallTimeMs);
 
-    let resolveResult!: (value: PlaytestSandboxResult) => void;
-    let rejectResult!: (reason: unknown) => void;
-    const resultPromise = new Promise<PlaytestSandboxResult>((resolve, reject) => {
-        resolveResult = resolve;
-        rejectResult = reject;
-    });
+    const {
+        promise: resultPromise,
+        resolve: resolveResult,
+        reject: rejectResult
+    } = Promise.withResolvers<PlaytestSandboxResult>();
     // Prevent unhandled rejection warning if caller only listens to onExit
-    resultPromise.catch(() => {});
+    void resultPromise.catch(() => {});
 
     let isFinalized = false;
     function finalize(code: number | null, signal: NodeJS.Signals | null): void {
@@ -1263,7 +1262,7 @@ export async function launchPlaytestSandbox(
 
     child.on("error", (error: Error) => {
         processError = error;
-        killProcess(KILL_SIGNAL);
+        killProcess();
         finalize(null, null);
     });
 
@@ -1274,7 +1273,7 @@ export async function launchPlaytestSandbox(
     const cancel = (): Promise<void> => {
         if (!isFinalized) {
             isCancelled = true;
-            killProcess(KILL_SIGNAL);
+            killProcess();
         }
         return Promise.resolve();
     };

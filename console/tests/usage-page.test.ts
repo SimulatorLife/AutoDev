@@ -1125,7 +1125,7 @@ test("typed and explicit delegated task lookups show the task in the shared sess
             // record, its parent session, and the shared diagnostics tabs.
             assert.match(markup, /data-task-scope="true"/u);
             assert.match(markup, /completed/u);
-            assert.match(markup, new RegExp(`href="/usage\\?[^"]*sessionId=${encodeURIComponent(parentSession)}`, "u"));
+            assert.match(markup, new RegExp(String.raw`href="/usage\?[^"]*sessionId=${encodeURIComponent(parentSession)}`, "u"));
             assert.match(markup, /Threads &amp; Turns/u);
         }
         // No fleet read: the task page reads the task, the task's own session
@@ -1135,7 +1135,9 @@ test("typed and explicit delegated task lookups show the task in the shared sess
         assert.equal(taskLookups.length, 2);
         assert.deepEqual(
             sessionReads,
-            new Array(2).fill(
+            Array.from({
+                length: 2
+            }, () =>
                 `http://control.test/control/diagnostics/sessions/${encodeURIComponent(workerSession)}?includeEfficiency=1&includeFailures=1&includeEvents=1&includeItems=1&eventsLimit=50&eventsOffset=0&itemsLimit=50&itemsOffset=0&changesOffset=0&taskScope=${taskId}`
             )
         );

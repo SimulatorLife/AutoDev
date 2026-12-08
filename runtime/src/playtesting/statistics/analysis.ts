@@ -161,6 +161,10 @@ export class RuntimePlaytestStatAnalysis {
         method: "statistics.bootstrap" | "statistics.binomial_proportion" | "statistics.multipletests",
         parameters: Record<string, unknown>
     ): Promise<Extract<JsonRpcEnvelope, { kind: "response" }>> {
+        if (!this.uvBinary) {
+            throw new PlaytestStatisticTransportError("uv-missing", "uv binary path was empty; install uv and set AUTODEV_PLAYTEST_UV or PATH.");
+        }
+
         const requestId = randomUUID();
         const payload = JSON.stringify({
             jsonrpc: "2.0",
@@ -168,11 +172,6 @@ export class RuntimePlaytestStatAnalysis {
             method,
             params: parameters
         });
-
-        if (!this.uvBinary) {
-            throw new PlaytestStatisticTransportError("uv-missing", "uv binary path was empty; install uv and set AUTODEV_PLAYTEST_UV or PATH.");
-        }
-
         const collected = await runUvWorker(this.uvBinary, this.environment, payload, requestId, this.timeoutMs);
         if (collected.envelope.kind === "error") {
             const error = collected.envelope.error;
@@ -457,7 +456,7 @@ function validateBootstrapInput(input: PlaytestBootstrapInput): void {
             `Bootstrap confidenceLevel must be a finite number in (0, 1); received ${String(input.confidenceLevel)}.`
         );
     }
-    if (input.seed !== undefined && (!Number.isSafeInteger(input.seed) || !Number.isSafeInteger(input.seed))) {
+    if (input.seed !== undefined && !Number.isSafeInteger(input.seed)) {
         throw new PlaytestStatisticInputError(`Bootstrap seed must be a safe integer; received ${input.seed}.`);
     }
 }
@@ -494,23 +493,7 @@ function parseNumericInterval(raw: Record<string, unknown>): PlaytestNumericInte
     const resamples = resamplesRaw === null || resamplesRaw === undefined ? null : numberFromUnknown(resamplesRaw, "resamples");
     const seedRaw = raw.seed;
     const seed = seedRaw === null || seedRaw === undefined ? null : stringFromUnknown(seedRaw, "seed");
-
-    if (!Number.isFinite(lower) || !Number.isFinite(upper)) {
-        throw new PlaytestStatisticTransportError("envelope", `Worker interval had non-finite bounds (lower=${lower}, upper=${upper}).`);
-    }
-    if (lower > upper) {
-        throw new PlaytestStatisticTransportError("envelope", `Worker interval is non-monotonic (lower=${lower}, upper=${upper}).`);
-    }
-    if (libraryVersion !== EXPECTED_LOCK_TAG) {
-        for (const token of ACCEPTED_LIBRARY_TOKENS) {
-            if (!libraryVersion.includes(token)) {
-                throw new PlaytestStatisticTransportError("envelope", `Worker libraryVersion ${libraryVersion} does not include ${token}.`);
-            }
-        }
-        if (!libraryVersion.includes(EXPECTED_SCIENTIFIC_LOCK.scipy)) {
-            throw new PlaytestStatisticLockDriftError(EXPECTED_LOCK_TAG, libraryVersion);
-        }
-    }
+    assertNumericIntervalIsConsistent(lower, upper, libraryVersion);
     return {
         lower,
         upper,
@@ -520,6 +503,28 @@ function parseNumericInterval(raw: Record<string, unknown>): PlaytestNumericInte
         resamples,
         seed
     };
+}
+
+/**
+The consistency of a worker's interval envelope: finite and ordered bounds, and
+the library that produced them.
+*/
+function assertNumericIntervalIsConsistent(lower: number, upper: number, libraryVersion: string): void {
+    if (!Number.isFinite(lower) || !Number.isFinite(upper)) {
+        throw new PlaytestStatisticTransportError("envelope", `Worker interval had non-finite bounds (lower=${lower}, upper=${upper}).`);
+    }
+    if (lower > upper) {
+        throw new PlaytestStatisticTransportError("envelope", `Worker interval is non-monotonic (lower=${lower}, upper=${upper}).`);
+    }
+    if (libraryVersion === EXPECTED_LOCK_TAG) return;
+    for (const token of ACCEPTED_LIBRARY_TOKENS) {
+        if (!libraryVersion.includes(token)) {
+            throw new PlaytestStatisticTransportError("envelope", `Worker libraryVersion ${libraryVersion} does not include ${token}.`);
+        }
+    }
+    if (!libraryVersion.includes(EXPECTED_SCIENTIFIC_LOCK.scipy)) {
+        throw new PlaytestStatisticLockDriftError(EXPECTED_LOCK_TAG, libraryVersion);
+    }
 }
 
 function numberFromUnknown(value: unknown, label: string): number {

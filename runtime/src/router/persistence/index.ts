@@ -290,7 +290,17 @@ export class RouterPersistence {
         }
         const targetFile = this.getStateFile(file);
 
-        this.persistChain = this.persistChain.catch(() => false).then(() => this.writeState(targetFile));
+        // Writes are serialized through the chain: a failed write does not
+        // block the next one, but the next one never starts before this one.
+        const previous = this.persistChain;
+        this.persistChain = (async () => {
+            try {
+                await previous;
+            } catch {
+                // A failed write does not block the next write.
+            }
+            return this.writeState(targetFile);
+        })();
 
         return this.persistChain;
     }
@@ -325,7 +335,7 @@ export class RouterPersistence {
     }
 }
 
-let defaultPersistenceManager: RouterPersistence | null = null;
+const persistenceManagerHolder: { manager: RouterPersistence | null } = { manager: null };
 
 /**
 The router's persistence manager, set by the router module (`http.ts`).
@@ -340,17 +350,17 @@ started before it had saved again, and 91 such 94-byte writes were found
 stranded beside it. A caller with no manager is a bug, and says so.
 */
 export function getDefaultPersistenceManager(): RouterPersistence {
-    if (!defaultPersistenceManager)
+    if (!persistenceManagerHolder.manager)
         throw new Error("Router persistence is not configured: the router module sets it, and a test that persists must set its own.");
-    return defaultPersistenceManager;
+    return persistenceManagerHolder.manager;
 }
 
 /**
 Set the manager, returning the one it replaces so a caller can restore it.
 */
 export function setDefaultPersistenceManager(manager: RouterPersistence | null): RouterPersistence | null {
-    const previous = defaultPersistenceManager;
-    defaultPersistenceManager = manager;
+    const previous = persistenceManagerHolder.manager;
+    persistenceManagerHolder.manager = manager;
     return previous;
 }
 

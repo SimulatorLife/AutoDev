@@ -289,7 +289,7 @@ test("overview distinguishes an idle runtime from incomplete or unavailable sess
 });
 
 test("overview marks unusable quota counts not observed without redundant explanations", () => {
-    const render = (quotaEvidence: "stale" | "invalid" | "missing", quotaExhausted: number | null) =>
+    const render = (quotaEvidence: "stale" | "invalid" | "missing") =>
         renderToStaticMarkup(
             React.createElement(OverviewSignals, {
                 data: {
@@ -298,17 +298,17 @@ test("overview marks unusable quota counts not observed without redundant explan
                         status: "ok",
                         data: {
                             ...OK_PROVIDER_VERDICTS,
-                            quotaExhausted,
+                            quotaExhausted: null,
                             quotaEvidence
                         }
                     }
                 }
             })
         );
-    assert.match(render("stale", null), /Quota exhausted<\/dt><dd[^>]*>Not observed/u);
-    assert.match(render("invalid", null), /Quota exhausted<\/dt><dd[^>]*>Not observed/u);
-    assert.match(render("missing", null), /Quota exhausted<\/dt><dd[^>]*>Not observed/u);
-    assert.doesNotMatch(render("stale", null), /Quota exhausted<\/dt><dd[^>]*>0</u);
+    assert.match(render("stale"), /Quota exhausted<\/dt><dd[^>]*>Not observed/u);
+    assert.match(render("invalid"), /Quota exhausted<\/dt><dd[^>]*>Not observed/u);
+    assert.match(render("missing"), /Quota exhausted<\/dt><dd[^>]*>Not observed/u);
+    assert.doesNotMatch(render("stale"), /Quota exhausted<\/dt><dd[^>]*>0</u);
 });
 
 test("overview unavailable notices are not live regions and the failure list has an explicit role", () => {
@@ -355,7 +355,7 @@ const CONFIG = { baseUrl: "http://control.test", token: "t" } as never;
 
 const ok = <T>(data: T) => ({ kind: "ok" as const, data });
 
-function readers(overrides: Partial<OverviewReaders> = {}) {
+function readers() {
     const calls = { runtime: 0, providers: 0, fleetScan: 0, telemetry: 0 };
     const started: string[] = [];
     const gate = Promise.withResolvers<void>();
@@ -397,8 +397,7 @@ function readers(overrides: Partial<OverviewReaders> = {}) {
         telemetry: slow("telemetry", () => ({
             kind: "ok",
             data: { metrics: METRICS }
-        })),
-        ...overrides
+        }))
     } as unknown as OverviewReaders;
     return { calls, result };
 }

@@ -65,13 +65,13 @@ export function McpAppliedConfig({
             "div",
             { className: "flex flex-col gap-2" },
             React.createElement("h4", { className: SECTION_HEADING_CLASS }, "Applied configuration"),
-            applied.available
-                ? React.createElement(
-                      "p",
-                      { className: MUTED_META_CLASS },
-                      `The Runtime published this MCP configuration for the "${applied.target}" target from ${applied.source}.`
-                  )
-                : React.createElement("p", { className: MUTED_META_CLASS }, "The Runtime has published no MCP configuration on this machine yet."),
+            React.createElement(
+                "p",
+                { className: MUTED_META_CLASS },
+                applied.available
+                    ? `The Runtime published this MCP configuration for the "${applied.target}" target from ${applied.source}.`
+                    : "The Runtime has published no MCP configuration on this machine yet."
+            ),
             serverFields
         ),
         React.createElement(ReconciliationPanel, {

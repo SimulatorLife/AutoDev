@@ -83,8 +83,8 @@ test("run client forwards the canonical maximum batch and rejects a larger inven
     assert.equal(calls, 1);
 });
 
-function response(payload: unknown, status = 200): Response {
-    return Response.json(payload, { status });
+function response(payload: unknown): Response {
+    return Response.json(payload, { status: 200 });
 }
 
 function adapterEpisodeRecord() {

@@ -32,6 +32,59 @@ interface RpcEnvelope {
     params?: Record<string, unknown>;
 }
 
+/**
+The forwarded request's context, kept together so the response handling does
+not reach back into the forwarding scope.
+*/
+interface ForwardedRpc {
+    readonly clientSocket: Socket;
+    readonly parsed: RpcEnvelope;
+    readonly coordinatorSession: string | null;
+    readonly isCloseMethod: boolean;
+    readonly isPeerAffinityResponseMethod: boolean;
+    readonly admission: GenerationRequestAdmission;
+    readonly finish: () => void;
+    readonly fail: () => void;
+}
+
+/**
+The envelope a line carries, or null when the line is not an RPC envelope.
+*/
+function parseRpcEnvelope(line: string): RpcEnvelope | null {
+    try {
+        const candidate: unknown = JSON.parse(line);
+        if (!candidate || typeof candidate !== "object" || typeof (candidate as { id?: unknown }).id !== "string") {
+            return null;
+        }
+        return candidate as RpcEnvelope;
+    } catch {
+        return null;
+    }
+}
+
+/**
+The methods that close a coordinator session.
+*/
+function isCoordinatorCloseMethod(method: string | undefined): boolean {
+    return typeof method === "string" && ["coordinator.close", "coordinator.unregister_external", XACPX_WORKSPACE_RETIRE_METHOD].includes(method);
+}
+
+/**
+The methods whose reply carries the peer request's affinity.
+*/
+function isPeerAffinityMethod(method: string | undefined): boolean {
+    return typeof method === "string" && ["peer.delegate", "peer.approve", "peer.get", "peer.list"].includes(method);
+}
+
+/**
+The workspace an external coordinator registers, when it registers one.
+*/
+function registrationWorkspaceOf(parsed: RpcEnvelope): string | null {
+    if (parsed.method !== "coordinator.register_external") return null;
+    const workspace = parsed.params?.workspace;
+    return typeof workspace === "string" ? workspace : null;
+}
+
 function writeRpcLine(socket: Socket, line: string): void {
     if (socket.destroyed || socket.writableEnded || !socket.writable) return;
     socket.write(`${line}\n`);
@@ -106,44 +159,88 @@ export class XacpxOrchestrationSocketRouter {
         }
     }
 
-    private forwardLine(line: string, clientSocket: Socket): void {
-        let parsed: RpcEnvelope;
-        try {
-            const candidate: unknown = JSON.parse(line);
-            if (!candidate || typeof candidate !== "object" || typeof (candidate as { id?: unknown }).id !== "string") {
-                return;
+    /**
+    The coordinator session a peer request belongs to, when the request does not
+    name one itself.
+    */
+    private resolvePeerCoordinatorSession(parsed: RpcEnvelope, explicitCoordinator: string | null): string | null {
+        if (explicitCoordinator) return null;
+        const peerRequestId = orchestrationPeerRequestId(parsed.method, parsed.params);
+        if (!peerRequestId) return null;
+        let peerCoordinator = this.peerRequestCoordinators.get(peerRequestId) ?? null;
+        if (!peerCoordinator && this.resolvePeerCoordinator) {
+            try {
+                peerCoordinator = this.resolvePeerCoordinator(peerRequestId);
+            } catch {
+                peerCoordinator = null;
             }
-            parsed = candidate as RpcEnvelope;
-        } catch {
-            return;
+            if (peerCoordinator) {
+                this.rememberPeerRequest(peerRequestId, peerCoordinator);
+            }
         }
+        return peerCoordinator;
+    }
+
+    /**
+    Record the affinity a peer reply carries and confirm a retirement the
+    worker acknowledged.
+    */
+    private handleWorkerResponse(context: ForwardedRpc, responseLine: string): void {
+        const { admission, clientSocket, coordinatorSession, isCloseMethod, isPeerAffinityResponseMethod, parsed } = context;
+        if (isPeerAffinityResponseMethod || (isCloseMethod && coordinatorSession)) {
+            let reply: {
+                id?: unknown;
+                ok?: unknown;
+                result?: unknown;
+            } | null = null;
+            try {
+                reply = JSON.parse(responseLine) as {
+                    id?: unknown;
+                    ok?: unknown;
+                    result?: unknown;
+                };
+            } catch {
+                // Leave affinity state intact if response was malformed.
+            }
+            const isAcknowledged = reply?.id === parsed.id && reply.ok === true;
+            if (isAcknowledged && isPeerAffinityResponseMethod) {
+                this.recordPeerAffinityFromResult(parsed.method, reply?.result, coordinatorSession);
+            }
+            const retirementConfirmed =
+                parsed.method !== XACPX_WORKSPACE_RETIRE_METHOD ||
+                (isRecord(reply?.result) && reply.result.coordinatorSession === coordinatorSession && reply.result.closed === true);
+            if (isAcknowledged && isCloseMethod && coordinatorSession && retirementConfirmed) {
+                try {
+                    this.onCoordinatorClosed?.(coordinatorSession, admission.generationId);
+                } catch {
+                    context.finish();
+                    writeRpcError(
+                        clientSocket,
+                        parsed.id,
+                        "ORCHESTRATION_SESSION_AFFINITY_UNAVAILABLE",
+                        "The Router could not record the coordinator's close."
+                    );
+                    return;
+                }
+                this.forgetCoordinatorPeerRequests(coordinatorSession);
+            }
+        }
+        writeRpcLine(clientSocket, responseLine);
+        context.finish();
+    }
+
+    private forwardLine(line: string, clientSocket: Socket): void {
+        const parsed = parseRpcEnvelope(line);
+        if (!parsed) return;
 
         const explicitCoordinator = orchestrationCoordinatorSession(parsed.method, parsed.params);
-        const peerRequestId = orchestrationPeerRequestId(parsed.method, parsed.params);
-        let peerCoordinator: string | null = null;
-        if (!explicitCoordinator && peerRequestId) {
-            peerCoordinator = this.peerRequestCoordinators.get(peerRequestId) ?? null;
-            if (!peerCoordinator && this.resolvePeerCoordinator) {
-                try {
-                    peerCoordinator = this.resolvePeerCoordinator(peerRequestId);
-                } catch {
-                    peerCoordinator = null;
-                }
-                if (peerCoordinator) {
-                    this.rememberPeerRequest(peerRequestId, peerCoordinator);
-                }
-            }
-        }
+        const peerCoordinator = this.resolvePeerCoordinatorSession(parsed, explicitCoordinator);
         const coordinatorSession = explicitCoordinator ?? peerCoordinator;
-        const isCloseMethod =
-            typeof parsed.method === "string" &&
-            ["coordinator.close", "coordinator.unregister_external", XACPX_WORKSPACE_RETIRE_METHOD].includes(parsed.method);
-        const isPeerAffinityResponseMethod =
-            typeof parsed.method === "string" && ["peer.delegate", "peer.approve", "peer.get", "peer.list"].includes(parsed.method);
-        const registrationWorkspace =
-            parsed.method === "coordinator.register_external" && typeof parsed.params?.workspace === "string" ? parsed.params.workspace : undefined;
+        const isCloseMethod = isCoordinatorCloseMethod(parsed.method);
+        const isPeerAffinityResponseMethod = isPeerAffinityMethod(parsed.method);
+        const registrationWorkspace = registrationWorkspaceOf(parsed);
         const admission = this.admitRequest(coordinatorSession, isCloseMethod, {
-            ...(registrationWorkspace !== undefined && { registrationWorkspace }),
+            ...(registrationWorkspace !== null && { registrationWorkspace }),
             readOnly: isReadOnlyXacpxRpc(parsed.method)
         });
         if (admission === SESSION_GENERATION_LOST) {
@@ -203,6 +300,17 @@ export class XacpxOrchestrationSocketRouter {
             );
         };
 
+        const context: ForwardedRpc = {
+            admission,
+            clientSocket,
+            coordinatorSession,
+            fail,
+            finish,
+            isCloseMethod,
+            isPeerAffinityResponseMethod,
+            parsed
+        };
+
         admission.signal.addEventListener("abort", fail, { once: true });
         upstream.once("connect", () => {
             if (hasSettled) return;
@@ -220,46 +328,7 @@ export class XacpxOrchestrationSocketRouter {
                 fail();
                 return;
             }
-            if (isPeerAffinityResponseMethod || (isCloseMethod && coordinatorSession)) {
-                let reply: {
-                    id?: unknown;
-                    ok?: unknown;
-                    result?: unknown;
-                } | null = null;
-                try {
-                    reply = JSON.parse(responseLine) as {
-                        id?: unknown;
-                        ok?: unknown;
-                        result?: unknown;
-                    };
-                } catch {
-                    // Leave affinity state intact if response was malformed.
-                }
-                const isAcknowledged = reply?.id === parsed.id && reply.ok === true;
-                if (isAcknowledged && isPeerAffinityResponseMethod) {
-                    this.recordPeerAffinityFromResult(parsed.method, reply?.result, coordinatorSession);
-                }
-                const retirementConfirmed =
-                    parsed.method !== XACPX_WORKSPACE_RETIRE_METHOD ||
-                    (isRecord(reply?.result) && reply.result.coordinatorSession === coordinatorSession && reply.result.closed === true);
-                if (isAcknowledged && isCloseMethod && coordinatorSession && retirementConfirmed) {
-                    try {
-                        this.onCoordinatorClosed?.(coordinatorSession, admission.generationId);
-                    } catch {
-                        finish();
-                        writeRpcError(
-                            clientSocket,
-                            parsed.id,
-                            "ORCHESTRATION_SESSION_AFFINITY_UNAVAILABLE",
-                            "The Router could not record the coordinator's close."
-                        );
-                        return;
-                    }
-                    this.forgetCoordinatorPeerRequests(coordinatorSession);
-                }
-            }
-            writeRpcLine(clientSocket, responseLine);
-            finish();
+            this.handleWorkerResponse(context, responseLine);
         });
         // A client disconnect cannot determine whether its request ran.
         // Retain the worker admission until the upstream settles or expires.

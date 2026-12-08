@@ -35,22 +35,23 @@ import { extractHookContext, extractHookToolCall, formatPreToolUseDenyResponse, 
 /**
 The `filesystem` tool each native file tool is replaced by.
 */
+const EDIT_FILE = "`edit_file`";
 const REPLACEMENTS: ReadonlyMap<string, string> = new Map([
-    ["apply_patch", "`edit_file` (line-based edits with a diff preview) or `write_file` (new or rewritten files)"],
+    ["apply_patch", `${EDIT_FILE} (line-based edits with a diff preview) or \`write_file\` (new or rewritten files)`],
     ["view_image", "`read_media_file`"],
     ["view", "`read_text_file`"],
     ["view_file", "`read_text_file`"],
     ["read", "`read_text_file`"],
-    ["edit", "`edit_file`"],
-    ["multi_edit", "`edit_file`"],
-    ["notebook_edit", "`edit_file`"],
+    ["edit", EDIT_FILE],
+    ["multi_edit", EDIT_FILE],
+    ["notebook_edit", EDIT_FILE],
     ["create", "`write_file`"],
     ["write", "`write_file`"],
     ["glob", "`search_files`"],
     ["grep", "`search_files` or `cocoindex-code`"],
     ["write_to_file", "`write_file`"],
-    ["replace_file_content", "`edit_file`"],
-    ["multi_replace_file_content", "`edit_file`"]
+    ["replace_file_content", EDIT_FILE],
+    ["multi_replace_file_content", EDIT_FILE]
 ]);
 
 /**

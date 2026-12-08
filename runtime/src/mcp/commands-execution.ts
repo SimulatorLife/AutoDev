@@ -108,16 +108,17 @@ whatever the agent last wrote there.
 function trustedExecutableSearchPath(environment: NodeJS.ProcessEnv, home: string): string {
     const entries = ["/usr/bin", "/bin", "/usr/local/bin", "/opt/homebrew/bin", "/usr/local/go/bin"];
     try {
-        entries.push(path.dirname(realpathSync(managedNode())));
+        const managedNodeDirectory = path.dirname(realpathSync(managedNode()));
+        entries.push(managedNodeDirectory);
     } catch {
         // Managed node binary may be unavailable in custom synthetic test environments.
     }
     if (home && path.isAbsolute(home)) {
         entries.push(path.join(home, ".cargo", "bin"), path.join(home, ".local", "bin"), path.join(home, "go", "bin"));
     }
-    const extraNodeDir = path.dirname(realpathSync(process.execPath));
-    if (!entries.includes(extraNodeDir)) {
-        entries.push(extraNodeDir);
+    const extraNodeDirectory = path.dirname(realpathSync(process.execPath));
+    if (!entries.includes(extraNodeDirectory)) {
+        entries.push(extraNodeDirectory);
     }
     void environment;
     return entries.join(path.delimiter);
@@ -217,7 +218,7 @@ function addResolvedExecutableRoots(
         if (hasSafePnpmHome && (isPathWithin(resolvedPnpmHome, entry) || (source !== undefined && isPathWithin(resolvedPnpmHome, source)))) {
             roots.add(resolvedPnpmHome);
         }
-        if ((name !== "cargo" && name !== "rustc") || !home || !path.isAbsolute(home)) continue;
+        if (!home || !path.isAbsolute(home) || (name !== "cargo" && name !== "rustc")) continue;
         const rustupToolchains = path.join(home, ".rustup", "toolchains");
         if (existsSync(rustupToolchains)) {
             roots.add(realpathSync(rustupToolchains));
@@ -710,7 +711,6 @@ export async function runApprovedCommand(
     recoveryDescriptor?: number,
     onProgress?: (progress: SupervisedCommandProgress) => void
 ): Promise<CommandResult> {
-    const started = performance.now();
     // A recovery-enabled supervisor may never launch without the durable
     // PID registration callback. Otherwise a prepared-only guard could be
     // misinterpreted as proof that no mutation ran.
@@ -726,6 +726,7 @@ export async function runApprovedCommand(
             outputTruncated: false
         };
     }
+    const started = performance.now();
     // A fresh private HOME/TMPDIR for this execution only, removed once its
     // processes are verified gone: leftovers can neither accumulate in the
     // shared scratch root nor be read by a later command.
@@ -769,7 +770,7 @@ export async function runApprovedCommand(
         const text = typeof chunk === "string" ? chunk : chunk.toString("utf8");
         supervisorStderr = (supervisorStderr + text).slice(0, 1024);
     });
-    return new Promise<CommandResult>((resolve) => {
+    const outcome = await new Promise<CommandResult>((resolve) => {
         let isFinished = false;
         let isStartedCommand = false;
         let isRecordingFailed = false;
@@ -841,7 +842,7 @@ export async function runApprovedCommand(
         });
         supervisor.on("message", (message: unknown) => {
             if (typeof message !== "object" || message === null || !("type" in message)) return;
-            if (message.type === "progress" && onProgress) {
+            if (onProgress && message.type === "progress") {
                 const candidate = message as Partial<SupervisedCommandProgress>;
                 if (
                     typeof candidate.elapsedMs === "number" &&
@@ -929,4 +930,5 @@ export async function runApprovedCommand(
             arm(SUPERVISOR_GRACE_MS);
         }
     });
+    return outcome;
 }

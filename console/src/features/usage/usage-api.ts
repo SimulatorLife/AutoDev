@@ -350,8 +350,8 @@ function parseProviderUsagePayload(provider: unknown, source: Record<string, unk
     }
     if (source.kind !== "available") return null;
     const attempts = source.attemptsByProvider;
-    const errors = source.attemptErrorsByProvider;
     if (attempts !== null && !Array.isArray(attempts)) return null;
+    const errors = source.attemptErrorsByProvider;
     if (errors !== null && !Array.isArray(errors)) return null;
     if (attempts !== null && !attempts.every(isCountRow)) return null;
     if (errors !== null && !errors.every(isCountRow)) return null;

@@ -251,10 +251,7 @@ export function launchPlaytestAnalystProcess(
     let isLaunchFailed = false;
     let isSettled = false;
     let forceKill: NodeJS.Timeout | undefined;
-    let resolveCompletion!: (result: PlaytestAnalystProcessResult) => void;
-    const completion = new Promise<PlaytestAnalystProcessResult>((resolve) => {
-        resolveCompletion = resolve;
-    });
+    const { promise: completion, resolve: resolveCompletion } = Promise.withResolvers<PlaytestAnalystProcessResult>();
     const timeout = setTimeout(() => {
         isTimedOut = true;
         child.kill("SIGTERM");

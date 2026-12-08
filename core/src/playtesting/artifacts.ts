@@ -1276,58 +1276,79 @@ export function assertPlaytestHighlightClips(value: unknown): asserts value is r
     }
     const seenIds = new Set<string>();
     for (const item of value) {
-        if (!isRecord(item)) {
-            throw new TypeError("Playtest highlight clip entry must be an object.");
-        }
-        assertOnlyKeys(item, HIGHLIGHT_CLIP_KEYS, "Playtest highlight clip");
-        assertNonEmptyArtifactString(item.id, "Playtest highlight clip id");
-        if (item.id.length > MAX_HIGHLIGHT_ID_LENGTH) {
-            throw new TypeError("Playtest highlight clip id exceeds maximum length.");
-        }
-        if (seenIds.has(item.id)) {
-            throw new TypeError("Playtest highlight clip ids must be unique.");
-        }
-        seenIds.add(item.id);
-        if (item.mediaType !== PLAYTEST_HIGHLIGHT_MEDIA_TYPE) {
-            throw new TypeError("Playtest highlight clip mediaType must be image/gif.");
-        }
-        if (typeof item.sha256 !== "string" || !SHA256_PATTERN.test(item.sha256)) {
-            throw new TypeError("Playtest highlight clip sha256 must be a SHA-256 hex digest.");
-        }
-        if (!Number.isSafeInteger(item.bytes) || (item.bytes as number) < 6 || (item.bytes as number) > PLAYTEST_HIGHLIGHT_MAX_BYTES) {
-            throw new TypeError("Playtest highlight clip bytes is out of bounds.");
-        }
-        assertNonEmptyArtifactString(item.title, "Playtest highlight clip title");
-        if (item.title.length > MAX_HIGHLIGHT_TITLE_LENGTH) {
-            throw new TypeError("Playtest highlight clip title exceeds maximum length.");
-        }
-        if (!(PLAYTEST_HIGHLIGHT_REASONS as readonly unknown[]).includes(item.reason)) {
-            throw new TypeError("Playtest highlight clip reason is unsupported.");
-        }
-        if (!Number.isSafeInteger(item.startStep) || (item.startStep as number) < 0) {
-            throw new TypeError("Playtest highlight clip startStep must be a non-negative integer.");
-        }
-        if (!Number.isSafeInteger(item.endStep) || (item.endStep as number) < (item.startStep as number)) {
-            throw new TypeError("Playtest highlight clip endStep must be >= startStep.");
-        }
-        if (
-            !Number.isSafeInteger(item.frameCount) ||
-            (item.frameCount as number) < 1 ||
-            (item.frameCount as number) > PLAYTEST_HIGHLIGHT_MAX_FRAMES_PER_CLIP
-        ) {
-            throw new TypeError("Playtest highlight clip frameCount is out of bounds.");
-        }
-        if (!Number.isSafeInteger(item.durationMs) || (item.durationMs as number) <= 0) {
-            throw new TypeError("Playtest highlight clip durationMs must be a positive integer.");
-        }
-        if (!Array.isArray(item.frameIds) || item.frameIds.length !== item.frameCount) {
-            throw new TypeError("Playtest highlight clip frameIds must match frameCount.");
-        }
-        for (const frameId of item.frameIds) {
-            assertNonEmptyArtifactString(frameId, "Playtest highlight clip frameId");
-            if (frameId.length > MAX_HIGHLIGHT_ID_LENGTH) {
-                throw new TypeError("Playtest highlight clip frameId exceeds maximum length.");
-            }
+        assertPlaytestHighlightClip(item, seenIds);
+    }
+}
+
+/**
+One highlight clip's own identity: what it is called and what it holds.
+*/
+function assertPlaytestHighlightClip(item: unknown, seenIds: Set<string>): void {
+    if (!isRecord(item)) {
+        throw new TypeError("Playtest highlight clip entry must be an object.");
+    }
+    assertOnlyKeys(item, HIGHLIGHT_CLIP_KEYS, "Playtest highlight clip");
+    assertNonEmptyArtifactString(item.id, "Playtest highlight clip id");
+    if (item.id.length > MAX_HIGHLIGHT_ID_LENGTH) {
+        throw new TypeError("Playtest highlight clip id exceeds maximum length.");
+    }
+    if (seenIds.has(item.id)) {
+        throw new TypeError("Playtest highlight clip ids must be unique.");
+    }
+    seenIds.add(item.id);
+    if (item.mediaType !== PLAYTEST_HIGHLIGHT_MEDIA_TYPE) {
+        throw new TypeError("Playtest highlight clip mediaType must be image/gif.");
+    }
+    if (typeof item.sha256 !== "string" || !SHA256_PATTERN.test(item.sha256)) {
+        throw new TypeError("Playtest highlight clip sha256 must be a SHA-256 hex digest.");
+    }
+    assertPlaytestHighlightClipTiming(item);
+    assertPlaytestHighlightClipFrames(item);
+}
+
+/**
+One highlight clip's own timing: how long it is and which frames it holds.
+*/
+function assertPlaytestHighlightClipTiming(item: Record<string, unknown>): void {
+    if (!Number.isSafeInteger(item.bytes) || (item.bytes as number) < 6 || (item.bytes as number) > PLAYTEST_HIGHLIGHT_MAX_BYTES) {
+        throw new TypeError("Playtest highlight clip bytes is out of bounds.");
+    }
+    assertNonEmptyArtifactString(item.title, "Playtest highlight clip title");
+    if (item.title.length > MAX_HIGHLIGHT_TITLE_LENGTH) {
+        throw new TypeError("Playtest highlight clip title exceeds maximum length.");
+    }
+    if (!(PLAYTEST_HIGHLIGHT_REASONS as readonly unknown[]).includes(item.reason)) {
+        throw new TypeError("Playtest highlight clip reason is unsupported.");
+    }
+    if (!Number.isSafeInteger(item.startStep) || (item.startStep as number) < 0) {
+        throw new TypeError("Playtest highlight clip startStep must be a non-negative integer.");
+    }
+    if (!Number.isSafeInteger(item.endStep) || (item.endStep as number) < (item.startStep as number)) {
+        throw new TypeError("Playtest highlight clip endStep must be >= startStep.");
+    }
+    if (
+        !Number.isSafeInteger(item.frameCount) ||
+        (item.frameCount as number) < 1 ||
+        (item.frameCount as number) > PLAYTEST_HIGHLIGHT_MAX_FRAMES_PER_CLIP
+    ) {
+        throw new TypeError("Playtest highlight clip frameCount is out of bounds.");
+    }
+    if (!Number.isSafeInteger(item.durationMs) || (item.durationMs as number) <= 0) {
+        throw new TypeError("Playtest highlight clip durationMs must be a positive integer.");
+    }
+}
+
+/**
+The frames one highlight clip holds, and the count they must match.
+*/
+function assertPlaytestHighlightClipFrames(item: Record<string, unknown>): void {
+    if (!Array.isArray(item.frameIds) || item.frameIds.length !== item.frameCount) {
+        throw new TypeError("Playtest highlight clip frameIds must match frameCount.");
+    }
+    for (const frameId of item.frameIds) {
+        assertNonEmptyArtifactString(frameId, "Playtest highlight clip frameId");
+        if (frameId.length > MAX_HIGHLIGHT_ID_LENGTH) {
+            throw new TypeError("Playtest highlight clip frameId exceeds maximum length.");
         }
     }
 }

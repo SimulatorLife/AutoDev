@@ -422,8 +422,8 @@ function declarationMap(body: string): Map<string, string> {
         const colon = declaration.indexOf(":");
         if (colon === -1) continue;
         const property = declaration.slice(0, colon).trim();
-        const value = declaration.slice(colon + 1).trim();
         if (property === "" || property.includes("(") || declarations.has(property)) continue;
+        const value = declaration.slice(colon + 1).trim();
         declarations.set(property, value);
     }
     return declarations;

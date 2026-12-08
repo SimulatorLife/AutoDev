@@ -120,7 +120,7 @@ function normalizeGeneratedTypeReference(consoleRoot: string, stagingDistributio
     const nextEnvironmentPath = path.join(consoleRoot, NEXT_ENV_FILE);
     if (!dependencies.fileExists(nextEnvironmentPath)) return;
     const content = dependencies.readFile(nextEnvironmentPath);
-    const normalized = content.replaceAll(`./${stagingDistributionDirectory}/`, `./${PRODUCTION_DIST_DIR}/`);
+    const normalized = content.replaceAll(`./${stagingDistributionDirectory}/`, () => `./${PRODUCTION_DIST_DIR}/`);
     if (normalized !== content) dependencies.writeFile(nextEnvironmentPath, normalized);
 }
 
@@ -385,11 +385,15 @@ export function runConsoleBuildCli(arguments_: readonly string[] = process.argv.
     });
 }
 
-if (isEntryPoint(import.meta.url)) {
+function runEntryPoint(): void {
     try {
         runConsoleBuildCli();
     } catch (error) {
         writeErrorLine(`console-build: ${errorMessage(error)}`);
         process.exitCode = 1;
     }
+}
+
+if (isEntryPoint(import.meta.url)) {
+    runEntryPoint();
 }

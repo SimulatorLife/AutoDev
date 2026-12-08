@@ -164,12 +164,23 @@ export function parseInvocationComment(body: unknown): InvocationComment | null 
     };
 }
 
-export function listRecentPulls({ github, owner, repo, sinceDate }: ListRecentPullsOptions): Promise<PullSummary[]> {
-    return fetchRecentPullPages({ github, owner, repo, sinceDate }, [], 1);
+export async function listRecentPulls({ github, owner, repo, sinceDate }: ListRecentPullsOptions): Promise<PullSummary[]> {
+    const collected: PullSummary[] = [];
+    const pages = fetchRecentPullPages({ github, owner, repo, sinceDate }, 1);
+    for await (const page of pages) {
+        collected.push(...page);
+    }
+    return collected;
 }
 
-async function fetchRecentPullPages(options: ListRecentPullsOptions, accumulator: PullSummary[], page: number): Promise<PullSummary[]> {
-    if (page > 50) return accumulator;
+/**
+The pages of recent pull requests, newest first within a page.
+
+The walk stops at the first short page or the first page that reaches back
+before the window, so only the pages the window needs are fetched.
+*/
+async function* fetchRecentPullPages(options: ListRecentPullsOptions, page: number): AsyncGenerator<PullSummary[]> {
+    if (page > 50) return;
     const { data } = await options.github.rest.pulls.list({
         owner: options.owner,
         repo: options.repo,
@@ -179,10 +190,10 @@ async function fetchRecentPullPages(options: ListRecentPullsOptions, accumulator
         sort: "created",
         direction: "desc"
     });
-    const next = [...accumulator, ...data];
+    yield data;
     const last = data.at(-1);
-    if (data.length < 100 || (last && new Date(last.created_at) < options.sinceDate)) return next;
-    return fetchRecentPullPages(options, next, page + 1);
+    if (data.length < 100 || (last && new Date(last.created_at) < options.sinceDate)) return;
+    yield* fetchRecentPullPages(options, page + 1);
 }
 
 function emptyCounter(): InvocationCounter {
@@ -226,8 +237,9 @@ async function collectProviderInvocations(context: CollectProviderInvocationsCon
             if (agentCounter) addInvocation(agentCounter, outcome);
             const runTitle = run.display_title ?? "";
             const target = context.repositories.find((repository) => runTitle.includes(repository));
-            if (target && context.perRepository[target]) {
-                addInvocation(context.perRepository[target].agentInvokes, outcome);
+            const repositoryCounter = target ? context.perRepository[target] : undefined;
+            if (target && repositoryCounter) {
+                addInvocation(repositoryCounter.agentInvokes, outcome);
             } else if (context.perAgent.unattributed) {
                 addInvocation(context.perAgent.unattributed, outcome);
             }

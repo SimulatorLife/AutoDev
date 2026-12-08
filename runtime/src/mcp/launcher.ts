@@ -127,6 +127,33 @@ has to tell the servers it starts the user's own home, or the launcher looks
 for `ccc` and `codegraphcontext` in a home that holds neither and reports
 both as missing.
 */
+/**
+The command a locally installed MCP binary runs, or the failure that names
+the missing binary.
+*/
+function resolveBinaryMcpCommand(binary: string | null, missing: string, arguments_: string[]): McpCommand {
+    if (!binary) throw new Error(missing);
+    return { binary, args: arguments_, pathPrepend: [] };
+}
+
+/**
+The command the XACPX MCP server runs, with the coordinator session and the
+workspace the environment names.
+*/
+function resolveXacpxMcpCommand(environment: NodeJS.ProcessEnv, node: string, nodeBin: string): McpCommand {
+    const arguments_ = [resolveRuntimePackageBin("@ganglion/xacpx", "xacpx"), "mcp-stdio"];
+    const coordinatorSession = environment.AUTODEV_XACPX_COORDINATOR_SESSION?.trim();
+    if (coordinatorSession) arguments_.push("--coordinator-session", coordinatorSession);
+    const xacpxWorkspace = environment.AUTODEV_XACPX_WORKSPACE?.trim();
+    if (xacpxWorkspace) arguments_.push("--workspace", xacpxWorkspace);
+    const acpBins = runtimeBinDirectory("@ganglion/xacpx");
+    return {
+        binary: node,
+        args: arguments_,
+        pathPrepend: [...(acpBins ? [acpBins] : []), nodeBin]
+    };
+}
+
 export function resolveMcpCommand(name: string, environment: NodeJS.ProcessEnv = process.env): McpCommand {
     const tool = name as McpName;
     // Every Node-based server runs from the Runtime's own dependency tree with
@@ -166,32 +193,28 @@ export function resolveMcpCommand(name: string, environment: NodeJS.ProcessEnv =
             pathPrepend: [nodeBin]
         };
     if (tool === "cocoindex-code") {
-        const binary = resolveCocoIndexBinary(environment);
-        if (!binary) throw new Error("AutoDev CocoIndex MCP binary is missing; install ccc or set AUTODEV_COCOINDEX_BIN");
-        return { binary, args: ["mcp"], pathPrepend: [] };
+        return resolveBinaryMcpCommand(
+            resolveCocoIndexBinary(environment),
+            "AutoDev CocoIndex MCP binary is missing; install ccc or set AUTODEV_COCOINDEX_BIN",
+            ["mcp"]
+        );
     }
     if (tool === MCP_SERVER_CODEGRAPHCONTEXT) {
-        const binary = resolveCodeGraphContextBinary(environment);
-        if (!binary) throw new Error("AutoDev CodeGraphContext MCP binary is missing; install codegraphcontext or set AUTODEV_CODEGRAPHCONTEXT_BIN");
-        return { binary, args: ["mcp", "start"], pathPrepend: [] };
+        return resolveBinaryMcpCommand(
+            resolveCodeGraphContextBinary(environment),
+            "AutoDev CodeGraphContext MCP binary is missing; install codegraphcontext or set AUTODEV_CODEGRAPHCONTEXT_BIN",
+            ["mcp", "start"]
+        );
     }
     if (tool === MCP_SERVER_GITHUB) {
-        const binary = resolveGitHubMcpBinary(environment);
-        if (!binary) throw new Error("AutoDev GitHub MCP server is missing; run the AutoDev installer or set AUTODEV_GITHUB_MCP_BIN");
-        return { binary, args: ["stdio", "--toolsets", GITHUB_MCP_TOOLSETS.join(",")], pathPrepend: [] };
+        return resolveBinaryMcpCommand(
+            resolveGitHubMcpBinary(environment),
+            "AutoDev GitHub MCP server is missing; run the AutoDev installer or set AUTODEV_GITHUB_MCP_BIN",
+            ["stdio", "--toolsets", GITHUB_MCP_TOOLSETS.join(",")]
+        );
     }
     if (tool === MCP_SERVER_XACPX) {
-        const arguments_ = [resolveRuntimePackageBin("@ganglion/xacpx", "xacpx"), "mcp-stdio"];
-        const coordinatorSession = environment.AUTODEV_XACPX_COORDINATOR_SESSION?.trim();
-        if (coordinatorSession) arguments_.push("--coordinator-session", coordinatorSession);
-        const xacpxWorkspace = environment.AUTODEV_XACPX_WORKSPACE?.trim();
-        if (xacpxWorkspace) arguments_.push("--workspace", xacpxWorkspace);
-        const acpBins = runtimeBinDirectory("@ganglion/xacpx");
-        return {
-            binary: node,
-            args: arguments_,
-            pathPrepend: [...(acpBins ? [acpBins] : []), nodeBin]
-        };
+        return resolveXacpxMcpCommand(environment, node, nodeBin);
     }
     if (tool === MCP_SERVER_COMMANDS) {
         // Runtime-owned servers are this launcher's own sibling modules, so the
@@ -406,12 +429,22 @@ function runMcpCommand(
     return result.status ?? 1;
 }
 
-if (isEntryPoint(import.meta.url)) {
+/**
+Run the MCP server this module launches and set the process exit code.
+
+The run lives in a function so that importing the module never mutates the
+process it was imported into: only the entry point starts a server.
+*/
+async function runMcpEntryPoint(argv: string[], environment: NodeJS.ProcessEnv): Promise<void> {
     try {
-        const repositoryRoot = resolveRuntimeSourceRoot(import.meta.dirname, process.env.AUTODEV_REPO_ROOT);
-        process.exitCode = await runMcp(process.argv[2] ?? "", repositoryRoot, process.env, process.argv.slice(3));
+        const repositoryRoot = resolveRuntimeSourceRoot(import.meta.dirname, environment.AUTODEV_REPO_ROOT);
+        process.exitCode = await runMcp(argv[2] ?? "", repositoryRoot, environment, argv.slice(3));
     } catch (error) {
         writeErrorLine(`autodev mcp: ${error instanceof Error ? error.message : error}`);
         process.exitCode = 2;
     }
+}
+
+if (isEntryPoint(import.meta.url)) {
+    void runMcpEntryPoint(process.argv, process.env);
 }

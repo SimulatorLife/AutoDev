@@ -23,6 +23,7 @@ import {
     type ChatgptBrowserTabTarget,
     chatgptHumanActivity,
     type ChatgptTurnState,
+    classifyChatgptPendingTurnResume,
     classifyChatgptTurn
 } from "../src/mcp/chatgpt-browser-turns.ts";
 import { type ChatgptGoalScope, chatgptGoalSetInputSchema, createChatgptGoalStore, withGoalStoreWriteLock } from "../src/mcp/chatgpt-goals.ts";
@@ -106,6 +107,20 @@ test("only an observed, final, settled turn in the enrolled conversation is comp
     }
     assert.equal(classifyChatgptTurn(turnState(), BROWSER_A, T0).turnKey, `${JOURNAL}:1:prompt-1`);
     assert.equal(classifyChatgptTurn(turnState({ generating: true }), BROWSER_A, T0).turnKey, null);
+});
+
+test("a reloaded page resumes a pending turn only when it shows that exact prompt", () => {
+    const reloaded = (lastUserPromptId: string | null) =>
+        turnState({ lastUserPromptId, journal: { generations: 0, generationStartedAt: null, generationEndedAt: null } });
+    const resume = (state: ChatgptTurnState, key: string) => classifyChatgptPendingTurnResume(state, BROWSER_A, key, T0);
+    const key = `${JOURNAL}:1:prompt-1`;
+    assert.deepEqual([resume(reloaded("prompt-1"), key).lifecycle, resume(reloaded("prompt-1"), key).turnKey], ["completed", key]);
+    // A different prompt (a human message or the recovery challenge's own turn), a
+    // missing page identity and an unknown pending identity all fail closed.
+    assert.equal(resume(reloaded("prompt-2"), key).lifecycle, "unknown");
+    assert.equal(resume(reloaded(null), key).lifecycle, "unknown");
+    assert.equal(resume(reloaded("prompt-1"), `${JOURNAL}:1:-`).lifecycle, "unknown");
+    assert.equal(resume(reloaded("prompt-1"), "malformed").lifecycle, "unknown");
 });
 
 test("a draft or recent composer input is human activity; old input is not", () => {
@@ -310,15 +325,14 @@ function fakeDriver(tabs: Map<string, FakeTab>): ChatgptBrowserTabDriver {
             return { url: `https://chatgpt.com/c/${entry.state.conversationId ?? ""}`, pageId: `PAGE-${openCliSession}` };
         },
         async rebindConversation(openCliSession, expectedBrowserConversationId) {
-            for (const entry of tabs.values()) {
-                if (entry.reboundTab && entry.reboundTab.tab.state.conversationId === expectedBrowserConversationId) {
-                    tabs.set(openCliSession, entry.reboundTab.tab);
-                    return {
-                        url: `https://chatgpt.com/c/${expectedBrowserConversationId}`,
-                        pageId: entry.reboundTab.pageId,
-                        state: entry.reboundTab.tab.state
-                    };
-                }
+            const source = tabs.values().find((entry) => entry.reboundTab?.tab.state.conversationId === expectedBrowserConversationId);
+            if (source?.reboundTab) {
+                tabs.set(openCliSession, source.reboundTab.tab);
+                return {
+                    url: `https://chatgpt.com/c/${expectedBrowserConversationId}`,
+                    pageId: source.reboundTab.pageId,
+                    state: source.reboundTab.tab.state
+                };
             }
             return null;
         },
@@ -623,6 +637,29 @@ test("an unobserved submission becomes ambiguous, is never resent and blocks fur
     await coordinator.tick();
     assert.equal(tab.sent.length, 1);
     assert.equal(h.decisions.at(-1), "dispatch_refused");
+});
+
+test("a new prompt after a human submit is never acknowledged as the continuation", async () => {
+    const h = harness();
+    using _root = h.root;
+    setGoal(h.goals, SCOPE_A);
+    const tab = h.addTab("autodev-goal-00000000000a", BROWSER_A);
+    verify(h.enrollments, BROWSER_A, SCOPE_A, "autodev-goal-00000000000a");
+    const coordinator = h.coordinator();
+    await coordinator.tick();
+    assert.equal(tab.sent.length, 1);
+    h.clock.now += 3000;
+    tab.state = {
+        ...tab.state,
+        lastUserPromptId: "prompt-human",
+        observedAt: h.clock.now,
+        journal: { ...tab.state.journal, humanSubmitAt: h.clock.now - 1000 }
+    };
+    await coordinator.tick();
+    const goal = h.goals.get(SCOPE_A).goal;
+    assert.equal(goal?.inFlightDispatch?.status, "ambiguous");
+    assert.equal(h.decisions.at(-1), "delivery_ambiguous");
+    assert.equal(tab.sent.length, 1);
 });
 
 test("a closed tab revokes its enrollment once; an unreachable bridge does not", async () => {

@@ -60,7 +60,7 @@ export function keychainAccount(environment: NodeJS.ProcessEnv = process.env): s
     }
 }
 
-export function isKeychainAvailable(environment: NodeJS.ProcessEnv = process.env, dependencies: KeychainDependencies = {}): boolean {
+export function isKeychainAvailable(environment: NodeJS.ProcessEnv, dependencies: KeychainDependencies = {}): boolean {
     if (environment.AUTODEV_DISABLE_KEYCHAIN === "1") return false;
     if (environment.AUTODEV_DISABLE_KEYCHAIN !== "0" && !environment.AUTODEV_KEYCHAIN_FILE?.trim() && process.env.AUTODEV_DISABLE_KEYCHAIN === "1") {
         return false;
@@ -77,7 +77,7 @@ function defaultRunSecurity(arguments_: readonly string[], input?: string): stri
 }
 
 function escapeSecurityArgument(value: string): string {
-    return `"${value.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
+    return `"${value.replaceAll("\\", "\\\\").replaceAll('"', String.raw`\"`)}"`;
 }
 
 function keychainFileArguments(environment: NodeJS.ProcessEnv): string[] {
@@ -91,7 +91,7 @@ Returns `null` when unavailable, disabled, or absent; never logs secrets.
 */
 export function readKeychainSecret(
     service: string,
-    environment: NodeJS.ProcessEnv = process.env,
+    environment: NodeJS.ProcessEnv,
     options: {
         readonly exactAccount?: boolean;
         readonly deps?: KeychainDependencies;
@@ -127,7 +127,7 @@ for unattended LaunchAgent retrieval without interactive prompts.
 export function writeKeychainSecret(
     service: string,
     value: string,
-    environment: NodeJS.ProcessEnv = process.env,
+    environment: NodeJS.ProcessEnv,
     dependencies: KeychainDependencies = {}
 ): void {
     if (!isKeychainAvailable(environment, dependencies)) {
@@ -170,7 +170,7 @@ export function writeKeychainSecret(
 Delete a generic-password secret from macOS Keychain. Returns `true` if a
 matching item was removed, `false` when no matching item existed.
 */
-export function didDeleteKeychainSecret(service: string, environment: NodeJS.ProcessEnv = process.env, dependencies: KeychainDependencies = {}): boolean {
+export function didDeleteKeychainSecret(service: string, environment: NodeJS.ProcessEnv, dependencies: KeychainDependencies = {}): boolean {
     if (!isKeychainAvailable(environment, dependencies)) return false;
     const runSecurity = dependencies.runSecurity ?? defaultRunSecurity;
     const extra = keychainFileArguments(environment);
@@ -197,7 +197,7 @@ export function didDeleteKeychainSecret(service: string, environment: NodeJS.Pro
 Resolve a Keychain-backed secret with explicit environment variable
 precedence (`env[name]` overrides macOS Keychain).
 */
-export function resolveManagedSecret(name: string, environment: NodeJS.ProcessEnv = process.env, dependencies: KeychainDependencies = {}): string | null {
+export function resolveManagedSecret(name: string, environment: NodeJS.ProcessEnv, dependencies: KeychainDependencies = {}): string | null {
     const direct = environment[name]?.trim();
     if (direct) return direct;
     if (!isKeychainSecretName(name)) return null;

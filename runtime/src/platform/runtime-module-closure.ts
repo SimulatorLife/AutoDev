@@ -73,9 +73,16 @@ boundary for external dependencies (including workspace packages). If a
 computed import prevents proving a narrow closure, include the whole source
 tree rather than silently ignoring it.
 */
-export function ingressRuntimeFingerprint(tree: RuntimeSourceTree): string {
-    const manifestBytes = tree.files.get("package.json");
-    if (manifestBytes === undefined) throw new Error("Missing Runtime package manifest");
+/**
+The Runtime package manifest the installed ingress resolves its own imports
+through.
+*/
+interface IngressManifest {
+    readonly name: string;
+    readonly exports: Record<string, unknown>;
+}
+
+function parseIngressManifest(manifestBytes: string | Buffer): IngressManifest {
     const manifest = JSON.parse(Buffer.from(manifestBytes).toString("utf8")) as {
         name?: unknown;
         type?: unknown;
@@ -83,6 +90,39 @@ export function ingressRuntimeFingerprint(tree: RuntimeSourceTree): string {
     };
     if (manifest.name !== "@simulatorlife/autodev-runtime" || manifest.type !== "module" || !manifest.exports || typeof manifest.exports !== "object")
         throw new Error("Invalid Runtime package manifest");
+    return { name: manifest.name, exports: manifest.exports };
+}
+
+/**
+Resolve one import specifier of an ingress module to the module it names, or
+`null` when the specifier names nothing the closure follows.
+*/
+function resolveIngressImport(
+    specifier: string,
+    modulePath: string,
+    manifest: IngressManifest,
+    usedExports: Map<string, string>
+): string | null {
+    if (specifier.startsWith(".")) {
+        return path.normalize(path.join(path.dirname(modulePath), specifier));
+    }
+    if (specifier === manifest.name || specifier.startsWith(manifest.name + "/")) {
+        const subpath = "." + specifier.slice(manifest.name.length);
+        const target = manifest.exports[subpath];
+        if (typeof target !== "string" || !target.startsWith("./")) throw new Error("Unsupported ingress self-import: " + specifier);
+        usedExports.set(subpath, target);
+        return path.normalize(target);
+    }
+    if (specifier.startsWith("#") || specifier.startsWith("/") || specifier.startsWith("file:")) {
+        throw new Error("Unsupported ingress import: " + specifier);
+    }
+    return null;
+}
+
+export function ingressRuntimeFingerprint(tree: RuntimeSourceTree): string {
+    const manifestBytes = tree.files.get("package.json");
+    if (manifestBytes === undefined) throw new Error("Missing Runtime package manifest");
+    const manifest = parseIngressManifest(manifestBytes);
     const visited = new Set<string>();
     const pending = [path.join("router", "ingress-main.ts")];
     const usedExports = new Map<string, string>();
@@ -97,18 +137,8 @@ export function ingressRuntimeFingerprint(tree: RuntimeSourceTree): string {
         const { specifiers, hasComputedImport } = runtimeImportSpecifiers(modulePath, Buffer.from(content).toString("utf8"));
         isBroad ||= hasComputedImport;
         for (const specifier of specifiers) {
-            if (specifier.startsWith(".")) {
-                const dependencyPath = path.join(path.dirname(modulePath), specifier);
-                pending.push(path.normalize(dependencyPath));
-            } else if (specifier === manifest.name || specifier.startsWith(manifest.name + "/")) {
-                const subpath = "." + specifier.slice(manifest.name.length);
-                const target = manifest.exports[subpath];
-                if (typeof target !== "string" || !target.startsWith("./")) throw new Error("Unsupported ingress self-import: " + specifier);
-                usedExports.set(subpath, target);
-                pending.push(path.normalize(target));
-            } else if (specifier.startsWith("#") || specifier.startsWith("/") || specifier.startsWith("file:")) {
-                throw new Error("Unsupported ingress import: " + specifier);
-            }
+            const target = resolveIngressImport(specifier, modulePath, manifest, usedExports);
+            if (target !== null) pending.push(target);
         }
     }
     const hash = createHash("sha256");

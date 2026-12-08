@@ -268,7 +268,7 @@ export function antigravitySkillsStatus(
     const stale = entries
         .flatMap((entry) => {
             const registered = entryPath(entry);
-            return registered && obsolete.has(registered) ? [registered] : [];
+            return registered && obsolete.has(registered) ? registered : [];
         })
         .sort(compareStrings);
     const managed = entries.some((entry) => {
@@ -329,11 +329,15 @@ function cli(argv: string[]): number {
     throw new Error("usage: antigravity-settings permissions|skills [--check] <path> ...");
 }
 
-if (isEntryPoint(import.meta.url)) {
+function runEntryPoint(): void {
     try {
         process.exitCode = cli(process.argv.slice(2));
     } catch (error) {
         writeErrorLine(`antigravity-settings: ${errorMessage(error)}`);
         process.exitCode = 1;
     }
+}
+
+if (isEntryPoint(import.meta.url)) {
+    runEntryPoint();
 }

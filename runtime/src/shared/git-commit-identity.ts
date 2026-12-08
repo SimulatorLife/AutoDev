@@ -101,7 +101,7 @@ Set rather than written into repo config, so nothing is persisted to the
 workspace and the operator's own commits are unaffected: git only uses
 these for a process whose environment carries them.
 */
-export function gitCommitIdentityEnv(options: { readonly role?: unknown; readonly provider?: unknown }): Record<string, string> {
+export function gitCommitIdentityEnvironment(options: { readonly role?: unknown; readonly provider?: unknown }): Record<string, string> {
     const identity = gitCommitIdentity(options);
     if (!identity) return {};
     return {
@@ -146,6 +146,6 @@ export function gitCommitActorFromEmail(email: string | null | undefined): GitCo
 /**
 Whether a committer identity belongs to an AutoDev agent.
 */
-export function isAutoDevGitIdentity(email: string | null | undefined): boolean {
+export function isAutoDevelopmentGitIdentity(email: string | null | undefined): boolean {
     return gitCommitActorFromEmail(email) !== null;
 }

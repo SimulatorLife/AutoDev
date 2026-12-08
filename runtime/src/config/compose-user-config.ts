@@ -44,7 +44,7 @@ export function loadPortable(portablePath: string, mcpPath: string, rootRolePath
     if ("mcp_servers" in portable)
         throw new ConfigError(`portable source must not declare mcp_servers: ${portablePath} (declare MCP servers in .rulesync/mcp.jsonc)`);
     for (const forbidden of ["sandbox_mode", "sandbox_workspace_write"]) {
-        if (forbidden in portable) {
+        if (Object.hasOwn(portable, forbidden)) {
             throw new ConfigError(`portable source must not declare ${forbidden}: ${portablePath}`);
         }
     }
@@ -61,10 +61,10 @@ export function loadPortable(portablePath: string, mcpPath: string, rootRolePath
     };
 }
 
-export function loadExisting(path: string): TomlTable {
-    if (isLstatSafe(path) && lstatSync(path).isSymbolicLink() && !existsSync(path))
-        throw new ConfigError(`existing config symlink target is missing: ${path}; restore the legacy config target before retrying migration`);
-    return parseTomlFile(path, "existing config", false);
+export function loadExisting(configPath: string): TomlTable {
+    if (isLstatSafe(configPath) && lstatSync(configPath).isSymbolicLink() && !existsSync(configPath))
+        throw new ConfigError(`existing config symlink target is missing: ${configPath}; restore the legacy config target before retrying migration`);
+    return parseTomlFile(configPath, "existing config", false);
 }
 
 function mergeEntries(portable: TomlValue[], existing: TomlValue[]): TomlValue[] {
@@ -96,12 +96,12 @@ function mergeTable(portable: TomlTable, existing: TomlTable): TomlTable {
         if (key === "config" && Array.isArray(value)) result[key] = mergeEntries(value, array(existing[key]));
         else result[key] = value;
     }
-    for (const [key, value] of Object.entries(existing)) if (!(key in portable)) result[key] = value;
+    for (const [key, value] of Object.entries(existing)) if (!Object.hasOwn(portable, key)) result[key] = value;
     return result;
 }
 function mergeServers(portable: TomlTable, existing: TomlTable): TomlTable {
     const result: TomlTable = { ...portable };
-    for (const [key, value] of Object.entries(existing)) if (!(key in portable)) result[key] = value;
+    for (const [key, value] of Object.entries(existing)) if (!Object.hasOwn(portable, key)) result[key] = value;
     return result;
 }
 
@@ -131,7 +131,7 @@ function mergePlugins(portable: TomlTable, existing: TomlTable, bundledPlugins: 
     }
     for (const plugin of bundledPlugins) {
         const name = `${plugin}${BUNDLED_PLUGIN_KEY_SUFFIX}`;
-        if (allowed.has(name) || name in disabled) continue;
+        if (allowed.has(name) || Object.hasOwn(disabled, name)) continue;
         disabled[name] = { enabled: false };
     }
     return { ...merged, ...disabled };
@@ -282,16 +282,16 @@ export function runCompose(
     writeLine(`composed user-level config into ${output}`);
     return 0;
 }
-function isLstatSafe(path: string): boolean {
+function isLstatSafe(filePath: string): boolean {
     try {
-        lstatSync(path);
+        lstatSync(filePath);
         return true;
     } catch {
         return false;
     }
 }
 
-if (isEntryPoint(import.meta.url)) {
+function runEntryPoint(): void {
     try {
         const { values, flags } = parseArguments(process.argv.slice(2));
         const existingConfig = requiredArgument(values, "existing-config");
@@ -315,4 +315,8 @@ if (isEntryPoint(import.meta.url)) {
         writeErrorLine(`compose-user-config: ${errorMessage(error)}`);
         process.exitCode = 2;
     }
+}
+
+if (isEntryPoint(import.meta.url)) {
+    runEntryPoint();
 }

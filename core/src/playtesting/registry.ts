@@ -239,7 +239,9 @@ const DIMENSION_MODALITIES: ReadonlySet<string> = new Set(["headless", "browser"
 
 const ANALYSIS_UNITS: ReadonlySet<string> = new Set(["episode", "decision", "cohort", "learner-identity", "participant"]);
 
-const AGGREGATION_WINDOWS: ReadonlySet<string> = new Set(["whole-episode", "phase", "session", "response"]);
+const WHOLE_EPISODE_AGGREGATION_WINDOW = "whole-episode";
+
+const AGGREGATION_WINDOWS: ReadonlySet<string> = new Set([WHOLE_EPISODE_AGGREGATION_WINDOW, "phase", "session", "response"]);
 
 const AGGREGATIONS: ReadonlySet<string> = new Set(["ratio-of-sums-within-scenario", "native-item-mean-and-category-distribution", "descriptive"]);
 
@@ -577,9 +579,9 @@ function expandCoverageRequirements(raw: unknown, metrics: readonly PlaytestMetr
             !metric ||
             metric.mechanicKey !== entry.mechanicKey ||
             metric.modality !== entry.modality ||
-            (metric.aggregationWindow !== "phase" && metric.aggregationWindow !== "whole-episode") ||
+            (metric.aggregationWindow !== "phase" && metric.aggregationWindow !== WHOLE_EPISODE_AGGREGATION_WINDOW) ||
             (metric.aggregationWindow === "phase" && typeof entry.phaseId !== "string") ||
-            (metric.aggregationWindow === "whole-episode" && entry.phaseId !== null)
+            (metric.aggregationWindow === WHOLE_EPISODE_AGGREGATION_WINDOW && entry.phaseId !== null)
         ) {
             throw new TypeError(field + " must reference an episode- or phase-window metric with matching mechanic, phase, and modality.");
         }
@@ -694,7 +696,7 @@ export function defaultPlaytestRegistryDefaults(): PlaytestRegistryDefaults {
         audience: "first-time-adult",
         scenarioEligibility: ["tutorial", "standard"],
         analysisUnit: "episode",
-        aggregationWindow: "whole-episode",
+        aggregationWindow: WHOLE_EPISODE_AGGREGATION_WINDOW,
         aggregation: "ratio-of-sums-within-scenario",
         modality: "headless",
         minExposure: 1,

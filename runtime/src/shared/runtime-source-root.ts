@@ -64,8 +64,6 @@ workspace tree from CODEX_HOME; it never falls back to root repository src.
 */
 export function resolveRuntimeSourcePath(sourceRoot: string, modulePath: string): string {
     const runtimePackageRoot = path.join(sourceRoot, "runtime");
-    const sourceDirectory = existsSync(path.join(runtimePackageRoot, PACKAGE_MANIFEST_FILE))
-        ? path.join(runtimePackageRoot, "src")
-        : path.join(sourceRoot, "src");
-    return path.resolve(sourceDirectory, modulePath);
+    const sourceParent = existsSync(path.join(runtimePackageRoot, PACKAGE_MANIFEST_FILE)) ? runtimePackageRoot : sourceRoot;
+    return path.resolve(path.join(sourceParent, "src"), modulePath);
 }

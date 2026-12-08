@@ -133,7 +133,14 @@ previous narrowing. An unmodified default follows the current reviewed
 surface; an explicit subset retains only grants that remain available.
 */
 export function previousGrantSelection(prior: GatewayGrantState | undefined, role: string, policyFile: string): Record<string, string[]> | undefined {
-    if (!prior || prior.role !== role || prior.policyFile !== policyFile) return undefined;
+    return prior && prior.role === role && prior.policyFile === policyFile ? explicitGrantSelection(prior) : undefined;
+}
+
+/**
+The grants a prior review narrowed to, or `undefined` when it followed the
+reviewed surface exactly.
+*/
+function explicitGrantSelection(prior: GatewayGrantState): Record<string, string[]> | undefined {
     if (prior.grantSelection) return prior.grantSelection;
     const isFollowsDefault =
         Object.keys(prior.reviewed).length === Object.keys(prior.grants).length &&

@@ -13,18 +13,19 @@ registered.
 Nothing is registered when no run control was ever created, and closing
 nothing is exactly what the Router did before the run control existed.
 */
-let shutdownPlaytesting: (() => Promise<void>) | null = null;
+const playtestingShutdown: { handler: (() => Promise<void>) | null } = { handler: null };
 
 /**
 Register the playtesting run-control shutdown, or clear it with `null`.
 */
 export function setPlaytestingShutdown(handler: (() => Promise<void>) | null): void {
-    shutdownPlaytesting = handler;
+    playtestingShutdown.handler = handler;
 }
 
 /**
 Stop the playtesting run-control service, if one was registered.
 */
 export function closePlaytesting(): Promise<void> {
-    return shutdownPlaytesting === null ? Promise.resolve() : shutdownPlaytesting();
+    const handler = playtestingShutdown.handler;
+    return handler === null ? Promise.resolve() : handler();
 }

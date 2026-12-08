@@ -19,7 +19,7 @@ export async function mapConcurrentOrdered<T, R>(
     /* eslint-disable no-await-in-loop -- a batch must settle before the next batch starts */
     for (let offset = 0; offset < items.length; offset += concurrency) {
         const batch = items.slice(offset, offset + concurrency);
-        const settled = await Promise.allSettled(batch.map((item, index) => Promise.resolve().then(() => map(item, offset + index))));
+        const settled = await Promise.allSettled(batch.map((item, index) => Promise.try(() => map(item, offset + index))));
 
         for (const result of settled) {
             if (result.status === "rejected") throw result.reason;

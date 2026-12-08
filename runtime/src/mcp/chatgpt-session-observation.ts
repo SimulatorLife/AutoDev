@@ -22,20 +22,27 @@ export interface ChatgptSessionObserver {
 const MAX_ACTIVE_CONVERSATIONS = 1024;
 const HEARTBEAT_MS = 15_000;
 
+/**
+The observer declines a conversation that is not an admitted ChatGPT
+conversation. The decline is a named value so every path of `begin` states a
+value: the session it opened, or the decline.
+*/
+const NO_OBSERVED_SESSION = undefined;
+
 export function createChatgptSessionObserver(post: PostObservation): ChatgptSessionObserver {
     const active = new Map<string, ConversationActivity>();
     return {
         begin(key, workspace = null) {
-            if (!isChatgptConversationDigest(key)) return undefined;
+            if (!isChatgptConversationDigest(key)) return NO_OBSERVED_SESSION;
             const sessionId = nativeSessionIdentity({
                 client: "chatgpt",
                 sessionId: key
             });
-            if (!sessionId) return undefined;
+            if (!sessionId) return NO_OBSERVED_SESSION;
             const label = workspace !== null && OBSERVED_WORKSPACE.test(workspace) ? workspace : null;
             let activity = active.get(key);
             if (!activity) {
-                if (active.size >= MAX_ACTIVE_CONVERSATIONS) return undefined;
+                if (active.size >= MAX_ACTIVE_CONVERSATIONS) return NO_OBSERVED_SESSION;
                 activity = { count: 0, workspace: label, queue: Promise.resolve() };
                 active.set(key, activity);
             }
@@ -46,19 +53,21 @@ export function createChatgptSessionObserver(post: PostObservation): ChatgptSess
             // failure never changes the tool result or blocks backend execution.
             const enqueue = (event: "tool_start" | "tool_stop") => {
                 const observedWorkspace = entry.workspace;
-                entry.queue = entry.queue
-                    .then(() =>
-                        post({
+                const previous = entry.queue;
+                entry.queue = (async () => {
+                    await previous;
+                    try {
+                        await post({
                             client: "chatgpt",
                             sessionId: key,
                             event,
                             model: null,
                             workspace: observedWorkspace
-                        })
-                    )
-                    .catch(() => {
+                        });
+                    } catch {
                         // The observation endpoint is best effort.
-                    });
+                    }
+                })();
             };
             entry.count += 1;
             if (entry.count === 1) {
@@ -85,6 +94,7 @@ export function createChatgptSessionObserver(post: PostObservation): ChatgptSess
                         if (entry.count === 0 && entry.queue === drained && active.get(key) === entry) {
                             active.delete(key);
                         }
+                        return undefined;
                     });
                 }
             };

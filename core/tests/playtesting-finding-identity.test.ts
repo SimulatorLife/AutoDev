@@ -157,7 +157,12 @@ test("scope phase and modality are optional ('as applicable') and default to nul
 Shift printable ASCII (0x21-0x7E) to its Unicode fullwidth presentation form.
 */
 function toFullwidth(ascii: string): string {
-    return ascii.replaceAll(/[\u{21}-\u{7E}]/gu, (char) => String.fromCodePoint(char.codePointAt(0)! + 0xfe_e0));
+    let fullwidth = "";
+    for (const character of ascii) {
+        const code = character.codePointAt(0)!;
+        fullwidth += code >= 0x21 && code <= 0x7e ? String.fromCodePoint(code + 0xfe_e0) : character;
+    }
+    return fullwidth;
 }
 
 test("whitespace/case normalization is identifier-safe, not lossy rewriting", () => {

@@ -135,18 +135,34 @@ parentPort.on("message", async ({ rulesyncUrl, cwd, home, options, port, signal 
 
 const DIRECTORY_ENTRY_COLLATOR = new Intl.Collator();
 
-let sharedRulesyncWorker: Worker | null = null;
+/**
+The shared Rulesync worker and its lifetime. The worker is owned by a closure
+so the module itself holds no mutable top-level state.
+*/
+function createRulesyncWorkerHolder(): { readonly get: () => Worker; readonly release: (worker: Worker) => void } {
+    let worker: Worker | null = null;
+    return {
+        get: () => {
+            if (worker === null) {
+                const created = new Worker(RULESYNC_WORKER_SCRIPT, { eval: true, execArgv: [] });
+                created.unref();
+                created.on("exit", () => {
+                    if (worker === created) worker = null;
+                });
+                worker = created;
+            }
+            return worker;
+        },
+        release: (candidate) => {
+            if (worker === candidate) worker = null;
+        }
+    };
+}
+
+const rulesyncWorkerHolder = createRulesyncWorkerHolder();
 
 function getRulesyncWorker(): Worker {
-    if (sharedRulesyncWorker === null) {
-        const worker = new Worker(RULESYNC_WORKER_SCRIPT, { eval: true, execArgv: [] });
-        worker.unref();
-        worker.on("exit", () => {
-            if (sharedRulesyncWorker === worker) sharedRulesyncWorker = null;
-        });
-        sharedRulesyncWorker = worker;
-    }
-    return sharedRulesyncWorker;
+    return rulesyncWorkerHolder.get();
 }
 
 const REPO_INSTALL_CACHE_SCHEMA = "autodev-install-cache-v1";
@@ -433,7 +449,7 @@ export function runRulesyncGenerate(repositoryRoot: string, options: RulesyncGen
     const response = receiveMessageOnPort(port1)?.message as { ok: boolean; message?: string } | undefined;
     port1.close();
     if (waitStatus === "timed-out" || !response) {
-        if (sharedRulesyncWorker === worker) sharedRulesyncWorker = null;
+        rulesyncWorkerHolder.release(worker);
         void worker.terminate();
         throw new Error(waitStatus === "timed-out" ? "rulesync generate worker timed out" : "rulesync generate worker exited unexpectedly");
     }
@@ -596,11 +612,15 @@ function cli(argv: string[]): number {
     );
 }
 
-if (isEntryPoint(import.meta.url)) {
+function runEntryPoint(): void {
     try {
         process.exitCode = cli(process.argv.slice(2));
     } catch (error) {
         writeErrorLine(`runtime-files: ${errorMessage(error)}`);
         process.exitCode = 1;
     }
+}
+
+if (isEntryPoint(import.meta.url)) {
+    runEntryPoint();
 }

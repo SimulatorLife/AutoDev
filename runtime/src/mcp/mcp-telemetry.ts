@@ -117,19 +117,19 @@ const MCP_OPERATION_NAME_EXECUTE_TOOL = "execute_tool" as const;
 const TRACER_NAME = "autodev.codex-tools-mcp";
 const TRACER_VERSION = "1.0.0";
 const SERVICE_NAME = "autodev-codex-tools-mcp";
-let externalTelemetry: { server: string; endpoint: string; headers: Record<string, string> } | undefined;
+const externalTelemetryState: { value: { server: string; endpoint: string; headers: Record<string, string> } | undefined } = { value: undefined };
 
 /**
 Reuse the same MCP span contract in the externally scoped tool filter.
 */
 export function configureExternalMcpTelemetry(server: string, endpoint: string, headers: Record<string, string>): void {
-    if (commandExecutionContext || state.initialized) {
+    if (commandExecutionContextState.value || state.initialized) {
         throw new Error("MCP telemetry already initialized or configured");
     }
-    externalTelemetry = { server, endpoint, headers };
+    externalTelemetryState.value = { server, endpoint, headers };
 }
 const ATTR_VALUE_MAX_LENGTH = 64;
-let commandExecutionContext: { role: string; workspace: string | null } | undefined;
+const commandExecutionContextState: { value: { role: string; workspace: string | null } | undefined } = { value: undefined };
 
 /**
 The Commands stdio backend owns execution spans, not another tools/call
@@ -137,10 +137,10 @@ observation. Configure its resource before the first command is executed.
 The role and workspace come from trusted backend admission.
 */
 export function configureCommandExecutionTelemetry(role: string, workspace: string | null): void {
-    if (commandExecutionContext || externalTelemetry || state.initialized) {
+    if (commandExecutionContextState.value || externalTelemetryState.value || state.initialized) {
         throw new Error("MCP telemetry already configured");
     }
-    commandExecutionContext = { role, workspace };
+    commandExecutionContextState.value = { role, workspace };
 }
 
 interface McpMetricInstruments {
@@ -245,13 +245,13 @@ function createMcpMetricInstruments(meter: Meter): McpMetricInstruments {
 }
 
 function createOtlpMetricReader(): MetricReader | null {
-    const endpoint = externalTelemetry?.endpoint ? resolveOtlpSignalEndpoint(externalTelemetry.endpoint, "metrics") : readOtlpMetricEndpoint();
+    const endpoint = externalTelemetryState.value?.endpoint ? resolveOtlpSignalEndpoint(externalTelemetryState.value.endpoint, "metrics") : readOtlpMetricEndpoint();
     if (!endpoint) return null;
     try {
         return new PeriodicExportingMetricReader({
             exporter: new OTLPMetricExporter({
                 url: endpoint,
-                headers: externalTelemetry?.headers ?? readOtlpHeaders("metrics"),
+                headers: externalTelemetryState.value?.headers ?? readOtlpHeaders("metrics"),
                 temporalityPreference: AggregationTemporalityPreference.CUMULATIVE
             }),
             exportIntervalMillis: 60_000,
@@ -290,12 +290,12 @@ function buildResource(): Resource {
     }
     // The shim's own producer identity always wins, so a misconfigured
     // OTEL_SERVICE_NAME=autodev-router cannot mislabel these spans.
-    merged[ATTR_SERVICE_NAME] = commandExecutionContext ? "autodev-commands-mcp" : externalTelemetry ? "autodev-chatgpt-mcp" : SERVICE_NAME;
+    merged[ATTR_SERVICE_NAME] = commandExecutionContextState.value ? "autodev-commands-mcp" : externalTelemetryState.value ? "autodev-chatgpt-mcp" : SERVICE_NAME;
     merged[ATTR_SERVICE_VERSION] = TRACER_VERSION;
-    const workspace = safeAutoDevWorkspaceKey(commandExecutionContext ? commandExecutionContext.workspace : merged[ATTR_AUTODEV_WORKSPACE]);
+    const workspace = safeAutoDevWorkspaceKey(commandExecutionContextState.value ? commandExecutionContextState.value.workspace : merged[ATTR_AUTODEV_WORKSPACE]);
     if (workspace) merged[ATTR_AUTODEV_WORKSPACE] = workspace;
     else delete merged[ATTR_AUTODEV_WORKSPACE];
-    const role = safeAutoDevelopmentAgentRole(commandExecutionContext ? commandExecutionContext.role : merged[ATTR_AUTODEV_AGENT_ROLE]);
+    const role = safeAutoDevelopmentAgentRole(commandExecutionContextState.value ? commandExecutionContextState.value.role : merged[ATTR_AUTODEV_AGENT_ROLE]);
     if (role) merged[ATTR_AUTODEV_AGENT_ROLE] = role;
     else delete merged[ATTR_AUTODEV_AGENT_ROLE];
     return resourceFromAttributes(merged);
@@ -312,7 +312,7 @@ function safeTrim(value: unknown): string | null {
 
 function logTelemetryError(message: string): void {
     try {
-        const producer = commandExecutionContext ? "autodev-commands" : "autodev-codex-tools";
+        const producer = commandExecutionContextState.value ? "autodev-commands" : "autodev-codex-tools";
         process.stderr.write(`[${producer}-telemetry] ${message}\n`);
     } catch {
         /*
@@ -331,12 +331,12 @@ asynchronously.
 export function ensureOtelInitialized(): Tracer {
     if (state.initialized) return state.tracer;
     state.initialized = true;
-    const scopeName = commandExecutionContext ? "autodev.commands-mcp" : externalTelemetry ? "autodev.chatgpt-mcp" : TRACER_NAME;
+    const scopeName = commandExecutionContextState.value ? "autodev.commands-mcp" : externalTelemetryState.value ? "autodev.chatgpt-mcp" : TRACER_NAME;
     const resource = buildResource();
     try {
         const built = buildOtlpSpanProcessors({
-            endpoint: externalTelemetry?.endpoint ?? readOtlpTraceEndpoint(),
-            headers: externalTelemetry?.headers ?? readOtlpHeaders("traces"),
+            endpoint: externalTelemetryState.value?.endpoint ?? readOtlpTraceEndpoint(),
+            headers: externalTelemetryState.value?.headers ?? readOtlpHeaders("traces"),
             testExporter: state.testExporter,
             onExporterError: () => logTelemetryError("otlp_exporter_configuration_failed")
         });
@@ -491,8 +491,8 @@ export async function shutdownTelemetryForTest(): Promise<void> {
     state.otlpMetricExporterInstalled = false;
     state.initialized = false;
     state.testMetricReader = null;
-    externalTelemetry = undefined;
-    commandExecutionContext = undefined;
+    externalTelemetryState.value = undefined;
+    commandExecutionContextState.value = undefined;
     for (const disable of [() => trace.disable(), () => metrics.disable(), () => context.disable(), () => propagation.disable()]) {
         try {
             disable();
@@ -685,7 +685,7 @@ function mcpMetricAttributes(outcome: ToolCallOutcome, correlation?: McpToolCall
     if (outcome.goalContinuation) {
         attributes[ATTR_GOAL_CONTINUATION_INVOCATION_OUTCOME] = outcome.goalContinuation;
     }
-    const server = safeTrim(correlation?.server ?? externalTelemetry?.server);
+    const server = safeTrim(correlation?.server ?? externalTelemetryState.value?.server);
     if (server) attributes[ATTR_AUTODEV_MCP_SERVER] = server;
     const role = safeAutoDevelopmentAgentRole(correlation?.role);
     if (role) attributes[ATTR_AUTODEV_AGENT_ROLE] = role;
@@ -725,7 +725,7 @@ export async function recordToolCallSpan(
             [ATTR_GEN_AI_OPERATION_NAME]: MCP_OPERATION_NAME_EXECUTE_TOOL,
             [ATTR_NETWORK_TRANSPORT]: "pipe"
         };
-        if (externalTelemetry) attributes[ATTR_AUTODEV_MCP_SERVER] = externalTelemetry.server;
+        if (externalTelemetryState.value) attributes[ATTR_AUTODEV_MCP_SERVER] = externalTelemetryState.value.server;
         Object.assign(attributes, correlationAttributes(correlation));
         const toolName = safeTrim(name);
         if (toolName) attributes[ATTR_GEN_AI_TOOL_NAME] = toolName;
@@ -776,7 +776,7 @@ export function recordCommandDenial(
     reason: CommandDenialReason,
     admittedContext?: { role: string; workspace: string | null }
 ): void {
-    if (!commandExecutionContext && !admittedContext) return;
+    if (!admittedContext && !commandExecutionContextState.value) return;
     try {
         ensureOtelInitialized();
         state.instruments?.commandDenials.add(1, {
@@ -799,7 +799,7 @@ export function recordCommandScheduling(
     elapsedMs: number,
     admittedContext?: { role: string; workspace: string | null }
 ): void {
-    if (!commandExecutionContext && !admittedContext) return;
+    if (!admittedContext && !commandExecutionContextState.value) return;
     try {
         ensureOtelInitialized();
         const attributes = {
@@ -820,7 +820,7 @@ export function recordCommandCleanupOutcome(
     outcome: CommandCleanupOutcome,
     admittedContext?: { role: string; workspace: string | null }
 ): void {
-    if (!commandExecutionContext && !admittedContext) return;
+    if (!admittedContext && !commandExecutionContextState.value) return;
     try {
         ensureOtelInitialized();
         state.instruments?.commandCleanups.add(1, {
@@ -844,7 +844,7 @@ export function recordCommandInputObservation(
     result: Pick<CommandResult, "inputFreshness" | "inputObservationFailure" | "inputObservationDiagnostics">,
     admittedContext?: { role: string; workspace: string | null }
 ): void {
-    if ((!commandExecutionContext && !admittedContext) || !result.inputFreshness) return;
+    if ((!admittedContext && !commandExecutionContextState.value) || !result.inputFreshness) return;
     try {
         ensureOtelInitialized();
         const attributes: Record<string, string> = {
@@ -874,15 +874,75 @@ native MCP task is polled or its result retrieved. This internal span is
 deliberately not a tools/call span, so existing MCP counts do not double.
 Never export argv, paths, output, messages, or task/session identifiers.
 */
+/**
+The attributes a completed command execution contributes to its span.
+*/
+function applyCommandOutcomeAttributes(span: Span, result: CommandResult): void {
+    try {
+        span.setAttribute("autodev.command.outcome", result.status);
+        span.setAttribute("autodev.command.duration_ms", result.durationMs);
+        if (result.exitCode !== null) span.setAttribute("autodev.command.exit_code", result.exitCode);
+        span.setAttribute("autodev.command.output_truncated", result.outputTruncated);
+        if (result.inputFreshness) span.setAttribute("autodev.command.input_freshness", result.inputFreshness);
+        if (result.inputObservationFailure) span.setAttribute("autodev.command.input_failure", result.inputObservationFailure);
+        if (result.cleanupVerified !== undefined) span.setAttribute("autodev.command.cleanup_verified", result.cleanupVerified);
+    } catch {
+        /*
+        observation cannot change the command result
+        */
+    }
+}
+
+/**
+The metrics one command execution contributes.
+*/
+function recordCommandExecutionMetrics(input: {
+    readonly safeCommandId: string;
+    readonly executionClass: CommandDefinition["executionClass"];
+    readonly outcome: string;
+    readonly durationMs: number;
+}): void {
+    try {
+        const metricAttributes = {
+            "autodev.command.id": input.safeCommandId,
+            "autodev.command.class": input.executionClass,
+            "autodev.command.outcome": input.outcome
+        };
+        state.instruments?.commandExecutions.add(1, metricAttributes);
+        state.instruments?.commandDuration.record(Math.max(0, input.durationMs), metricAttributes);
+    } catch {
+        /*
+observation cannot change the command result
+*/
+    }
+}
+
+/**
+The span attribute a command execution that never produced a result carries.
+*/
+function applyCommandFailureAttribute(span: Span): void {
+    try {
+        span.setAttribute("autodev.command.outcome", "infrastructure_error");
+    } catch {
+        /*
+ignore attribute failures
+*/
+    }
+}
+
 export async function recordCommandExecutionSpan(
     commandId: string,
     executionClass: CommandDefinition["executionClass"],
     callback: () => Promise<CommandResult>,
-    metadata?: unknown,
-    admittedContext?: { role: string; workspace: string | null }
+    options?: {
+        readonly metadata?: unknown;
+        readonly admittedContext?: { role: string; workspace: string | null } | undefined;
+    }
 ): Promise<CommandResult> {
+    const metadata = options?.metadata;
+    const admittedContext = options?.admittedContext;
     // Gateway-owned Commands frontends share a tracer, not a global role.
-    const executionContext = admittedContext ?? commandExecutionContext;
+    const executionContext = admittedContext ?? commandExecutionContextState.value;
     if (!executionContext) return callback();
     let span: Span | null = null;
     const safeCommandId = safeTrim(commandId) ?? "_OTHER";
@@ -918,62 +978,30 @@ export async function recordCommandExecutionSpan(
     try {
         const result = await callback();
         if (span) {
-            try {
-                span.setAttribute("autodev.command.outcome", result.status);
-                span.setAttribute("autodev.command.duration_ms", result.durationMs);
-                if (result.exitCode !== null) span.setAttribute("autodev.command.exit_code", result.exitCode);
-                span.setAttribute("autodev.command.output_truncated", result.outputTruncated);
-                if (result.inputFreshness) span.setAttribute("autodev.command.input_freshness", result.inputFreshness);
-                if (result.inputObservationFailure) span.setAttribute("autodev.command.input_failure", result.inputObservationFailure);
-                if (result.cleanupVerified !== undefined) span.setAttribute("autodev.command.cleanup_verified", result.cleanupVerified);
-            } catch {
-                /*
-        observation cannot change the command result
-        */
-            }
+            applyCommandOutcomeAttributes(span, result);
             attachOutcome(span, result.status === "succeeded" ? { status: "ok" } : { status: "error", errorType: result.status });
         }
-        try {
-            const metricAttributes = {
-                "autodev.command.id": safeCommandId,
-                "autodev.command.class": executionClass,
-                "autodev.command.outcome": result.status
-            };
-            state.instruments?.commandExecutions.add(1, metricAttributes);
-            state.instruments?.commandDuration.record(Math.max(0, result.durationMs), metricAttributes);
-        } catch {
-            /*
-      observation cannot change the command result
-      */
-        }
+        recordCommandExecutionMetrics({
+            safeCommandId,
+            executionClass,
+            outcome: result.status,
+            durationMs: result.durationMs
+        });
         return result;
     } catch (error) {
         if (span) {
-            try {
-                span.setAttribute("autodev.command.outcome", "infrastructure_error");
-            } catch {
-                /*
-        ignore attribute failures
-        */
-            }
+            applyCommandFailureAttribute(span);
             attachOutcome(span, {
                 status: "error",
                 errorType: "infrastructure_error"
             });
         }
-        try {
-            const metricAttributes = {
-                "autodev.command.id": safeCommandId,
-                "autodev.command.class": executionClass,
-                "autodev.command.outcome": "infrastructure_error"
-            };
-            state.instruments?.commandExecutions.add(1, metricAttributes);
-            state.instruments?.commandDuration.record(Math.max(0, performance.now() - started), metricAttributes);
-        } catch {
-            /*
-      ignore metric failures
-      */
-        }
+        recordCommandExecutionMetrics({
+            safeCommandId,
+            executionClass,
+            outcome: "infrastructure_error",
+            durationMs: performance.now() - started
+        });
         throw error;
     } finally {
         if (isTrackedActive) {

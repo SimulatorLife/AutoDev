@@ -192,6 +192,37 @@ test("the same instant reads the same on the Usage trace and the Evaluations tra
     }
 });
 
+/**
+The lines in one file that format an instant themselves.
+*/
+function instantOffencesInFile(file: string, relative: string): string[] {
+    const source = readFileSync(file, "utf8");
+    const offenders: string[] = [];
+    for (const [index, line] of source.split("\n").entries()) {
+        const trimmed = line.trim();
+        // A comment quoting the old spelling is documentation of the rule.
+        if (trimmed.startsWith("//") || trimmed.startsWith("*")) continue;
+        if (isInstantOffence(trimmed)) offenders.push(`${relative}:${index + 1} ${trimmed}`);
+    }
+    return offenders;
+}
+
+/**
+Whether the line formats an instant itself instead of rendering it through
+the shared instant display.
+*/
+function isInstantOffence(trimmed: string): boolean {
+    return (
+        trimmed.includes("toLocaleDateString(") ||
+        trimmed.includes("toLocaleTimeString(") ||
+        trimmed.includes("Intl.DateTimeFormat(") ||
+        trimmed.includes("Intl.RelativeTimeFormat(") ||
+        /new Date\([^)]*\)\.toLocaleString\(/u.test(trimmed) ||
+        /function (?:format|split|instant)\w*(?:Instant|Timestamp)\w*\s*\(/u.test(trimmed) ||
+        /from "[./]*(?:components\/ui\/)?instant\.ts"/u.test(trimmed)
+    );
+}
+
 test("an instant has one owner, so no view can spell one of its own", () => {
     // A view that formats an instant itself is how the Console came to answer
     // "when did this happen" in seven spellings. Every timestamp renders through
@@ -212,21 +243,7 @@ test("an instant has one owner, so no view can spell one of its own", () => {
             const file = join(consoleRoot, directory, relative.toString());
             if (!file.endsWith(".ts") && !file.endsWith(".tsx")) continue;
             if (!statSync(file).isFile() || owners.has(file)) continue;
-            const source = readFileSync(file, "utf8");
-            source.split("\n").forEach((line, index) => {
-                const trimmed = line.trim();
-                // A comment quoting the old spelling is documentation of the rule.
-                if (trimmed.startsWith("//") || trimmed.startsWith("*")) return;
-                const offence =
-                    trimmed.includes("toLocaleDateString(") ||
-                    trimmed.includes("toLocaleTimeString(") ||
-                    trimmed.includes("Intl.DateTimeFormat(") ||
-                    trimmed.includes("Intl.RelativeTimeFormat(") ||
-                    /new Date\([^)]*\)\.toLocaleString\(/u.test(trimmed) ||
-                    /function (?:format|split|instant)\w*(?:Instant|Timestamp)\w*\s*\(/u.test(trimmed) ||
-                    /from "[./]*(?:components\/ui\/)?instant\.ts"/u.test(trimmed);
-                if (offence) offenders.push(`${relative.toString()}:${index + 1} ${trimmed}`);
-            });
+            offenders.push(...instantOffencesInFile(file, relative.toString()));
         }
     }
     assert.deepEqual(

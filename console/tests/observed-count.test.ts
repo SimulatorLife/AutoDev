@@ -163,9 +163,11 @@ function renderProviders(records: readonly ControlApiProviderRecord[]): string {
     );
 }
 
-function workspace(id: string): ControlApiWorkspaceRecord {
+const FIXTURE_WORKSPACE_ID = "SimulatorLife/FixtureGame";
+
+function workspace(): ControlApiWorkspaceRecord {
     return {
-        id,
+        id: FIXTURE_WORKSPACE_ID,
         baseBranch: "main",
         enabled: true,
         agentRoles: null,
@@ -226,11 +228,11 @@ function renderWorkspaces(workspaces: readonly ControlApiWorkspaceRecord[], appr
 One stat card's own markup, so an assertion about a card's value cannot be
 satisfied by a number somewhere else on the page.
 */
-function statCard(markup: string, title: string): string {
-    const start = markup.indexOf(`>${title}</dt>`);
-    assert.notEqual(start, -1, `the ${title} card must be rendered`);
+function statCard(markup: string): string {
+    const start = markup.indexOf(">Ready</dt>");
+    assert.notEqual(start, -1, "the Ready card must be rendered");
     const end = markup.indexOf("</dl>", start);
-    assert.notEqual(end, -1, `the ${title} card must be closed`);
+    assert.notEqual(end, -1, "the Ready card must be closed");
     return markup.slice(start, end);
 }
 
@@ -274,7 +276,7 @@ test("a provider whose health was never observed does not make the Ready count a
     // The row badge is honest about it...
     assert.match(markup, /data-status="not-observed"/u, "the provider whose health was never observed must read as not observed");
     // ...so the count above the table may not claim the other one is unready.
-    const card = statCard(markup, "Ready");
+    const card = statCard(markup);
     assert.match(card, /Not observed/u, "the Ready card must say its scope was not observed");
     assert.doesNotMatch(card, />1</u, "the Ready card must not count an unobserved provider as unready");
     assert.match(card, /Provider readiness was not observed/u);
@@ -283,14 +285,14 @@ test("a provider whose health was never observed does not make the Ready count a
 test("a provider set whose readiness was all observed still counts as a number", () => {
     const markup = renderProviders([provider("ready", readyHealth()), provider("also-ready", readyHealth())]);
 
-    const card = statCard(markup, "Ready");
+    const card = statCard(markup);
     assert.match(card, />2</u, "a fully observed scope keeps its count");
     assert.match(card, /of 2 providers/u);
     assert.doesNotMatch(card, /Not observed/u, "a fully observed scope must keep its count");
 });
 
 test("an unreadable workspace approval does not make the approved count a zero", () => {
-    const markup = renderWorkspaces([workspace("SimulatorLife/FixtureGame")], new Map([["SimulatorLife/FixtureGame", "unavailable"]]));
+    const markup = renderWorkspaces([workspace()], new Map([["SimulatorLife/FixtureGame", "unavailable"]]));
 
     assert.match(markup, /data-status="unavailable"/u, "the row badge must say the approval could not be read");
     assert.doesNotMatch(markup, /Active checkout approvals/u, "the card must not claim an approval count it could not read");
@@ -299,7 +301,7 @@ test("an unreadable workspace approval does not make the approved count a zero",
 
 test("a readable workspace approval still counts as a number", () => {
     const markup = renderWorkspaces(
-        [workspace("SimulatorLife/FixtureGame")],
+        [workspace()],
         new Map([["SimulatorLife/FixtureGame", activeApproval("SimulatorLife/FixtureGame")]])
     );
 

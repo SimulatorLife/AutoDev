@@ -42,7 +42,7 @@ function trimUtf8End(buffer: Buffer): Buffer {
     let end = buffer.length;
     if (end === 0) return buffer;
     let continuation = 0;
-    while (continuation < 3 && end - 1 - continuation >= 0 && (buffer[end - 1 - continuation]! & 0xc0) === 0x80) {
+    while (continuation < 3 && end - 1 >= continuation && (buffer[end - 1 - continuation]! & 0xc0) === 0x80) {
         continuation += 1;
     }
     const leadIndex = end - 1 - continuation;
@@ -210,6 +210,52 @@ function appendDiagnosticNotice(existing: string, notice: string): string {
     return combined.length <= OUTPUT_LIMIT_BYTES ? combined : `${combined.slice(0, OUTPUT_LIMIT_BYTES - notice.length - 4)}\n[${notice}]`;
 }
 
+/**
+The status a supervised command reports, given how its cleanup and launch
+ended.
+*/
+function commandResultStatus(input: {
+    readonly isCleanupFailed: boolean;
+    readonly termination: "cancelled" | "timed_out" | "output_limit" | null;
+    readonly isLaunchFailed: boolean;
+    readonly isLaunchReleased: boolean;
+    readonly isSandboxStartupFailure: boolean;
+    readonly exitCode: number | null;
+}): CommandResult["status"] {
+    if (input.isCleanupFailed) return "infrastructure_error";
+    if (input.termination === "output_limit") return "output_limit";
+    if (input.termination === "timed_out") return "timed_out";
+    if (input.termination === "cancelled") return "cancelled";
+    if (input.isLaunchFailed || !input.isLaunchReleased || input.isSandboxStartupFailure) return "startup_failure";
+    if (input.exitCode === 0) return "succeeded";
+    if (input.exitCode === null) return "infrastructure_error";
+    return "failed";
+}
+
+/**
+The stderr a supervised command reports, with the notice that explains why
+its output could not be trusted.
+*/
+function commandStderrNotice(
+    rawStderr: string,
+    input: {
+        readonly isCleanupFailed: boolean;
+        readonly termination: "cancelled" | "timed_out" | "output_limit" | null;
+        readonly isLaunchFailed: boolean;
+        readonly isLaunchReleased: boolean;
+        readonly isSandboxStartupFailure: boolean;
+    }
+): string {
+    if (input.isCleanupFailed) return appendDiagnosticNotice(rawStderr, "Command descendant cleanup could not be verified.");
+    if (input.isLaunchFailed || (!input.isLaunchReleased && input.termination === null)) {
+        return appendDiagnosticNotice(rawStderr, "Command launch gate could not establish executor ownership.");
+    }
+    if (input.isSandboxStartupFailure) {
+        return appendDiagnosticNotice(rawStderr, "Command executable or sandbox failed to start; check toolchain roots and sandbox confinement.");
+    }
+    return rawStderr;
+}
+
 async function executePreparedCommand(
     commandId: string,
     prepared: PreparedCommand,
@@ -270,24 +316,25 @@ async function executePreparedCommand(
             child.stdio[3]?.destroy();
             killUnsettledRoot();
         }
-        cleanup ??= (observer ? observer.stop() : Promise.resolve())
-            .then(() => (isLaunchReleased ? tree.terminate() : Promise.resolve()))
-            .catch(() => {
+        cleanup ??= (async () => {
+            try {
+                await (observer ? observer.stop() : Promise.resolve());
+                if (isLaunchReleased) await tree.terminate();
+            } catch {
                 isCleanupFailed = true;
                 // A failed host process inspection must not leave the root running.
                 killUnsettledRoot();
-            })
-            .then(() => {
-                settlementTimer = setTimeout(() => {
-                    isCleanupFailed = true;
-                    // Stop waiting on descriptors whose writers may have escaped
-                    // observation. Do not claim successful cleanup or release the lease.
-                    unsettled.resolve(undefined);
-                    killUnsettledRoot();
-                    child.stdout?.destroy();
-                    child.stderr?.destroy();
-                }, OUTPUT_SETTLEMENT_GRACE_MS);
-            });
+            }
+            settlementTimer = setTimeout(() => {
+                isCleanupFailed = true;
+                // Stop waiting on descriptors whose writers may have escaped
+                // observation. Do not claim successful cleanup or release the lease.
+                unsettled.resolve(undefined);
+                killUnsettledRoot();
+                child.stdout?.destroy();
+                child.stderr?.destroy();
+            }, OUTPUT_SETTLEMENT_GRACE_MS);
+        })();
         return cleanup;
     };
     const requestTermination = (reason: "cancelled" | "timed_out" | "output_limit"): void => {
@@ -404,21 +451,14 @@ async function executePreparedCommand(
         !isLaunchFailed &&
         isLaunchReleased &&
         isSandboxOrLauncherStartupFailure(prepared, result.exitCode, stdoutCollector.totalBytes, rawStderr);
-    const status: CommandResult["status"] = isCleanupFailed
-        ? "infrastructure_error"
-        : termination === "output_limit"
-          ? "output_limit"
-          : termination === "timed_out"
-            ? "timed_out"
-            : termination === "cancelled"
-              ? "cancelled"
-              : isLaunchFailed || !isLaunchReleased || isSandboxStartupFailure
-                ? "startup_failure"
-                : result.exitCode === 0
-                  ? "succeeded"
-                  : result.exitCode === null
-                    ? "infrastructure_error"
-                    : "failed";
+    const status = commandResultStatus({
+        exitCode: result.exitCode,
+        isCleanupFailed,
+        isLaunchFailed,
+        isLaunchReleased,
+        isSandboxStartupFailure,
+        termination
+    });
     const outputTruncated = stdoutCollector.truncated || stderrCollector.truncated;
     return {
         commandId,
@@ -426,14 +466,13 @@ async function executePreparedCommand(
         exitCode: isSandboxStartupFailure ? null : (result.exitCode ?? null),
         durationMs: Math.round(performance.now() - started),
         stdout: stdoutCollector.toString().slice(0, OUTPUT_LIMIT_BYTES),
-        stderr: (isCleanupFailed
-            ? appendDiagnosticNotice(rawStderr, "Command descendant cleanup could not be verified.")
-            : isLaunchFailed || (!isLaunchReleased && termination === null)
-              ? appendDiagnosticNotice(rawStderr, "Command launch gate could not establish executor ownership.")
-              : isSandboxStartupFailure
-                ? appendDiagnosticNotice(rawStderr, "Command executable or sandbox failed to start; check toolchain roots and sandbox confinement.")
-                : rawStderr
-        ).slice(0, OUTPUT_LIMIT_BYTES),
+        stderr: commandStderrNotice(rawStderr, {
+            isCleanupFailed,
+            isLaunchFailed,
+            isLaunchReleased,
+            isSandboxStartupFailure,
+            termination
+        }).slice(0, OUTPUT_LIMIT_BYTES),
         outputTruncated
     };
 }

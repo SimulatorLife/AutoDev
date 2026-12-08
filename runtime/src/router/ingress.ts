@@ -458,7 +458,7 @@ export class RouterIngress {
         upstreamHeaders: IncomingHttpHeaders,
         statusCode: number,
         pathname: string
-    ): SessionAffinityFailure | undefined {
+    ): SessionAffinityFailure | null {
         const responseKeys: string[] = [];
         const autodevId = headerValue(upstreamHeaders, "x-autodev-session-id");
         if (autodevId) {
@@ -484,6 +484,69 @@ export class RouterIngress {
             }
         } catch {
             return SESSION_AFFINITY_UNAVAILABLE;
+        }
+        return null;
+    }
+
+    /**
+  Whether a lost coordinator's durable journal still proves that it can own
+  the session it is restoring.
+  */
+    private canRestoreXacpxJournal(input: {
+        readonly workspace: string | undefined;
+        readonly checkpointAvailable: boolean;
+        readonly checkpointVersion: number;
+    }): boolean {
+        return Boolean(
+            input.workspace &&
+            input.checkpointAvailable &&
+            (this.active?.endpoint.xacpxJournalVersion ?? 0) >= input.checkpointVersion &&
+            this.active?.state === "active"
+        );
+    }
+
+    /**
+  The generation a lost XACPX coordinator claims as its successor.
+
+  A journal outlives both a closed affinity claim and a lost generation, so
+  the successor is claimed only while the coordinator's own evidence still
+  proves that it owned the coordinator.
+  */
+    private restoreXacpxGeneration(input: {
+        readonly generation: Generation | SessionAffinityFailure | null;
+        readonly key: string | null;
+        readonly workspace: string | undefined;
+        readonly isJournalExists: boolean;
+        readonly canRestoreJournal: boolean;
+    }): Generation | SessionAffinityFailure | null {
+        if (input.generation !== SESSION_GENERATION_LOST) return input.generation;
+        if (!input.key || !input.workspace) return input.generation;
+        const hasEvidence = input.isJournalExists
+            ? input.canRestoreJournal
+            : this.sessionHistory?.isIdleXacpx(input.key, input.workspace);
+        if (!hasEvidence) return input.generation;
+        const active = this.active;
+        if (!active || active.state !== "active") return input.generation;
+        this.sessionGenerations.set(input.key, active.endpoint.id);
+        active.sessions.add(input.key);
+        return active;
+    }
+
+    /**
+  Record or invalidate the idle evidence for a claimed XACPX session.
+  */
+    private updateIdleXacpxEvidence(input: {
+        readonly key: string;
+        readonly history: SessionAffinityHistory;
+        readonly newlyClaimed: boolean | undefined;
+        readonly workspace: string | undefined;
+        readonly isJournalExists: boolean;
+        readonly readOnly: boolean;
+    }): void {
+        if (input.newlyClaimed && input.workspace && !input.isJournalExists) {
+            input.history.markIdleXacpx(input.key, input.workspace);
+        } else if (input.newlyClaimed || (!input.readOnly && (!input.workspace || !input.history.isIdleXacpx(input.key, input.workspace)))) {
+            input.history.invalidateIdleXacpx(input.key);
         }
     }
 
@@ -658,10 +721,10 @@ export class RouterIngress {
                 });
                 throw new Error(`Router generation ${endpoint.id} is not ready`);
             }
-            let resolveRetired!: () => void;
-            const retired = new Promise<void>((resolve) => {
-                resolveRetired = resolve;
-            });
+            const { promise: retired, resolve: resolveRetiredPromise } = Promise.withResolvers<undefined>();
+            const resolveRetired = (): void => {
+                resolveRetiredPromise(undefined);
+            };
             const previous = this.active;
             commit?.(previous?.endpoint.id ?? null);
             const generation: Generation = {
@@ -738,9 +801,9 @@ export class RouterIngress {
         }
     }
 
-    async probeGenerationReadiness(generationId: string, timeoutMs?: number): Promise<boolean> {
+    probeGenerationReadiness(generationId: string, timeoutMs?: number): Promise<boolean> {
         const generation = this.generations.get(generationId);
-        if (!generation || generation.state !== "active") return false;
+        if (!generation || generation.state !== "active") return Promise.resolve(false);
         return this.probeReadiness(generation.endpoint, timeoutMs ?? this.healthProbeTimeoutMs);
     }
 
@@ -785,12 +848,11 @@ export class RouterIngress {
                 return null;
             }
             const isJournalExists = request?.journalExists === true;
-            const canRestoreJournal = Boolean(
-                workspace &&
-                request?.checkpointAvailable === true &&
-                (this.active?.endpoint.xacpxJournalVersion ?? 0) >= (request.checkpointVersion ?? 1) &&
-                this.active?.state === "active"
-            );
+            const canRestoreJournal = this.canRestoreXacpxJournal({
+                workspace,
+                checkpointAvailable: request?.checkpointAvailable === true,
+                checkpointVersion: request?.checkpointVersion ?? 1
+            });
             // A journal outlives both a closed affinity claim and a lost generation.
             // Require verified registration before claiming a successor. An older
             // empty-session marker cannot authorize a journal that is still leased,
@@ -800,26 +862,24 @@ export class RouterIngress {
                 if (!canRestoreJournal) return SESSION_GENERATION_LOST;
             }
             const newlyClaimed = key !== null && history && !history.has(key) && !this.sessionGenerations.has(key);
-            let generation = this.resolveTargetGeneration(key ? { key, endsSession: isClosingSession } : null);
-            if (
-                generation === SESSION_GENERATION_LOST &&
-                key &&
-                workspace &&
-                (isJournalExists ? canRestoreJournal : history?.isIdleXacpx(key, workspace)) &&
-                this.active?.state === "active"
-            ) {
-                generation = this.active;
-                this.sessionGenerations.set(key, generation.endpoint.id);
-                generation.sessions.add(key);
-            }
+            const generation = this.restoreXacpxGeneration({
+                generation: this.resolveTargetGeneration(key ? { key, endsSession: isClosingSession } : null),
+                key,
+                workspace,
+                isJournalExists,
+                canRestoreJournal
+            });
             if (generation === null || typeof generation === "symbol") return generation;
             if (isJournalExists && ![1, 2].includes(generation.endpoint.xacpxJournalVersion ?? 0)) return SESSION_AFFINITY_UNAVAILABLE;
             if (key && history) {
-                if (newlyClaimed && workspace && !isJournalExists) {
-                    history.markIdleXacpx(key, workspace);
-                } else if (newlyClaimed || (!request?.readOnly && (!workspace || !history.isIdleXacpx(key, workspace)))) {
-                    history.invalidateIdleXacpx(key);
-                }
+                this.updateIdleXacpxEvidence({
+                    key,
+                    history,
+                    newlyClaimed,
+                    workspace,
+                    isJournalExists,
+                    readOnly: request?.readOnly === true
+                });
             }
             return this.admitRequest(generation);
         } catch {

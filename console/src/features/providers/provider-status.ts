@@ -285,17 +285,13 @@ export function CredentialBadge({ credential }: { readonly credential: ControlAp
             label: "Not required"
         });
     }
-    return credential.configured
-        ? React.createElement(StatusBadge, {
-              status: "valid",
-              label: "Configured"
-          })
-        : React.createElement(StatusBadge, {
-              status: "invalid",
-              label: `Missing ${credential.envKey}`,
-              // An environment key is longer than most columns are wide, so the badge
-              // ellipsizes. The full key stays reachable on hover instead of being
-              // silently shortened to an identifier that no longer exists.
-              title: `Missing ${credential.envKey}`
-          });
+    const missingLabel = `Missing ${credential.envKey}`;
+    return React.createElement(StatusBadge, {
+        status: credential.configured ? "valid" : "invalid",
+        label: credential.configured ? "Configured" : missingLabel,
+        // An environment key is longer than most columns are wide, so the badge
+        // ellipsizes. The full key stays reachable on hover instead of being
+        // silently shortened to an identifier that no longer exists.
+        title: credential.configured ? undefined : missingLabel
+    });
 }

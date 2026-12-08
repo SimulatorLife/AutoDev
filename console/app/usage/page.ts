@@ -1,4 +1,5 @@
 import {
+    type CanonicalNavSection,
     type ChatgptConversationReference,
     type ChatgptGoalOperatorView,
     type DelegatedTaskEvidence,
@@ -290,7 +291,18 @@ function usageDetailBreadcrumbs(
     const threadId = sessionId && state.tab === "threads" ? state.threadId : undefined;
     // Avoid echoing arbitrary malformed query values in the header.
     const span = spanId && SPAN_ID_PATTERN.test(spanId) ? spanId : undefined;
-    if (!sessionId && !span) return undefined;
+    return sessionId || span ? usageDetailTrail(sessionId, threadId, span, state) : undefined;
+}
+
+/**
+The trail the operator walked into a session or a span.
+*/
+function usageDetailTrail(
+    sessionId: string | null,
+    threadId: string | undefined,
+    span: string | undefined,
+    state: ReturnType<typeof usageViewStateFromSearchParameters>
+): BreadcrumbsProperties["items"] {
     const trail: [BreadcrumbsProperties["items"][number], ...BreadcrumbsProperties["items"][number][]] = [{ label: "Usage", href: "/usage" }];
     if (sessionId) {
         trail.push({
@@ -537,152 +549,164 @@ function renderExecutionScope(scope: ExecutionScope, selection: UsageFilterSelec
     );
 }
 
-export default async function UsagePage({ searchParams }: UsagePageProperties): Promise<React.JSX.Element> {
-    const { section, config } = readNodeContext("/usage");
-    const parameters = await searchParams;
-    const state = usageViewStateFromSearchParameters(parameters);
-    const isTypedLookup = parameters.lookup === "1";
-    const rawTask = parameters.taskId;
-    const rawGoal = parameters.goalId;
-    const explicitTask = typeof rawTask === "string" ? exactTaskId(rawTask) : null;
-    const explicitGoal = typeof rawGoal === "string" ? exactGoalId(rawGoal) : null;
-    if (
-        (rawTask !== undefined || rawGoal !== undefined) &&
-        (state.rawSessionId || (rawTask !== undefined && rawGoal !== undefined) || (!explicitTask && !explicitGoal))
-    ) {
-        return React.createElement(ConsolePageShell, { section }, lookupNotice("Invalid or conflicting Usage lookup parameters."));
-    }
-    const taskId = explicitTask ?? (isTypedLookup ? exactTaskId(state.rawSessionId) : null);
-    if (taskId) {
-        const scope = { kind: "task", id: taskId } as const;
-        return renderExecutionScope(scope, state.selection, await executionDetail(scope, state, config));
-    }
-    if (explicitGoal) {
-        const scope = { kind: "goal", id: explicitGoal } as const;
-        return renderExecutionScope(scope, state.selection, await executionDetail(scope, state, config));
-    }
-    const typedGoal = isTypedLookup ? exactGoalId(state.rawSessionId) : null;
-    const goalLookup = typedGoal ? await readGoalLookup(typedGoal, config) : undefined;
-    if (typedGoal && goalLookup && goalLookup.kind !== "missing" && goalLookup.kind !== "unavailable") {
-        const scope = { kind: "goal", id: typedGoal } as const;
-        const sessionHref = usageSessionHref(sessionViewState(state, typedGoal), { tab: "overview" });
-        return renderExecutionScope(
-            scope,
-            state.selection,
-            React.createElement(
-                React.Fragment,
-                null,
-                React.createElement(NavigationLink, { href: sessionHref, className: ACTION_LINK_CLASS }, "Look up as session"),
-                await executionDetail(scope, state, config, goalLookup)
-            )
-        );
-    }
+/**
+The typed goal's own scope, with the session it can also be read as.
+*/
+async function renderTypedGoalScope(
+    section: CanonicalNavSection,
+    state: ReturnType<typeof usageViewStateFromSearchParameters>,
+    typedGoal: string,
+    goalLookup: GoalLookup & { readonly kind: "found" },
+    config: ControlApiConfig | null
+): Promise<React.JSX.Element> {
+    const scope = { kind: "goal", id: typedGoal } as const;
+    const sessionHref = usageSessionHref(sessionViewState(state, typedGoal), { tab: "overview" });
+    return renderExecutionScope(
+        scope,
+        state.selection,
+        React.createElement(
+            React.Fragment,
+            null,
+            React.createElement(NavigationLink, { href: sessionHref, className: ACTION_LINK_CLASS }, "Look up as session"),
+            await executionDetail(scope, state, config, goalLookup)
+        )
+    );
+}
 
-    // A session id in the top bar scopes the whole page to one session. The
-    // fleet-wide telemetry query is not run at all in that case: it answers a
-    // different question, and running it would put a fleet total beside a
-    // session's own evidence.
-    if (state.rawSessionId.length > 0) {
-        const scope = await resolveSessionScope(state, config ?? null);
-        const view = await renderSessionScopedPage(parameters, state, scope);
-        const sessionId =
-            "message" in scope
-                ? (state.sessionId ?? (state.chatgptReference?.kind === "conversation" ? state.chatgptReference.uuid : null))
-                : scope.sessionId;
-        const spanId = selectedUsageSpanId(parameters);
-        const breadcrumbs = usageDetailBreadcrumbs(sessionId, state, spanId);
+/**
+The page scoped to one session.
+
+A session id in the top bar scopes the whole page to one session. The
+fleet-wide telemetry query is not run at all in that case: it answers a
+different question, and running it would put a fleet total beside a
+session's own evidence.
+*/
+async function renderSessionScopedUsagePage(
+    section: CanonicalNavSection,
+    state: ReturnType<typeof usageViewStateFromSearchParameters>,
+    parameters: UsageSearchParameters,
+    goalLookup: GoalLookup | undefined,
+    config: ControlApiConfig | null
+): Promise<React.JSX.Element> {
+    const scope = await resolveSessionScope(state, config ?? null);
+    const view = await renderSessionScopedPage(parameters, state, scope);
+    const sessionId =
+        "message" in scope
+            ? (state.sessionId ?? (state.chatgptReference?.kind === "conversation" ? state.chatgptReference.uuid : null))
+            : scope.sessionId;
+    const spanId = selectedUsageSpanId(parameters);
+    const breadcrumbs = usageDetailBreadcrumbs(sessionId, state, spanId);
+    return React.createElement(
+        ConsolePageShell,
+        { section, breadcrumbs },
+        goalLookup?.kind === "unavailable" ? lookupNotice("Goal lookup unavailable; showing session lookup.") : null,
+        view
+    );
+}
+
+/**
+The live-session page.
+
+The live scope has no interval, so it is served by the Runtime's read-only
+control-plane projection rather than by a Usage telemetry query. Asking OpenLIT
+for it would request a window that does not exist.
+*/
+async function renderLiveUsagePage(
+    section: CanonicalNavSection,
+    selection: UsageFilterSelection,
+    queryString: string,
+    config: ControlApiConfig | null
+): Promise<React.JSX.Element> {
+    const [live, mcpRuntimeResult] = await Promise.all([
+        loadUsageActiveSessions(config ?? null),
+        config ? fetchMcpRuntime(config) : Promise.resolve(null)
+    ]);
+    const liveObservedAt = new Date().toISOString();
+    if (live.kind === NOT_CONFIGURED) {
         return React.createElement(
             ConsolePageShell,
-            { section, breadcrumbs },
-            goalLookup?.kind === "unavailable" ? lookupNotice("Goal lookup unavailable; showing session lookup.") : null,
-            view
-        );
-    }
-
-    // The live-session scope has no interval, so it is served by the Runtime's
-    // read-only control-plane projection rather than by a Usage telemetry query.
-    // Asking OpenLIT for it would request a window that does not exist.
-    const selection: UsageFilterSelection = state.selection;
-    const queryString = selectionQueryString(selection);
-    if (!isHistoricalUsageSelection(selection)) {
-        const [live, mcpRuntimeResult] = await Promise.all([
-            loadUsageActiveSessions(config ?? null),
-            config ? fetchMcpRuntime(config) : Promise.resolve(null)
-        ]);
-        const liveObservedAt = new Date().toISOString();
-        if (live.kind === NOT_CONFIGURED) {
-            return React.createElement(
-                ConsolePageShell,
-                { section },
-                React.createElement(ResourceUnavailable, {
-                    title: "Control API credential is not configured",
-                    code: live.code,
-                    message: "Set AUTODEV_CONTROL_API_TOKEN in the Next.js server environment to read live session state.",
-                    hint: "Active sessions come from the Runtime's read-only /control/runtime projection."
-                }),
-                React.createElement(UsageView, {
-                    selection,
-                    freshness: {
-                        scope: ACTIVE_SESSIONS_REFRESH_SCOPE,
-                        queryString,
-                        initialObservedAt: liveObservedAt,
-                        initialLastSuccessAt: null,
-                        snapshot: "unavailable"
-                    }
-                })
-            );
-        }
-        if (live.kind === "unavailable") {
-            return React.createElement(
-                ConsolePageShell,
-                { section },
-                React.createElement(ResourceUnavailable, {
-                    title: "Live session state could not be read",
-                    code: live.code,
-                    message: live.message,
-                    hint: "An unavailable read is not an idle Runtime; no session count is shown until the Runtime reports one."
-                }),
-                React.createElement(UsageView, {
-                    selection,
-                    freshness: {
-                        scope: ACTIVE_SESSIONS_REFRESH_SCOPE,
-                        queryString,
-                        initialObservedAt: liveObservedAt,
-                        initialLastSuccessAt: null,
-                        snapshot: "unavailable"
-                    }
-                })
-            );
-        }
-        return React.createElement(
-            ConsolePageShell,
-            {
-                section
-            },
+            { section },
+            React.createElement(ResourceUnavailable, {
+                title: "Control API credential is not configured",
+                code: live.code,
+                message: "Set AUTODEV_CONTROL_API_TOKEN in the Next.js server environment to read live session state.",
+                hint: "Active sessions come from the Runtime's read-only /control/runtime projection."
+            }),
             React.createElement(UsageView, {
                 selection,
-                activeSessions: live.activeSessions,
-                activeMcpRuntime: mcpRuntimeResult?.kind === "ok" ? mcpRuntimeResult.data : null,
                 freshness: {
                     scope: ACTIVE_SESSIONS_REFRESH_SCOPE,
                     queryString,
                     initialObservedAt: liveObservedAt,
-                    initialLastSuccessAt: liveObservedAt,
-                    snapshot: "observed"
+                    initialLastSuccessAt: null,
+                    snapshot: "unavailable"
                 }
             })
         );
     }
+    if (live.kind === "unavailable") {
+        return React.createElement(
+            ConsolePageShell,
+            { section },
+            React.createElement(ResourceUnavailable, {
+                title: "Live session state could not be read",
+                code: live.code,
+                message: live.message,
+                hint: "An unavailable read is not an idle Runtime; no session count is shown until the Runtime reports one."
+            }),
+            React.createElement(UsageView, {
+                selection,
+                freshness: {
+                    scope: ACTIVE_SESSIONS_REFRESH_SCOPE,
+                    queryString,
+                    initialObservedAt: liveObservedAt,
+                    initialLastSuccessAt: null,
+                    snapshot: "unavailable"
+                }
+            })
+        );
+    }
+    return React.createElement(
+        ConsolePageShell,
+        {
+            section
+        },
+        React.createElement(UsageView, {
+            selection,
+            activeSessions: live.activeSessions,
+            activeMcpRuntime: mcpRuntimeResult?.kind === "ok" ? mcpRuntimeResult.data : null,
+            freshness: {
+                scope: ACTIVE_SESSIONS_REFRESH_SCOPE,
+                queryString,
+                initialObservedAt: liveObservedAt,
+                initialLastSuccessAt: liveObservedAt,
+                snapshot: "observed"
+            }
+        })
+    );
+}
 
+/**
+The historical telemetry page.
+
+The historical telemetry is never awaited here. A cold read costs the
+telemetry store's whole fan-out -- six seconds to over two minutes -- and a
+navigation that waited for it would hold the address bar for all of it. The
+page renders the cached answer when there is one; otherwise it starts the
+read and renders the pending state, and the freshness bar reads `/api/usage`
+in the browser and refreshes the page when the read answers, which then finds
+it in the cache.
+*/
+async function renderHistoricalUsagePage(
+    section: CanonicalNavSection,
+    state: ReturnType<typeof usageViewStateFromSearchParameters>,
+    selection: UsageFilterSelection,
+    queryString: string,
+    parameters: UsageSearchParameters,
+    config: ControlApiConfig | null
+): Promise<React.JSX.Element> {
     const selectedSpanId = selectedUsageSpanId(parameters);
     const breadcrumbs = usageDetailBreadcrumbs(null, state, selectedSpanId);
-    // The historical telemetry is never awaited here. A cold read costs the
-    // telemetry store's whole fan-out -- six seconds to over two minutes --
-    // and a navigation that waited for it would hold the address bar for all
-    // of it. The page renders the cached answer when there is one; otherwise
-    // it starts the read and renders the pending state, and the freshness bar
-    // reads `/api/usage` in the browser and refreshes the page when the read
-    // answers, which then finds it in the cache.
     const snapshot = peekUsageTelemetry(selection);
     const [traceResult, fleetView, mcpInventory, changeAttribution] = await Promise.all([
         selectedSpanId === undefined ? Promise.resolve(undefined) : loadOpenLITTrace(selectedSpanId),
@@ -722,6 +746,45 @@ export default async function UsagePage({ searchParams }: UsagePageProperties): 
     );
 }
 
+export default async function UsagePage({ searchParams }: UsagePageProperties): Promise<React.JSX.Element> {
+    const { section, config } = readNodeContext("/usage");
+    const parameters = await searchParams;
+    const state = usageViewStateFromSearchParameters(parameters);
+    const isTypedLookup = parameters.lookup === "1";
+    const rawTask = parameters.taskId;
+    const rawGoal = parameters.goalId;
+    const explicitTask = typeof rawTask === "string" ? exactTaskId(rawTask) : null;
+    const explicitGoal = typeof rawGoal === "string" ? exactGoalId(rawGoal) : null;
+    if (
+        (rawTask !== undefined || rawGoal !== undefined) &&
+        (state.rawSessionId || (rawTask !== undefined && rawGoal !== undefined) || (!explicitTask && !explicitGoal))
+    ) {
+        return React.createElement(ConsolePageShell, { section }, lookupNotice("Invalid or conflicting Usage lookup parameters."));
+    }
+    const taskId = explicitTask ?? (isTypedLookup ? exactTaskId(state.rawSessionId) : null);
+    if (taskId) {
+        const scope = { kind: "task", id: taskId } as const;
+        return renderExecutionScope(scope, state.selection, await executionDetail(scope, state, config));
+    }
+    if (explicitGoal) {
+        const scope = { kind: "goal", id: explicitGoal } as const;
+        return renderExecutionScope(scope, state.selection, await executionDetail(scope, state, config));
+    }
+    const typedGoal = isTypedLookup ? exactGoalId(state.rawSessionId) : null;
+    const goalLookup = typedGoal ? await readGoalLookup(typedGoal, config) : undefined;
+    if (typedGoal && goalLookup && goalLookup.kind !== "missing" && goalLookup.kind !== "unavailable") {
+        return renderTypedGoalScope(section, state, typedGoal, goalLookup, config);
+    }
+    if (state.rawSessionId.length > 0) {
+        return renderSessionScopedUsagePage(section, state, parameters, goalLookup, config);
+    }
+    const selection: UsageFilterSelection = state.selection;
+    const queryString = selectionQueryString(selection);
+    if (!isHistoricalUsageSelection(selection)) {
+        return renderLiveUsagePage(section, selection, queryString, config);
+    }
+    return renderHistoricalUsagePage(section, state, selection, queryString, parameters, config);
+}
 /**
 MCP server inventory and Runtime usage observations for the Usage page.
 

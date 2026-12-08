@@ -25,7 +25,7 @@ const defaultRepositoryBackend: RepositoryCommandBackend = {
 
 export function dispatchRepositoryCommand(
     subcommand: string,
-    arguments_: readonly string[] = [],
+    arguments_: readonly string[],
     backend: RepositoryCommandBackend = defaultRepositoryBackend
 ): number {
     // One arm, so a `switch` would only trip `sonarjs/no-small-switch`; the

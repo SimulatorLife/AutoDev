@@ -244,7 +244,7 @@ export async function captureCliVersion(
         // existing combined bound when a CLI splits its output across both.
         subprocess.all?.on("data", (chunk: Uint8Array) => {
             outputBytes += chunk.length;
-            if (isExceededOutputBound || !(outputBytes > MAX_VERSION_OUTPUT_BYTES)) {
+            if (isExceededOutputBound || outputBytes <= MAX_VERSION_OUTPUT_BYTES) {
                 return;
             }
 
@@ -480,9 +480,13 @@ export class ProviderCliVersionService {
     refresh(): Promise<void> {
         if (this.stopped) return Promise.resolve();
         if (this.refreshInFlight) return this.refreshInFlight;
-        this.refreshInFlight = this.readAll().finally(() => {
-            this.refreshInFlight = null;
-        });
+        this.refreshInFlight = (async () => {
+            try {
+                await this.readAll();
+            } finally {
+                this.refreshInFlight = null;
+            }
+        })();
         return this.refreshInFlight;
     }
 }

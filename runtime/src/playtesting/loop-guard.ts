@@ -55,10 +55,10 @@ export class PlaytestLoopGuard {
     constructor(goal: string, options: PlaytestLoopGuardOptions = {}) {
         if (!goal.trim()) throw new TypeError("Loop-guard goal is required.");
         const window = options.window ?? 6;
-        const maxRepeats = options.maxRepeats ?? 3;
         if (!Number.isSafeInteger(window) || window < 1 || window > 1024) {
             throw new RangeError("Loop-guard window must be an integer from 1 to 1024.");
         }
+        const maxRepeats = options.maxRepeats ?? 3;
         if (!Number.isSafeInteger(maxRepeats) || maxRepeats < 2 || maxRepeats > window) {
             throw new RangeError("Loop-guard maxRepeats must be between 2 and its window size.");
         }

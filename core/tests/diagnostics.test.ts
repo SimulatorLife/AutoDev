@@ -205,12 +205,14 @@ function threadEfficiency(): SessionThreadEfficiency {
 /**
 A report whose one thread carries efficiency evidence.
 */
-function measuredReport(
-    prompt: Partial<SessionThreadEfficiency["prompt"]> = {},
-    aggregateOverrides: Partial<SessionDiagnosticsAggregates> = {}
-): SessionDiagnosticsReport {
+function measuredReport(options: {
+    readonly prompt?: Partial<SessionThreadEfficiency["prompt"]>;
+    readonly aggregateOverrides?: Partial<SessionDiagnosticsAggregates>;
+} = {}): SessionDiagnosticsReport {
     const base = report();
     const efficiency = threadEfficiency();
+    const prompt = options.prompt ?? {};
+    const aggregateOverrides = options.aggregateOverrides ?? {};
     return {
         ...base,
         threads: [
@@ -392,40 +394,39 @@ test("the diagnostics report validator accepts a report and rejects a broken one
 test("the prompt measurements validate characters, tokens and skill read counts", () => {
     assert.equal(isSessionDiagnosticsReport(measuredReport()), true);
     assert.equal(
-        isSessionDiagnosticsReport(measuredReport({ initialDeveloperTokens: 512 }, { maxInitialDeveloperTokens: 512 })),
+        isSessionDiagnosticsReport(measuredReport({ prompt: { initialDeveloperTokens: 512 }, aggregateOverrides: { maxInitialDeveloperTokens: 512 } })),
         true,
         "a token count is accepted when a tokenizer measured it"
     );
 
     const rejected: Record<string, SessionDiagnosticsReport | unknown> = {
         "missing chars": withoutPromptChars(),
-        "negative tokens": measuredReport({ initialDeveloperTokens: -1 }),
-        "fractional chars": measuredReport({ initialDeveloperChars: 1.5 }),
+        "negative tokens": measuredReport({ prompt: { initialDeveloperTokens: -1 } }),
+        "fractional chars": measuredReport({ prompt: { initialDeveloperChars: 1.5 } }),
         "string tokens": measuredReport({
-            initialDeveloperTokens: "512" as unknown as number
+            prompt: { initialDeveloperTokens: "512" as unknown as number }
         }),
         "count for an unread skill": measuredReport({
-            skillReadCounts: { "bug-fix": 3, kiss: 1, dry: 1 }
+            prompt: { skillReadCounts: { "bug-fix": 3, kiss: 1, dry: 1 } }
         }),
         "read skill without a count": measuredReport({
-            skillReadCounts: { "bug-fix": 3 }
+            prompt: { skillReadCounts: { "bug-fix": 3 } }
         }),
         "zero count": measuredReport({
-            skillReadCounts: { "bug-fix": 0, kiss: 1 }
+            prompt: { skillReadCounts: { "bug-fix": 0, kiss: 1 } }
         }),
         "fractional count": measuredReport({
-            skillReadCounts: { "bug-fix": 1.5, kiss: 1 }
+            prompt: { skillReadCounts: { "bug-fix": 1.5, kiss: 1 } }
         }),
         "duplicate skill": measuredReport({
-            skillsRead: ["kiss", "kiss"],
-            skillReadCounts: { kiss: 2 }
+            prompt: { skillsRead: ["kiss", "kiss"], skillReadCounts: { kiss: 2 } }
         }),
-        "aggregate unique mismatch": measuredReport({}, { uniqueSkillsRead: 3 }),
+        "aggregate unique mismatch": measuredReport({ aggregateOverrides: { uniqueSkillsRead: 3 } }),
         "aggregate missing counts": {
             ...measuredReport(),
             aggregates: { ...measuredReport().aggregates, skillReadCounts: undefined }
         },
-        "aggregate string tokens": measuredReport({}, { maxInitialDeveloperTokens: "1" as unknown as number })
+        "aggregate string tokens": measuredReport({ aggregateOverrides: { maxInitialDeveloperTokens: "1" as unknown as number } })
     };
     for (const [name, payload] of Object.entries(rejected)) assert.equal(isSessionDiagnosticsReport(payload), false, name);
 });
@@ -440,7 +441,7 @@ test("the efficiency text shows prompt characters, unknown tokens and repeated s
     assert.match(text, /prompt dev=2\.0 KB\/2000 chars\/\? tokens /u);
     assert.match(text, /read=2 \[bug-fix×3, kiss\]/u);
 
-    const tokenized = renderSessionDiagnosticsReport(measuredReport({ initialDeveloperTokens: 512 }, { maxInitialDeveloperTokens: 512 }), {
+    const tokenized = renderSessionDiagnosticsReport(measuredReport({ prompt: { initialDeveloperTokens: 512 }, aggregateOverrides: { maxInitialDeveloperTokens: 512 } }), {
         failures: false,
         efficiency: true,
         items: false,

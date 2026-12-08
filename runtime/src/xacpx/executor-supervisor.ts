@@ -332,23 +332,7 @@ export async function startExecutor(
             });
         }
     } catch (error) {
-        if (isGateReleased) {
-            await close();
-        } else {
-            // No launch message was sent. Closing the private channel prevents
-            // the gate from executing the provider. Reap the gate itself.
-            child.stdio[3]?.destroy();
-            if (!isRootExited) child.kill("SIGKILL");
-            if (!isRootExited) {
-                try {
-                    await once(child, "exit", { signal: AbortSignal.timeout(5000) });
-                } catch {
-                    if (!isRootExited) throw new ExecutorCleanupFailure("root_exit_timeout");
-                }
-            }
-            child.stdout?.destroy();
-            child.stderr?.destroy();
-        }
+        await abortExecutorStartup(child, isGateReleased, isRootExited, close);
         throw new ExecutorStartFailure("ACP executor did not complete startup.", {
             cause: error
         });
@@ -359,6 +343,31 @@ export async function startExecutor(
         exited: exited.promise,
         isAlive: () => !isRootExited && !cleanup
     };
+}
+
+/**
+Tear down a launch that did not complete. When the gate was already released the
+executor is closed the ordinary way; otherwise the gated process is reaped
+without it ever receiving a launch message.
+*/
+async function abortExecutorStartup(child: ChildProcess, isGateReleased: boolean, isRootExited: boolean, close: () => Promise<void>): Promise<void> {
+    if (isGateReleased) {
+        await close();
+        return;
+    }
+    // No launch message was sent. Closing the private channel prevents
+    // the gate from executing the provider. Reap the gate itself.
+    child.stdio[3]?.destroy();
+    if (!isRootExited) child.kill("SIGKILL");
+    if (!isRootExited) {
+        try {
+            await once(child, "exit", { signal: AbortSignal.timeout(5000) });
+        } catch {
+            if (!isRootExited) throw new ExecutorCleanupFailure("root_exit_timeout");
+        }
+    }
+    child.stdout?.destroy();
+    child.stderr?.destroy();
 }
 
 function supervise(): void {
@@ -414,15 +423,18 @@ function supervise(): void {
             isStarted = true; // permanently close the launch gate
             finish();
         } else if (executor) {
-            settlement ??= executor.close().then(
-                () => finish(),
-                (error: unknown) =>
+            settlement ??= (async () => {
+                try {
+                    await executor.close();
+                    finish();
+                } catch (error) {
                     finish(
                         error instanceof ExecutorCleanupFailure
                             ? (ACP_EXECUTOR_FAILURE_REASONS.find((reason) => reason === error.reason) ?? "termination_failed")
                             : "termination_failed"
-                    )
-            );
+                    );
+                }
+            })();
         }
     };
     const startup = setTimeout(stop, 10_000);

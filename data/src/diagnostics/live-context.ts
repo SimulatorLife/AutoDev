@@ -118,13 +118,11 @@ function services(): SessionLiveReport["services"] {
         .flatMap((line) => {
             const match = SERVICE_PROCESS_REGEX.exec(line);
             return match
-                ? [
-                      {
-                          pid: match[1]!,
-                          started: new Date(match[2]!).toISOString(),
-                          script: match[3]!
-                      }
-                  ]
+                ? {
+                      pid: match[1]!,
+                      started: new Date(match[2]!).toISOString(),
+                      script: match[3]!
+                  }
                 : [];
         });
 }
@@ -380,12 +378,10 @@ export async function collectLiveDiagnostics(options: LiveDiagnosticsOptions): P
             const modified = statSync(file).mtimeMs;
             if (modified < cutoff || !hasOpenTurn(file)) return [];
             const meta = readHeadMeta(file);
-            return [
-                {
-                    id: typeof meta?.id === "string" ? meta.id : file,
-                    modified: new Date(modified).toISOString()
-                }
-            ];
+            return {
+                id: typeof meta?.id === "string" ? meta.id : file,
+                modified: new Date(modified).toISOString()
+            };
         });
     return {
         live: {

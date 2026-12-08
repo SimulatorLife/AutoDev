@@ -14,6 +14,7 @@ import type { OverviewData, OverviewFailures, OverviewLiveActivity, OverviewProv
 const h = React.createElement;
 
 const FACT_GRID_CLASS = "grid list-none grid-cols-1 gap-3 p-0 m-0 sm:grid-cols-3 xl:grid-cols-6";
+const WARNING_CLASS = "text-sm text-warning";
 
 /**
 An observed count, or the unobserved label: never a defaulted zero.
@@ -43,7 +44,7 @@ function sourceNotice(read: Exclude<OverviewRead<unknown>, { readonly status: "o
     return h(
         "p",
         {
-            className: "text-sm text-warning",
+            className: WARNING_CLASS,
             "data-overview-source-status": read.status
         },
         read.status === "not-configured" ? "Not configured: " : "Unavailable: ",
@@ -95,10 +96,10 @@ function liveActivityBody(data: OverviewLiveActivity): React.JSX.Element {
             fact("Subagent threads", subagentThreadCountLabel),
             fact("In-flight requests", inFlightRequestCountLabel)
         ]),
-        activeSessions.lifecycle === "draining" ? h("p", { className: "text-sm text-warning" }, "Runtime draining") : null,
-        isIncomplete ? h("p", { className: "text-sm text-warning" }, "Some activity has no session ID.") : null,
+        activeSessions.lifecycle === "draining" ? h("p", { className: WARNING_CLASS }, "Runtime draining") : null,
+        isIncomplete ? h("p", { className: WARNING_CLASS }, "Some activity has no session ID.") : null,
         activeSessions.sessionIdentitiesPartial
-            ? h("p", { className: "text-sm text-warning" }, `Showing ${identityCountLabel} of ${sessionCountLabel} sessions.`)
+            ? h("p", { className: WARNING_CLASS }, `Showing ${identityCountLabel} of ${sessionCountLabel} sessions.`)
             : null,
         identities === null
             ? h("p", { className: MUTED_META_CLASS }, "Session list unavailable.")

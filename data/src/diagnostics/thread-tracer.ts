@@ -825,15 +825,22 @@ function recordCommandInvestigation(item: Record<string, unknown>, accumulator: 
     }
 }
 
+/**
+The tokens a provider reported, when it reported any.
+*/
+function recordTokenUsage(payload: Record<string, unknown>, investigation: MutableInvestigation): void {
+    const info = isRecord(payload.info) ? payload.info : undefined;
+    const usage = isRecord(info?.total_token_usage) ? info.total_token_usage : undefined;
+    // A provider that reports no usage leaves every total at 0: unknown, not zero.
+    if (typeof usage?.total_tokens === "number" && usage.total_tokens > 0) investigation.tokens = usage.total_tokens;
+}
+
 function recordInvestigation(record: RolloutPayload, at: string | null, payload: Record<string, unknown>, accumulator: ThreadTraceAccumulator): void {
     if (record.type !== "event_msg") return;
     const investigation = accumulator.investigation;
     if (investigation.firstEditAt !== null) return;
     if (payload.type === "token_count") {
-        const info = isRecord(payload.info) ? payload.info : undefined;
-        const usage = isRecord(info?.total_token_usage) ? info.total_token_usage : undefined;
-        // A provider that reports no usage leaves every total at 0: unknown, not zero.
-        if (typeof usage?.total_tokens === "number" && usage.total_tokens > 0) investigation.tokens = usage.total_tokens;
+        recordTokenUsage(payload, investigation);
         return;
     }
     if (payload.type !== "item_completed") return;

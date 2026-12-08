@@ -81,20 +81,24 @@ would also have found.
 */
 export type ControlApiDiagnosticsRouterStatusSource = () => unknown;
 
-let routerStatusSource: ControlApiDiagnosticsRouterStatusSource | null = null;
+/**
+The registered router status source. The state lives in an object so that
+registering it is a property write rather than a module-level rebinding.
+*/
+const diagnosticsRouterStatusState: { source: ControlApiDiagnosticsRouterStatusSource | null } = { source: null };
 
 /**
 Register the in-process router status the diagnostics read.
 */
 export function setControlApiDiagnosticsRouterStatusSource(source: ControlApiDiagnosticsRouterStatusSource | null): void {
-    routerStatusSource = source;
+    diagnosticsRouterStatusState.source = source;
 }
 
 /**
 The registered in-process router status, if any.
 */
 export function controlApiDiagnosticsRouterStatusSource(): ControlApiDiagnosticsRouterStatusSource | null {
-    return routerStatusSource;
+    return diagnosticsRouterStatusState.source;
 }
 
 /**
@@ -283,55 +287,7 @@ export async function didHandleControlApiDiagnosticsRequest(
 
     const codexHome = resolvedCodexHome(options);
     try {
-        if (pathname === RECENT_PATH) {
-            rejectUnknownParameters(parameters, RECENT_PARAMS);
-            const format = formatParameter(parameters);
-            const limit = limitParameter(parameters, SESSION_RECENT_LIMIT);
-            const body = listRecentSessionsResponse(rolloutRoots(codexHome), limit, diagnosticsRouterLog(codexHome), codexHome);
-            if (format === "text") sendText(response, renderRecentSessions(body));
-            else sendJsonBody(response, body);
-            return true;
-        }
-        if (pathname === SCAN_PATH) {
-            rejectUnknownParameters(parameters, SCAN_PARAMS);
-            const format = formatParameter(parameters);
-            const limit = limitParameter(parameters, SESSION_FLEET_SCAN_LIMIT);
-            const body = scanRecentSessions({
-                codexHome,
-                routerLog: diagnosticsRouterLog(codexHome),
-                limit
-            });
-            if (format === "text") sendText(response, renderFleetScanReport(body));
-            else sendJsonBody(response, body);
-            return true;
-        }
-        if (pathname === HOOKS_PATH) {
-            rejectUnknownParameters(parameters, HOOKS_PARAMS);
-            const format = formatParameter(parameters);
-            const sinceDays = boundedInteger(parameters, "sinceDays", 7, 1, SESSION_HOOK_DENIAL_WINDOW_DAYS);
-            const body = hookDenialsResponse(codexHome, sinceDays);
-            if (format === "text") sendText(response, renderHookDenialsReport(body.summary));
-            else sendJsonBody(response, body);
-            return true;
-        }
-        if (pathname === RECOVERY_PATH) {
-            handleRecoveryRoute(response, parameters, codexHome);
-            return true;
-        }
-        if (pathname === TASK_LOOKUP_PATH) {
-            handleTaskLookupRoute(response, parameters, codexHome);
-            return true;
-        }
-        if (pathname === CHATGPT_CONVERSATION_LOOKUP_PATH) {
-            handleChatgptLookupRoute(response, parameters, codexHome);
-            return true;
-        }
-        if (pathname === CHANGE_ATTRIBUTION_PATH) {
-            handleChangeAttributionRoute(response, parameters, codexHome);
-            return true;
-        }
-        if (pathname.startsWith(`${SESSIONS_PATH}/`)) {
-            await handleSessionRoute(response, pathname.slice(`${SESSIONS_PATH}/`.length), parameters, codexHome, options);
+        if (await didHandleDiagnosticsRoute(response, pathname, parameters, codexHome, options)) {
             return true;
         }
     } catch (error) {
@@ -346,12 +302,76 @@ export async function didHandleControlApiDiagnosticsRequest(
     return true;
 }
 
+/**
+Answer one diagnostics route, or report that the path names no route.
+*/
+async function didHandleDiagnosticsRoute(
+    response: ServerResponse,
+    pathname: string,
+    parameters: URLSearchParams,
+    codexHome: string,
+    options: ControlApiDiagnosticsOptions
+): Promise<boolean> {
+    if (pathname === RECENT_PATH) {
+        rejectUnknownParameters(parameters, RECENT_PARAMS);
+        const format = formatParameter(parameters);
+        const limit = limitParameter(parameters, SESSION_RECENT_LIMIT);
+        const body = listRecentSessionsResponse(rolloutRoots(codexHome), limit, diagnosticsRouterLog(codexHome), codexHome);
+        if (format === "text") sendText(response, renderRecentSessions(body));
+        else sendJsonBody(response, body);
+        return true;
+    }
+    if (pathname === SCAN_PATH) {
+        rejectUnknownParameters(parameters, SCAN_PARAMS);
+        const format = formatParameter(parameters);
+        const limit = limitParameter(parameters, SESSION_FLEET_SCAN_LIMIT);
+        const body = scanRecentSessions({
+            codexHome,
+            routerLog: diagnosticsRouterLog(codexHome),
+            limit
+        });
+        if (format === "text") sendText(response, renderFleetScanReport(body));
+        else sendJsonBody(response, body);
+        return true;
+    }
+    if (pathname === HOOKS_PATH) {
+        rejectUnknownParameters(parameters, HOOKS_PARAMS);
+        const format = formatParameter(parameters);
+        const sinceDays = boundedInteger(parameters, "sinceDays", 7, 1, SESSION_HOOK_DENIAL_WINDOW_DAYS);
+        const body = hookDenialsResponse(codexHome, sinceDays);
+        if (format === "text") sendText(response, renderHookDenialsReport(body.summary));
+        else sendJsonBody(response, body);
+        return true;
+    }
+    if (pathname === RECOVERY_PATH) {
+        handleRecoveryRoute(response, parameters, codexHome);
+        return true;
+    }
+    if (pathname === TASK_LOOKUP_PATH) {
+        handleTaskLookupRoute(response, parameters, codexHome);
+        return true;
+    }
+    if (pathname === CHATGPT_CONVERSATION_LOOKUP_PATH) {
+        handleChatgptLookupRoute(response, parameters, codexHome);
+        return true;
+    }
+    if (pathname === CHANGE_ATTRIBUTION_PATH) {
+        handleChangeAttributionRoute(response, parameters, codexHome);
+        return true;
+    }
+    if (pathname.startsWith(`${SESSIONS_PATH}/`)) {
+        await handleSessionRoute(response, pathname.slice(`${SESSIONS_PATH}/`.length), parameters, codexHome, options);
+        return true;
+    }
+    return false;
+}
+
 const DATE_ONLY_PATTERN = /^\d{4}-\d{2}-\d{2}$/u;
 const MAX_MULTI_VALUE_FILTER = 32;
 
-function optionalIsoParameter(parameters: URLSearchParams, name: string, boundary: "start" | "end" = "start"): string | undefined {
+function optionalIsoParameter(parameters: URLSearchParams, name: string, boundary: "start" | "end" = "start"): string | null {
     const raw = parameters.get(name);
-    if (raw === null || raw.trim() === "") return;
+    if (raw === null || raw.trim() === "") return null;
     const trimmed = raw.trim();
     const normalized = DATE_ONLY_PATTERN.test(trimmed) ? `${trimmed}${boundary === "end" ? "T23:59:59.999Z" : "T00:00:00.000Z"}` : trimmed;
     const ms = Date.parse(normalized);
@@ -426,6 +446,47 @@ function resolveChangeAttributionTaskWindow(
     };
 }
 
+/**
+The change-attribution query a request carried. A filter the request did not
+carry is left out of the query rather than sent as an empty value.
+*/
+function changeAttributionQuery(input: {
+    readonly codexHome: string;
+    readonly sessionId: string | undefined;
+    readonly taskWindow:
+        | {
+              readonly taskId: string;
+              readonly workerSession: string;
+              readonly startedAt: string | null;
+              readonly endedAt: string | null;
+          }
+        | undefined;
+    readonly goalId: string | undefined;
+    readonly workspace: readonly string[] | undefined;
+    readonly role: readonly string[] | undefined;
+    readonly provider: readonly string[] | undefined;
+    readonly model: readonly string[] | undefined;
+    readonly since: string | null;
+    readonly until: string | null;
+    readonly limit: number;
+    readonly offset: number;
+}): Parameters<typeof queryChangeAttribution>[0] {
+    return {
+        codexHome: input.codexHome,
+        ...(input.sessionId !== undefined && { sessionId: input.sessionId }),
+        ...(input.taskWindow !== undefined && { taskWindow: input.taskWindow }),
+        ...(input.goalId !== undefined && { goalId: input.goalId }),
+        ...(input.workspace !== undefined && { workspace: input.workspace }),
+        ...(input.role !== undefined && { role: input.role }),
+        ...(input.provider !== undefined && { provider: input.provider }),
+        ...(input.model !== undefined && { model: input.model }),
+        ...(input.since !== null && { since: input.since }),
+        ...(input.until !== null && { until: input.until }),
+        limit: input.limit,
+        offset: input.offset
+    };
+}
+
 function handleChangeAttributionRoute(response: ServerResponse, parameters: URLSearchParams, codexHome: string): void {
     rejectUnknownParameters(parameters, CHANGES_PARAMS);
     const format = formatParameter(parameters);
@@ -433,7 +494,7 @@ function handleChangeAttributionRoute(response: ServerResponse, parameters: URLS
     const offset = boundedInteger(parameters, "offset", 0, 0, 100_000);
     const since = optionalIsoParameter(parameters, "since", "start");
     const until = optionalIsoParameter(parameters, "until", "end");
-    if (since !== undefined && until !== undefined && Date.parse(since) > Date.parse(until)) {
+    if (since !== null && until !== null && Date.parse(since) > Date.parse(until)) {
         throw new DiagnosticsRequestError("autodev_control_api_invalid_diagnostics_query", "The since parameter must not be after until.");
     }
     const workspace = optionalBoundedTextListParameter(parameters, "workspace", 100);
@@ -470,20 +531,22 @@ function handleChangeAttributionRoute(response: ServerResponse, parameters: URLS
         taskWindow = resolved.taskWindow;
     }
 
-    const body = queryChangeAttribution({
-        codexHome,
-        ...(sessionId !== undefined && { sessionId }),
-        ...(taskWindow !== undefined && { taskWindow }),
-        ...(goalId !== undefined && { goalId }),
-        ...(workspace !== undefined && { workspace }),
-        ...(role !== undefined && { role }),
-        ...(provider !== undefined && { provider }),
-        ...(model !== undefined && { model }),
-        ...(since !== undefined && { since }),
-        ...(until !== undefined && { until }),
-        limit,
-        offset
-    });
+    const body = queryChangeAttribution(
+        changeAttributionQuery({
+            codexHome,
+            sessionId,
+            taskWindow,
+            goalId,
+            workspace,
+            role,
+            provider,
+            model,
+            since,
+            until,
+            limit,
+            offset
+        })
+    );
     if (format === "text") sendText(response, renderChangeAttributionReport(body));
     else sendJsonBody(response, body);
 }
@@ -491,7 +554,7 @@ function handleChangeAttributionRoute(response: ServerResponse, parameters: URLS
 function handleTaskLookupRoute(response: ServerResponse, parameters: URLSearchParams, codexHome: string): void {
     rejectUnknownParameters(parameters, ["taskId"]);
     const taskId = exactTaskId(parameters.get("taskId") ?? "");
-    if (parameters.getAll("taskId").length !== 1 || taskId === null) {
+    if (taskId === null || parameters.getAll("taskId").length !== 1) {
         sendError(response, 400, "autodev_control_api_invalid_task_id", "Invalid delegated task ID.");
         return;
     }
@@ -588,11 +651,11 @@ async function handleSessionRoute(
     }
     const rawThreadId = parameters.get("threadId");
     const validatedThreadId = rawThreadId === null ? null : safeAutoDevelopmentSessionId(rawThreadId);
-    const threadId = validatedThreadId ?? undefined;
     if (rawThreadId !== null && !validatedThreadId) {
         sendError(response, 400, "autodev_control_api_invalid_thread_id", "The thread id is not a valid AutoDev session identity.");
         return;
     }
+    const threadId = validatedThreadId ?? undefined;
     const isIncludeEvents = isBooleanParameter(parameters, "includeEvents", false);
     const isIncludeItems = isBooleanParameter(parameters, "includeItems", false);
     // A task scope answers for one delegated task rather than for the whole
@@ -620,7 +683,7 @@ async function handleSessionRoute(
         ...(options.repositoryRoot !== undefined && {
             repoRoot: options.repositoryRoot
         }),
-        ...(routerStatusSource !== null && { routerStatus: routerStatusSource })
+        ...(diagnosticsRouterStatusState.source !== null && { routerStatus: diagnosticsRouterStatusState.source })
     });
     if (format === "text") {
         sendText(

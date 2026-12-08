@@ -370,7 +370,7 @@ function validateProvidersBlock(providers: Record<string, unknown>): Record<stri
 export function validateRoutingConfig(value: unknown): RoutingConfig {
     const config = rawConfig(value);
     for (const key of FORBIDDEN_STATIC_REGISTRY_KEYS) {
-        if (key in config) {
+        if (Object.hasOwn(config, key)) {
             throw new Error(`Provider registry must not define static '${key}'; dynamic operator policy is owned by Runtime.`);
         }
     }
@@ -720,6 +720,29 @@ export class RoutingPolicy {
         return { ...route, model, reasoningEffort };
     }
 
+    /**
+    Why a servable candidate cannot serve the role, or null when it can.
+    */
+    private servableCandidateBlocker(provider: string, role: string, scope: ProviderRole): string | null {
+        if (!this.providerReachesRoleMcp(provider, role)) {
+            return `its transport cannot reach the MCP surface of role '${role}'`;
+        }
+        const explicitModel =
+            (role === "orchestrator" ? undefined : this.agentModelFor(provider, role)) ??
+            this.governingAssignment(provider, scope)?.model ??
+            null;
+        if (explicitModel === null) {
+            const status = this.providerDiscoveryStatus(provider);
+            if (status === "stale") return "model discovery is stale";
+            if (this.automaticModelsForProvider(provider).length === 0) return "no discovered models available";
+            return null;
+        }
+        if (!this.isModelEnabled(provider, explicitModel)) return `its model ${explicitModel} is disabled`;
+        const route = this.providerRoute(provider);
+        if (!route || !canProviderRouteModel(route.provider, explicitModel)) return `its model ${explicitModel} is not routeable`;
+        return null;
+    }
+
     private unavailableCandidateDetails(scope: ProviderRole, role: string): string {
         const blockers = this.scopeServingBlockers(scope);
         const excluded = this.excludedProviders(scope);
@@ -733,34 +756,10 @@ export class RoutingPolicy {
         const genericReason = "no eligible model or execution transport";
         for (const provider of blockers.servable) {
             if (reasons.has(provider)) continue;
-            if (!this.providerReachesRoleMcp(provider, role)) {
-                reasons.set(provider, `its transport cannot reach the MCP surface of role '${role}'`);
+            const blocker = this.servableCandidateBlocker(provider, role, scope);
+            if (blocker) {
+                reasons.set(provider, blocker);
                 continue;
-            }
-            const explicitModel =
-                (role === "orchestrator" ? undefined : this.agentModelFor(provider, role)) ??
-                this.governingAssignment(provider, scope)?.model ??
-                null;
-            if (explicitModel === null) {
-                const status = this.providerDiscoveryStatus(provider);
-                if (status === "stale") {
-                    reasons.set(provider, "model discovery is stale");
-                    continue;
-                }
-                if (this.automaticModelsForProvider(provider).length === 0) {
-                    reasons.set(provider, "no discovered models available");
-                    continue;
-                }
-            } else {
-                if (!this.isModelEnabled(provider, explicitModel)) {
-                    reasons.set(provider, `its model ${explicitModel} is disabled`);
-                    continue;
-                }
-                const route = this.providerRoute(provider);
-                if (!route || !canProviderRouteModel(route.provider, explicitModel)) {
-                    reasons.set(provider, `its model ${explicitModel} is not routeable`);
-                    continue;
-                }
             }
             reasons.set(provider, genericReason);
         }
@@ -1255,7 +1254,7 @@ export class RoutingPolicy {
         if (typeof agentRole !== "string" || typeof provider !== "string" || !provider.trim()) return;
         const key = this.providerKey(provider);
         const role = agentRole.trim().toLowerCase();
-        if (!Object.hasOwn(this.config.providers, key) || role === "orchestrator" || !hasRoleContract(role)) return;
+        if (role === "orchestrator" || !Object.hasOwn(this.config.providers, key) || !hasRoleContract(role)) return;
         const next = { ...this.agentModels.get(key) };
         if (model === null || !model.trim()) delete next[role];
         else next[role] = model.trim();

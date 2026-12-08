@@ -28,6 +28,11 @@ Mirrors OpenCLI's `CHATGPT_STABLE_SECONDS`; the driver checks they agree.
 */
 export const CHATGPT_TURN_STABLE_MS = 6000;
 
+/**
+The only host an enrolled ChatGPT tab may live on.
+*/
+const CHATGPT_HOST = "chatgpt.com";
+
 const epochSchema = z.number().int().nonnegative();
 const nullableEpochSchema = epochSchema.nullable();
 
@@ -100,7 +105,7 @@ export function classifyChatgptTurn(state: ChatgptTurnState, expectedConversatio
         reason,
         turnKey: null
     });
-    if (state.host !== "chatgpt.com") return unknown("The enrolled tab is not on chatgpt.com.");
+    if (state.host !== CHATGPT_HOST) return unknown(`The enrolled tab is not on ${CHATGPT_HOST}.`);
     if (state.conversationId !== expectedConversationId) {
         return unknown("The enrolled tab is not showing its enrolled conversation.");
     }
@@ -145,7 +150,7 @@ export function classifyChatgptPendingTurnResume(
 ): ChatgptTabLifecycleObservation {
     const direct = classifyChatgptTurn(state, expectedConversationId, now);
     if (direct.lifecycle !== "unknown") return direct;
-    if (state.host !== "chatgpt.com" || state.conversationId !== expectedConversationId || !state.composerReady) return direct;
+    if (state.host !== CHATGPT_HOST || state.conversationId !== expectedConversationId || !state.composerReady) return direct;
     const { journal } = state;
     if (state.generating || journal.generating) return direct;
     const settledAt = Math.max(journal.lastMutationAt, journal.generationEndedAt ?? 0);
@@ -157,13 +162,17 @@ export function classifyChatgptPendingTurnResume(
         return { lifecycle: "cancelled", reason: "The response was stopped in the browser.", turnKey: pendingTurnKey };
     }
     if (state.lastRole !== "assistant" || !state.lastAssistantFinal) return direct;
-    const parts = pendingTurnKey.split(":");
-    const pendingPromptId = parts.length >= 3 ? parts.slice(2).join(":") : "-";
-    if (state.lastUserPromptId !== null && pendingPromptId !== "-" && state.lastUserPromptId !== pendingPromptId) {
+    // The durable obligation is bound to one accepted prompt. Without an
+    // observed generation the page cannot prove which turn produced the final
+    // response, so only the exact pending prompt qualifies. A different prompt
+    // (a human message or the recovery challenge's own turn) or an absent or
+    // unknown identity fails closed instead of being credited as progress.
+    const pendingPromptId = pendingTurnKey.split(":").slice(2).join(":");
+    if (pendingPromptId === "" || pendingPromptId === "-" || state.lastUserPromptId !== pendingPromptId) {
         return {
-            lifecycle: "completed",
-            reason: "Conversation settled on a newer completed turn after reload or navigation.",
-            turnKey: `${journal.instanceId}:recovered:${state.lastUserPromptId}`
+            lifecycle: "unknown",
+            reason: "The settled conversation does not show the pending turn's prompt; its outcome is unobserved.",
+            turnKey: null
         };
     }
     return {
@@ -194,7 +203,7 @@ observed by the journal, because the journal is installed mid-turn when the
 `/goal` request binds the tab.
 */
 export function chatgptEnrollmentWait(state: ChatgptTurnState, expectedConversationId: string, now = state.observedAt): string | null {
-    if (state.host !== "chatgpt.com") return "The candidate tab is not on chatgpt.com.";
+    if (state.host !== CHATGPT_HOST) return `The candidate tab is not on ${CHATGPT_HOST}.`;
     if (state.conversationId !== expectedConversationId) return "The candidate tab is not showing the requesting conversation.";
     if (!state.composerReady) return "The conversation composer is unavailable.";
     if (state.generating || state.journal.generating) return "ChatGPT is still responding to the /goal request.";
@@ -243,6 +252,12 @@ export function isChatgptTabGone(value: unknown): value is ChatgptTabGoneResult 
 
 export type ChatgptTabUnavailableKind = "bridge_unavailable" | "tab_missing" | "observation_error";
 
+const CHATGPT_TAB_UNAVAILABLE_KINDS: ReadonlySet<string> = new Set<ChatgptTabUnavailableKind>([
+    "bridge_unavailable",
+    "tab_missing",
+    "observation_error"
+]);
+
 export interface ChatgptTabUnavailableResult {
     readonly kind: ChatgptTabUnavailableKind;
     readonly reason: string;
@@ -251,7 +266,7 @@ export interface ChatgptTabUnavailableResult {
 export function isChatgptTabUnavailable(value: unknown): value is ChatgptTabUnavailableResult {
     if (typeof value !== "object" || value === null || !("kind" in value)) return false;
     const kind = (value as { readonly kind?: unknown }).kind;
-    return kind === "bridge_unavailable" || kind === "tab_missing" || kind === "observation_error";
+    return typeof kind === "string" && CHATGPT_TAB_UNAVAILABLE_KINDS.has(kind);
 }
 
 export interface ChatgptBrowserTabDriver {
@@ -335,6 +350,20 @@ async function loadOpenCliChatgpt() {
     return { Page, chatgpt, daemon };
 }
 
+type OpenCliDaemon = Awaited<ReturnType<typeof loadOpenCliChatgpt>>["daemon"];
+type OpenCliDaemonHealth = Awaited<ReturnType<OpenCliDaemon["getDaemonHealth"]>>;
+
+/**
+The daemon's health, or `null` when the bridge cannot be reached at all.
+*/
+async function readOpenCliDaemonHealth(daemon: OpenCliDaemon): Promise<OpenCliDaemonHealth | null> {
+    try {
+        return await daemon.getDaemonHealth();
+    } catch {
+        return null;
+    }
+}
+
 export interface ChatgptBrowserBridgeReadiness {
     /**
   `ready`: the Browser Bridge is connected and compatible. `on_demand`: the
@@ -388,6 +417,14 @@ export function createOpenCliChatgptTabDriver(): ChatgptBrowserTabDriver {
         modules ??= loadOpenCliChatgpt();
         return modules;
     };
+    const loadedDaemon = async (): Promise<OpenCliDaemon | null> => {
+        try {
+            const { daemon } = await loaded();
+            return daemon;
+        } catch {
+            return null;
+        }
+    };
     const classifyMissingHandle = async (
         daemon: Awaited<ReturnType<typeof loadOpenCliChatgpt>>["daemon"],
         fallbackReason: string
@@ -440,6 +477,13 @@ export function createOpenCliChatgptTabDriver(): ChatgptBrowserTabDriver {
             ...(contextId && { contextId })
         });
     };
+    const unbindQuietly = async (target: ChatgptBrowserTabTarget): Promise<void> => {
+        try {
+            await unbind(target);
+        } catch {
+            // The tab is already gone or the bridge is unreachable; there is nothing left to unbind.
+        }
+    };
     return {
         async observe(target) {
             try {
@@ -448,12 +492,12 @@ export function createOpenCliChatgptTabDriver(): ChatgptBrowserTabDriver {
                 const { page, chatgpt } = result;
                 return chatgptTurnStateSchema.parse(await chatgpt.getChatGPTTurnState(page));
             } catch (error) {
-                const { daemon } = await loaded().catch(() => ({ daemon: null }));
-                if (isStalePageIdentityError(error) && daemon) {
+                const daemon = await loadedDaemon();
+                if (daemon && isStalePageIdentityError(error)) {
                     return classifyMissingHandle(daemon, "The enrolled tab handle became stale; verifying whether the tab can be recovered.");
                 }
                 if (daemon) {
-                    const health = await daemon.getDaemonHealth().catch(() => null);
+                    const health = await readOpenCliDaemonHealth(daemon);
                     if (!health || health.state !== "ready") {
                         return {
                             kind: "bridge_unavailable",
@@ -482,7 +526,7 @@ export function createOpenCliChatgptTabDriver(): ChatgptBrowserTabDriver {
                 }
             } catch (error) {
                 if (isStalePageIdentityError(error)) {
-                    const { daemon } = await loaded().catch(() => ({ daemon: null }));
+                    const daemon = await loadedDaemon();
                     return daemon
                         ? classifyMissingHandle(daemon, "The enrolled tab handle became stale during submission.")
                         : CHATGPT_TAB_GONE;
@@ -496,21 +540,21 @@ export function createOpenCliChatgptTabDriver(): ChatgptBrowserTabDriver {
             const target: ChatgptBrowserTabTarget = { openCliSession, contextId: null, pageId: bound.pageId };
             try {
                 const parsed = new URL(bound.url);
-                if (parsed.hostname !== "chatgpt.com") {
-                    await unbind(target).catch(() => {});
+                if (parsed.hostname !== CHATGPT_HOST) {
+                    await unbindQuietly(target);
                     return null;
                 }
                 const { Page, chatgpt } = await loaded();
                 const page = new Page(openCliSession, undefined, undefined);
                 page.setActivePage(bound.pageId);
                 const state = chatgptTurnStateSchema.parse(await chatgpt.getChatGPTTurnState(page));
-                if (state.host !== "chatgpt.com" || state.conversationId !== expectedBrowserConversationId) {
-                    await unbind(target).catch(() => {});
+                if (state.host !== CHATGPT_HOST || state.conversationId !== expectedBrowserConversationId) {
+                    await unbindQuietly(target);
                     return null;
                 }
                 return { url: bound.url, pageId: bound.pageId, state };
             } catch {
-                await unbind(target).catch(() => {});
+                await unbindQuietly(target);
                 return null;
             }
         },

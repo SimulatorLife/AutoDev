@@ -133,6 +133,10 @@ function classifyEnrollmentTurn(
         : classifyChatgptTurn(state, enrollment.browserConversationId, nowMs);
 }
 
+function pendingSinceFor(liveness: ChatgptGoal["liveness"] | null, turnKey: string, nowIso: string): string {
+    return liveness?.pendingTurnKey === turnKey && liveness.pendingSince ? liveness.pendingSince : nowIso;
+}
+
 export function createBrowserContinuationCoordinator(dependencies: BrowserContinuationDependencies): BrowserContinuationCoordinator {
     const now = () => dependencies.now?.() ?? Date.now();
     const recoveryWindowMs = dependencies.recoveryWindowMs ?? BROWSER_RECOVERY_WINDOW_MS;
@@ -414,6 +418,21 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
         };
         const isSameConversation = state?.conversationId === enrollment.browserConversationId;
         if (isSameConversation && state.lastUserPromptId !== null && state.lastUserPromptId !== inFlight.baselinePromptId) {
+            // A new prompt proves delivery only when nothing else could have
+            // produced it: a definitely unsent continuation or a human submit
+            // since the claim leaves it unattributable. Fence it as ambiguous
+            // (never acknowledged, never resubmitted). The page cannot tell a
+            // human prompt that raced our own submit from ours.
+            const claimedAtMs = Date.parse(inFlight.claimedAt);
+            const { humanSubmitAt } = state.journal;
+            if (inFlight.sendResult === "not_sent" || (humanSubmitAt !== null && humanSubmitAt >= claimedAtMs)) {
+                settle(
+                    "ambiguous",
+                    "A new prompt appeared that cannot be attributed to the continuation (human submit or unsent dispatch).",
+                    "delivery_ambiguous"
+                );
+                return;
+            }
             const sentAt = Date.parse(inFlight.sentAt ?? inFlight.claimedAt);
             settle("acknowledged", "A new prompt was accepted in the enrolled conversation.", "delivery_observed", {
                 deliveryLatencyMs: Math.max(0, (state.observedAt || now()) - sentAt)
@@ -690,7 +709,7 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
         if (!ready || !state || !observed) return;
         const { scope, revision, turnKey } = ready;
         const existingLiveness = currentGoal?.liveness ?? null;
-        const pendingSince = existingLiveness?.pendingTurnKey === turnKey && existingLiveness.pendingSince ? existingLiveness.pendingSince : nowIso;
+        const pendingSince = pendingSinceFor(existingLiveness, turnKey, nowIso);
         // Persist the pending continuation obligation before inspecting activity
         // or yielding, so a restart/reload/navigation never loses it.
         recordGoalLiveness(scope, {

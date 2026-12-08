@@ -52,10 +52,43 @@ export function orchestrationPeerRequestId(method: string | undefined, parameter
 }
 
 /**
+Methods whose coordinator session is carried in the `coordinatorSession` field.
+*/
+const COORDINATOR_SESSION_METHODS = new Set([
+    "coordinator.register_external",
+    "group.new",
+    "task.get",
+    "task.watch",
+    "task.approve",
+    "agent.list",
+    "agent.send",
+    "peer.delegate",
+    "peer.approve",
+    "peer.list",
+    "peer.get"
+]);
+
+/**
+Methods whose coordinator session is carried in the `coordinatorSession` field
+or, when that is absent, in the `sourceHandle` field.
+*/
+const COORDINATOR_SESSION_OR_SOURCE_HANDLE_METHODS = new Set([
+    XACPX_WORKSPACE_RETIRE_METHOD,
+    "coordinator.close",
+    "coordinator.unregister_external"
+]);
+
+/**
 The ingress and worker must resolve the same coordinator from each RPC.
 */
 export function orchestrationCoordinatorSession(method: string | undefined, parameters: unknown): string | null {
-    if (!isRecord(parameters)) return null;
+    if (method === undefined || !isRecord(parameters)) return null;
+    if (COORDINATOR_SESSION_METHODS.has(method)) {
+        return sessionId(parameters.coordinatorSession);
+    }
+    if (COORDINATOR_SESSION_OR_SOURCE_HANDLE_METHODS.has(method)) {
+        return sessionId(parameters.coordinatorSession ?? parameters.sourceHandle);
+    }
     switch (method) {
         case "delegate.request": {
             return sessionId(parameters.sourceHandle);
@@ -64,26 +97,8 @@ export function orchestrationCoordinatorSession(method: string | undefined, para
             const filter = isRecord(parameters.filter) ? parameters.filter : parameters;
             return sessionId(filter.coordinatorSession);
         }
-        case XACPX_WORKSPACE_RETIRE_METHOD:
-        case "coordinator.close":
-        case "coordinator.unregister_external": {
-            return sessionId(parameters.coordinatorSession ?? parameters.sourceHandle);
-        }
         case "task.cancel": {
             return sessionId(parameters.coordinatorSession) ?? sessionId(parameters.sourceHandle);
-        }
-        case "coordinator.register_external":
-        case "group.new":
-        case "task.get":
-        case "task.watch":
-        case "task.approve":
-        case "agent.list":
-        case "agent.send":
-        case "peer.delegate":
-        case "peer.approve":
-        case "peer.list":
-        case "peer.get": {
-            return sessionId(parameters.coordinatorSession);
         }
         default: {
             return null;

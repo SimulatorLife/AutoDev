@@ -13,6 +13,19 @@ import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 
 /**
+Settle `work` into a `true` observation: a rejection still counts as settled,
+so the caller learns only that the work finished one way or the other.
+*/
+async function didSettle(work: PromiseLike<unknown>): Promise<boolean> {
+    try {
+        await work;
+    } catch {
+        // A rejection is settlement evidence too; it is deliberately not surfaced.
+    }
+    return true;
+}
+
+/**
 Wait for `work` for at most `milliseconds`. Resolves `true` when the work
 settled first (fulfilled or rejected, the rejection is not surfaced), `false`
 when the bound elapsed. The timer is always cancelled and never keeps the
@@ -22,15 +35,20 @@ export async function didSettleWithin(work: PromiseLike<unknown>, milliseconds: 
     const timer = new AbortController();
     try {
         return await Promise.race([
-            Promise.resolve(work).then(
-                () => true,
-                () => true
-            ),
+            didSettle(work),
             delay(milliseconds, false, { signal: timer.signal, ref: false })
         ]);
     } finally {
         timer.abort();
     }
+}
+
+/**
+Wait out the bound, then fail with the caller's expiry error.
+*/
+async function expireAfter(milliseconds: number, expired: () => Error, signal: AbortSignal): Promise<never> {
+    await delay(milliseconds, undefined, { signal, ref: false });
+    throw expired();
 }
 
 /**
@@ -42,12 +60,7 @@ export async function rejectAfter<T>(work: PromiseLike<T>, milliseconds: number,
     try {
         return await Promise.race([
             work,
-            delay(milliseconds, undefined, {
-                signal: timer.signal,
-                ref: false
-            }).then(() => {
-                throw expired();
-            })
+            expireAfter(milliseconds, expired, timer.signal)
         ]);
     } finally {
         timer.abort();

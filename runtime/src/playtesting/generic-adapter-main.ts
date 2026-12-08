@@ -168,7 +168,7 @@ export async function main(argv: readonly string[]): Promise<void> {
 // process would import the module, export `main`, and exit — the Runtime would
 // wait on a stdout that never opens rather than seeing an adapter failure.
 if (isEntryPoint(import.meta.url)) {
-    main(process.argv.slice(2)).catch((error: unknown) => {
+    void main(process.argv.slice(2)).catch((error: unknown) => {
         process.stderr.write(`autodev-playtest-adapter: ${errorMessage(error)}\n`);
         process.exitCode = 1;
     });

@@ -320,7 +320,7 @@ function groundingWords(value: string): Set<string> {
         value
             .normalize("NFKD")
             .toLowerCase()
-            .replaceAll(/[\u{300}-\u{36F}]/gu, "")
+            .replaceAll(/[\p{Block=Combining_Diacritical_Marks}]/gu, "")
             .split(GROUNDING_WORD_SEPARATOR)
             .filter((word) => word.length >= 3 && !REVIEW_GROUNDING_STOP_WORDS.has(word))
     );
@@ -716,12 +716,13 @@ export function assertPlaytestFindingEvidenceStatusConsistent(
     if (finding.evidenceRefs.length === 0) {
         throw new TypeError(`Finding "${finding.findingId}" has evidenceStatus "${finding.evidenceStatus}" but no evidence locators.`);
     }
-    if (finding.evidenceStatus === "verified") {
-        const unresolved = finding.evidenceRefs.filter((locator) => !doesLocatorExist(locator, index));
-        if (unresolved.length > 0) {
-            throw new TypeError(
-                `Finding "${finding.findingId}" is marked 'verified' but cites ${String(unresolved.length)} locator(s) that do not exist.`
-            );
-        }
+    if (finding.evidenceStatus !== "verified") {
+        return;
+    }
+    const unresolved = finding.evidenceRefs.filter((locator) => !doesLocatorExist(locator, index));
+    if (unresolved.length > 0) {
+        throw new TypeError(
+            `Finding "${finding.findingId}" is marked 'verified' but cites ${String(unresolved.length)} locator(s) that do not exist.`
+        );
     }
 }

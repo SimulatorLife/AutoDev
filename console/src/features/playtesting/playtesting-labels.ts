@@ -137,8 +137,6 @@ const RUNTIME_FAILURE_CAUSES = {
     "action-not-grounded": "The decision backend chose an action the screen did not offer, so the runtime refused it."
 } as const;
 
-type PlaytestingRuntimeFailureCause = keyof typeof RUNTIME_FAILURE_CAUSES;
-
 /**
 The tone for a state that is known but not a success.
 
@@ -279,6 +277,7 @@ described in a guess.
 */
 export function runtimeFailureExplanation(recordedCode: string | null | undefined): string | null {
     if (recordedCode === null || recordedCode === undefined) return null;
+    type PlaytestingRuntimeFailureCause = keyof typeof RUNTIME_FAILURE_CAUSES;
     const separator = recordedCode.lastIndexOf(":");
     const cause = separator === -1 ? recordedCode : recordedCode.slice(separator + 1);
     const sentence = Object.hasOwn(RUNTIME_FAILURE_CAUSES, cause)

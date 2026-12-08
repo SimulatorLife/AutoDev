@@ -18,11 +18,19 @@ export function dispatchInstallCommand(
     return backend.install(arguments_);
 }
 
-if (isEntryPoint(import.meta.url)) {
+function setExitCode(exitCode: number): void {
+    process.exitCode = exitCode;
+}
+
+async function runEntryPoint(): Promise<void> {
     try {
-        process.exitCode = await dispatchInstallCommand(undefined, process.argv.slice(2));
+        setExitCode(await dispatchInstallCommand(undefined, process.argv.slice(2)));
     } catch (error) {
         writeErrorLine(`autodev install: ${errorMessage(error)}`);
-        process.exitCode = 2;
+        setExitCode(2);
     }
+}
+
+if (isEntryPoint(import.meta.url)) {
+    await runEntryPoint();
 }

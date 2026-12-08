@@ -31,6 +31,13 @@ export interface ConcurrencyConfig {
     maxConcurrentThreadsPerSession: number | null | undefined;
 }
 
+/**
+The reason a denial carries, whether the caller named it or recorded a record.
+*/
+function concurrencyDenialReason(input: string | ConcurrencyDenialRecord): string {
+    return typeof input === "string" ? input : (input.reason ?? "unknown");
+}
+
 export interface ConcurrencyDenialRecord {
     timestamp?: string;
     reason: string;
@@ -385,7 +392,7 @@ export class ConcurrencyManager {
     }
 
     recordConcurrencyDenial(input: string | ConcurrencyDenialRecord, at: number | string = new Date().toISOString()): void {
-        const reason = typeof input === "string" ? input : (input.reason ?? "unknown");
+        const reason = concurrencyDenialReason(input);
         this.telemetry.denials += 1;
         this.telemetry.denialsByReason[reason] = (this.telemetry.denialsByReason[reason] ?? 0) + 1;
         if (typeof input === "object" && input !== null) {
@@ -497,17 +504,17 @@ export class ConcurrencyManager {
     }
 }
 
-let defaultConcurrencyManager: ConcurrencyManager | null = null;
+const concurrencyManagerHolder: { manager: ConcurrencyManager | null } = { manager: null };
 
 export function getDefaultConcurrencyManager(): ConcurrencyManager {
-    if (!defaultConcurrencyManager) {
-        defaultConcurrencyManager = new ConcurrencyManager({
+    if (!concurrencyManagerHolder.manager) {
+        concurrencyManagerHolder.manager = new ConcurrencyManager({
             agentActivity: createAgentActivityTracker()
         });
     }
-    return defaultConcurrencyManager;
+    return concurrencyManagerHolder.manager;
 }
 
 export function setDefaultConcurrencyManager(manager: ConcurrencyManager | null): void {
-    defaultConcurrencyManager = manager;
+    concurrencyManagerHolder.manager = manager;
 }

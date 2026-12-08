@@ -24,12 +24,9 @@ const WORKSPACE_RETURN = `/workspaces/${WORKSPACE_OWNER}/${WORKSPACE_REPOSITORY}
 const CONFIGURATION_PATH = `/api/workspaces/${WORKSPACE_OWNER}/${WORKSPACE_REPOSITORY}`;
 const REVISION = "a".repeat(64);
 
-function parameters(
-    owner: string = WORKSPACE_OWNER ?? "",
-    repository: string = WORKSPACE_REPOSITORY ?? ""
-): { params: Promise<{ owner: string; repository: string }> } {
+function parameters(): { params: Promise<{ owner: string; repository: string }> } {
     return {
-        params: Promise.resolve({ owner, repository })
+        params: Promise.resolve({ owner: WORKSPACE_OWNER ?? "", repository: WORKSPACE_REPOSITORY ?? "" })
     };
 }
 

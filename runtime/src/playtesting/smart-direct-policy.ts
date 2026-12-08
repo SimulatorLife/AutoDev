@@ -384,7 +384,7 @@ function isFocusReport(value: unknown): value is SmartDirectFocusReport {
         value.summary.length > 200 ||
         !Array.isArray(value.evidenceSteps) ||
         value.evidenceSteps.length > 3 ||
-        value.evidenceSteps.some((step) => !Number.isSafeInteger(step) || typeof step !== "number" || !(step >= 0)) ||
+        value.evidenceSteps.some((step) => !Number.isSafeInteger(step) || typeof step !== "number" || step < 0) ||
         new Set(value.evidenceSteps).size !== value.evidenceSteps.length
     ) {
         return false;
@@ -909,7 +909,11 @@ export class SmartDirectVisualPolicy implements PlaytestVisualPolicy {
             if (!(error instanceof CodexDecisionError)) throw CODEX_FAILURES.failed();
             throw CODEX_FAILURES[error.failure]();
         } finally {
-            await release().catch(() => writeErrorLine("Smart-direct admission release failed."));
+            try {
+                await release();
+            } catch {
+                writeErrorLine("Smart-direct admission release failed.");
+            }
         }
     }
 

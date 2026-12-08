@@ -286,10 +286,10 @@ const mockClaudeUnobservedProvider: ControlApiProviderRecord = {
 /**
 The markup of one role's form, so an assertion can name the role it means.
 */
-function roleForm(markup: string, provider: string, role: string): string {
-    const marker = `data-role-form="${provider}-${role}"`;
+function roleForm(markup: string, role: string): string {
+    const marker = `data-role-form="claude-${role}"`;
     const start = markup.indexOf(marker);
-    assert.notEqual(start, -1, `the ${provider} ${role} row must be rendered`);
+    assert.notEqual(start, -1, `the claude ${role} row must be rendered`);
     const next = markup.indexOf('data-role-form="', start + marker.length);
     return markup.slice(start, next === -1 ? markup.length : next);
 }
@@ -306,7 +306,7 @@ test("ProviderRoleControls shows the effort in force when the supported levels a
 
     // The effort the role runs with is known even when the levels are not, so the
     // cell says so instead of claiming that nothing is observed.
-    const form = roleForm(markup, "claude", "orchestrator");
+    const form = roleForm(markup, "orchestrator");
     assert.match(form, /data-role-effort-unobserved="claude-orchestrator"/);
     assert.match(form, />medium</);
     assert.doesNotMatch(form, new RegExp(NOT_OBSERVED_LABEL, "u"));
@@ -325,7 +325,7 @@ test("ProviderRoleControls submits no effort for a role that holds no model", ()
     // An effort names the model it applies to, and the Runtime refuses one that
     // has no model to check it against. Submitting the inherited effort with no
     // model was what left this row unable to change anything at all.
-    const form = roleForm(markup, "claude", "orchestrator");
+    const form = roleForm(markup, "orchestrator");
     assert.match(form, /name="reasoningEffort" value=""/);
     assert.doesNotMatch(form, /name="reasoningEffort" value="medium"/);
 });
@@ -339,7 +339,7 @@ test("every role select is submitted by the page-level listener and shows the Ru
             returnTo: "/providers"
         })
     );
-    const subagent = roleForm(markup, "claude", "subagent");
+    const subagent = roleForm(markup, "subagent");
     for (const control of ["priority", "effort"]) {
         const select = new RegExp(`<select id="select-${control}-claude-subagent"[^>]*data-submit-on-change="true"`, "u");
         assert.match(subagent, select, `the ${control} select submits on change`);
@@ -806,7 +806,7 @@ test("ProviderRoleControls renders Auto for unset priority and Auto effort place
             returnTo: "/providers"
         })
     );
-    const form = roleForm(html, "claude", "subagent");
+    const form = roleForm(html, "subagent");
     assert.match(form, /<option value="auto" selected="">Auto<\/option>/u);
     assert.match(form, /data-role-effort-placeholder="claude-subagent"[^>]*>Auto<\/span>/u);
 });

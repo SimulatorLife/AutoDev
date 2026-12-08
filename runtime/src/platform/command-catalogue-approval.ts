@@ -179,7 +179,7 @@ backend unavailable rather than what makes it pending.
 export function publishedCommandCatalogueApproval(repositoryRoot: string, runtimeHome: string): CommandCataloguePublication {
     const approvedPath = approvedCommandCataloguePath(runtimeHome);
     const approvedDigest = readApprovedDigest(approvedPath);
-    let proposedDigest: string | null = null;
+    let proposedDigest: string | null;
     try {
         proposedDigest = catalogueDigest(readProposed(repositoryRoot));
     } catch {

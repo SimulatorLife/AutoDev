@@ -301,6 +301,50 @@ function agyVersion(
 }
 
 /**
+Bootstrap the Antigravity CLI from Google's official HTTPS installer.
+*/
+function installAntigravityFromInstaller(resolvedDependencies: DependencyDependencies, environment: NodeJS.ProcessEnv): void {
+    if (resolvedDependencies.platform !== "darwin" && resolvedDependencies.platform !== "linux")
+        fail("automatic Antigravity CLI installation supports macOS and Linux");
+    const curl = resolvedDependencies.commandPath("curl");
+    const bash = resolvedDependencies.commandPath("bash");
+    if (!curl || !bash) fail("Antigravity CLI installation requires curl and bash");
+    const directory = mkdtempSync(path.join(tmpdir(), "autodev-agy-install-"));
+    try {
+        const script = path.join(directory, "install.sh");
+        writeErrorLine("installing Antigravity CLI from Google's official installer");
+        if (
+            resolvedDependencies.run(
+                curl,
+                [
+                    "--fail",
+                    "--silent",
+                    "--show-error",
+                    "--location",
+                    "--proto",
+                    "=https",
+                    "--proto-redir",
+                    "=https",
+                    "--connect-timeout",
+                    "15",
+                    "--max-time",
+                    "60",
+                    "--output",
+                    script,
+                    AGY_INSTALLER_URL
+                ],
+                environment,
+                65_000
+            ) !== 0
+        )
+            fail("Antigravity CLI installer download failed");
+        if (resolvedDependencies.run(bash, [script], environment, AGY_INSTALL_TIMEOUT_MS) !== 0) fail("Antigravity CLI installation failed");
+    } finally {
+        rmSync(directory, { recursive: true, force: true });
+    }
+}
+
+/**
 Google distributes agy outside pnpm. Adopt the existing vendor installation
 or bootstrap it from the official HTTPS installer. An explicit override is
 operator-owned and is never installed over or upgraded by AutoDev.
@@ -331,44 +375,7 @@ export function installAntigravity(
         writeErrorLine(`updating Antigravity CLI (${version})`);
         if (resolvedDependencies.run(binary, ["update"], environment, AGY_INSTALL_TIMEOUT_MS) !== 0) fail("Antigravity CLI update failed");
     } else {
-        if (resolvedDependencies.platform !== "darwin" && resolvedDependencies.platform !== "linux")
-            fail("automatic Antigravity CLI installation supports macOS and Linux");
-        const curl = resolvedDependencies.commandPath("curl");
-        const bash = resolvedDependencies.commandPath("bash");
-        if (!curl || !bash) fail("Antigravity CLI installation requires curl and bash");
-        const directory = mkdtempSync(path.join(tmpdir(), "autodev-agy-install-"));
-        try {
-            const script = path.join(directory, "install.sh");
-            writeErrorLine("installing Antigravity CLI from Google's official installer");
-            if (
-                resolvedDependencies.run(
-                    curl,
-                    [
-                        "--fail",
-                        "--silent",
-                        "--show-error",
-                        "--location",
-                        "--proto",
-                        "=https",
-                        "--proto-redir",
-                        "=https",
-                        "--connect-timeout",
-                        "15",
-                        "--max-time",
-                        "60",
-                        "--output",
-                        script,
-                        AGY_INSTALLER_URL
-                    ],
-                    environment,
-                    65_000
-                ) !== 0
-            )
-                fail("Antigravity CLI installer download failed");
-            if (resolvedDependencies.run(bash, [script], environment, AGY_INSTALL_TIMEOUT_MS) !== 0) fail("Antigravity CLI installation failed");
-        } finally {
-            rmSync(directory, { recursive: true, force: true });
-        }
+        installAntigravityFromInstaller(resolvedDependencies, environment);
     }
     const installed = agyVersion(binary, resolvedDependencies, environment, false, shouldUseCache);
     if (!installed) fail(`Antigravity CLI installation did not produce a runnable executable: ${binary}`);
@@ -531,11 +538,15 @@ function cli(argv: string[]): number {
     );
 }
 
-if (isEntryPoint(import.meta.url)) {
+function runEntryPoint(): void {
     try {
         process.exitCode = cli(process.argv.slice(2));
     } catch (error) {
         writeErrorLine(`dependencies: ${errorMessage(error)}`);
         process.exitCode = 1;
     }
+}
+
+if (isEntryPoint(import.meta.url)) {
+    runEntryPoint();
 }

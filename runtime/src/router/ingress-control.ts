@@ -325,6 +325,23 @@ export class RouterIngressSupervisor {
         return JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
     }
 
+    private async readBodyOrNull(request: IncomingMessage): Promise<unknown> {
+        try {
+            return await this.readBody(request);
+        } catch {
+            return null;
+        }
+    }
+
+    private handleRetirementStatus(retirement: RegExpExecArray, response: ServerResponse): void {
+        const generation = this.ingress.getStatus().generations.find((candidate) => candidate.id === retirement[1]);
+        if (generation) {
+            this.json(response, generation.state === "retired" && !this.workers.has(generation.id) ? 200 : 202, generation);
+        } else {
+            this.json(response, 404, { error: "unknown_generation" });
+        }
+    }
+
     private spawnWorker(
         id: string,
         entry: string,
@@ -396,6 +413,17 @@ export class RouterIngressSupervisor {
             };
             const onError = (error: Error) => void finish(error);
             const onExit = () => void finish(new Error("Worker exited before announcing its listener"));
+            const announceListener = (port: number, xacpxSocket: unknown, xacpxJournalVersion: unknown): void => {
+                lastStage = "listening";
+                const announcedXacpx =
+                    typeof xacpxSocket === "string" && xacpxSocket.trim().length > 0 ? xacpxSocket.trim() : null;
+                void finish(
+                    undefined,
+                    port,
+                    announcedXacpx,
+                    xacpxJournalVersion === 1 || xacpxJournalVersion === 2 ? xacpxJournalVersion : undefined
+                );
+            };
             const onMessage = (message: unknown) => {
                 if (!message || typeof message !== "object") return;
                 const payload = message as Record<string, unknown>;
@@ -411,15 +439,7 @@ export class RouterIngressSupervisor {
                     payload.port > 0 &&
                     payload.port <= 65_535
                 ) {
-                    lastStage = "listening";
-                    const announcedXacpx =
-                        typeof payload.xacpxSocket === "string" && payload.xacpxSocket.trim().length > 0 ? payload.xacpxSocket.trim() : null;
-                    void finish(
-                        undefined,
-                        payload.port,
-                        announcedXacpx,
-                        payload.xacpxJournalVersion === 1 || payload.xacpxJournalVersion === 2 ? payload.xacpxJournalVersion : undefined
-                    );
+                    announceListener(payload.port, payload.xacpxSocket, payload.xacpxJournalVersion);
                 }
             };
             const timer = setTimeout(
@@ -864,12 +884,7 @@ export class RouterIngressSupervisor {
         }
         const retirement = GENERATION_RETIREMENT_PATH_PATTERN.exec(pathname);
         if (retirement && request.method === "GET") {
-            const generation = this.ingress.getStatus().generations.find((candidate) => candidate.id === retirement[1]);
-            if (generation) {
-                this.json(response, generation.state === "retired" && !this.workers.has(generation.id) ? 200 : 202, generation);
-            } else {
-                this.json(response, 404, { error: "unknown_generation" });
-            }
+            this.handleRetirementStatus(retirement, response);
             return;
         }
         if (request.method === "POST" && (pathname === GENERATIONS_PATH || pathname === ROLLBACK_PATH)) {
@@ -891,7 +906,7 @@ export class RouterIngressSupervisor {
     }
 
     private async handleXacpxOperatorRecovery(request: IncomingMessage, response: ServerResponse): Promise<void> {
-        const input = operatorRecoveryRequestSchema.safeParse(await this.readBody(request).catch(() => null));
+        const input = operatorRecoveryRequestSchema.safeParse(await this.readBodyOrNull(request));
         if (!input.success) {
             this.json(response, 400, { error: "invalid_xacpx_recovery_request" });
             return;
@@ -1099,7 +1114,7 @@ export class RouterIngressSupervisor {
         const workersSocketsClosed = await Promise.allSettled([
             this.xacpxSocketRouter?.close(),
             this.sharedStateServer?.close(),
-            Promise.resolve().then(() => this.ingress.closeSessionHistory())
+            Promise.try(() => this.ingress.closeSessionHistory())
         ]);
         // Release the primary lock only after all subordinate owners finish.
         const controlClosed = await Promise.allSettled([closeControlSocket()]);

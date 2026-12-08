@@ -192,7 +192,7 @@ function recentRunsSection({
     }));
     return React.createElement(
         "div",
-        { className: "flex flex-col gap-3" },
+        { className: SECTION_STACK_CLASS },
         React.createElement(
             "h2",
             {
@@ -277,6 +277,8 @@ function runtimeFactsNotice(repository: string | null | undefined): React.ReactE
     );
 }
 
+const SECTION_STACK_CLASS = "flex flex-col gap-3";
+const STACK_CLASS = "flex flex-col";
 const WEIGHTS_POLICY_SOURCE = ".github/workflows/weights.json";
 
 function mutationFeedbackBanner(notice: GithubMutationNotice | null | undefined): React.ReactNode {
@@ -388,7 +390,7 @@ function managedJobsSection({
     if (scheduling.status !== "valid") {
         return React.createElement(
             "div",
-            { className: "flex flex-col gap-3", "data-github-managed-jobs": "unavailable" },
+            { className: SECTION_STACK_CLASS, "data-github-managed-jobs": "unavailable" },
             React.createElement("h2", { className: SECTION_HEADING_CLASS }, "Managed Jobs"),
             React.createElement(
                 "div",
@@ -418,7 +420,7 @@ function managedJobsSection({
             cell: ({ row: { original: job } }) =>
                 React.createElement(
                     "div",
-                    { className: "flex flex-col" },
+                    { className: STACK_CLASS },
                     React.createElement("span", { className: MONO_VALUE_CLASS }, job.workflowId),
                     React.createElement("span", { className: MUTED_META_CLASS }, `job: ${job.jobId}`)
                 ),
@@ -455,7 +457,7 @@ function managedJobsSection({
 
     return React.createElement(
         "div",
-        { className: "flex flex-col gap-3", "data-github-managed-jobs": "valid" },
+        { className: SECTION_STACK_CLASS, "data-github-managed-jobs": "valid" },
         React.createElement("h2", { className: SECTION_HEADING_CLASS }, "Managed Jobs"),
         React.createElement(
             "p",
@@ -476,7 +478,7 @@ function perRepositorySchedulingSection(scheduling: ControlApiGithubSchedulingPo
     if (scheduling.status !== "valid") {
         return React.createElement(
             "div",
-            { className: "flex flex-col gap-3", "data-github-scheduling": "unavailable" },
+            { className: SECTION_STACK_CLASS, "data-github-scheduling": "unavailable" },
             React.createElement("h2", { className: SECTION_HEADING_CLASS }, "Per-Repository Scheduling"),
             React.createElement(
                 "div",
@@ -523,7 +525,7 @@ function perRepositorySchedulingSection(scheduling: ControlApiGithubSchedulingPo
                 if (entry.weightStatus === "zero_weight") {
                     return React.createElement(
                         "div",
-                        { className: "flex flex-col" },
+                        { className: STACK_CLASS },
                         React.createElement("span", { className: MONO_VALUE_CLASS }, String(entry.weight ?? 0)),
                         React.createElement("span", { className: MUTED_META_CLASS }, "Zero weight (disabled)")
                     );
@@ -582,7 +584,7 @@ function perRepositorySchedulingSection(scheduling: ControlApiGithubSchedulingPo
                         : `~${entry.derivedExpectedRunsPerDay}/day (derived, not fixed)`;
                 return React.createElement(
                     "div",
-                    { className: "flex flex-col" },
+                    { className: STACK_CLASS },
                     React.createElement("span", { className: MONO_VALUE_CLASS }, sharePercent),
                     React.createElement("span", { className: MUTED_META_CLASS }, expectedText)
                 );
@@ -593,7 +595,7 @@ function perRepositorySchedulingSection(scheduling: ControlApiGithubSchedulingPo
 
     return React.createElement(
         "div",
-        { className: "flex flex-col gap-3", "data-github-scheduling": "valid" },
+        { className: SECTION_STACK_CLASS, "data-github-scheduling": "valid" },
         React.createElement("h2", { className: SECTION_HEADING_CLASS }, "Per-Repository Scheduling"),
         React.createElement(
             "p",
@@ -750,7 +752,7 @@ export function GithubView({
             cell: ({ row: { original: workflow } }) =>
                 React.createElement(
                     "div",
-                    { className: "flex flex-col" },
+                    { className: STACK_CLASS },
                     React.createElement("span", { className: "font-semibold text-fg" }, workflow.name ?? workflow.id),
                     React.createElement(PathText, {
                         path: workflow.path,
@@ -895,7 +897,7 @@ export function GithubView({
             cell: ({ row: { original: run } }) =>
                 React.createElement(
                     "div",
-                    { className: "flex flex-col" },
+                    { className: STACK_CLASS },
                     run.htmlUrl
                         ? React.createElement(
                               "a",

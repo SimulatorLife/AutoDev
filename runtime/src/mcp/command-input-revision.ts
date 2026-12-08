@@ -42,6 +42,12 @@ const goalObservationLimits = {
 };
 type InputObservationLimits = typeof commandObservationLimits;
 const MAX_GOAL_OBSERVATIONS = 2;
+/**
+The absence of a revision cache or a workspace digest. The sentinel is named
+so that every path of a function states the value it returns.
+*/
+const NO_REVISION_CACHE = undefined;
+const NO_WORKSPACE_DIGEST = undefined;
 const activeGoalObservations = new Set<symbol>();
 const capacitySensitiveFailures = new Set<CommandInputObservationFailure>(["entry_limit", "byte_limit", "observation_timeout"]);
 
@@ -66,7 +72,7 @@ function revisionCache(roots: readonly string[]):
         // warm digests; every entry is keyed by full absolute path and full stat
         // identity, so entries across roots never collide.
         const workspaceRoot = roots[0];
-        if (!workspaceRoot) return undefined;
+        if (!workspaceRoot) return NO_REVISION_CACHE;
         const key = createHash("sha256")
             .update(JSON.stringify([workspaceRoot]))
             .digest("hex");
@@ -80,11 +86,11 @@ function revisionCache(roots: readonly string[]):
             !isPrivateDirectory(parent) ||
             !isPrivateDirectory(directory)
         )
-            return undefined;
+            return NO_REVISION_CACHE;
         return { directory, file: path.join(directory, "revisions.json.gz") };
     } catch {
         // The cache only avoids hashing unchanged files; it never supplies proof.
-        return undefined;
+        return NO_REVISION_CACHE;
     }
 }
 
@@ -181,7 +187,7 @@ workspace-controlled code. Full content hashes, file identities and a
 second metadata pass prevent reusing a partial or raced observation.
 Unknown, inaccessible or oversized input coverage declines coalescing.
 */
-export const COMMAND_INPUT_PROBE = `
+export const COMMAND_INPUT_PROBE = String.raw`
 import { createHash } from "node:crypto";
 import {
   closeSync, constants, lstatSync, openSync, readFileSync, realpathSync,
@@ -269,7 +275,7 @@ const readableRoots = JSON.parse(readRootsJson).map((root) => {
 const workspaceRoot = roots[0];
 const excluded = JSON.parse(excludedJson).map((output) => {
   if (!workspaceRoot || typeof output?.path !== "string" ||
-      !/^[A-Za-z0-9._-]+(?:\\/[A-Za-z0-9._-]+)*$/u.test(output.path) ||
+      !/^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/u.test(output.path) ||
       output.path.split("/").some((segment) => segment === "." || segment === "..") ||
       !["file", "directory", "isolated"].includes(output.kind))
     fail("unsupported_input");
@@ -698,9 +704,9 @@ export function workspaceDigestFromRevision(value: string): string | undefined {
 export function workspaceDigestFromCommandInputs(value: string): string | undefined {
     try {
         const parsed = JSON.parse(value) as { revision?: unknown };
-        return typeof parsed.revision === "string" ? workspaceDigestFromRevision(parsed.revision) : undefined;
+        return typeof parsed.revision === "string" ? workspaceDigestFromRevision(parsed.revision) : NO_WORKSPACE_DIGEST;
     } catch {
-        return undefined;
+        return NO_WORKSPACE_DIGEST;
     }
 }
 
