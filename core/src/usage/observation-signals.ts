@@ -100,6 +100,11 @@ export const RUNTIME_OBSERVATION_SIGNAL_INVENTORY: ObservationSignalInventory = 
             reason: "A session is pinned to one provider for its whole life, so the provider serving a role never changes mid-session. The hop that the retired Responses bridge observed no longer exists."
         },
         {
+            id: "provider-latency",
+            availability: PUBLISHED,
+            reason: null
+        },
+        {
             id: "served-model",
             availability: PUBLISHED,
             reason: null
