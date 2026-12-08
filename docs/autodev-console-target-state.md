@@ -1265,6 +1265,7 @@ An explicitly selected session may expose a bounded, paginated trace evidence vi
 - Prefer current official gen_ai.* and MCP conventions.
 - The current MCP convention pin is open-telemetry/semantic-conventions-genai@bcc7f9c2856fa7f4feb753f54d4ebba9455cc3dc and must be revalidated when producer semantics change.
 - Use standard input/output/cache token attributes where reported.
+- The input tokens of a turn are the prompt's total, and the cache reads are the cached subset of them. An ACP agent reports its prompt as a partition -- the uncached input, the cache reads and the cache writes -- and the Runtime publishes their sum as the input tokens, so a cache read is always a subset of the prompt it belongs to. Publishing the agent's uncached remainder instead made a turn whose prompt was eighty thousand tokens read as two, and the cache reads, larger than that remainder, failed the subset rule and were dropped with them. The partition is read from the agent's own arithmetic, not from an assumption about the provider: an agent whose reported total equals its input plus its output reported an input that already includes the cache.
 - Cache-read rate is cached input tokens divided by input tokens only where both exist; missing evidence renders unavailable, not zero.
 - Keep IDs, raw paths/URLs, prompts/responses, credentials, raw tool arguments/results, and free-form errors out of metric dimensions.
 - Keep dimensions bounded and stable.

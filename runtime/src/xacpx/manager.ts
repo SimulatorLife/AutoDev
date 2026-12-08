@@ -359,17 +359,67 @@ function reportedTokenCount(value: unknown): number | null {
 }
 
 /**
+The prompt's total tokens, as the agent's own numbers describe them.
+
+An ACP agent reports its prompt as a partition: the uncached input, the
+cache reads and the cache writes are separate counts, and the total it
+reports is the sum of every token type it counted. The Runtime publishes
+the prompt's total as the input tokens, because a cache read is a subset
+of the prompt: a count that is not a subset of anything is not a cache
+read.
+
+Which reading applies is the agent's own arithmetic, not an assumption
+about the provider. An agent whose total equals its input plus its output
+reported an input that already includes the cache. An agent whose total
+also counts the cache reported the parts of its prompt separately, and
+its prompt is their sum. An agent that reported no total is read by its
+parts: cache counts that fit inside the input it reported are already
+inside it.
+*/
+function reportedPromptTokens(
+    input: number | null,
+    cacheRead: number | null,
+    cacheWrite: number | null,
+    output: number | null,
+    total: number | null
+): number | null {
+    if (input === null) {
+        const cachedOnly = (cacheRead ?? 0) + (cacheWrite ?? 0);
+        return cachedOnly > 0 ? cachedOnly : null;
+    }
+    const cached = (cacheRead ?? 0) + (cacheWrite ?? 0);
+    const parts = input + cached;
+    if (total !== null && output !== null) {
+        if (total <= input + output) return input;
+        if (total >= input + output + cached) return parts;
+    }
+    return cached <= input ? input : parts;
+}
+
+/**
 The turn usage an ACP agent reported in its prompt response (an unstable
 ACP field many agents omit), or null when it reported none.
+
+The input tokens are the prompt's total and the cache reads are the
+cached subset of them, which is the shape the Usage surface reads: a
+cache-read rate is the cached share of the prompt.
 */
 function reportedTurnUsage(response: object): XacpxTurnUsage | null {
     const usage: unknown = "usage" in response ? response.usage : null;
     if (!usage || typeof usage !== "object") return null;
     const fields = usage as Record<string, unknown>;
+    const cacheRead = reportedTokenCount(fields.cachedReadTokens);
+    const output = reportedTokenCount(fields.outputTokens);
     const reported: XacpxTurnUsage = {
-        input: reportedTokenCount(fields.inputTokens),
-        output: reportedTokenCount(fields.outputTokens),
-        cacheRead: reportedTokenCount(fields.cachedReadTokens)
+        input: reportedPromptTokens(
+            reportedTokenCount(fields.inputTokens),
+            cacheRead,
+            reportedTokenCount(fields.cachedWriteTokens),
+            output,
+            reportedTokenCount(fields.totalTokens)
+        ),
+        output,
+        cacheRead
     };
     return reported.input === null && reported.output === null && reported.cacheRead === null ? null : reported;
 }

@@ -1,0 +1,171 @@
+/**
+The token usage an ACP agent reported, as the Usage surface reads it.
+
+An ACP agent reports its prompt as a partition: the uncached input, the
+cache reads and the cache writes are separate counts, and the total it
+reports is the sum of the token types it counted. The Runtime publishes
+the prompt's total as the input tokens and the cache reads as the cached
+subset of them.
+
+It used to publish the agent's uncached input as the input tokens. On
+Anthropic's accounting that number is the remainder the provider did not
+serve from its cache -- two tokens on a turn whose prompt was forty
+thousand -- and the cache reads, which are larger than that remainder,
+failed the "a cache read is a subset of the input" rule and were dropped
+with them. The Usage surface therefore read a two-token prompt and no
+cache read at all for turns that had in fact spent tens of thousands of
+tokens.
+*/
+
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import test from "node:test";
+
+import { AGENT_METHODS, AgentApp, PROTOCOL_VERSION } from "@agentclientprotocol/sdk";
+import { InMemorySpanExporter } from "@opentelemetry/sdk-trace";
+
+import { ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
+import { RoutingPolicy } from "../src/router/routing.ts";
+import { ROUTING_POLICY } from "../src/router/routing-state.ts";
+import { getFinishedSpans, resetTelemetryExporter, setTelemetryExporter } from "../src/router/telemetry.ts";
+import { XACPX_TURN_OBSERVATION } from "../src/xacpx/http.ts";
+import { XacpxSessionManager } from "../src/xacpx/manager.ts";
+
+const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
+
+/**
+A routing policy that knows which models the scripted provider offers, so the
+turn is allocated without a live provider discovery.
+*/
+function seededRoutingPolicy(): RoutingPolicy {
+    const policy = new RoutingPolicy(structuredClone(ROUTING_POLICY.config), ROUTING_POLICY.configFile, {
+        environment: process.env
+    });
+    policy.setDiscoveredProviderModels(
+        "claude",
+        [{ id: "sonnet", displayName: "sonnet", routeability: { status: "supported" } }],
+        { status: "observed" }
+    );
+    return policy;
+}
+
+/**
+The telemetry exporter is installed once for the file: the SDK's tracer
+provider is initialized by the first span, and the exporter cannot be
+replaced after that. Each case clears the recorded spans instead.
+*/
+const exporter = new InMemorySpanExporter();
+setTelemetryExporter(exporter);
+
+/**
+An agent that reports the usage its turn consumed, in the shape the ACP
+protocol defines.
+*/
+function usageReportingAgent(usage: unknown): AgentApp {
+    return new AgentApp({ name: "usage-reporting-agent" })
+        .onRequest(AGENT_METHODS.initialize, async () => ({
+            protocolVersion: PROTOCOL_VERSION,
+            agentCapabilities: { loadSession: false }
+        }))
+        .onRequest(AGENT_METHODS.session_new, async () => ({ sessionId: "acp-usage-agent" }))
+        .onRequest(AGENT_METHODS.session_prompt, async ({ params, client }) => {
+            await client.notify("session/update", {
+                sessionId: params.sessionId,
+                update: {
+                    sessionUpdate: "agent_message_chunk",
+                    content: { type: "text", text: "done" }
+                }
+            });
+            return usage === null ? { stopReason: "end_turn" } : { stopReason: "end_turn", usage };
+        })
+        .onRequest(AGENT_METHODS.session_close, async () => ({}));
+}
+
+async function withIsolatedAdmissionHome(run: () => Promise<void>): Promise<void> {
+    const codexHome = mkdtempSync(path.join(tmpdir(), "autodev-usage-home-"));
+    const previousCodexHome = process.env.CODEX_HOME;
+    process.env.CODEX_HOME = codexHome;
+    ensureLocalAdmission(codexHome);
+    try {
+        await run();
+    } finally {
+        if (previousCodexHome === undefined) {
+            delete process.env.CODEX_HOME;
+        } else {
+            process.env.CODEX_HOME = previousCodexHome;
+        }
+        rmSync(codexHome, { recursive: true, force: true });
+    }
+}
+
+async function attemptSpanOf(usage: unknown): Promise<{
+    readonly input: unknown;
+    readonly output: unknown;
+    readonly cacheRead: unknown;
+}> {
+    resetTelemetryExporter();
+    await withIsolatedAdmissionHome(async () => {
+        const manager = new XacpxSessionManager({
+            policy: seededRoutingPolicy(),
+            eventSink: XACPX_TURN_OBSERVATION,
+            acpTransportFactory: () => ({ target: usageReportingAgent(usage) })
+        });
+        try {
+            await manager.executeTurn({
+                sessionId: "child-worker-token-usage",
+                role: "worker",
+                cwd: REPO_ROOT,
+                systemPrompt: "Worker",
+                promptOrTask: "do the work"
+            });
+        } finally {
+            await manager.closeAllSessions();
+        }
+    });
+    const attempt = getFinishedSpans().find((span) => span.name === "gen_ai.client_operation");
+    assert.ok(attempt, "the provider attempt span");
+    return {
+        input: attempt.attributes["gen_ai.usage.input_tokens"],
+        output: attempt.attributes["gen_ai.usage.output_tokens"],
+        cacheRead: attempt.attributes["gen_ai.usage.cache_read.input_tokens"]
+    };
+}
+
+test("a prompt reported as a partition is published as the prompt's total, with its cache reads", async () => {
+    // What the Claude and Codex adapters report: the uncached remainder, the
+    // cache the provider served from, the cache it wrote, and the total.
+    const published = await attemptSpanOf({
+        inputTokens: 2,
+        outputTokens: 6,
+        cachedReadTokens: 41_503,
+        cachedWriteTokens: 21_555,
+        totalTokens: 63_066
+    });
+
+    assert.equal(published.input, 63_060, "the input tokens are the whole prompt, not the uncached remainder");
+    assert.equal(published.output, 6);
+    assert.equal(published.cacheRead, 41_503, "the cache read is published as the cached share of the prompt");
+});
+
+test("a prompt reported with the cache inside its input keeps that input", async () => {
+    const published = await attemptSpanOf({
+        inputTokens: 120,
+        outputTokens: 30,
+        cachedReadTokens: 80,
+        totalTokens: 150
+    });
+
+    assert.equal(published.input, 120);
+    assert.equal(published.output, 30);
+    assert.equal(published.cacheRead, 80);
+});
+
+test("a turn whose agent reported no usage publishes no token counts", async () => {
+    const published = await attemptSpanOf(null);
+
+    assert.equal(published.input, undefined, "an unreported count is not a zero");
+    assert.equal(published.output, undefined);
+    assert.equal(published.cacheRead, undefined);
+});
