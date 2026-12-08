@@ -29,16 +29,7 @@ The states a delegated task can be in.
 The set is the coordinator's own, so a state the coordinator never wrote is
 never reported as one of these.
 */
-export const TASK_STATUSES = [
-    "needs_confirmation",
-    "queued",
-    "running",
-    "blocked",
-    "waiting_for_human",
-    "completed",
-    "failed",
-    "cancelled"
-] as const;
+export const TASK_STATUSES = ["needs_confirmation", "queued", "running", "blocked", "waiting_for_human", "completed", "failed", "cancelled"] as const;
 
 export type TaskStatus = (typeof TASK_STATUSES)[number];
 
@@ -113,9 +104,7 @@ export interface DelegatedTaskEvidence {
 The outcome of a delegated-task lookup.
 */
 export type DelegatedTaskLookup =
-    | { readonly status: "resolved"; readonly task: DelegatedTaskEvidence }
-    | { readonly status: "unresolved" }
-    | { readonly status: "conflict" };
+    { readonly status: "resolved"; readonly task: DelegatedTaskEvidence } | { readonly status: "unresolved" } | { readonly status: "conflict" };
 
 const exactTaskIdSchema = z.string().refine((id) => exactTaskId(id) === id);
 

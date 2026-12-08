@@ -358,11 +358,7 @@ of the evidence: "not observed" alone does not say whether a signal is
 unsupported in this architecture, absent from the window, or failed to be
 collected.
 */
-function unobservedSignalNotice(
-    metrics: UsageMetricsData,
-    signal: ObservationSignalId,
-    subject: string
-): React.JSX.Element | null {
+function unobservedSignalNotice(metrics: UsageMetricsData, signal: ObservationSignalId, subject: string): React.JSX.Element | null {
     const observed = metrics.unobservedSignals.find((candidate) => candidate.signal === signal);
     if (!observed) return null;
     return React.createElement(

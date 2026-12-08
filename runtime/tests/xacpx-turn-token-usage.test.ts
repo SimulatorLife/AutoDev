@@ -43,11 +43,9 @@ function seededRoutingPolicy(): RoutingPolicy {
     const policy = new RoutingPolicy(structuredClone(ROUTING_POLICY.config), ROUTING_POLICY.configFile, {
         environment: process.env
     });
-    policy.setDiscoveredProviderModels(
-        "claude",
-        [{ id: "sonnet", displayName: "sonnet", routeability: { status: "supported" } }],
-        { status: "observed" }
-    );
+    policy.setDiscoveredProviderModels("claude", [{ id: "sonnet", displayName: "sonnet", routeability: { status: "supported" } }], {
+        status: "observed"
+    });
     return policy;
 }
 

@@ -30,10 +30,7 @@ test("ESLint ignores generated artifacts without hiding browser source", async (
     for (const source of sources) {
         assert.equal(await eslint.isPathIgnored(source), true, source);
     }
-    assert.equal(
-        await eslint.isPathIgnored(path.join(repositoryRoot, "runtime", "src", "playtesting", "visual-browser-page.ts")),
-        false
-    );
+    assert.equal(await eslint.isPathIgnored(path.join(repositoryRoot, "runtime", "src", "playtesting", "visual-browser-page.ts")), false);
 });
 
 test("root clean removes browser declarations without removing source or unrelated dist files", (context) => {

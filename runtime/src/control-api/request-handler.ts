@@ -6547,7 +6547,10 @@ export async function didHandleControlApiRequest(
         await isProviderRoleRoute(request, response, actor, method, pathname, providerMatch);
         return true;
     }
-    if ((await isHandleMutationOnlyRoute(request, response, method, pathname, actor)) || (await isGithubMutationRoute(request, response, actor, method, pathname, options))) {
+    if (
+        (await isHandleMutationOnlyRoute(request, response, method, pathname, actor)) ||
+        (await isGithubMutationRoute(request, response, actor, method, pathname, options))
+    ) {
         return true;
     }
     const modelMatch = MODEL_PATH.exec(pathname);

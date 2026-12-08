@@ -4119,7 +4119,11 @@ async function didHandleGithubMutations(request: IncomingMessage, response: Serv
             return true;
         }
         if (githubFixtureState.mutationMode === "conflict" || body.expectedRevision !== githubPolicyRevision()) {
-            sendJson(response, { error: { code: "autodev_control_github_job_revision_conflict", message: "Policy revision conflict.", status: 409 } }, 409);
+            sendJson(
+                response,
+                { error: { code: "autodev_control_github_job_revision_conflict", message: "Policy revision conflict.", status: 409 } },
+                409
+            );
             return true;
         }
         if (githubFixtureState.mutationMode === "failed") {
@@ -4173,7 +4177,11 @@ function didHandleGithubRead(request: IncomingMessage, response: ServerResponse,
             githubFixtureState.mutationMode = "ok";
         }
         sendJson(response, {
-            state: runtimeState.isGithubUnavailable ? "unavailable" : githubFixtureState.mutationMode === "ok" ? "observed" : githubFixtureState.mutationMode
+            state: runtimeState.isGithubUnavailable
+                ? "unavailable"
+                : githubFixtureState.mutationMode === "ok"
+                  ? "observed"
+                  : githubFixtureState.mutationMode
         });
         return true;
     }

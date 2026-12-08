@@ -100,11 +100,7 @@ import {
 import { OpencliCommandError } from "../providers/opencli-turn.ts";
 import { didSettleWithin, rejectAfter } from "../shared/bounded-wait.ts";
 import { resolveCommandOnPath } from "../shared/executables.ts";
-import {
-    AcpCompactionCollector,
-    type AcpCompactionObservation,
-    type AcpCompactionUpdate
-} from "./compaction.ts";
+import { AcpCompactionCollector, type AcpCompactionObservation, type AcpCompactionUpdate } from "./compaction.ts";
 import {
     ACP_EXECUTOR_FAILURE_REASONS,
     ACP_EXECUTOR_SETTLED,
@@ -417,23 +413,12 @@ function reportedTurnUsage(response: object): XacpxTurnUsage | null {
     const cacheWrite = reportedTokenCount(fields.cachedWriteTokens);
     const output = reportedTokenCount(fields.outputTokens);
     const reported: XacpxTurnUsage = {
-        input: reportedPromptTokens(
-            reportedTokenCount(fields.inputTokens),
-            cacheRead,
-            cacheWrite,
-            output,
-            reportedTokenCount(fields.totalTokens)
-        ),
+        input: reportedPromptTokens(reportedTokenCount(fields.inputTokens), cacheRead, cacheWrite, output, reportedTokenCount(fields.totalTokens)),
         output,
         cacheRead,
         cacheWrite
     };
-    return reported.input === null &&
-        reported.output === null &&
-        reported.cacheRead === null &&
-        reported.cacheWrite === null
-        ? null
-        : reported;
+    return reported.input === null && reported.output === null && reported.cacheRead === null && reported.cacheWrite === null ? null : reported;
 }
 
 export interface PlanSessionRequest {

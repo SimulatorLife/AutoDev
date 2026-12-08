@@ -82,9 +82,7 @@ test("readGithubSchedulingPolicy distinguishes zero weight from missing policy a
                 { name: "claude", weight: 2, cadenceTicks: 2, category: ["code"], minComplexity: 2 },
                 { name: "copilot", weight: 0, cadenceTicks: 4, category: ["code"] }
             ],
-            prompts: [
-                { name: "dry", path: ".rulesync/commands/dry.md", category: "code", complexity: 2, weight: 1 }
-            ],
+            prompts: [{ name: "dry", path: ".rulesync/commands/dry.md", category: "code", complexity: 2, weight: 1 }],
             repositories: [
                 { workspaceId: "SimulatorLife/ZeroRepo", weight: 0 },
                 { workspaceId: "SimulatorLife/LowRepo", weight: 0.2 },
@@ -147,7 +145,9 @@ test("readGithubSchedulingPolicy distinguishes zero weight from missing policy a
         assert.equal(low.derivedExpectedRunsPerDay, 19.2);
         assert.equal(high.derivedExpectedRunsPerDay, 76.8);
         assert.ok(high.applicableSchedules.some((item) => item.workflowId === "_scheduler.yml" && item.mode === "shared_weighted_tick"));
-        assert.ok(high.applicableSchedules.some((item) => item.workflowId === "target-automerge.yml" && item.mode === "all_positive_weight_workspaces"));
+        assert.ok(
+            high.applicableSchedules.some((item) => item.workflowId === "target-automerge.yml" && item.mode === "all_positive_weight_workspaces")
+        );
     } finally {
         rmSync(root, { recursive: true, force: true });
     }

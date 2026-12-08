@@ -58,7 +58,7 @@ function span(timestamp: string): UsageSessionSpanSummary {
         outputTokens: 20,
         cacheReadInputTokens: 0,
         costUsd: 0.01,
-        
+
         compactionProvider: null,
         hopRoute: null,
         hopFrom: null,
@@ -86,7 +86,10 @@ test("a task's spans are the worker session's spans inside the task's window", (
     assert.equal(scoped.total, 2);
     assert.equal(scoped.estimatedCostUsd, 0.02);
     // The session's other spans are not the task's.
-    assert.equal(scoped.spans.every((entry) => entry.timestamp >= window.start && entry.timestamp <= window.end), true);
+    assert.equal(
+        scoped.spans.every((entry) => entry.timestamp >= window.start && entry.timestamp <= window.end),
+        true
+    );
 });
 
 test("a window the loaded page did not cover is partial rather than a smaller complete total", () => {

@@ -106,11 +106,11 @@ export class ConfigRepository {
                 baseBranch: workspace.baseBranch,
                 enabled: workspace.enabled,
                 agentRoles: workspace.agentRoles,
-                ...((workspace.kind !== undefined) && { kind: workspace.kind }),
-                ...((workspace.localPath !== undefined) && { localPath: workspace.localPath }),
-                ...((workspace.commandProfile !== undefined) && { commandProfile: workspace.commandProfile }),
-                ...((workspace.validationProfile !== undefined) && { validationProfile: workspace.validationProfile }),
-                ...((workspace.visibility !== undefined) && { visibility: workspace.visibility })
+                ...(workspace.kind !== undefined && { kind: workspace.kind }),
+                ...(workspace.localPath !== undefined && { localPath: workspace.localPath }),
+                ...(workspace.commandProfile !== undefined && { commandProfile: workspace.commandProfile }),
+                ...(workspace.validationProfile !== undefined && { validationProfile: workspace.validationProfile }),
+                ...(workspace.visibility !== undefined && { visibility: workspace.visibility })
             })),
             revision: read.revision
         };

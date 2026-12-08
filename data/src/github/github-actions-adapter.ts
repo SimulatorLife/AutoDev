@@ -473,11 +473,7 @@ export class GithubActionsAdapter {
         return workflowId;
     }
 
-    private async withOctokit<T>(
-        token: string | undefined,
-        operation: (octokit: Octokit) => Promise<T>,
-        allowedWritePath?: string
-    ): Promise<T> {
+    private async withOctokit<T>(token: string | undefined, operation: (octokit: Octokit) => Promise<T>, allowedWritePath?: string): Promise<T> {
         const controller = new AbortController();
         const startedAt = performance.now();
         let isTimedOut = false;

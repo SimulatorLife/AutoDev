@@ -455,9 +455,7 @@ test("a session route scoped to a delegated task answers for the task's window",
             }),
             { mode: 0o600 }
         );
-        const response = await withToken(() =>
-            call(`/control/diagnostics/sessions/${worker}?offline=1&taskScope=${taskId}`, codexHome)
-        );
+        const response = await withToken(() => call(`/control/diagnostics/sessions/${worker}?offline=1&taskScope=${taskId}`, codexHome));
         assert.equal(response.statusCode, 200);
         const body = responseBody(response) as { scope?: { kind?: string; id?: string } };
         assert.equal(body.scope?.kind, "task");
@@ -465,17 +463,11 @@ test("a session route scoped to a delegated task answers for the task's window",
         // The task's scope never carries the delegation's own content.
         assert.doesNotMatch(response.body, /PRIVATE/u);
 
-        const unknown = await withToken(() =>
-            call(`/control/diagnostics/sessions/${worker}?offline=1&taskScope=task-unknown-01`, codexHome)
-        );
+        const unknown = await withToken(() => call(`/control/diagnostics/sessions/${worker}?offline=1&taskScope=task-unknown-01`, codexHome));
         assert.equal(unknown.statusCode, 404);
-        const mismatched = await withToken(() =>
-            call(`/control/diagnostics/sessions/${SESSION_ID}?offline=1&taskScope=${taskId}`, codexHome)
-        );
+        const mismatched = await withToken(() => call(`/control/diagnostics/sessions/${SESSION_ID}?offline=1&taskScope=${taskId}`, codexHome));
         assert.equal(mismatched.statusCode, 400);
-        const invalid = await withToken(() =>
-            call(`/control/diagnostics/sessions/${worker}?offline=1&taskScope=not-a-task`, codexHome)
-        );
+        const invalid = await withToken(() => call(`/control/diagnostics/sessions/${worker}?offline=1&taskScope=not-a-task`, codexHome));
         assert.equal(invalid.statusCode, 400);
     } finally {
         cleanup();

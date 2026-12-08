@@ -213,16 +213,11 @@ test("Usage shows the cached share of the prompt, and leaves it unobserved when 
     const markup = renderToStaticMarkup(React.createElement(UsageView, { metrics: observedMetrics }));
     const at = markup.indexOf("Cache-read Rate");
     assert.ok(at !== -1, "the cache-read rate card");
-    assert.ok(
-        markup.slice(at, at + 400).includes(formatCacheRate(25)),
-        "the card shows the cached share of the prompt"
-    );
+    assert.ok(markup.slice(at, at + 400).includes(formatCacheRate(25)), "the card shows the cached share of the prompt");
 
     // A window whose evidence carries no cache read leaves the rate unobserved:
     // a prompt nobody read from a cache is not a prompt with a zero cache read.
-    const unobserved = renderToStaticMarkup(
-        React.createElement(UsageView, { metrics: { ...observedMetrics, cacheReadRate: null } })
-    );
+    const unobserved = renderToStaticMarkup(React.createElement(UsageView, { metrics: { ...observedMetrics, cacheReadRate: null } }));
     assert.match(unobserved, /Cache-read Rate[\s\S]*?Not observed/u);
 });
 
@@ -427,7 +422,8 @@ test("a signal the Runtime does not publish says so, and why", () => {
     assert.doesNotMatch(markup, />3</u);
 });
 
-test("an unobserved signal is still reported as unobserved", () => {    // The opposite failure: a signal that really was not observed must not
+test("an unobserved signal is still reported as unobserved", () => {
+    // The opposite failure: a signal that really was not observed must not
     // borrow the wording that belongs to a filter the signal cannot answer.
     const metrics: UsageMetricsData = {
         ...observedMetrics,

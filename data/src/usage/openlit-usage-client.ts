@@ -203,11 +203,7 @@ export interface OpenLITUsageRequestOptions {
   read is issued at once and the snapshot is parsed once the declaration is
   in, so the two travel together instead of one waiting for the other.
   */
-    readonly observationSignals?:
-    | ObservationSignalInventory
-    | null
-    | Promise<ObservationSignalInventory | null>
-    | undefined;
+    readonly observationSignals?: ObservationSignalInventory | null | Promise<ObservationSignalInventory | null> | undefined;
 }
 
 export type OpenLITUsageResult =
@@ -1369,10 +1365,7 @@ function hasSignalEvidence(count: number | null, rows: readonly unknown[]): bool
 /**
 The rows of the widgets that carry a signal's evidence.
 */
-function signalEvidenceRows(
-    widgets: ReadonlyMap<UsageWidgetId, OpenLITWidgetResult>,
-    ids: readonly UsageWidgetId[]
-): readonly unknown[] {
+function signalEvidenceRows(widgets: ReadonlyMap<UsageWidgetId, OpenLITWidgetResult>, ids: readonly UsageWidgetId[]): readonly unknown[] {
     return ids.flatMap((id) => widgets.get(id)?.rows ?? []);
 }
 
@@ -1383,11 +1376,7 @@ Two things make a count observable: the Runtime declares that it publishes
 the signal, or the window's own evidence contains an event of it. A signal
 that is neither declared nor observed has no count.
 */
-function isSignalObserved(
-    signal: ObservationSignalId,
-    inventory: ObservationSignalInventory | null,
-    hasObservedEvidence: boolean
-): boolean {
+function isSignalObserved(signal: ObservationSignalId, inventory: ObservationSignalInventory | null, hasObservedEvidence: boolean): boolean {
     if (hasObservedEvidence) return true;
     return inventory?.signals.some((candidate) => candidate.id === signal && candidate.availability === "published") === true;
 }
@@ -1399,10 +1388,7 @@ The Runtime's own reason comes first: it says why the signal cannot be
 observed, which is a fact about the deployment. A signal the Runtime did
 not declare at all is unknown, and the reason says so rather than guessing.
 */
-function unobservedSignalReason(
-    signal: ObservationSignalId,
-    unobserved: ReadonlyMap<ObservationSignalId, string>
-): string {
+function unobservedSignalReason(signal: ObservationSignalId, unobserved: ReadonlyMap<ObservationSignalId, string>): string {
     return unobserved.get(signal) ?? "The Runtime did not declare that it publishes this observation signal.";
 }
 
@@ -1484,13 +1470,12 @@ function compactionMetrics(
     return {
         contextCompactions: isReported ? compactions : null,
         contextCompactionRatePercent: isReported ? deriveContextCompactionRatePercent(compactions, logicalRequests) : null,
-        contextCompactionsOverTime:
-            isReported
-                ? (timeSeries?.map(({ name, count }) => ({
-                      bucket: name,
-                      count
-                  })) ?? null)
-                : null,
+        contextCompactionsOverTime: isReported
+            ? (timeSeries?.map(({ name, count }) => ({
+                  bucket: name,
+                  count
+              })) ?? null)
+            : null,
         contextCompactionsByWorkspace: isReported ? contextCompactionRows(widgets.get(CONTEXT_COMPACTION_WORKSPACE_WIDGET), compactions) : null,
         contextCompactionsByModel: isReported ? contextCompactionRows(widgets.get(CONTEXT_COMPACTION_MODEL_WIDGET), compactions) : null,
         contextCompactionsByAgent: isReported ? contextCompactionRows(widgets.get(CONTEXT_COMPACTION_AGENT_WIDGET), compactions) : null,
@@ -1551,7 +1536,8 @@ function toUsageSnapshot(
         requestsByWorkspace: workspaceRequestBreakdown(widgets.get("requests-by-workspace"), logicalRequests),
         agentLaunches: agentLaunchMetrics(widgets, selection),
         attemptsByProvider: attempts === null ? null : attempts.map(({ name, count }) => ({ provider: name, count })),
-        attemptsByModel: isServedModelObserved && attemptsByModel !== null ? attemptsByModel.map(({ name, count }) => ({ model: name, count })) : null,
+        attemptsByModel:
+            isServedModelObserved && attemptsByModel !== null ? attemptsByModel.map(({ name, count }) => ({ model: name, count })) : null,
         callsByTool: calls === null ? null : calls.map(({ name, count }) => ({ tool: name, count }))
     };
     const filterOptions: UsageFilterOptions = {

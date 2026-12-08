@@ -1217,22 +1217,12 @@ baseline that usage is measured from: the window's totals are the difference
 between the cumulative usage at the window's end and the cumulative usage at
 its start.
 */
-function recordWindowBaseline(
-    record: RolloutPayload,
-    accumulator: ThreadTraceAccumulator,
-    at: string | null,
-    window: TraceWindow | undefined
-): void {
+function recordWindowBaseline(record: RolloutPayload, accumulator: ThreadTraceAccumulator, at: string | null, window: TraceWindow | undefined): void {
     if (record.type !== "event_msg" || !isRecord(record.payload)) return;
     recordTokenEfficiency(record.payload, accumulator, at, window);
 }
 
-function foldTraceRecord(
-    state: ThreadTraceState,
-    record: RolloutPayload,
-    shouldIncludeItems: boolean,
-    window: TraceWindow | undefined
-): void {
+function foldTraceRecord(state: ThreadTraceState, record: RolloutPayload, shouldIncludeItems: boolean, window: TraceWindow | undefined): void {
     const at = record.timestamp;
     const position = recordPosition(typeof at === "string" ? at : null, window);
     // The turn context is metadata: it says which model the thread was on.

@@ -34,7 +34,10 @@ function runSubcommandCli(
     };
 }
 
-function runAutodevCli(arguments_: readonly string[], environment: Record<string, string | undefined>): { status: number; stdout: string; stderr: string } {
+function runAutodevCli(
+    arguments_: readonly string[],
+    environment: Record<string, string | undefined>
+): { status: number; stdout: string; stderr: string } {
     const [family, ...rest] = arguments_;
     if (family === "config") return runSubcommandCli(configCliPath, rest, environment);
     if (family === "workspaces") return runSubcommandCli(workspacesCliPath, rest, environment);

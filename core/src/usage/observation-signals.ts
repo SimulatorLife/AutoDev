@@ -120,9 +120,7 @@ A signal the inventory does not mention is not in this map: it is either
 published or owned by another producer, and neither is a reason to hide a
 panel.
 */
-export function unobservedObservationSignals(
-    inventory: ObservationSignalInventory | null | undefined
-): ReadonlyMap<ObservationSignalId, string> {
+export function unobservedObservationSignals(inventory: ObservationSignalInventory | null | undefined): ReadonlyMap<ObservationSignalId, string> {
     const unobserved = new Map<ObservationSignalId, string>();
     const declared = inventory?.signals ?? [];
     for (const signal of declared) {

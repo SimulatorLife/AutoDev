@@ -244,22 +244,22 @@ test("operator can toggle workflow and managed job enablement and state survives
         );
 
         // Toggle managed job scheduler:plan-and-dispatch from Enabled to Disabled.
-        const jobButton = page.locator(
-            'button[data-enablement="github-managed-job"][data-enablement-target="scheduler:plan-and-dispatch"]'
-        );
+        const jobButton = page.locator('button[data-enablement="github-managed-job"][data-enablement-target="scheduler:plan-and-dispatch"]');
         await expect(jobButton).toHaveText("Enabled");
         await jobButton.click();
 
         await expect(page.locator('[data-github-mutation-notice="updated"]')).toBeVisible();
-        await expect(page.locator('[data-github-mutation-notice="updated"]')).toContainText("Local checkout edits do not apply to GitHub-hosted runs");
-        await expect(
-            page.locator('button[data-enablement="github-managed-job"][data-enablement-target="scheduler:plan-and-dispatch"]')
-        ).toHaveText("Disabled");
+        await expect(page.locator('[data-github-mutation-notice="updated"]')).toContainText(
+            "Local checkout edits do not apply to GitHub-hosted runs"
+        );
+        await expect(page.locator('button[data-enablement="github-managed-job"][data-enablement-target="scheduler:plan-and-dispatch"]')).toHaveText(
+            "Disabled"
+        );
 
         await page.reload();
-        await expect(
-            page.locator('button[data-enablement="github-managed-job"][data-enablement-target="scheduler:plan-and-dispatch"]')
-        ).toHaveText("Disabled");
+        await expect(page.locator('button[data-enablement="github-managed-job"][data-enablement-target="scheduler:plan-and-dispatch"]')).toHaveText(
+            "Disabled"
+        );
     } finally {
         await setGithubRuntimeState(request, "reset");
     }
@@ -280,9 +280,9 @@ test("conflict, forbidden, and failed enablement writes surface errors without f
         await page.goto("/github");
         await page.locator('button[data-enablement="github-managed-job"][data-enablement-target="scheduler:plan-and-dispatch"]').click();
         await expect(page.locator('[data-github-mutation-notice="forbidden"]')).toBeVisible();
-        await expect(
-            page.locator('button[data-enablement="github-managed-job"][data-enablement-target="scheduler:plan-and-dispatch"]')
-        ).toHaveText("Enabled");
+        await expect(page.locator('button[data-enablement="github-managed-job"][data-enablement-target="scheduler:plan-and-dispatch"]')).toHaveText(
+            "Enabled"
+        );
 
         await setGithubRuntimeState(request, "failed");
         await page.goto("/github");

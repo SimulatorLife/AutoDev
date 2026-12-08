@@ -118,10 +118,7 @@ export function resolveOpenlitOrganisationIdentity(environment: NodeJS.ProcessEn
 
 const DEFAULT_ORGANISATION: OpenlitOrganisationIdentity = { name: "AutoDev", slug: "autodev" };
 
-export function buildPrismaSyncScript(
-    workspaceIds: readonly string[],
-    organisation: OpenlitOrganisationIdentity = DEFAULT_ORGANISATION
-): string {
+export function buildPrismaSyncScript(workspaceIds: readonly string[], organisation: OpenlitOrganisationIdentity = DEFAULT_ORGANISATION): string {
     const orgNameJson = JSON.stringify(organisation.name);
     const orgSlugJson = JSON.stringify(organisation.slug);
     return `

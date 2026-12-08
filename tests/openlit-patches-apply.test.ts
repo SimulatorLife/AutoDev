@@ -306,10 +306,7 @@ function assertRemovedOpenlitAdminSurfaces(directory: string) {
     // The retired request-kind attribute has no producer: the compaction
     // signal the Runtime publishes is its own span now, and the summary
     // carries the provider that ran it.
-    assert.ok(
-        !usageSessionRoute.includes("autodev.request_kind"),
-        "the session span summary must not carry the retired request-kind attribute"
-    );
+    assert.ok(!usageSessionRoute.includes("autodev.request_kind"), "the session span summary must not carry the retired request-kind attribute");
     const usageSessionTests = readFileSync(join(directory, "src/client/src/__tests__/app/api/autodev/usage/session/route.test.ts"), "utf8");
     assert.match(usageSessionTests, /autodev-openlit-session-usage-v4/u);
     assert.match(usageSessionTests, /autodev\.session\.id/u);

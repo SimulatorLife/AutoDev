@@ -213,7 +213,10 @@ test("advertised bridge schemas require the fields of exactly one action", () =>
 });
 
 test("installer inventory verifies the advertised lifecycle schemas", async () => {
-    const advertisedOutputs: Partial<Record<string, z.ZodObject>> = { get_goal: chatgptGoalLookupOutputSchema, set_goal: chatgptGoalStartOutputSchema };
+    const advertisedOutputs: Partial<Record<string, z.ZodObject>> = {
+        get_goal: chatgptGoalLookupOutputSchema,
+        set_goal: chatgptGoalStartOutputSchema
+    };
     const { tools } = await fixture().listTools();
     for (const [shortName, input] of [
         ["get_goal", chatgptGoalLookupInputSchema],

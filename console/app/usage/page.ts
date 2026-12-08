@@ -407,25 +407,22 @@ async function renderTaskScopedPage(
             : null;
     const spansFailureValue = spansResult.kind === "ok" ? null : spansFailureFor(spansResult);
 
-    return React.createElement(
-        SessionDiagnosticsView,
-        {
-            state: viewState,
-            report,
-            diagnosticsFailure: diagnosticsFailureValue,
-            spans: spansEvidence,
-            spansFailure: spansFailureValue,
-            childUsage: null,
-            task,
-            spanHrefFor: (offset: number): string =>
-                usageScopeHref(scope, viewState, {
-                    tab: "spans",
-                    spanLimit: viewState.spanLimit,
-                    spanSort: viewState.spanSort,
-                    spanOffset: offset
-                })
-        }
-    );
+    return React.createElement(SessionDiagnosticsView, {
+        state: viewState,
+        report,
+        diagnosticsFailure: diagnosticsFailureValue,
+        spans: spansEvidence,
+        spansFailure: spansFailureValue,
+        childUsage: null,
+        task,
+        spanHrefFor: (offset: number): string =>
+            usageScopeHref(scope, viewState, {
+                tab: "spans",
+                spanLimit: viewState.spanLimit,
+                spanSort: viewState.spanSort,
+                spanOffset: offset
+            })
+    });
 }
 
 async function executionDetail(

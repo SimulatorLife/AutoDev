@@ -193,7 +193,7 @@ export function createExternalProjectPolicy(context: ExternalProjectPolicyContex
                 .map((workspace) => {
                     const id = registeredByPath.get(workspace) ?? readRepositoryWorkspaceId(workspace) ?? undefined;
                     return {
-                        ...((id !== undefined) && { id }),
+                        ...(id !== undefined && { id }),
                         name: path.basename(workspace),
                         workspace
                     };

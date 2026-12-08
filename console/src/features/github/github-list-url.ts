@@ -75,9 +75,7 @@ export function withGithubMutationOutcome(returnTo: string, notice: GithubMutati
     return `${GITHUB_LIST_PATH}?${parameters.toString()}`;
 }
 
-export function readGithubMutationNotice(
-    parameters: Readonly<Record<string, string | readonly string[] | undefined>>
-): GithubMutationNotice | null {
+export function readGithubMutationNotice(parameters: Readonly<Record<string, string | readonly string[] | undefined>>): GithubMutationNotice | null {
     const outcome = firstValue(parameters.mutation).trim();
     if (!GITHUB_MUTATION_OUTCOMES.has(outcome)) return null;
     const kind = firstValue(parameters.mutationKind).trim();

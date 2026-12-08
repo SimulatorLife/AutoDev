@@ -458,7 +458,7 @@ export function readGithubSchedulingPolicy(repositoryRoot: string, workflows: re
 
         const hasPolicyEntry = policy.repositoryWeights.has(workspace.id);
         const configuredWeight = hasPolicyEntry ? policy.repositoryWeights.get(workspace.id)! : null;
-        const weightStatus: GithubRepositoryWeightStatus = hasPolicyEntry ? configuredWeight! > 0 ? "configured" : "zero_weight" : "missing_policy";
+        const weightStatus: GithubRepositoryWeightStatus = hasPolicyEntry ? (configuredWeight! > 0 ? "configured" : "zero_weight") : "missing_policy";
 
         const tickSlots = workspaceSlotsByTick.get(workspace.id)!;
         const totalWorkspaceSlots = tickSlots.reduce((sum, value) => sum + value, 0);

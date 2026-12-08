@@ -1792,10 +1792,12 @@ test("root and delegated selection share Router quota eligibility and never laun
     const poll = new QuotaPoll({
         credentials: { claude: () => ({ accountId: null, generation: "a".repeat(64) }) }
     });
-    const policy = seedTestDiscoveredModels(new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, {
-        environment: {},
-        runtime: { quotaExclusion: (candidate, now) => poll.exclusion(candidate, now) }
-    }));
+    const policy = seedTestDiscoveredModels(
+        new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, {
+            environment: {},
+            runtime: { quotaExclusion: (candidate, now) => poll.exclusion(candidate, now) }
+        })
+    );
     for (const provider of policy.providerIds()) {
         for (const scope of ["orchestrator", "subagent"] as const) {
             policy.setProviderAssignment(provider, scope, {
@@ -2081,7 +2083,9 @@ test("a definitively rejected ACP startup falls back once without replaying a su
 });
 
 test("MiniMax Code's credential-store refusal at session/new cools the provider down and falls back before any prompt", async () => {
-    const policy = seedTestDiscoveredModels(new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: { MINIMAX_API_KEY: "fixture" } }));
+    const policy = seedTestDiscoveredModels(
+        new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: { MINIMAX_API_KEY: "fixture" } })
+    );
     for (const provider of policy.providerIds()) {
         policy.setProviderAssignment(provider, "subagent", {
             priority: provider === "minimax" ? 1 : provider === "claude" ? 2 : "disabled",

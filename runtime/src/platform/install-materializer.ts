@@ -187,6 +187,8 @@ export const RUNTIME_MODULES = [
     "runtime/src/shared/service-lifecycle.ts",
     "runtime/src/shared/runtime-source-release.ts",
     "runtime/src/shared/runtime-directory-lease.ts",
+    "runtime/src/shared/routing-migration.ts",
+    "runtime/src/shared/routing-migration-extract.ts",
     "runtime/src/shared/router-ingress-client.ts",
     "runtime/src/shared/router-ingress-secret.ts",
     "runtime/src/shared/router-shutdown-budget.ts",

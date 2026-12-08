@@ -66,11 +66,7 @@ export async function POST(request: NextRequest, context: { params: Promise<{ wo
         return redirectTo(withGithubMutationOutcome(safeReturnTo, { outcome: "unavailable", kind: "workflow", target: workflowId }));
     }
 
-    const result = await patchGithubWorkflowEnablement(
-        workflowId,
-        { enabled, expectedState: expectedStateParsed.data },
-        config
-    );
+    const result = await patchGithubWorkflowEnablement(workflowId, { enabled, expectedState: expectedStateParsed.data }, config);
     if (result.kind === "ok") {
         return redirectTo(withGithubMutationOutcome(safeReturnTo, { outcome: "updated", kind: "workflow", target: workflowId }));
     }

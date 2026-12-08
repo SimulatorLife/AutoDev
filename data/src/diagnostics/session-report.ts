@@ -696,8 +696,7 @@ export async function buildSessionDiagnosticsReport(options: SessionDiagnosticsO
                   })
               })
             : { live: null, status: null };
-    const efficiency =
-        taskScope === undefined && options.includeEfficiency ? buildEfficiencySummary(options.codexHome, liveResult.status) : null;
+    const efficiency = taskScope === undefined && options.includeEfficiency ? buildEfficiencySummary(options.codexHome, liveResult.status) : null;
     const { native, linkedGoals, hasNativeChatgptEvidence } = resolveNativeContext({
         codexHome: options.codexHome,
         routerLog: options.routerLog,

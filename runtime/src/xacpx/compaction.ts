@@ -22,10 +22,7 @@ import type { ContentBlock, SessionUpdate } from "@agentclientprotocol/sdk";
 /**
 The session updates that carry a compaction report.
 */
-export type AcpCompactionUpdate = Extract<
-    SessionUpdate,
-    { sessionUpdate: "compaction_update" | "compaction_summary_chunk" }
->;
+export type AcpCompactionUpdate = Extract<SessionUpdate, { sessionUpdate: "compaction_update" | "compaction_summary_chunk" }>;
 
 /**
 How a compaction ended.
@@ -66,11 +63,7 @@ export interface AcpCompactionObservation {
     readonly summaryChars: number | null;
 }
 
-const TERMINAL_STATUSES: ReadonlySet<string> = new Set<AcpCompactionTerminalStatus>([
-    "completed",
-    "failed",
-    "cancelled"
-]);
+const TERMINAL_STATUSES: ReadonlySet<string> = new Set<AcpCompactionTerminalStatus>(["completed", "failed", "cancelled"]);
 
 /**
 The compaction the collector is still following.
@@ -103,10 +96,7 @@ The summary has patch semantics: an omitted summary leaves the known size
 unchanged, a null or an empty summary clears it, and a concrete summary
 replaces it.
 */
-function compactionSummaryChars(
-    summary: readonly ContentBlock[] | null | undefined,
-    previous: number | null
-): number | null {
+function compactionSummaryChars(summary: readonly ContentBlock[] | null | undefined, previous: number | null): number | null {
     if (summary === undefined) return previous;
     if (summary === null || summary.length === 0) return null;
     let total = 0;

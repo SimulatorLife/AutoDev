@@ -1156,7 +1156,8 @@ export function detectWorkspaceCommandProfile(workspace: string, catalogue: Comm
     ) {
         return "autodev";
     }
-    if ((existsSync(path.join(workspace, "pnpm-workspace.yaml")) || existsSync(path.join(workspace, "pnpm-lock.yaml"))) && available.has("pnpm-node")) return "pnpm-node";
+    if ((existsSync(path.join(workspace, "pnpm-workspace.yaml")) || existsSync(path.join(workspace, "pnpm-lock.yaml"))) && available.has("pnpm-node"))
+        return "pnpm-node";
     const packageJsonPath = path.join(workspace, "package.json");
     if (existsSync(packageJsonPath)) {
         try {
@@ -1170,7 +1171,8 @@ export function detectWorkspaceCommandProfile(workspace: string, catalogue: Comm
         if (available.has("npm-node")) return "npm-node";
         if (available.has("pnpm-node")) return "pnpm-node";
     }
-    if ((existsSync(path.join(workspace, "pyproject.toml")) || existsSync(path.join(workspace, "uv.lock"))) && available.has("python-uv")) return "python-uv";
+    if ((existsSync(path.join(workspace, "pyproject.toml")) || existsSync(path.join(workspace, "uv.lock"))) && available.has("python-uv"))
+        return "python-uv";
     if (existsSync(path.join(workspace, "Cargo.toml")) && available.has("rust-cargo")) return "rust-cargo";
     if (existsSync(path.join(workspace, "go.mod")) && available.has("go")) return "go";
     return available.has("none") ? "none" : null;

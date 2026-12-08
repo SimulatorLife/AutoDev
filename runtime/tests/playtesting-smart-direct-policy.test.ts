@@ -27,11 +27,9 @@ import { QuotaPoll } from "../src/router/quota-poll.ts";
 import { RoutingPolicy } from "../src/router/routing.ts";
 import { ROUTING_POLICY } from "../src/router/routing-state.ts";
 
-ROUTING_POLICY.setDiscoveredProviderModels(
-    "codex",
-    [{ id: "gpt-6-sol", displayName: "GPT-6 Sol", routeability: { status: "supported" } }],
-    { status: "observed" }
-);
+ROUTING_POLICY.setDiscoveredProviderModels("codex", [{ id: "gpt-6-sol", displayName: "GPT-6 Sol", routeability: { status: "supported" } }], {
+    status: "observed"
+});
 
 const WORKSPACE_ID = "fixture/racing-game";
 const ORIGIN = "http://127.0.0.1:5173";
@@ -800,11 +798,9 @@ test("Smart-direct consumes canonical allocation, quota/cooldown, and capacity d
         environment: {},
         runtime: { quotaExclusion: (candidate, now) => quotaPoll.exclusion(candidate, now) }
     });
-    routingPolicy.setDiscoveredProviderModels(
-        "codex",
-        [{ id: "gpt-6-sol", displayName: "GPT-6 Sol", routeability: { status: "supported" } }],
-        { status: "observed" }
-    );
+    routingPolicy.setDiscoveredProviderModels("codex", [{ id: "gpt-6-sol", displayName: "GPT-6 Sol", routeability: { status: "supported" } }], {
+        status: "observed"
+    });
     routingPolicy.setProviderAssignment("codex", "subagent", {
         priority: 1,
         model: "gpt-6-sol",

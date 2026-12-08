@@ -56,7 +56,7 @@ import { InlineDisplayToggle } from "../../components/ui/InlineDisplayToggle.ts"
 import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
 import { measureRepresentations, type MeasureUnit } from "../../components/ui/measure.ts";
 import { ACTION_LINK_CLASS, MUTED_BODY_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
-import { type UsageDetailScope,usageScopeHref } from "../../lib/routes.ts";
+import { type UsageDetailScope, usageScopeHref } from "../../lib/routes.ts";
 
 /**
 The tabs the session-scoped page offers.
@@ -404,8 +404,7 @@ delegated from. The parent session is a link, because a task is only
 readable against the session that asked for it.
 */
 function renderTaskScopePanel(task: DelegatedTaskEvidence, state: SessionDiagnosticsViewState): React.JSX.Element {
-    const sessionHrefFor = (sessionId: string): string =>
-        usageScopeHref({ kind: "session", sessionId }, state, { tab: "overview" });
+    const sessionHrefFor = (sessionId: string): string => usageScopeHref({ kind: "session", sessionId }, state, { tab: "overview" });
     const goalValue = task.goalId
         ? React.createElement(
               NavigationLink,
@@ -467,17 +466,16 @@ function renderScopeHeader(state: SessionDiagnosticsViewState, report: SessionDi
     if (state.scope.kind !== "task") return [];
     const task = report?.scope?.kind === "task" ? report.scope : null;
     if (task === null) return [];
-    const windowValue = React.createElement(
-        "span",
-        null,
-        `${task.startedAt ?? NOT_OBSERVED_LABEL} → ${task.endedAt ?? "still open"}`
-    );
+    const windowValue = React.createElement("span", null, `${task.startedAt ?? NOT_OBSERVED_LABEL} → ${task.endedAt ?? "still open"}`);
     return [
         React.createElement(
             "div",
             { className: PANEL_CONTENT_STACK_CLASS },
-            React.createElement(DetailGrid, {
-                columns: 3 },
+            React.createElement(
+                DetailGrid,
+                {
+                    columns: 3
+                },
                 React.createElement(DetailValue, { label: "Scope" }, "Delegated task"),
                 React.createElement(DetailValue, { label: "Task ID" }, task.id),
                 React.createElement(DetailValue, { label: "Parent session" }, task.parentSessionId),

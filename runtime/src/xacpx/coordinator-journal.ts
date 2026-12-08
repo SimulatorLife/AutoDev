@@ -715,9 +715,7 @@ fact, and a zero would be a measurement nobody took.
 */
 function taskEnd(task: XacpxTaskRecord): { readonly endedAt: string | null; readonly durationMs: number | null } {
     if (!TERMINAL_XACPX_TASK_STATES.has(task.status)) return { endedAt: null, durationMs: null };
-    const terminalEvent = task.events.findLast(
-        (event) => event.status !== undefined && TERMINAL_XACPX_TASK_STATES.has(event.status)
-    );
+    const terminalEvent = task.events.findLast((event) => event.status !== undefined && TERMINAL_XACPX_TASK_STATES.has(event.status));
     const endedAt = terminalEvent?.at ?? task.updatedAt;
     const ended = Date.parse(endedAt);
     const started = Date.parse(task.createdAt);

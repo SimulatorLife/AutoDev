@@ -16,10 +16,7 @@ import {
 } from "@simulatorlife/autodev-core";
 import { GithubActionsAdapter } from "@simulatorlife/autodev-data";
 
-import {
-    didHandleControlApiRequest,
-    setGithubActionsAdapterForTests
-} from "../src/control-api/request-handler.ts";
+import { didHandleControlApiRequest, setGithubActionsAdapterForTests } from "../src/control-api/request-handler.ts";
 
 const SERVICE_TOKEN = "test-control-service-token";
 
@@ -155,7 +152,7 @@ test("Control API GitHub workflow and managed job enablement enforces auth, CAS,
         const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
         const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
 
-        if (method === "GET" && url.includes("/actions/workflows?") || (method === "GET" && url.endsWith("/actions/workflows"))) {
+        if ((method === "GET" && url.includes("/actions/workflows?")) || (method === "GET" && url.endsWith("/actions/workflows"))) {
             return Response.json({
                 total_count: 1,
                 workflows: [

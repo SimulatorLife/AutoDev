@@ -31,7 +31,7 @@ import { ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
 import { RoutingPolicy } from "../src/router/routing.ts";
 import { ROUTING_POLICY } from "../src/router/routing-state.ts";
 import { getFinishedSpans, resetTelemetryExporter, setTelemetryExporter } from "../src/router/telemetry.ts";
-import { AcpCompactionCollector,type AcpCompactionUpdate } from "../src/xacpx/compaction.ts";
+import { AcpCompactionCollector, type AcpCompactionUpdate } from "../src/xacpx/compaction.ts";
 import { XACPX_TURN_OBSERVATION } from "../src/xacpx/http.ts";
 import { XacpxSessionManager } from "../src/xacpx/manager.ts";
 
@@ -71,24 +71,18 @@ function compactionUpdate(update: Record<string, unknown>): AcpCompactionUpdate 
 test("a compaction is collected once, when the agent says how it ended", () => {
     const collector = new AcpCompactionCollector(() => 1000);
     assert.equal(
-        collector.observe(
-            compactionUpdate({ sessionUpdate: "compaction_update", compactionId: "cmp-1", status: "in_progress" })
-        ),
+        collector.observe(compactionUpdate({ sessionUpdate: "compaction_update", compactionId: "cmp-1", status: "in_progress" })),
         null,
         "a compaction that has not ended is not a compaction yet"
     );
-    const observation = collector.observe(
-        compactionUpdate({ sessionUpdate: "compaction_update", compactionId: "cmp-1", status: "completed" })
-    );
+    const observation = collector.observe(compactionUpdate({ sessionUpdate: "compaction_update", compactionId: "cmp-1", status: "completed" }));
     assert.ok(observation);
     assert.equal(observation.compactionId, "cmp-1");
     assert.equal(observation.status, "completed");
     assert.equal(observation.startedAtMs, 1000);
     assert.equal(observation.endedAtMs, 1000);
     assert.equal(
-        collector.observe(
-            compactionUpdate({ sessionUpdate: "compaction_update", compactionId: "cmp-1", status: "completed" })
-        ),
+        collector.observe(compactionUpdate({ sessionUpdate: "compaction_update", compactionId: "cmp-1", status: "completed" })),
         null,
         "the same compaction is never collected twice"
     );
@@ -135,12 +129,7 @@ test("a summary the agent clears is not counted as one", () => {
 
 test("a compaction the agent never finished is not published as a compaction", () => {
     const collector = new AcpCompactionCollector(() => 1000);
-    assert.equal(
-        collector.observe(
-            compactionUpdate({ sessionUpdate: "compaction_update", compactionId: "cmp-4", status: "in_progress" })
-        ),
-        null
-    );
+    assert.equal(collector.observe(compactionUpdate({ sessionUpdate: "compaction_update", compactionId: "cmp-4", status: "in_progress" })), null);
 });
 
 /**
@@ -212,10 +201,7 @@ test("the client asks for the compaction capability, so the agent reports its co
         }
     });
 
-    assert.ok(
-        typeof initializeParameters === "object" && initializeParameters !== null,
-        "the agent is initialized with the client's capabilities"
-    );
+    assert.ok(typeof initializeParameters === "object" && initializeParameters !== null, "the agent is initialized with the client's capabilities");
     const capabilities = (initializeParameters as { readonly clientCapabilities?: unknown }).clientCapabilities;
     assert.ok(typeof capabilities === "object" && capabilities !== null);
     const session = (capabilities as { readonly session?: unknown }).session;
