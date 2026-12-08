@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
 import { compareStrings } from "@simulatorlife/autodev-core";
-import { readRuleSyncSubagent, SUBAGENTS_SOURCE, type RuleSyncSubagent } from "@simulatorlife/autodev-data/rulesync-subagents";
+import { readRuleSyncSubagent, type RuleSyncSubagent,SUBAGENTS_SOURCE } from "@simulatorlife/autodev-data/rulesync-subagents";
 
 const subagentsDirectory = fileURLToPath(new URL(`../${SUBAGENTS_SOURCE}/`, import.meta.url));
 

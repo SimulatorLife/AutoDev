@@ -12,11 +12,11 @@ import { tryAcquireRuntimeDirectoryLease } from "../shared/runtime-directory-lea
 import { isSameXacpxCoordinatorSession } from "../shared/xacpx-coordinator-session.ts";
 import { ACP_EXECUTOR_FAILURE_REASONS, ACP_EXECUTOR_SETTLED, type ExecutorAttribution, type ExecutorTicket } from "./executor-supervisor.ts";
 import {
+    TERMINAL_XACPX_TASK_STATES,
     type XacpxGroupRecord,
     xacpxGroupRecordSchema,
     type XacpxPeerRequestRecord,
     xacpxPeerRequestRecordSchema,
-    TERMINAL_XACPX_TASK_STATES,
     type XacpxTaskEventRecord,
     type XacpxTaskRecord,
     xacpxTaskRecordSchema

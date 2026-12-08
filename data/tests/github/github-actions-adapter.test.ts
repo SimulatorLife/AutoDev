@@ -692,10 +692,10 @@ test("GithubActionsAdapter enables/disables workflows via typed Octokit PUT and 
 });
 
 test("GithubActionsAdapter refuses anonymous workflow enablement and invalid workflow IDs", async () => {
-    let networkCalled = false;
+    let isNetworkCalled = false;
     const adapter = new GithubActionsAdapter({
         fetchFn: async () => {
-            networkCalled = true;
+            isNetworkCalled = true;
             return new Response(null, { status: 204 });
         }
     });
@@ -704,7 +704,7 @@ test("GithubActionsAdapter refuses anonymous workflow enablement and invalid wor
         code: "missing_token",
         status: 401
     });
-    await assert.rejects(async () => adapter.setWorkflowEnabled("SimulatorLife", "AutoDev", 101, false, "   "), {
+    await assert.rejects(async () => adapter.setWorkflowEnabled("SimulatorLife", "AutoDev", 101, false, ' '.repeat(3)), {
         code: "missing_token",
         status: 401
     });
@@ -712,5 +712,5 @@ test("GithubActionsAdapter refuses anonymous workflow enablement and invalid wor
         code: "invalid_workflow_id",
         status: 400
     });
-    assert.equal(networkCalled, false);
+    assert.equal(isNetworkCalled, false);
 });

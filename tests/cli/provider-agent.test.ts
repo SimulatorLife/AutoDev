@@ -1084,8 +1084,8 @@ test("bounded role dispatch fails closed when the role subagent is not bounded",
         mkdirSync(subagents, { recursive: true });
         writeFileSync(join(checkout, "runtime", "package.json"), "{}\n");
         const declaration = readFileSync(join(repositoryRoot, ".rulesync", "subagents", "playtester.md"), "utf8");
-        assert.match(declaration, /^  shell: false$/mu);
-        writeFileSync(join(subagents, "playtester.md"), declaration.replace(/^  shell: false$/mu, "  shell: true"));
+        assert.match(declaration, /^ {2}shell: false$/mu);
+        writeFileSync(join(subagents, "playtester.md"), declaration.replace(/^ {2}shell: false$/mu, "  shell: true"));
         writeFileSync(join(f.root, ".codex", "config.toml"), "");
         const calls: unknown[] = [];
         await assert.rejects(

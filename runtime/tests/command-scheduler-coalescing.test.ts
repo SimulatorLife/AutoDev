@@ -544,7 +544,7 @@ test("live progress updates fan out to subscribers and surface stall status in s
                 stderrBytes: 0,
                 lastActivityAt: new Date().toISOString(),
                 latestOutput: "running integration tests...",
-                rootPid: 12345,
+                rootPid: 12_345,
                 descendantCount: 2,
                 possiblyStalled: true
             });

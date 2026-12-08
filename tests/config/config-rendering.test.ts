@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
+import { readRuleSyncSubagent, readRuleSyncSubagents, SUBAGENTS_SOURCE } from "@simulatorlife/autodev-data/rulesync-subagents";
 import {
     compose,
     loadPortable,
@@ -13,7 +14,6 @@ import {
     type TomlTable,
     validateProviderContracts
 } from "@simulatorlife/autodev-runtime/config";
-import { readRuleSyncSubagent, readRuleSyncSubagents, SUBAGENTS_SOURCE } from "@simulatorlife/autodev-data/rulesync-subagents";
 import { userLevelSkills } from "@simulatorlife/autodev-runtime/platform/user-level-skills";
 import { listBundledPlugins } from "@simulatorlife/autodev-runtime/shared/bundled-plugins";
 import { parse } from "smol-toml";

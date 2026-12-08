@@ -80,7 +80,7 @@
       "envKey": "CODEX_ROUTER_OPENCLI_API_KEY",
       "maxConcurrentRequests": 3,
       "links": {
-        "usage": "https://chatgpt.com/#settings",
+        "usage": "https://chatgpt.com/settings/usage?tab=overview",
         "documentation": "https://github.com/jackwener/opencli"
       }
     },

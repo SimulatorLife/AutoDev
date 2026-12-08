@@ -1149,14 +1149,14 @@ test("transient resume failure triggers automatic background recovery once the r
     // 3. Unblock worker startup; background recovery should automatically activate it.
     await writeFile(flagFile, "ready");
     const deadline = performance.now() + 15_000;
-    let recovered = false;
+    let isRecovered = false;
     while (performance.now() < deadline) {
         const current = await queryIngressStatus(restarted.socket, TOKEN);
         if (current?.ready && typeof current.activeGenerationId === "string" && current.activeGenerationId.includes(".recover-")) {
-            recovered = true;
+            isRecovered = true;
             break;
         }
         await delay(150);
     }
-    assert.equal(recovered, true, "expected background recovery loop to restore activeGenerationId automatically");
+    assert.equal(isRecovered, true, "expected background recovery loop to restore activeGenerationId automatically");
 });

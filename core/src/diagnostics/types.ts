@@ -18,6 +18,7 @@ import { z } from "zod";
 
 import type { AllocationCandidateVerdict } from "../routing/types.ts";
 import { type AcpPinRecord, acpPinRecordSchema } from "./acp-pins.ts";
+import { type SessionChangeAttributionReport, sessionChangeAttributionReportSchema } from "./change-attribution.ts";
 import { CLIENT_SURFACES, type ClientSurface } from "./client-surface.ts";
 
 /**
@@ -652,6 +653,7 @@ export interface SessionDiagnosticsReport {
     readonly delegatedTasks?: readonly SessionDelegatedTaskEvidence[];
     readonly peerRequests?: readonly SessionPeerRequestEvidence[];
     readonly linkedGoals?: readonly SessionLinkedGoalEvidence[];
+    readonly changeAttribution?: SessionChangeAttributionReport;
     readonly threads: readonly SessionThreadTrace[];
     readonly router: readonly SessionRouterSummary[];
     readonly logs: readonly SessionLogFileSummary[];
@@ -1282,6 +1284,7 @@ export const sessionDiagnosticsReportSchema = z.object({
     delegatedTasks: z.array(sessionDelegatedTaskEvidenceSchema).optional(),
     peerRequests: z.array(sessionPeerRequestEvidenceSchema).optional(),
     linkedGoals: z.array(sessionLinkedGoalEvidenceSchema).optional(),
+    changeAttribution: sessionChangeAttributionReportSchema.optional(),
     threads: z.array(sessionThreadTraceSchema),
     router: z.array(sessionRouterSummarySchema),
     logs: z.array(sessionLogFileSummarySchema),

@@ -748,20 +748,10 @@ export class RoutingPolicy {
                 continue;
             }
             const explicitModel =
-                (role !== "orchestrator" ? this.agentModelFor(provider, role) : undefined) ??
+                (role === "orchestrator" ? undefined : this.agentModelFor(provider, role)) ??
                 this.governingAssignment(provider, scope)?.model ??
                 null;
-            if (explicitModel !== null) {
-                if (!this.isModelEnabled(provider, explicitModel)) {
-                    reasons.set(provider, `its model ${explicitModel} is disabled`);
-                    continue;
-                }
-                const route = this.providerRoute(provider);
-                if (!route || !canProviderRouteModel(route.provider, explicitModel)) {
-                    reasons.set(provider, `its model ${explicitModel} is not routeable`);
-                    continue;
-                }
-            } else {
+            if (explicitModel === null) {
                 const status = this.providerDiscoveryStatus(provider);
                 if (status === "stale") {
                     reasons.set(provider, "model discovery is stale");
@@ -769,6 +759,16 @@ export class RoutingPolicy {
                 }
                 if (this.automaticModelsForProvider(provider).length === 0) {
                     reasons.set(provider, "no discovered models available");
+                    continue;
+                }
+            } else {
+                if (!this.isModelEnabled(provider, explicitModel)) {
+                    reasons.set(provider, `its model ${explicitModel} is disabled`);
+                    continue;
+                }
+                const route = this.providerRoute(provider);
+                if (!route || !canProviderRouteModel(route.provider, explicitModel)) {
+                    reasons.set(provider, `its model ${explicitModel} is not routeable`);
                     continue;
                 }
             }
@@ -1653,7 +1653,6 @@ export class RoutingPolicy {
                     provider,
                     reason: `its model ${model} is switched off`
                 });
-                continue;
             }
         }
         return excluded;

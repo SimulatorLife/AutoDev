@@ -8,6 +8,8 @@ commit actually contains -- and a proxy would let a commit of nine empty
 files look like a large one.
 */
 
+import { type CommitFileChange, type CommitFileStatus, type LineMeasurementStatus, MAX_COMMIT_FILES_PER_RECORD, safeRepoRelativePath } from "@simulatorlife/autodev-core";
+
 import { type GitCommitActor, gitCommitActorFromEmail } from "../shared/git-commit-identity.ts";
 import { mapConcurrentOrdered } from "../shared/map-concurrent-ordered.ts";
 import { runCommand } from "../shared/subprocess.ts";
@@ -160,6 +162,176 @@ export function parseNumstat(stdout: string): {
         linesRemoved += parsedRemoved;
     }
     return { linesAdded, linesRemoved, partial: isPartial };
+}
+
+export interface GitCommitDetailedChange extends GitCommitChange {
+    readonly parentSha: string | null;
+    readonly filesModified: number;
+    readonly filesRenamed: number;
+    readonly files: readonly CommitFileChange[];
+}
+
+interface ParsedStatusEntry {
+    readonly path: string;
+    readonly previousPath: string | null;
+    readonly status: CommitFileStatus;
+}
+
+/**
+Parse `git show --first-parent --name-status --format= -r -M` into per-file entries.
+*/
+export function parseDetailedChangeStatuses(stdout: string): {
+    readonly entries: readonly ParsedStatusEntry[];
+    readonly partial: boolean;
+} {
+    const entries: ParsedStatusEntry[] = [];
+    let isPartial = false;
+    for (const line of stdout.split("\n")) {
+        const trimmed = line.trim();
+        if (trimmed.length === 0) continue;
+        const parts = trimmed.split("\t");
+        const rawStatus = parts[0] ?? "";
+        const letter = rawStatus.charAt(0).toUpperCase();
+        if (letter === "R") {
+            const previousPath = safeRepoRelativePath(parts[1]);
+            const nextPath = safeRepoRelativePath(parts[2]);
+            if (nextPath) entries.push({ path: nextPath, previousPath, status: "renamed" });
+            else isPartial = true;
+            continue;
+        }
+        const status: CommitFileStatus | null =
+            letter === "A" ? "added" : letter === "D" ? "deleted" : letter === "M" || letter === "T" || letter === "C" ? "modified" : null;
+        if (!status) {
+            isPartial = true;
+            continue;
+        }
+        const targetPath = safeRepoRelativePath(letter === "C" ? parts[2] : parts[1]);
+        if (targetPath) entries.push({ path: targetPath, previousPath: null, status });
+        else isPartial = true;
+    }
+    return { entries, partial: isPartial };
+}
+
+interface ParsedNumstatEntry {
+    readonly path: string;
+    readonly linesAdded: number | null;
+    readonly linesRemoved: number | null;
+    readonly lineStatus: LineMeasurementStatus;
+}
+
+function normalizeNumstatPath(rawPath: string): string | null {
+    const renameMatch = /^(.*)\{[^}]* => ([^}]*)\}(.*)$/u.exec(rawPath);
+    if (renameMatch) {
+        return safeRepoRelativePath(`${renameMatch[1] ?? ""}${renameMatch[2] ?? ""}${renameMatch[3] ?? ""}`);
+    }
+    const arrowIndex = rawPath.indexOf(" => ");
+    if (arrowIndex !== -1) {
+        return safeRepoRelativePath(rawPath.slice(arrowIndex + 4));
+    }
+    return safeRepoRelativePath(rawPath);
+}
+
+/**
+Parse `git show --first-parent --numstat --format= -M` into per-file line counts.
+*/
+export function parseDetailedNumstat(stdout: string): {
+    readonly byPath: ReadonlyMap<string, ParsedNumstatEntry>;
+    readonly linesAdded: number;
+    readonly linesRemoved: number;
+    readonly partial: boolean;
+} {
+    const byPath = new Map<string, ParsedNumstatEntry>();
+    let linesAdded = 0;
+    let linesRemoved = 0;
+    let isPartial = false;
+    for (const line of stdout.split("\n")) {
+        const trimmed = line.trim();
+        if (trimmed.length === 0) continue;
+        const [added, removed, ...rest] = trimmed.split("\t");
+        const normalizedPath = normalizeNumstatPath(rest.join("\t"));
+        if (added === BINARY_NUMSTAT_FIELD || removed === BINARY_NUMSTAT_FIELD) {
+            isPartial = true;
+            if (normalizedPath) {
+                byPath.set(normalizedPath, { path: normalizedPath, linesAdded: null, linesRemoved: null, lineStatus: "binary" });
+            }
+            continue;
+        }
+        if (!NUMSTAT_COUNT_PATTERN.test(added ?? "") || !NUMSTAT_COUNT_PATTERN.test(removed ?? "")) {
+            isPartial = true;
+            if (normalizedPath) {
+                byPath.set(normalizedPath, { path: normalizedPath, linesAdded: null, linesRemoved: null, lineStatus: "unavailable" });
+            }
+            continue;
+        }
+        const parsedAdded = Number(added);
+        const parsedRemoved = Number(removed);
+        if (!Number.isSafeInteger(parsedAdded) || !Number.isSafeInteger(parsedRemoved)) {
+            isPartial = true;
+            if (normalizedPath) {
+                byPath.set(normalizedPath, { path: normalizedPath, linesAdded: null, linesRemoved: null, lineStatus: "unavailable" });
+            }
+            continue;
+        }
+        linesAdded += parsedAdded;
+        linesRemoved += parsedRemoved;
+        if (normalizedPath) {
+            byPath.set(normalizedPath, { path: normalizedPath, linesAdded: parsedAdded, linesRemoved: parsedRemoved, lineStatus: "measured" });
+        }
+    }
+    return { byPath, linesAdded, linesRemoved, partial: isPartial };
+}
+
+/**
+Measure one commit including its bounded per-file status and line detail.
+*/
+export async function measureGitCommitDetail(
+    repositoryRoot: string,
+    commit: string,
+    runGit: (
+        repositoryRoot: string,
+        arguments_: readonly string[]
+    ) => Promise<{ readonly exitCode: number; readonly stdout: string }> = defaultRunGit
+): Promise<GitCommitDetailedChange | null> {
+    if (!COMMIT_PATTERN.test(commit)) return null;
+    const [identity, parent, names, numstat] = await Promise.all([
+        runGit(repositoryRoot, ["log", "-1", "--format=%ce", commit]),
+        runGit(repositoryRoot, ["rev-parse", "--verify", `${commit}^1`]),
+        runGit(repositoryRoot, ["show", "--first-parent", "--name-status", "--format=", "-r", "-M", commit]),
+        runGit(repositoryRoot, ["show", "--first-parent", "--numstat", "--format=", "-M", commit])
+    ]);
+    if (names.exitCode !== 0 || numstat.exitCode !== 0) return null;
+
+    const statusResult = parseDetailedChangeStatuses(names.stdout);
+    const lineResult = parseDetailedNumstat(numstat.stdout);
+    const parentShaRaw = parent.exitCode === 0 ? parent.stdout.trim().toLowerCase() : "";
+    const parentSha = COMMIT_PATTERN.test(parentShaRaw) ? parentShaRaw : null;
+
+    const files: CommitFileChange[] = statusResult.entries.slice(0, MAX_COMMIT_FILES_PER_RECORD).map((entry) => {
+        const lineInfo = lineResult.byPath.get(entry.path);
+        return {
+            path: entry.path,
+            previousPath: entry.previousPath,
+            status: entry.status,
+            linesAdded: lineInfo?.linesAdded ?? null,
+            linesRemoved: lineInfo?.linesRemoved ?? null,
+            lineStatus: lineInfo?.lineStatus ?? "unavailable"
+        };
+    });
+
+    return {
+        commit: commit.toLowerCase(),
+        parentSha,
+        filesChanged: statusResult.entries.length,
+        filesAdded: statusResult.entries.filter((entry) => entry.status === "added").length,
+        filesModified: statusResult.entries.filter((entry) => entry.status === "modified").length,
+        filesDeleted: statusResult.entries.filter((entry) => entry.status === "deleted").length,
+        filesRenamed: statusResult.entries.filter((entry) => entry.status === "renamed").length,
+        linesAdded: lineResult.linesAdded,
+        linesRemoved: lineResult.linesRemoved,
+        actor: gitCommitActorFromEmail(identity.exitCode === 0 ? identity.stdout.trim() : null),
+        partial: statusResult.partial || lineResult.partial,
+        files
+    };
 }
 
 /**

@@ -1,15 +1,25 @@
 ---
 targets: ["*"]
-description: Remove one obsolete compatibility shim and migrate callers to the canonical long-term implementation.
+description: Remove one unnecessary compatibility/migration/pass-through shim and migrate callers to the canonical long-term implementation.
 ---
-Remove one obsolete compatibility shim. Locate exactly one instance of legacy-support code and remove it with a forward-looking fix. Eligible targets include: backwards-compatibility wrappers, deprecated compatibility branches, pass-through re-export shims, transitional alias APIs, or adapter layers that only preserve old behavior.
+Identify and eliminate one unnecessary, obsolete, redundant, or transitional abstraction, shim, or implementation pattern. Simplify the codebase by implementing the canonical long-term target state directly, rather than preserving unnecessary indirection, historical behavior, or intermediate migration states.
 
-Requirements:
-- Pick one concrete instance and complete the full migration in the same change. Do not leave dangling shims or half-migrated code.
-- Replace compatibility paths with the canonical long-term implementation; do not add new shims
-- If the target is a re-export shim, remove the shim and update callers to import from the true owner directly.
-- Keep the change architecture-aligned with AGENTS.md workspace boundaries and target-state direction.
-- Update/add tests to protect the forward path and verify behavior remains correct.
-- Keep scope tight and avoid unrelated cleanup.
+Eligible targets include:
+- Backwards-compatibility wrappers, fallbacks, and deprecated code paths.
+- Redundant pass-through wrappers, forwarding functions, and intermediary modules.
+- Import/export-only files and unnecessary re-export shims.
+- Transitional aliases, duplicate APIs, and redundant entry points.
+- Temporary migration code, scaffolding, bridges, and intermediate implementations.
+- Adapter or abstraction layers that serve no meaningful architectural or functional purpose.
+- Parallel implementations or conditional paths retained solely to support legacy or transitional behavior.
 
-In the commit message, identify the removed legacy pattern, explain why it was backwards-compatibility debt, and show validation results (tests/lint/typecheck).
+**Requirements:**
+- Select one concrete, high-value instance and fully resolve it end-to-end in the same change, including all affected consumers, dependencies, and related code paths.
+- Implement the canonical, forward-looking target state directly and completely. Do not introduce new shims, temporary implementations, transitional abstractions, or backwards-compatibility mechanisms.
+- Remove unnecessary indirection rather than relocating or renaming it. Where applicable, update callers to import from or interact with the canonical implementation directly.
+- Consolidate redundant implementations and entry points into a single source of truth.
+- Remove superseded code, exports, types, configuration, tests, and documentation where applicable. Do not leave dangling references, dead code, or partially migrated consumers.
+- Preserve intentional architectural boundaries, legitimate public interfaces, and abstractions that provide meaningful functional or architectural value.
+- Keep scope focused on one coherent improvement while completing all changes necessary to resolve it fully.
+
+**Commit message:** Identify the eliminated pattern, explain why it was unnecessary or undesirable, summarize the resulting architectural improvement, and report the validation results.

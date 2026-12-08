@@ -42,7 +42,6 @@ import { findAgyBinary, findCopilotBinary, resolveCommandOnPath } from "@simulat
 import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
-import { migrateLegacyRoutingConfig, type ShippedProviderConnectivity } from "../shared/routing-migration.ts";
 import { tryAcquireRuntimeDirectoryLease } from "../shared/runtime-directory-lease.ts";
 import type { RuntimeSourceTree } from "../shared/runtime-source-release.ts";
 import { compareStrings } from "../shared/sorting.ts";
@@ -187,8 +186,6 @@ export const RUNTIME_MODULES = [
     "runtime/src/shared/service-lifecycle.ts",
     "runtime/src/shared/runtime-source-release.ts",
     "runtime/src/shared/runtime-directory-lease.ts",
-    "runtime/src/shared/routing-migration.ts",
-    "runtime/src/shared/routing-migration-extract.ts",
     "runtime/src/shared/router-ingress-client.ts",
     "runtime/src/shared/router-ingress-secret.ts",
     "runtime/src/shared/router-shutdown-budget.ts",
@@ -443,7 +440,8 @@ export const OBSOLETE_PATHS = [
     ".codex/minimax.config.toml",
     ".codex/antigravity-gemini.config.toml",
     ".codex/antigravity-argon.config.toml",
-    ".codex/antigravity-claude-gpt.config.toml"
+    ".codex/antigravity-claude-gpt.config.toml",
+    ".codex/codex-model-routing.json"
 ] as const;
 export const OBSOLETE_DASHBOARD = "codex-model-router-dashboard.html";
 export const OBSOLETE_HOOKS = [
@@ -1737,30 +1735,10 @@ export function materializeCurrentCommandProjections(options: { readonly reposit
     return materializeCommands({ repositoryRoot: options.repositoryRoot }, path.join(options.codexHome, "prompts"));
 }
 
-function loadShippedProviderConnectivity(providersFile: string): Readonly<Record<string, ShippedProviderConnectivity>> | null {
-    if (!existsSync(providersFile)) return null;
-    const parsed = parseJsoncObject(readFileSync(providersFile, "utf8"), providersFile);
-    const providers = parsed.providers;
-    if (!providers || typeof providers !== "object" || Array.isArray(providers)) return null;
-    return providers as Record<string, ShippedProviderConnectivity>;
-}
-
 function composeAndLinkConfigs(options: MaterializeOptions, source: FileTarget): void {
     if (isSymlink(path.join(options.codexHome, "config.toml")))
         throw new Error(`refusing-symlinked-user-config ${path.join(options.codexHome, "config.toml")}`);
-    const providersSource = source("config/providers.jsonc");
-    const shippedProviders = loadShippedProviderConnectivity(providersSource);
-    const migration = migrateLegacyRoutingConfig(options.codexHome, {
-        repositoryRoot: options.repositoryRoot,
-        ...(shippedProviders && {
-            shippedProviders,
-            knownProviders: new Set(Object.keys(shippedProviders).map((name) => name.trim().toLowerCase()))
-        })
-    });
-    if (!migration.ok) {
-        throw new Error(`Legacy routing migration failed (${migration.reason}): ${migration.diagnostic ?? "unknown error"}`);
-    }
-    linkRuntimeSource(providersSource, path.join(options.codexHome, "providers.jsonc"));
+    linkRuntimeSource(source("config/providers.jsonc"), path.join(options.codexHome, "providers.jsonc"));
     writeCodexUserHooks(options.repositoryRoot, options.codexHome);
     writeUserInstructions(options);
     syncHookTrust(path.join(options.codexHome, CONFIG_TOML_FILE), options.codexHome, options.repositoryRoot);

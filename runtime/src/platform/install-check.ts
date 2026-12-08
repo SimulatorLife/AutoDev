@@ -2,9 +2,8 @@ import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, readlink
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 
-import { renderBridgeMcpCatalogue, renderExecutionContract, runBridgeMcpCatalogue, runCompose } from "@simulatorlife/autodev-runtime/config";
 import { SUBAGENTS_SOURCE } from "@simulatorlife/autodev-data/rulesync-subagents";
-import { renderUserInstructions, userInstructionTarget } from "./user-instructions.ts";
+import { renderBridgeMcpCatalogue, renderExecutionContract, runBridgeMcpCatalogue, runCompose } from "@simulatorlife/autodev-runtime/config";
 import { MCODE_MANAGED_REGION } from "@simulatorlife/autodev-runtime/shared/acp-executors";
 import { autodevHome } from "@simulatorlife/autodev-runtime/shared/autodev-home";
 import { listBundledPlugins } from "@simulatorlife/autodev-runtime/shared/bundled-plugins";
@@ -72,6 +71,7 @@ import { doesRuntimeFileMatch, doesRuntimeLinkMatch, doesSkillLinkMatch, runRule
 import { stalePaths } from "./runtime-reconciliation.ts";
 import { currentRuntimeSourceGeneration, RUNTIME_SOURCE_LINK } from "./runtime-source-generation.ts";
 import { inspectManagedToolchain } from "./toolchain-preflight.ts";
+import { renderUserInstructions, userInstructionTarget } from "./user-instructions.ts";
 import { userLevelSkills } from "./user-level-skills.ts";
 
 export interface InstallCheckOptions {

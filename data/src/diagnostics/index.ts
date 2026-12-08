@@ -12,6 +12,7 @@ Control API that serves the Console, the CLI, and the skill wrapper's
 offline fallback.
 */
 
+export * from "./change-attribution.ts";
 export * from "./fleet-scan.ts";
 export * from "./hook-denials.ts";
 export * from "./live-context.ts";

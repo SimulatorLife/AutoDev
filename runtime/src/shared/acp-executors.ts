@@ -11,7 +11,9 @@ export const ACP_PROVIDER_IDS = ["claude", "antigravity", "copilot", "mcode", "c
 
 export type AcpProviderId = (typeof ACP_PROVIDER_IDS)[number];
 
-/** The managed MiniMax Code account region: CLI login name and ACP/auth-store identifier. */
+/**
+The managed MiniMax Code account region: CLI login name and ACP/auth-store identifier.
+*/
 export const MCODE_MANAGED_REGION = { login: "global", native: "en" } as const;
 
 /**

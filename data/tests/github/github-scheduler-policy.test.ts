@@ -45,7 +45,7 @@ const SAMPLE_WORKFLOWS: readonly GithubWorkflowDefinition[] = [
     }
 ];
 
-function createTempRepo(weights: unknown, workspaces: unknown): string {
+function createTemporaryRepository(weights: unknown, workspaces: unknown): string {
     const root = mkdtempSync(path.join(tmpdir(), "autodev-github-sched-"));
     mkdirSync(path.join(root, ".github", "workflows"), { recursive: true });
     mkdirSync(path.join(root, "config"), { recursive: true });
@@ -65,7 +65,7 @@ test("parseFixedCronIntervalMinutes parses fixed intervals and returns null for 
 });
 
 test("readGithubSchedulingPolicy distinguishes zero weight from missing policy and derives relative shares", () => {
-    const root = createTempRepo(
+    const root = createTemporaryRepository(
         {
             jobs: [
                 {
@@ -154,7 +154,7 @@ test("readGithubSchedulingPolicy distinguishes zero weight from missing policy a
 });
 
 test("updateGithubManagedJobEnablement performs compare-and-swap and independent post-write re-read", () => {
-    const root = createTempRepo(
+    const root = createTemporaryRepository(
         {
             jobs: [
                 {

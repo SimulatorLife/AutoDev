@@ -44,7 +44,7 @@ async function invokeControlApi(
             authorization: `Bearer ${SERVICE_TOKEN}`,
             "x-autodev-actor": options.role === "viewer" ? "viewer-a" : "operator-a",
             "x-autodev-actor-role": options.role ?? "operator",
-            ...(rawBody ? { "content-type": "application/json", "content-length": String(Buffer.byteLength(rawBody)) } : {})
+            ...(rawBody && { "content-type": "application/json", "content-length": String(Buffer.byteLength(rawBody)) })
         },
         socket: { remoteAddress: "127.0.0.1" }
     }) as unknown as IncomingMessage;
@@ -84,7 +84,7 @@ async function invokeControlApi(
     return { statusCode: captured.statusCode, headers: captured.headers, body };
 }
 
-function createFixtureRepo(): string {
+function createFixtureRepository(): string {
     const root = mkdtempSync(path.join(tmpdir(), "autodev-control-github-"));
     mkdirSync(path.join(root, ".github", "workflows"), { recursive: true });
     mkdirSync(path.join(root, "config"), { recursive: true });
@@ -136,17 +136,17 @@ function createFixtureRepo(): string {
 }
 
 test("Control API GitHub workflow and managed job enablement enforces auth, CAS, and post-write re-read", async () => {
-    const savedEnv = {
+    const savedEnvironment = {
         AUTODEV_CONTROL_API_TOKEN: process.env.AUTODEV_CONTROL_API_TOKEN,
         AUTODEV_CONTROL_OPERATORS: process.env.AUTODEV_CONTROL_OPERATORS,
         AUTODEV_CONTROL_VIEWERS: process.env.AUTODEV_CONTROL_VIEWERS,
         AUTODEV_GITHUB_REPOSITORY: process.env.AUTODEV_GITHUB_REPOSITORY,
         AUTODEV_GITHUB_TOKEN: process.env.AUTODEV_GITHUB_TOKEN
     };
-    const root = createFixtureRepo();
+    const root = createFixtureRepository();
 
     let workflowState = "active";
-    let ignoreNextDisable = false;
+    let isIgnoreNextDisable = false;
 
     const mockFetch: typeof fetch = async (input, init) => {
         const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
@@ -183,7 +183,7 @@ test("Control API GitHub workflow and managed job enablement enforces auth, CAS,
             });
         }
         if (method === "PUT" && url.endsWith("/actions/workflows/101/disable")) {
-            if (!ignoreNextDisable) workflowState = "disabled_manually";
+            if (!isIgnoreNextDisable) workflowState = "disabled_manually";
             return new Response(null, { status: 204 });
         }
         if (method === "PUT" && url.endsWith("/actions/workflows/101/enable")) {
@@ -255,14 +255,14 @@ test("Control API GitHub workflow and managed job enablement enforces auth, CAS,
         });
         assert.equal(enableWf.statusCode, 200);
 
-        ignoreNextDisable = true;
+        isIgnoreNextDisable = true;
         const unconfirmedWf = await invokeControlApi("PATCH", "/control/github/workflows/_scheduler.yml", {
             role: "operator",
             body: { enabled: false, expectedState: "active" },
             repositoryRoot: root
         });
         assert.equal(unconfirmedWf.statusCode, 502);
-        ignoreNextDisable = false;
+        isIgnoreNextDisable = false;
 
         // 6. Unknown workflow ID and extra fields are rejected
         const unknownWf = await invokeControlApi("PATCH", "/control/github/workflows/not-a-workflow.yml", {
@@ -325,7 +325,7 @@ test("Control API GitHub workflow and managed job enablement enforces auth, CAS,
         assert.equal(dispatchRoute.statusCode, 404);
     } finally {
         setGithubActionsAdapterForTests(null);
-        for (const [key, value] of Object.entries(savedEnv)) {
+        for (const [key, value] of Object.entries(savedEnvironment)) {
             if (value === undefined) delete process.env[key];
             else process.env[key] = value;
         }
@@ -334,13 +334,13 @@ test("Control API GitHub workflow and managed job enablement enforces auth, CAS,
 });
 
 test("Workflow enablement rejects basename-only matches, rejects ambiguous paths, and invalidates cache on failed writes", async () => {
-    const savedEnv = {
+    const savedEnvironment = {
         AUTODEV_CONTROL_API_TOKEN: process.env.AUTODEV_CONTROL_API_TOKEN,
         AUTODEV_CONTROL_OPERATORS: process.env.AUTODEV_CONTROL_OPERATORS,
         AUTODEV_GITHUB_REPOSITORY: process.env.AUTODEV_GITHUB_REPOSITORY,
         AUTODEV_GITHUB_TOKEN: process.env.AUTODEV_GITHUB_TOKEN
     };
-    const root = createFixtureRepo();
+    const root = createFixtureRepository();
 
     let mode: "basename_only" | "ambiguous" | "reobserved_mismatch" | "put_failure" = "basename_only";
     let listCalls = 0;
@@ -478,7 +478,7 @@ test("Workflow enablement rejects basename-only matches, rejects ambiguous paths
         assert.ok(listCalls >= beforeCalls + 2, "failed write must not leave stale cached snapshot for subsequent GET");
     } finally {
         setGithubActionsAdapterForTests(null);
-        for (const [key, value] of Object.entries(savedEnv)) {
+        for (const [key, value] of Object.entries(savedEnvironment)) {
             if (value === undefined) delete process.env[key];
             else process.env[key] = value;
         }

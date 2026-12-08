@@ -44,7 +44,9 @@ export interface RuleSyncSubagent {
     readonly readOnly: boolean;
     readonly shell: boolean;
     readonly hooks: boolean;
-    /** Granted MCP servers, in declaration order. */
+    /**
+    Granted MCP servers, in declaration order.
+    */
     readonly mcp: Readonly<Record<string, RoleMcpGrant>>;
     readonly skills: readonly string[];
     readonly skillsPolicy?: {

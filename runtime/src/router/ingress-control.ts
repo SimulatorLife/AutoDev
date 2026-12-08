@@ -9,6 +9,7 @@ import { isRecord } from "@simulatorlife/autodev-core";
 import { atomicWriteSync } from "@simulatorlife/autodev-data/files";
 import { ExponentialBackoff, handleAll, retry } from "cockatiel";
 
+import { errorMessage } from "../shared/error-message.ts";
 import { writeErrorLine } from "../shared/output.ts";
 import { privateRead } from "../shared/private-service-files.ts";
 import {
@@ -17,7 +18,6 @@ import {
     SHARED_ROUTER_STATE_CONTRACT_VERSION,
     SHARED_ROUTER_STATE_RPC_ACTIONS
 } from "../shared/router-ingress-client.ts";
-import { errorMessage } from "../shared/error-message.ts";
 import { controlTokenFileForSocket, readControlTokenFile, replaceControlTokenFile } from "../shared/router-ingress-secret.ts";
 import {
     ROUTER_WORKER_SHUTDOWN_TIMEOUT_MS,
@@ -716,13 +716,13 @@ export class RouterIngressSupervisor {
 
     private async runScheduledRecovery(sourceGenerationId: string): Promise<void> {
         if (this.lifetime.signal.aborted) return;
-        let stopRetrying = false;
+        let isStopRetrying = false;
         try {
             await this.serialized(async () => {
                 if (this.lifetime.signal.aborted || this.ingress.getStatus().activeGenerationId !== null) return;
                 const selected = this.selected;
                 if (!selected) {
-                    stopRetrying = true;
+                    isStopRetrying = true;
                     return;
                 }
                 const id = selected.releaseName.slice(1) + ".recover-" + randomBytes(6).toString("hex");
@@ -739,12 +739,12 @@ export class RouterIngressSupervisor {
                     this.recordActivationFailure(selected.id, selected.releaseName, error);
                     writeErrorLine(`Router background recovery for ${selected.id} failed: ${String(error)}`);
                     if (isReleaseIntegrityError(error)) {
-                        stopRetrying = true;
+                        isStopRetrying = true;
                     }
                 }
             });
         } finally {
-            if (!stopRetrying && !this.lifetime.signal.aborted && this.ingress.getStatus().activeGenerationId === null) {
+            if (!isStopRetrying && !this.lifetime.signal.aborted && this.ingress.getStatus().activeGenerationId === null) {
                 this.scheduleRecovery(sourceGenerationId);
             }
         }

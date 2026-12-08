@@ -66,7 +66,7 @@ import { didSettleWithin, didStopChild, signalChild } from "../shared/bounded-wa
 import { didVerifyCodeGraphWorkspaceListing, scopedCodeGraphArguments, verifyCodeGraphWorkspaceStats } from "../shared/code-graph-workspace.ts";
 import { errorMessage } from "../shared/error-message.ts";
 import { EXECUTION_CONTEXT_META_KEY, type GoalIncarnation, issueDelegationContext, taskGoalAttribution } from "../shared/execution-context.ts";
-import { chatgptConversationDigest } from "../shared/native-session-observation.ts";
+import { chatgptConversationDigest, nativeSessionIdentity } from "../shared/native-session-observation.ts";
 import { KEYCHAIN_SECRET_NAMES, readRuntimeSecret } from "../shared/runtime-secrets.ts";
 import {
     MCP_SERVER_COCOINDEX,
@@ -89,6 +89,22 @@ import {
     xacpxTaskRecordSchema,
     xacpxTaskStatusSchema
 } from "../xacpx/orchestration-contracts.ts";
+import {
+    appendChangeAttributionRecord,
+    type AuthenticatedAttributionContext,
+    confirmFilesystemMutation,
+    confirmGitCommitCommand,
+    confirmWorkspaceMutationCommand,
+    FILESYSTEM_MUTATION_TOOLS,
+    type FilesystemMutationSnapshot,
+    GIT_COMMIT_COMMANDS,
+    type GitCommitCommandSnapshot,
+    snapshotFilesystemMutation,
+    snapshotGitCommitCommand,
+    snapshotWorkspaceMutationCommand,
+    WORKSPACE_MUTATION_NON_GIT_COMMANDS,
+    type WorkspaceMutationCommandSnapshot
+} from "../telemetry/change-attribution-ledger.ts";
 import { createBrowserContinuationCoordinator, requestGoalTabEnrollment } from "./chatgpt-browser-continuation.ts";
 import type { ChatgptBrowserTabDriver } from "./chatgpt-browser-turns.ts";
 import { observeGoalFilesystemPaths } from "./chatgpt-filesystem-sandbox.ts";
@@ -738,6 +754,10 @@ export interface ChatgptBackendPoolOptions {
   Source-owned observations for the authenticated external ChatGPT surfaces.
   */
     readonly chatgptSessions?: ChatgptSessionObserver;
+    /**
+  Optional CODEX_HOME override for private observational ledgers (e.g. tests).
+  */
+    readonly codexHome?: string;
 }
 
 export interface GatewayAdmission {
@@ -3247,6 +3267,7 @@ type ScopeResolution =
           readonly delegation?: DelegationAdmission;
           readonly toolWorkspace?: string;
           readonly server?: string;
+          readonly clientSurface?: "chatgpt" | "local";
           readonly message: JsonRecord;
       };
 
@@ -3661,6 +3682,95 @@ async function observeFilesystemMutation(
     }
 }
 
+type PendingChangeAttribution =
+    | {
+          readonly kind: "filesystem";
+          readonly snapshot: FilesystemMutationSnapshot;
+          readonly context: AuthenticatedAttributionContext;
+      }
+    | {
+          readonly kind: "git_commit";
+          readonly snapshot: GitCommitCommandSnapshot;
+          readonly context: AuthenticatedAttributionContext;
+      }
+    | {
+          readonly kind: "workspace_command";
+          readonly snapshot: WorkspaceMutationCommandSnapshot;
+          readonly context: AuthenticatedAttributionContext;
+      };
+
+async function beginChangeAttributionCapture(
+    resolution: AdmittedScope,
+    toolName: string | null,
+    rawArguments: unknown,
+    goalId: string | null,
+    requestId: string | number | null
+): Promise<PendingChangeAttribution | null> {
+    if (!toolName || !resolution.toolWorkspace || !resolution.server) return null;
+    const isFilesystem = resolution.server === MCP_SERVER_FILESYSTEM && FILESYSTEM_MUTATION_TOOLS.has(toolName);
+    const isGitCommit = resolution.server === MCP_SERVER_COMMANDS && GIT_COMMIT_COMMANDS.has(toolName);
+    const isWorkspaceCommand = resolution.server === MCP_SERVER_COMMANDS && WORKSPACE_MUTATION_NON_GIT_COMMANDS.has(toolName);
+    if (!isFilesystem && !isGitCommit && !isWorkspaceCommand) return null;
+
+    const externalSessionId =
+        resolution.clientSurface === "chatgpt" && resolution.goalScope?.conversationKey
+            ? nativeSessionIdentity({ client: "chatgpt", sessionId: resolution.goalScope.conversationKey })
+            : null;
+    const context: AuthenticatedAttributionContext = {
+        workspaceKey: resolution.correlation?.workspace ?? path.basename(resolution.toolWorkspace) ?? null,
+        sessionId: resolution.correlation?.sessionId ?? externalSessionId ?? null,
+        goalId: goalId ?? resolution.delegatedGoalId ?? null,
+        role: resolution.correlation?.role ?? null,
+        requestId: requestId === null ? null : String(requestId),
+        clientSurface: resolution.clientSurface ?? null
+    };
+
+    try {
+        if (isFilesystem) {
+            const args = isRecord(rawArguments) ? rawArguments : {};
+            const snapshot = await snapshotFilesystemMutation(resolution.toolWorkspace, toolName, args);
+            return snapshot ? { kind: "filesystem", snapshot, context } : null;
+        }
+        if (isGitCommit) {
+            const snapshot = await snapshotGitCommitCommand(resolution.toolWorkspace, toolName);
+            return snapshot ? { kind: "git_commit", snapshot, context } : null;
+        }
+        const snapshot = await snapshotWorkspaceMutationCommand(resolution.toolWorkspace, toolName);
+        return snapshot ? { kind: "workspace_command", snapshot, context } : null;
+    } catch {
+        return null;
+    }
+}
+
+async function finishChangeAttributionCapture(
+    pending: PendingChangeAttribution | null,
+    response: JsonRecord | null,
+    codexHome?: string
+): Promise<void> {
+    if (!pending) return;
+    const resultObject = isRecord(response?.result) ? response.result : null;
+    const isFailed = !response || Boolean(response.error) || resultObject?.isError === true;
+    try {
+        if (pending.kind === "filesystem") {
+            const records = confirmFilesystemMutation(pending.snapshot, pending.context, !isFailed);
+            for (const record of records) appendChangeAttributionRecord(record, { codexHome });
+            return;
+        }
+        const structured = isRecord(resultObject?.structuredContent) ? resultObject.structuredContent : null;
+        const parsed = commandResultSchema.safeParse(structured);
+        const isCommandSucceeded = !isFailed && parsed.success && parsed.data.status === "succeeded" && parsed.data.exitCode === 0;
+        if (pending.kind === "git_commit") {
+            const record = await confirmGitCommitCommand(pending.snapshot, pending.context, isCommandSucceeded);
+            if (record) appendChangeAttributionRecord(record, { codexHome });
+            return;
+        }
+        const records = await confirmWorkspaceMutationCommand(pending.snapshot, pending.context, isCommandSucceeded);
+        for (const record of records) appendChangeAttributionRecord(record, { codexHome });
+    } catch {
+        // Observational attribution capture must never disrupt the primary tool reply.
+    }
+}
+
 async function observeGoalToolOutcome(
     workspaceControl: WorkspaceControl | undefined,
     { goalScope, toolWorkspace, server, message }: AdmittedScope,
@@ -3943,6 +4053,10 @@ class ScopedController {
                 resolution = { ...resolution, message: attributed };
             }
             const attempt = await goalToolAttempt(workspaceControl, resolution, goalId, signal);
+            const changeCapture =
+                parameters?.task === undefined
+                    ? await beginChangeAttributionCapture(resolution, toolName, parameters?.arguments, goalId, id)
+                    : null;
             const goalCommand =
                 parameters?.task !== undefined &&
                 attempt?.expectedGoalId &&
@@ -3965,6 +4079,7 @@ class ScopedController {
             );
             if (!goalCommand) {
                 await observeGoalToolOutcome(workspaceControl, resolution, response, attempt, signal);
+                await finishChangeAttributionCapture(changeCapture, response, this.options.codexHome);
             } else if (workspaceControl && toolName) {
                 const taskResult = isRecord(response?.result) ? response.result : null;
                 if (response?.error || !isRecord(taskResult?.task)) {
@@ -4168,7 +4283,11 @@ function admitted(
                         },
                         server: spec.server
                     }),
-                ...(isAdmittedToolCall && (isMutation || delegatedGoal) && { toolWorkspace: workspace, server: spec.server }),
+                ...(isAdmittedToolCall && {
+                    toolWorkspace: workspace,
+                    server: spec.server,
+                    clientSurface: isExternal ? ("chatgpt" as const) : ("local" as const)
+                }),
                 ...(delegatedGoal && {
                     goalScope: delegatedGoal.scope,
                     delegatedGoalId: delegatedGoal.goalId

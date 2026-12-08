@@ -6,8 +6,8 @@ verified settlement. Never use caller-supplied equivalence keys.
 import type { CommandSchedulerEvidence } from "@simulatorlife/autodev-core";
 import { arePathsOverlapping } from "@simulatorlife/autodev-data/files";
 
-import type { SupervisedCommandProgress } from "./command-supervisor.ts";
 import { workspaceDigestFromRevision } from "./command-input-revision.ts";
+import type { SupervisedCommandProgress } from "./command-supervisor.ts";
 import {
     type CommandInputObservationDiagnostics,
     type CommandInputObservationFailure,
@@ -584,8 +584,7 @@ export class CommandScheduler {
 
     snapshot(): CommandSchedulerEvidence {
         const now = performance.now();
-        const activeCommands = [...this.running]
-            .map((execution) => ({
+        const activeCommands = Array.from(this.running, (execution) => ({
                 commandId: execution.first.request.commandId,
                 phase: execution.phase,
                 elapsedMs: Math.max(0, Math.round(now - execution.first.started)),

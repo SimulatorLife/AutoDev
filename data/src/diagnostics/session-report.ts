@@ -6,8 +6,7 @@ the report: a scoped report that listed every rollout file of a session would
 show the session's other work as if it were the scope's.
 */
 function threadHasActivity(thread: SessionThreadTrace): boolean {
-    if (thread.turns.length > 0) return true;
-    if ((thread.items?.length ?? 0) > 0) return true;
+    if ((thread.turns.length > 0) || ((thread.items?.length ?? 0) > 0)) return true;
     return Object.keys(thread.counts).length > 0;
 }
 
@@ -57,6 +56,7 @@ import { findSessionRollouts, rolloutRoots } from "./rollout-discovery.ts";
 import { readRouterEvents, routerEventsForPin, routerEventsForThread, shift, summarizeRouter, summarizeRouterForPin } from "./router-events.ts";
 import { traceThread } from "./thread-tracer.ts";
 import { readLinkedChatgptGoals, readObservedChatgptTurns, readSessionXacpxEvidence, type SessionXacpxEvidence } from "./xacpx-evidence.ts";
+import { queryChangeAttribution } from "./change-attribution.ts";
 
 const COLLATOR = new Intl.Collator();
 
@@ -385,6 +385,8 @@ export interface SessionDiagnosticsOptions {
   Scope the report to one delegated task instead of the whole session.
   */
     readonly taskScope?: TaskReportScope | undefined;
+    readonly changesLimit?: number | undefined;
+    readonly changesOffset?: number | undefined;
 }
 
 /**
@@ -723,6 +725,43 @@ export async function buildSessionDiagnosticsReport(options: SessionDiagnosticsO
     const allItems: SessionThreadItem[] = threads.flatMap((thread) => (thread.items ?? []).map((item) => ({ ...item, threadId: thread.id })));
     const items = options.threadId ? allItems.filter((item) => item.threadId === options.threadId) : allItems;
 
+    const directSessionIds = new Set<string>();
+    if (rootSessionId) directSessionIds.add(rootSessionId);
+    directSessionIds.add(options.id);
+    if (resolvedNativeParentId) directSessionIds.add(resolvedNativeParentId);
+    const delegatedSessionIds = [
+        ...new Set([
+            ...xacpxEvidence.childSessionIds,
+            ...delegatedTasks.map((task) => task.workerSession).filter((id): id is string => typeof id === "string" && id.length > 0)
+        ])
+    ].filter((id) => !directSessionIds.has(id));
+    const delegatedTaskIds = delegatedTasks.map((task) => task.taskId);
+
+    const changeAttribution = queryChangeAttribution({
+        codexHome: options.codexHome,
+        ...(taskScope === undefined
+            ? {
+                  sessionId: rootSessionId ?? options.id,
+                  directSessionIds: [...directSessionIds],
+                  delegatedSessionIds,
+                  delegatedTaskIds
+              }
+            : {
+                  taskWindow: {
+                      taskId: taskScope.taskId,
+                      workerSession: taskScope.workerSession,
+                      startedAt: taskScope.startedAt,
+                      endedAt: taskScope.endedAt,
+                      descendantSessionIds: delegatedSessionIds,
+                      descendantTaskIds: delegatedTaskIds
+                  }
+              }),
+        ...(options.changesLimit !== undefined && { limit: options.changesLimit }),
+        ...(options.changesOffset !== undefined && { offset: options.changesOffset })
+    });
+
+    const hasChangeAttribution = changeAttribution.inclusive.commits > 0 || changeAttribution.inclusive.mutationEvents > 0;
+
     return {
         schema: SESSION_DIAGNOSTICS_SCHEMA,
         found:
@@ -731,7 +770,8 @@ export async function buildSessionDiagnosticsReport(options: SessionDiagnosticsO
             acpPins.length > 0 ||
             delegatedTasks.length > 0 ||
             peerRequests.length > 0 ||
-            hasNativeChatgptEvidence,
+            hasNativeChatgptEvidence ||
+            hasChangeAttribution,
         requestedId: options.id,
         rootSessionId,
         matchedByThreadId: isMatchedByThreadId,
@@ -753,6 +793,7 @@ export async function buildSessionDiagnosticsReport(options: SessionDiagnosticsO
         ...(delegatedTasks.length > 0 && { delegatedTasks }),
         ...(peerRequests.length > 0 && { peerRequests }),
         ...(linkedGoals.length > 0 && { linkedGoals }),
+        changeAttribution,
         threads,
         router,
         logs: taskScope === undefined ? readLogSummaries(options.codexHome) : [],

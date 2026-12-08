@@ -10,6 +10,7 @@ Everything here is pure: no clock, no filesystem, no network. The engine that
 produces the report lives in `@simulatorlife/autodev-data/diagnostics`.
 */
 
+import type { SessionChangeAttributionReport } from "./change-attribution.ts";
 import {
     classifyToolFailure,
     type FleetSessionRow,
@@ -585,6 +586,34 @@ export function renderHookDenialsReport(summary: HookDenialSummary): string {
     if (summary.topCommands.length > 0) {
         lines.push(`${INDENT}top blocked commands:`);
         for (const item of summary.topCommands) lines.push(`${INDENT}  ${String(item.count).padStart(4)}  [${item.policy}] ${item.commandHead}`);
+    }
+    return lines.join("\n");
+}
+
+/**
+Render a scoped file-change and commit attribution report as text.
+*/
+export function renderChangeAttributionReport(report: SessionChangeAttributionReport): string {
+    const { coverage, direct, inclusive, delegated, eventsPage } = report;
+    const formatLines = (added: number | null, removed: number | null, status: string) =>
+        added !== null && removed !== null ? `+${added}/-${removed} (${status})` : `unavailable (${status})`;
+    const lines = [
+        `== change attribution (coverage=${coverage.status}, observedAt=${coverage.observedAt}, truncated=${String(coverage.truncated)})`,
+        `${INDENT}inclusive: commits=${inclusive.commits} (partial=${inclusive.partialCommits}) files=${inclusive.distinctFilesTouched} events=${inclusive.mutationEvents} added=${inclusive.filesAdded} modified=${inclusive.filesModified} deleted=${inclusive.filesDeleted} renamed=${inclusive.filesRenamed} committedFiles=${inclusive.committedFilesChanged} uncommittedFiles=${inclusive.uncommittedFilesTouched} lines=${formatLines(inclusive.linesAdded, inclusive.linesRemoved, inclusive.lineMeasurementStatus)}`,
+        `${INDENT}direct: commits=${direct.commits} files=${direct.distinctFilesTouched} events=${direct.mutationEvents} lines=${formatLines(direct.linesAdded, direct.linesRemoved, direct.lineMeasurementStatus)}`,
+        `${INDENT}delegated: commits=${delegated.commits} files=${delegated.distinctFilesTouched} events=${delegated.mutationEvents} lines=${formatLines(delegated.linesAdded, delegated.linesRemoved, delegated.lineMeasurementStatus)}`
+    ];
+    if (coverage.gaps.length > 0) {
+        lines.push(`${INDENT}coverage-gaps: ${coverage.gaps.join(", ")}`);
+    }
+    if (eventsPage.items.length > 0) {
+        lines.push(`${INDENT}events (${eventsPage.offset + 1}-${eventsPage.offset + eventsPage.items.length} of ${eventsPage.total}):`);
+        for (const item of eventsPage.items) {
+            const target = item.kind === "git_commit" ? `commit:${item.commitSha?.slice(0, 12) ?? DASH}` : (item.path ?? DASH);
+            lines.push(
+                `${INDENT}  ${item.timestamp} [${item.scopeRelation}] ${item.operation} ${target} tool=${item.tool} role=${item.role ?? DASH}`
+            );
+        }
     }
     return lines.join("\n");
 }

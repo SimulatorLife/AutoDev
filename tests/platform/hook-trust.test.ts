@@ -5,7 +5,6 @@ import test from "node:test";
 
 import { codexHookTrustEntries } from "@simulatorlife/autodev-runtime/platform/hook-trust";
 import { isHookTrustValid, syncHookTrust } from "@simulatorlife/autodev-runtime/platform/install-materializer";
-import { migrateLegacyRoutingConfig } from "@simulatorlife/autodev-runtime/router";
 
 import { withTemporaryDirectory } from "../support/test-helpers.ts";
 
@@ -218,72 +217,4 @@ test("isHookTrustValid fails when the hook definition Codex is given has changed
         writeFileSync(join(codexHome, "hooks.json"), `${JSON.stringify(changed, null, 2)}\n`);
 
         assert.equal(isHookTrustValid(configPath, codexHome, repositoryRoot), false);
-    }));
-
-test("migrateLegacyRoutingConfig preserves existing operator overrides and removes legacy JSON idempotently", () =>
-    withTemporaryDirectory((directory) => {
-        const codexHome = join(directory, ".codex");
-        const statePath = join(codexHome, "codex-router-state.json");
-        const legacyPath = join(codexHome, "codex-model-routing.json");
-        mkdirSync(codexHome, { recursive: true });
-        writeFileSync(
-            statePath,
-            JSON.stringify({
-                schema: "autodev-router-persisted-state-v4",
-                roleAssignments: {
-                    claude: {
-                        orchestrator: {
-                            priority: 2,
-                            model: "claude-opus-5-5",
-                            reasoningEffort: "medium"
-                        }
-                    },
-                    copilot: {
-                        orchestrator: { priority: "disabled", model: "copilot" }
-                    }
-                }
-            })
-        );
-        writeFileSync(
-            legacyPath,
-            JSON.stringify({
-                providerGroups: {
-                    orchestrator: [["codex"], ["claude"]],
-                    default: [["claude"], ["codex"]]
-                },
-                providers: {
-                    codex: { models: { orchestrator: "gpt-6-luna", default: "gpt-6-luna" } },
-                    claude: { models: { orchestrator: "claude-sonnet-5-5", default: "sonnet" } }
-                },
-                orchestrator: { alias: "autodev/orchestrator", tier: "orchestrator", reasoningEffort: { claude: "high", codex: "high" } },
-                roles: { default: { tier: "default" } }
-            })
-        );
-
-        const first = migrateLegacyRoutingConfig(codexHome);
-        assert.equal(first.migrated, true);
-        assert.equal(first.removedLegacyFile, true);
-        const updated = JSON.parse(readFileSync(statePath, "utf8")) as {
-            roleAssignments: Record<string, Record<string, unknown>>;
-        };
-        // Existing operator overrides in runtime state are preserved, never overwritten.
-        assert.deepEqual(updated.roleAssignments.claude?.orchestrator, {
-            priority: 2,
-            model: "claude-opus-5-5",
-            reasoningEffort: "medium"
-        });
-        assert.deepEqual(updated.roleAssignments.copilot?.orchestrator, {
-            priority: "disabled",
-            model: "copilot"
-        });
-        // Missing slots from the customized legacy file are imported.
-        assert.deepEqual(updated.roleAssignments.codex?.orchestrator, {
-            priority: 1,
-            model: "gpt-6-luna",
-            reasoningEffort: "high"
-        });
-        // Re-running is an idempotent no-op.
-        const second = migrateLegacyRoutingConfig(codexHome);
-        assert.equal(second.migrated, false);
-        assert.equal(second.reason, "no_legacy_file");
     }));

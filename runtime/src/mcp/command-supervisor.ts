@@ -35,7 +35,9 @@ const PROGRESS_EMIT_INTERVAL_MS = 2000;
 const PROGRESS_TAIL_PREVIEW_BYTES = 2048;
 const STALL_SILENCE_MS = 60_000;
 
-/** Trim trailing incomplete UTF-8 multi-byte sequence from a sliced head buffer. */
+/**
+Trim trailing incomplete UTF-8 multi-byte sequence from a sliced head buffer.
+*/
 function trimUtf8End(buffer: Buffer): Buffer {
     let end = buffer.length;
     if (end === 0) return buffer;
@@ -56,7 +58,9 @@ function trimUtf8End(buffer: Buffer): Buffer {
     return buffer.subarray(0, end);
 }
 
-/** Trim leading UTF-8 continuation bytes from a sliced tail buffer. */
+/**
+Trim leading UTF-8 continuation bytes from a sliced tail buffer.
+*/
 function trimUtf8Start(buffer: Buffer): Buffer {
     let start = 0;
     while (start < buffer.length && start < 3 && (buffer[start]! & 0xc0) === 0x80) {
@@ -154,11 +158,11 @@ class BoundedOutputCollector {
         if (!this.overflowed) {
             return Buffer.concat(this.headChunks, this.headBytes).toString("utf8");
         }
-        const headBuf = trimUtf8End(Buffer.concat(this.headChunks, this.headBytes));
-        const tailBuf = trimUtf8Start(Buffer.concat(this.tailChunks, this.tailBytes));
-        const omitted = Math.max(0, this.totalBytesCount - headBuf.length - tailBuf.length);
+        const headBuffer = trimUtf8End(Buffer.concat(this.headChunks, this.headBytes));
+        const tailBuffer = trimUtf8Start(Buffer.concat(this.tailChunks, this.tailBytes));
+        const omitted = Math.max(0, this.totalBytesCount - headBuffer.length - tailBuffer.length);
         const marker = `\n...[output truncated: ${omitted} bytes omitted; preserving head and tail]...\n`;
-        return `${headBuf.toString("utf8")}${marker}${tailBuf.toString("utf8")}`.slice(0, OUTPUT_LIMIT_BYTES);
+        return `${headBuffer.toString("utf8")}${marker}${tailBuffer.toString("utf8")}`.slice(0, OUTPUT_LIMIT_BYTES);
     }
 }
 
