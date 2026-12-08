@@ -324,10 +324,10 @@ function goalDetailGrid(goal: ChatgptGoalOperatorView): React.ReactElement {
         React.createElement(DetailValue, { label: "Role" }, goal.role ?? NOT_OBSERVED_LABEL),
         React.createElement(DetailValue, { label: "Reported progress" }, progressText),
         React.createElement(DetailValue, { label: "Continuation budget" }, budgetText),
-        goal.liveness !== undefined ? React.createElement(DetailValue, { label: "Continuation liveness" }, formatLiveness(goal)) : null,
-        goal.progressEvidence !== undefined
-            ? React.createElement(DetailValue, { label: "Observed progress evidence" }, formatProgressEvidence(goal))
-            : null,
+        goal.liveness === undefined ? null : React.createElement(DetailValue, { label: "Continuation liveness" }, formatLiveness(goal)),
+        goal.progressEvidence === undefined
+            ? null
+            : React.createElement(DetailValue, { label: "Observed progress evidence" }, formatProgressEvidence(goal)),
         React.createElement(DetailValue, { label: "Gateway-observed checks" }, checksText),
         React.createElement(DetailValue, { label: "User requirements" }, requirementsText),
         React.createElement(DetailValue, { label: "Acceptance criteria" }, criteriaText),

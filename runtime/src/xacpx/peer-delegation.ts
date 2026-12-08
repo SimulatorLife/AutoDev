@@ -48,7 +48,7 @@ const MAX_PEER_COMPLETION_RESULT_BYTES = 16 * 1024;
 const PEER_TRUNCATION_MARKER = "\n[xacpx: result truncated]";
 const MAX_PEER_ERROR_CHARS = 500;
 
-export interface PeerDelegationControllerDeps {
+export interface PeerDelegationControllerDependencies {
     readonly listCoordinatorWorkers: (coordinatorSession: string) => PinnedSessionRecord[];
     readonly isKnownWorkerOfCoordinator: (workerSession: string, coordinatorSession: string) => boolean;
     readonly resolveBoundWorkspaceRoot: (coordinatorSession: string) => string | null;
@@ -169,7 +169,7 @@ function isTargetWorkspaceMatching(requestedWorkspace: string, target: PinnedSes
 }
 
 export class PeerDelegationController {
-    private readonly deps: PeerDelegationControllerDeps;
+    private readonly deps: PeerDelegationControllerDependencies;
     private readonly now: () => Date;
     private readonly records = new Map<string, XacpxPeerRequestRecord>();
     private readonly targetSessions = new Map<string, string>();
@@ -178,7 +178,7 @@ export class PeerDelegationController {
     private readonly waiters = new Map<string, Set<() => void>>();
     private closed = false;
 
-    constructor(dependencies: PeerDelegationControllerDeps) {
+    constructor(dependencies: PeerDelegationControllerDependencies) {
         this.deps = dependencies;
         this.now = dependencies.now ?? (() => new Date());
     }

@@ -179,8 +179,8 @@ import {
     listGatewayOperatorGoalProbes,
     listGatewayOperatorGoals
 } from "../mcp/chatgpt-goal-operator.ts";
-import { summarizeGoalProgressEvidence } from "../mcp/chatgpt-goals.ts";
 import { hasGoalContinuationWidget } from "../mcp/chatgpt-goal-ui.ts";
+import { summarizeGoalProgressEvidence } from "../mcp/chatgpt-goals.ts";
 import { admitExternalWorkspace, revokeExternalWorkspace } from "../mcp/external-workspace-admission.ts";
 import { ExternalWorkspaceAdmissionError, readExternalWorkspaceState, toBindingView } from "../mcp/external-workspace-state.ts";
 import { WORKSPACE_CONTROL_SERVER } from "../mcp/workspace-control.ts";

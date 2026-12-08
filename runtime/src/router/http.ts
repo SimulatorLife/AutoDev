@@ -103,7 +103,7 @@ import { SharedRouterStateClient, type SharedRouterStateSnapshot, sumCountsExclu
 import { didRecordSkillReadTelemetry, withExtractedTraceContext } from "./telemetry.ts";
 import {
     getDefaultUsageTracker,
-    type RecordUsageEventParams as RecordUsageEventParameters,
+    type RecordUsageEventParameters,
     safePrivacyWorkspace,
     safeWorkspaceId,
     usageOrigin,

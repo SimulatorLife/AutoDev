@@ -14,7 +14,7 @@ import path from "node:path";
 
 import { atomicWrite } from "@simulatorlife/autodev-data/files";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
-import { parseNonNegativeInteger } from "@simulatorlife/autodev-runtime/shared/env";
+import { parseNonNegativeInteger } from "@simulatorlife/autodev-runtime/shared/environment";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 

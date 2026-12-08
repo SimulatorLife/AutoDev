@@ -13,7 +13,7 @@ import type { Readable } from "node:stream";
 import { isRecord } from "@simulatorlife/autodev-core";
 import { autodevRunDirectory } from "@simulatorlife/autodev-runtime/shared/autodev-home";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
-import { parseNonNegativeInteger } from "@simulatorlife/autodev-runtime/shared/env";
+import { parseNonNegativeInteger } from "@simulatorlife/autodev-runtime/shared/environment";
 import { type OpencliCommand, resolveOpencliCommand } from "@simulatorlife/autodev-runtime/shared/executables";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { sendJson } from "@simulatorlife/autodev-runtime/shared/provider-http";

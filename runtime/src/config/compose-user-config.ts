@@ -8,7 +8,7 @@ import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point"
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 
-import { parseArgs as parseArguments, requiredArg as requiredArgument } from "./cli-args.ts";
+import { parseArguments, requiredArgument } from "./cli-arguments.ts";
 import { ConfigError, parseTomlFile, serializeToml, type TomlTable, type TomlValue } from "./config-files.ts";
 
 function table(value: TomlValue | undefined): TomlTable {

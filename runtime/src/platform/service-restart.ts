@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
-import { parseNonNegativeInteger } from "@simulatorlife/autodev-runtime/shared/env";
+import { parseNonNegativeInteger } from "@simulatorlife/autodev-runtime/shared/environment";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { resolveCommandOnPath } from "@simulatorlife/autodev-runtime/shared/executables";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";

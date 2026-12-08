@@ -13,7 +13,7 @@ import {
     type CommitFileStatus,
     type LineMeasurementStatus,
     MAX_COMMIT_FILES_PER_RECORD,
-    safeRepoRelativePath
+    safeRepositoryRelativePath
 } from "@simulatorlife/autodev-core";
 
 import { type GitCommitActor, gitCommitActorFromEmail } from "../shared/git-commit-identity.ts";
@@ -199,8 +199,8 @@ export function parseDetailedChangeStatuses(stdout: string): {
         const rawStatus = parts[0] ?? "";
         const letter = rawStatus.charAt(0).toUpperCase();
         if (letter === "R") {
-            const previousPath = safeRepoRelativePath(parts[1]);
-            const nextPath = safeRepoRelativePath(parts[2]);
+            const previousPath = safeRepositoryRelativePath(parts[1]);
+            const nextPath = safeRepositoryRelativePath(parts[2]);
             if (nextPath) entries.push({ path: nextPath, previousPath, status: "renamed" });
             else isPartial = true;
             continue;
@@ -211,7 +211,7 @@ export function parseDetailedChangeStatuses(stdout: string): {
             isPartial = true;
             continue;
         }
-        const targetPath = safeRepoRelativePath(letter === "C" ? parts[2] : parts[1]);
+        const targetPath = safeRepositoryRelativePath(letter === "C" ? parts[2] : parts[1]);
         if (targetPath) entries.push({ path: targetPath, previousPath: null, status });
         else isPartial = true;
     }
@@ -228,13 +228,13 @@ interface ParsedNumstatEntry {
 function normalizeNumstatPath(rawPath: string): string | null {
     const renameMatch = /^(.*)\{[^}]* => ([^}]*)\}(.*)$/u.exec(rawPath);
     if (renameMatch) {
-        return safeRepoRelativePath(`${renameMatch[1] ?? ""}${renameMatch[2] ?? ""}${renameMatch[3] ?? ""}`);
+        return safeRepositoryRelativePath(`${renameMatch[1] ?? ""}${renameMatch[2] ?? ""}${renameMatch[3] ?? ""}`);
     }
     const arrowIndex = rawPath.indexOf(" => ");
     if (arrowIndex !== -1) {
-        return safeRepoRelativePath(rawPath.slice(arrowIndex + 4));
+        return safeRepositoryRelativePath(rawPath.slice(arrowIndex + 4));
     }
-    return safeRepoRelativePath(rawPath);
+    return safeRepositoryRelativePath(rawPath);
 }
 
 /**

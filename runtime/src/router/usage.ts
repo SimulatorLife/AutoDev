@@ -263,7 +263,7 @@ function withAverageDuration(bucket: UsageBucket): UsageBucket & { averageDurati
     };
 }
 
-export interface RecordUsageEventParams {
+export interface RecordUsageEventParameters {
     phase: string;
     requestId: string;
     role?: string | null;
@@ -832,7 +832,7 @@ export class UsageTracker {
         timestamp,
         origin: originOverride = null,
         subject = null
-    }: RecordUsageEventParams): void {
+    }: RecordUsageEventParameters): void {
         const buckets = this.collectUsageBuckets({
             role,
             provider,
@@ -871,12 +871,12 @@ export class UsageTracker {
         origin: originOverride,
         subject = null
     }: {
-        role: RecordUsageEventParams["role"];
-        provider: RecordUsageEventParams["provider"];
-        model: RecordUsageEventParams["model"];
-        workspace: RecordUsageEventParams["workspace"];
-        origin: RecordUsageEventParams["origin"];
-        subject?: RecordUsageEventParams["subject"];
+        role: RecordUsageEventParameters["role"];
+        provider: RecordUsageEventParameters["provider"];
+        model: RecordUsageEventParameters["model"];
+        workspace: RecordUsageEventParameters["workspace"];
+        origin: RecordUsageEventParameters["origin"];
+        subject?: RecordUsageEventParameters["subject"];
     }): UsageBucket[] {
         const workspaceContext = typeof workspace === "string" ? { key: workspace, cwd: null } : workspace;
         const origin = originOverride ?? usageOrigin(role);
@@ -1017,12 +1017,12 @@ export class UsageTracker {
     }: {
         key: string;
         buckets: UsageBucket[];
-        outcome: RecordUsageEventParams["outcome"];
-        elapsedMs: RecordUsageEventParams["elapsedMs"];
+        outcome: RecordUsageEventParameters["outcome"];
+        elapsedMs: RecordUsageEventParameters["elapsedMs"];
         toolCalls: number;
         timestamp: string;
-        failureClass: RecordUsageEventParams["failureClass"];
-        status: RecordUsageEventParams["status"];
+        failureClass: RecordUsageEventParameters["failureClass"];
+        status: RecordUsageEventParameters["status"];
     }): void {
         const active = this.inFlightUsage.get(key);
         const duration = this.resolveUsageDuration(elapsedMs, active);
@@ -1042,7 +1042,7 @@ export class UsageTracker {
     }
 
     private resolveUsageDuration(
-        elapsedMs: RecordUsageEventParams["elapsedMs"],
+        elapsedMs: RecordUsageEventParameters["elapsedMs"],
         active: { startedAt: number; buckets: UsageBucket[] } | undefined
     ): number {
         if (Number.isFinite(elapsedMs)) {
@@ -1062,12 +1062,12 @@ export class UsageTracker {
         status
     }: {
         bucket: UsageBucket;
-        outcome: RecordUsageEventParams["outcome"];
+        outcome: RecordUsageEventParameters["outcome"];
         duration: number;
         toolCalls: number;
         timestamp: string;
-        failureClass: RecordUsageEventParams["failureClass"];
-        status: RecordUsageEventParams["status"];
+        failureClass: RecordUsageEventParameters["failureClass"];
+        status: RecordUsageEventParameters["status"];
     }): void {
         if (outcome === "success") bucket.successes += 1;
         else bucket.failures += 1;

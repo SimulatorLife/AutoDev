@@ -340,7 +340,7 @@ test("configuration tools are Runtime-owned behind a workspace export", () => {
     const runtimePackage = JSON.parse(readFileSync(join(repositoryRoot, "runtime/package.json"), "utf8")) as { exports: Record<string, string> };
     assert.equal(runtimePackage.exports["./config"], "./src/config/index.ts");
     const sourceFiles = [
-        "cli-args.ts",
+        "cli-arguments.ts",
         "compose-user-config.ts",
         "config-files.ts",
         "render-bridge-mcp-catalogue.ts",
@@ -376,10 +376,10 @@ test("Runtime shared contracts are Runtime-owned and loaded through workspace ex
             legacyFile: "src/shared/tool-names.ts"
         },
         {
-            exportPath: "./shared/env",
-            exportTarget: "./src/shared/env.ts",
-            runtimeFile: "runtime/src/shared/env.ts",
-            legacyFile: "src/shared/env.ts"
+            exportPath: "./shared/environment",
+            exportTarget: "./src/shared/environment.ts",
+            runtimeFile: "runtime/src/shared/environment.ts",
+            legacyFile: "src/shared/environment.ts"
         },
         {
             exportPath: "./shared/output",

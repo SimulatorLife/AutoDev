@@ -5,7 +5,7 @@ import path from "node:path";
 import { ConfigError } from "@simulatorlife/autodev-runtime/config";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
-import type { KeychainDeps } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
+import type { KeychainDependencies } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
 import { resolveRuntimeSourcePath, resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 import { runCheckedCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess";
 
@@ -37,7 +37,7 @@ export interface InstallCommandOptions {
     readonly repositoryRoot?: string;
     readonly home?: string;
     readonly codexHome?: string;
-    readonly keychainDeps?: KeychainDeps;
+    readonly keychainDeps?: KeychainDependencies;
 }
 
 interface InstallFlags {

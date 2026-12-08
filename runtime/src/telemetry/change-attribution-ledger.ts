@@ -31,10 +31,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 
 import {
-    CHANGE_ATTRIBUTION_CAPTURED_PATHS,
     CHANGE_ATTRIBUTION_EVENT_SCHEMA,
-    CHANGE_ATTRIBUTION_KNOWN_GAPS,
-    type ChangeAttributionKnownGap,
     type ChangeAttributionLedgerRecord,
     changeAttributionLedgerRecordSchema,
     type CommitAttributionRecord,
@@ -42,7 +39,7 @@ import {
     type FileMutationOperation,
     type LineMeasurementStatus,
     safeAutoDevelopmentSessionId,
-    safeRepoRelativePath
+    safeRepositoryRelativePath
 } from "@simulatorlife/autodev-core";
 import { safeAutoDevWorkspaceKey } from "@simulatorlife/autodev-runtime/telemetry/resource-context";
 
@@ -62,7 +59,7 @@ const GIT_TIMEOUT_MS = 10_000;
 const COMMIT_SHA_PATTERN = /^[0-9a-f]{40}$/iu;
 const SHORT_OR_FULL_SHA_PATTERN = /^[0-9a-f]{7,40}$/u;
 
-export { CHANGE_ATTRIBUTION_CAPTURED_PATHS, CHANGE_ATTRIBUTION_KNOWN_GAPS, type ChangeAttributionKnownGap };
+
 
 export const FILESYSTEM_MUTATION_TOOLS = new Set([
     "write_file",
@@ -364,7 +361,7 @@ function snapshotSinglePath(workspace: string, repositoryRoot: string, rawTarget
     const resolved = path.isAbsolute(rawTarget) ? path.resolve(rawTarget) : path.resolve(workspace, rawTarget);
     const candidatePhysical = existsSync(resolved) ? resolvePhysicalPath(resolved) : resolved;
     const relative = isContainedPath(repositoryRoot, candidatePhysical)
-        ? safeRepoRelativePath(path.relative(repositoryRoot, candidatePhysical))
+        ? safeRepositoryRelativePath(path.relative(repositoryRoot, candidatePhysical))
         : null;
 
     let stats;
@@ -605,26 +602,26 @@ export function parseUnifiedDiffLineCounts(
 ): { readonly linesAdded: number; readonly linesRemoved: number } | null {
     if (typeof diffText !== "string" || diffText.length === 0) return null;
     let hasHeader = false;
-    let inHunk = false;
+    let isInHunk = false;
     let linesAdded = 0;
     let linesRemoved = 0;
     for (const rawLine of diffText.split("\n")) {
         const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
         if (line.startsWith("```")) {
-            inHunk = false;
+            isInHunk = false;
             continue;
         }
         if (line.startsWith("--- ") || line.startsWith("+++ ") || line.startsWith("Index: ")) {
             hasHeader = true;
-            inHunk = false;
+            isInHunk = false;
             continue;
         }
         if (line.startsWith("@@ ")) {
             hasHeader = true;
-            inHunk = true;
+            isInHunk = true;
             continue;
         }
-        if (!inHunk) continue;
+        if (!isInHunk) continue;
         if (line.startsWith("+") && !line.startsWith("+++ ")) {
             linesAdded += 1;
         } else if (line.startsWith("-") && !line.startsWith("--- ")) {
@@ -887,8 +884,8 @@ function confirmWriteOrAppendOrEditMutation(
     proof: FilesystemMutationConfirmProof | undefined,
     timestamp: string
 ): readonly FileMutationAttributionRecord[] {
-    const repoPath = afterFile.repoRelativePath ?? beforeFile.repoRelativePath;
-    if (!repoPath) return [];
+    const repositoryPath = afterFile.repoRelativePath ?? beforeFile.repoRelativePath;
+    if (!repositoryPath) return [];
 
     if (snapshot.tool === "edit_file") {
         const diffCounts = parseUnifiedDiffLineCounts(proof?.resultText);
@@ -899,7 +896,7 @@ function confirmWriteOrAppendOrEditMutation(
                     source: "mcp_filesystem",
                     tool: snapshot.tool,
                     operation: "modified",
-                    path: repoPath,
+                    path: repositoryPath,
                     previousPath: null,
                     linesAdded: diffCounts.linesAdded,
                     linesRemoved: diffCounts.linesRemoved,
@@ -917,15 +914,15 @@ function confirmWriteOrAppendOrEditMutation(
         const hasCrossProcessRace = afterFile.sha256 !== null && afterFile.sha256 !== expectedSha;
         const operation: FileMutationOperation = beforeFile.exists ? "modified" : "created";
         const lineStats =
-            !beforeFile.exists && snapshot.payloadProof.expectedLines !== null && snapshot.payloadProof.expectedLines !== undefined
-                ? { linesAdded: snapshot.payloadProof.expectedLines.length, linesRemoved: 0, lineStatus: "measured" as const }
-                : computeFileLineStats(beforeFile, afterFile, hasConcurrentOverlap || hasCrossProcessRace);
+            beforeFile.exists || snapshot.payloadProof.expectedLines === null || snapshot.payloadProof.expectedLines === undefined
+                ? computeFileLineStats(beforeFile, afterFile, hasConcurrentOverlap || hasCrossProcessRace)
+                : { linesAdded: snapshot.payloadProof.expectedLines.length, linesRemoved: 0, lineStatus: "measured" as const };
         return [
             buildFileMutationRecord(snapshot, context, {
                 source: "mcp_filesystem",
                 tool: snapshot.tool,
                 operation,
-                path: repoPath,
+                path: repositoryPath,
                 previousPath: null,
                 linesAdded: lineStats.linesAdded,
                 linesRemoved: lineStats.linesRemoved,
@@ -942,15 +939,15 @@ function confirmWriteOrAppendOrEditMutation(
         const hasCrossProcessRace = expectedSha !== null && afterFile.sha256 !== null && afterFile.sha256 !== expectedSha;
         const operation: FileMutationOperation = beforeFile.exists ? "modified" : "created";
         const lineStats =
-            !beforeFile.exists && snapshot.payloadProof.expectedLines !== null && snapshot.payloadProof.expectedLines !== undefined
-                ? { linesAdded: snapshot.payloadProof.expectedLines.length, linesRemoved: 0, lineStatus: "measured" as const }
-                : computeFileLineStats(beforeFile, afterFile, hasConcurrentOverlap || hasCrossProcessRace);
+            beforeFile.exists || snapshot.payloadProof.expectedLines === null || snapshot.payloadProof.expectedLines === undefined
+                ? computeFileLineStats(beforeFile, afterFile, hasConcurrentOverlap || hasCrossProcessRace)
+                : { linesAdded: snapshot.payloadProof.expectedLines.length, linesRemoved: 0, lineStatus: "measured" as const };
         return [
             buildFileMutationRecord(snapshot, context, {
                 source: "mcp_filesystem",
                 tool: snapshot.tool,
                 operation,
-                path: repoPath,
+                path: repositoryPath,
                 previousPath: null,
                 linesAdded: lineStats.linesAdded,
                 linesRemoved: lineStats.linesRemoved,
@@ -972,7 +969,7 @@ function confirmWriteOrAppendOrEditMutation(
             source: "mcp_filesystem",
             tool: snapshot.tool,
             operation,
-            path: repoPath,
+            path: repositoryPath,
             previousPath: null,
             linesAdded: lineStats.linesAdded,
             linesRemoved: lineStats.linesRemoved,
@@ -1218,3 +1215,5 @@ export function isChangeAttributionLedgerReadable(codexHome?: string): boolean {
         return false;
     }
 }
+
+export {CHANGE_ATTRIBUTION_CAPTURED_PATHS, CHANGE_ATTRIBUTION_KNOWN_GAPS, type ChangeAttributionKnownGap} from "@simulatorlife/autodev-core";

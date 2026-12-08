@@ -238,8 +238,7 @@ function matchesCommonFilters(
         const effectiveProvider = record.kind === "git_commit" ? (record.commitActorProvider ?? record.provider) : record.provider;
         if (!effectiveProvider || !filters.provider.has(effectiveProvider)) return false;
     }
-    if (filters.model && (!record.model || !filters.model.has(record.model))) return false;
-    return true;
+    return !(filters.model && (!record.model || !filters.model.has(record.model)));
 }
 
 function resolveScopeRelation(record: ChangeAttributionLedgerRecord, query: ChangeAttributionQuery): ChangeAttributionScopeRelation | null {
@@ -247,8 +246,8 @@ function resolveScopeRelation(record: ChangeAttributionLedgerRecord, query: Chan
         const win = query.taskWindow;
         const startMs = parseFiniteTimestamp(win.startedAt);
         const endMs = parseFiniteTimestamp(win.endedAt);
-        const descendantSessions = new Set(win.descendantSessionIds ?? []);
-        const descendantTasks = new Set(win.descendantTaskIds ?? []);
+        const descendantSessions = new Set(win.descendantSessionIds);
+        const descendantTasks = new Set(win.descendantTaskIds);
 
         if (record.taskId) {
             if (record.taskId === win.taskId) return "direct";
@@ -270,10 +269,10 @@ function resolveScopeRelation(record: ChangeAttributionLedgerRecord, query: Chan
     }
 
     if (query.sessionId || (query.directSessionIds && query.directSessionIds.length > 0)) {
-        const directSessions = new Set<string>(query.directSessionIds ?? []);
+        const directSessions = new Set<string>(query.directSessionIds);
         if (query.sessionId) directSessions.add(query.sessionId);
-        const delegatedSessions = new Set<string>(query.delegatedSessionIds ?? []);
-        const delegatedTasks = new Set<string>(query.delegatedTaskIds ?? []);
+        const delegatedSessions = new Set<string>(query.delegatedSessionIds);
+        const delegatedTasks = new Set<string>(query.delegatedTaskIds);
         for (const direct of directSessions) delegatedSessions.delete(direct);
 
         if (record.sessionId && directSessions.has(record.sessionId)) return "direct";
@@ -291,11 +290,11 @@ function resolveScopeRelation(record: ChangeAttributionLedgerRecord, query: Chan
 Disjoint-set / canonical path tracker within each repository root so that
 renaming `a.ts -> b.ts` keeps both paths as one distinct file identity.
 */
-class RepoFileIdentityTracker {
+class RepositoryFileIdentityTracker {
     readonly #parent = new Map<string, string>();
 
-    private key(repoDigest: string, relPath: string): string {
-        return `${repoDigest}:${relPath}`;
+    private key(repositoryDigest: string, relPath: string): string {
+        return `${repositoryDigest}:${relPath}`;
     }
 
     private find(node: string): string {
@@ -312,23 +311,23 @@ class RepoFileIdentityTracker {
         return current;
     }
 
-    register(repoDigest: string, relPath: string, previousPath: string | null): string {
-        const targetKey = this.key(repoDigest, relPath);
+    register(repositoryDigest: string, relPath: string, previousPath: string | null): string {
+        const targetKey = this.key(repositoryDigest, relPath);
         if (!this.#parent.has(targetKey)) this.#parent.set(targetKey, targetKey);
         if (previousPath) {
-            const prevKey = this.key(repoDigest, previousPath);
-            if (!this.#parent.has(prevKey)) this.#parent.set(prevKey, prevKey);
-            const rootPrev = this.find(prevKey);
+            const previousKey = this.key(repositoryDigest, previousPath);
+            if (!this.#parent.has(previousKey)) this.#parent.set(previousKey, previousKey);
+            const rootPrevious = this.find(previousKey);
             const rootTarget = this.find(targetKey);
-            if (rootPrev !== rootTarget) {
-                this.#parent.set(rootPrev, rootTarget);
+            if (rootPrevious !== rootTarget) {
+                this.#parent.set(rootPrevious, rootTarget);
             }
         }
         return this.find(targetKey);
     }
 
-    canonical(repoDigest: string, relPath: string): string {
-        const targetKey = this.key(repoDigest, relPath);
+    canonical(repositoryDigest: string, relPath: string): string {
+        const targetKey = this.key(repositoryDigest, relPath);
         if (!this.#parent.has(targetKey)) this.#parent.set(targetKey, targetKey);
         return this.find(targetKey);
     }
@@ -341,34 +340,34 @@ interface LineAccumulator {
     unmeasuredCount: number;
 }
 
-function recordLineMeasurement(acc: LineAccumulator, added: number | null, removed: number | null, isComplete: boolean): void {
+function recordLineMeasurement(accumulator: LineAccumulator, added: number | null, removed: number | null, isComplete: boolean): void {
     if (isComplete && added !== null && removed !== null) {
-        acc.added += added;
-        acc.removed += removed;
-        acc.measuredCount += 1;
+        accumulator.added += added;
+        accumulator.removed += removed;
+        accumulator.measuredCount += 1;
     } else {
-        acc.unmeasuredCount += 1;
+        accumulator.unmeasuredCount += 1;
     }
 }
 
-function finalizeLines(acc: LineAccumulator): {
+function finalizeLines(accumulator: LineAccumulator): {
     readonly linesAdded: number | null;
     readonly linesRemoved: number | null;
     readonly lineMeasurementStatus: AggregateLineMeasurementStatus;
 } {
-    if (acc.measuredCount === 0 && acc.unmeasuredCount === 0) {
+    if (accumulator.measuredCount === 0 && accumulator.unmeasuredCount === 0) {
         return { linesAdded: null, linesRemoved: null, lineMeasurementStatus: "none" };
     }
-    if (acc.unmeasuredCount > 0) {
+    if (accumulator.unmeasuredCount > 0) {
         return {
             linesAdded: null,
             linesRemoved: null,
-            lineMeasurementStatus: acc.measuredCount > 0 ? "partial" : "unavailable"
+            lineMeasurementStatus: accumulator.measuredCount > 0 ? "partial" : "unavailable"
         };
     }
     return {
-        linesAdded: acc.added,
-        linesRemoved: acc.removed,
+        linesAdded: accumulator.added,
+        linesRemoved: accumulator.removed,
         lineMeasurementStatus: "complete"
     };
 }
@@ -376,7 +375,7 @@ function finalizeLines(acc: LineAccumulator): {
 function aggregateRecords(records: readonly ChangeAttributionLedgerRecord[]): ChangeAttributionScopeCounts {
     if (records.length === 0) return emptyChangeAttributionScopeCounts();
 
-    const tracker = new RepoFileIdentityTracker();
+    const tracker = new RepositoryFileIdentityTracker();
     // Pass 1: register all renames so canonical file IDs are consistent regardless of order.
     for (const record of records) {
         if (record.kind === "file_mutation") {
@@ -481,8 +480,8 @@ function aggregateRecords(records: readonly ChangeAttributionLedgerRecord[]): Ch
 
             const ts = Date.parse(mutation.timestamp);
             if (Number.isFinite(ts)) {
-                const prev = latestMutationAt.get(canonical);
-                if (prev === undefined || ts > prev) latestMutationAt.set(canonical, ts);
+                const previous = latestMutationAt.get(canonical);
+                if (previous === undefined || ts > previous) latestMutationAt.set(canonical, ts);
             }
 
             if (mutation.operation === "created" || mutation.operation === "copied") filesAdded.add(canonical);
@@ -517,8 +516,8 @@ function aggregateRecords(records: readonly ChangeAttributionLedgerRecord[]): Ch
             actorBucket.files.add(canonical);
 
             if (Number.isFinite(ts)) {
-                const prev = latestCommitAt.get(canonical);
-                if (prev === undefined || ts > prev) latestCommitAt.set(canonical, ts);
+                const previous = latestCommitAt.get(canonical);
+                if (previous === undefined || ts > previous) latestCommitAt.set(canonical, ts);
             }
 
             if (file.status === "added") filesAdded.add(canonical);
@@ -540,7 +539,7 @@ function aggregateRecords(records: readonly ChangeAttributionLedgerRecord[]): Ch
     }
 
     let uncommittedFilesTouched = 0;
-    for (const [canonical, mutatedAt] of latestMutationAt.entries()) {
+    for (const [canonical, mutatedAt] of latestMutationAt) {
         const committedAt = latestCommitAt.get(canonical);
         if (committedAt === undefined || mutatedAt > committedAt) {
             uncommittedFilesTouched += 1;
@@ -549,8 +548,7 @@ function aggregateRecords(records: readonly ChangeAttributionLedgerRecord[]): Ch
 
     const totalLines = finalizeLines(lines);
 
-    const byWorkspace: ChangeAttributionWorkspaceBreakdown[] = [...workspaceBuckets.entries()]
-        .map(([workspaceKey, bucket]) => {
+    const byWorkspace: ChangeAttributionWorkspaceBreakdown[] = Array.from(workspaceBuckets, ([workspaceKey, bucket]) => {
             const bucketLines = finalizeLines(bucket.lines);
             return {
                 workspaceKey,
@@ -565,8 +563,7 @@ function aggregateRecords(records: readonly ChangeAttributionLedgerRecord[]): Ch
         .sort((a, b) => b.distinctFilesTouched - a.distinctFilesTouched || b.commits - a.commits || compareStrings(a.workspaceKey, b.workspaceKey))
         .slice(0, MAX_BREAKDOWN_ROWS);
 
-    const byActor: ChangeAttributionActorBreakdown[] = [...actorBuckets.values()]
-        .map((bucket) => {
+    const byActor: ChangeAttributionActorBreakdown[] = Array.from(actorBuckets.values(), (bucket) => {
             const bucketLines = finalizeLines(bucket.lines);
             return {
                 role: bucket.role,

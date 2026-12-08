@@ -1,4 +1,4 @@
-export * from "./cli-args.ts";
+export * from "./cli-arguments.ts";
 export * from "./compose-user-config.ts";
 export * from "./config-files.ts";
 export * from "./render-bridge-mcp-catalogue.ts";

@@ -92,7 +92,7 @@
     "./shared/codex-login": "./src/shared/codex-login.ts",
     "./shared/codex-host-argument": "./src/shared/codex-host-argument.ts",
     "./shared/entry-point": "./src/shared/entry-point.ts",
-    "./shared/env": "./src/shared/env.ts",
+    "./shared/environment": "./src/shared/environment.ts",
     "./shared/error-message": "./src/shared/error-message.ts",
     "./shared/executables": "./src/shared/executables.ts",
     "./shared/managed-toolchain": "./src/shared/managed-toolchain.ts",

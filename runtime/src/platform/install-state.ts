@@ -11,7 +11,7 @@ import {
     isKeychainAvailable,
     isKeychainSecretName,
     KEYCHAIN_SECRET_NAMES,
-    type KeychainDeps,
+    type KeychainDependencies,
     type KeychainSecretName,
     readKeychainSecret,
     writeKeychainSecret
@@ -200,7 +200,7 @@ export function migrateEnvironmentSecretsToKeychain(
     environment: NodeJS.ProcessEnv = process.env,
     options: {
         readonly secrets?: readonly KeychainSecretName[];
-        readonly deps?: KeychainDeps;
+        readonly deps?: KeychainDependencies;
     } = {}
 ): KeychainSecretName[] {
     if (!existsSync(filePath)) return [];
@@ -250,7 +250,7 @@ migrating Keychain entries or modifying `.env`. Returns any missing keys.
 export function checkRequiredKeychainSecrets(
     names: readonly KeychainSecretName[] = REQUIRED_INSTALL_KEYCHAIN_SECRETS,
     environment: NodeJS.ProcessEnv = process.env,
-    dependencies: KeychainDeps = {}
+    dependencies: KeychainDependencies = {}
 ): KeychainSecretName[] {
     if (!isKeychainAvailable(environment, dependencies)) return [];
     return names.filter((name) => readKeychainSecret(name, environment, { deps: dependencies }) === null);

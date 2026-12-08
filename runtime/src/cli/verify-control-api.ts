@@ -5,7 +5,7 @@ import {
     readControlApiConfig,
     verifyControlApiCompatibility
 } from "@simulatorlife/autodev-runtime/cli/control-api-preflight";
-import { parseNonNegativeInteger } from "@simulatorlife/autodev-runtime/shared/env";
+import { parseNonNegativeInteger } from "@simulatorlife/autodev-runtime/shared/environment";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { SERVICE_TEMPORARY_FAILURE_EXIT_CODE } from "@simulatorlife/autodev-runtime/shared/service-lifecycle";

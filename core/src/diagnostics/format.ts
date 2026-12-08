@@ -596,7 +596,7 @@ Render a scoped file-change and commit attribution report as text.
 export function renderChangeAttributionReport(report: SessionChangeAttributionReport): string {
     const { coverage, direct, inclusive, delegated, eventsPage } = report;
     const formatLines = (added: number | null, removed: number | null, status: string) =>
-        added !== null && removed !== null ? `+${added}/-${removed} (${status})` : `unavailable (${status})`;
+        added === null || removed === null ? `unavailable (${status})` : `+${added}/-${removed} (${status})`;
     const lines = [
         `== change attribution (coverage=${coverage.status}, observedAt=${coverage.observedAt}, truncated=${String(coverage.truncated)})`,
         `${INDENT}inclusive: commits=${inclusive.commits} (partial=${inclusive.partialCommits}) files=${inclusive.distinctFilesTouched} events=${inclusive.mutationEvents} added=${inclusive.filesAdded} modified=${inclusive.filesModified} deleted=${inclusive.filesDeleted} renamed=${inclusive.filesRenamed} committedFiles=${inclusive.committedFilesChanged} uncommittedFiles=${inclusive.uncommittedFilesTouched} lines=${formatLines(inclusive.linesAdded, inclusive.linesRemoved, inclusive.lineMeasurementStatus)}`,

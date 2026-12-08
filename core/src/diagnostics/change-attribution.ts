@@ -69,18 +69,17 @@ export type ChangeAttributionKnownGap = (typeof CHANGE_ATTRIBUTION_KNOWN_GAPS)[n
 const COMMIT_SHA_PATTERN = /^[0-9a-f]{40}$/u;
 const DIGEST_PATTERN = /^[0-9a-f]{16,64}$/u;
 // eslint-disable-next-line no-control-regex
-const CONTROL_CHAR_PATTERN = /[\u0000-\u001F\u007F]/u;
+const CONTROL_CHAR_PATTERN = /[\u{0}-\u{1F}\u{7F}]/u;
 
 /**
 Normalize and validate a repository-relative POSIX path for bounded private
 evidence storage. Rejects absolute paths, parent traversal, control characters,
 and oversized paths.
 */
-export function safeRepoRelativePath(value: unknown): string | null {
+export function safeRepositoryRelativePath(value: unknown): string | null {
     if (typeof value !== "string") return null;
     const trimmed = value.trim();
-    if (trimmed.length === 0 || trimmed.length > MAX_REPO_RELATIVE_PATH_LENGTH) return null;
-    if (CONTROL_CHAR_PATTERN.test(trimmed)) return null;
+    if (trimmed.length === 0 || trimmed.length > MAX_REPO_RELATIVE_PATH_LENGTH || CONTROL_CHAR_PATTERN.test(trimmed)) return null;
     const posix = trimmed.replaceAll("\\", "/").replace(/^\.\//u, "");
     if (posix.length === 0 || posix.startsWith("/") || /^[a-zA-Z]:\//u.test(posix)) return null;
     const segments = posix.split("/");
@@ -95,7 +94,7 @@ export function safeRepoRelativePath(value: unknown): string | null {
     return result.length <= MAX_REPO_RELATIVE_PATH_LENGTH ? result : null;
 }
 
-const safePathSchema = z.string().refine((value) => safeRepoRelativePath(value) === value, "Must be a normalized repository-relative POSIX path");
+const safePathSchema = z.string().refine((value) => safeRepositoryRelativePath(value) === value, "Must be a normalized repository-relative POSIX path");
 const nullableSafePathSchema = safePathSchema.nullable();
 const commitShaSchema = z.string().regex(COMMIT_SHA_PATTERN);
 const digestSchema = z.string().regex(DIGEST_PATTERN);

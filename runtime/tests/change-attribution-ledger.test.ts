@@ -9,7 +9,7 @@ import {
     abortFilesystemMutationSnapshot,
     appendChangeAttributionRecord,
     type AuthenticatedAttributionContext,
-    CHANGE_ATTRIBUTION_CAPTURE_GAPS,
+    CHANGE_ATTRIBUTION_KNOWN_GAPS,
     changeAttributionLedgerPath,
     confirmFilesystemMutation,
     confirmGitCommitCommand,
@@ -247,9 +247,9 @@ test("ledger persistence rejects symlinks/hardlinks and rotates privately while 
         assert.equal(appendChangeAttributionRecord(record2, { codexHome }), "duplicate");
 
         // Explicit capture gaps are published for unsupported surfaces.
-        assert.ok(CHANGE_ATTRIBUTION_CAPTURE_GAPS.includes("workspace_mutation_commands_without_file_proof"));
-        assert.ok(CHANGE_ATTRIBUTION_CAPTURE_GAPS.includes("async_task_backed_mcp_calls"));
-        assert.ok(CHANGE_ATTRIBUTION_CAPTURE_GAPS.includes("git_commit_output_without_object_proof"));
+        assert.ok(CHANGE_ATTRIBUTION_KNOWN_GAPS.includes("workspace_mutation_commands_without_file_proof"));
+        assert.ok(CHANGE_ATTRIBUTION_KNOWN_GAPS.includes("async_task_backed_mcp_calls"));
+        assert.ok(CHANGE_ATTRIBUTION_KNOWN_GAPS.includes("git_commit_output_without_object_proof"));
     } finally {
         cleanupRepository();
         cleanupHome();

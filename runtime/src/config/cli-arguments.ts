@@ -1,6 +1,6 @@
 import { ConfigError } from "./config-files.ts";
 
-export function parseArgs(argv: string[]): {
+export function parseArguments(argv: string[]): {
     values: Record<string, string>;
     flags: Set<string>;
 } {
@@ -19,7 +19,7 @@ export function parseArgs(argv: string[]): {
     return { values, flags };
 }
 
-export function requiredArg(values: Record<string, string>, name: string): string {
+export function requiredArgument(values: Record<string, string>, name: string): string {
     const value = values[name];
     if (!value) throw new ConfigError(`missing required argument --${name}`);
     return value;

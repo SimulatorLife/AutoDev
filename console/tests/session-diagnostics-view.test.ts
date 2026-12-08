@@ -351,7 +351,7 @@ test("child session overview identifies the exact worker model instead of the na
         }
     };
     const markup = render("overview", undefined, report);
-    const header = markup.split("Parent native session")[0]!;
+    const header = markup.split("Parent native session", 1)[0]!;
     assert.match(header, />Worker provider</u);
     assert.match(header, />minimax</u);
     assert.match(header, />Allocated model</u);

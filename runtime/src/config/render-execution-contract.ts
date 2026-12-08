@@ -8,7 +8,7 @@ import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared
 import { parse as parseToml } from "smol-toml";
 
 import { compareStrings } from "../shared/sorting.ts";
-import { parseArgs as parseArguments, requiredArg as requiredArgument } from "./cli-args.ts";
+import { parseArguments, requiredArgument } from "./cli-arguments.ts";
 import { ConfigError, readJsonFile } from "./config-files.ts";
 
 const MCP_ORDER: Record<string, number> = {

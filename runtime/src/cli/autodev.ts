@@ -4,9 +4,9 @@ import path from "node:path";
 import { SUBAGENTS_SOURCE } from "@simulatorlife/autodev-data/rulesync-subagents";
 import {
     ConfigError,
-    parseArgs,
+    parseArguments,
     renderExecutionContract,
-    requiredArg,
+    requiredArgument,
     runBridgeMcpCatalogue,
     runExecutionContract
 } from "@simulatorlife/autodev-runtime/config";
@@ -95,13 +95,13 @@ dispatch, so adding a target to `RENDER_TARGETS` without handling it here
 fails the suite instead of silently falling through to `default`.
 */
 function renderCommand(kind: string, argv: string[]): number {
-    const { values, flags } = parseArgs(argv);
+    const { values, flags } = parseArguments(argv);
     switch (kind) {
         case "contract": {
             const subagentsDirectory = values["subagents-dir"] ?? defaults.subagents;
             const rootConfig = values["root-config"] ?? defaults.rootConfig;
             const contract = values.contract ?? defaults.contract;
-            const output = requiredArg(values, "output");
+            const output = requiredArgument(values, "output");
             if (flags.has("check")) {
                 const expected = `${JSON.stringify(renderExecutionContract(subagentsDirectory, rootConfig, contract), null, 2)}\n`;
                 if (!existsSync(output) || readFileSync(output, "utf8") !== expected) {
@@ -114,8 +114,8 @@ function renderCommand(kind: string, argv: string[]): number {
             return runExecutionContract(subagentsDirectory, rootConfig, contract, output);
         }
         case "mcp": {
-            const source = requiredArg(values, "mcp-source");
-            const output = requiredArg(values, "output");
+            const source = requiredArgument(values, "mcp-source");
+            const output = requiredArgument(values, "output");
             return runBridgeMcpCatalogue(source, output, flags.has("check"));
         }
         default: {

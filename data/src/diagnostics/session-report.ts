@@ -40,6 +40,7 @@ import {
 } from "@simulatorlife/autodev-core";
 
 import { linkedAcpPinsForSession, matchThreadAcpPin, readAcpPinLedger } from "./acp-pins.ts";
+import { queryChangeAttribution } from "./change-attribution.ts";
 import {
     bindingTimestampsForNativeChatgpt,
     chatgptDigestFromNativeSessionId,
@@ -56,7 +57,6 @@ import { findSessionRollouts, rolloutRoots } from "./rollout-discovery.ts";
 import { readRouterEvents, routerEventsForPin, routerEventsForThread, shift, summarizeRouter, summarizeRouterForPin } from "./router-events.ts";
 import { traceThread } from "./thread-tracer.ts";
 import { readLinkedChatgptGoals, readObservedChatgptTurns, readSessionXacpxEvidence, type SessionXacpxEvidence } from "./xacpx-evidence.ts";
-import { queryChangeAttribution } from "./change-attribution.ts";
 
 const COLLATOR = new Intl.Collator();
 
