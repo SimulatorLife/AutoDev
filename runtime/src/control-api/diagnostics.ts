@@ -353,9 +353,7 @@ function optionalIsoParameter(parameters: URLSearchParams, name: string, boundar
     const raw = parameters.get(name);
     if (raw === null || raw.trim() === "") return;
     const trimmed = raw.trim();
-    const normalized = DATE_ONLY_PATTERN.test(trimmed)
-        ? `${trimmed}${boundary === "end" ? "T23:59:59.999Z" : "T00:00:00.000Z"}`
-        : trimmed;
+    const normalized = DATE_ONLY_PATTERN.test(trimmed) ? `${trimmed}${boundary === "end" ? "T23:59:59.999Z" : "T00:00:00.000Z"}` : trimmed;
     const ms = Date.parse(normalized);
     if (!Number.isFinite(ms)) {
         throw new DiagnosticsRequestError("autodev_control_api_invalid_diagnostics_query", `The ${name} parameter must be a valid ISO timestamp.`);
@@ -387,7 +385,15 @@ function resolveChangeAttributionTaskWindow(
     codexHome: string,
     response: ServerResponse
 ):
-    | { readonly kind: "ok"; readonly taskWindow: { readonly taskId: string; readonly workerSession: string; readonly startedAt: string | null; readonly endedAt: string | null } }
+    | {
+          readonly kind: "ok";
+          readonly taskWindow: {
+              readonly taskId: string;
+              readonly workerSession: string;
+              readonly startedAt: string | null;
+              readonly endedAt: string | null;
+          };
+      }
     | { readonly kind: "responded" } {
     const taskId = exactTaskId(rawTaskId);
     if (!taskId) {

@@ -46,7 +46,7 @@
   "gitignoreDestination": "gitexclude",
   "delete": true, // Delete existing files before generating
   "verbose": false, // Verbose output
-  "global": false, // Generate for global(user scope) configuration files
+  "global": false, // Generate for global (user scope) configuration files
   "sources": [
     {
       "source": "vercel-labs/agent-skills",
@@ -58,6 +58,20 @@
       "source": "multica-ai/andrej-karpathy-skills",
       "skills": [
         "karpathy-guidelines"
+      ]
+    },
+    {
+      "source": "google/skills",
+      "path": "skills/developers",
+      "skills": [
+        "retrieving-developer-knowledge"
+      ]
+    },
+    {
+      "source": "pbakaus/impeccable",
+      "path": ".agents/skills",
+      "skills": [
+        "impeccable"
       ]
     },
     {

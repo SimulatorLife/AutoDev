@@ -64,7 +64,7 @@ enabled = true
 
 # Explicit root-turn disables for AutoDev user-level skills owned only by
 # specialist or implementation leaf roles. Without explicit `enabled = false`
-# gates, Codex lists all 13 user-level skills on every thread.
+# gates, Codex lists all 14 user-level skills on every thread.
 [[skills.config]]
 name = "code-simplification"
 enabled = false
@@ -95,6 +95,10 @@ enabled = false
 
 [[skills.config]]
 name = "resolve-merge-conflicts"
+enabled = false
+
+[[skills.config]]
+name = "retrieving-developer-knowledge"
 enabled = false
 
 [[skills.config]]

@@ -860,8 +860,7 @@ function confirmMoveOrCopyMutation(
     }
 
     if (!afterDestination.exists || !afterDestination.repoRelativePath) return [];
-    const hasCrossProcessRace =
-        beforeSource.sha256 !== null && afterDestination.sha256 !== null && afterDestination.sha256 !== beforeSource.sha256;
+    const hasCrossProcessRace = beforeSource.sha256 !== null && afterDestination.sha256 !== null && afterDestination.sha256 !== beforeSource.sha256;
     const lineStats = computeFileLineStats(beforeDestination, afterDestination, hasConcurrentOverlap || hasCrossProcessRace);
     return [
         buildFileMutationRecord(snapshot, context, {
@@ -1011,7 +1010,13 @@ export function confirmFilesystemMutation(
     if (snapshot.tool === "create_directory") {
         const beforeDirectory = snapshot.before[0];
         const afterDirectory = after[0];
-        if (!beforeDirectory || !afterDirectory || beforeDirectory.exists || afterDirectory.kind !== "directory" || !afterDirectory.repoRelativePath) {
+        if (
+            !beforeDirectory ||
+            !afterDirectory ||
+            beforeDirectory.exists ||
+            afterDirectory.kind !== "directory" ||
+            !afterDirectory.repoRelativePath
+        ) {
             return [];
         }
         return [

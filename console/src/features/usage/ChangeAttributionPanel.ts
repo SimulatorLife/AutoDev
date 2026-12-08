@@ -146,10 +146,7 @@ function buildEvidenceColumns(
                     const filesLabel = item.filesChanged === null ? "" : ` (${formatCount(item.filesChanged)} files)`;
                     return React.createElement("span", { className: MONO_XS_CLASS }, `${sha}${filesLabel}`);
                 }
-                const target =
-                    item.previousPath && item.path
-                        ? `${item.previousPath} -> ${item.path}`
-                        : (item.path ?? NOT_OBSERVED_LABEL);
+                const target = item.previousPath && item.path ? `${item.previousPath} -> ${item.path}` : (item.path ?? NOT_OBSERVED_LABEL);
                 return React.createElement("span", { className: `${MONO_XS_CLASS} break-all` }, target);
             }
         },
@@ -316,16 +313,9 @@ export function ChangeAttributionPanel({
     const hasActivity = totals.commits > 0 || totals.distinctFilesTouched > 0 || totals.mutationEvents > 0;
     const emptyNotice = hasActivity
         ? null
-        : React.createElement(
-              "p",
-              { className: MUTED_BODY_CLASS },
-              "Observed zero source-confirmed file mutations or commits in this scope."
-          );
+        : React.createElement("p", { className: MUTED_BODY_CLASS }, "Observed zero source-confirmed file mutations or commits in this scope.");
     const lineage = showLineageBreakdown ? renderLineageRows(report) : null;
-    const evidence =
-        showEvidenceTable && report.eventsPage.items.length > 0
-            ? renderEvidenceSection(report, range, customRange, pageHrefFor)
-            : null;
+    const evidence = showEvidenceTable && report.eventsPage.items.length > 0 ? renderEvidenceSection(report, range, customRange, pageHrefFor) : null;
     const capturedPathsText = `Captured via ${report.coverage.capturedPaths.join("; ")}.`;
     const gapsText = report.coverage.gaps.length > 0 ? ` Uncovered surfaces: ${report.coverage.gaps.join(", ")}.` : "";
     const footer = React.createElement("p", { className: MUTED_META_CLASS }, capturedPathsText, gapsText);

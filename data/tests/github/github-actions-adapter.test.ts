@@ -704,7 +704,7 @@ test("GithubActionsAdapter refuses anonymous workflow enablement and invalid wor
         code: "missing_token",
         status: 401
     });
-    await assert.rejects(async () => adapter.setWorkflowEnabled("SimulatorLife", "AutoDev", 101, false, ' '.repeat(3)), {
+    await assert.rejects(async () => adapter.setWorkflowEnabled("SimulatorLife", "AutoDev", 101, false, " ".repeat(3)), {
         code: "missing_token",
         status: 401
     });

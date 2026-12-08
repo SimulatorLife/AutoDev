@@ -28,6 +28,20 @@
         "karpathy-guidelines"
       ],
       "skillsPath": "skills"
+    },
+    "google/skills": {
+      "requestedRef": "main",
+      "resolvedRef": "7ed844c6ea4113a9a845657bf83078254a5de22f",
+      "resolvedAt": "2026-12-08T13:13:25.101Z",
+      "skills": {
+        "retrieving-developer-knowledge": {
+          "integrity": "sha256-55a36e27d4d4e11ee0f3be29811eb7737a02d5841b396fef261c6788ea2ad9db"
+        }
+      },
+      "skillSelection": [
+        "retrieving-developer-knowledge"
+      ],
+      "skillsPath": "skills/developers"
     }
   }
 }

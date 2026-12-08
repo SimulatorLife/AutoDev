@@ -72,7 +72,7 @@ import { stalePaths } from "./runtime-reconciliation.ts";
 import { currentRuntimeSourceGeneration, RUNTIME_SOURCE_LINK } from "./runtime-source-generation.ts";
 import { inspectManagedToolchain } from "./toolchain-preflight.ts";
 import { renderUserInstructions, userInstructionTarget } from "./user-instructions.ts";
-import { userLevelSkills } from "./user-level-skills.ts";
+import { resolveUserLevelSkillSource, userLevelSkills } from "./user-level-skills.ts";
 
 export interface InstallCheckOptions {
     readonly repositoryRoot?: string;
@@ -267,7 +267,7 @@ function checkRulesAndSkills(
     for (const name of userLevel)
         check(
             `skill link ${path.join(paths.userSkills, name)}`,
-            doesSkillLinkMatch(path.join(skillsRoot, name), path.join(paths.userSkills, name)),
+            doesSkillLinkMatch(resolveUserLevelSkillSource(skillsRoot, name), path.join(paths.userSkills, name)),
             failures
         );
     for (const stale of staleUserSkillLinks(skillsRoot, paths.userSkills, userLevel)) check(`no stale skill link ${stale}`, false, failures);

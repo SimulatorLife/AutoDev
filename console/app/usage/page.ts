@@ -465,11 +465,7 @@ async function renderGoalDetail(
         React.createElement(ChangeAttributionPanel, {
             report: changeResult?.kind === "ok" ? changeResult.data : null,
             unavailableMessage:
-                changeResult === null
-                    ? "Control API credential is not configured."
-                    : changeResult.kind === "ok"
-                      ? null
-                      : changeResult.message,
+                changeResult === null ? "Control API credential is not configured." : changeResult.kind === "ok" ? null : changeResult.message,
             title: "Goal file-change & commit output",
             showLineageBreakdown: false,
             showEvidenceTable: true,
@@ -505,9 +501,7 @@ async function loadFleetChangeAttribution(
         },
         config
     );
-    return result.kind === "ok"
-        ? { report: result.data, pageHrefFor }
-        : { report: null, unavailableMessage: result.message, pageHrefFor };
+    return result.kind === "ok" ? { report: result.data, pageHrefFor } : { report: null, unavailableMessage: result.message, pageHrefFor };
 }
 
 async function executionDetail(

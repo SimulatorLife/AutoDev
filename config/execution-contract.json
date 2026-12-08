@@ -131,6 +131,7 @@
         "exa"
       ],
       "skills": [
+        "retrieving-developer-knowledge",
         "source-driven-development"
       ],
       "mcpApprovalMode": {
@@ -395,7 +396,8 @@
         "improve-codebase-architecture",
         "remove-legacy-shims",
         "resolve-merge-conflicts",
-        "doubt-driven-development"
+        "doubt-driven-development",
+        "retrieving-developer-knowledge"
       ],
       "mcpTools": {
         "playwright": [

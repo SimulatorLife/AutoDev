@@ -585,12 +585,12 @@ export class CommandScheduler {
     snapshot(): CommandSchedulerEvidence {
         const now = performance.now();
         const activeCommands = Array.from(this.running, (execution) => ({
-                commandId: execution.first.request.commandId,
-                phase: execution.phase,
-                elapsedMs: Math.max(0, Math.round(now - execution.first.started)),
-                subscribers: execution.members.size,
-                possiblyStalled: Boolean(execution.lastProgress?.possiblyStalled)
-            }))
+            commandId: execution.first.request.commandId,
+            phase: execution.phase,
+            elapsedMs: Math.max(0, Math.round(now - execution.first.started)),
+            subscribers: execution.members.size,
+            possiblyStalled: Boolean(execution.lastProgress?.possiblyStalled)
+        }))
             .sort((left, right) => right.elapsedMs - left.elapsedMs)
             .slice(0, 16);
         return {

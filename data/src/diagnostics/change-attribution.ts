@@ -47,7 +47,10 @@ interface LedgerReadResult {
     readonly extraGaps: readonly string[];
 }
 
-function readPrivateLedgerFile(file: string, maxBytes: number): { readonly status: "ok" | "missing" | "unreadable"; readonly text: string; readonly truncated: boolean } {
+function readPrivateLedgerFile(
+    file: string,
+    maxBytes: number
+): { readonly status: "ok" | "missing" | "unreadable"; readonly text: string; readonly truncated: boolean } {
     if (!existsSync(file)) return { status: "missing", text: "", truncated: false };
     let descriptor: number;
     try {
@@ -577,12 +580,7 @@ function aggregateRecords(records: readonly ChangeAttributionLedgerRecord[]): Ch
                 lineMeasurementStatus: bucketLines.lineMeasurementStatus
             };
         })
-        .sort(
-            (a, b) =>
-                b.distinctFilesTouched - a.distinctFilesTouched ||
-                b.commits - a.commits ||
-                compareStrings(a.role ?? "", b.role ?? "")
-        )
+        .sort((a, b) => b.distinctFilesTouched - a.distinctFilesTouched || b.commits - a.commits || compareStrings(a.role ?? "", b.role ?? ""))
         .slice(0, MAX_BREAKDOWN_ROWS);
 
     return {

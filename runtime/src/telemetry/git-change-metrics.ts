@@ -8,7 +8,13 @@ commit actually contains -- and a proxy would let a commit of nine empty
 files look like a large one.
 */
 
-import { type CommitFileChange, type CommitFileStatus, type LineMeasurementStatus, MAX_COMMIT_FILES_PER_RECORD, safeRepoRelativePath } from "@simulatorlife/autodev-core";
+import {
+    type CommitFileChange,
+    type CommitFileStatus,
+    type LineMeasurementStatus,
+    MAX_COMMIT_FILES_PER_RECORD,
+    safeRepoRelativePath
+} from "@simulatorlife/autodev-core";
 
 import { type GitCommitActor, gitCommitActorFromEmail } from "../shared/git-commit-identity.ts";
 import { mapConcurrentOrdered } from "../shared/map-concurrent-ordered.ts";
@@ -287,10 +293,7 @@ Measure one commit including its bounded per-file status and line detail.
 export async function measureGitCommitDetail(
     repositoryRoot: string,
     commit: string,
-    runGit: (
-        repositoryRoot: string,
-        arguments_: readonly string[]
-    ) => Promise<{ readonly exitCode: number; readonly stdout: string }> = defaultRunGit
+    runGit: (repositoryRoot: string, arguments_: readonly string[]) => Promise<{ readonly exitCode: number; readonly stdout: string }> = defaultRunGit
 ): Promise<GitCommitDetailedChange | null> {
     if (!COMMIT_PATTERN.test(commit)) return null;
     const [identity, parent, names, numstat] = await Promise.all([

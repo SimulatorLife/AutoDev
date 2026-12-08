@@ -500,8 +500,7 @@ function perRepositorySchedulingSection(scheduling: ControlApiGithubSchedulingPo
         {
             id: "workspaceId",
             header: "Repository",
-            cell: ({ row: { original: entry } }) =>
-                React.createElement("span", { className: MONO_ID_CLASS }, entry.workspaceId),
+            cell: ({ row: { original: entry } }) => React.createElement("span", { className: MONO_ID_CLASS }, entry.workspaceId),
             meta: { align: "tokens", weight: 160 }
         },
         {

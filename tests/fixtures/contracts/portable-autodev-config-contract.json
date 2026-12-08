@@ -117,6 +117,10 @@
           "enabled": false
         },
         {
+          "name": "retrieving-developer-knowledge",
+          "enabled": false
+        },
+        {
           "name": "source-driven-development",
           "enabled": false
         },
@@ -326,6 +330,7 @@
     "plugin-creator",
     "remove-legacy-shims",
     "resolve-merge-conflicts",
+    "retrieving-developer-knowledge",
     "sites:sites",
     "sites:sites-remix",
     "skill-creator",
@@ -365,6 +370,7 @@
     "plugin-creator",
     "remove-legacy-shims",
     "resolve-merge-conflicts",
+    "retrieving-developer-knowledge",
     "sites:sites",
     "sites:sites-remix",
     "skill-creator",

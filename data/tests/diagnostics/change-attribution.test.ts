@@ -4,11 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import {
-    CHANGE_ATTRIBUTION_EVENT_SCHEMA,
-    CHANGE_ATTRIBUTION_REPORT_SCHEMA,
-    type ChangeAttributionLedgerRecord
-} from "@simulatorlife/autodev-core";
+import { CHANGE_ATTRIBUTION_EVENT_SCHEMA, CHANGE_ATTRIBUTION_REPORT_SCHEMA, type ChangeAttributionLedgerRecord } from "@simulatorlife/autodev-core";
 import { queryChangeAttribution } from "@simulatorlife/autodev-data/diagnostics";
 
 const REPO_DIGEST = "0123456789abcdef0123456789abcdef";
@@ -19,11 +15,9 @@ function writeLedger(records: readonly ChangeAttributionLedgerRecord[]): { reado
     const codexHome = mkdtempSync(path.join(tmpdir(), "autodev-change-attribution-"));
     const runDirectory = path.join(codexHome, "run");
     mkdirSync(runDirectory, { recursive: true, mode: 0o700 });
-    writeFileSync(
-        path.join(runDirectory, "change-attribution.jsonl"),
-        `${records.map((record) => JSON.stringify(record)).join("\n")}\n`,
-        { mode: 0o600 }
-    );
+    writeFileSync(path.join(runDirectory, "change-attribution.jsonl"), `${records.map((record) => JSON.stringify(record)).join("\n")}\n`, {
+        mode: 0o600
+    });
     return {
         codexHome,
         cleanup: () => rmSync(codexHome, { recursive: true, force: true })

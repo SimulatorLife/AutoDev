@@ -33,6 +33,7 @@ const EXPECTED_SKILLS = Object.freeze([
     "playtest-analysis",
     "remove-legacy-shims",
     "resolve-merge-conflicts",
+    "retrieving-developer-knowledge",
     "source-driven-development",
     "writing-agent-skills",
     "imagegen",

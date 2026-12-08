@@ -81,7 +81,7 @@ import { runtimeManifestGaps } from "./runtime-module-closure.ts";
 import { removeStalePaths } from "./runtime-reconciliation.ts";
 import { materializeRuntimeSourceGeneration } from "./runtime-source-generation.ts";
 import { renderUserInstructions, userInstructionTarget } from "./user-instructions.ts";
-import { userLevelSkills } from "./user-level-skills.ts";
+import { resolveUserLevelSkillSource, userLevelSkills } from "./user-level-skills.ts";
 
 const OBSOLETE_RUNTIME_PATH_REASON = "obsolete-runtime-path";
 
@@ -1334,7 +1334,7 @@ function replaceSkillSymlinks(codexHome: string, skillsRoot: string, userSkills:
             if (doesFileExist(filePath) && !isSymlink(filePath)) throw new Error(`refusing to replace obsolete non-symlink skill path: ${filePath}`);
             if (isSymlink(filePath)) unlinkSync(filePath);
         }
-        linkSkillSource(path.join(skillsRoot, name), path.join(userSkills, name));
+        linkSkillSource(resolveUserLevelSkillSource(skillsRoot, name), path.join(userSkills, name));
     }
 }
 
@@ -1346,13 +1346,16 @@ A link to anything else is the user's own and is left alone.
 export function staleUserSkillLinks(skillsRoot: string, userSkills: string, userLevel: readonly string[]): string[] {
     if (!doesFileExist(userSkills)) return [];
     const keep = new Set(userLevel);
+    const canonicalParent = path.resolve(skillsRoot);
+    const curatedParent = path.resolve(skillsRoot, ".curated");
     return readdirSync(userSkills)
         .filter((name) => !keep.has(name))
         .map((name) => path.join(userSkills, name))
-        .filter(
-            (filePath) =>
-                isSymlink(filePath) && path.dirname(path.resolve(path.dirname(filePath), readlinkSync(filePath))) === path.resolve(skillsRoot)
-        );
+        .filter((filePath) => {
+            if (!isSymlink(filePath)) return false;
+            const targetParent = path.dirname(path.resolve(path.dirname(filePath), readlinkSync(filePath)));
+            return targetParent === canonicalParent || targetParent === curatedParent;
+        });
 }
 
 /**
@@ -1371,7 +1374,7 @@ Control API asks it rather than repeating the path.
 */
 export function doesInstalledSkillMatch(arguments_: { readonly repositoryRoot: string; readonly home: string; readonly name: string }): boolean {
     return doesSkillLinkMatch(
-        path.join(arguments_.repositoryRoot, ".rulesync", "skills", arguments_.name),
+        resolveUserLevelSkillSource(path.join(arguments_.repositoryRoot, ".rulesync", "skills"), arguments_.name),
         path.join(arguments_.home, ".agents", "skills", arguments_.name)
     );
 }
@@ -2332,7 +2335,6 @@ export function materializeInstallation(options: MaterializeOptions): void {
     const permissionsProjection = createCodexPermissionsSource(options.repositoryRoot);
     try {
         materializeCommandRules(options.repositoryRoot, rules, permissionsProjection.rulesSource);
-        replaceSkillSymlinks(options.codexHome, skillsRoot, userSkills);
         materializeMcpConfig({
             repositoryRoot: options.repositoryRoot,
             codexHome: options.codexHome,
@@ -2343,6 +2345,7 @@ export function materializeInstallation(options: MaterializeOptions): void {
         rmSync(permissionsProjection.root, { recursive: true, force: true });
     }
     generateRepositoryRulesync(options.repositoryRoot);
+    replaceSkillSymlinks(options.codexHome, skillsRoot, userSkills);
     const updatedPrompts = materializeCommands(options, prompts);
     // The Codex desktop app reads $CODEX_HOME/prompts once, when its window
     // loads, and never re-reads it: an install that changed a prompt while the

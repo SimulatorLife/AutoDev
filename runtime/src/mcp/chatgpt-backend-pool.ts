@@ -847,6 +847,7 @@ interface PendingRpc {
     readonly taskPin?: TaskPin;
     readonly taskInvocation?: GatewayInvocation;
     readonly goalCommand?: GoalCommandObservation;
+    readonly changeCapture?: PendingChangeAttribution;
     // Who may see the task this request creates or names.
     readonly taskOwner: string | null;
     readonly timer: NodeJS.Timeout;
@@ -876,6 +877,9 @@ interface TaskPin {
     readonly invocation: GatewayInvocation;
     goalCommand?: GoalCommandObservation;
     goalCommandOutcome?: GoalCommandEvidenceOutcome;
+    changeCapture?: PendingChangeAttribution;
+    changeCaptureSettlement?: Promise<void>;
+    bgSettle?: Promise<void>;
     readonly ttl: number | null;
     readonly createdAt: number;
     status: Task["status"] | "terminal_unknown";
@@ -1031,6 +1035,7 @@ class PooledBackendController {
     private readonly shareDiscovery: boolean;
     private readonly observations: GatewayCallObservations | null;
     private readonly chatgptSessions: ChatgptSessionObserver | undefined;
+    private readonly codexHome: string | undefined;
     /**
   Hosted command calls running as native tasks, by owner, tool and
   arguments, to the task that serves them.
@@ -1098,6 +1103,7 @@ class PooledBackendController {
         this.shareDiscovery = discovery?.shareDiscovery === true && this.discoveryKey !== null;
         this.observations = options.observations ?? null;
         this.chatgptSessions = this.name.startsWith("local.") ? undefined : options.chatgptSessions;
+        this.codexHome = options.codexHome;
         this.ensureCodeGraphWorkspace = options.ensureCodeGraphWorkspace;
         this.acquireCodeGraphReadLease = options.acquireCodeGraphReadLease;
         this.ensureCocoIndexDaemon = options.ensureCocoIndexDaemon;
@@ -1215,6 +1221,20 @@ class PooledBackendController {
         if (isChanged) this.writeHostedIndex(entries);
     }
 
+    private abortTaskChangeCapture(pin: TaskPin): void {
+        if (!pin.changeCapture) return;
+        const pending = pin.changeCapture;
+        delete pin.changeCapture;
+        abortChangeAttributionCapture(pending);
+    }
+
+    private settleTaskChangeCapture(pin: TaskPin, taskId: string, response: JsonRecord): void {
+        if (!pin.changeCapture) return;
+        const pending = pin.changeCapture;
+        delete pin.changeCapture;
+        pin.changeCaptureSettlement = finishChangeAttributionCapture(pending, response, this.codexHome, taskId);
+    }
+
     private pruneTaskPins(): void {
         const now = performance.now();
         for (const [id, pin] of this.taskPins) {
@@ -1222,6 +1242,7 @@ class PooledBackendController {
                 continue;
             }
 
+            this.abortTaskChangeCapture(pin);
             this.taskPins.delete(id);
             for (const [key, taskId] of this.hostedCommandTasks) {
                 if (taskId === id) this.hostedCommandTasks.delete(key);
@@ -1244,6 +1265,7 @@ class PooledBackendController {
                 continue;
             }
 
+            this.abortTaskChangeCapture(pin);
             this.taskPins.delete(id);
             for (const [key, taskId] of this.hostedCommandTasks) {
                 if (taskId === id) this.hostedCommandTasks.delete(key);
@@ -1267,13 +1289,16 @@ class PooledBackendController {
         if (task.statusMessage !== undefined) pin.statusMessage = task.statusMessage.slice(0, MAX_TASK_STATUS_MESSAGE);
         if (isTerminal(task.status)) {
             this.markTaskTerminal(pin);
-            // If this is a hosted command that finished while no client was
+            if (task.status === "cancelled") {
+                this.abortTaskChangeCapture(pin);
+            }
+            // If this is a hosted command or observed task that finished while no client was
             // actively awaiting tasks/result, eagerly collect its result once
-            // so goal evidence settles and the durable recovery index keeps it.
+            // so goal/attribution evidence settles and the durable recovery index keeps it.
             const isHosted = this.hostedCommandTasks.values().toArray().includes(task.taskId);
             const hasResultPending = this.pending.values().some((entry) => entry.method === TASK_RESULT_METHOD && entry.taskId === task.taskId);
-            if ((isHosted || pin.goalCommand) && !hasResultPending && task.status !== "cancelled") {
-                void this.sendRawRequest(
+            if ((isHosted || pin.goalCommand || pin.changeCapture) && !hasResultPending && task.status !== "cancelled") {
+                pin.bgSettle = this.sendRawRequest(
                     backend,
                     TASK_RESULT_METHOD,
                     { taskId: task.taskId },
@@ -1284,7 +1309,8 @@ class PooledBackendController {
                     undefined,
                     pin
                 )
-                    .then((reply) => {
+                    .then(async (reply) => {
+                        await pin.changeCaptureSettlement;
                         if (isHosted && isRecord(reply.result)) {
                             this.settleHostedIndexForTask(task.taskId, reply.result);
                         }
@@ -1391,6 +1417,14 @@ class PooledBackendController {
             expiresAt: null
         };
         this.taskPins.set(task.taskId, pin);
+        if (pending.changeCapture) {
+            pending.changeCapture.handedOff = true;
+            if (task.status === "cancelled") {
+                abortChangeAttributionCapture(pending.changeCapture);
+            } else {
+                pin.changeCapture = pending.changeCapture;
+            }
+        }
         if (isTerminal(task.status)) this.markTaskTerminal(pin);
         if (pin.goalCommand && this.workspaceControl) {
             try {
@@ -1460,7 +1494,9 @@ class PooledBackendController {
                 // The caller can still fetch its result when the goal store is busy.
             }
         }
-        return this.taskResultEnvelope(pending, parsed.data);
+        const envelope = this.taskResultEnvelope(pending, parsed.data);
+        this.settleTaskChangeCapture(pin, taskId, envelope);
+        return envelope;
     }
 
     private taskStatusReply(pending: PendingRpc, message: JsonRecord, taskId: string, pin: TaskPin): JsonRecord {
@@ -1524,7 +1560,7 @@ class PooledBackendController {
         if (
             method !== "tasks/get" ||
             !("result" in reply) ||
-            !pin?.goalCommand ||
+            (!pin?.goalCommand && !pin?.changeCapture) ||
             (pin.status !== "completed" && pin.status !== "failed") ||
             this.pending.values().some((entry) => entry.method === TASK_RESULT_METHOD && entry.taskPin === pin)
         )
@@ -2031,10 +2067,16 @@ class PooledBackendController {
         owner: string,
         signal: AbortSignal | undefined,
         invocation: GatewayInvocation,
-        goalCommand?: GoalCommandObservation
+        goalCommand?: GoalCommandObservation,
+        changeCapture?: PendingChangeAttribution | null
     ): Promise<JsonRecord> {
         const startedAt = performance.now();
         const key = hostedCommandRejoinKey(owner, toolName, parameters.arguments);
+        const discardRejoinCapture = () => {
+            if (!changeCapture || changeCapture.handedOff) return;
+            changeCapture.handedOff = true;
+            abortChangeAttributionCapture(changeCapture);
+        };
         this.pruneTaskPins();
         let taskId = this.hostedCommandTasks.get(key);
         let pin = taskId === undefined ? undefined : this.taskPins.get(taskId);
@@ -2045,6 +2087,7 @@ class PooledBackendController {
             // this exact owner, so reconnects and restarts never silently duplicate work.
             const persisted = this.readHostedIndex().get(key);
             if (persisted && persisted.owner === owner && persisted.toolName === toolName) {
+                discardRejoinCapture();
                 this.deleteHostedIndexKey(key);
                 if (persisted.status === "settled" && persisted.settledResult) {
                     const meta = isRecord(persisted.settledResult._meta) ? persisted.settledResult._meta : {};
@@ -2095,7 +2138,9 @@ class PooledBackendController {
             // Single-flight task creation so concurrent identical hosted calls join
             // the same native task rather than racing and duplicating execution.
             let pendingCreation = this.hostedCommandCreations.get(key);
-            if (!pendingCreation) {
+            if (pendingCreation) {
+                discardRejoinCapture();
+            } else {
                 pendingCreation = (async (): Promise<
                     | { readonly kind: "reply"; readonly response: JsonRecord }
                     | { readonly kind: "created"; readonly taskId: string; readonly pin: TaskPin }
@@ -2111,7 +2156,8 @@ class PooledBackendController {
                         undefined,
                         undefined,
                         invocation,
-                        goalCommand
+                        goalCommand,
+                        changeCapture ?? undefined
                     );
                     const receipt = CreateTaskResultSchema.safeParse(created.result);
                     if (!receipt.success) return { kind: "reply", response: created };
@@ -2139,6 +2185,8 @@ class PooledBackendController {
             if (createdOutcome.kind === "reply") return createdOutcome.response;
             taskId = createdOutcome.taskId;
             pin = createdOutcome.pin;
+        } else {
+            discardRejoinCapture();
         }
         if (!taskId || !pin) return errorResponse(id, "Backend task creation unavailable", -32_603);
         const budget = new AbortController();
@@ -2176,6 +2224,7 @@ class PooledBackendController {
                 };
             }
             if (signal?.aborted || !isRecord(reply.result)) return reply;
+            await pin.changeCaptureSettlement;
             // A result the caller is no longer there to receive stays with the
             // task for the next identical call.
             this.hostedCommandTasks.delete(key);
@@ -2209,7 +2258,8 @@ class PooledBackendController {
         signal?: AbortSignal,
         expectedTaskPin?: TaskPin,
         taskInvocation?: GatewayInvocation,
-        goalCommand?: GoalCommandObservation
+        goalCommand?: GoalCommandObservation,
+        changeCapture?: PendingChangeAttribution
     ): Promise<JsonRecord> {
         if (signal?.aborted) return Promise.resolve(errorResponse(clientId, EXTERNAL_MCP_REQUEST_CANCELLED_MESSAGE));
         const createsTask = method === TOOL_CALL_METHOD && isRecord(parameters) && parameters.task !== undefined;
@@ -2274,6 +2324,7 @@ class PooledBackendController {
                 ...(taskPin !== undefined && { taskPin }),
                 ...(createsTask && taskInvocation && { taskInvocation }),
                 ...(createsTask && goalCommand && { goalCommand }),
+                ...(createsTask && changeCapture && { changeCapture }),
                 taskOwner: taskOwnerId,
                 ...(progressToken.success && { progressToken: progressToken.data }),
                 timer,
@@ -2665,7 +2716,8 @@ class PooledBackendController {
         ownerOverride?: string,
         // The admission facts the caller verified, for the call's span.
         correlation?: McpToolCallCorrelation,
-        goalCommand?: GoalCommandObservation
+        goalCommand?: GoalCommandObservation,
+        changeCapture?: PendingChangeAttribution | null
     ): Promise<JsonRecord | null> {
         const method = message.method;
         const rawId = message.id;
@@ -2970,7 +3022,8 @@ class PooledBackendController {
                                 signal,
                                 undefined,
                                 invocation,
-                                goalCommand
+                                goalCommand,
+                                changeCapture ?? undefined
                             );
                         // Only hosted ChatGPT requests carry the tunnel deadline;
                         // local clients wait on their own terms.
@@ -2991,7 +3044,8 @@ class PooledBackendController {
                                       owner,
                                       signal,
                                       invocation,
-                                      goalCommand
+                                      goalCommand,
+                                      changeCapture
                                   )
                                 : await sendToolCall(backend);
                         if (
@@ -3132,7 +3186,7 @@ class PooledBackendController {
                 signal,
                 requestedPin
             );
-            return await this.observeGoalResultOnTaskStatus(reply, {
+            const observedReply = await this.observeGoalResultOnTaskStatus(reply, {
                 backend,
                 method,
                 params: message.params,
@@ -3142,6 +3196,15 @@ class PooledBackendController {
                 signal,
                 pin: requestedPin
             });
+            if (
+                requestedPin &&
+                (method === TASK_RESULT_METHOD ||
+                    (method === "tasks/get" && (requestedPin.status === "completed" || requestedPin.status === "failed")))
+            ) {
+                await requestedPin.bgSettle;
+                await requestedPin.changeCaptureSettlement;
+            }
+            return observedReply;
         } catch (error) {
             return errorResponse(id, error instanceof Error ? error.message : "External MCP request failed");
         } finally {
@@ -3679,7 +3742,7 @@ async function observeFilesystemMutation(
     }
 }
 
-type PendingChangeAttribution =
+type PendingChangeAttribution = (
     | {
           readonly kind: "filesystem";
           readonly snapshot: FilesystemMutationSnapshot;
@@ -3689,7 +3752,10 @@ type PendingChangeAttribution =
           readonly kind: "git_commit";
           readonly snapshot: GitCommitCommandSnapshot;
           readonly context: AuthenticatedAttributionContext;
-      };
+      }
+) & {
+    handedOff?: boolean;
+};
 
 async function beginChangeAttributionCapture(
     resolution: AdmittedScope,
@@ -3709,8 +3775,7 @@ async function beginChangeAttributionCapture(
             ? nativeSessionIdentity({ client: "chatgpt", sessionId: resolution.goalScope.conversationKey })
             : null;
     const requestIdText = requestId === null ? null : String(requestId);
-    const operationId =
-        requestIdText === null ? null : `${transportSessionId ?? resolution.key}:${requestIdText}`;
+    const operationId = requestIdText === null ? null : `${transportSessionId ?? resolution.key}:${requestIdText}`;
     const context: AuthenticatedAttributionContext = {
         workspaceKey: resolution.correlation?.workspace ?? path.basename(resolution.toolWorkspace) ?? null,
         sessionId: resolution.correlation?.sessionId ?? externalSessionId ?? null,
@@ -3740,17 +3805,32 @@ function abortChangeAttributionCapture(pending: PendingChangeAttribution | null)
     }
 }
 
+function extractToolResultText(resultObject: JsonRecord | null): string | null {
+    if (!resultObject || !Array.isArray(resultObject.content)) return null;
+    const chunks: string[] = [];
+    for (const item of resultObject.content) {
+        if (isRecord(item) && item.type === "text" && typeof item.text === "string") {
+            chunks.push(item.text);
+        }
+    }
+    return chunks.length > 0 ? chunks.join("\n") : null;
+}
+
 async function finishChangeAttributionCapture(
     pending: PendingChangeAttribution | null,
     response: JsonRecord | null,
-    codexHome?: string
+    codexHome?: string,
+    mcpTaskId?: string
 ): Promise<void> {
     if (!pending) return;
     const resultObject = isRecord(response?.result) ? response.result : null;
     const isFailed = !response || Boolean(response.error) || resultObject?.isError === true;
+    const taskOperationId = mcpTaskId ? `mcp-task:${mcpTaskId}` : null;
+    const baseContext: AuthenticatedAttributionContext = taskOperationId ? { ...pending.context, operationId: taskOperationId } : pending.context;
     try {
         if (pending.kind === "filesystem") {
-            const records = confirmFilesystemMutation(pending.snapshot, pending.context, !isFailed);
+            const resultText = extractToolResultText(resultObject);
+            const records = confirmFilesystemMutation(pending.snapshot, baseContext, !isFailed, undefined, resultText ? { resultText } : undefined);
             for (const record of records) appendChangeAttributionRecord(record, { codexHome });
             return;
         }
@@ -3758,9 +3838,7 @@ async function finishChangeAttributionCapture(
         const parsed = commandResultSchema.safeParse(structured);
         const isCommandSucceeded = !isFailed && parsed.success && parsed.data.status === "succeeded" && parsed.data.exitCode === 0;
         const commitContext: AuthenticatedAttributionContext =
-            parsed.success && parsed.data.executionId
-                ? { ...pending.context, operationId: parsed.data.executionId }
-                : pending.context;
+            parsed.success && parsed.data.executionId ? { ...baseContext, operationId: parsed.data.executionId } : baseContext;
         const record = await confirmGitCommitCommand(
             pending.snapshot,
             commitContext,
@@ -4056,7 +4134,7 @@ class ScopedController {
             }
             const attempt = await goalToolAttempt(workspaceControl, resolution, goalId, signal);
             let changeCapture =
-                parameters?.task === undefined
+                resolution.message.method === TOOL_CALL_METHOD
                     ? await beginChangeAttributionCapture(resolution, toolName, parameters?.arguments, goalId, id, sessionId)
                     : null;
             const goalCommand =
@@ -4078,13 +4156,11 @@ class ScopedController {
                     signal,
                     owner,
                     goalId ? { ...resolution.correlation, goalId } : resolution.correlation,
-                    goalCommand
+                    goalCommand,
+                    changeCapture
                 );
                 if (!goalCommand) {
                     await observeGoalToolOutcome(workspaceControl, resolution, response, attempt, signal);
-                    const pendingCapture = changeCapture;
-                    changeCapture = null;
-                    await finishChangeAttributionCapture(pendingCapture, response, this.options.codexHome);
                 } else if (workspaceControl && toolName) {
                     const taskResult = isRecord(response?.result) ? response.result : null;
                     if (response?.error || !isRecord(taskResult?.task)) {
@@ -4101,12 +4177,23 @@ class ScopedController {
                         }
                     }
                 }
+                const pendingCapture = changeCapture;
+                changeCapture = null;
+                if (pendingCapture && !pendingCapture.handedOff) {
+                    if (parameters?.task !== undefined) {
+                        abortChangeAttributionCapture(pendingCapture);
+                    } else {
+                        await finishChangeAttributionCapture(pendingCapture, response, this.options.codexHome);
+                    }
+                }
                 const isHostedChatgptCall = !this.name.startsWith("local.") && chatgptConversationKey(parameters?._meta) !== null;
                 return response && isHostedChatgptCall && resolution.server === MCP_SERVER_COMMANDS && parameters?.task === undefined
                     ? hostedCommandOutcome(response)
                     : response;
             } finally {
-                abortChangeAttributionCapture(changeCapture);
+                if (changeCapture && !changeCapture.handedOff) {
+                    abortChangeAttributionCapture(changeCapture);
+                }
             }
         } finally {
             finishMutation();

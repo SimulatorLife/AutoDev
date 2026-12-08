@@ -1,7 +1,8 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 import { isRuleSyncTargetList, parseRuleSyncFrontmatter } from "@simulatorlife/autodev-data/rulesync-parser";
+import { readRuleSyncSubagents } from "@simulatorlife/autodev-data/rulesync-subagents";
 
 import { compareStrings } from "../shared/sorting.ts";
 
@@ -15,16 +16,38 @@ by no agent). A skill that keeps Rulesync's default targets is
 repository-only: Rulesync generates it into every repository skill folder
 and it is never installed at user level. A skill that declares `targets`
 (`[]`, or only `copilot`, whose cloud agent has no user level) reaches
-local tools from the user level.
+local tools from the user level. Curated external skills enabled by any
+role subagent in the sibling `subagents/` directory are also linked at
+user level, since their upstream `SKILL.md` is locked by integrity hash.
 */
 const CURATED_SKILLS_DIR = ".curated";
 
+export function resolveUserLevelSkillSource(skillsRoot: string, name: string): string {
+    const canonical = path.join(skillsRoot, name);
+    if (name !== CURATED_SKILLS_DIR && existsSync(canonical)) return canonical;
+    const curated = path.join(skillsRoot, CURATED_SKILLS_DIR, name);
+    if (existsSync(curated)) return curated;
+    return canonical;
+}
+
 export function userLevelSkills(skillsRoot: string): string[] {
-    return readdirSync(skillsRoot, { withFileTypes: true })
+    const canonical = readdirSync(skillsRoot, { withFileTypes: true })
         .filter((entry) => entry.isDirectory() && entry.name !== CURATED_SKILLS_DIR)
-        .map((entry) => entry.name)
-        .filter((name) => doesDocumentDeclareTargets(readFileSync(path.join(skillsRoot, name, "SKILL.md"), "utf8")))
-        .sort(compareStrings);
+        .map((entry) => entry.name);
+    const canonicalSet = new Set(canonical);
+    const selected = new Set(canonical.filter((name) => doesDocumentDeclareTargets(readFileSync(path.join(skillsRoot, name, "SKILL.md"), "utf8"))));
+    const subagentsDirectory = path.join(path.dirname(skillsRoot), "subagents");
+    const curatedDirectory = path.join(skillsRoot, CURATED_SKILLS_DIR);
+    if (existsSync(subagentsDirectory) && existsSync(curatedDirectory)) {
+        for (const role of readRuleSyncSubagents(subagentsDirectory)) {
+            for (const skill of role.skills) {
+                if (!canonicalSet.has(skill) && existsSync(path.join(curatedDirectory, skill, "SKILL.md"))) {
+                    selected.add(skill);
+                }
+            }
+        }
+    }
+    return [...selected].sort(compareStrings);
 }
 
 /**

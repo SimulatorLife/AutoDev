@@ -6,7 +6,7 @@ the report: a scoped report that listed every rollout file of a session would
 show the session's other work as if it were the scope's.
 */
 function threadHasActivity(thread: SessionThreadTrace): boolean {
-    if ((thread.turns.length > 0) || ((thread.items?.length ?? 0) > 0)) return true;
+    if (thread.turns.length > 0 || (thread.items?.length ?? 0) > 0) return true;
     return Object.keys(thread.counts).length > 0;
 }
 

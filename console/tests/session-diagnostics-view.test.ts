@@ -341,10 +341,7 @@ test("child session overview identifies the exact worker model instead of the na
     const report = {
         ...base,
         requestedId: child.sessionId,
-        acpPins: [
-            { ...child, sessionId: "child-sibling", model: "other-model", servedModel: "other-model" },
-            child
-        ],
+        acpPins: [{ ...child, sessionId: "child-sibling", model: "other-model", servedModel: "other-model" }, child],
         nativeSession: {
             startedAt: null,
             lastObservedAt: child.updatedAt,

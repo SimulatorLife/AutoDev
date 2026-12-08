@@ -20,7 +20,7 @@ import { fileURLToPath } from "node:url";
 import { parseJsoncObject } from "@simulatorlife/autodev-data/files";
 import { readRuleSyncSubagents, SUBAGENTS_SOURCE } from "@simulatorlife/autodev-data/rulesync-subagents";
 import { staleUserSkillLinks } from "@simulatorlife/autodev-runtime/platform/install-materializer";
-import { userLevelSkills } from "@simulatorlife/autodev-runtime/platform/user-level-skills";
+import { resolveUserLevelSkillSource, userLevelSkills } from "@simulatorlife/autodev-runtime/platform/user-level-skills";
 
 import { compareText } from "./support/ordering.ts";
 import { readRulesyncConfig, rulesyncBinary, skillTreesWrittenBy, targetsOwningFeature } from "./support/rulesync-config.ts";
@@ -313,15 +313,17 @@ test("a user-level skill reaches a repository folder only where it was asked for
     // A skill that declares `targets` is installed at user level, so a
     // repository copy would list it twice. The exception is a target that
     // asked for it by name, such as the Copilot cloud agent, which has no user
-    // level of its own.
+    // level of its own. Curated skills keep RuleSync's default targets because
+    // their upstream SKILL.md is locked by integrity hash.
     const userLevel = new Set(userLevelSkills(sourceRoot));
+    const curatedSet = new Set(curatedSkillNames());
     for (const [tree, owner] of skillTreeOwners()) {
         const projected = readdirSync(join(generated, tree), {
             withFileTypes: true
         })
             .filter((entry) => entry.isDirectory())
             .map((entry) => entry.name);
-        const projectedUserLevel = projected.filter((name) => userLevel.has(name));
+        const projectedUserLevel = projected.filter((name) => userLevel.has(name) && !curatedSet.has(name));
         for (const skill of projectedUserLevel) {
             const { front } = readSkill(repositoryRoot, skill);
             assert.ok(declaredTargets(front)?.includes(owner), `${tree}/${skill} duplicates a user-level skill in a folder that did not ask for it`);
@@ -547,18 +549,56 @@ test("user-level skill selection follows YAML target declarations, not formattin
     }
 });
 
-test("a user skill link into the canonical source is stale once the skill is not user-level", () => {
+test("user-level skill selection includes curated skills enabled by a sibling subagent", () => {
+    const root = mkdtempSync(join(tmpdir(), "autodev-curated-role-skills-"));
+    try {
+        const skills = join(root, "skills");
+        const curated = join(skills, ".curated");
+        const subagents = join(root, "subagents");
+        for (const directory of [join(curated, "role-curated"), join(curated, "unused-curated"), subagents]) {
+            mkdirSync(directory, { recursive: true });
+        }
+        writeFileSync(join(curated, "role-curated", "SKILL.md"), "---\nname: role-curated\ndescription: Curated.\n---\nBody.\n");
+        writeFileSync(join(curated, "unused-curated", "SKILL.md"), "---\nname: unused-curated\ndescription: Unused.\n---\nBody.\n");
+        writeFileSync(
+            join(subagents, "researcher.md"),
+            "---\nname: researcher\ndescription: Researcher.\ntargets: []\nautodev:\n  skills:\n    - role-curated\n---\nPrompt.\n"
+        );
+        assert.deepEqual(userLevelSkills(skills), ["role-curated"]);
+        assert.equal(resolveUserLevelSkillSource(skills, "role-curated"), join(curated, "role-curated"));
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
+});
+
+test("a user skill link into the canonical or curated source is stale once the skill is not user-level", () => {
     const root = mkdtempSync(join(tmpdir(), "autodev-stale-skill-links-"));
     try {
         const skills = join(root, "source");
+        const curated = join(skills, ".curated");
         const user = join(root, "user");
         const other = join(root, "elsewhere", "mine");
-        for (const directory of [join(skills, "kept"), join(skills, "repo-only"), other, user]) mkdirSync(directory, { recursive: true });
+        for (const directory of [
+            join(skills, "kept"),
+            join(skills, "repo-only"),
+            join(curated, "kept-curated"),
+            join(curated, "retired-curated"),
+            other,
+            user
+        ]) {
+            mkdirSync(directory, { recursive: true });
+        }
         symlinkSync(join(skills, "kept"), join(user, "kept"));
         symlinkSync(join(skills, "repo-only"), join(user, "repo-only"));
         symlinkSync(join(skills, "deleted"), join(user, "deleted"));
+        symlinkSync(join(curated, "kept-curated"), join(user, "kept-curated"));
+        symlinkSync(join(curated, "retired-curated"), join(user, "retired-curated"));
         symlinkSync(other, join(user, "mine"));
-        assert.deepEqual(staleUserSkillLinks(skills, user, ["kept"]).sort(compareText), [join(user, "deleted"), join(user, "repo-only")]);
+        assert.deepEqual(staleUserSkillLinks(skills, user, ["kept", "kept-curated"]).sort(compareText), [
+            join(user, "deleted"),
+            join(user, "repo-only"),
+            join(user, "retired-curated")
+        ]);
     } finally {
         rmSync(root, { recursive: true, force: true });
     }

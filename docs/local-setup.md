@@ -601,8 +601,8 @@ bash scripts/install.sh --check
 If any configured workspace or required MCP permission is missing, `--check`
 reports the missing grants and exits with a non-zero status.
 
-The installer links every skill whose frontmatter declares `targets` into
-`$HOME/.agents/skills/`; today that is:
+The installer links every skill whose frontmatter declares `targets` (plus any
+curated skill enabled by a role subagent) into `$HOME/.agents/skills/`; today that is:
 
 - `ccc`
 - `code-simplification`
@@ -615,6 +615,7 @@ The installer links every skill whose frontmatter declares `targets` into
 - `playtest-analysis`
 - `remove-legacy-shims`
 - `resolve-merge-conflicts`
+- `retrieving-developer-knowledge`
 - `source-driven-development`
 - `writing-agent-skills`
 
@@ -647,7 +648,7 @@ inherit capabilities it does not need:
   `doubt-driven-development`, `improve-codebase-architecture`,
   `remove-legacy-shims`, and `resolve-merge-conflicts`.
 - `smart` (full-capability, broad work) enables the same cross-workspace
-  set as `worker`.
+  set as `worker`, plus `retrieving-developer-knowledge`.
 - `validator` (read-only verification) enables `diagnosing-bugs` and
   `doubt-driven-development` so it can reason about bugs and apply
   adversarial verification without making changes.
@@ -656,8 +657,8 @@ inherit capabilities it does not need:
   children do not inherit parent delegation policy.
 - `explorer` keeps `ccc` and `lsp-mcp-server` for read-only codebase
   navigation.
-- `docs-researcher` enables only `source-driven-development` for
-  authoritative documentation research.
+- `docs-researcher` enables `source-driven-development` and
+  `retrieving-developer-knowledge` for authoritative documentation research.
 - `playtester` enables `game-playtesting`, and `playtest-analyst` enables
   `playtest-analysis`.
 - `browser-tester` deliberately enables no engineering skills; its bounded
@@ -772,9 +773,9 @@ enabling it in `config/config.autodev.toml` and re-running the installer.
 `autodev-request-capture` and `autodev-session-diagnostics` are **AutoDev-specific, repository-only** development skills because they operate on its runtime, transports, and session evidence. `opentelemetry` is also currently projected at repository level, but its engineering guidance is project-independent; the active project's documentation owns concrete observability decisions. `writing-agent-skills` is reusable and declares user-level targets. Repository-only skills omit `targets` and reach the repository skill folders; `orchestration`, `ccc`, and `lsp-mcp-server` target Copilot in addition to their user-level installation because Copilot's cloud agent has no user-level skills. External curated skills declared in `rulesync.jsonc` (`sources`) are
 materialized under `.rulesync/skills/.curated/` via `rulesync install --frozen`
 and projected alongside the repository skills rather than linked as user-level
-skills. Two transports carry them: `vercel-labs/agent-skills` and
-`multica-ai/andrej-karpathy-skills` come from GitHub and are pinned in
-`rulesync.lock` (`react-best-practices` and `karpathy-guidelines`), while the
+skills. Two transports carry them: `vercel-labs/agent-skills`,
+`multica-ai/andrej-karpathy-skills`, and `google/skills` come from GitHub and are pinned in
+`rulesync.lock` (`react-best-practices`, `karpathy-guidelines`, and `retrieving-developer-knowledge`), while the
 skills that the packages this repository already depends on ship -- `acpx`
 from `acpx`, `quota-axi` from `quota-axi`, `opencli-autofix`,
 `opencli-browser`, and `opencli-usage` from `@jackwener/opencli`, and

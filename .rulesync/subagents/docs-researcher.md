@@ -9,6 +9,7 @@ autodev:
   hooks: true
   skills:
     - source-driven-development
+    - retrieving-developer-knowledge
   mcp:
     filesystem:
       approval: approve
