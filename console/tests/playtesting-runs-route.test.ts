@@ -34,12 +34,11 @@ function request(assignments: readonly unknown[]): NextRequest {
     });
 }
 
-test("same-origin route forwards the canonical 1,000-assignment batch without truncation", async () => {
-    const previousFetch = fetch;
+test("same-origin route forwards the canonical 1,000-assignment batch without truncation", async (t) => {
     const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
     process.env.AUTODEV_CONTROL_API_TOKEN = "r".repeat(64);
     let forwarded: unknown = null;
-    globalThis.fetch = (async (_input, init) => {
+    t.mock.method(globalThis, "fetch", (async (_input, init) => {
         forwarded = JSON.parse(String(init?.body));
         return Response.json(
             {
@@ -60,7 +59,7 @@ test("same-origin route forwards the canonical 1,000-assignment batch without tr
             },
             { status: 202 }
         );
-    }) as typeof fetch;
+    }) as typeof fetch);
     try {
         const assignments = Array.from({ length: PLAYTESTS_MAX_BATCH_ASSIGNMENTS }, (_, index) => ({
             scenario: "tutorial",
@@ -77,7 +76,6 @@ test("same-origin route forwards the canonical 1,000-assignment batch without tr
         };
         assert.equal(launch.operation.assignments.length, PLAYTESTS_MAX_BATCH_ASSIGNMENTS);
     } finally {
-        globalThis.fetch = previousFetch;
         if (previousToken === undefined) {
             delete process.env.AUTODEV_CONTROL_API_TOKEN;
         } else {
@@ -86,34 +84,28 @@ test("same-origin route forwards the canonical 1,000-assignment batch without tr
     }
 });
 
-test("same-origin route rejects assignment 1,001 before contacting Runtime", async () => {
-    const previousFetch = fetch;
+test("same-origin route rejects assignment 1,001 before contacting Runtime", async (t) => {
     let calls = 0;
-    globalThis.fetch = (async () => {
+    t.mock.method(globalThis, "fetch", (async () => {
         calls += 1;
         return Response.json({});
-    }) as typeof fetch;
-    try {
-        const assignments = Array.from({ length: PLAYTESTS_MAX_BATCH_ASSIGNMENTS + 1 }, (_, index) => ({
-            scenario: "tutorial",
-            policy: "random",
-            seed: "seed-" + String(index + 1),
-            maxSteps: 20
-        }));
-        const response = await POST(request(assignments));
-        assert.equal(response.status, 400);
-        assert.equal(calls, 0);
-    } finally {
-        globalThis.fetch = previousFetch;
-    }
+    }) as typeof fetch);
+    const assignments = Array.from({ length: PLAYTESTS_MAX_BATCH_ASSIGNMENTS + 1 }, (_, index) => ({
+        scenario: "tutorial",
+        policy: "random",
+        seed: "seed-" + String(index + 1),
+        maxSteps: 20
+    }));
+    const response = await POST(request(assignments));
+    assert.equal(response.status, 400);
+    assert.equal(calls, 0);
 });
 
-test("active-runs GET reads the typed owner and rejects a non-canonical workspace", async () => {
-    const previousFetch = fetch;
+test("active-runs GET reads the typed owner and rejects a non-canonical workspace", async (t) => {
     const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
     process.env.AUTODEV_CONTROL_API_TOKEN = "r".repeat(64);
     let requested = "";
-    globalThis.fetch = (async (input) => {
+    t.mock.method(globalThis, "fetch", (async (input) => {
         requested = String(input);
         return Response.json(
             {
@@ -141,7 +133,7 @@ test("active-runs GET reads the typed owner and rejects a non-canonical workspac
             },
             { status: 200 }
         );
-    }) as typeof fetch;
+    }) as typeof fetch);
     try {
         const response = await GET(new NextRequest(`${API_PATH}?workspaceId=${encodeURIComponent(WORKSPACE_ID)}`));
         assert.equal(response.status, 200);
@@ -159,7 +151,6 @@ test("active-runs GET reads the typed owner and rejects a non-canonical workspac
         const rejected = await GET(new NextRequest(`${API_PATH}?workspaceId=not-canonical`));
         assert.equal(rejected.status, 400);
     } finally {
-        globalThis.fetch = previousFetch;
         if (previousToken === undefined) {
             delete process.env.AUTODEV_CONTROL_API_TOKEN;
         } else {
@@ -168,11 +159,10 @@ test("active-runs GET reads the typed owner and rejects a non-canonical workspac
     }
 });
 
-test("active-runs GET refuses a response whose live status is not its own batch", async () => {
-    const previousFetch = fetch;
+test("active-runs GET refuses a response whose live status is not its own batch", async (t) => {
     const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
     process.env.AUTODEV_CONTROL_API_TOKEN = "r".repeat(64);
-    globalThis.fetch = (async () =>
+    t.mock.method(globalThis, "fetch", (async () =>
         Response.json(
             {
                 schema: "autodev-control-playtesting-runs-v2",
@@ -194,12 +184,11 @@ test("active-runs GET refuses a response whose live status is not its own batch"
                 ]
             },
             { status: 200 }
-        )) as typeof fetch;
+        )) as typeof fetch);
     try {
         const response = await GET(new NextRequest(`${API_PATH}?workspaceId=${encodeURIComponent(WORKSPACE_ID)}`));
         assert.equal(response.status, 502);
     } finally {
-        globalThis.fetch = previousFetch;
         if (previousToken === undefined) {
             delete process.env.AUTODEV_CONTROL_API_TOKEN;
         } else {
@@ -208,11 +197,10 @@ test("active-runs GET refuses a response whose live status is not its own batch"
     }
 });
 
-test("active-runs GET refuses duplicate assignment-to-session references", async () => {
-    const previousFetch = fetch;
+test("active-runs GET refuses duplicate assignment-to-session references", async (t) => {
     const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
     process.env.AUTODEV_CONTROL_API_TOKEN = "r".repeat(64);
-    globalThis.fetch = (async () =>
+    t.mock.method(globalThis, "fetch", (async () =>
         Response.json(
             {
                 schema: "autodev-control-playtesting-runs-v2",
@@ -237,12 +225,11 @@ test("active-runs GET refuses duplicate assignment-to-session references", async
                 ]
             },
             { status: 200 }
-        )) as typeof fetch;
+        )) as typeof fetch);
     try {
         const response = await GET(new NextRequest(`${API_PATH}?workspaceId=${encodeURIComponent(WORKSPACE_ID)}`));
         assert.equal(response.status, 502);
     } finally {
-        globalThis.fetch = previousFetch;
         if (previousToken === undefined) {
             delete process.env.AUTODEV_CONTROL_API_TOKEN;
         } else {
@@ -251,12 +238,11 @@ test("active-runs GET refuses duplicate assignment-to-session references", async
     }
 });
 
-test("request recovery reads the actor/workspace-scoped immutable receipt without starting another run", async () => {
-    const previousFetch = fetch;
+test("request recovery reads the actor/workspace-scoped immutable receipt without starting another run", async (t) => {
     const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
     process.env.AUTODEV_CONTROL_API_TOKEN = "r".repeat(64);
     let requested = "";
-    globalThis.fetch = (async (input) => {
+    const fetchMock = t.mock.method(globalThis, "fetch", (async (input) => {
         requested = String(input);
         return Response.json(
             {
@@ -273,7 +259,7 @@ test("request recovery reads the actor/workspace-scoped immutable receipt withou
             },
             { status: 200 }
         );
-    }) as typeof fetch;
+    }) as typeof fetch);
     try {
         const response = await GET_REQUEST(
             new NextRequest(`${API_PATH}/by-request?workspaceId=${encodeURIComponent(WORKSPACE_ID)}&requestId=console-recovery-1`)
@@ -303,17 +289,16 @@ test("request recovery reads the actor/workspace-scoped immutable receipt withou
         assert.equal(response.headers.get("cache-control"), "no-store");
 
         let calls = 0;
-        globalThis.fetch = (async () => {
+        fetchMock.mock.mockImplementation(async () => {
             calls += 1;
             return Response.json({});
-        }) as typeof fetch;
+        });
         const invalid = await GET_REQUEST(
             new NextRequest(`${API_PATH}/by-request?workspaceId=${encodeURIComponent(WORKSPACE_ID)}&requestId=bad%20id`)
         );
         assert.equal(invalid.status, 400);
         assert.equal(calls, 0);
     } finally {
-        globalThis.fetch = previousFetch;
         if (previousToken === undefined) {
             delete process.env.AUTODEV_CONTROL_API_TOKEN;
         } else {
@@ -349,12 +334,11 @@ const VALID_VISUAL_LIMITS = {
     artifactBytesPerEpisode: 33_554_432
 };
 
-test("autonomous-visual launch accepts strictly valid payload and forwards to Runtime", async () => {
-    const previousFetch = fetch;
+test("autonomous-visual launch accepts strictly valid payload and forwards to Runtime", async (t) => {
     const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
     process.env.AUTODEV_CONTROL_API_TOKEN = "r".repeat(64);
     let forwarded: unknown = null;
-    globalThis.fetch = (async (_input, init) => {
+    t.mock.method(globalThis, "fetch", (async (_input, init) => {
         forwarded = JSON.parse(String(init?.body));
         return Response.json(
             {
@@ -369,7 +353,7 @@ test("autonomous-visual launch accepts strictly valid payload and forwards to Ru
             },
             { status: 202 }
         );
-    }) as typeof fetch;
+    }) as typeof fetch);
     try {
         const validPayload = {
             schema: PLAYTEST_LAUNCH_REQUEST_SCHEMA,
@@ -386,7 +370,6 @@ test("autonomous-visual launch accepts strictly valid payload and forwards to Ru
         assert.equal(response.status, 202);
         assert.deepEqual(forwarded, validPayload);
     } finally {
-        globalThis.fetch = previousFetch;
         if (previousToken === undefined) {
             delete process.env.AUTODEV_CONTROL_API_TOKEN;
         } else {
@@ -395,68 +378,63 @@ test("autonomous-visual launch accepts strictly valid payload and forwards to Ru
     }
 });
 
-test("autonomous-visual launch strictly rejects invalid payloads before contacting Runtime", async () => {
-    const previousFetch = fetch;
+test("autonomous-visual launch strictly rejects invalid payloads before contacting Runtime", async (t) => {
     let calls = 0;
-    globalThis.fetch = (async () => {
+    t.mock.method(globalThis, "fetch", (async () => {
         calls += 1;
         return Response.json({});
-    }) as typeof fetch;
-    try {
-        const base = {
-            schema: PLAYTEST_LAUNCH_REQUEST_SCHEMA,
-            mode: "autonomous-visual",
-            workspaceId: WORKSPACE_ID,
-            requestId: "visual-req-invalid",
-            capabilityRevision: "c".repeat(64),
-            targetId: "racing-game-local",
-            policyId: "smart-direct",
-            areasOfFocus: null,
-            limits: VALID_VISUAL_LIMITS
-        };
+    }) as typeof fetch);
+    const base = {
+        schema: PLAYTEST_LAUNCH_REQUEST_SCHEMA,
+        mode: "autonomous-visual",
+        workspaceId: WORKSPACE_ID,
+        requestId: "visual-req-invalid",
+        capabilityRevision: "c".repeat(64),
+        targetId: "racing-game-local",
+        policyId: "smart-direct",
+        areasOfFocus: null,
+        limits: VALID_VISUAL_LIMITS
+    };
 
-        // 1. Extra key on root
-        const extraKey = await POST(visualRequest({ ...base, unexpectedKey: true }));
-        assert.equal(extraKey.status, 400);
+    // 1. Extra key on root
+    const extraKey = await POST(visualRequest({ ...base, unexpectedKey: true }));
+    assert.equal(extraKey.status, 400);
 
-        // 2. Invalid targetId
-        const badTarget = await POST(visualRequest({ ...base, targetId: "invalid/target" }));
-        assert.equal(badTarget.status, 400);
+    // 2. Invalid targetId
+    const badTarget = await POST(visualRequest({ ...base, targetId: "invalid/target" }));
+    assert.equal(badTarget.status, 400);
 
-        // 3. Invalid policyId
-        const badPolicy = await POST(visualRequest({ ...base, policyId: "heuristic-random" }));
-        assert.equal(badPolicy.status, 400);
+    // 3. Invalid policyId
+    const badPolicy = await POST(visualRequest({ ...base, policyId: "heuristic-random" }));
+    assert.equal(badPolicy.status, 400);
 
-        // 4. areasOfFocus too long (>2000 chars)
-        const longFocus = await POST(visualRequest({ ...base, areasOfFocus: "x".repeat(2001) }));
-        assert.equal(longFocus.status, 400);
+    // 4. areasOfFocus too long (>2000 chars)
+    const longFocus = await POST(visualRequest({ ...base, areasOfFocus: "x".repeat(2001) }));
+    assert.equal(longFocus.status, 400);
 
-        // 5. limits with missing key
-        const missingLimit = { ...VALID_VISUAL_LIMITS };
-        delete (missingLimit as any).artifactBytesPerEpisode;
-        const missingLimitResponse = await POST(visualRequest({ ...base, limits: missingLimit }));
-        assert.equal(missingLimitResponse.status, 400);
+    // 5. limits with missing key
+    const missingLimit = { ...VALID_VISUAL_LIMITS };
+    delete (missingLimit as any).artifactBytesPerEpisode;
+    const missingLimitResponse = await POST(visualRequest({ ...base, limits: missingLimit }));
+    assert.equal(missingLimitResponse.status, 400);
 
-        // 6. limits out of bounds (maxStepsPerEpisode > 10,000)
-        const outOfBounds = await POST(
-            visualRequest({
-                ...base,
-                limits: { ...VALID_VISUAL_LIMITS, maxStepsPerEpisode: 10_001 }
-            })
-        );
-        assert.equal(outOfBounds.status, 400);
+    // 6. limits out of bounds (maxStepsPerEpisode > 10,000)
+    const outOfBounds = await POST(
+        visualRequest({
+            ...base,
+            limits: { ...VALID_VISUAL_LIMITS, maxStepsPerEpisode: 10_001 }
+        })
+    );
+    assert.equal(outOfBounds.status, 400);
 
-        // 7. limits with floating point
-        const floatLimit = await POST(
-            visualRequest({
-                ...base,
-                limits: { ...VALID_VISUAL_LIMITS, episodeCount: 1.5 }
-            })
-        );
-        assert.equal(floatLimit.status, 400);
+    // 7. limits with floating point
+    const floatLimit = await POST(
+        visualRequest({
+            ...base,
+            limits: { ...VALID_VISUAL_LIMITS, episodeCount: 1.5 }
+        })
+    );
+    assert.equal(floatLimit.status, 400);
 
-        assert.equal(calls, 0);
-    } finally {
-        globalThis.fetch = previousFetch;
-    }
+    assert.equal(calls, 0);
 });

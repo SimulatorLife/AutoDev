@@ -117,7 +117,6 @@ function withUsageConfig(): () => void {
     const oldUrl = process.env.AUTODEV_OPENLIT_USAGE_URL;
     const oldControlToken = process.env.AUTODEV_CONTROL_API_TOKEN;
     const oldCodexHome = process.env.CODEX_HOME;
-    const oldFetch = fetch;
     process.env.AUTODEV_OPENLIT_USAGE_TOKEN = usageToken;
     process.env.AUTODEV_OPENLIT_USAGE_URL = "http://openlit.test";
     delete process.env.AUTODEV_CONTROL_API_TOKEN;
@@ -138,7 +137,6 @@ function withUsageConfig(): () => void {
         }
         if (oldCodexHome === undefined) delete process.env.CODEX_HOME;
         else process.env.CODEX_HOME = oldCodexHome;
-        globalThis.fetch = oldFetch;
         clearUsageTelemetryCacheForTests();
     };
 }
@@ -174,11 +172,11 @@ async function renderSettledUsagePage(parameters: Record<string, string>): Promi
     return { pending, settled: await renderUsagePage(parameters) };
 }
 
-test("UsagePage commits a cold-cache navigation as pending and renders the snapshot once the browser's read answers", async () => {
+test("UsagePage commits a cold-cache navigation as pending and renders the snapshot once the browser's read answers", async (t) => {
     const restore = withUsageConfig();
     try {
         const requests: { url: string; init: RequestInit | undefined }[] = [];
-        globalThis.fetch = async (input, init) => {
+        t.mock.method(globalThis, "fetch", async (input, init) => {
             const url = String(input);
             requests.push({ url, init });
             if (url === "http://openlit.test/api/autodev/usage") {
@@ -188,7 +186,7 @@ test("UsagePage commits a cold-cache navigation as pending and renders the snaps
                 return Response.json(traceResponse);
             }
             throw new Error(`Unexpected Usage request: ${url}`);
-        };
+        });
 
         const parameters = { range: "7D", provider: "openai", spanId: traceSpanId };
         const { pending, settled: markup } = await renderSettledUsagePage(parameters);
@@ -229,10 +227,10 @@ test("UsagePage commits a cold-cache navigation as pending and renders the snaps
     }
 });
 
-test("UsagePage fails closed on a stale response schema while retaining its filters", async () => {
+test("UsagePage fails closed on a stale response schema while retaining its filters", async (t) => {
     const restore = withUsageConfig();
     try {
-        globalThis.fetch = async () => Response.json({ ...usageResponse, schema: "autodev-openlit-usage-v2" });
+        t.mock.method(globalThis, "fetch", async () => Response.json({ ...usageResponse, schema: "autodev-openlit-usage-v2" }));
         const parameters = { range: "7D", provider: "openai" };
 
         const markup = await renderUsagePage(parameters);
@@ -258,12 +256,12 @@ test("UsagePage fails closed on a stale response schema while retaining its filt
     }
 });
 
-test("UsagePage maps an unreachable OpenLIT source to the actionable unavailable state", async () => {
+test("UsagePage maps an unreachable OpenLIT source to the actionable unavailable state", async (t) => {
     const restore = withUsageConfig();
     try {
-        globalThis.fetch = async () => {
+        t.mock.method(globalThis, "fetch", async () => {
             throw new TypeError("connection refused");
-        };
+        });
         const parameters = { range: "24H", provider: "openai" };
 
         const markup = await renderUsagePage(parameters);
@@ -339,12 +337,12 @@ function withControlApiConfig(): () => void {
     };
 }
 
-test("a session id in the top bar scopes the whole page to that session", async () => {
+test("a session id in the top bar scopes the whole page to that session", async (t) => {
     const restore = withUsageConfig();
     const restoreControl = withControlApiConfig();
     try {
         const requests: string[] = [];
-        globalThis.fetch = async (input, init) => {
+        t.mock.method(globalThis, "fetch", async (input, init) => {
             const url = String(input);
             requests.push(url);
             if (url.startsWith("http://control.test/control/diagnostics/sessions/")) {
@@ -355,7 +353,7 @@ test("a session id in the top bar scopes the whole page to that session", async 
                 return Response.json({ ...sessionUsageResponse, limit: body.limit });
             }
             throw new Error(`Unexpected Usage request: ${url}`);
-        };
+        });
 
         const markup = renderToStaticMarkup(
             await UsagePage({
@@ -796,15 +794,15 @@ test("native ChatGPT session renders direct MCP activity, measured child usage, 
     }
 });
 
-test("an invalid session id is refused before anything is read", async () => {
+test("an invalid session id is refused before anything is read", async (t) => {
     const restore = withUsageConfig();
     const restoreControl = withControlApiConfig();
     try {
         const requests: string[] = [];
-        globalThis.fetch = async (input) => {
+        t.mock.method(globalThis, "fetch", async (input) => {
             requests.push(String(input));
             throw new Error("nothing should be read");
-        };
+        });
 
         const markup = renderToStaticMarkup(
             await UsagePage({
@@ -824,12 +822,12 @@ test("an invalid session id is refused before anything is read", async () => {
     }
 });
 
-test("UsagePage loads Control API MCP inventory and runtime observations server-side", async () => {
+test("UsagePage loads Control API MCP inventory and runtime observations server-side", async (t) => {
     const restore = withUsageConfig();
     const restoreControl = withControlApiConfig();
     try {
         const requests: string[] = [];
-        globalThis.fetch = async (input) => {
+        t.mock.method(globalThis, "fetch", async (input) => {
             const url = String(input);
             requests.push(url);
             if (url === "http://openlit.test/api/autodev/usage") {
@@ -911,7 +909,7 @@ test("UsagePage loads Control API MCP inventory and runtime observations server-
                 });
             }
             throw new Error(`Unexpected UsagePage request: ${url}`);
-        };
+        });
 
         const { pending, settled: markup } = await renderSettledUsagePage({ range: "7D" });
 
@@ -931,11 +929,11 @@ test("UsagePage loads Control API MCP inventory and runtime observations server-
     }
 });
 
-test("UsagePage renders explicit unavailable MCP inventory when Control API returns an error", async () => {
+test("UsagePage renders explicit unavailable MCP inventory when Control API returns an error", async (t) => {
     const restore = withUsageConfig();
     const restoreControl = withControlApiConfig();
     try {
-        globalThis.fetch = async (input) => {
+        t.mock.method(globalThis, "fetch", async (input) => {
             const url = String(input);
             if (url === "http://openlit.test/api/autodev/usage") {
                 return Response.json(usageResponse);
@@ -944,7 +942,7 @@ test("UsagePage renders explicit unavailable MCP inventory when Control API retu
                 return new Response("unavailable", { status: 503 });
             }
             throw new Error(`Unexpected UsagePage request: ${url}`);
-        };
+        });
 
         const { settled: markup } = await renderSettledUsagePage({ range: "7D" });
 
@@ -957,7 +955,7 @@ test("UsagePage renders explicit unavailable MCP inventory when Control API retu
     }
 });
 
-test("UsagePage Active Sessions loads nativeTaskScopes and degrades independently when /control/mcp-runtime fails", async () => {
+test("UsagePage Active Sessions loads nativeTaskScopes and degrades independently when /control/mcp-runtime fails", async (t) => {
     const restore = withUsageConfig();
     const restoreControl = withControlApiConfig();
     const runtimePayload = {
@@ -1000,7 +998,7 @@ test("UsagePage Active Sessions loads nativeTaskScopes and degrades independentl
     };
 
     try {
-        globalThis.fetch = async (input) => {
+        const fetchMock = t.mock.method(globalThis, "fetch", async (input) => {
             const url = String(input);
             if (url === "http://control.test/control/runtime") {
                 return Response.json(runtimePayload);
@@ -1040,7 +1038,7 @@ test("UsagePage Active Sessions loads nativeTaskScopes and degrades independentl
                 });
             }
             throw new Error(`Unexpected UsagePage request: ${url}`);
-        };
+        });
 
         const observedMarkup = renderToStaticMarkup(
             await UsagePage({
@@ -1053,7 +1051,7 @@ test("UsagePage Active Sessions loads nativeTaskScopes and degrades independentl
             /commands \/ test — 1 working \(last reported\); role: validator; workspace: owner\/repository; session: sess-liv…4455/u
         );
 
-        globalThis.fetch = async (input) => {
+        fetchMock.mock.mockImplementation(async (input) => {
             const url = String(input);
             if (url === "http://control.test/control/runtime") {
                 return Response.json(runtimePayload);
@@ -1062,7 +1060,7 @@ test("UsagePage Active Sessions loads nativeTaskScopes and degrades independentl
                 return new Response("unavailable", { status: 503 });
             }
             throw new Error(`Unexpected UsagePage request: ${url}`);
-        };
+        });
 
         const degradedMarkup = renderToStaticMarkup(
             await UsagePage({
@@ -1078,7 +1076,7 @@ test("UsagePage Active Sessions loads nativeTaskScopes and degrades independentl
     }
 });
 
-test("typed and explicit delegated task lookups show the task in the shared session page without fleet reads", async () => {
+test("typed and explicit delegated task lookups show the task in the shared session page without fleet reads", async (t) => {
     const restore = withUsageConfig();
     const restoreControl = withControlApiConfig();
     const taskId = "task-fc1d24ba-803";
@@ -1086,7 +1084,7 @@ test("typed and explicit delegated task lookups show the task in the shared sess
     const parentSession = "local:orchestrator:01a0ba14-d54c-78f2-9367-3f80e9a8f75f";
     try {
         const requests: string[] = [];
-        globalThis.fetch = async (input) => {
+        t.mock.method(globalThis, "fetch", async (input) => {
             const url = String(input);
             requests.push(url);
             if (url.includes("/control/diagnostics/tasks/lookup")) {
@@ -1116,7 +1114,7 @@ test("typed and explicit delegated task lookups show the task in the shared sess
                 return Response.json(sessionDiagnosticsReport());
             }
             throw new Error(`Unexpected UsagePage request: ${url}`);
-        };
+        });
         for (const parameters of [{ taskId }, { sessionId: taskId, lookup: "1" }]) {
             const markup = renderToStaticMarkup(await UsagePage({ searchParams: Promise.resolve(parameters) }));
             const header = markup.slice(markup.indexOf("<header"), markup.indexOf("</header>"));

@@ -34,7 +34,7 @@ test("GET-only Playtesting routes drain rejected request bodies", async () => {
     }
 });
 
-test("router startup warms the shared Playtesting schema without blocking other routes", { timeout: 10_000 }, async () => {
+test("router startup warms the shared Playtesting schema without blocking other routes", { timeout: 10_000 }, async (t) => {
     const environment = {
         CLICKHOUSE_URL: process.env.CLICKHOUSE_URL,
         AUTODEV_CONTROL_API_TOKEN: process.env.AUTODEV_CONTROL_API_TOKEN,
@@ -64,7 +64,7 @@ test("router startup warms the shared Playtesting schema without blocking other 
     process.env.AUTODEV_CONTROL_OPERATORS = "warmup-operator";
     delete process.env.AUTODEV_CONTROL_API_LISTEN_HOST;
     delete process.env.AUTODEV_CONTROL_API_LISTEN_PORT;
-    globalThis.fetch = async (input, init) => {
+    t.mock.method(globalThis, "fetch", async (input, init) => {
         const url = input instanceof URL ? input : new URL(typeof input === "string" ? input : input.url);
         if (url.hostname === "clickhouse.test") {
             const query = url.searchParams.get("query") ?? "";
@@ -78,7 +78,7 @@ test("router startup warms the shared Playtesting schema without blocking other 
             return query.includes("count() AS total") ? new Response('{"total":"0"}\n', { status: 200 }) : new Response("", { status: 200 });
         }
         return nativeFetch(input, init);
-    };
+    });
     process.stderr.write = ((chunk: string | Uint8Array) => {
         stderrChunks.push(typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8"));
         return true;
@@ -251,7 +251,6 @@ test("router startup warms the shared Playtesting schema without blocking other 
             router.close();
             await closed;
         }
-        globalThis.fetch = nativeFetch;
         process.stderr.write = nativeStderrWrite;
         for (const [key, value] of Object.entries(environment)) {
             if (value === undefined) delete process.env[key];

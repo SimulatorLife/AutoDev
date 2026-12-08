@@ -8,9 +8,9 @@ import {
     navigateToWholePage,
     warmUpWholePage
 } from "../src/components/navigation/whole-page-navigation.ts";
-import { clearBrowserAddress, deliverWholePageAnswer, installWholePageAnswerObserver, setBrowserAddress } from "./support/whole-page-answer.ts";
+import { clearBrowserAddress, deliverWholePageAnswer, installWholePageBrowserForTests, setBrowserAddress } from "./support/whole-page-answer.ts";
 
-installWholePageAnswerObserver();
+installWholePageBrowserForTests();
 
 interface RecordedRouter {
     readonly prefetches: string[];
@@ -254,7 +254,7 @@ test("a search parameter is part of the destination's identity", () => {
     assert.deepEqual(pushes, [{ href: "/tools?source=mcp", scroll: false }]);
 });
 
-test("the navigation does not run on the page's clock", async () => {
+test("the navigation does not run on the page's clock", async (t) => {
     clearWholePageNavigationForTests();
     clearBrowserAddress();
     const { router, pushes } = createRouter();
@@ -264,14 +264,12 @@ test("the navigation does not run on the page's clock", async () => {
     // it, and the page would never be rebuilt around the write.
     const realClock = {
         dateNow: Date.now,
-        performanceNow: performance.now,
-        setTimeout: setTimeout,
-        setInterval: setInterval
+        performanceNow: performance.now
     };
     Date.now = () => 1_700_000_000_000;
     performance.now = () => 1000;
-    globalThis.setTimeout = (() => 0) as unknown as typeof globalThis.setTimeout;
-    globalThis.setInterval = (() => 0) as unknown as typeof globalThis.setInterval;
+    t.mock.method(globalThis, "setTimeout", (() => 0) as unknown as typeof globalThis.setTimeout);
+    t.mock.method(globalThis, "setInterval", (() => 0) as unknown as typeof globalThis.setInterval);
     try {
         navigateToWholePage(router, "/providers/claude", { mode: "push" });
         deliverWholePageAnswer("/providers/claude");
@@ -283,7 +281,5 @@ test("the navigation does not run on the page's clock", async () => {
     } finally {
         Date.now = realClock.dateNow;
         performance.now = realClock.performanceNow;
-        globalThis.setTimeout = realClock.setTimeout;
-        globalThis.setInterval = realClock.setInterval;
     }
 });

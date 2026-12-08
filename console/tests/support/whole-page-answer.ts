@@ -6,11 +6,13 @@ arrived from the browser's own record of the request that carries it: the
 browser keeps that record, and the owner sees it through a
 `PerformanceObserver`. A unit test has no browser to keep one.
 
-So this stands in for the browser: an observer the owner can install, and an
-answer the test can hand it. The answer is reported the way the browser
-reports it -- as a finished request for a destination, carrying the marker
-that says how the answer was carried.
+So this stands in for the browser: an observer the owner can install, an
+address bar the owner can read, and an answer the test can hand it. The
+answer is reported the way the browser reports it -- as a finished request
+for a destination, carrying the marker that says how the answer was carried.
 */
+
+import { setWholePageBrowserForTests, type WholePageBrowser } from "../../src/components/navigation/whole-page-navigation.ts";
 
 interface FakeObserver {
     readonly callback: PerformanceObserverCallback;
@@ -44,14 +46,23 @@ class AnswerObserver implements FakeObserver {
 }
 
 /**
+Where the address bar says the browser is, when a test has put it somewhere.
+*/
+const addressState: { current: { readonly href: string; readonly pathname: string; readonly search: string } | null } = { current: null };
+
+/**
 Give the owner a browser to watch.
 
 Node has an observer of its own, and it keeps the record of Node's
 requests -- not the record of the request the owner is waiting for. Without
 this, the owner would wait for an answer that never arrives.
 */
-export function installWholePageAnswerObserver(): void {
-    globalThis.PerformanceObserver = AnswerObserver as unknown as typeof PerformanceObserver;
+export function installWholePageBrowserForTests(): void {
+    const stand: WholePageBrowser = {
+        address: () => addressState.current,
+        observeAnswers: (callback) => new AnswerObserver(callback) as unknown as PerformanceObserver
+    };
+    setWholePageBrowserForTests(stand);
 }
 
 /**
@@ -94,18 +105,16 @@ able to say so.
 */
 export function setBrowserAddress(href: string): void {
     const url = new URL(href, "http://console.test");
-    globalThis.window = {
-        location: {
-            href: url.href,
-            pathname: url.pathname,
-            search: url.search
-        }
-    } as unknown as Window & typeof globalThis;
+    addressState.current = {
+        href: url.href,
+        pathname: url.pathname,
+        search: url.search
+    };
 }
 
 /**
 Take the browser's address bar away again.
 */
 export function clearBrowserAddress(): void {
-    delete (globalThis as { window?: unknown }).window;
+    addressState.current = null;
 }

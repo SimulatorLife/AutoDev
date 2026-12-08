@@ -3,7 +3,9 @@ import test from "node:test";
 
 import { shouldRefreshLiveCounts } from "../src/components/navigation/live-count-refresh.ts";
 import { clearWholePageNavigationForTests, navigateToWholePage } from "../src/components/navigation/whole-page-navigation.ts";
-import { clearBrowserAddress, setBrowserAddress } from "./support/whole-page-answer.ts";
+import { clearBrowserAddress, installWholePageBrowserForTests, setBrowserAddress } from "./support/whole-page-answer.ts";
+
+installWholePageBrowserForTests();
 
 /**
 The live counts wait for a navigation that is still on its way.

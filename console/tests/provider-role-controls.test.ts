@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { type Mock } from "node:test";
 
 import type { ControlApiProviderRecord, ReconciliationView } from "@simulatorlife/autodev-core";
 import { NextRequest } from "next/server.js";
@@ -403,11 +403,10 @@ build does not know keeps the generic notice: the generic notice makes no
 claim about the Runtime's reason, which is the only honest thing to say
 about a reason this build has not read.
 */
-async function refusalForCode(status: number, code: string): Promise<string | undefined> {
-    const previousFetch = fetch;
+async function refusalForCode(fetchMock: Mock<typeof fetch>, status: number, code: string): Promise<string | undefined> {
     const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
     process.env.AUTODEV_CONTROL_API_TOKEN = "p".repeat(64);
-    globalThis.fetch = (async () => Response.json({ error: { message: "Runtime said so.", code, type: "t" } }, { status })) as typeof fetch;
+    fetchMock.mock.mockImplementation(async () => Response.json({ error: { message: "Runtime said so.", code, type: "t" } }, { status }));
     try {
         const body = new URLSearchParams({
             provider: "claude",
@@ -433,13 +432,13 @@ async function refusalForCode(status: number, code: string): Promise<string | un
         const location = response.headers.get("location") ?? "";
         return readControlRefusal(new URL(location, "http://127.0.0.1:3000").searchParams.get("refusal") ?? undefined);
     } finally {
-        globalThis.fetch = previousFetch;
         if (previousToken === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;
         else process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;
     }
 }
 
-test("each Runtime code reaches the refusal that describes it", async () => {
+test("each Runtime code reaches the refusal that describes it", async (t) => {
+    const fetchMock = t.mock.method(globalThis, "fetch", async () => Response.json({}));
     const codes: readonly [number, string, ControlRefusalReason][] = [
         [400, "autodev_control_api_bad_body", "request_invalid"],
         [400, "autodev_control_api_invalid_body", "request_invalid"],
@@ -449,12 +448,13 @@ test("each Runtime code reaches the refusal that describes it", async () => {
     ];
 
     for (const [status, code, expected] of codes) {
-        assert.equal(await refusalForCode(status, code), expected, `${code} (${status}) was reported as the wrong reason`);
+        assert.equal(await refusalForCode(fetchMock, status, code), expected, `${code} (${status}) was reported as the wrong reason`);
     }
 });
 
-test("an unrecognised Runtime code keeps the generic notice rather than guessing", async () => {
-    assert.equal(await refusalForCode(400, "autodev_control_api_some_future_thing"), undefined);
+test("an unrecognised Runtime code keeps the generic notice rather than guessing", async (t) => {
+    const fetchMock = t.mock.method(globalThis, "fetch", async () => Response.json({}));
+    assert.equal(await refusalForCode(fetchMock, 400, "autodev_control_api_some_future_thing"), undefined);
 });
 
 /**
@@ -505,74 +505,66 @@ const DISABLE_ORCHESTRATOR = {
     returnTo: "/providers"
 };
 
-test("a role change the Console turns away is logged with its cause", async () => {
+test("a role change the Console turns away is logged with its cause", async (t) => {
     // A rejected change must not reach any Control API, least of all the
     // Runtime this machine runs: the Console falls back to the real service
     // credential in CODEX_HOME when the variable is unset.
-    const realFetch = fetch;
-    globalThis.fetch = (async () => {
+    const fetchMock = t.mock.method(globalThis, "fetch", async () => {
         throw new Error("a rejected change must not reach the Control API");
-    }) as typeof fetch;
+    });
+    const parameters = {
+        params: Promise.resolve({ provider: "claude", role: "orchestrator" })
+    };
+    const crossOrigin = await rejectionLines(() =>
+        POST(
+            orchestratorRoleRequest(DISABLE_ORCHESTRATOR, {
+                origin: "http://evil.example"
+            }),
+            parameters
+        )
+    );
+    assert.equal(crossOrigin.length, 1);
+    assert.equal(crossOrigin[0]!.route, "/api/providers/[provider]/roles/[role]");
+    assert.equal(crossOrigin[0]!.cause, "cross_origin");
+
+    const { model: _dropped, ...withoutModel } = DISABLE_ORCHESTRATOR;
+    const missingField = await rejectionLines(() => POST(orchestratorRoleRequest(withoutModel), parameters));
+    assert.deepEqual(
+        missingField.map(({ cause, resource }) => ({ cause, resource })),
+        [
+            {
+                cause: "invalid_fields",
+                resource: "providers/claude/roles/orchestrator"
+            }
+        ]
+    );
+    // Codes and the resource only: no submitted value is echoed into the log.
+    assert.doesNotMatch(JSON.stringify(missingField), /claude-opus-5-5|disabled/u);
+
+    // No credential anywhere: neither the variable nor the secret file the
+    // Console falls back to. A fetch that is reached anyway fails the test
+    // rather than writing to whatever Runtime this machine runs.
+    const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
+    const previousSecretFile = process.env.AUTODEV_OPENLIT_SECRET_FILE;
+    delete process.env.AUTODEV_CONTROL_API_TOKEN;
+    process.env.AUTODEV_OPENLIT_SECRET_FILE = "/nonexistent/autodev-test-secrets.env";
+    fetchMock.mock.mockImplementation(async () => {
+        throw new Error("an unconfigured Console must not call the Control API");
+    });
     try {
-        const parameters = {
-            params: Promise.resolve({ provider: "claude", role: "orchestrator" })
-        };
-        const crossOrigin = await rejectionLines(() =>
-            POST(
-                orchestratorRoleRequest(DISABLE_ORCHESTRATOR, {
-                    origin: "http://evil.example"
-                }),
-                parameters
-            )
-        );
-        assert.equal(crossOrigin.length, 1);
-        assert.equal(crossOrigin[0]!.route, "/api/providers/[provider]/roles/[role]");
-        assert.equal(crossOrigin[0]!.cause, "cross_origin");
-
-        const { model: _dropped, ...withoutModel } = DISABLE_ORCHESTRATOR;
-        const missingField = await rejectionLines(() => POST(orchestratorRoleRequest(withoutModel), parameters));
-        assert.deepEqual(
-            missingField.map(({ cause, resource }) => ({ cause, resource })),
-            [
-                {
-                    cause: "invalid_fields",
-                    resource: "providers/claude/roles/orchestrator"
-                }
-            ]
-        );
-        // Codes and the resource only: no submitted value is echoed into the log.
-        assert.doesNotMatch(JSON.stringify(missingField), /claude-opus-5-5|disabled/u);
-
-        // No credential anywhere: neither the variable nor the secret file the
-        // Console falls back to. A fetch that is reached anyway fails the test
-        // rather than writing to whatever Runtime this machine runs.
-        const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
-        const previousSecretFile = process.env.AUTODEV_OPENLIT_SECRET_FILE;
-        const previousFetch = fetch;
-        delete process.env.AUTODEV_CONTROL_API_TOKEN;
-        process.env.AUTODEV_OPENLIT_SECRET_FILE = "/nonexistent/autodev-test-secrets.env";
-        globalThis.fetch = (async () => {
-            throw new Error("an unconfigured Console must not call the Control API");
-        }) as typeof fetch;
-        try {
-            const unconfigured = await rejectionLines(() => POST(orchestratorRoleRequest(DISABLE_ORCHESTRATOR), parameters));
-            assert.equal(unconfigured[0]?.cause, "control_api_unconfigured");
-        } finally {
-            globalThis.fetch = previousFetch;
-            if (previousToken !== undefined) process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;
-            if (previousSecretFile === undefined) delete process.env.AUTODEV_OPENLIT_SECRET_FILE;
-            else process.env.AUTODEV_OPENLIT_SECRET_FILE = previousSecretFile;
-        }
+        const unconfigured = await rejectionLines(() => POST(orchestratorRoleRequest(DISABLE_ORCHESTRATOR), parameters));
+        assert.equal(unconfigured[0]?.cause, "control_api_unconfigured");
     } finally {
-        globalThis.fetch = realFetch;
+        if (previousToken !== undefined) process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;
+        if (previousSecretFile === undefined) delete process.env.AUTODEV_OPENLIT_SECRET_FILE;
+        else process.env.AUTODEV_OPENLIT_SECRET_FILE = previousSecretFile;
     }
 });
 
-test("a role change the Runtime refuses is logged with its status and code", async () => {
-    const previousFetch = fetch;
+test("a role change the Runtime refuses is logged with its status and code", async (t) => {
     const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
     process.env.AUTODEV_CONTROL_API_TOKEN = "p".repeat(64);
-    globalThis.fetch = (async () =>
+    t.mock.method(globalThis, "fetch", async () =>
         Response.json(
             {
                 error: {
@@ -582,7 +574,8 @@ test("a role change the Runtime refuses is logged with its status and code", asy
                 }
             },
             { status: 400 }
-        )) as typeof fetch;
+        )
+    );
     try {
         const lines = await rejectionLines(() =>
             POST(orchestratorRoleRequest(DISABLE_ORCHESTRATOR), {
@@ -600,7 +593,6 @@ test("a role change the Runtime refuses is logged with its status and code", asy
             ]
         );
     } finally {
-        globalThis.fetch = previousFetch;
         if (previousToken === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;
         else process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;
     }

@@ -1408,11 +1408,10 @@ test("Playtesting reads distinguish unknown workspaces, unavailable catalogs, an
     assert.doesNotMatch(JSON.stringify(unavailableSource.body), /fixture offline/u);
 });
 
-test("default workspace-scoped Playtesting reads gate on readiness and reuse an explicit schema retry", async () => {
-    const originalFetch = fetch;
+test("default workspace-scoped Playtesting reads gate on readiness and reuse an explicit schema retry", async (t) => {
     let isFailSchemaInitialization = true;
     const clickHouseCalls: { query: string; workspaceId: string | null }[] = [];
-    globalThis.fetch = (async (input: string | URL | Request) => {
+    t.mock.method(globalThis, "fetch", async (input: string | URL | Request) => {
         const url = new URL(String(input));
         const query = url.searchParams.get("query") ?? "";
         clickHouseCalls.push({
@@ -1423,7 +1422,7 @@ test("default workspace-scoped Playtesting reads gate on readiness and reuse an 
             return new Response("ClickHouse unavailable", { status: 503 });
         }
         return query.toLowerCase().includes("count(") ? new Response('{"total":"0"}\n', { status: 200 }) : new Response("", { status: 200 });
-    }) as typeof fetch;
+    });
 
     const callDefaultRepository = async (resource: "episodes" | "findings") => {
         const url = `/control/playtesting/${resource}?workspaceId=${encodeURIComponent(WORKSPACE)}`;
@@ -1460,57 +1459,53 @@ test("default workspace-scoped Playtesting reads gate on readiness and reuse an 
         };
     };
 
-    try {
-        const initializing = await callDefaultRepository("episodes");
-        assert.equal(initializing.status, 503);
-        assert.equal((initializing.body.error as { code: string }).code, "autodev_control_playtesting_source_initializing");
-        await assert.rejects(warmupDefaultPlaytestingRepository());
+    const initializing = await callDefaultRepository("episodes");
+    assert.equal(initializing.status, 503);
+    assert.equal((initializing.body.error as { code: string }).code, "autodev_control_playtesting_source_initializing");
+    await assert.rejects(warmupDefaultPlaytestingRepository());
 
-        const unavailable = await callReadiness("GET");
-        assert.equal(unavailable.status, 503);
-        assert.equal((unavailable.body.error as { code: string }).code, "autodev_control_playtesting_source_unavailable");
-        const failedSchemaCallCount = clickHouseCalls.filter((statement) => /^(?:CREATE TABLE|ALTER TABLE)/iu.test(statement.query.trim())).length;
-        const unavailableRead = await callDefaultRepository("episodes");
-        assert.equal(unavailableRead.status, 503);
-        assert.equal((unavailableRead.body.error as { code: string }).code, "autodev_control_playtesting_source_unavailable");
-        assert.equal(
-            clickHouseCalls.filter((statement) => /^(?:CREATE TABLE|ALTER TABLE)/iu.test(statement.query.trim())).length,
-            failedSchemaCallCount,
-            "a viewer resource read must not restart failed schema DDL"
-        );
+    const unavailable = await callReadiness("GET");
+    assert.equal(unavailable.status, 503);
+    assert.equal((unavailable.body.error as { code: string }).code, "autodev_control_playtesting_source_unavailable");
+    const failedSchemaCallCount = clickHouseCalls.filter((statement) => /^(?:CREATE TABLE|ALTER TABLE)/iu.test(statement.query.trim())).length;
+    const unavailableRead = await callDefaultRepository("episodes");
+    assert.equal(unavailableRead.status, 503);
+    assert.equal((unavailableRead.body.error as { code: string }).code, "autodev_control_playtesting_source_unavailable");
+    assert.equal(
+        clickHouseCalls.filter((statement) => /^(?:CREATE TABLE|ALTER TABLE)/iu.test(statement.query.trim())).length,
+        failedSchemaCallCount,
+        "a viewer resource read must not restart failed schema DDL"
+    );
 
-        isFailSchemaInitialization = false;
-        const retry = await callReadiness("POST", "operator");
-        assert.equal(retry.status, 200);
-        assert.equal((retry.body as { status: string }).status, "initializing");
-        await warmupDefaultPlaytestingRepository();
+    isFailSchemaInitialization = false;
+    const retry = await callReadiness("POST", "operator");
+    assert.equal(retry.status, 200);
+    assert.equal((retry.body as { status: string }).status, "initializing");
+    await warmupDefaultPlaytestingRepository();
 
-        const [episodes, findings] = await Promise.all([callDefaultRepository("episodes"), callDefaultRepository("findings")]);
+    const [episodes, findings] = await Promise.all([callDefaultRepository("episodes"), callDefaultRepository("findings")]);
 
-        assert.equal(episodes.status, 200);
-        assert.equal(findings.status, 200);
-        const schemaCalls = clickHouseCalls.filter((statement) => /^(?:CREATE TABLE|ALTER TABLE)/iu.test(statement.query.trim()));
-        assert.ok(schemaCalls.length > 0, "the explicit retry provisions the Data schema");
-        const workspaceReads = clickHouseCalls.filter(
-            (statement) =>
-                /^SELECT/iu.test(statement.query.trim()) &&
-                !statement.query.includes("JSONExtractString(payload_json, 'schema')") &&
-                /playtest_(?:episodes|findings)/iu.test(statement.query)
-        );
-        assert.ok(workspaceReads.length > 0);
-        assert.ok(workspaceReads.every((statement) => statement.workspaceId === WORKSPACE));
+    assert.equal(episodes.status, 200);
+    assert.equal(findings.status, 200);
+    const schemaCalls = clickHouseCalls.filter((statement) => /^(?:CREATE TABLE|ALTER TABLE)/iu.test(statement.query.trim()));
+    assert.ok(schemaCalls.length > 0, "the explicit retry provisions the Data schema");
+    const workspaceReads = clickHouseCalls.filter(
+        (statement) =>
+            /^SELECT/iu.test(statement.query.trim()) &&
+            !statement.query.includes("JSONExtractString(payload_json, 'schema')") &&
+            /playtest_(?:episodes|findings)/iu.test(statement.query)
+    );
+    assert.ok(workspaceReads.length > 0);
+    assert.ok(workspaceReads.every((statement) => statement.workspaceId === WORKSPACE));
 
-        const schemaCallCount = schemaCalls.length;
-        const repeated = await callDefaultRepository("episodes");
-        assert.equal(repeated.status, 200);
-        assert.equal(
-            clickHouseCalls.filter((statement) => /^(?:CREATE TABLE|ALTER TABLE)/iu.test(statement.query.trim())).length,
-            schemaCallCount,
-            "later reads reuse the successfully initialized schema"
-        );
-    } finally {
-        globalThis.fetch = originalFetch;
-    }
+    const schemaCallCount = schemaCalls.length;
+    const repeated = await callDefaultRepository("episodes");
+    assert.equal(repeated.status, 200);
+    assert.equal(
+        clickHouseCalls.filter((statement) => /^(?:CREATE TABLE|ALTER TABLE)/iu.test(statement.query.trim())).length,
+        schemaCallCount,
+        "later reads reuse the successfully initialized schema"
+    );
 });
 
 test("Playtesting filters reject duplicate, unknown, invalid, and inverted values before Data", async () => {
