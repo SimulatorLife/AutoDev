@@ -109,7 +109,9 @@ export function safeRepositoryRelativePath(value: unknown): string | null {
     return result.length <= MAX_REPO_RELATIVE_PATH_LENGTH ? result : null;
 }
 
-const safePathSchema = z.string().refine((value) => safeRepositoryRelativePath(value) === value, "Must be a normalized repository-relative POSIX path");
+const safePathSchema = z
+    .string()
+    .refine((value) => safeRepositoryRelativePath(value) === value, "Must be a normalized repository-relative POSIX path");
 const nullableSafePathSchema = safePathSchema.nullable();
 const commitShaSchema = z.string().regex(COMMIT_SHA_PATTERN);
 const digestSchema = z.string().regex(DIGEST_PATTERN);
@@ -141,6 +143,10 @@ const attributionContextFields = {
     taskId: nullableBoundedStringSchema,
     parentSessionId: nullableBoundedStringSchema,
     goalId: nullableBoundedStringSchema,
+    // Written only by the authenticated goal admission/settlement boundary.
+    // Older diagnostic events cannot be reliably cross-deduplicated against
+    // the historical goal store's unrelated progress fingerprints.
+    goalProgressReceipt: z.literal(true).optional(),
     role: nullableBoundedStringSchema,
     provider: nullableBoundedStringSchema,
     model: nullableBoundedStringSchema,

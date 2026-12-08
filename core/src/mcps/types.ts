@@ -374,11 +374,11 @@ export interface ChatgptGoalDispatchAttemptView {
 }
 
 /**
-How a continuation's delivery was established: a host/bridge acknowledgment,
-operator reconciliation, or an independently observed accepted prompt in an
-enrolled browser tab.
+How a continuation's delivery was established: host/bridge acknowledgment,
+operator reconciliation, historical observed-prompt evidence, or the exact
+authenticated lookup from the enrolled native conversation.
 */
-export const CHATGPT_GOAL_DELIVERY_EVIDENCE = ["acknowledgment", "observed_turn", "operator"] as const;
+export const CHATGPT_GOAL_DELIVERY_EVIDENCE = ["acknowledgment", "observed_turn", "authenticated_lookup", "operator"] as const;
 
 /**
 Content-free lifecycle of an enrolled ChatGPT tab's latest turn.

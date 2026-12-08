@@ -293,6 +293,38 @@ function formatLiveness(goal: ChatgptGoalOperatorView): React.ReactNode {
     return React.createElement(React.Fragment, null, ...parts);
 }
 
+function formatProviderWait(wait: NonNullable<ChatgptGoalOperatorView["providerWait"]>): React.ReactNode {
+    const label = {
+        pending: "Awaiting Router verdict",
+        waiting: "No eligible provider",
+        available: "Eligible at last check",
+        unobservable: "Router readiness unavailable"
+    }[wait.state];
+    return React.createElement(
+        React.Fragment,
+        null,
+        `${wait.role} · ${label}`,
+        " · requested ",
+        React.createElement(InstantDisplay, { value: wait.requestedAt, label: "Resource wait requested" }),
+        wait.lastCheckedAt
+            ? React.createElement(
+                  React.Fragment,
+                  null,
+                  " · checked ",
+                  React.createElement(InstantDisplay, { value: wait.lastCheckedAt, label: "Provider readiness checked" })
+              )
+            : null,
+        wait.nextCheckAt
+            ? React.createElement(
+                  React.Fragment,
+                  null,
+                  " · next check ",
+                  React.createElement(InstantDisplay, { value: wait.nextCheckAt, label: "Next provider readiness check" })
+              )
+            : null
+    );
+}
+
 function formatProgressEvidence(goal: ChatgptGoalOperatorView): string {
     const evidence = goal.progressEvidence;
     if (!evidence) return NOT_OBSERVED_LABEL;
@@ -326,6 +358,7 @@ function goalDetailGrid(goal: ChatgptGoalOperatorView): React.ReactElement {
         React.createElement(DetailValue, { label: "Reported progress" }, progressText),
         React.createElement(DetailValue, { label: "Continuation budget" }, budgetText),
         goal.liveness === undefined ? null : React.createElement(DetailValue, { label: "Continuation liveness" }, formatLiveness(goal)),
+        goal.providerWait ? React.createElement(DetailValue, { label: "Required delegated role" }, formatProviderWait(goal.providerWait)) : null,
         goal.progressEvidence === undefined
             ? null
             : React.createElement(DetailValue, { label: "Observed progress evidence" }, formatProgressEvidence(goal)),
@@ -576,6 +609,14 @@ function recoveryDescription(recovery: ChatgptGoalBrowserRecoveryView): React.Re
         React.Fragment,
         null,
         `${recovery.state} (${String(recovery.attempts)} attempt${recovery.attempts === 1 ? "" : "s"}): ${recovery.reason}`,
+        recovery.confirmedClosedAt
+            ? React.createElement(
+                  React.Fragment,
+                  null,
+                  " · confirmed closed ",
+                  React.createElement(InstantDisplay, { value: recovery.confirmedClosedAt, label: "Confirmed browser closure" })
+              )
+            : null,
         recovery.nextAttemptAt
             ? React.createElement(
                   React.Fragment,
@@ -589,9 +630,7 @@ function recoveryDescription(recovery: ChatgptGoalBrowserRecoveryView): React.Re
 
 function browserTabCard(tab: ChatgptGoalBrowserTabView): React.ReactElement {
     const decision = tab.lastDecision;
-    const recoveryDetail = tab.recovery
-        ? React.createElement(DetailValue, { label: "Recovery" }, recoveryDescription(tab.recovery))
-        : null;
+    const recoveryDetail = tab.recovery ? React.createElement(DetailValue, { label: "Recovery" }, recoveryDescription(tab.recovery)) : null;
     const details = React.createElement(
         DetailGrid,
         { columns: 2 },

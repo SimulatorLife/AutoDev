@@ -1446,6 +1446,11 @@ export async function initializeWorkerSharedState(): Promise<SharedRouterStateCl
     await client.connectAndSync();
 
     ROUTING_POLICY.setManagedTurnAdmission({
+        hasEligibleRoleCapacity: async (role, sessionId) => {
+            const response = await client.call("has_eligible_role_capacity", { role, sessionId });
+            if (!isRecord(response) || typeof response.ready !== "boolean") throw new Error("Invalid shared role readiness response.");
+            return response.ready;
+        },
         acquire: async (reservation) => {
             const response = await client.call("reserve_managed_turn", {
                 ...reservation

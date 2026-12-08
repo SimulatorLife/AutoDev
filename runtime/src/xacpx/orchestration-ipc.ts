@@ -1549,7 +1549,16 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
                 // The gateway requests this projection through the same affinity-routed
                 // task.list RPC. The public MCP tool does not accept activityOnly.
                 if (filter.activityOnly === true) {
-                    return workspaceScopeActivity(coordinatorSession, filter.workspace);
+                    const activity = workspaceScopeActivity(coordinatorSession, filter.workspace);
+                    if (filter.providerWaitRole === undefined) return activity;
+                    if (typeof filter.providerWaitRole !== "string") {
+                        throw new OrchestrationRpcError("ORCHESTRATION_INVALID_REQUEST", "A provider wait requires a delegated role.");
+                    }
+                    const role = validateDelegatedRole(filter.providerWaitRole);
+                    return {
+                        activity,
+                        providerReady: activity === "idle" && (await manager.hasEligibleProviderForRole(role, coordinatorSession))
+                    };
                 }
                 const statusFilter = nonEmptyString(filter.status);
                 const sort = filter.sort === "createdAt" ? "createdAt" : "updatedAt";

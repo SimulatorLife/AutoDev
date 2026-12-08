@@ -6180,6 +6180,7 @@ function chatgptGoalsView(codexHome: string): ChatgptGoalsStatus {
             remainingBudget: entry.remainingBudget,
             stopReason: entry.goal.stopReason,
             liveness: entry.goal.liveness ?? null,
+            providerWait: entry.goal.providerWait ?? null,
             progressEvidence: summarizeGoalProgressEvidence(entry.goal),
             inFlightDispatch: entry.goal.inFlightDispatch,
             recentDispatches: entry.goal.recentDispatches,

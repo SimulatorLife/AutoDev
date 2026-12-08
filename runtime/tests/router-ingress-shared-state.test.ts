@@ -9,6 +9,7 @@ import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { startRouterIngressProcess } from "../src/router/ingress-main.ts";
+import { loadRoutingConfig } from "../src/router/routing.ts";
 import { SharedRouterStateClient, SharedRouterStateServer } from "../src/router/shared-state-ipc.ts";
 import { didWaitForProbe } from "../src/shared/bounded-wait.ts";
 import { ROUTER_INGRESS_CONTRACT_VERSION, SHARED_ROUTER_STATE_CONTRACT_VERSION } from "../src/shared/router-ingress-client.ts";
@@ -823,6 +824,67 @@ test("workers reject shared-state ingress missing any required RPC capability ev
     } finally {
         client.close();
         await new Promise<void>((resolve) => server.close(() => resolve()));
+        await rm(directory, { recursive: true, force: true });
+    }
+});
+
+test("read-only role readiness observes quota cooldown and managed capacity across generations", async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), "autodev-role-readiness-"));
+    const socketPath = path.join(directory, "state.sock");
+    const server = new SharedRouterStateServer({ socketPath, stateFile: () => path.join(directory, "state.json") });
+    const a = new SharedRouterStateClient({ socketPath, generationId: "a", onSync: () => {} });
+    const b = new SharedRouterStateClient({ socketPath, generationId: "b", onSync: () => {} });
+    try {
+        await server.listen();
+        await Promise.all([a.connectAndSync(), b.connectAndSync()]);
+        const providers = Object.keys(loadRoutingConfig().config.providers);
+        await a.call("patch_routing_policy", {
+            routingPolicy: {
+                disabledProviders: providers.filter((provider) => provider !== "codex"),
+                roleAssignments: { codex: { subagent: { priority: 1, model: "gpt-6-luna" } } },
+                providerLimits: { codex: { perSession: 1, acrossSessions: 2 } }
+            }
+        });
+        await a.call("report_persisted_sections", {
+            sections: { providerModelDiscovery: { providers: [{ provider: "codex", models: [{ id: "gpt-6-luna" }] }] } }
+        });
+        const readiness = (sessionId: string) => b.call("has_eligible_role_capacity", { role: "worker", sessionId });
+        const reserve = (id: string, sessionId: string) =>
+            a.call("reserve_managed_turn", {
+                id,
+                subject: id,
+                sessionId,
+                provider: "codex",
+                model: "gpt-6-luna"
+            });
+        assert.deepEqual(await readiness("parent"), { ready: true });
+        assert.deepEqual(await readiness("parent"), { ready: true }, "a read cannot consume capacity");
+        assert.deepEqual(await reserve("one", "parent"), { reason: null });
+        assert.deepEqual(await readiness("parent"), { ready: false });
+        assert.deepEqual(await readiness("other"), { ready: true });
+        assert.deepEqual(await reserve("two", "other"), { reason: null });
+        assert.deepEqual(await readiness("third"), { ready: false });
+        assert.deepEqual(await a.call("release_managed_turn", { id: "one" }), { ok: true });
+        assert.deepEqual(await readiness("parent"), { ready: true });
+        assert.deepEqual(await a.call("release_managed_turn", { id: "two" }), { ok: true });
+
+        const now = Date.now();
+        const cooldown = (until: number) => ({
+            cooldowns: {
+                codex: { kind: "hard", failureClass: "quota_exhausted", resetsAt: new Date(until).toISOString(), since: now - 60_000, until }
+            },
+            modelCooldowns: {},
+            failureStreaks: {},
+            probeStreaks: {}
+        });
+        await a.call("update_cooldowns", { cooldowns: cooldown(now + 60_000) });
+        assert.deepEqual(await readiness("parent"), { ready: false });
+        await a.call("update_cooldowns", { cooldowns: cooldown(now - 1000) });
+        assert.deepEqual(await readiness("parent"), { ready: true });
+    } finally {
+        a.close();
+        b.close();
+        await server.close();
         await rm(directory, { recursive: true, force: true });
     }
 });

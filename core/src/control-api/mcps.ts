@@ -632,6 +632,16 @@ const chatgptGoalContinuationLivenessViewSchema = z
     })
     .readonly();
 
+const chatgptGoalProviderWaitViewSchema = z
+    .object({
+        role: z.string().min(1),
+        requestedAt: z.iso.datetime(),
+        lastCheckedAt: z.iso.datetime().nullable(),
+        nextCheckAt: z.iso.datetime().nullable(),
+        state: z.enum(["pending", "waiting", "available", "unobservable"])
+    })
+    .readonly();
+
 const chatgptGoalProgressEvaluationViewSchema = z
     .object({
         recordedAt: z.iso.datetime(),
@@ -688,6 +698,7 @@ const chatgptGoalOperatorViewSchema = z
         remainingBudget: chatgptGoalRemainingBudgetViewSchema,
         stopReason: chatgptGoalStopReasonViewSchema.nullable(),
         liveness: chatgptGoalContinuationLivenessViewSchema.nullable().exactOptional(),
+        providerWait: chatgptGoalProviderWaitViewSchema.nullable().exactOptional(),
         progressEvidence: chatgptGoalProgressEvidenceViewSchema.nullable().exactOptional(),
         inFlightDispatch: chatgptGoalDispatchAttemptViewSchema.nullable(),
         recentDispatches: z.array(chatgptGoalDispatchAttemptViewSchema).readonly(),
@@ -756,7 +767,8 @@ const chatgptGoalBrowserTabViewSchema = z
                 since: z.iso.datetime(),
                 attempts: z.number().int().nonnegative(),
                 nextAttemptAt: z.iso.datetime().nullable(),
-                lastError: z.string().nullable()
+                lastError: z.string().nullable(),
+                confirmedClosedAt: z.iso.datetime().exactOptional()
             })
             .readonly()
             .nullable()

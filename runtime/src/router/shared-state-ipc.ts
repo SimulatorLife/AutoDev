@@ -479,6 +479,23 @@ export class SharedRouterStateServer {
                 };
             }
 
+            case "has_eligible_role_capacity": {
+                const { role, sessionId } = payload;
+                if (
+                    typeof role !== "string" ||
+                    typeof sessionId !== "string" ||
+                    !client?.generationId ||
+                    role.length === 0 ||
+                    role.length > 80 ||
+                    sessionId.length === 0 ||
+                    sessionId.length > 512
+                ) {
+                    throw new Error("Invalid managed role readiness request.");
+                }
+                const policy = this.admissionPolicy();
+                return { ready: policy.hasLocalRoleCapacity(role, sessionId, this.managedTurns) };
+            }
+
             case "reserve_managed_turn": {
                 const owner = this.clients.get(socket)?.generationId;
                 const { id, provider, model, subject, sessionId } = payload;

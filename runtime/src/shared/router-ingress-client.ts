@@ -13,8 +13,8 @@ export const ROUTER_INGRESS_CONTRACT_VERSION = 11;
 
 // Shared-state wire version is independent of the ingress lifecycle version.
 // Both the worker handshake and installer consume this single declaration.
-// Version 3 adds standalone, allocation-only clients and atomic specialized allocation.
-export const SHARED_ROUTER_STATE_CONTRACT_VERSION = 3;
+// Version 4 adds read-only role readiness at the shared capacity authority.
+export const SHARED_ROUTER_STATE_CONTRACT_VERSION = 4;
 
 /**
 Single authoritative catalogue of shared-state RPC actions supported by the
@@ -27,6 +27,7 @@ export const SHARED_ROUTER_STATE_RPC_ACTIONS = [
     "record_concurrency_denial",
     "reset_concurrency_telemetry",
     "reserve_managed_turn",
+    "has_eligible_role_capacity",
     "reserve_specialized_turn",
     "release_managed_turn",
     "try_acquire_subagent_slot",

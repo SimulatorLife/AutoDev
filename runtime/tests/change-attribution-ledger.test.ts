@@ -68,8 +68,14 @@ test("concurrent filesystem mutations on the same target mark line counts unavai
     const { repository, cleanup } = initGitRepository();
     try {
         const target = path.join(repository, "base.txt");
-        const snapshotA = await snapshotFilesystemMutation(repository, "edit_file", { path: "base.txt" });
-        const snapshotB = await snapshotFilesystemMutation(repository, "edit_file", { path: "base.txt" });
+        const snapshotA = await snapshotFilesystemMutation(repository, "write_file", {
+            path: "base.txt",
+            content: "line1\nactor-a\nline2\n"
+        });
+        const snapshotB = await snapshotFilesystemMutation(repository, "write_file", {
+            path: "base.txt",
+            content: "line1\nactor-a\nactor-b\nline2\n"
+        });
         assert.ok(snapshotA && snapshotB);
 
         writeFileSync(target, "line1\nactor-a\nactor-b\nline2\n", "utf8");
@@ -90,7 +96,10 @@ test("concurrent filesystem mutations on the same target mark line counts unavai
         assert.ok(abandoned);
         abortFilesystemMutationSnapshot(abandoned);
 
-        const sequential = await snapshotFilesystemMutation(repository, "edit_file", { path: "base.txt" });
+        const sequential = await snapshotFilesystemMutation(repository, "write_file", {
+            path: "base.txt",
+            content: "line1\nactor-a\nactor-b\nline2\nline3\n"
+        });
         assert.ok(sequential);
         writeFileSync(target, "line1\nactor-a\nactor-b\nline2\nline3\n", "utf8");
         const sequentialRecords = confirmFilesystemMutation(sequential, baseContext({ operationId: "op-seq" }), true);

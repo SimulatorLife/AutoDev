@@ -10,9 +10,21 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { chatgptGoalProbeAmbiguitySchema, isRecord } from "@simulatorlife/autodev-core";
 import { z } from "zod";
 
+import { declaredDelegatedRoleNames } from "../shared/execution-contract.ts";
 import { MCP_SERVER_CODEGRAPHCONTEXT, MCP_SERVER_FILESYSTEM, MCP_SERVER_LSP, MCP_SERVER_XACPX } from "../shared/tool-names.ts";
-import type { BrowserEnrollmentStore, BrowserTabEnrollment, GoalEnrollmentRequest } from "./chatgpt-browser-enrollments.ts";
-import type { BrowserTurnHistoryStore } from "./chatgpt-browser-turns.ts";
+import {
+    type BrowserEnrollmentStore,
+    type BrowserTabEnrollment,
+    didAcknowledgeBrowserContinuation,
+    type GoalEnrollmentRequest
+} from "./chatgpt-browser-enrollments.ts";
+import {
+    type BrowserTurnHistoryStore,
+    type ChatgptBrowserTabDriver,
+    type ChatgptTurnState,
+    isChatgptTabGone,
+    isChatgptTabUnavailable
+} from "./chatgpt-browser-turns.ts";
 import type { ChatgptConversationAliasStore } from "./chatgpt-conversation-aliases.ts";
 import {
     createGoalContinuationPermits,
@@ -114,6 +126,7 @@ export type InspectWorkspaceScopeActivity = (
 
 export interface WorkspaceScopeActivity {
     readonly requiresHumanInput?: boolean;
+    readonly providerWaitRole?: string;
     readonly providerBlocker?: ChatgptGoalProviderBlocker;
     readonly busy: boolean;
     readonly summary?: string;
@@ -122,9 +135,24 @@ export interface WorkspaceScopeActivity {
     readonly lastSettlementSummary?: string | null;
 }
 
+function assertContinuationLookup(goal: ChatgptGoal | null | undefined, revision: number | undefined, dispatchId: string): void {
+    const attempt = goal?.inFlightDispatch ?? goal?.recentDispatches.at(-1);
+    if (
+        goal?.status !== "open" ||
+        computeGoalRemainingBudget(goal).wallTimeMinutesRemaining <= 0 ||
+        attempt?.dispatchId !== dispatchId ||
+        attempt.revision !== revision ||
+        (attempt.status !== "claimed" && attempt.status !== "acknowledged") ||
+        (attempt.mode === "automatic" && attempt.status !== "acknowledged")
+    ) {
+        throw new Error("This continuation no longer matches the current goal checkpoint.");
+    }
+}
+
 function continuationActivityBlocker(activity: WorkspaceScopeActivity | undefined): string | null {
     if (!activity) return "Workspace activity could not be verified.";
     if (activity.requiresHumanInput) return activity.summary || "Human input or approval is required before continuing.";
+    if (activity.providerWaitRole) return activity.summary || "The required delegated provider is unavailable.";
     return activity.busy ? activity.summary || "Workspace work is still in progress." : null;
 }
 
@@ -161,7 +189,13 @@ function findUnclaimableDispatchId(
     scope: ChatgptGoalScope,
     permits: ReturnType<typeof createGoalContinuationPermits>
 ): string | null {
-    if (mode !== "user_confirmed" || !hasContinuationWidget || attempt?.status !== "pending" || permits.hasUnclaimed(scope, attempt.dispatchId, attempt.revision)) return null;
+    if (
+        mode !== "user_confirmed" ||
+        !hasContinuationWidget ||
+        attempt?.status !== "pending" ||
+        permits.hasUnclaimed(scope, attempt.dispatchId, attempt.revision)
+    )
+        return null;
     return attempt.dispatchId;
 }
 
@@ -449,6 +483,7 @@ export function createWorkspaceControlServer(options: {
   The raw authenticated conversation identity, for browser enrollment.
   */
     readonly conversationIdentity?: (metadata: unknown) => string | null;
+    readonly browserDriver?: ChatgptBrowserTabDriver;
     readonly isWorkspaceChanging?: (key: string, role: string) => boolean;
     readonly inspectScopeActivity?: InspectWorkspaceScopeActivity;
     readonly observeWorkspaceRevision?: (
@@ -746,20 +781,14 @@ export function createWorkspaceControlServer(options: {
                         const isPermitCapacityExhausted = mode === "user_confirmed" && continuationWidget && !continuationPermits.hasCapacity(scope);
                         const transport = isPermitCapacityExhausted ? "unavailable" : continuationTransport;
                         const attempt = current.goal?.inFlightDispatch;
-                        const unclaimableDispatchId = findUnclaimableDispatchId(
-                            mode,
-                            continuationWidget,
-                            attempt,
-                            scope,
-                            continuationPermits
-                        );
+                        const unclaimableDispatchId = findUnclaimableDispatchId(mode, continuationWidget, attempt, scope, continuationPermits);
                         const outcome = options.control.goals.beginContinuationDispatch(scope, {
                             mode,
                             expectedRevision,
                             transportState: transport,
                             ...(isPermitCapacityExhausted && { transportUnavailableReason: GOAL_CONTINUATION_PERMIT_LIMIT }),
                             ...(unclaimableDispatchId && { unclaimableDispatchId }),
-                            hasActiveWork: activity?.busy !== false,
+                            hasActiveWork: activity?.busy !== false || activity.providerWaitRole !== undefined,
                             requiresHumanInput: activity?.requiresHumanInput ?? false,
                             ...(activity?.summary && {
                                 activeWorkSummary: activity.summary
@@ -932,14 +961,44 @@ export function createWorkspaceControlServer(options: {
   conversation. A verified `/goal` enrollment registers its held request now,
   before the caller reads status.
   */
-    const confirmConversationChallenge = (
+    const observeRecoveryChallenge = async (conversationKey: string): Promise<ChatgptTurnState | null> => {
+        const candidate = options.control.browserTabs
+            ?.list()
+            .find(
+                (entry) =>
+                    entry.status === "challenging" && entry.conversationKey === conversationKey && entry.role === options.role && entry.recoveryTurn
+            );
+        if (!candidate || candidate.status !== "challenging" || !options.browserDriver) return null;
+        try {
+            const observation = await options.browserDriver.observe(candidate);
+            return isChatgptTabGone(observation) || isChatgptTabUnavailable(observation) ? null : observation;
+        } catch {
+            // Identity verification may still succeed, but no turn linkage
+            // may be inferred from an unavailable browser observation.
+        }
+        return null;
+    };
+
+    const confirmConversationChallenge = async (
         conversationKey: string,
         challenge: string,
         meta: unknown
-    ): { readonly isIdentityVerified: true; readonly goalEnrollment: GoalEnrollmentStatus | undefined } => {
+    ): Promise<{ readonly isIdentityVerified: true; readonly goalEnrollment: GoalEnrollmentStatus | undefined }> => {
         const conversationIdentity = options.conversationIdentity?.(meta);
+        const recoveryObservation = conversationIdentity ? await observeRecoveryChallenge(conversationKey) : undefined;
+        const binding = recoveryObservation ? options.control.get(conversationKey, options.role) : null;
+        const recoveryGoal = binding
+            ? options.control.goals.get({ conversationKey, role: options.role, workspace: binding.workspace, session: binding.session }).goal
+            : null;
         const confirmedTab =
-            conversationIdentity && options.control.browserTabs?.confirm(challenge, { conversationKey, role: options.role, conversationIdentity });
+            conversationIdentity &&
+            options.control.browserTabs?.confirm(challenge, {
+                conversationKey,
+                role: options.role,
+                conversationIdentity,
+                ...(recoveryObservation && { recoveryObservation }),
+                ...(recoveryGoal?.status === "open" && { recoveryGoalId: recoveryGoal.id })
+            });
         if (confirmedTab) {
             const goalEnrollment = confirmedTab.activation
                 ? (activateEnrolledGoal(options.control, confirmedTab, options.isWorkspaceChanging) ?? {
@@ -953,6 +1012,12 @@ export function createWorkspaceControlServer(options: {
             throw new Error("The verification or enrollment challenge is unknown, expired, or already used.");
         }
         return { isIdentityVerified: true, goalEnrollment: undefined };
+    };
+
+    const acknowledgeEnrolledDispatch = (scope: ChatgptGoalScope, dispatchId: string): void => {
+        if (options.control.browserTabs) {
+            didAcknowledgeBrowserContinuation(options.control.browserTabs, options.control.goals, scope, dispatchId);
+        }
     };
 
     if (allowed.has("get_goal"))
@@ -980,7 +1045,7 @@ export function createWorkspaceControlServer(options: {
                         const { isIdentityVerified, goalEnrollment } =
                             enrollmentChallenge === undefined
                                 ? { isIdentityVerified: false, goalEnrollment: pendingGoalEnrollment(conversationKey) }
-                                : confirmConversationChallenge(conversationKey, enrollmentChallenge, extra._meta);
+                                : await confirmConversationChallenge(conversationKey, enrollmentChallenge, extra._meta);
                         const binding = options.control.get(conversationKey, options.role);
                         const transport = {
                             continuationTransport: options.control.browserTabs?.verifiedFor(conversationKey, options.role)
@@ -997,6 +1062,7 @@ export function createWorkspaceControlServer(options: {
                             session: binding.session
                         };
                         if (scope && dispatchId !== undefined) {
+                            acknowledgeEnrolledDispatch(scope, dispatchId);
                             const activity = await inspectCurrentScopeActivity(scope, extra._meta, { readOnly: true });
                             const blocker = continuationActivityBlocker(activity);
                             if (blocker) throw new Error(blocker);
@@ -1004,19 +1070,7 @@ export function createWorkspaceControlServer(options: {
                         const current = scope && options.control.goals.get(scope);
                         const goal = current?.goal;
                         const remainingBudget = goal && computeGoalRemainingBudget(goal);
-                        if (dispatchId !== undefined) {
-                            const attempt = goal?.inFlightDispatch ?? goal?.recentDispatches.at(-1);
-                            if (
-                                !remainingBudget ||
-                                remainingBudget.wallTimeMinutesRemaining <= 0 ||
-                                goal?.status !== "open" ||
-                                attempt?.dispatchId !== dispatchId ||
-                                attempt.revision !== current?.revision ||
-                                (attempt.status !== "claimed" && attempt.status !== "acknowledged")
-                            ) {
-                                throw new Error("This continuation no longer matches the current goal checkpoint.");
-                            }
-                        }
+                        if (dispatchId !== undefined) assertContinuationLookup(goal || null, current ? current.revision : undefined, dispatchId);
                         if (!current) return { status: "unbound", goal: null, ...transport };
                         if (!goal) return { ...current, ...transport };
 
@@ -1126,7 +1180,7 @@ export function createWorkspaceControlServer(options: {
             "update_goal",
             {
                 description:
-                    "Update fields on this conversation-and-workspace goal using its current revision and an idempotency key. Keep acceptanceCriteria, remainingWork and evidence current; refine criteria as the work clarifies them. Add requirements the user states to userRequirements; recorded ones cannot be removed or reworded. Failed or stale checks and ordinary concurrent changes are work to investigate, not a blocked status: decide whether a failure relates to this goal, remediate regressions, and run the checks the actual changes need. For a genuine external or approval blocker, supply blockerEvidence with the attempted recovery and specific required external action; quota reports require a stopMessage. The gateway keeps unjustified stops open and returns recoveryRequired. Include the exact user command in `rawCommand` when setting paused for `/goal pause` or resuming a paused or blocked goal with `/goal resume`. Resume waits for workspace commands, delegated work, and approvals to settle. For an explicit pause request in ordinary conversation, set paused with humanSteering. Use cancelled for cancellation. To finish, set status completion_requested with no remainingWork and a completionReport: a summary, one assessment per acceptance criterion and user requirement (user requirements must be met), citing passing gateway observation ids from get_goal's evidence where they back a criterion, an explanation for every outstanding observed failure (for example unrelated or pre-existing), and remaining limitations. Cited observations must be current passes; completion waits for active work, commands and pending checks to settle and otherwise returns completionHeldBy. A goal stopped by a wall-time limit, turn limit, or definite host rejection can request completion without resuming.",
+                    "Update fields on this conversation-and-workspace goal using its current revision and an idempotency key. Keep acceptanceCriteria, remainingWork and evidence current; refine criteria as the work clarifies them. Add requirements the user states to userRequirements; recorded ones cannot be removed or reworded. If an indispensable delegated role is unavailable and independent parent work cannot advance, set providerWaitRole to that declared role; AutoDev will wait for the Router's eligibility verdict and automatically continue, without charging polling turns. Set providerWaitRole to null to release the requirement. Failed or stale checks and ordinary concurrent changes are work to investigate, not a blocked status: decide whether a failure relates to this goal, remediate regressions, and run the checks the actual changes need. For a genuine external or approval blocker, supply blockerEvidence with the attempted recovery and specific required external action; quota reports require a stopMessage. The gateway keeps unjustified stops open and returns recoveryRequired. Include the exact user command in `rawCommand` when setting paused for `/goal pause` or resuming a paused or blocked goal with `/goal resume`. Resume waits for workspace commands, delegated work, and approvals to settle. For an explicit pause request in ordinary conversation, set paused with humanSteering. Use cancelled for cancellation. To finish, set status completion_requested with no remainingWork and a completionReport: a summary, one assessment per acceptance criterion and user requirement (user requirements must be met), citing passing gateway observation ids from get_goal's evidence where they back a criterion, an explanation for every outstanding observed failure (for example unrelated or pre-existing), and remaining limitations. Cited observations must be current passes; completion waits for active work, commands and pending checks to settle and otherwise returns completionHeldBy. A goal stopped by a wall-time limit, turn limit, or definite host rejection can request completion without resuming.",
                 inputSchema: chatgptGoalUpdateToolInputSchema,
                 outputSchema: chatgptGoalMutationOutputSchema,
                 annotations: {
@@ -1140,6 +1194,9 @@ export function createWorkspaceControlServer(options: {
                 executeForAssignedWorkspace(
                     extra._meta,
                     async (scope) => {
+                        if (input.providerWaitRole && !declaredDelegatedRoleNames().includes(input.providerWaitRole)) {
+                            throw new Error("Provider resource waits require a declared delegated role.");
+                        }
                         const current = options.control.goals.get(scope);
                         const currentStatus = current.goal?.status;
                         const isStopped = currentStatus === "paused" || currentStatus === "blocked";

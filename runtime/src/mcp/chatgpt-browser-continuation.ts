@@ -15,15 +15,16 @@ Safety rules:
   started from is persisted before the message is typed.
 - The claim token and delivery baseline are persisted before submission, so a
   crash or restart leads to observation or ambiguity, never a resend.
-- Delivery is "observed" only when a new accepted user prompt appears in the
-  enrolled conversation; a send-button acknowledgment alone ends ambiguous.
+- Delivery is attributed by the exact authenticated continuation lookup in the
+  enrolled conversation; a generic new prompt or send-button acknowledgment
+  alone cannot establish delivery.
 - A human draft, recent composer input or a stopped turn always wins over
   automation; a stopped turn pauses the goal. A turn without a final assistant
   response is never continued.
-- Every bridge command is pinned to the enrolled tab's page identity. When the
-  bridge reports that page gone (the tab was closed or its binding released),
-  the enrollment is revoked; an unsettled dispatch first settles ambiguous,
-  because its delivery can no longer be observed.
+- Every bridge command is pinned to the enrolled tab's page identity. A
+  confirmed closure retains the original identity and pending obligation for
+  recovery. An uncertain submitted dispatch remains fenced; a replacement
+  page must independently confirm the original conversation.
 */
 import { randomBytes } from "node:crypto";
 
@@ -65,7 +66,7 @@ export const BROWSER_RECOVERY_WINDOW_MS = 5 * 60_000;
 export const BROWSER_OVERDUE_CONTINUATION_MS = 30_000;
 const BROWSER_RECOVERY_BASE_BACKOFF_MS = 2000;
 const BROWSER_RECOVERY_MAX_BACKOFF_MS = 30_000;
-export const BROWSER_TAB_CLOSED_REASON = "The enrolled tab was closed (the browser bridge no longer holds it).";
+export const BROWSER_TAB_CLOSED_REASON = "The enrolled browser page was confirmed closed; waiting for the original conversation to reopen.";
 export const BROWSER_TRANSPORT_SUSPENDED_REASON =
     "Browser transport has been unavailable beyond the recovery window; automatic recovery continues, and re-opening the original conversation tab restores it.";
 
@@ -124,17 +125,33 @@ function unconsumedPendingTurnKey(goal: ChatgptGoal | null, enrollment: BrowserT
 function classifyEnrollmentTurn(
     state: ChatgptTurnState | null,
     enrollment: BrowserTabEnrollment,
+    goal: ChatgptGoal | null,
     pendingTurnKey: string | null,
     nowMs: number
 ): ChatgptTabLifecycleObservation | null {
     if (!state) return null;
+    const link = enrollment.recoveryTurn;
+    if (link && goal?.id === link.goalId && pendingTurnKey === link.pendingTurnKey) {
+        const observed = classifyChatgptTurn(state, enrollment.browserConversationId, nowMs);
+        if (observed.lifecycle === "cancelled") return observed;
+        if (link.confirmedPromptId && state.lastUserPromptId === link.confirmedPromptId) {
+            return observed;
+        }
+        // A genuinely observed later human turn may steer the open goal,
+        // but a reload or unexplained prompt must not stand in for the challenge.
+        const humanSubmitAt = state.journal.humanSubmitAt;
+        if (humanSubmitAt !== null && humanSubmitAt >= Date.parse(link.issuedAt)) return observed;
+        return { lifecycle: "unknown", reason: "The authenticated recovery turn has not been identified and observed complete.", turnKey: null };
+    }
     return pendingTurnKey
         ? classifyChatgptPendingTurnResume(state, enrollment.browserConversationId, pendingTurnKey, nowMs)
         : classifyChatgptTurn(state, enrollment.browserConversationId, nowMs);
 }
 
-function pendingSinceFor(liveness: ChatgptGoal["liveness"] | null, turnKey: string, nowIso: string): string {
-    return liveness?.pendingTurnKey === turnKey && liveness.pendingSince ? liveness.pendingSince : nowIso;
+function pendingSinceFor(liveness: ChatgptGoal["liveness"] | null, turnKey: string, nowIso: string, recoveredFromTurnKey?: string | null): string {
+    return liveness?.pendingSince && (liveness.pendingTurnKey === turnKey || liveness.pendingTurnKey === recoveredFromTurnKey)
+        ? liveness.pendingSince
+        : nowIso;
 }
 
 export function createBrowserContinuationCoordinator(dependencies: BrowserContinuationDependencies): BrowserContinuationCoordinator {
@@ -195,36 +212,19 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
         try {
             dependencies.goals.recordLiveness(scope, update);
         } catch {
-            // Liveness updates are observational and never disrupt dispatch safety.
+            // Diagnostic updates may be retried; the pending obligation is
+            // verified from durable state before any continuation is admitted.
         }
     }
 
-    function suspendExhaustedTransport(enrollment: BrowserTabEnrollment, reason: string): void {
-        const current = dependencies.enrollments.list().find((entry) => entry.id === enrollment.id);
-        if (!current || current.status === "revoked") return;
-        const settled = settleClosedTabDispatch(current);
-        if (!settled) return;
-        const scope = settled.conversationKey && settled.role ? dependencies.resolveScope(settled.conversationKey, settled.role) : null;
-        if (scope && (settled.status === "verified" || settled.recovery?.state === "re_verifying")) {
-            const { goal, revision } = dependencies.goals.get(scope);
-            if (goal?.status === "open" && !goal.inFlightDispatch) {
-                const stopped = dependencies.goals.stopForBrowserEvent(scope, {
-                    expectedRevision: revision,
-                    code: "transport_unavailable",
-                    message: reason,
-                    now: now()
-                });
-                if (!stopped.stopped) return;
-            }
-            recordGoalLiveness(scope, {
-                waitReason: "transport_suspended",
-                waitDetail: reason,
-                nextRecoveryAction: "operator_resume_or_reenroll",
-                overdue: false
-            });
-        }
-        note(settled, "transport_suspended", null, reason);
-        dependencies.enrollments.revoke(settled.id, reason, now());
+    function hasDurableObligation(scope: ChatgptGoalScope, revision: number, enrollmentId: string, turnKey: string): boolean {
+        const current = dependencies.goals.get(scope);
+        return (
+            current.revision === revision &&
+            current.goal?.status === "open" &&
+            current.goal.liveness?.pendingTurnKey === turnKey &&
+            current.goal.liveness.pendingEnrollmentId === enrollmentId
+        );
     }
 
     /*
@@ -236,27 +236,63 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
         scope: ChatgptGoalScope | null,
         freshSession: string,
         pageId: string,
+        baseline: ChatgptTurnState,
         nowMs: number
     ): Promise<boolean> {
+        const goal = scope ? dependencies.goals.get(scope).goal : null;
+        const pending = unconsumedPendingTurnKey(goal, enrollment);
         const issued = dependencies.enrollments.beginRecoveryChallenge(
             enrollment.id,
             {
                 openCliSession: freshSession,
                 contextId: null,
                 pageId,
-                reason: "Re-verifying recovered browser tab for the original conversation."
+                reason: "Re-verifying recovered browser tab for the original conversation.",
+                ...(goal &&
+                    pending &&
+                    baseline.lastUserPromptId && {
+                        recoveryTurn: {
+                            goalId: goal.id,
+                            pendingTurnKey: pending,
+                            baselinePromptId: baseline.lastUserPromptId,
+                            baselineJournal: baseline.journal.instanceId,
+                            baselineUserUnitCount: baseline.userUnitCount
+                        }
+                    })
             },
             nowMs
         );
         if (!issued) return false;
         let sendResult: Awaited<ReturnType<ChatgptBrowserTabDriver["send"]>> | "error";
         try {
-            sendResult = await dependencies.driver.send(issued.enrollment, browserEnrollmentPrompt(issued.challenge));
+            const current = await observe(issued.enrollment);
+            const currentGoal = scope ? dependencies.goals.get(scope).goal : null;
+            if (
+                !current ||
+                isChatgptTabGone(current) ||
+                isChatgptTabUnavailable(current) ||
+                chatgptEnrollmentWait(current, enrollment.browserConversationId, now()) !== null ||
+                current.lastUserPromptId !== baseline.lastUserPromptId ||
+                current.journal.instanceId !== baseline.journal.instanceId ||
+                current.userUnitCount !== baseline.userUnitCount ||
+                currentGoal?.id !== goal?.id ||
+                (goal && currentGoal?.status !== "open")
+            ) {
+                sendResult = false;
+            } else {
+                sendResult = await dependencies.driver.send(issued.enrollment, browserEnrollmentPrompt(issued.challenge));
+            }
         } catch {
             sendResult = "error";
         }
         if (sendResult === false) {
             dependencies.enrollments.withdrawChallenge(enrollment.id);
+            try {
+                await dependencies.driver.unbind(issued.enrollment);
+            } catch {
+                // A definite non-submission permits recovery on the old
+                // verified binding; releasing the candidate is best effort.
+            }
             note(enrollment, "transport_recovering", null, "Recovery challenge was not accepted by composer; retrying.");
             return true;
         }
@@ -290,7 +326,7 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
             // A failed rebind is retried at the next backoff.
         }
         if (rebound?.state.conversationId !== enrollment.browserConversationId) return false;
-        if (rebound.pageId === enrollment.pageId) {
+        if (rebound.pageId === enrollment.pageId && !enrollment.recovery?.confirmedClosedAt) {
             const restored = dependencies.enrollments.update(enrollment.id, (entry) => ({
                 ...entry,
                 openCliSession: freshSession,
@@ -306,7 +342,7 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
             return true;
         }
         if (chatgptEnrollmentWait(rebound.state, enrollment.browserConversationId, nowMs) === null) {
-            return didIssueRecoveryChallenge(enrollment, scope, freshSession, rebound.pageId, nowMs);
+            return didIssueRecoveryChallenge(enrollment, scope, freshSession, rebound.pageId, rebound.state, nowMs);
         }
         try {
             await dependencies.driver.unbind({ openCliSession: freshSession, contextId: null, pageId: rebound.pageId });
@@ -327,10 +363,11 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
         }
         const goal = scope ? dependencies.goals.get(scope).goal : null;
         if (goal && goal.status !== "open") {
-            if (enrollment.recovery) {
-                dependencies.enrollments.update(enrollment.id, (entry) => ({ ...entry, recovery: null }));
-            }
             note(enrollment, "goal_not_eligible", null, `The goal is ${goal.status}.`);
+            return;
+        }
+        if (goal?.inFlightDispatch?.status === "ambiguous") {
+            note(enrollment, "dispatch_refused", null, "Delivery must be reconciled before browser enrollment recovery.");
             return;
         }
 
@@ -362,13 +399,14 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
                 since: sinceIso,
                 attempts: nextAttempts,
                 nextAttemptAt,
-                lastError: unavailable.reason.slice(0, 240)
+                lastError: unavailable.reason.slice(0, 240),
+                ...(prior?.confirmedClosedAt && { confirmedClosedAt: prior.confirmedClosedAt })
             }
         }));
         recordGoalLiveness(scope, {
             waitReason: isAbsentBeyondWindow ? "transport_suspended" : "transport_recovering",
             waitDetail: isAbsentBeyondWindow ? `${BROWSER_TRANSPORT_SUSPENDED_REASON} (${unavailable.reason})` : unavailable.reason,
-            nextRecoveryAction: isAbsentBeyondWindow ? "operator_resume_or_reenroll" : "recover_browser_enrollment",
+            nextRecoveryAction: "recover_browser_enrollment",
             overdue:
                 isAbsentBeyondWindow ||
                 Boolean(
@@ -385,6 +423,28 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
   ambiguity once the delivery window passes or the tab is gone. Never
   resubmits.
   */
+    function retainLateReceipt(
+        enrollment: BrowserTabEnrollment,
+        inFlight: BrowserInFlightDispatch,
+        state: ChatgptTurnState | null,
+        observed: ChatgptTabLifecycleObservation | null
+    ): void {
+        const humanSubmitAt = state?.journal.humanSubmitAt;
+        if (
+            inFlight.sentAt === null ||
+            inFlight.sendResult === "not_sent" ||
+            (humanSubmitAt !== null && humanSubmitAt !== undefined && humanSubmitAt >= Date.parse(inFlight.claimedAt))
+        ) {
+            setInFlight(enrollment, null);
+        }
+        note(
+            enrollment,
+            "dispatch_refused",
+            observed,
+            "Awaiting exact authenticated receipt or operator reconciliation; no further submission is allowed."
+        );
+    }
+
     function settleInFlight(
         enrollment: BrowserTabEnrollment,
         inFlight: BrowserInFlightDispatch,
@@ -392,37 +452,65 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
         state: ChatgptTurnState | null,
         observed: ChatgptTabLifecycleObservation | null
     ): void {
-        const attempt = scope ? dependencies.goals.get(scope).goal?.inFlightDispatch : null;
+        const goal = scope ? dependencies.goals.get(scope).goal : null;
+        const attempt = goal?.inFlightDispatch;
+        if (scope && attempt?.dispatchId === inFlight.dispatchId && attempt.status === "ambiguous" && attempt.lateReceiptEligible === true) {
+            // Retain the exact persisted token through timeout and restart,
+            // but never permit another send while settlement is unknown.
+            // Known human intervention invalidates automatic reconciliation.
+            retainLateReceipt(enrollment, inFlight, state, observed);
+            return;
+        }
+        if (scope && attempt?.dispatchId === inFlight.dispatchId && attempt.status === "claimed" && inFlight.sentAt === null) {
+            // A restarted coordinator found a claim that never crossed the
+            // persisted send boundary. It is definitely safe to release.
+            dependencies.goals.settleContinuationDispatch(scope, {
+                dispatchId: inFlight.dispatchId,
+                outcome: "cancelled",
+                settlementToken: inFlight.settlementToken,
+                reason: "Recovered a claim before its submission boundary.",
+                now: now()
+            });
+            setInFlight(enrollment, null, null);
+            return;
+        }
         if (!scope || !attempt || attempt.dispatchId !== inFlight.dispatchId || attempt.status !== "claimed") {
-            // The store already settled, expired or reconciled this dispatch.
+            // The exact authenticated lookup may have settled the persisted
+            // claim before this observation, including across a restart.
+            const receipt = goal?.recentDispatches.find((entry) => entry.dispatchId === inFlight.dispatchId);
             setInFlight(enrollment, null);
-            note(enrollment, "delivery_ambiguous", observed, "The dispatch was settled outside the browser coordinator.");
+            if (receipt?.status === "acknowledged") {
+                const sentAt = Date.parse(inFlight.sentAt ?? inFlight.claimedAt);
+                note(enrollment, "delivery_observed", observed, receipt.reason ?? "Continuation delivery acknowledged.", {
+                    deliveryLatencyMs: Math.max(0, Date.parse(receipt.settledAt ?? receipt.requestedAt) - sentAt)
+                });
+            } else {
+                note(enrollment, "delivery_ambiguous", observed, "The dispatch was settled outside the browser coordinator.");
+            }
             return;
         }
         const settle = (
-            outcome: "acknowledged" | "cancelled" | "ambiguous" | "denied",
+            outcome: "cancelled" | "ambiguous" | "denied",
             reason: string,
             decision: BrowserContinuationDecision,
-            extra: Partial<BrowserContinuationEvent> = {}
+            canAcceptLateReceipt = false
         ) => {
             dependencies.goals.settleContinuationDispatch(scope, {
                 dispatchId: inFlight.dispatchId,
                 outcome,
                 reason,
                 settlementToken: inFlight.settlementToken,
-                now: now(),
-                ...(outcome === "acknowledged" && { deliveryEvidence: "observed_turn" as const })
+                ...(canAcceptLateReceipt && { allowLateAuthenticatedReceipt: true as const }),
+                now: now()
             });
-            setInFlight(enrollment, null);
-            note(enrollment, decision, observed, reason, extra);
+            if (!canAcceptLateReceipt) setInFlight(enrollment, null);
+            note(enrollment, decision, observed, reason);
         };
         const isSameConversation = state?.conversationId === enrollment.browserConversationId;
         if (isSameConversation && state.lastUserPromptId !== null && state.lastUserPromptId !== inFlight.baselinePromptId) {
-            // A new prompt proves delivery only when nothing else could have
-            // produced it: a definitely unsent continuation or a human submit
-            // since the claim leaves it unattributable. Fence it as ambiguous
-            // (never acknowledged, never resubmitted). The page cannot tell a
-            // human prompt that raced our own submit from ours.
+            // A generic new prompt is not sufficient to attribute delivery:
+            // wait for the exact authenticated lookup. Known human input or a
+            // definitely unsent dispatch must instead fence ambiguity.
             const claimedAtMs = Date.parse(inFlight.claimedAt);
             const { humanSubmitAt } = state.journal;
             if (inFlight.sendResult === "not_sent" || (humanSubmitAt !== null && humanSubmitAt >= claimedAtMs)) {
@@ -433,11 +521,8 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
                 );
                 return;
             }
-            const sentAt = Date.parse(inFlight.sentAt ?? inFlight.claimedAt);
-            settle("acknowledged", "A new prompt was accepted in the enrolled conversation.", "delivery_observed", {
-                deliveryLatencyMs: Math.max(0, (state.observedAt || now()) - sentAt)
-            });
-            return;
+            // No receipt yet. Continue observing without resending or
+            // consuming an iteration until the bounded settlement window.
         }
         if (isSameConversation && inFlight.sendResult === "not_sent" && !state.generating && state.lastUserPromptId === inFlight.baselinePromptId) {
             // Atomically settle the definite refusal and record a transport
@@ -450,9 +535,10 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
             settle(
                 "ambiguous",
                 inFlight.sendResult === "acknowledged"
-                    ? "The send control was activated but no new prompt was observed."
+                    ? "The send control was activated but the exact authenticated continuation lookup was not received."
                     : "Submission outcome is unknown.",
-                "delivery_ambiguous"
+                "delivery_ambiguous",
+                inFlight.sentAt !== null && inFlight.sendResult !== "not_sent"
             );
         }
     }
@@ -468,7 +554,8 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
         if (!scope) return null;
         const attempt = dependencies.goals.get(scope).goal?.inFlightDispatch;
         if (attempt?.dispatchId === inFlight.dispatchId && (attempt.status === "claimed" || attempt.status === "pending")) {
-            const outcome = attempt.status === "pending" || inFlight.sendResult === "not_sent" ? "cancelled" : "ambiguous";
+            const outcome =
+                attempt.status === "pending" || inFlight.sentAt === null || inFlight.sendResult === "not_sent" ? "cancelled" : "ambiguous";
             const reason =
                 outcome === "cancelled"
                     ? "The continuation was not submitted before the enrolled tab closed."
@@ -484,38 +571,50 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
             if (remaining?.dispatchId === inFlight.dispatchId && (remaining.status === "claimed" || remaining.status === "pending")) return null;
             if (outcome === "ambiguous") note(enrollment, "delivery_ambiguous", null, reason);
         }
-        return dependencies.enrollments.update(enrollment.id, (entry) => ({ ...entry, inFlight: null }));
+        return dependencies.enrollments.update(enrollment.id, (entry) => ({
+            ...entry,
+            inFlight: null,
+            ...(inFlight.sentAt === null && { lastContinuedTurnKey: null })
+        }));
     }
 
     /**
-  Revoke an enrollment after the bridge reports its page gone. Its dispatch is
-  settled first, as required by the enrollment store.
-  */
-    function revokeClosedTabEnrollment(enrollment: BrowserTabEnrollment): void {
+    Preserve the authenticated enrollment and wait when a page really closes.
+    Never reuse its identity as proof of a newly opened page. A submitted but
+    uncertain dispatch must be reconciled before a recovery challenge is sent.
+    */
+    async function recoverClosedTabEnrollment(enrollment: BrowserTabEnrollment): Promise<void> {
         const current = dependencies.enrollments.list().find((entry) => entry.id === enrollment.id);
-        if (!current || current.status === "revoked") return;
+        if (!current || current.status !== "verified") return;
         const settled = settleClosedTabDispatch(current);
         if (!settled) return;
-        // A closed page cannot resume the wait after delegated work settles.
-        // Persist the transport blocker before discarding its enrollment.
-        // Do not replace an ambiguous dispatch's reconciliation requirement.
         const scope = settled.conversationKey && settled.role ? dependencies.resolveScope(settled.conversationKey, settled.role) : null;
-        if (scope && dependencies.enrollments.verifiedFor(scope.conversationKey, scope.role)?.id === settled.id) {
-            const { goal, revision } = dependencies.goals.get(scope);
-            if (goal?.status === "open" && !goal.inFlightDispatch) {
-                const stopped = dependencies.goals.stopForBrowserEvent(scope, {
-                    expectedRevision: revision,
-                    code: "transport_unavailable",
-                    message: "The enrolled ChatGPT tab closed. Re-enroll the conversation and resume the goal.",
-                    now: now()
-                });
-                // A competing revision may have won; retry from durable state
-                // on the next tick instead of orphaning an active goal.
-                if (!stopped.stopped) return;
+        const goal = scope ? dependencies.goals.get(scope).goal : null;
+        const nowIso = new Date(now()).toISOString();
+        const prior = settled.recovery;
+        const closed = dependencies.enrollments.update(settled.id, (entry) => ({
+            ...entry,
+            recovery: {
+                state: "reconnecting",
+                reason: BROWSER_TAB_CLOSED_REASON,
+                since: prior?.since ?? nowIso,
+                attempts: prior?.attempts ?? 0,
+                nextAttemptAt: prior?.nextAttemptAt ?? null,
+                lastError: BROWSER_TAB_CLOSED_REASON,
+                confirmedClosedAt: prior?.confirmedClosedAt ?? nowIso
             }
+        }));
+        if (!closed) return;
+        if (!prior?.confirmedClosedAt) note(closed, "tab_closed", null, BROWSER_TAB_CLOSED_REASON);
+        if (goal?.inFlightDispatch?.status === "ambiguous") {
+            recordGoalLiveness(scope, {
+                waitReason: "transport_ambiguous",
+                waitDetail: "The closed tab has an unsettled submission; reconcile delivery before reopening the conversation.",
+                nextRecoveryAction: "reconcile_delivery"
+            });
+            return;
         }
-        note(settled, "tab_closed", null, BROWSER_TAB_CLOSED_REASON);
-        dependencies.enrollments.revoke(settled.id, BROWSER_TAB_CLOSED_REASON, now());
+        await handleTransientTransportLoss(closed, { kind: "tab_missing", reason: BROWSER_TAB_CLOSED_REASON });
     }
 
     /**
@@ -652,21 +751,28 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
             lastObservedAt: nowIso,
             ...(activity.lastSettlementAt !== undefined && { lastSettlementAt: activity.lastSettlementAt }),
             ...(activity.lastSettlementSummary !== undefined && { lastSettlementSummary: activity.lastSettlementSummary }),
-            ...(activity.busy
+            ...(activity.providerWaitRole
                 ? {
-                      waitReason: activity.requiresHumanInput ? "human_input_or_approval_required" : "active_work_in_progress",
-                      waitDetail: activity.summary ?? "Waiting for prerequisite work to settle.",
-                      nextRecoveryAction: "await_settlement",
+                      waitReason: "provider_resource_wait",
+                      waitDetail: activity.summary ?? `Waiting for delegated role ${activity.providerWaitRole}.`,
+                      nextRecoveryAction: "recheck_router_eligibility",
                       overdue: false
                   }
-                : {
-                      waitReason: isOverdue ? "overdue_recovery" : "turn_ready",
-                      waitDetail: isOverdue
-                          ? "Prerequisites settled; recovering overdue continuation dispatch."
-                          : "Prerequisites settled; dispatching continuation.",
-                      nextRecoveryAction: "dispatch_on_readiness",
-                      overdue: isOverdue
-                  })
+                : activity.busy
+                  ? {
+                        waitReason: activity.requiresHumanInput ? "human_input_or_approval_required" : "active_work_in_progress",
+                        waitDetail: activity.summary ?? "Waiting for prerequisite work to settle.",
+                        nextRecoveryAction: "await_settlement",
+                        overdue: false
+                    }
+                  : {
+                        waitReason: isOverdue ? "overdue_recovery" : "turn_ready",
+                        waitDetail: isOverdue
+                            ? "Prerequisites settled; recovering overdue continuation dispatch."
+                            : "Prerequisites settled; dispatching continuation.",
+                        nextRecoveryAction: "dispatch_on_readiness",
+                        overdue: isOverdue
+                    })
         });
     }
 
@@ -676,19 +782,51 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
         return restored;
     }
 
-    async function continueEnrollment(enrollment: BrowserTabEnrollment): Promise<void> {
-        const { conversationKey, role, conversationIdentity } = enrollment;
-        if (!conversationKey || !role || !conversationIdentity) return;
+    function recordUnqualifiedRecoveryTurn(
+        scope: ChatgptGoalScope | null,
+        goal: ChatgptGoal | null,
+        enrollment: BrowserTabEnrollment,
+        pendingTurnKey: string | null,
+        observed: ChatgptTabLifecycleObservation | null
+    ): void {
+        if (
+            goal?.status === "open" &&
+            enrollment.recoveryTurn?.goalId === goal.id &&
+            enrollment.recoveryTurn.pendingTurnKey === pendingTurnKey &&
+            observed?.lifecycle === "unknown"
+        ) {
+            recordGoalLiveness(scope, {
+                expectedGoalId: goal.id,
+                waitReason: "re_verifying_enrollment",
+                waitDetail: observed.reason,
+                nextRecoveryAction: "await_qualified_recovery_turn"
+            });
+        }
+    }
+
+    async function observeRecoverableEnrollment(enrollment: BrowserTabEnrollment): Promise<{ readonly state: ChatgptTurnState | null } | null> {
         const result = await observe(enrollment);
         if (isChatgptTabGone(result)) {
-            revokeClosedTabEnrollment(enrollment);
-            return;
+            await recoverClosedTabEnrollment(enrollment);
+            return null;
         }
         if (isChatgptTabUnavailable(result)) {
             await handleTransientTransportLoss(enrollment, result);
-            return;
+            return null;
         }
-        const state = result;
+        if (enrollment.recovery?.confirmedClosedAt) {
+            await handleTransientTransportLoss(enrollment, { kind: "tab_missing", reason: BROWSER_TAB_CLOSED_REASON });
+            return null;
+        }
+        return { state: result };
+    }
+
+    async function continueEnrollment(enrollment: BrowserTabEnrollment): Promise<void> {
+        const { conversationKey, role, conversationIdentity } = enrollment;
+        if (!conversationKey || !role || !conversationIdentity) return;
+        const observation = await observeRecoverableEnrollment(enrollment);
+        if (!observation) return;
+        const { state } = observation;
         const activeEnrollment = state && enrollment.recovery ? clearRecovery(enrollment) : enrollment;
         const currentScope = dependencies.resolveScope(conversationKey, role);
         const currentGoal = currentScope ? dependencies.goals.get(currentScope).goal : null;
@@ -696,7 +834,7 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
         const nowMs = now();
         const nowIso = new Date(nowMs).toISOString();
         const pendingTurnKey = unconsumedPendingTurnKey(currentGoal, activeEnrollment);
-        const observed = classifyEnrollmentTurn(state, activeEnrollment, pendingTurnKey, nowMs);
+        const observed = classifyEnrollmentTurn(state, activeEnrollment, currentGoal, pendingTurnKey, nowMs);
         recordObservedTurn(activeEnrollment, state, observed, { goalId: currentGoalId });
         if (activeEnrollment.inFlight) {
             settleInFlight(activeEnrollment, activeEnrollment.inFlight, currentScope, state, observed);
@@ -706,10 +844,13 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
             recordNavigatedAway(currentScope, currentGoal, state, pendingTurnKey, nowMs);
         }
         const ready = continuationReadiness(activeEnrollment, state, observed);
-        if (!ready || !state || !observed) return;
+        if (!ready || !state || !observed) {
+            recordUnqualifiedRecoveryTurn(currentScope, currentGoal, activeEnrollment, pendingTurnKey, observed);
+            return;
+        }
         const { scope, revision, turnKey } = ready;
         const existingLiveness = currentGoal?.liveness ?? null;
-        const pendingSince = pendingSinceFor(existingLiveness, turnKey, nowIso);
+        const pendingSince = pendingSinceFor(existingLiveness, turnKey, nowIso, activeEnrollment.recoveryTurn?.pendingTurnKey);
         // Persist the pending continuation obligation before inspecting activity
         // or yielding, so a restart/reload/navigation never loses it.
         recordGoalLiveness(scope, {
@@ -719,6 +860,10 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
             pendingSince,
             lastObservedAt: new Date(state.observedAt || nowMs).toISOString()
         });
+        if (!hasDurableObligation(scope, revision, activeEnrollment.id, turnKey)) {
+            note(activeEnrollment, "dispatch_refused", observed, "The pending continuation obligation is not durably recorded.");
+            return;
+        }
         const activity = await inspectActivity(scope, conversationIdentity);
         const isOverdue = !activity.busy && nowMs - Date.parse(pendingSince) >= overdueContinuationMs;
         recordActivityLiveness(scope, currentGoalId, activity, isOverdue, nowIso);
@@ -726,7 +871,7 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
             mode: "automatic",
             expectedRevision: revision,
             transportState: "qualified",
-            hasActiveWork: activity.busy,
+            hasActiveWork: activity.busy || activity.providerWaitRole !== undefined,
             requiresHumanInput: activity.requiresHumanInput ?? false,
             ...(activity.summary && { activeWorkSummary: activity.summary }),
             ...(activity.providerBlocker && { observedProviderBlocker: activity.providerBlocker }),
@@ -799,8 +944,8 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
         // Work can be admitted while the turn is being reserved. Keep the
         // settled-turn wait eligible if that happens; never type over it.
         const activity = await inspectActivity(scope, persisted.conversationIdentity!);
-        if (activity.busy || activity.requiresHumanInput || activity.providerBlocker) {
-            release("Workspace work or approval became active before submission.");
+        if (activity.busy || activity.requiresHumanInput || activity.providerWaitRole) {
+            release("Workspace work, approval or required provider availability changed before submission.");
             setInFlight(persisted, null, enrollment.lastContinuedTurnKey);
             note(persisted, "work_active", observed, activity.summary ?? "Workspace work or approval became active before submission.");
             return;
@@ -808,7 +953,7 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
         // Readiness can change between observation and typing: check again.
         const latestResult = await observe(persisted);
         if (isChatgptTabGone(latestResult)) {
-            revokeClosedTabEnrollment(persisted);
+            await recoverClosedTabEnrollment(persisted);
             return;
         }
         if (isChatgptTabUnavailable(latestResult)) {
@@ -838,12 +983,19 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
             note(persisted, "dispatch_refused", recheck, "The goal or enrollment changed before submission.");
             return;
         }
-        let sendResult: BrowserInFlightDispatch["sendResult"];
         const sentAt = new Date(now()).toISOString();
+        // Persist the submission boundary before entering the external send.
+        // A lookup before this boundary cannot acknowledge an unsent claim.
+        const sending = setInFlight(persisted, { ...inFlight, sentAt });
+        if (!sending || sending.status !== "verified") {
+            release("The enrollment changed before the submission boundary.");
+            return;
+        }
+        let sendResult: BrowserInFlightDispatch["sendResult"];
         try {
-            const result = await dependencies.driver.send(persisted, prompt);
+            const result = await dependencies.driver.send(sending, prompt);
             if (isChatgptTabGone(result)) {
-                revokeClosedTabEnrollment(persisted);
+                await recoverClosedTabEnrollment(sending);
                 return;
             }
             sendResult = isChatgptTabUnavailable(result) ? "error" : result ? "acknowledged" : "not_sent";
@@ -935,15 +1087,25 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
         if (enrollment.recovery?.state !== "re_verifying") return;
         const scope = enrollment.conversationKey && enrollment.role ? dependencies.resolveScope(enrollment.conversationKey, enrollment.role) : null;
         const goal = scope ? dependencies.goals.get(scope).goal : null;
-        if (goal && goal.status !== "open") {
-            dependencies.enrollments.revoke(enrollment.id, `Goal is ${goal.status}; recovery cancelled.`, now());
+        if (!goal || goal.status === "completed" || goal.status === "cancelled") {
+            dependencies.enrollments.revoke(enrollment.id, "The original goal is no longer active.", now());
+            return;
+        }
+        if (goal.status !== "open") {
+            note(enrollment, "goal_not_eligible", null, `The goal is ${goal.status}; recovery is suspended.`);
             return;
         }
         if (enrollment.challengeExpiresAt !== null && now() >= Date.parse(enrollment.challengeExpiresAt)) {
-            suspendExhaustedTransport(
-                enrollment,
-                "The original conversation did not confirm its recovered browser tab in time; re-enroll and resume the goal."
-            );
+            const reason =
+                "Recovery challenge confirmation is overdue; awaiting exact late proof or explicit re-enrollment. No challenge will be replayed.";
+            recordGoalLiveness(scope, {
+                expectedGoalId: goal.id,
+                waitReason: "recovery_challenge_overdue",
+                waitDetail: reason,
+                nextRecoveryAction: "await_late_proof_or_reenroll",
+                overdue: true
+            });
+            note(enrollment, "transport_suspended", null, reason);
             return;
         }
         note(enrollment, "challenge_submitted", null, "Waiting for the original conversation to confirm its recovered browser tab.");

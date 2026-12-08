@@ -37,7 +37,7 @@ import { arePathsOverlapping, isPathWithin, resolvePathWithExistingAncestor } fr
 import { autodevRunDirectory } from "@simulatorlife/autodev-runtime/shared/autodev-home";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
-import { gitCommitIdentityEnv } from "@simulatorlife/autodev-runtime/shared/git-commit-identity";
+import { gitCommitIdentityEnvironment } from "@simulatorlife/autodev-runtime/shared/git-commit-identity";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
 import { readProcessStartIdentitySync } from "./command-process-tree.ts";
@@ -1280,7 +1280,7 @@ export function resolveCommandsScope(options: CommandsServerOptions): ResolvedCo
         // made it, exactly as the Runtime's other agent paths do. The provider
         // is not part of a gateway scope, so the identity records the role and
         // reports the provider as unknown.
-        commitIdentityEnv: gitCommitIdentityEnv({ role })
+        commitIdentityEnv: gitCommitIdentityEnvironment({ role })
     };
     const scratchIdentity = commandDirectoryIdentity(scope.scratch, true);
     const cacheIdentity = commandDirectoryIdentity(scope.cache, true);

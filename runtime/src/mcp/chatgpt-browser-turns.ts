@@ -529,7 +529,10 @@ export function createOpenCliChatgptTabDriver(): ChatgptBrowserTabDriver {
                     const daemon = await loadedDaemon();
                     return daemon
                         ? classifyMissingHandle(daemon, "The enrolled tab handle became stale during submission.")
-                        : CHATGPT_TAB_GONE;
+                        : {
+                              kind: "observation_error",
+                              reason: "Browser Bridge health could not be observed during submission; delivery remains uncertain."
+                          };
                 }
                 throw error;
             }

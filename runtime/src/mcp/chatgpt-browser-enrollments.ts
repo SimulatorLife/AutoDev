@@ -38,7 +38,15 @@ import {
 import { z } from "zod";
 
 import { privateRead, privateWrite } from "../shared/private-service-files.ts";
-import { BROWSER_ENROLLMENT_CHALLENGE_PATTERN, chatgptGoalSetInputSchema, foldRequiredChecks, withGoalStoreWriteLock } from "./chatgpt-goals.ts";
+import type { ChatgptTurnState } from "./chatgpt-browser-turns.ts";
+import {
+    BROWSER_ENROLLMENT_CHALLENGE_PATTERN,
+    type ChatgptGoalScope,
+    chatgptGoalSetInputSchema,
+    type ChatgptGoalStore,
+    foldRequiredChecks,
+    withGoalStoreWriteLock
+} from "./chatgpt-goals.ts";
 
 export const BROWSER_ENROLLMENT_CHALLENGE_TTL_MS = 10 * 60_000;
 /**
@@ -82,9 +90,24 @@ const recoverySchema = z.strictObject({
     since: isoSchema,
     attempts: z.number().int().nonnegative(),
     nextAttemptAt: isoSchema.nullable(),
-    lastError: reasonSchema.nullable()
+    lastError: reasonSchema.nullable(),
+    confirmedClosedAt: isoSchema.optional()
 });
 export type BrowserEnrollmentRecovery = z.infer<typeof recoverySchema>;
+
+// The challenge itself is an extra native turn. Link it to the exact goal
+// and previously completed turn before sending, and retain that link when
+// authenticated confirmation clears the transport recovery status.
+const recoveryTurnSchema = z.strictObject({
+    goalId: z.string().uuid(),
+    pendingTurnKey: z.string().min(1).max(400),
+    baselinePromptId: z.string().min(1).max(128),
+    baselineJournal: z.string().uuid(),
+    baselineUserUnitCount: z.number().int().nonnegative(),
+    issuedAt: isoSchema,
+    confirmedPromptId: z.string().min(1).max(128).nullable()
+});
+type RecoveryTurn = z.infer<typeof recoveryTurnSchema>;
 
 /**
 A `/goal` request waiting for its conversation's tab to be verified. The
@@ -159,7 +182,16 @@ const enrollmentFields = {
     inFlight: inFlightSchema.nullable(),
     observation: observationSchema.nullable(),
     activation: activationSchema.nullable().default(null),
-    recovery: recoverySchema.nullable().default(null)
+    recovery: recoverySchema.nullable().default(null),
+    recoveryTurn: recoveryTurnSchema.nullable().optional(),
+    recoveryPreviousBinding: z
+        .strictObject({
+            openCliSession: z.string().regex(/^autodev-goal-[a-f0-9]{12}$/u),
+            contextId: z.string().max(128).nullable(),
+            pageId: z.string().min(1).max(128)
+        })
+        .nullable()
+        .optional()
 };
 
 const pageIdSchema = z.string().min(1).max(128);
@@ -226,9 +258,7 @@ function revokedEnrollment(entry: BrowserTabEnrollment, reason: string, nowIso: 
         revokedReason: reason.slice(0, 240),
         // A revoked candidate can never activate its goal request.
         activation: settledActivation(entry.activation, "failed", reason, nowIso),
-        recovery: entry.recovery
-            ? { ...entry.recovery, state: "suspended", reason: reason.slice(0, 240), nextAttemptAt: null }
-            : null
+        recovery: entry.recovery ? { ...entry.recovery, state: "suspended", reason: reason.slice(0, 240), nextAttemptAt: null } : null
     };
 }
 
@@ -250,6 +280,68 @@ export class BrowserEnrollmentIdentityMismatchError extends Error {
 export const IDENTITY_MISMATCH_REASON =
     "The challenge was presented by a different conversation than the /goal request; the focused tab was not the requesting conversation.";
 
+/**
+Settle an automatic dispatch only from its exact authenticated conversation
+lookup. The random dispatch identity is carried in the continuation prompt;
+the browser's generic new-prompt observation cannot establish attribution.
+The enrollment retains its persisted claim until the coordinator observes
+the settlement, so a crash cannot reopen the submission fence.
+*/
+export function didAcknowledgeBrowserContinuation(
+    enrollments: BrowserEnrollmentStore,
+    goals: ChatgptGoalStore,
+    scope: ChatgptGoalScope,
+    dispatchId: string,
+    now = Date.now()
+): boolean {
+    const enrollment = enrollments.verifiedFor(scope.conversationKey, scope.role);
+    const inFlight = enrollment?.inFlight;
+    if (!inFlight || inFlight.dispatchId !== dispatchId || inFlight.sentAt === null || inFlight.sendResult === "not_sent") return false;
+    const { goal, revision } = goals.get(scope);
+    const attempt = goal?.inFlightDispatch;
+    if (
+        goal?.status !== "open" ||
+        attempt?.mode !== "automatic" ||
+        (attempt.status !== "claimed" && (attempt.status !== "ambiguous" || attempt.lateReceiptEligible !== true)) ||
+        attempt.dispatchId !== dispatchId ||
+        attempt.revision !== revision ||
+        inFlight.revision !== revision
+    )
+        return false;
+    return goals.settleContinuationDispatch(scope, {
+        dispatchId,
+        outcome: "acknowledged",
+        settlementToken: inFlight.settlementToken,
+        deliveryEvidence: "authenticated_lookup",
+        reason: "The authenticated enrolled conversation retrieved this exact continuation.",
+        now
+    }).settled;
+}
+
+function recoveryChallengePromptId(target: BrowserTabEnrollment, state: ChatgptTurnState | undefined, now: number): string | null {
+    const link = target.recoveryTurn;
+    if (!link || !state || state.host !== "chatgpt.com" || state.conversationId !== target.browserConversationId) return null;
+    const issuedAt = Date.parse(link.issuedAt);
+    const { journal } = state;
+    if (
+        state.observedAt < issuedAt ||
+        now - state.observedAt > 15_000 ||
+        state.observedAt > now ||
+        journal.instanceId !== link.baselineJournal ||
+        state.userUnitCount !== link.baselineUserUnitCount + 1 ||
+        state.lastUserPromptId === null ||
+        state.lastUserPromptId === link.baselinePromptId ||
+        journal.generationStartedAt === null ||
+        journal.generationStartedAt < issuedAt ||
+        (journal.humanSubmitAt !== null && journal.humanSubmitAt >= issuedAt)
+    )
+        return null;
+    // The authenticated one-use challenge proves which conversation called
+    // us; the single intervening prompt in the pinned journal links it to a
+    // native turn. Never infer completion here: wait for its final response.
+    return state.lastUserPromptId;
+}
+
 export interface BrowserEnrollmentStore {
     list(): readonly BrowserTabEnrollment[];
     begin(input: {
@@ -269,6 +361,8 @@ export interface BrowserEnrollmentStore {
             readonly conversationKey: string;
             readonly role: string;
             readonly conversationIdentity: string;
+            readonly recoveryObservation?: ChatgptTurnState;
+            readonly recoveryGoalId?: string;
             readonly now?: number;
         }
     ): BrowserTabEnrollment | null;
@@ -311,6 +405,7 @@ export interface BrowserEnrollmentStore {
             readonly contextId: string | null;
             readonly pageId: string;
             readonly reason: string;
+            readonly recoveryTurn?: Omit<RecoveryTurn, "issuedAt" | "confirmedPromptId">;
         },
         now?: number
     ): { readonly enrollment: LiveBrowserTabEnrollment; readonly challenge: string } | null;
@@ -475,7 +570,7 @@ export function createBrowserEnrollmentStore(directory: string, options: Browser
             return { enrollment, challenge };
         },
 
-        confirm(challenge, { conversationKey, role, conversationIdentity, now = Date.now() }) {
+        confirm(challenge, { conversationKey, role, conversationIdentity, recoveryObservation, recoveryGoalId, now = Date.now() }) {
             if (!BROWSER_ENROLLMENT_CHALLENGE_PATTERN.test(challenge)) return null;
             const nowIso = new Date(now).toISOString();
             return withGoalStoreWriteLock(root, () => {
@@ -484,19 +579,33 @@ export function createBrowserEnrollmentStore(directory: string, options: Browser
                     (entry) => entry.status === "challenging" && entry.challengeDigest !== null && isDigestMatch(entry.challengeDigest, challenge)
                 );
                 if (!target || target.status !== "challenging") return null;
-                if (!target.challengeExpiresAt || Date.parse(target.challengeExpiresAt) <= now) {
-                    write(
-                        current.map((entry) =>
-                            entry.id === target.id ? revokedEnrollment(entry, "The enrollment challenge expired before confirmation.", nowIso) : entry
-                        )
-                    );
-                    return null;
+                const isRecovery = target.recovery?.state === "re_verifying";
+                const isExpired = !target.challengeExpiresAt || Date.parse(target.challengeExpiresAt) <= now;
+                const confirmedPromptId = recoveryChallengePromptId(target, recoveryObservation, now);
+                if (isExpired) {
+                    // Recovery expiry is an observation deadline, not proof
+                    // of non-delivery. Accept late proof only for the exact
+                    // original live goal and linked native challenge prompt.
+                    if (isRecovery) {
+                        if (!confirmedPromptId || !recoveryGoalId || target.recoveryTurn?.goalId !== recoveryGoalId) return null;
+                    } else {
+                        write(
+                            current.map((entry) =>
+                                entry.id === target.id
+                                    ? revokedEnrollment(entry, "The enrollment challenge expired before confirmation.", nowIso)
+                                    : entry
+                            )
+                        );
+                        return null;
+                    }
                 }
                 const { activation } = target;
                 const expectedKey = activation?.conversationKey ?? target.conversationKey;
                 const expectedRole = activation?.role ?? target.role;
                 if (expectedKey !== null && expectedRole !== null && (expectedKey !== conversationKey || expectedRole !== role)) {
-                    write(current.map((entry) => (entry.id === target.id ? revokedEnrollment(entry, IDENTITY_MISMATCH_REASON, nowIso) : entry)));
+                    if (!isRecovery) {
+                        write(current.map((entry) => (entry.id === target.id ? revokedEnrollment(entry, IDENTITY_MISMATCH_REASON, nowIso) : entry)));
+                    }
                     throw new BrowserEnrollmentIdentityMismatchError();
                 }
                 const replacement = current.find(
@@ -515,7 +624,14 @@ export function createBrowserEnrollmentStore(directory: string, options: Browser
                     role,
                     conversationIdentity,
                     verifiedAt: nowIso,
-                    recovery: null
+                    recovery: null,
+                    recoveryPreviousBinding: null,
+                    ...(target.recoveryTurn && {
+                        recoveryTurn: {
+                            ...target.recoveryTurn,
+                            confirmedPromptId
+                        }
+                    })
                 };
                 write(
                     current.map((entry) => {
@@ -665,11 +781,18 @@ export function createBrowserEnrollmentStore(directory: string, options: Browser
                 const entry = current.find((candidate) => candidate.id === id);
                 if (entry?.status !== "challenging") return null;
                 if (entry.recovery?.state === "re_verifying") {
+                    // A definite refusal does not verify the new page.
+                    // Restore the previously verified binding for another
+                    // bounded recovery attempt, never promote the candidate.
+                    if (!entry.recoveryPreviousBinding) return null;
                     const reverted: BrowserTabEnrollment = {
                         ...entry,
+                        ...entry.recoveryPreviousBinding,
                         status: "verified",
+                        recoveryPreviousBinding: null,
                         challengeDigest: null,
                         challengeExpiresAt: null,
+                        recoveryTurn: null,
                         recovery: {
                             ...entry.recovery,
                             state: "reconnecting",
@@ -706,13 +829,16 @@ export function createBrowserEnrollmentStore(directory: string, options: Browser
                     pageId: rebind.pageId,
                     challengeDigest: digest(challenge),
                     challengeExpiresAt: new Date(now + BROWSER_ENROLLMENT_CHALLENGE_TTL_MS).toISOString(),
+                    recoveryTurn: rebind.recoveryTurn ? { ...rebind.recoveryTurn, issuedAt: nowIso, confirmedPromptId: null } : null,
+                    recoveryPreviousBinding: { openCliSession: entry.openCliSession, contextId: entry.contextId, pageId: entry.pageId },
                     recovery: {
                         state: "re_verifying",
                         reason: rebind.reason.slice(0, 240),
                         since: entry.recovery?.since ?? nowIso,
                         attempts: (entry.recovery?.attempts ?? 0) + 1,
                         nextAttemptAt: null,
-                        lastError: null
+                        lastError: null,
+                        ...(entry.recovery?.confirmedClosedAt && { confirmedClosedAt: entry.recovery.confirmedClosedAt })
                     }
                 }) as LiveBrowserTabEnrollment;
                 write(current.map((candidate) => (candidate.id === id ? updated : candidate)));

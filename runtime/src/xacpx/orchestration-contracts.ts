@@ -92,6 +92,10 @@ export const xacpxGroupRecordSchema = z
 export type XacpxGroupRecord = Readonly<z.infer<typeof xacpxGroupRecordSchema>>;
 
 export const xacpxScopeActivitySchema = z.enum(["idle", "busy", "approval_required", "unavailable"]);
+export const xacpxScopeProviderReadinessSchema = z.strictObject({
+    activity: xacpxScopeActivitySchema,
+    providerReady: z.boolean()
+});
 
 export const xacpxPeerRequestStatusSchema = z.enum(["needs_confirmation", "running", "completed", "failed", "delivered", "cancelled"]);
 export type XacpxPeerRequestStatus = z.infer<typeof xacpxPeerRequestStatusSchema>;

@@ -14,7 +14,8 @@ import {
 import {
     BROWSER_ENROLLMENT_CHALLENGE_TTL_MS,
     type BrowserEnrollmentStore,
-    createBrowserEnrollmentStore
+    createBrowserEnrollmentStore,
+    didAcknowledgeBrowserContinuation
 } from "../src/mcp/chatgpt-browser-enrollments.ts";
 import {
     CHATGPT_TAB_GONE,
@@ -415,7 +416,15 @@ function harness() {
     /**
   The page after ChatGPT accepted `prompt` and finished its next turn.
   */
+    const acknowledge = (scope: ChatgptGoalScope, dispatchId = goals.get(scope).goal?.inFlightDispatch?.dispatchId) => {
+        assert.ok(dispatchId);
+        return didAcknowledgeBrowserContinuation(enrollments, goals, scope, dispatchId, clock.now);
+    };
     const completeTurn = (entry: FakeTab, prompt: string) => {
+        const scope = entry.state.conversationId === BROWSER_A ? SCOPE_A : SCOPE_B;
+        if (goals.get(scope).goal?.inFlightDispatch?.status === "claimed" && prompt !== entry.state.lastUserPromptId) {
+            assert.equal(acknowledge(scope), true);
+        }
         const generations = entry.state.journal.generations + 1;
         entry.state = turnState({
             conversationId: entry.state.conversationId,
@@ -442,6 +451,7 @@ function harness() {
         coordinator,
         addTab,
         completeTurn,
+        acknowledge,
         queuedActivity,
         setActivity: (next: WorkspaceScopeActivity) => {
             activity = next;
@@ -473,11 +483,18 @@ test("a completed turn receives exactly one continuation, delivery is observed a
     tab.state = { ...tab.state, lastUserPromptId: "prompt-2", generating: true, journal: { ...tab.state.journal, generating: true } };
     h.clock.now += 3000;
     await coordinator.tick();
+    assert.equal(h.goals.get(SCOPE_A).goal?.inFlightDispatch?.status, "claimed");
+    assert.equal(h.goals.get(SCOPE_A).goal?.observedUsage.continuationsDispatched, 0);
+    assert.equal(h.acknowledge(SCOPE_B, attempt.dispatchId), false);
+    assert.equal(h.acknowledge(SCOPE_A, "00000000-0000-4000-8000-000000000000"), false);
+    assert.equal(h.acknowledge(SCOPE_A), true);
+    assert.equal(h.acknowledge(SCOPE_A, attempt.dispatchId), false);
+    await coordinator.tick();
     const settled = h.goals.get(SCOPE_A).goal;
     assert.equal(settled?.inFlightDispatch, null);
     assert.partialDeepStrictEqual(settled?.recentDispatches.at(-1), {
         status: "acknowledged",
-        deliveryEvidence: "observed_turn",
+        deliveryEvidence: "authenticated_lookup",
         mode: "automatic"
     });
     assert.equal(settled?.observedUsage.continuationsDispatched, 1);
@@ -501,6 +518,121 @@ test("a completed turn receives exactly one continuation, delivery is observed a
         status: "paused",
         stopReason: { code: "budget_continuations_exhausted" }
     });
+});
+
+test("continuation admission waits until the pending obligation is durably written", async () => {
+    const h = harness();
+    using _root = h.root;
+    setGoal(h.goals, SCOPE_A);
+    const tab = h.addTab("autodev-goal-00000000000a", BROWSER_A);
+    verify(h.enrollments, BROWSER_A, SCOPE_A, "autodev-goal-00000000000a");
+    const record = h.goals.recordLiveness.bind(h.goals);
+    h.goals.recordLiveness = () => {
+        throw new Error("Injected pending-obligation persistence failure");
+    };
+    await h.coordinator().tick();
+    assert.equal(tab.sent.length, 0);
+    assert.equal(h.metadata.length, 0);
+    assert.equal(h.goals.get(SCOPE_A).goal?.inFlightDispatch, null);
+    assert.equal(h.goals.get(SCOPE_A).goal?.observedUsage.continuationsDispatched, 0);
+
+    h.goals.recordLiveness = record;
+    await h.coordinator().tick();
+    assert.equal(tab.sent.length, 1);
+    assert.ok(h.goals.get(SCOPE_A).goal?.liveness?.pendingTurnKey);
+    assert.equal(h.acknowledge(SCOPE_A), true);
+    await h.coordinator().tick();
+    assert.equal(tab.sent.length, 1);
+    assert.equal(h.goals.get(SCOPE_A).goal?.observedUsage.continuationsDispatched, 1);
+});
+
+test("provider-dependent continuation waits across restart and recovers exactly once", async () => {
+    const h = harness();
+    using _root = h.root;
+    setGoal(h.goals, SCOPE_A);
+    const goal = h.goals.get(SCOPE_A).goal!;
+    const { revision } = h.goals.update(SCOPE_A, {
+        expectedRevision: 1,
+        idempotencyKey: "provider-required-browser-wait",
+        providerWaitRole: "worker"
+    });
+    const tab = h.addTab("autodev-goal-00000000000a", BROWSER_A);
+    verify(h.enrollments, BROWSER_A, SCOPE_A, "autodev-goal-00000000000a");
+    h.setActivity({ busy: false, providerWaitRole: "worker", summary: "Required role is temporarily unavailable." });
+    await h.coordinator().tick();
+    const pending = h.goals.get(SCOPE_A).goal?.liveness;
+    assert.equal(pending?.waitReason, "provider_resource_wait");
+    assert.ok(pending.pendingTurnKey);
+    assert.equal(tab.sent.length, 0);
+    assert.equal(h.goals.get(SCOPE_A).goal?.observedUsage.continuationsDispatched, 0);
+
+    const restarted = h.coordinator();
+    h.clock.now += 30_000;
+    tab.state = { ...tab.state, observedAt: h.clock.now };
+    await restarted.tick();
+    assert.equal(tab.sent.length, 0);
+    assert.equal(h.goals.get(SCOPE_A).goal?.liveness?.pendingSince, pending.pendingSince);
+
+    assert.equal(
+        h.goals.recordProviderWaitObservation(SCOPE_A, {
+            expectedGoalId: goal.id,
+            expectedRevision: revision,
+            role: "worker",
+            state: "available",
+            now: h.clock.now
+        }),
+        true
+    );
+    h.setActivity({ busy: false });
+    await restarted.tick();
+    assert.equal(tab.sent.length, 1);
+    assert.equal(h.goals.get(SCOPE_A).goal?.observedUsage.continuationsDispatched, 0);
+    assert.equal(h.acknowledge(SCOPE_A), true);
+    await restarted.tick();
+    assert.equal(tab.sent.length, 1);
+    assert.equal(h.goals.get(SCOPE_A).goal?.observedUsage.continuationsDispatched, 1);
+    assert.equal(h.goals.get(SCOPE_A).goal?.providerWait, null);
+});
+
+test("a historical delegated provider allocation failure allows the native parent to continue after restart", async () => {
+    const h = harness();
+    using _root = h.root;
+    setGoal(h.goals, SCOPE_A);
+    const tab = h.addTab("autodev-goal-00000000000a", BROWSER_A);
+    verify(h.enrollments, BROWSER_A, SCOPE_A, "autodev-goal-00000000000a");
+    const initial = h.goals.get(SCOPE_A);
+    assert.ok(initial.goal);
+    h.setActivity({ busy: true, summary: "Delegated task running" });
+    await h.coordinator().tick();
+    assert.equal(tab.sent.length, 0);
+    h.clock.now += 1000;
+    const observedAt = new Date(h.clock.now).toISOString();
+    h.setActivity({
+        busy: false,
+        providerBlocker: {
+            goalId: initial.goal.id,
+            startedAt: initial.goal.createdAt,
+            observedAt,
+            limitReached: true
+        }
+    });
+    const restarted = h.coordinator();
+    await restarted.tick();
+    assert.equal(tab.sent.length, 1);
+    assert.partialDeepStrictEqual(h.goals.get(SCOPE_A).goal, {
+        status: "open",
+        stopReason: null,
+        lastProviderBlockerAt: observedAt,
+        observedUsage: { continuationsDispatched: 0 }
+    });
+    await restarted.tick();
+    assert.equal(tab.sent.length, 1);
+    tab.state = { ...tab.state, lastUserPromptId: "prompt-2", generating: true, journal: { ...tab.state.journal, generating: true } };
+    h.clock.now += 3000;
+    assert.equal(h.acknowledge(SCOPE_A), true);
+    await restarted.tick();
+    assert.equal(h.goals.get(SCOPE_A).goal?.observedUsage.continuationsDispatched, 1);
+    assert.equal(h.goals.get(SCOPE_A).goal?.status, "open");
 });
 
 test("human drafts, active work and unavailable bindings hold the continuation without spending budget", async () => {
@@ -660,9 +792,11 @@ test("a new prompt after a human submit is never acknowledged as the continuatio
     assert.equal(goal?.inFlightDispatch?.status, "ambiguous");
     assert.equal(h.decisions.at(-1), "delivery_ambiguous");
     assert.equal(tab.sent.length, 1);
+    assert.equal(h.acknowledge(SCOPE_A, goal!.inFlightDispatch!.dispatchId), false);
+    assert.equal(h.goals.get(SCOPE_A).goal?.observedUsage.continuationsDispatched, 0);
 });
 
-test("a closed tab revokes its enrollment once; an unreachable bridge does not", async () => {
+test("confirmed closure retains the original enrollment and recovers only after re-verification", async () => {
     const h = harness();
     using _root = h.root;
     setGoal(h.goals, SCOPE_A);
@@ -679,21 +813,34 @@ test("a closed tab revokes its enrollment once; an unreachable bridge does not",
     tab.closed = true;
     await coordinator.tick();
     await coordinator.tick();
-    const revoked = h.enrollments.list().find((entry) => entry.id === id);
-    assert.partialDeepStrictEqual(revoked, {
-        status: "revoked",
-        revokedReason: BROWSER_TAB_CLOSED_REASON,
-        observation: { decision: "tab_closed", lifecycle: null, reason: BROWSER_TAB_CLOSED_REASON }
+    const retained = h.enrollments.list().find((entry) => entry.id === id);
+    assert.partialDeepStrictEqual(retained, {
+        status: "verified",
+        revokedReason: null,
+        recovery: { confirmedClosedAt: new Date(h.clock.now).toISOString() }
     });
-    assert.deepEqual(h.decisions, ["transport_recovering", "tab_closed"]);
-    assert.partialDeepStrictEqual(h.goals.get(SCOPE_A).goal, {
-        status: "blocked",
-        stopReason: { code: "transport_unavailable" }
-    });
+    assert.ok(h.decisions.includes("tab_closed"));
+    assert.equal(h.goals.get(SCOPE_A).goal?.status, "open");
+    assert.equal(h.goals.get(SCOPE_A).goal?.observedUsage.continuationsDispatched, 0);
     assert.deepEqual(tab.sent, []);
+
+    h.clock.now += 30_000;
+    const reopened = h.addTab("reopened-original", BROWSER_A);
+    reopened.state = { ...reopened.state, observedAt: h.clock.now };
+    // A reused page identifier after confirmed closure is not proof of identity.
+    tab.reboundTab = { tab: reopened, pageId: retained!.pageId! };
+    const restarted = h.coordinator();
+    await restarted.tick();
+    assert.equal(reopened.sent.length, 1);
+    assert.match(reopened.sent[0]!, /\[AutoDev browser enrollment\]/u);
+    assert.equal(h.enrollments.list().find((entry) => entry.id === id)?.status, "challenging");
+    assert.equal(h.goals.get(SCOPE_A).goal?.observedUsage.continuationsDispatched, 0);
+    await restarted.tick();
+    assert.equal(reopened.sent.length, 1);
+    assert.equal(h.goals.get(SCOPE_A).goal?.status, "open");
 });
 
-test("a tab closed before delivery was observed settles its dispatch ambiguous, then revokes", async () => {
+test("a tab closed before delivery was observed fences recovery until delivery is reconciled", async () => {
     const h = harness();
     using _root = h.root;
     setGoal(h.goals, SCOPE_A);
@@ -710,15 +857,22 @@ test("a tab closed before delivery was observed settles its dispatch ambiguous, 
     assert.partialDeepStrictEqual(
         h.enrollments.list().find((entry) => entry.id === id),
         {
-            status: "revoked",
+            status: "verified",
             inFlight: null,
-            revokedReason: BROWSER_TAB_CLOSED_REASON
+            revokedReason: null,
+            recovery: { confirmedClosedAt: new Date(h.clock.now).toISOString() }
         }
     );
     assert.deepEqual(h.decisions.slice(-2), ["delivery_ambiguous", "tab_closed"]);
+    const reopened = h.addTab("reopened-ambiguous", BROWSER_A);
+    tab.reboundTab = { tab: reopened, pageId: "REOPENED-PAGE" };
+    h.clock.now += 30_000;
+    await h.coordinator().tick();
+    assert.deepEqual(reopened.sent, []);
+    assert.equal(h.goals.get(SCOPE_A).goal?.observedUsage.continuationsDispatched, 0);
 });
 
-test("a tab gone result during send settles the dispatch before revoking", async () => {
+test("a tab gone result during send fences the uncertain dispatch before recovery", async () => {
     const h = harness();
     using _root = h.root;
     setGoal(h.goals, SCOPE_A);
@@ -733,9 +887,10 @@ test("a tab gone result during send settles the dispatch before revoking", async
     assert.partialDeepStrictEqual(
         h.enrollments.list().find((entry) => entry.id === id),
         {
-            status: "revoked",
+            status: "verified",
             inFlight: null,
-            revokedReason: BROWSER_TAB_CLOSED_REASON,
+            revokedReason: null,
+            recovery: { confirmedClosedAt: new Date(h.clock.now).toISOString() },
             observation: { decision: "tab_closed", reason: BROWSER_TAB_CLOSED_REASON }
         }
     );
@@ -772,6 +927,48 @@ test("a submission the composer refused is released without charging the budget"
     }
 });
 
+test("an uncorrelated new prompt after reload is never credited as delivery", async () => {
+    const h = harness();
+    using _root = h.root;
+    setGoal(h.goals, SCOPE_A);
+    const tab = h.addTab("autodev-goal-00000000000a", BROWSER_A);
+    verify(h.enrollments, BROWSER_A, SCOPE_A, "autodev-goal-00000000000a");
+    await h.coordinator().tick();
+    const attempt = h.goals.get(SCOPE_A).goal?.inFlightDispatch;
+    assert.ok(attempt);
+    tab.state = turnState({
+        lastUserPromptId: "unattributed-prompt",
+        observedAt: h.clock.now,
+        journal: {
+            instanceId: "00000000-0000-4000-8000-0000000000b2",
+            generations: 0,
+            generationStartedAt: null,
+            generationEndedAt: null
+        }
+    });
+    const restarted = h.coordinator();
+    await restarted.tick();
+    assert.equal(tab.sent.length, 1);
+    assert.equal(h.goals.get(SCOPE_A).goal?.inFlightDispatch?.status, "claimed");
+    assert.equal(h.goals.get(SCOPE_A).goal?.observedUsage.continuationsDispatched, 0);
+    h.clock.now += BROWSER_DELIVERY_WINDOW_MS;
+    await restarted.tick();
+    assert.equal(h.goals.get(SCOPE_A).goal?.inFlightDispatch?.status, "ambiguous");
+    assert.equal(h.goals.get(SCOPE_A).goal?.observedUsage.continuationsDispatched, 0);
+    // A timeout alone cannot spend a turn or reopen the send fence.
+    await restarted.tick();
+    assert.equal(tab.sent.length, 1);
+    assert.equal(h.acknowledge(SCOPE_B, attempt.dispatchId), false);
+    // A late exact receipt can reconcile the original attempt without
+    // resubmission, even when the page's journal has been lost.
+    assert.equal(h.acknowledge(SCOPE_A, attempt.dispatchId), true);
+    assert.equal(h.acknowledge(SCOPE_A, attempt.dispatchId), false);
+    assert.equal(h.goals.get(SCOPE_A).goal?.observedUsage.continuationsDispatched, 1);
+    await restarted.tick();
+    assert.equal(tab.sent.length, 1);
+    assert.equal(h.goals.get(SCOPE_A).goal?.inFlightDispatch, null);
+});
+
 test("a restarted coordinator settles the persisted submission without resending", async () => {
     const h = harness();
     using _root = h.root;
@@ -782,7 +979,9 @@ test("a restarted coordinator settles the persisted submission without resending
     assert.equal(tab.sent.length, 1);
     assert.ok(h.enrollments.list()[0]?.inFlight?.settlementToken);
 
-    // The page reloaded (new journal) and shows the accepted prompt.
+    // The authenticated conversation retrieved its dispatch, then the page
+    // reloaded before the coordinator observed the durable settlement.
+    assert.equal(h.acknowledge(SCOPE_A), true);
     tab.state = turnState({
         lastUserPromptId: "prompt-2",
         observedAt: h.clock.now,
@@ -793,7 +992,7 @@ test("a restarted coordinator settles the persisted submission without resending
     assert.equal(tab.sent.length, 1);
     assert.partialDeepStrictEqual(h.goals.get(SCOPE_A).goal?.recentDispatches.at(-1), {
         status: "acknowledged",
-        deliveryEvidence: "observed_turn"
+        deliveryEvidence: "authenticated_lookup"
     });
     // After a reload the last turn's outcome is unknown: no continuation until
     // a new turn is observed.
@@ -982,22 +1181,201 @@ test("transient bridge disconnect and stale tab handle recover automatically via
     const challenge = /"enrollmentChallenge":"([A-Za-z0-9_-]{32})"/u.exec(reopenedTab.sent[0] ?? "")?.[1];
     assert.ok(challenge);
 
-    // Original conversation confirms the challenge; enrollment is restored, budgets preserved, continuation dispatches!
+    const pending = h.goals.get(SCOPE_A).goal?.liveness;
+    assert.ok(pending?.pendingTurnKey);
+    assert.equal(challenging.recoveryTurn?.pendingTurnKey, pending.pendingTurnKey);
+    // The exact one-use challenge is presented while its own new prompt
+    // is active. Confirmation alone cannot establish a completed turn.
+    h.clock.now += 1000;
+    reopenedTab.state = {
+        ...reopenedTab.state,
+        userUnitCount: reopenedTab.state.userUnitCount + 1,
+        lastUserPromptId: "recovery-challenge-prompt",
+        lastAssistantFinal: false,
+        generating: true,
+        observedAt: h.clock.now,
+        journal: {
+            ...reopenedTab.state.journal,
+            generating: true,
+            generations: 1,
+            generationStartedAt: h.clock.now
+        }
+    };
     const confirmed = h.enrollments.confirm(challenge, {
         conversationKey: SCOPE_A.conversationKey,
         role: SCOPE_A.role,
         conversationIdentity: `raw-${SCOPE_A.session}`,
-        now: h.clock.now + 1000
+        recoveryObservation: reopenedTab.state,
+        now: h.clock.now
     });
     assert.equal(confirmed?.status, "verified");
     assert.equal(confirmed?.recovery, null);
+    assert.equal(confirmed?.recoveryTurn?.confirmedPromptId, "recovery-challenge-prompt");
     assert.equal(h.goals.get(SCOPE_A).goal?.observedUsage.continuationsDispatched, 1);
 
-    h.clock.now += 10_000;
-    reopenedTab.state = { ...reopenedTab.state, observedAt: h.clock.now };
-    await coordinator.tick();
+    const restarted = h.coordinator();
+    await restarted.tick();
+    assert.equal(reopenedTab.sent.length, 1);
+    assert.equal(h.goals.get(SCOPE_A).goal?.liveness?.pendingTurnKey, pending.pendingTurnKey);
+
+    // Finish the authenticated challenge's native turn. Neither the
+    // challenge nor the recovery wait spends a continuation iteration.
+    h.clock.now += 20_000;
+    reopenedTab.state = {
+        ...reopenedTab.state,
+        generating: false,
+        lastRole: "assistant",
+        lastAssistantFinal: true,
+        observedAt: h.clock.now,
+        journal: {
+            ...reopenedTab.state.journal,
+            generating: false,
+            generationEndedAt: h.clock.now - 10_000,
+            lastMutationAt: h.clock.now - 10_000
+        }
+    };
+    await restarted.tick();
     assert.equal(reopenedTab.sent.length, 2);
     assert.equal(h.goals.get(SCOPE_A).goal?.inFlightDispatch?.mode, "automatic");
+    assert.equal(h.goals.get(SCOPE_A).goal?.liveness?.pendingSince, pending.pendingSince);
+    assert.equal(h.goals.get(SCOPE_A).goal?.observedUsage.continuationsDispatched, 1);
+    await restarted.tick();
+    assert.equal(reopenedTab.sent.length, 2);
+});
+
+test("a refused recovery challenge restores the original verified page rather than trusting the replacement", () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-tab-recovery-refused-"));
+    const store = createBrowserEnrollmentStore(root.path);
+    const original = verify(store, BROWSER_A, SCOPE_A, "autodev-goal-00000000000a");
+    const issued = store.beginRecoveryChallenge(original.id, {
+        openCliSession: "autodev-goal-00000000000b",
+        contextId: null,
+        pageId: "UNVERIFIED-PAGE",
+        reason: "Rebind"
+    });
+    assert.ok(issued);
+    assert.equal(store.verifiedFor(SCOPE_A.conversationKey, SCOPE_A.role), null);
+    // The exact previous binding is persisted, including across restart.
+    const restarted = createBrowserEnrollmentStore(root.path);
+    const restored = restarted.withdrawChallenge(original.id);
+    assert.equal(restored?.status, "verified");
+    assert.equal(restored?.pageId, original.pageId);
+    assert.equal(restored?.openCliSession, original.openCliSession);
+    assert.equal(
+        restarted.confirm(issued.challenge, {
+            conversationKey: SCOPE_A.conversationKey,
+            role: SCOPE_A.role,
+            conversationIdentity: "raw-session-alpha"
+        }),
+        null
+    );
+});
+
+test("an authenticated recovery challenge cannot link an unrelated or unobserved prompt", () => {
+    for (const observation of [
+        undefined,
+        turnState({ lastUserPromptId: "baseline", observedAt: T0 + 1000 }),
+        turnState({ lastUserPromptId: "new-prompt", userUnitCount: 4, observedAt: T0 + 1000 }),
+        turnState({
+            lastUserPromptId: "new-prompt",
+            userUnitCount: 3,
+            observedAt: T0 + 1000,
+            journal: { generationStartedAt: T0, humanSubmitAt: T0 }
+        }),
+        turnState({ lastUserPromptId: "new-prompt", userUnitCount: 3, observedAt: T0 + 1000, journal: { generationStartedAt: null } })
+    ]) {
+        using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-tab-recovery-proof-"));
+        const store = createBrowserEnrollmentStore(root.path);
+        const original = verify(store, BROWSER_A, SCOPE_A, "autodev-goal-00000000000a");
+        const issued = store.beginRecoveryChallenge(
+            original.id,
+            {
+                openCliSession: "autodev-goal-00000000000b",
+                contextId: null,
+                pageId: "REPLACEMENT-PAGE",
+                reason: "Rebind",
+                recoveryTurn: {
+                    goalId: "00000000-0000-4000-8000-000000000001",
+                    pendingTurnKey: JOURNAL + ":1:baseline",
+                    baselinePromptId: "baseline",
+                    baselineJournal: JOURNAL,
+                    baselineUserUnitCount: 2
+                }
+            },
+            T0
+        );
+        assert.ok(issued);
+        const verified = store.confirm(issued.challenge, {
+            conversationKey: SCOPE_A.conversationKey,
+            role: SCOPE_A.role,
+            conversationIdentity: "raw-session-alpha",
+            ...(observation && { recoveryObservation: observation }),
+            now: T0 + 1000
+        });
+        assert.equal(verified?.status, "verified");
+        assert.equal(verified?.recoveryTurn?.confirmedPromptId, null);
+    }
+});
+
+test("expired recovery challenge retains its fence and accepts only exact late proof for the original goal", async () => {
+    const h = harness();
+    using _root = h.root;
+    setGoal(h.goals, SCOPE_A);
+    const tab = h.addTab("autodev-goal-00000000000a", BROWSER_A);
+    const original = verify(h.enrollments, BROWSER_A, SCOPE_A, "autodev-goal-00000000000a");
+    const goal = h.goals.get(SCOPE_A).goal!;
+    h.setActivity({ busy: true });
+    await h.coordinator().tick();
+    const pending = h.goals.get(SCOPE_A).goal?.liveness?.pendingTurnKey;
+    assert.ok(pending);
+    tab.unavailable = { kind: "tab_missing", reason: "Lost tab binding" };
+    const reopened = h.addTab("recovery-expiry", BROWSER_A);
+    reopened.state = { ...reopened.state, observedAt: h.clock.now };
+    tab.reboundTab = { tab: reopened, pageId: "RECOVERY-EXPIRY" };
+    await h.coordinator().tick();
+    assert.equal(reopened.sent.length, 1);
+    const challenge = /"enrollmentChallenge":"([^"]+)"/u.exec(reopened.sent[0]!)?.[1];
+    assert.ok(challenge);
+    const linked = h.enrollments.list().find((entry) => entry.id === original.id);
+    assert.ok(linked?.recoveryTurn && linked.challengeExpiresAt);
+    h.clock.now = Date.parse(linked.challengeExpiresAt) + 1000;
+    const restarted = h.coordinator();
+    await restarted.tick();
+    assert.equal(h.goals.get(SCOPE_A).goal?.status, "open");
+    assert.equal(h.goals.get(SCOPE_A).goal?.liveness?.waitReason, "recovery_challenge_overdue");
+    assert.equal(reopened.sent.length, 1);
+    const confirmation = {
+        conversationKey: SCOPE_A.conversationKey,
+        role: SCOPE_A.role,
+        conversationIdentity: `raw-${SCOPE_A.session}`,
+        recoveryGoalId: goal.id,
+        now: h.clock.now
+    };
+    assert.equal(h.enrollments.confirm(challenge, confirmation), null);
+    const link = linked.recoveryTurn;
+    reopened.state = {
+        ...reopened.state,
+        lastUserPromptId: "late-recovery-prompt",
+        userUnitCount: link.baselineUserUnitCount + 1,
+        generating: true,
+        lastAssistantFinal: false,
+        observedAt: h.clock.now,
+        journal: { ...reopened.state.journal, generationStartedAt: Date.parse(link.issuedAt), generating: true }
+    };
+    assert.equal(
+        h.enrollments.confirm(challenge, {
+            ...confirmation,
+            recoveryGoalId: "00000000-0000-4000-8000-000000000001",
+            recoveryObservation: reopened.state
+        }),
+        null
+    );
+    const accepted = h.enrollments.confirm(challenge, { ...confirmation, recoveryObservation: reopened.state });
+    assert.equal(accepted?.status, "verified");
+    assert.equal(accepted?.recoveryTurn?.confirmedPromptId, "late-recovery-prompt");
+    await restarted.tick();
+    assert.equal(reopened.sent.length, 1);
+    assert.equal(h.goals.get(SCOPE_A).goal?.observedUsage.continuationsDispatched, 0);
 });
 
 test("absence beyond the recovery window flags suspension without revoking, and human pause stops recovery immediately", async () => {
@@ -1040,7 +1418,8 @@ test("absence beyond the recovery window flags suspension without revoking, and 
     assert.ok(h.enrollments.list().find((candidate) => candidate.id === enrA.id)?.recovery);
     assert.equal(h.goals.get(SCOPE_B).goal?.status, "paused");
     assert.equal(h.goals.get(SCOPE_B).goal?.stopReason?.code, "operator_paused");
-    assert.equal(h.enrollments.list().find((candidate) => candidate.id === enrB.id)?.recovery, null);
+    assert.equal(h.enrollments.list().find((candidate) => candidate.id === enrB.id)?.recovery?.attempts, 1);
+    assert.deepEqual(tabB.sent, []);
 
     // The original tab returning after the window recovers automatically.
     tabA.unavailable = null;

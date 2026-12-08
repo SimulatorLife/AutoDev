@@ -356,6 +356,41 @@ test("[host] real upstream xacpx mcp-stdio exercises all seven peer RPC methods 
     }
 });
 
+test("internal goal resource readiness uses the current Router allocation verdict without allocating work", async () => {
+    const root = realpathSync(createShortTemporaryDirectory("adpr-", DAEMON_SOCKET_RESERVED_BYTES));
+    const socketPath = path.join(root, "ipc.sock");
+    const policy = createSeededRoutingPolicy();
+    for (const provider of policy.providerIds()) {
+        policy.setProviderAssignment(provider, "subagent", { priority: "disabled", model: null });
+    }
+    const manager = new XacpxSessionManager({ policy });
+    const ipc = await startXacpxOrchestrationIpcServer({
+        socketPath,
+        manager,
+        authorizedWorkspaceRoot: root,
+        repositoryRoot: REPO_ROOT,
+        coordinatorJournalDirectory: path.join(root, "journal")
+    });
+    try {
+        const coordinatorSession = "provider-wait-coordinator";
+        await rpcOk(socketPath, "coordinator.register_external", { coordinatorSession, workspace: root });
+        const probe = { coordinatorSession, workspace: root, activityOnly: true, providerWaitRole: "worker" };
+        assert.deepEqual(await rpcOk(socketPath, "task.list", probe), { activity: "idle", providerReady: false });
+        assert.equal((await sendIpc(socketPath, "task.list", { ...probe, workspace: REPO_ROOT })).ok, false);
+        assert.equal((await sendIpc(socketPath, "task.list", { ...probe, providerWaitRole: "orchestrator" })).ok, false);
+
+        policy.setProviderAssignment("codex", "subagent", { priority: 1, model: "gpt-6-luna" });
+        assert.deepEqual(await rpcOk(socketPath, "task.list", probe), { activity: "idle", providerReady: true });
+        assert.deepEqual(await rpcOk(socketPath, "task.list", { coordinatorSession }), []);
+        policy.setProviderAssignment("codex", "subagent", { priority: "disabled", model: null });
+        assert.deepEqual(await rpcOk(socketPath, "task.list", probe), { activity: "idle", providerReady: false });
+    } finally {
+        await ipc.close();
+        await manager.closeAllSessions();
+        rmSync(root, { recursive: true, force: true });
+    }
+});
+
 test("peer RPC enforces coordinator/worker authorization, isolation, queueing, bounding, and error sanitization", async () => {
     const root = realpathSync(createShortTemporaryDirectory("adpa-", DAEMON_SOCKET_RESERVED_BYTES));
     const socketPath = path.join(root, "ipc.sock");

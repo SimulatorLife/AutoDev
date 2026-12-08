@@ -230,6 +230,7 @@ Which of a provider's operator-set agent limits refuses a new agent.
 export type { AgentLimitReason, LiveProviderAgent } from "@simulatorlife/autodev-core";
 
 export interface ManagedTurnAdmission {
+    hasEligibleRoleCapacity(role: string, sessionId: string): Promise<boolean>;
     acquire(reservation: ManagedTurnReservation): Promise<ManagedTurnDenial | null>;
     release(id: string): Promise<void>;
 }
@@ -728,9 +729,7 @@ export class RoutingPolicy {
             return `its transport cannot reach the MCP surface of role '${role}'`;
         }
         const explicitModel =
-            (role === "orchestrator" ? undefined : this.agentModelFor(provider, role)) ??
-            this.governingAssignment(provider, scope)?.model ??
-            null;
+            (role === "orchestrator" ? undefined : this.agentModelFor(provider, role)) ?? this.governingAssignment(provider, scope)?.model ?? null;
         if (explicitModel === null) {
             const status = this.providerDiscoveryStatus(provider);
             if (status === "stale") return "model discovery is stale";
@@ -968,6 +967,30 @@ export class RoutingPolicy {
 
     setManagedTurnAdmission(admission: ManagedTurnAdmission): void {
         this.managedTurnAdmission = admission;
+    }
+
+    /**
+    Read-only readiness for a fresh role turn. In managed deployments the
+    ingress owns the current policy and all cross-generation reservations.
+    No capacity is reserved by this observation.
+    */
+    hasEligibleRoleCapacity(role: string, sessionId: string): Promise<boolean> {
+        if (this.managedTurnAdmission) return this.managedTurnAdmission.hasEligibleRoleCapacity(role, sessionId);
+        return Promise.resolve(this.hasLocalRoleCapacity(role, sessionId, this.localManagedTurns));
+    }
+
+    hasLocalRoleCapacity(role: string, sessionId: string, reservations: ManagedTurnReservations): boolean {
+        const subject = randomUUID();
+        return this.allocationVerdict(role).some(
+            (candidate) =>
+                candidate.status !== "excluded" &&
+                candidate.model !== null &&
+                !this.admissionBlocker({ provider: candidate.provider, model: candidate.model }) &&
+                reservations.denial(
+                    { id: subject, owner: "readiness", provider: candidate.provider, model: candidate.model, subject, sessionId },
+                    this.limitsFor(candidate.provider)
+                ) === null
+        );
     }
 
     /**

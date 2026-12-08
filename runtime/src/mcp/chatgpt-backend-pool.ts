@@ -30,7 +30,7 @@ upstreams:
 import { spawn } from "node:child_process";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { once } from "node:events";
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { connect as connectUnixSocket } from "node:net";
 import path from "node:path";
@@ -67,6 +67,7 @@ import { didVerifyCodeGraphWorkspaceListing, scopedCodeGraphArguments, verifyCod
 import { errorMessage } from "../shared/error-message.ts";
 import { EXECUTION_CONTEXT_META_KEY, type GoalIncarnation, issueDelegationContext, taskGoalAttribution } from "../shared/execution-context.ts";
 import { chatgptConversationDigest, nativeSessionIdentity } from "../shared/native-session-observation.ts";
+import { privateRead } from "../shared/private-service-files.ts";
 import { KEYCHAIN_SECRET_NAMES, readRuntimeSecret } from "../shared/runtime-secrets.ts";
 import {
     MCP_SERVER_COCOINDEX,
@@ -80,7 +81,6 @@ import { XACPX_WORKSPACE_RETIRE_METHOD } from "../shared/xacpx-coordinator-sessi
 import { resolveXacpxOrchestrationSocketPath } from "../shared/xacpx-socket-path.ts";
 import {
     abortFilesystemMutationSnapshot,
-    appendChangeAttributionRecord,
     type AuthenticatedAttributionContext,
     confirmFilesystemMutation,
     confirmGitCommitCommand,
@@ -98,6 +98,7 @@ import {
     type XacpxPeerRequestRecord,
     xacpxRpcResponseSchema,
     xacpxScopeActivitySchema,
+    xacpxScopeProviderReadinessSchema,
     type XacpxTaskRecord,
     xacpxTaskRecordSchema,
     xacpxTaskStatusSchema
@@ -105,9 +106,12 @@ import {
 import { createBrowserContinuationCoordinator, requestGoalTabEnrollment } from "./chatgpt-browser-continuation.ts";
 import type { ChatgptBrowserTabDriver } from "./chatgpt-browser-turns.ts";
 import { observeGoalFilesystemPaths } from "./chatgpt-filesystem-sandbox.ts";
+import { appendGoalMutationReceipt, reconcileGoalMutationReceipts } from "./chatgpt-goal-progress.ts";
 import { GOAL_CONTINUE_BRIDGE_TOOL, GOAL_CONTINUE_TOOL, GOAL_UI_HTML, GOAL_UI_MIME, GOAL_UI_URI, hasGoalUiResource } from "./chatgpt-goal-ui.ts";
 import {
+    AUTOMATIC_READINESS_MAX_AGE_MS,
     chatgptGoalMutationOutputSchema,
+    type ChatgptGoal,
     type ChatgptGoalProviderBlocker,
     type ChatgptGoalScope,
     formatCheckScope,
@@ -183,7 +187,14 @@ const HOSTED_COMMAND_META_KEY = "autodev/hosted-command";
 const MAX_TASK_STATUS_MESSAGE = 1200;
 const HOSTED_TERMINAL_RETENTION_MS = 15 * 60_000;
 const HOSTED_INDEX_MAX_ENTRIES = 64;
+const HOSTED_INDEX_MAX_BYTES = 128 * 1024 * 1024;
 const HOSTED_CANCEL_TIMEOUT_MS = 35_000;
+
+const hostedGoalAdmissionSchema = z.strictObject({
+    goalId: z.string().uuid(),
+    scopeDigest: z.string().regex(/^[0-9a-f]{64}$/u)
+});
+type HostedGoalAdmission = z.infer<typeof hostedGoalAdmissionSchema>;
 
 interface DurableHostedCommandEntry {
     readonly key: string;
@@ -193,6 +204,7 @@ interface DurableHostedCommandEntry {
     readonly createdAt: number;
     readonly expiresAt: number;
     readonly status: "working" | "settled" | "cancelled";
+    readonly goalAdmission?: HostedGoalAdmission;
     readonly settledResult?: JsonRecord;
 }
 
@@ -1144,7 +1156,9 @@ class PooledBackendController {
         const file = this.hostedIndexFile();
         if (!file) return result;
         try {
-            const parsed = JSON.parse(readFileSync(file, "utf8")) as unknown;
+            const raw = privateRead(file, HOSTED_INDEX_MAX_BYTES);
+            if (!raw) return result;
+            const parsed = JSON.parse(raw) as unknown;
             if (!Array.isArray(parsed)) return result;
             const now = Date.now();
             for (const entry of parsed) {
@@ -1159,6 +1173,7 @@ class PooledBackendController {
                     (entry.status === "working" || entry.status === "settled" || entry.status === "cancelled") &&
                     entry.expiresAt > now
                 ) {
+                    const goalAdmission = hostedGoalAdmissionSchema.safeParse(entry.goalAdmission);
                     result.set(entry.key, {
                         key: entry.key,
                         owner: entry.owner,
@@ -1167,6 +1182,7 @@ class PooledBackendController {
                         createdAt: entry.createdAt,
                         expiresAt: entry.expiresAt,
                         status: entry.status,
+                        ...(goalAdmission.success && { goalAdmission: goalAdmission.data }),
                         ...(isRecord(entry.settledResult) && { settledResult: entry.settledResult })
                     });
                 }
@@ -1869,6 +1885,7 @@ class PooledBackendController {
                 changeWorkspace: this.changeExternalWorkspace ?? (() => Promise.reject(new Error("Workspace switching is unavailable."))),
                 ...(this.browserDriver &&
                     this.workspaceControl.browserTabs && {
+                        browserDriver: this.browserDriver,
                         requestGoalEnrollment: requestGoalTabEnrollment.bind(undefined, {
                             enrollments: this.workspaceControl.browserTabs,
                             driver: this.browserDriver
@@ -2094,6 +2111,9 @@ class PooledBackendController {
             const persisted = this.readHostedIndex().get(key);
             if (persisted && persisted.owner === owner && persisted.toolName === toolName) {
                 discardRejoinCapture();
+                if (goalCommand?.isGoalWorkspaceRoot && persisted.status === "settled") {
+                    this.reconcileHostedGoalCommands(goalCommand.scope, goalCommand.attempt.expectedGoalId);
+                }
                 this.deleteHostedIndexKey(key);
                 if (persisted.status === "settled" && persisted.settledResult) {
                     const meta = isRecord(persisted.settledResult._meta) ? persisted.settledResult._meta : {};
@@ -2179,7 +2199,14 @@ class PooledBackendController {
                         taskId: newTaskId,
                         createdAt: newPin.createdAt,
                         expiresAt: newPin.createdAt + deadlineMs + HOSTED_TERMINAL_RETENTION_MS,
-                        status: "working"
+                        status: "working",
+                        ...(goalCommand?.isGoalWorkspaceRoot &&
+                            isGoalEvidenceCommand(toolName) && {
+                                goalAdmission: {
+                                    goalId: goalCommand.attempt.expectedGoalId,
+                                    scopeDigest: goalBindingDigests(goalCommand.scope).scope
+                                }
+                            })
                     });
                     return { kind: "created", taskId: newTaskId, pin: newPin };
                 })().finally(() => {
@@ -2578,6 +2605,45 @@ class PooledBackendController {
     busy(): boolean {
         this.pruneTaskPins();
         return this.activeCalls > 0 || this.pending.size > 0 || this.taskPins.size > 0 || this.uncertainTaskBackend !== null;
+    }
+
+    /**
+    Reconcile the existing retained result without consuming its delivery
+    receipt. Admission is immutable: no historical or foreign run can earn
+    credit merely because a new goal asks for its result.
+    */
+    reconcileHostedGoalCommands(scope: ChatgptGoalScope, goalId: string): void {
+        if (!this.goals) return;
+        const owner = `external:${scope.conversationKey}:${scope.session}`;
+        const scopeDigest = goalBindingDigests(scope).scope;
+        for (const entry of this.readHostedIndex().values()) {
+            if (
+                entry.owner !== owner ||
+                entry.goalAdmission?.goalId !== goalId ||
+                entry.goalAdmission.scopeDigest !== scopeDigest ||
+                entry.status !== "settled" ||
+                !entry.settledResult
+            )
+                continue;
+            const result = entry.settledResult;
+            const command = commandResultSchema.safeParse(result.structuredContent);
+            if (!command.success || command.data.commandId !== entry.toolName || !command.data.settledAt) continue;
+            recordGoalCommandResult(
+                this.goals,
+                entry.toolName,
+                observeRun(
+                    {
+                        scope,
+                        attempt: { expectedGoalId: goalId, startedAt: new Date(entry.createdAt).toISOString() },
+                        isGoalWorkspaceRoot: true
+                    },
+                    entry.taskId,
+                    entry.createdAt
+                ),
+                isRecord(result.structuredContent) ? result.structuredContent : null,
+                result.isError === true
+            );
+        }
     }
 
     busyForOwner(owner: string, canIgnoreSettledGoalResults = false): boolean {
@@ -3603,21 +3669,11 @@ function recordGoalCommandResult(
     const parsed = commandResultSchema.safeParse(result);
     const command = parsed.success && parsed.data.commandId === tool ? parsed.data : null;
     if (command?.workspaceMayHaveChanged === true) {
-        const mutationIdentity =
-            !hasToolError && command.status === "succeeded"
-                ? createHash("sha256")
-                      .update("command:")
-                      .update(tool)
-                      .update("\0")
-                      .update(observation.attempt.executionId ?? command.settledAt ?? "")
-                      .update("\0")
-                      .update(command.workspaceRevision ?? "")
-                      .digest("hex")
-                : undefined;
+        // A possible workspace mutation invalidates older checks but is not
+        // proof of substantive progress. Credit confirmed operation receipts.
         goals.recordWorkspaceMutation(observation.scope, {
             ...(command.settledAt && { observedAt: command.settledAt }),
-            expectedGoalId: observation.attempt.expectedGoalId,
-            ...(mutationIdentity && { observedProgress: mutationIdentity })
+            expectedGoalId: observation.attempt.expectedGoalId
         });
     }
     if (!observation.isGoalWorkspaceRoot || !isGoalEvidenceCommand(tool)) return command;
@@ -3751,15 +3807,10 @@ async function observeFilesystemMutation(
     {
         goalScope,
         attempt,
-        isFailed,
-        isLedgerCredited,
         signal
     }: {
         goalScope: ChatgptGoalScope | undefined;
         attempt: GoalToolAttempt;
-        isFailed: boolean;
-        /** A written ledger record is this call's progress credit; the gateway only invalidates stale checks. */
-        isLedgerCredited: boolean;
         signal: AbortSignal | undefined;
     }
 ): Promise<void> {
@@ -3771,12 +3822,7 @@ async function observeFilesystemMutation(
     goals.recordSharedWorkspaceMutation(workspace);
     if (goalScope && attempt.expectedGoalId) {
         goals.recordWorkspaceMutation(goalScope, {
-            expectedGoalId: attempt.expectedGoalId,
-            ...(!isFailed &&
-                !isLedgerCredited &&
-                after && {
-                    observedProgress: createHash("sha256").update(workspace).update("\0").update(after).digest("hex")
-                })
+            expectedGoalId: attempt.expectedGoalId
         });
     }
 }
@@ -3786,12 +3832,6 @@ type PendingChangeAttribution = (
           readonly kind: "filesystem";
           readonly snapshot: FilesystemMutationSnapshot;
           readonly context: AuthenticatedAttributionContext;
-          /**
-          The authenticated goal this call's confirmed file changes progress.
-          Set only when admission bound the call to an active goal; a written
-          ledger record is then the single progress credit for that change.
-          */
-          readonly goal?: { readonly scope: ChatgptGoalScope; readonly goalId: string };
       }
     | {
           readonly kind: "git_commit";
@@ -3799,6 +3839,8 @@ type PendingChangeAttribution = (
           readonly context: AuthenticatedAttributionContext;
       }
 ) & {
+    // Immutable goal association established by the authenticated admission.
+    readonly goal?: { readonly scope: ChatgptGoalScope; readonly goalId: string };
     handedOff?: boolean;
 };
 
@@ -3844,7 +3886,14 @@ async function beginChangeAttributionCapture(
             };
         }
         const snapshot = await snapshotGitCommitCommand(resolution.toolWorkspace, toolName);
-        return snapshot ? { kind: "git_commit", snapshot, context } : null;
+        return snapshot
+            ? {
+                  kind: "git_commit",
+                  snapshot,
+                  context,
+                  ...(resolution.goalScope && goalId && { goal: { scope: resolution.goalScope, goalId } })
+              }
+            : null;
     } catch {
         return null;
     }
@@ -3881,18 +3930,7 @@ async function finishChangeAttributionCapture(
         if (pending.kind === "filesystem") {
             const resultText = extractToolResultText(resultObject);
             const records = confirmFilesystemMutation(pending.snapshot, baseContext, !isFailed, undefined, resultText ? { resultText } : undefined);
-            for (const record of records) {
-                const outcome = appendChangeAttributionRecord(record, { codexHome });
-                // The ledger's eventId dedupes retries, replays and restarts: only
-                // a newly written record of a confirmed change is progress.
-                if (outcome === "written" && pending.goal && goals) {
-                    goals.recordWorkspaceMutation(pending.goal.scope, {
-                        expectedGoalId: pending.goal.goalId,
-                        observedAt: record.timestamp,
-                        observedProgress: createHash("sha256").update("ledger:").update(record.eventId).digest("hex")
-                    });
-                }
-            }
+            for (const record of records) appendGoalMutationReceipt(record, pending.goal, goals, codexHome);
             return;
         }
         const structured = isRecord(resultObject?.structuredContent) ? resultObject.structuredContent : null;
@@ -3906,7 +3944,7 @@ async function finishChangeAttributionCapture(
             isCommandSucceeded,
             parsed.success ? { stdout: parsed.data.stdout, outputTruncated: parsed.data.outputTruncated } : undefined
         );
-        if (record) appendChangeAttributionRecord(record, { codexHome });
+        if (record) appendGoalMutationReceipt(record, pending.goal, goals, codexHome);
     } catch {
         // Observational attribution capture must never disrupt the primary tool reply.
     }
@@ -3917,7 +3955,6 @@ async function observeGoalToolOutcome(
     { goalScope, toolWorkspace, server, message }: AdmittedScope,
     response: JsonRecord | null,
     attempt: GoalToolAttempt | null,
-    isLedgerCredited: boolean,
     signal?: AbortSignal
 ): Promise<void> {
     if (!attempt || !workspaceControl || !server || message.method !== TOOL_CALL_METHOD) {
@@ -3934,8 +3971,6 @@ async function observeGoalToolOutcome(
             await observeFilesystemMutation(workspaceControl.goals, toolWorkspace, {
                 goalScope,
                 attempt,
-                isFailed,
-                isLedgerCredited,
                 signal
             });
             return;
@@ -3947,21 +3982,10 @@ async function observeGoalToolOutcome(
                 attempt: { ...attempt, expectedGoalId: attempt.expectedGoalId },
                 isGoalWorkspaceRoot: toolWorkspace === undefined || toolWorkspace === goalScope.workspace
             };
-            // A hosted call observes the run its native task owns: a receipt,
-            // a rejoin and the delivered result all update that run's check.
-            const run = hostedCommandRun(resultObject);
-            const observation = run ? observeRun(call, run.taskId, run.createdAt) : call;
-            if (run?.status === "working") {
-                didRecordGoalCommandCheck(
-                    workspaceControl.goals,
-                    toolName,
-                    observation,
-                    "pending",
-                    `commands__${toolName}: still running past the hosted request deadline; outcome=pending.`
-                );
-                return;
-            }
-            recordGoalCommandResult(workspaceControl.goals, toolName, observation, structured, isFailed);
+            // Hosted task creation and result collection own the original
+            // admission. A rejoin must not assign an older run to a new goal.
+            if (hostedCommandRun(resultObject)) return;
+            recordGoalCommandResult(workspaceControl.goals, toolName, call, structured, isFailed);
             return;
         }
         if (!isFailed && structured && server === MCP_SERVER_XACPX) {
@@ -4201,11 +4225,7 @@ class ScopedController {
                     ? await beginChangeAttributionCapture(resolution, toolName, parameters?.arguments, goalId, id, sessionId)
                     : null;
             const goalCommand =
-                parameters?.task !== undefined &&
-                attempt?.expectedGoalId &&
-                resolution.goalScope &&
-                resolution.server === MCP_SERVER_COMMANDS &&
-                toolName
+                attempt?.expectedGoalId && resolution.goalScope && resolution.server === MCP_SERVER_COMMANDS && toolName
                     ? {
                           attempt: { ...attempt, expectedGoalId: attempt.expectedGoalId },
                           scope: resolution.goalScope,
@@ -4222,15 +4242,8 @@ class ScopedController {
                     goalCommand,
                     changeCapture
                 );
-                if (!goalCommand) {
-                    await observeGoalToolOutcome(
-                        workspaceControl,
-                        resolution,
-                        response,
-                        attempt,
-                        changeCapture?.kind === "filesystem" && changeCapture.goal !== undefined,
-                        signal
-                    );
+                if (!goalCommand || parameters?.task === undefined) {
+                    await observeGoalToolOutcome(workspaceControl, resolution, response, attempt, signal);
                 } else if (workspaceControl && toolName) {
                     const taskResult = isRecord(response?.result) ? response.result : null;
                     if (response?.error || !isRecord(taskResult?.task)) {
@@ -4279,6 +4292,10 @@ class ScopedController {
             (this.activeOwners.get(owner) ?? 0) > 0 ||
             this.scopes.values().some((controller) => controller.busyForOwner(owner, canIgnoreSettledGoalResults))
         );
+    }
+
+    reconcileHostedGoalCommands(scope: ChatgptGoalScope, goalId: string): void {
+        this.catalogue.reconcileHostedGoalCommands(scope, goalId);
     }
 
     isFilesystemMutationActive(workspace: string): boolean {
@@ -4704,7 +4721,14 @@ export async function startChatgptBackendPool(
             if (isReadOnly && pendingCommands.length > 0) {
                 return { busy: true, summary: "Commands recovery has not reconciled workspace execution." };
             }
-            if (!isReadOnly) goals?.recoverWorkspaceCommands(pendingCommands);
+            if (!isReadOnly) {
+                goals?.recoverWorkspaceCommands(pendingCommands);
+                const goal = goals?.get(scope).goal;
+                const commands = controllers.get(`${scope.role}.${MCP_SERVER_COMMANDS}`);
+                if (goal?.status === "open" && commands instanceof ScopedController) {
+                    commands.reconcileHostedGoalCommands(scope, goal.id);
+                }
+            }
             return null;
         }
         if (!isReadOnly) {
@@ -4724,12 +4748,57 @@ export async function startChatgptBackendPool(
         };
     }
 
+    async function inspectProviderWait(
+        scope: ChatgptGoalScope,
+        goal: ChatgptGoal,
+        revision: number,
+        goals: WorkspaceControl["goals"],
+        requestReadiness: () => Promise<unknown>
+    ): Promise<WorkspaceScopeActivity | null> {
+        const wait = goal.providerWait;
+        if (!wait) return null;
+        const now = Date.now();
+        const waiting = (state: string): WorkspaceScopeActivity => ({
+            busy: false,
+            providerWaitRole: wait.role,
+            summary: `Waiting for an eligible delegated provider for ${wait.role} (${state}); recheck ${wait.nextCheckAt ?? "on retry deadline"}.`
+        });
+        if (wait.nextCheckAt && Date.parse(wait.nextCheckAt) > now) return waiting(wait.state);
+        let state: "waiting" | "available" | "unobservable" = "unobservable";
+        try {
+            const verdict = xacpxScopeProviderReadinessSchema.safeParse(await requestReadiness());
+            if (verdict.success && verdict.data.activity === "idle") state = verdict.data.providerReady ? "available" : "waiting";
+        } catch {
+            // The policy owner is unreachable; lack of evidence never releases the wait.
+        }
+        const recorded = goals.recordProviderWaitObservation(scope, {
+            expectedGoalId: goal.id,
+            expectedRevision: revision,
+            role: wait.role,
+            state,
+            now
+        });
+        return recorded && state === "available" && Date.now() - now <= AUTOMATIC_READINESS_MAX_AGE_MS ? null : waiting(state);
+    }
+
     const inspectScopeActivity: InspectWorkspaceScopeActivity = async (scope, metadata, inspection) => {
         const isReadOnly = inspection?.readOnly === true;
         const commandsBeforeDelegation = await inspectGoalWorkspaceActivity(scope, isReadOnly);
         if (commandsBeforeDelegation) return commandsBeforeDelegation;
         const xacpxController = controllers.get(`${scope.role}.${MCP_SERVER_XACPX}`);
-        if (!xacpxController) return { busy: false };
+        if (!xacpxController) {
+            const goals = options.admission?.workspaceControl?.goals;
+            const current = goals?.get(scope);
+            const goal = current?.goal;
+            if (!isReadOnly && goals && goal) {
+                reconcileGoalMutationReceipts(goals, scope, goal.id, options.codexHome);
+                if (goal.providerWait) {
+                    const resource = await inspectProviderWait(scope, goal, current.revision, goals, () => Promise.resolve(null));
+                    if (resource) return resource;
+                }
+            }
+            return { busy: false };
+        }
         const unavailable = {
             busy: true,
             summary: "The gateway could not verify the workspace's delegated work."
@@ -4739,7 +4808,8 @@ export async function startChatgptBackendPool(
         const session = xacpxController.createSession();
         try {
             const goals = admission.workspaceControl?.goals;
-            const goal = goals?.get(scope).goal;
+            const current = goals?.get(scope);
+            const goal = current?.goal;
             const reply = await xacpxController.handleRequest(
                 {
                     jsonrpc: "2.0",
@@ -4772,7 +4842,7 @@ export async function startChatgptBackendPool(
                     requiresHumanInput: true,
                     summary: "Delegated XACPX work is waiting for human input or approval.",
                     prerequisiteIds: activeTaskIds,
-                    ...(settlement)
+                    ...settlement
                 };
             }
             if (active.length > 0) {
@@ -4780,7 +4850,7 @@ export async function startChatgptBackendPool(
                     busy: true,
                     summary: `${String(active.length)} delegated XACPX task(s) or approval(s) are still active.`,
                     prerequisiteIds: activeTaskIds,
-                    ...(settlement)
+                    ...settlement
                 };
             }
             const provision = admission.provision(MCP_SERVER_XACPX, scope.role, scope.workspace, scope.session, "external");
@@ -4803,14 +4873,14 @@ export async function startChatgptBackendPool(
                     busy: true,
                     requiresHumanInput: true,
                     summary: "An XACPX peer request is waiting for approval.",
-                    ...(settlement)
+                    ...settlement
                 };
             }
             if (observed.data === "busy") {
                 return {
                     busy: true,
                     summary: "The XACPX coordinator still has active work.",
-                    ...(settlement)
+                    ...settlement
                 };
             }
             const commandsAfterDelegation = await inspectGoalWorkspaceActivity(scope, isReadOnly);
@@ -4818,12 +4888,27 @@ export async function startChatgptBackendPool(
             if (!isReadOnly && goals && goal) {
                 const latestFailure = latestFailedValidatorTask(structured.tasks, scope.workspace, goal.id);
                 if (latestFailure) recordGoalValidatorFailure(goals, scope, goal.id, latestFailure);
+                reconcileGoalMutationReceipts(goals, scope, goal.id, options.codexHome);
+                const role = goal.providerWait?.role;
+                if (role) {
+                    const resource = await inspectProviderWait(scope, goal, current.revision, goals, () =>
+                        requestWorkspaceCoordinator(
+                            resolveXacpxOrchestrationSocketPath(undefined, environment),
+                            {
+                                method: "task.list",
+                                params: { coordinatorSession: coordinator, workspace: scope.workspace, activityOnly: true, providerWaitRole: role }
+                            },
+                            5000
+                        )
+                    );
+                    if (resource) return { ...resource, ...settlement };
+                }
             }
             const providerBlocker = goal ? latestTaskAllocationBlocker(structured.tasks, scope.workspace, goal.id) : null;
             return {
                 busy: false,
                 prerequisiteIds: [],
-                ...(settlement),
+                ...settlement,
                 ...(providerBlocker && { providerBlocker })
             };
         } catch {

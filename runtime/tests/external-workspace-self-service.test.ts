@@ -14,6 +14,7 @@ import { CallToolResultSchema, CreateTaskResultSchema, TaskSchema } from "@model
 import { compareStrings, isRecord } from "@simulatorlife/autodev-core";
 
 import { startChatgptBackendPool } from "../src/mcp/chatgpt-backend-pool.ts";
+import type { ChatgptTurnState } from "../src/mcp/chatgpt-browser-turns.ts";
 import {
     GOAL_CONTINUE_BRIDGE_TOOL,
     GOAL_UI_CLAIM_TOOL,
@@ -23,7 +24,7 @@ import {
     GOAL_UI_TOOL,
     GOAL_UI_URI
 } from "../src/mcp/chatgpt-goal-ui.ts";
-import { chatgptGoalSetInputSchema, chatgptGoalUpdateInputSchema, createChatgptGoalStore } from "../src/mcp/chatgpt-goals.ts";
+import { chatgptGoalSetInputSchema, chatgptGoalUpdateInputSchema, createChatgptGoalStore, goalBindingDigests } from "../src/mcp/chatgpt-goals.ts";
 import { observeCommandWorkspaceRevision } from "../src/mcp/command-input-revision.ts";
 import { CommandScheduler } from "../src/mcp/command-scheduler.ts";
 import { commandWorkspaceKey } from "../src/mcp/commands-execution.ts";
@@ -826,12 +827,23 @@ test("only the conversation that received an enrollment challenge verifies its b
     assert.ok(control?.browserTabs);
     control.select(A, ROLE, f.projectA, false);
     let conversation = A;
+    let recoveryObservation: ChatgptTurnState | null = null;
     const server = createWorkspaceControlServer({
         role: ROLE,
         control,
+        browserDriver: {
+            observe: async (target) => {
+                assert.equal(target.pageId, "RECOVERED-PAGE");
+                return recoveryObservation ?? assert.fail("unexpected browser observation");
+            },
+            send: async () => assert.fail("unexpected submission"),
+            bindFocusedTab: async () => assert.fail("unexpected bind"),
+            unbind: async () => assert.fail("unexpected unbind")
+        },
         tools: ["get_goal", "set_goal", "request_goal_continuation"],
         conversationKey: () => conversation,
         conversationIdentity: () => `raw-${conversation}`,
+        inspectScopeActivity: () => ({ busy: false }),
         changeWorkspace: async () => assert.fail("unexpected switch")
     });
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
@@ -892,6 +904,116 @@ test("only the conversation that received an enrollment challenge verifies its b
             }
         );
         assert.partialDeepStrictEqual((await getGoal({})).structuredContent, { goal: { inFlightDispatch: null } });
+
+        const binding = control.get(A, ROLE);
+        assert.ok(binding);
+        const scope = { ...binding, conversationKey: A, role: ROLE };
+        const enrollment = control.browserTabs.verifiedFor(A, ROLE);
+        assert.ok(enrollment);
+        const now = Date.now();
+        const reserved = control.goals.beginContinuationDispatch(scope, {
+            expectedRevision: 1,
+            mode: "automatic",
+            transportState: "qualified",
+            automaticReadiness: { enrollmentId: enrollment.id, turnKey: "observed-turn", observedAt: now },
+            now
+        });
+        assert.ok(reserved.dispatched);
+        const claim = control.goals.settleContinuationDispatch(scope, { dispatchId: reserved.dispatchId, outcome: "claimed", now });
+        assert.ok(claim.settlementToken);
+        const settlementToken = claim.settlementToken;
+        control.browserTabs.update(enrollment.id, (entry) => ({
+            ...entry,
+            inFlight: {
+                dispatchId: reserved.dispatchId,
+                revision: reserved.revision,
+                settlementToken,
+                baselinePromptId: "original-prompt",
+                baselineJournal: "00000000-0000-4000-8000-000000000001",
+                claimedAt: new Date(now).toISOString(),
+                sentAt: null,
+                sendResult: "pending"
+            }
+        }));
+        // A lookup must not acknowledge a claim before the durable send boundary.
+        assert.equal((await getGoal({ dispatchId: reserved.dispatchId })).isError, true);
+        assert.equal(control.goals.get(scope).goal?.observedUsage.continuationsDispatched, 0);
+        control.browserTabs.update(enrollment.id, (entry) => ({
+            ...entry,
+            inFlight: entry.inFlight ? { ...entry.inFlight, sentAt: new Date(now).toISOString(), sendResult: "acknowledged" } : null
+        }));
+        conversation = B;
+        assert.equal((await getGoal({ dispatchId: reserved.dispatchId })).isError, true);
+        conversation = A;
+        assert.equal((await getGoal({ dispatchId: randomUUID() })).isError, true);
+        assert.equal(control.goals.get(scope).goal?.observedUsage.continuationsDispatched, 0);
+        const exactLookup = await getGoal({ dispatchId: reserved.dispatchId });
+        assert.notEqual(exactLookup.isError, true, JSON.stringify(exactLookup));
+        assert.partialDeepStrictEqual(control.goals.get(scope).goal, {
+            inFlightDispatch: null,
+            observedUsage: { continuationsDispatched: 1 }
+        });
+        assert.partialDeepStrictEqual(control.goals.get(scope).goal?.recentDispatches.at(-1), {
+            dispatchId: reserved.dispatchId,
+            status: "acknowledged",
+            deliveryEvidence: "authenticated_lookup"
+        });
+        assert.notEqual((await getGoal({ dispatchId: reserved.dispatchId })).isError, true);
+        assert.equal(control.goals.get(scope).goal?.observedUsage.continuationsDispatched, 1);
+
+        control.browserTabs.update(enrollment.id, (entry) => ({ ...entry, inFlight: null }));
+        const goal = control.goals.get(scope).goal;
+        assert.ok(goal);
+        const issuedAt = Date.now();
+        const journalId = "00000000-0000-4000-8000-000000000002";
+        const recovered = control.browserTabs.beginRecoveryChallenge(
+            enrollment.id,
+            {
+                openCliSession: "autodev-goal-0123456789ac",
+                contextId: null,
+                pageId: "RECOVERED-PAGE",
+                reason: "Browser restarted",
+                recoveryTurn: {
+                    goalId: goal.id,
+                    pendingTurnKey: journalId + ":1:baseline",
+                    baselinePromptId: "baseline",
+                    baselineJournal: journalId,
+                    baselineUserUnitCount: 2
+                }
+            },
+            issuedAt
+        );
+        assert.ok(recovered);
+        recoveryObservation = {
+            host: "chatgpt.com",
+            conversationId: enrollment.browserConversationId,
+            unitCount: 6,
+            userUnitCount: 3,
+            assistantUnitCount: 3,
+            lastRole: "assistant",
+            lastAssistantFinal: false,
+            lastUserPromptId: "recovery-prompt",
+            composerReady: true,
+            composerHasDraft: false,
+            generating: true,
+            journal: {
+                instanceId: journalId,
+                installedAt: issuedAt - 1000,
+                generating: true,
+                generationStartedAt: issuedAt,
+                generationEndedAt: null,
+                generations: 1,
+                lastMutationAt: issuedAt,
+                stopActivatedAt: null,
+                humanSubmitAt: null,
+                humanInputAt: null,
+                automatedInput: false
+            },
+            observedAt: issuedAt
+        };
+        assert.notEqual((await getGoal({ enrollmentChallenge: recovered.challenge })).isError, true);
+        assert.equal(control.browserTabs.verifiedFor(A, ROLE)?.recoveryTurn?.confirmedPromptId, "recovery-prompt");
+        assert.equal(control.goals.get(scope).goal?.observedUsage.continuationsDispatched, 1);
     } finally {
         await Promise.allSettled([client.close(), server.close()]);
     }
@@ -1233,6 +1355,118 @@ test("a goal binds the sole eligible workspace and continuation claims recheck w
     }
 });
 
+test("a restarted gateway reconciles an uncollected hosted Commands result only for its original goal admission", async () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-hosted-goal-recovery-"));
+    const f = fixture(root.path);
+    const environment = { HOME: f.home, CODEX_HOME: f.codexHome };
+    const meta = { "openai/session": "hosted-result-recovery" };
+    const conversationKey = createHash("sha256").update(meta["openai/session"]).digest("hex").slice(0, 24);
+    const binding = admitExternalWorkspace({
+        codexHome: f.codexHome,
+        env: environment,
+        conversationKey,
+        role: ROLE,
+        workspace: f.projectA,
+        admittedBy: "operator"
+    }).binding;
+    const admission = createGatewayAdmission({
+        repositoryRoot: f.projectA,
+        home: f.home,
+        codexHome: f.codexHome,
+        node: process.execPath,
+        catalogueWorkspace: f.projectA,
+        runtimeSource: path.resolve(import.meta.dirname, "../src"),
+        backend: (server) => ({ command: process.execPath, args: ["-e", GOAL_EVIDENCE_BACKEND, server] })
+    });
+    const goals = admission.workspaceControl!.goals;
+    const { goalId } = goals.set(
+        binding,
+        chatgptGoalSetInputSchema.parse({
+            title: "Recover retained command evidence",
+            expectedRevision: 0,
+            idempotencyKey: "hosted-goal-recovery",
+            budget: { maxNoProgressContinuations: 1 }
+        })
+    );
+    assert.ok(goalId);
+    const initial = goals.beginContinuationDispatch(binding, { expectedRevision: 1, mode: "user_confirmed", transportState: "user_confirmed_only" });
+    assert.ok(initial.dispatched);
+    const claim = goals.settleContinuationDispatch(binding, { dispatchId: initial.dispatchId, outcome: "claimed" });
+    assert.ok(claim.settlementToken);
+    goals.settleContinuationDispatch(binding, { dispatchId: initial.dispatchId, outcome: "acknowledged", settlementToken: claim.settlementToken });
+
+    const owner = `external:${conversationKey}:${binding.session}`;
+    const now = Date.now();
+    const entry = {
+        key: "a".repeat(64),
+        owner,
+        toolName: "test",
+        taskId: "a".repeat(32),
+        createdAt: now,
+        expiresAt: now + 60_000,
+        status: "settled",
+        goalAdmission: { goalId, scopeDigest: goalBindingDigests(binding).scope },
+        settledResult: {
+            structuredContent: {
+                commandId: "test",
+                status: "succeeded",
+                exitCode: 0,
+                durationMs: 1,
+                stdout: "",
+                stderr: "",
+                outputTruncated: false,
+                cleanupVerified: true,
+                inputFreshness: "unchanged",
+                workspaceRevision: "b".repeat(64),
+                settledAt: new Date(now + 1).toISOString()
+            }
+        }
+    };
+    const indexDirectory = path.join(f.codexHome, "run", "hosted-command-index");
+    mkdirSync(indexDirectory, { recursive: true, mode: 0o700 });
+    const index = path.join(indexDirectory, createHash("sha256").update("orchestrator.commands").digest("hex").slice(0, 24) + ".json");
+    writeFileSync(
+        index,
+        JSON.stringify([
+            entry,
+            { ...entry, key: "b".repeat(64), taskId: "b".repeat(32), goalAdmission: { ...entry.goalAdmission, goalId: randomUUID() } },
+            { ...entry, key: "c".repeat(64), taskId: "c".repeat(32), owner: "external:foreign:session" },
+            { ...entry, key: "d".repeat(64), taskId: "d".repeat(32), goalAdmission: undefined }
+        ]),
+        { mode: 0o600 }
+    );
+    assert.deepEqual(goals.get(binding).goal?.observedChecks, []);
+
+    const pool = await startChatgptBackendPool(
+        {
+            version: 1,
+            servers: {
+                "orchestrator.workspace": { kind: "workspace-control", server: "workspace", role: ROLE, tools: [...WORKSPACE_CONTROL_TOOLS] },
+                "orchestrator.commands": { kind: "external-admitted", server: "commands", role: ROLE, tools: ["test"] }
+            }
+        },
+        { gatewayEnv: environment, admission }
+    );
+    const client = new Client({ name: "hosted-goal-recovery", version: "1" });
+    try {
+        await client.connect(
+            new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${pool.port}/mcp/orchestrator.workspace`), {
+                requestInit: { headers: { Authorization: `Bearer ${pool.token}` } }
+            })
+        );
+        const request = await client.callTool({ name: "request_goal_continuation", arguments: { expectedRevision: 1 }, _meta: meta });
+        assert.notEqual(request.isError, true, JSON.stringify(request));
+        const goal = goals.get(binding).goal;
+        assert.equal(goal?.status, "open", "recovered progress must prevent false no-progress exhaustion");
+        assert.partialDeepStrictEqual(goal?.observedChecks, [{ name: "test", executionId: entry.taskId, outcome: "passed", stale: false }]);
+        assert.equal(goal?.observedChecks.length, 1);
+        assert.equal(goal?.validationProgressChecks.length, 1);
+        assert.equal(JSON.parse(readFileSync(index, "utf8")).length, 4, "evidence reconciliation must not consume delivery receipts");
+    } finally {
+        await Promise.allSettled([client.close(), pool.close()]);
+    }
+});
+
 test("a restarted gateway verifies a budget-paused goal after unfinished Commands work settles", async () => {
     using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-command-goal-restart-"));
     const f = fixture(root.path);
@@ -1543,12 +1777,14 @@ test("[host] a gateway goal needs a fresh workspace revision after a direct edit
     }
 });
 
-test("SDK goal continuation fails closed when delegated work is active or unobservable", async () => {
+test("SDK goal continuation fails closed when delegated work is active or unobservable", async (t) => {
     using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-task-evidence-"));
     const f = fixture(root.path);
     using socketDirectory = mkdtempDisposableSync(path.join(tmpdir(), "ags-"));
     const socketPath = path.join(socketDirectory.path, "scope.sock");
     let activity: "idle" | "approval_required" | "busy" | "unavailable" = "idle";
+    let isProviderReady = false;
+    let providerReadinessReads = 0;
     await using router = createServer((socket) => {
         let buffer = "";
         socket.setEncoding("utf8");
@@ -1561,7 +1797,13 @@ test("SDK goal continuation fails closed when delegated work is active or unobse
             assert.equal(request.params.activityOnly, true);
             assert.equal(request.params.workspace, f.projectA);
             assert.match(request.params.coordinatorSession, /^chatgpt:orchestrator:/u);
-            socket.end(JSON.stringify({ id: request.id, ok: true, result: activity }) + "\n");
+            if (request.params.providerWaitRole === undefined) {
+                socket.end(JSON.stringify({ id: request.id, ok: true, result: activity }) + "\n");
+            } else {
+                assert.equal(request.params.providerWaitRole, "worker");
+                providerReadinessReads += 1;
+                socket.end(JSON.stringify({ id: request.id, ok: true, result: { activity, providerReady: isProviderReady } }) + "\n");
+            }
         });
     });
     router.listen(socketPath);
@@ -1974,19 +2216,42 @@ test("SDK goal continuation fails closed when delegated work is active or unobse
         assert.equal(pendingClaim.structuredContent.continuationReady, true);
 
         writeFileSync(taskResults, JSON.stringify({ tasks: [allocationFailure] }));
-        const blockedClaim = await call("goal_continuation_bridge", {
+        const allocationClaim = await call("goal_continuation_bridge", {
             action: "claim",
             dispatchId: pendingClaim.structuredContent.dispatchId,
             permit: pendingClaim.structuredContent.continuationPermit,
             expectedRevision: 1
         });
-        assert.equal(blockedClaim.isError, true);
-        assert.match(JSON.stringify(blockedClaim), /all eligible providers reached a quota or rate limit/u);
+        assert.ok(isRecord(allocationClaim.structuredContent));
+        assert.equal(allocationClaim.structuredContent.continuationAuthorized, true);
+        assert.partialDeepStrictEqual(
+            (
+                await call("goal_continuation_bridge", {
+                    action: "settle",
+                    dispatchId: pendingClaim.structuredContent.dispatchId,
+                    outcome: "cancelled",
+                    settlementToken: allocationClaim.structuredContent.settlementToken
+                })
+            ).structuredContent,
+            { settled: true, outcome: "cancelled" }
+        );
         assert.partialDeepStrictEqual(await getGoal(), {
-            status: "blocked",
-            stopReason: { code: "provider_quota_or_rate_limit" },
-            inFlightDispatch: null
+            status: "open",
+            stopReason: null,
+            inFlightDispatch: null,
+            observedUsage: { continuationsDispatched: 0 }
         });
+        assert.notEqual(
+            (
+                await call("update_goal", {
+                    expectedRevision: 1,
+                    idempotencyKey: "goal-task-evidence-pause",
+                    status: "paused",
+                    rawCommand: "/goal pause"
+                })
+            ).isError,
+            true
+        );
         const quotaGoal = await getGoal();
         assert.equal(
             quotaGoal.observedChecks.some((check: { name: string }) => check.name === "validator:allocation-validator"),
@@ -2003,9 +2268,9 @@ test("SDK goal continuation fails closed when delegated work is active or unobse
         const approvalPending = await resume();
         assert.equal(approvalPending.isError, true);
         assert.match(JSON.stringify(approvalPending), /peer request is waiting for approval/u);
-        const stillBlocked = await getGoal();
-        assert.equal(stillBlocked.status, "blocked");
-        assert.deepEqual(stillBlocked.observedUsage, quotaGoal.observedUsage);
+        const stillPaused = await getGoal();
+        assert.equal(stillPaused.status, "paused");
+        assert.deepEqual(stillPaused.observedUsage, quotaGoal.observedUsage);
 
         activity = "idle";
         const heldAtResume = rootLease.tryAcquire();
@@ -2014,7 +2279,7 @@ test("SDK goal continuation fails closed when delegated work is active or unobse
             const commandsPending = await resume();
             assert.equal(commandsPending.isError, true);
             assert.match(JSON.stringify(commandsPending), /Commands recovery lease/u);
-            assert.equal((await getGoal()).status, "blocked");
+            assert.equal((await getGoal()).status, "paused");
         } finally {
             heldAtResume.release();
         }
@@ -2023,9 +2288,9 @@ test("SDK goal continuation fails closed when delegated work is active or unobse
         activity = "busy";
         assert.deepEqual(await resume(), resumed);
         activity = "idle";
-        assert.partialDeepStrictEqual((await reserve(3)).structuredContent, {
-            continuationReady: true
-        });
+        const lateAllocation = await reserve(3);
+        assert.ok(isRecord(lateAllocation.structuredContent));
+        assert.equal(lateAllocation.structuredContent.continuationReady, true);
         const now = Date.now();
         const laterFailure = {
             ...allocationFailure,
@@ -2033,11 +2298,37 @@ test("SDK goal continuation fails closed when delegated work is active or unobse
             updatedAt: new Date(Math.max(now, Date.parse(allocationFailure.updatedAt) + 1)).toISOString()
         };
         writeFileSync(taskResults, JSON.stringify({ tasks: [laterFailure] }));
-        assert.partialDeepStrictEqual((await reserve(3)).structuredContent, {
-            continuationReady: false,
-            stopped: true,
-            stopCode: "external_blocker"
+        const lateAllocationClaim = await call("goal_continuation_bridge", {
+            action: "claim",
+            dispatchId: lateAllocation.structuredContent.dispatchId,
+            permit: lateAllocation.structuredContent.continuationPermit,
+            expectedRevision: 3
         });
+        assert.ok(isRecord(lateAllocationClaim.structuredContent));
+        assert.equal(lateAllocationClaim.structuredContent.continuationAuthorized, true);
+        assert.partialDeepStrictEqual(
+            (
+                await call("goal_continuation_bridge", {
+                    action: "settle",
+                    dispatchId: lateAllocation.structuredContent.dispatchId,
+                    outcome: "cancelled",
+                    settlementToken: lateAllocationClaim.structuredContent.settlementToken
+                })
+            ).structuredContent,
+            { settled: true, outcome: "cancelled" }
+        );
+        assert.partialDeepStrictEqual(await getGoal(), { status: "open", stopReason: null });
+        assert.notEqual(
+            (
+                await call("update_goal", {
+                    expectedRevision: 3,
+                    idempotencyKey: "goal-task-evidence-second-pause",
+                    status: "paused",
+                    rawCommand: "/goal pause"
+                })
+            ).isError,
+            true
+        );
         writeFileSync(taskResults, JSON.stringify({ tasks: [{ status: "completed" }] }));
         assert.notEqual((await clear(4)).isError, true);
         assert.notEqual(
@@ -2252,6 +2543,65 @@ test("SDK goal continuation fails closed when delegated work is active or unobse
             true
         );
         assert.equal(await getGoal(), null);
+
+        // An explicitly indispensable role waits for the Router's read-only
+        // verdict, not for another model turn or a real allocation attempt.
+        assert.notEqual(
+            (
+                await call("set_goal", {
+                    title: "Require a delegated worker",
+                    allowUserConfirmedFallback: true,
+                    rawCommand: "/goal Require a delegated worker",
+                    expectedRevision: await goalRevision(),
+                    idempotencyKey: "goal-provider-wait-set"
+                })
+            ).isError,
+            true
+        );
+        assert.equal(
+            (
+                await call("update_goal", {
+                    expectedRevision: await goalRevision(),
+                    idempotencyKey: "goal-provider-wait-invalid",
+                    providerWaitRole: "orchestrator"
+                })
+            ).isError,
+            true
+        );
+        assert.notEqual(
+            (
+                await call("update_goal", {
+                    expectedRevision: await goalRevision(),
+                    idempotencyKey: "goal-provider-wait-required",
+                    providerWaitRole: "worker"
+                })
+            ).isError,
+            true
+        );
+        const waitingRevision = await goalRevision();
+        assert.partialDeepStrictEqual((await reserve(waitingRevision)).structuredContent, {
+            continuationReady: false,
+            waitReason: "provider_resource_wait",
+            stopped: false
+        });
+        const waitingGoal = await getGoal();
+        assert.partialDeepStrictEqual(waitingGoal.providerWait, { role: "worker", state: "waiting" });
+        assert.equal(waitingGoal.observedUsage.continuationsDispatched, 0);
+        assert.equal(providerReadinessReads, 1);
+        assert.partialDeepStrictEqual((await reserve(waitingRevision)).structuredContent, {
+            continuationReady: false,
+            waitReason: "provider_resource_wait"
+        });
+        assert.equal(providerReadinessReads, 1, "retry deadline prevents provider polling on every call");
+
+        // Advance the test clock beyond the persisted retry deadline.
+        t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+        t.mock.timers.tick(31_000);
+        isProviderReady = true;
+        const recovered = await reserve(waitingRevision);
+        assert.partialDeepStrictEqual(recovered.structuredContent, { continuationReady: true });
+        assert.equal(providerReadinessReads, 2);
+        assert.equal((await getGoal()).observedUsage.continuationsDispatched, 0);
     } finally {
         await Promise.allSettled([client.close(), commandsClient.close(), delegationClient.close(), pool.close()]);
     }

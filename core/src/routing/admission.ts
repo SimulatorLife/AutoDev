@@ -37,14 +37,18 @@ observed native host sessions. The check and insert have no await boundary.
 export class ManagedTurnReservations {
     private readonly entries = new Map<string, ManagedTurnReservation>();
 
-    acquire(reservation: ManagedTurnReservation, limits: ProviderAgentLimits | undefined): ManagedTurnDenial | null {
+    denial(reservation: ManagedTurnReservation, limits: ProviderAgentLimits | undefined): ManagedTurnDenial | null {
         const live = this.entries.values().toArray();
         if (this.entries.has(reservation.id) || live.some((entry) => entry.subject === reservation.subject)) return "session_turn_in_progress";
-        const reason = providerAgentLimitReason(
+        return providerAgentLimitReason(
             limits,
             reservation,
             live.filter((entry) => entry.provider === reservation.provider)
         );
+    }
+
+    acquire(reservation: ManagedTurnReservation, limits: ProviderAgentLimits | undefined): ManagedTurnDenial | null {
+        const reason = this.denial(reservation, limits);
         if (reason) return reason;
         this.entries.set(reservation.id, reservation);
         return null;

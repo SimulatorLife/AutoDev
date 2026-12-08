@@ -54,6 +54,24 @@ test("ChatgptGoalsPanel renders active goals, budgets, gateway-observed checks, 
     assert.match(html, /Edited chatgpt-goals\.ts/u);
 });
 
+test("ChatgptGoalsPanel exposes the observed provider wait and retry deadline", () => {
+    const goal = {
+        ...STATUS.goals[0]!,
+        providerWait: {
+            role: "validator",
+            state: "waiting" as const,
+            requestedAt: "2026-12-02T20:50:00.000Z",
+            lastCheckedAt: "2026-12-02T20:51:00.000Z",
+            nextCheckAt: "2026-12-02T20:51:30.000Z"
+        }
+    };
+    const html = renderToStaticMarkup(React.createElement(ChatgptGoalsPanel, { goals: { ...STATUS, goals: [goal] } }));
+    assert.match(html, /Required delegated role/u);
+    assert.match(html, /validator · No eligible provider/u);
+    assert.match(html, /checked <time dateTime="2026-12-02T20:51:00\.000Z"/u);
+    assert.match(html, /next check <time dateTime="2026-12-02T20:51:30\.000Z"/u);
+});
+
 test("ChatgptGoalsPanel keeps a closed enrolled tab and its reason visible", () => {
     const html = renderToStaticMarkup(
         React.createElement(ChatgptGoalsPanel, {

@@ -2290,6 +2290,13 @@ export class XacpxSessionManager {
   XACPX delegation path. The transport (ACP or an opencli site) is never a
   reason to reject a candidate.
   */
+    /**
+    Read-only eligibility for a fresh delegated allocation; not a reservation.
+    */
+    hasEligibleProviderForRole(role: string, coordinatorSession: string): Promise<boolean> {
+        return this.policy.hasEligibleRoleCapacity(validateDelegatedRole(role), coordinatorSession);
+    }
+
     selectCandidateForSession(sessionId: string, role: string, excluded: ExcludedCandidates = NO_EXCLUDED_CANDIDATES): Candidate {
         return this.policy.selectSessionCandidate(role, {
             pinned: this.pins.get(sessionId) ?? null,
