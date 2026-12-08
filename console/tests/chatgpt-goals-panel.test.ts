@@ -9,21 +9,18 @@ import { GOALS_FIXTURE as STATUS } from "../e2e/execution-lookup-fixture.ts";
 import { ChatgptGoalDetail, ChatgptGoalsPanel } from "../src/features/mcps/ChatgptGoalsPanel.ts";
 import { fetchChatgptGoals } from "../src/lib/server/control-api.ts";
 
-test("ChatgptGoalsPanel renders active goals, budgets, gateway-verified checks, and reconciliation controls", () => {
+test("ChatgptGoalsPanel renders active goals, budgets, gateway-observed checks, and reconciliation controls", () => {
     const html = renderToStaticMarkup(React.createElement(ChatgptGoalsPanel, { goals: STATUS }));
     assert.match(html, /data-chatgpt-goals-status="1 Active goal"/u);
     assert.match(html, /Harden ChatGPT goal lifecycle/u);
     assert.match(html, /Original objective/u);
     assert.match(html, /Preserve workspace ownership while verifying goal completion/u);
-    assert.match(html, /Verification: unverified/u);
-    assert.match(html, /passed: typecheck/u);
-    assert.match(html, /pending: pending-check/u);
-    assert.match(html, /interrupted: interrupted-check/u);
-    assert.match(html, /input unavailable: unavailable-check/u);
-    assert.match(html, /outcome unknown: unknown-check/u);
-    assert.match(html, /blocked: blocked-check/u);
-    assert.match(html, /missing: test/u);
-    assert.match(html, /validator failures resolved: validator:task-4/u);
+    assert.match(html, /Observed: 1 outstanding/u);
+    assert.match(html, /Gateway-observed checks/u);
+    assert.match(html, /outstanding: test failed/u);
+    assert.match(html, /passed: typecheck \(workspaces=runtime\)/u);
+    assert.match(html, /User requirements/u);
+    assert.match(html, /Keep the operator view read-only/u);
     assert.match(html, /2\/20 turns used · 1 reserved/u);
     assert.match(html, /Workspace session delegation/u);
     assert.match(html, /Commands recovery/u);
@@ -50,7 +47,9 @@ test("ChatgptGoalsPanel renders active goals, budgets, gateway-verified checks, 
     assert.match(html, /Checkpoint history/u);
     assert.match(html, /Remaining items 1 · Passing checks 1/u);
     assert.match(html, /Gateway check results/u);
-    assert.match(html, /typecheck · Commands · passed/u);
+    assert.match(html, /typecheck \(workspaces=runtime\) · Commands · passed/u);
+    assert.match(html, /test · Commands · failed/u);
+    assert.doesNotMatch(html, /Completion report/u);
     assert.match(html, /Reported evidence/u);
     assert.match(html, /Edited chatgpt-goals\.ts/u);
 });
@@ -131,11 +130,48 @@ test("ChatgptGoalsPanel counts current bound goals separately from retained reco
     assert.match(retained, /Finished goal record/u);
 });
 
-test("ChatgptGoalsPanel lets an operator pause while completion is pending", () => {
-    const goal = { ...STATUS.goals[0]!, status: "completion_requested" as const };
+test("ChatgptGoalsPanel separates observed and asserted completion criteria", () => {
+    const base = STATUS.goals[0]!;
+    const passed = base.evidence.passed[0]!;
+    const failed = base.evidence.outstanding[0]!;
+    const goal = {
+        ...base,
+        status: "completed" as const,
+        inFlightDispatch: null,
+        completion: {
+            recordedAt: "2026-12-02T21:00:00.000Z",
+            summary: "Lifecycle hardened",
+            criteria: [
+                {
+                    criterion: "Typecheck passes",
+                    origin: "agent" as const,
+                    status: "met" as const,
+                    evidence: "runtime typecheck passed",
+                    basis: "observed" as const,
+                    observations: [passed]
+                },
+                {
+                    criterion: "Keep the operator view read-only",
+                    origin: "user" as const,
+                    status: "met" as const,
+                    evidence: "No write paths added",
+                    basis: "asserted" as const,
+                    observations: []
+                }
+            ],
+            failures: [{ observation: failed, explanation: "Pre-existing flaky suite unrelated to this goal" }],
+            limitations: ["Full build not run"],
+            observations: base.evidence
+        }
+    };
     const html = renderToStaticMarkup(React.createElement(ChatgptGoalsPanel, { goals: { ...STATUS, goals: [goal] } }));
-    assert.match(html, /name="action" value="pause"/u);
-    assert.doesNotMatch(html, /name="action" value="resume"/u);
+    assert.match(html, /Completion report/u);
+    assert.match(html, /Acceptance criterion · met · backed by typecheck \(workspaces=runtime\)/u);
+    assert.match(html, /User requirement · met · agent assertion/u);
+    assert.match(html, /Explained failed · test/u);
+    assert.match(html, /Pre-existing flaky suite unrelated to this goal/u);
+    assert.match(html, /Full build not run/u);
+    assert.doesNotMatch(html, /name="action" value="pause"/u);
 });
 
 test("ChatgptGoalsPanel requires a settlement note for operator clear", () => {

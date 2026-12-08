@@ -34,11 +34,10 @@ const MAX_RECORD_BYTES = 256 * 1024;
 export const MAX_GOAL_COMMAND_LENGTH = 16 * 1024;
 const MAX_GOAL_OBJECTIVE_LENGTH = MAX_GOAL_COMMAND_LENGTH - "/goal ".length;
 const MAX_CHECKPOINTS = 32;
-const MAX_VERIFIED_CHECKS = 32;
+const MAX_OBSERVED_CHECKS = 64;
+const MAX_CRITERIA = 16;
 const MAX_WORKSPACE_PROGRESS_OPERATIONS = 512;
-const MAX_CONSECUTIVE_FAILURES = 3;
 const ACTIVE_COMMAND_MESSAGE = "A Commands execution is still active or awaiting workspace recovery.";
-const REPEATED_FAILURES_MESSAGE = `Blocked after ${MAX_CONSECUTIVE_FAILURES} consecutive fresh check failures.`;
 const MAX_RECENT_DISPATCHES = 16;
 export const GOAL_PROBE_PERMIT_TTL_MS = 60_000;
 const GOAL_PROBE_BRIDGE_WINDOW_MS = 60_000;
@@ -200,26 +199,25 @@ const evidenceItemSchema = z
     .max(300)
     .refine((value) => !value.includes("\0"));
 const checkNameSchema = z.string().trim().regex(CHECK_NAME_PATTERN);
-const requiredChecksSchema = z.array(checkNameSchema).max(8);
-export const CHATGPT_GOAL_VERIFICATION_COMMANDS = [
-    "typecheck",
-    "test",
-    "lint",
-    "build",
-    "knip",
-    "knip_production",
-    "duplicates",
-    "duplicates_similar"
-] as const;
-const declaredChecksSchema = z.array(z.enum(CHATGPT_GOAL_VERIFICATION_COMMANDS)).max(8);
+/**
+The normalized scope one observed execution covered (selected workspaces,
+paths and options), compact and bounded; absent for a whole-workspace run.
+*/
+const checkScopeSchema = z
+    .string()
+    .min(1)
+    .max(300)
+    .refine((value) => !value.includes("\0"));
+const observationIdSchema = z.string().uuid();
 
-// Callers cannot self-attest `completed`; only gateway verification can set it.
+// `completion_requested` is a request, never a persisted state: the gateway
+// either completes the goal or leaves it open with the reason it held it.
 const goalInputStatusSchema = z.enum(["open", "paused", "blocked", "completion_requested", "cancelled"]);
-export const goalPersistedStatusSchema = z.enum(["open", "paused", "blocked", "completion_requested", "completed", "cancelled"]);
+export const goalPersistedStatusSchema = z.enum(["open", "paused", "blocked", "completed", "cancelled"]);
 export type ChatgptGoalStatus = z.infer<typeof goalPersistedStatusSchema>;
 
 const continuationRequestSchema = z.enum(["not_requested", "requested"]);
-const checklistSchema = z.array(evidenceItemSchema).max(16);
+const checklistSchema = z.array(evidenceItemSchema).max(MAX_CRITERIA);
 
 export const goalStopCodeSchema = z.enum([
     "user_paused",
@@ -231,7 +229,6 @@ export const goalStopCodeSchema = z.enum([
     "provider_quota_or_rate_limit",
     "human_input_or_approval_required",
     "external_blocker",
-    "repeated_failures",
     "transport_unavailable",
     "transport_ambiguous",
     "operator_paused",
@@ -262,19 +259,26 @@ An outcome no later observation of the same run can replace: the run's
 result has been delivered and classified. `pending`, `blocked`, `unknown`
 and `unavailable` record what could be observed so far and give way to it.
 */
-const SETTLED_CHECK_OUTCOMES: ReadonlySet<ChatgptGoalVerifiedCheck["outcome"]> = new Set(["passed", "failed", "interrupted"]);
+const SETTLED_CHECK_OUTCOMES: ReadonlySet<ChatgptGoalObservedCheck["outcome"]> = new Set(["passed", "failed", "interrupted"]);
 /**
 Whether a later observation of one run replaces the check recorded for it.
 A settled outcome is final, and a `pending` snapshot never replaces a result.
 */
-function canSupersedeRunCheck(recorded: ChatgptGoalVerifiedCheck["outcome"], observed: ChatgptGoalVerifiedCheck["outcome"]): boolean {
+function canSupersedeRunCheck(recorded: ChatgptGoalObservedCheck["outcome"], observed: ChatgptGoalObservedCheck["outcome"]): boolean {
     if (SETTLED_CHECK_OUTCOMES.has(recorded)) return false;
     return observed !== "pending" || recorded === "pending";
 }
-const verifiedCheckSchema = z.strictObject({
+/**
+One execution the gateway itself observed for a goal: a Commands run or an
+XACPX validator task. These are independent observations, never agent
+assertions; an agent's own claims live in `evidence` and the completion
+report and are labelled as such.
+*/
+const observedCheckSchema = z.strictObject({
     id: z.string().min(1).max(128),
     source: z.enum(["gateway_command", "gateway_xacpx_validator"]),
     name: checkNameSchema,
+    scope: checkScopeSchema.optional(),
     outcome: z.enum(["passed", "failed", "pending", "interrupted", "unavailable", "unknown", "blocked"]),
     observedAt: z.iso.datetime(),
     startedAt: z.iso.datetime().optional(),
@@ -300,7 +304,95 @@ const verifiedCheckSchema = z.strictObject({
         .refine((value) => !value.includes("\0"))
         .optional()
 });
-export type ChatgptGoalVerifiedCheck = z.infer<typeof verifiedCheckSchema>;
+export type ChatgptGoalObservedCheck = z.infer<typeof observedCheckSchema>;
+
+/**
+Whether an observation's inputs are known current: `fresh` when its input
+revision was verified and nothing has changed the workspace since, `stale`
+when something has, `unverified` when its inputs could not be verified.
+*/
+const observationFreshnessSchema = z.enum(["fresh", "stale", "unverified"]);
+const observationReferenceSchema = z.strictObject({
+    id: z.string().min(1).max(128),
+    source: observedCheckSchema.shape.source,
+    name: checkNameSchema,
+    scope: checkScopeSchema.optional(),
+    outcome: observedCheckSchema.shape.outcome,
+    freshness: observationFreshnessSchema,
+    executionId: executionIdSchema.optional()
+});
+export type ChatgptGoalObservationReference = z.infer<typeof observationReferenceSchema>;
+
+/**
+The latest gateway observation of each distinct check (source, name and
+scope), split by what completion must do with it: `passed` may back a
+criterion, `pending` must settle, `outstanding` (failed, interrupted,
+blocked, unavailable or unknown) must be explained -- never concealed.
+*/
+const goalEvidenceSummarySchema = z.strictObject({
+    passed: z.array(observationReferenceSchema).max(MAX_OBSERVED_CHECKS),
+    pending: z.array(observationReferenceSchema).max(MAX_OBSERVED_CHECKS),
+    outstanding: z.array(observationReferenceSchema).max(MAX_OBSERVED_CHECKS)
+});
+export type ChatgptGoalEvidenceSummary = z.infer<typeof goalEvidenceSummarySchema>;
+
+const reportedCriterionSchema = z.strictObject({
+    criterion: evidenceItemSchema,
+    status: z.enum(["met", "not_applicable"]),
+    evidence: evidenceItemSchema,
+    observations: z.array(observationIdSchema).max(8).optional()
+});
+const reportedFailureSchema = z.strictObject({ observation: observationIdSchema, explanation: evidenceItemSchema });
+
+/**
+The agent's account of a completed goal. It is an assertion: the gateway
+checks it against what it observed, and records which parts are backed by
+its own observations.
+*/
+const completionReportSchema = z.strictObject({
+    summary: boundedTextSchema.pipe(z.string().min(1)),
+    /**
+  One assessment per recorded acceptance criterion and user requirement.
+  `observations` cites passing gateway observations that back it.
+  */
+    criteria: z
+        .array(reportedCriterionSchema)
+        .min(1)
+        .max(MAX_CRITERIA * 2),
+    /**
+  An explanation for every outstanding observation: why it does not affect
+  the goal (unrelated, pre-existing, superseded by another check) or what
+  it leaves unverified.
+  */
+    failures: z.array(reportedFailureSchema).max(MAX_OBSERVED_CHECKS).default([]),
+    limitations: z.array(evidenceItemSchema).max(8).default([])
+});
+export type ChatgptGoalCompletionReport = z.infer<typeof completionReportSchema>;
+
+const recordedCriterionSchema = z.strictObject({
+    criterion: evidenceItemSchema,
+    origin: z.enum(["user", "agent"]),
+    status: z.enum(["met", "not_applicable"]),
+    evidence: evidenceItemSchema,
+    basis: z.enum(["observed", "asserted"]),
+    observations: z.array(observationReferenceSchema).max(8)
+});
+const recordedFailureSchema = z.strictObject({ observation: observationReferenceSchema, explanation: evidenceItemSchema });
+
+/**
+The completed goal's record: the agent's report together with the gateway's
+own observations at completion, so assertions and observed results stay
+distinguishable.
+*/
+const completionRecordSchema = z.strictObject({
+    recordedAt: z.iso.datetime(),
+    summary: boundedTextSchema,
+    criteria: z.array(recordedCriterionSchema).max(MAX_CRITERIA * 2),
+    failures: z.array(recordedFailureSchema).max(MAX_OBSERVED_CHECKS),
+    limitations: z.array(evidenceItemSchema).max(8),
+    observations: goalEvidenceSummarySchema
+});
+export type ChatgptGoalCompletionRecord = z.infer<typeof completionRecordSchema>;
 
 const checkpointSchema = z.strictObject({
     revision: revisionSchema,
@@ -309,7 +401,7 @@ const checkpointSchema = z.strictObject({
     progressPercent: z.number().int().min(0).max(100),
     progressSummary: progressSummarySchema,
     remainingWorkCount: z.number().int().nonnegative(),
-    verifiedCheckCount: z.number().int().nonnegative(),
+    passedCheckCount: z.number().int().nonnegative(),
     fingerprint: z.string().regex(/^[0-9a-f]{16}$/u)
 });
 export type ChatgptGoalCheckpoint = z.infer<typeof checkpointSchema>;
@@ -346,7 +438,6 @@ export type ChatgptGoalDispatchAttempt = z.infer<typeof dispatchAttemptSchema>;
 const observedUsageSchema = z.strictObject({
     continuationsDispatched: z.number().int().nonnegative().default(0),
     consecutiveNoProgress: z.number().int().nonnegative().default(0),
-    consecutiveFailures: z.number().int().nonnegative().default(0),
     lastDispatchProgress: z.number().nonnegative().int().safe().default(0),
     activeElapsedMs: z.number().int().nonnegative().default(0),
     lastResumedAt: z.iso.datetime().nullable().default(null),
@@ -391,8 +482,8 @@ export const chatgptGoalSetInputSchema = z.strictObject({
     // Keep omitted optional fields absent from the mutation digest so existing
     // pre-upgrade set receipts can still be replayed with their original input.
     acceptanceCriteria: checklistSchema.optional(),
+    userRequirements: checklistSchema.optional(),
     remainingWork: checklistSchema.optional(),
-    requiredChecks: declaredChecksSchema.optional(),
     budget: continuationBudgetSchema.optional(),
     rawCommand: goalStartCommandSchema.optional(),
     workspace: z.string().trim().min(1).max(4096).optional(),
@@ -416,8 +507,7 @@ const callerStopCodeSchema = z.enum([
     "user_cancelled",
     "provider_quota_or_rate_limit",
     "human_input_or_approval_required",
-    "external_blocker",
-    "repeated_failures"
+    "external_blocker"
 ]);
 
 // Caller reports are not authoritative verification. Require a concrete
@@ -435,9 +525,10 @@ export const chatgptGoalUpdateInputSchema = z
         title: titleSchema.optional(),
         description: boundedTextSchema.optional(),
         acceptanceCriteria: checklistSchema.optional(),
+        userRequirements: checklistSchema.optional(),
         remainingWork: checklistSchema.optional(),
-        requiredChecks: declaredChecksSchema.optional(),
         status: goalInputStatusSchema.optional(),
+        completionReport: completionReportSchema.optional(),
         stopCode: callerStopCodeSchema.optional(),
         blockerEvidence: externalBlockerEvidenceSchema.optional(),
         stopMessage: z
@@ -462,6 +553,10 @@ export const chatgptGoalUpdateInputSchema = z
     .refine(
         (input) => (input.reconcileDispatchId === undefined) === (input.reconcileOutcome === undefined),
         "reconcileDispatchId and reconcileOutcome must be provided together."
+    )
+    .refine(
+        (input) => (input.status === "completion_requested") === (input.completionReport !== undefined),
+        "Request completion with status completion_requested and a completionReport together."
     );
 export type ChatgptGoalUpdateInput = z.infer<typeof chatgptGoalUpdateInputSchema>;
 
@@ -490,22 +585,29 @@ const goalDataSchema = z.strictObject({
     description: boundedTextSchema,
     // Default only for records written before these fields were introduced.
     acceptanceCriteria: checklistSchema.default([]),
+    /**
+  Requirements the user stated explicitly. Recorded ones are never removed
+  or reworded, and completion must report each one met.
+  */
+    userRequirements: checklistSchema.default([]),
     remainingWork: checklistSchema.default([]),
-    requiredChecks: requiredChecksSchema.default([]),
     budget: continuationBudgetSchema.default(defaultContinuationBudget),
     status: goalPersistedStatusSchema,
     progressPercent: z.number().int().min(0).max(100),
     progressSummary: progressSummarySchema,
     evidence: z.array(evidenceItemSchema).max(8),
-    verifiedChecks: z.array(verifiedCheckSchema).max(MAX_VERIFIED_CHECKS).default([]),
+    observedChecks: z.array(observedCheckSchema).max(MAX_OBSERVED_CHECKS).default([]),
     lastWorkspaceMutationAt: z.iso.datetime().nullable().default(null),
     workspaceRevisionFailure: commandInputObservationFailureSchema.optional(),
-    verificationPlanChangedAt: z.iso.datetime().nullable().default(null),
     workspaceProgressOperations: z
         .array(z.string().regex(/^[0-9a-f]{64}$/u))
         .max(MAX_WORKSPACE_PROGRESS_OPERATIONS)
         .default([]),
-    validationProgressChecks: z.array(checkNameSchema).max(MAX_VERIFIED_CHECKS).default([]),
+    // Digests of the distinct checks that have newly passed: observed progress.
+    validationProgressChecks: z
+        .array(z.string().regex(/^[0-9a-f]{16}$/u))
+        .max(MAX_OBSERVED_CHECKS)
+        .default([]),
     lastProviderBlockerAt: z.iso.datetime().optional(),
     checkpoints: z.array(checkpointSchema).max(MAX_CHECKPOINTS).default([]),
     observedUsage: observedUsageSchema.default(defaultObservedUsage),
@@ -513,6 +615,7 @@ const goalDataSchema = z.strictObject({
     inFlightDispatch: dispatchAttemptSchema.nullable().default(null),
     recentDispatches: z.array(dispatchAttemptSchema).max(MAX_RECENT_DISPATCHES).default([]),
     continuationRequest: continuationRequestSchema,
+    completion: completionRecordSchema.nullable().default(null),
     createdAt: z.iso.datetime(),
     updatedAt: z.iso.datetime()
 });
@@ -520,30 +623,11 @@ const goalDataSchema = z.strictObject({
 const goalSchema = goalDataSchema.transform((goal) => ({
     ...goal,
     progressPercent: goal.status === "completed" ? 100 : Math.min(goal.progressPercent, 99),
-    verifiedChecks: goal.verifiedChecks.map((check) => (!check.stale && isGoalCheckStale(check) ? { ...check, stale: true } : check)),
+    observedChecks: goal.observedChecks.map((check) => (!check.stale && isGoalCheckStale(check) ? { ...check, stale: true } : check)),
     // Normalize legacy records as well as newly written goals.
     continuationRequest: goal.status === "open" ? goal.continuationRequest : ("not_requested" as const)
 }));
 export type ChatgptGoal = z.infer<typeof goalSchema>;
-
-const goalVerificationStatusSchema = z.enum(["verified", "failed", "stale", "unverified"]);
-export type ChatgptGoalVerificationStatus = z.infer<typeof goalVerificationStatusSchema>;
-
-const checkNamesSchema = z.array(checkNameSchema);
-const goalVerificationSchema = z.strictObject({
-    status: goalVerificationStatusSchema,
-    passedChecks: checkNamesSchema,
-    failedChecks: checkNamesSchema,
-    staleChecks: checkNamesSchema,
-    pendingChecks: checkNamesSchema,
-    interruptedChecks: checkNamesSchema,
-    unavailableChecks: checkNamesSchema,
-    unknownChecks: checkNamesSchema,
-    blockedChecks: checkNamesSchema,
-    missingChecks: checkNamesSchema,
-    remediatedValidatorFailures: checkNamesSchema
-});
-export type ChatgptGoalVerificationSummary = z.infer<typeof goalVerificationSchema>;
 
 const goalRemainingBudgetSchema = z.strictObject({
     continuationsRemaining: z.number().int().nonnegative(),
@@ -570,7 +654,7 @@ export const chatgptGoalLookupOutputSchema = z.strictObject({
             validationProgressChecks: true
         })
         .nullable(),
-    verification: goalVerificationSchema.optional(),
+    evidence: goalEvidenceSummarySchema.optional(),
     remainingBudget: goalRemainingBudgetSchema.optional(),
     continuationTransport: z.enum(["unqualified", "enrolled_browser_tab"]),
     userConfirmedContinuation: z.enum(["configured", "unavailable"]),
@@ -593,18 +677,12 @@ export const chatgptGoalMutationOutputSchema = z.strictObject({
     goalId: z.string().uuid().nullable(),
     goalStatus: goalPersistedStatusSchema.optional(),
     workspaceRevisionFailure: commandInputObservationFailureSchema.optional(),
-    verificationStatus: goalVerificationStatusSchema.optional(),
-    missingChecks: checkNamesSchema.optional(),
-    failedChecks: checkNamesSchema.optional(),
-    staleChecks: checkNamesSchema.optional(),
-    pendingChecks: checkNamesSchema.optional(),
-    interruptedChecks: checkNamesSchema.optional(),
-    unavailableChecks: checkNamesSchema.optional(),
-    unknownChecks: checkNamesSchema.optional(),
-    blockedChecks: checkNamesSchema.optional(),
-    remediatedValidatorFailures: checkNamesSchema.optional(),
     /**
-  Why a verified completion request was held open instead of completing.
+  The gateway's observed evidence, on a completion request.
+  */
+    evidence: goalEvidenceSummarySchema.optional(),
+    /**
+  Why a valid completion request was held open instead of completing.
   */
     completionHeldBy: z.string().min(1).max(500).optional(),
     stopReason: stopReasonSchema.nullable().optional(),
@@ -696,6 +774,118 @@ const storedGoalV2Schema = z
         (record) => !record.settlementDigest || record.goal?.inFlightDispatch?.status === "claimed",
         "Settlement authorization requires an active continuation claim."
     );
+
+/**
+Rewrites a goal record written under the fixed verification plan into the
+model-directed form, before the strict schema reads it. Required checks
+become acceptance criteria the agent can refine; verified checks keep every
+observation as observed checks; a pending completion request reopens, since
+completion is now judged when requested; the removed repeated-failure stop
+keeps the goal blocked as an external blocker.
+*/
+type JsonObject = Record<string, unknown>;
+
+function isJsonObject(value: unknown): value is JsonObject {
+    return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function requiredCheckCriteria(checks: readonly string[]): string[] {
+    return checks.map((name) => `The ${name} check passes`);
+}
+
+/**
+Folds a `requiredChecks` list from a goal or held request into its
+acceptance criteria, keeping every check named within the criteria bound.
+*/
+export function foldRequiredChecks(input: JsonObject): JsonObject {
+    const { requiredChecks, ...rest } = input;
+    if (!Array.isArray(requiredChecks) || requiredChecks.length === 0) return rest;
+    const names = requiredChecks.filter((name): name is string => typeof name === "string");
+    const criteria = Array.isArray(rest.acceptanceCriteria)
+        ? rest.acceptanceCriteria.filter((entry): entry is string => typeof entry === "string")
+        : [];
+    const folded = requiredCheckCriteria(names).filter((criterion) => !criteria.includes(criterion));
+    const room = MAX_CRITERIA - criteria.length;
+    const added =
+        folded.length <= room
+            ? folded
+            : [...folded.slice(0, Math.max(0, room - 1)), `These checks pass: ${names.slice(Math.max(0, room - 1)).join(", ")}`.slice(0, 300)];
+    return { ...rest, acceptanceCriteria: [...criteria, ...added].slice(0, MAX_CRITERIA) };
+}
+
+/**
+A migrated progress-check entry: the first 16 hex digits of its key digest.
+*/
+const CHECK_DIGEST_PATTERN = /^[0-9a-f]{16}$/u;
+
+function migrateGoalData(goal: unknown): unknown {
+    if (!isJsonObject(goal)) return goal;
+    const { verifiedChecks, verificationPlanChangedAt: _plan, validationProgressChecks, ...rest } = foldRequiredChecks(goal);
+    const usage = isJsonObject(rest.observedUsage) ? (({ consecutiveFailures: _failures, ...kept }) => kept)(rest.observedUsage) : rest.observedUsage;
+    const stopReason =
+        isJsonObject(rest.stopReason) && rest.stopReason.code === "repeated_failures"
+            ? { ...rest.stopReason, code: "external_blocker" }
+            : rest.stopReason;
+    const checkpoints = Array.isArray(rest.checkpoints)
+        ? rest.checkpoints.map((checkpoint: unknown) => {
+              if (!isJsonObject(checkpoint)) return checkpoint;
+              const { verifiedCheckCount, ...kept } = checkpoint;
+              return {
+                  ...kept,
+                  status: kept.status === "completion_requested" ? "open" : kept.status,
+                  passedCheckCount: verifiedCheckCount ?? kept.passedCheckCount
+              };
+          })
+        : rest.checkpoints;
+    const progress = Array.isArray(validationProgressChecks)
+        ? validationProgressChecks
+              .filter((name): name is string => typeof name === "string")
+              .map((name) => (CHECK_DIGEST_PATTERN.test(name) ? name : digest(goalCheckKey({ source: "gateway_command", name })).slice(0, 16)))
+        : validationProgressChecks;
+    return {
+        ...rest,
+        status: rest.status === "completion_requested" ? "open" : rest.status,
+        ...(verifiedChecks !== undefined && { observedChecks: verifiedChecks }),
+        ...(progress !== undefined && { validationProgressChecks: progress }),
+        observedUsage: usage,
+        stopReason,
+        checkpoints
+    };
+}
+
+const REMOVED_RESPONSE_FIELDS = [
+    "verificationStatus",
+    "missingChecks",
+    "failedChecks",
+    "staleChecks",
+    "pendingChecks",
+    "interruptedChecks",
+    "unavailableChecks",
+    "unknownChecks",
+    "blockedChecks",
+    "remediatedValidatorFailures"
+] as const;
+
+function migrateReceipt(receipt: unknown): unknown {
+    if (!isJsonObject(receipt) || !isJsonObject(receipt.response)) return receipt;
+    const response: JsonObject = { ...receipt.response };
+    for (const field of REMOVED_RESPONSE_FIELDS) delete response[field];
+    if (response.goalStatus === "completion_requested") response.goalStatus = "open";
+    return { ...receipt, response };
+}
+
+function migrateStoredGoalRecord(record: unknown): unknown {
+    if (!isJsonObject(record)) return record;
+    const clear = isJsonObject(record.lastOperatorClear)
+        ? { ...record.lastOperatorClear, goal: migrateGoalData(record.lastOperatorClear.goal) }
+        : record.lastOperatorClear;
+    return {
+        ...record,
+        goal: migrateGoalData(record.goal),
+        ...(Array.isArray(record.receipts) && { receipts: record.receipts.map(migrateReceipt) }),
+        ...(clear !== undefined && { lastOperatorClear: clear })
+    };
+}
 
 const storedGoalSchema = z.union([storedGoalV1Schema, storedGoalV2Schema]);
 type StoredGoalV1 = z.infer<typeof storedGoalV1Schema>;
@@ -821,7 +1011,7 @@ export interface ChatgptGoalOperatorRecord {
     readonly workspaceLabel: string | null;
     readonly revision: number;
     readonly goal: ChatgptGoal;
-    readonly verification: ChatgptGoalVerificationSummary;
+    readonly evidence: ChatgptGoalEvidenceSummary;
     readonly remainingBudget: ChatgptGoalRemainingBudget;
 }
 
@@ -866,6 +1056,11 @@ export interface ChatgptGoalStore {
         check: {
             readonly source: "gateway_command" | "gateway_xacpx_validator";
             readonly name: string;
+            /**
+      The normalized scope the run covered (`formatCheckScope`); absent for a
+      whole-workspace run.
+      */
+            readonly scope?: string;
             readonly outcome: "passed" | "failed" | "pending" | "interrupted" | "unavailable" | "unknown" | "blocked";
             readonly detail?: string;
             readonly observedAt?: string;
@@ -983,7 +1178,7 @@ export function goalBindingDigests(binding: ChatgptGoalScope): {
     };
 }
 
-function isGoalExecutionActive(status: ChatgptGoalStatus): boolean {
+function isGoalExecutionActive(status: ChatgptGoalStatus | "completion_requested"): boolean {
     return status === "open" || status === "completion_requested";
 }
 
@@ -993,7 +1188,7 @@ export function computeGoalActiveElapsedMs(
 ): number {
     let elapsed = goal.observedUsage.activeElapsedMs;
     if (isGoalExecutionActive(goal.status)) {
-        const startSource = goal.observedUsage.lastResumedAt ?? (goal.status === "completion_requested" ? goal.updatedAt : goal.createdAt);
+        const startSource = goal.observedUsage.lastResumedAt ?? goal.createdAt;
         const started = Date.parse(startSource);
         if (Number.isFinite(started) && now > started) {
             elapsed += now - started;
@@ -1018,174 +1213,144 @@ export function computeGoalRemainingBudget(
     };
 }
 
-function compareGoalChecks(left: ChatgptGoalVerifiedCheck, right: ChatgptGoalVerifiedCheck): number {
-    const orderTime = (check: ChatgptGoalVerifiedCheck) =>
+function compareGoalChecks(left: ChatgptGoalObservedCheck, right: ChatgptGoalObservedCheck): number {
+    const orderTime = (check: ChatgptGoalObservedCheck) =>
         Date.parse(check.source === "gateway_command" ? (check.startedAt ?? check.observedAt) : check.observedAt);
     return orderTime(left) - orderTime(right) || Date.parse(left.observedAt) - Date.parse(right.observedAt);
 }
 
-function latestGoalChecks(checks: readonly ChatgptGoalVerifiedCheck[]) {
-    const latestByName = new Map<string, ChatgptGoalVerifiedCheck>();
-    for (const check of checks) {
-        const prior = latestByName.get(check.name);
-        if (!prior || compareGoalChecks(check, prior) >= 0) {
-            latestByName.set(check.name, check);
-        }
-    }
-    return latestByName;
+/**
+What makes two observations runs of the same check: the source, command or
+task name and the normalized scope it covered. A scoped run never stands in
+for a differently scoped one.
+*/
+function goalCheckKey(check: Pick<ChatgptGoalObservedCheck, "source" | "name" | "scope">): string {
+    return JSON.stringify([check.source, check.name, check.scope ?? null]);
 }
 
-function isValidatorFailure(check: ChatgptGoalVerifiedCheck): boolean {
-    return check.source === "gateway_xacpx_validator" && check.outcome === "failed";
-}
-
-function latestValidatorFailure(checks: readonly ChatgptGoalVerifiedCheck[]): ChatgptGoalVerifiedCheck | null {
-    let latest: ChatgptGoalVerifiedCheck | null = null;
+function latestGoalChecks(checks: readonly ChatgptGoalObservedCheck[]): Map<string, ChatgptGoalObservedCheck> {
+    const latest = new Map<string, ChatgptGoalObservedCheck>();
     for (const check of checks) {
-        if (isValidatorFailure(check) && (!latest || Date.parse(check.observedAt) > Date.parse(latest.observedAt))) {
-            latest = check;
-        }
+        const key = goalCheckKey(check);
+        const prior = latest.get(key);
+        if (!prior || compareGoalChecks(check, prior) >= 0) latest.set(key, check);
     }
     return latest;
 }
 
-function isGoalCheckStale(check: ChatgptGoalVerifiedCheck): boolean {
-    return check.stale || check.startedAt === undefined || (check.source === "gateway_xacpx_validator" && check.outcome === "passed");
+function isGoalCheckStale(check: ChatgptGoalObservedCheck): boolean {
+    return check.stale || check.startedAt === undefined;
 }
 
-function hasNewVerificationRequirements(
-    goal: Pick<ChatgptGoal, "acceptanceCriteria" | "requiredChecks">,
-    patch: Pick<ChatgptGoalUpdateInput, "acceptanceCriteria" | "requiredChecks">
-): boolean {
-    const acceptanceCriteria = patch.acceptanceCriteria ?? goal.acceptanceCriteria;
-    const requiredChecks: readonly string[] = patch.requiredChecks ?? goal.requiredChecks;
-    if (
-        goal.acceptanceCriteria.some((criterion) => !acceptanceCriteria.includes(criterion)) ||
-        goal.requiredChecks.some((check) => !requiredChecks.includes(check))
-    ) {
-        throw new Error("Completion requirements already recorded for this goal must be retained.");
+function observationFreshness(check: ChatgptGoalObservedCheck): z.infer<typeof observationFreshnessSchema> {
+    if (isGoalCheckStale(check)) return "stale";
+    return check.workspaceRevision ? "fresh" : "unverified";
+}
+
+function observationReference(check: ChatgptGoalObservedCheck): ChatgptGoalObservationReference {
+    return {
+        id: check.id,
+        source: check.source,
+        name: check.name,
+        ...(check.scope !== undefined && { scope: check.scope }),
+        outcome: check.outcome,
+        freshness: observationFreshness(check),
+        ...(check.executionId !== undefined && { executionId: check.executionId })
+    };
+}
+
+/**
+The compact, canonical form of a Commands execution's normalized selection
+recorded on its observation, or undefined for a whole-workspace run. Long
+selections keep a readable prefix and a digest of the whole.
+*/
+export function formatCheckScope(
+    selection:
+        | {
+              readonly workspaces?: readonly string[] | undefined;
+              readonly paths?: readonly string[] | undefined;
+              readonly options?: Readonly<Record<string, string | boolean>> | undefined;
+          }
+        | undefined
+): string | undefined {
+    if (!selection) return formatScopeParts([]);
+    return formatScopeParts([
+        ...(selection.workspaces?.length ? [`workspaces=${selection.workspaces.join(",")}`] : []),
+        ...(selection.paths?.length ? [`paths=${selection.paths.join(",")}`] : []),
+        ...Object.entries(selection.options ?? {})
+            .sort(([left], [right]) => SORT_KEY(left, right))
+            .map(([name, value]) => `${name}=${String(value)}`)
+    ]);
+}
+
+/**
+Joins scope parts into the bounded scope text; no parts means no scope.
+*/
+function formatScopeParts(parts: readonly string[]): string | undefined {
+    const text = parts.join(";").replaceAll("\0", "");
+    const bounded = text.length <= 300 ? text : `${text.slice(0, 280)}…#${digest(text).slice(0, 16)}`;
+    return text.length > 0 ? bounded : undefined;
+}
+
+/**
+Requirements the user stated are kept as recorded: a revision may add to
+them but never drop or reword one.
+*/
+function assertRetainedUserRequirements(goal: Pick<ChatgptGoal, "userRequirements">, next: readonly string[] | undefined): void {
+    if (next !== undefined && goal.userRequirements.some((requirement) => !next.includes(requirement))) {
+        throw new Error("Requirements the user stated must be retained; add to userRequirements rather than removing or rewording them.");
     }
-
-    return (
-        acceptanceCriteria.some((criterion) => !goal.acceptanceCriteria.includes(criterion)) ||
-        requiredChecks.some((check) => !goal.requiredChecks.includes(check))
-    );
 }
 
-function invalidateGoalChecks(checks: readonly ChatgptGoalVerifiedCheck[], invalidatedAt: string, startedBy = Infinity): ChatgptGoalVerifiedCheck[] {
+function invalidateGoalChecks(checks: readonly ChatgptGoalObservedCheck[], invalidatedAt: string, startedBy = Infinity): ChatgptGoalObservedCheck[] {
     return checks.map((check) =>
         check.stale || Date.parse(check.startedAt ?? check.observedAt) > startedBy ? check : { ...check, stale: true, invalidatedAt }
     );
 }
 
 /**
-Evaluate independent, gateway-observed verification checks on a goal.
-Caller-reported `evidence` strings never count as verified checks.
+Summarize the gateway's own observations of a goal: the latest run of each
+distinct check, split into passed, pending and outstanding. Agent-reported
+`evidence` never appears here.
 */
-export function evaluateGoalVerification(
-    goal: Pick<ChatgptGoal, "acceptanceCriteria" | "remainingWork" | "requiredChecks" | "verifiedChecks" | "workspaceRevisionFailure">
-): ChatgptGoalVerificationSummary {
-    const latestByName = latestGoalChecks(goal.verifiedChecks);
-    const validatorFailure = latestValidatorFailure(goal.verifiedChecks);
-    const validatorFailureAt = validatorFailure ? Date.parse(validatorFailure.observedAt) : Infinity;
-    const hasValidatorRemediation =
-        validatorFailure !== null &&
-        goal.requiredChecks.length > 0 &&
-        goal.requiredChecks.every((name) => {
-            const check = latestByName.get(name);
-            return (
-                check?.source === "gateway_command" &&
-                check.outcome === "passed" &&
-                !isGoalCheckStale(check) &&
-                Date.parse(check.startedAt ?? "") > validatorFailureAt
-            );
-        });
-    const remediatedValidatorFailures: string[] = [];
-    const passedChecks: string[] = [];
-    const failedChecks: string[] = [];
-    const staleChecks: string[] = [];
-    const pendingChecks: string[] = [];
-    const interruptedChecks: string[] = [];
-    const unavailableChecks: string[] = [];
-    const unknownChecks: string[] = [];
-    const blockedChecks: string[] = [];
-    for (const [name, check] of latestByName) {
-        if (hasValidatorRemediation && isValidatorFailure(check)) {
-            remediatedValidatorFailures.push(name);
-        } else if (isGoalCheckStale(check)) {
-            staleChecks.push(name);
-        } else if (check.outcome === "passed") {
-            passedChecks.push(name);
-        } else if (check.outcome === "failed") {
-            failedChecks.push(name);
-        } else if (check.outcome === "pending") {
-            pendingChecks.push(name);
-        } else if (check.outcome === "interrupted") {
-            interruptedChecks.push(name);
-        } else if (check.outcome === "unavailable") {
-            unavailableChecks.push(name);
-        } else if (check.outcome === "blocked") {
-            blockedChecks.push(name);
-        } else {
-            unknownChecks.push(name);
-        }
+export function summarizeGoalEvidence(goal: Pick<ChatgptGoal, "observedChecks">): ChatgptGoalEvidenceSummary {
+    const passed: ChatgptGoalObservationReference[] = [];
+    const pending: ChatgptGoalObservationReference[] = [];
+    const outstanding: ChatgptGoalObservationReference[] = [];
+    const latest = latestGoalChecks(goal.observedChecks).values().toArray().sort(compareGoalChecks);
+    for (const check of latest) {
+        const reference = observationReference(check);
+        if (check.outcome === "passed") passed.push(reference);
+        else if (check.outcome === "pending") pending.push(reference);
+        else outstanding.push(reference);
     }
-    passedChecks.sort(SORT_KEY);
-    failedChecks.sort(SORT_KEY);
-    staleChecks.sort(SORT_KEY);
-    pendingChecks.sort(SORT_KEY);
-    interruptedChecks.sort(SORT_KEY);
-    unavailableChecks.sort(SORT_KEY);
-    unknownChecks.sort(SORT_KEY);
-    blockedChecks.sort(SORT_KEY);
+    return { passed, pending, outstanding };
+}
 
-    const missingChecks = goal.requiredChecks.filter((name) => !latestByName.has(name)).sort(SORT_KEY);
-
-    let status: ChatgptGoalVerificationStatus;
-    if (failedChecks.length > 0) {
-        status = "failed";
-    } else if (goal.requiredChecks.some((name) => staleChecks.includes(name))) {
-        status = "stale";
-    } else if (missingChecks.length > 0) {
-        status = "unverified";
-    } else if (
-        goal.acceptanceCriteria.length > 0 &&
-        goal.remainingWork.length === 0 &&
-        goal.requiredChecks.length > 0 &&
-        goal.requiredChecks.every((name) => passedChecks.includes(name)) &&
-        staleChecks.length === 0 &&
-        goal.workspaceRevisionFailure !== "observation_capacity"
-    ) {
-        status = "verified";
-    } else if (passedChecks.length === 0 && staleChecks.length > 0) {
-        status = "stale";
-    } else {
-        status = "unverified";
-    }
-
-    return {
-        status,
-        passedChecks,
-        failedChecks,
-        staleChecks,
-        pendingChecks,
-        interruptedChecks,
-        unavailableChecks,
-        unknownChecks,
-        blockedChecks,
-        missingChecks,
-        remediatedValidatorFailures: remediatedValidatorFailures.sort(SORT_KEY)
-    };
+/**
+Keep the newest observations within the bound without concealing a
+failure: superseded runs go first, then the oldest latest passes; the
+latest run of a check that did not pass is kept while room allows.
+*/
+function boundObservedChecks(checks: readonly ChatgptGoalObservedCheck[]): ChatgptGoalObservedCheck[] {
+    if (checks.length <= MAX_OBSERVED_CHECKS) return [...checks];
+    const latest = new Set(latestGoalChecks(checks).values());
+    const evictionOrder = [
+        ...checks.filter((check) => !latest.has(check)),
+        ...checks.filter((check) => latest.has(check) && check.outcome === "passed"),
+        ...checks.filter((check) => latest.has(check) && check.outcome !== "passed")
+    ];
+    const evicted = new Set(evictionOrder.slice(0, checks.length - MAX_OBSERVED_CHECKS));
+    return checks.filter((check) => !evicted.has(check));
 }
 
 function checkpointFingerprint(
-    goal: Pick<ChatgptGoal, "acceptanceCriteria" | "remainingWork" | "progressPercent" | "progressSummary" | "evidence" | "verifiedChecks">
+    goal: Pick<ChatgptGoal, "acceptanceCriteria" | "remainingWork" | "progressPercent" | "progressSummary" | "evidence" | "observedChecks">
 ): string {
     const checks = Array.from(
-        latestGoalChecks(goal.verifiedChecks),
-        ([name, check]) => [name, { outcome: check.outcome, stale: isGoalCheckStale(check) }] as const
+        latestGoalChecks(goal.observedChecks),
+        ([key, check]) => [key, { outcome: check.outcome, stale: isGoalCheckStale(check) }] as const
     );
-    const verifiedChecks = Object.fromEntries(checks);
     return digest(
         canonical({
             acceptanceCriteria: goal.acceptanceCriteria,
@@ -1193,7 +1358,7 @@ function checkpointFingerprint(
             progressPercent: goal.progressPercent,
             progressSummary: goal.progressSummary,
             evidence: goal.evidence,
-            verifiedChecks
+            verifiedChecks: Object.fromEntries(checks)
         })
     ).slice(0, 16);
 }
@@ -1220,7 +1385,7 @@ function accountSettledDispatch(usage: ChatgptGoalObservedUsage, attempt: Chatgp
 }
 
 function appendCheckpoint(goal: ChatgptGoal, revision: number, recordedAt: string): ChatgptGoalCheckpoint[] {
-    const verifiedCheckCount = evaluateGoalVerification(goal).passedChecks.length;
+    const passedCheckCount = summarizeGoalEvidence(goal).passed.length;
     const entry: ChatgptGoalCheckpoint = {
         revision,
         recordedAt,
@@ -1228,7 +1393,7 @@ function appendCheckpoint(goal: ChatgptGoal, revision: number, recordedAt: strin
         progressPercent: goal.progressPercent,
         progressSummary: goal.progressSummary,
         remainingWorkCount: goal.remainingWork.length,
-        verifiedCheckCount,
+        passedCheckCount,
         fingerprint: checkpointFingerprint(goal)
     };
     const combined = [...goal.checkpoints, entry];
@@ -1364,11 +1529,10 @@ function assertSettledDispatchBeforeResume(goal: ChatgptGoal): void {
 }
 
 const RECOVERY_REQUIRED_MESSAGE =
-    "Recoverable or unsubstantiated blocker: investigate failures, coordinate overlapping changes, and rerun stale or failed required checks. Continue within the existing budget; report a concrete external action only if recovery cannot safely proceed.";
+    "Recoverable or unsubstantiated blocker: investigate failures, determine whether they relate to this goal, remediate regressions, coordinate overlapping changes and rerun or choose the relevant checks. Continue within the existing budget; report a concrete external action only if recovery cannot safely proceed.";
 
 function callerBlockNeedsRecovery(goal: ChatgptGoal, input: ChatgptGoalUpdateInput): boolean {
     if (input.status !== "blocked" || !isGoalExecutionActive(goal.status)) return false;
-    if (input.stopCode === "repeated_failures") return goal.observedUsage.consecutiveFailures < MAX_CONSECUTIVE_FAILURES;
     // The gateway cannot independently observe the native ChatGPT account quota.
     if (input.stopCode === "provider_quota_or_rate_limit") return !input.stopMessage;
     return (
@@ -1429,85 +1593,207 @@ export function canRequestGoalCompletion(goal: ChatgptGoal): boolean {
 }
 
 /**
-Why a verified goal cannot complete yet, or null when nothing holds it.
+Why a goal with a valid completion report cannot complete yet, or null when
+nothing holds it: completion waits for every continuation, delegated task,
+command and observed check of the goal to settle.
 */
-function goalCompletionHold(goal: ChatgptGoal, options: ChatgptGoalUpdateOptions, hasPendingCommand: () => boolean): string | null {
+function goalCompletionHold(
+    goal: ChatgptGoal,
+    evidence: ChatgptGoalEvidenceSummary,
+    options: ChatgptGoalUpdateOptions,
+    hasPendingCommand: () => boolean
+): string | null {
     if (goal.inFlightDispatch !== null) return "A continuation dispatch for this goal is still in flight.";
     if (options.hasActiveWork !== false) return options.activeWorkSummary ?? "The gateway could not verify that workspace work has settled.";
     if (hasPendingCommand()) return "A workspace command for this goal has not settled.";
+    if (evidence.pending.length > 0) return `Observed checks have not settled: ${evidence.pending.map((check) => check.id).join(", ")}.`;
+    if (goal.workspaceRevisionFailure === "observation_capacity") return "The gateway could not observe the workspace's current revision; retry.";
     return null;
 }
 
+/**
+Mark passing command observations stale when the workspace no longer has
+the input revision they were measured against.
+*/
+function refreshObservationFreshness(goal: ChatgptGoal, options: ChatgptGoalUpdateOptions, nowIso: string): ChatgptGoal {
+    if (options.workspaceRevisionFailure === "observation_capacity") {
+        return { ...goal, workspaceRevisionFailure: options.workspaceRevisionFailure };
+    }
+    const revisions = options.workspaceRevisions;
+    if (revisions === undefined) return goal;
+    const isUnobserved = Object.values(revisions).includes(null);
+    return {
+        ...goal,
+        workspaceRevisionFailure: options.workspaceRevisionFailure ?? (isUnobserved ? goal.workspaceRevisionFailure : undefined),
+        observedChecks: goal.observedChecks.map((check) =>
+            check.source === "gateway_command" &&
+            check.outcome === "passed" &&
+            !check.stale &&
+            check.workspaceRevision !== undefined &&
+            check.workspaceRevision !== (revisions[workspaceExclusionKey(check.workspaceExclusions)] ?? null)
+                ? { ...check, stale: true, invalidatedAt: nowIso }
+                : check
+        )
+    };
+}
+
+/**
+Check an agent's completion report against the goal and the gateway's own
+observations, and build the completion record. Throws with the specific
+correction when the report would misstate what was observed or leave a
+recorded requirement, a failure or remaining work unaccounted for.
+
+The report may assess each criterion freely and explain any failure as
+unrelated or pre-existing; it may not cite an observation that did not pass
+or is not current, waive a requirement the user stated, or ignore an
+outstanding failure.
+*/
+function buildCompletionRecord(
+    goal: ChatgptGoal,
+    report: ChatgptGoalCompletionReport,
+    evidence: ChatgptGoalEvidenceSummary,
+    nowIso: string
+): ChatgptGoalCompletionRecord {
+    if (goal.remainingWork.length > 0) throw new Error("Completion cannot be requested while remaining work is recorded.");
+    const recorded = [
+        ...goal.userRequirements.map((criterion) => ({ criterion, origin: "user" as const })),
+        ...goal.acceptanceCriteria
+            .filter((criterion) => !goal.userRequirements.includes(criterion))
+            .map((criterion) => ({ criterion, origin: "agent" as const }))
+    ];
+    if (recorded.length === 0) throw new Error("Record the acceptance criteria this goal is complete against before requesting completion.");
+    const assessed = new Map(report.criteria.map((entry) => [entry.criterion, entry]));
+    if (assessed.size !== report.criteria.length) throw new Error("Assess each acceptance criterion once in the completion report.");
+    const unassessed = recorded.filter(({ criterion }) => !assessed.has(criterion));
+    const unknown = report.criteria.filter(({ criterion }) => recorded.every((entry) => entry.criterion !== criterion));
+    if (unassessed.length > 0 || unknown.length > 0) {
+        throw new Error(
+            "The completion report must assess exactly the recorded acceptance criteria and user requirements; update acceptanceCriteria first to refine them."
+        );
+    }
+    const latestById = new Map(
+        [...evidence.passed, ...evidence.pending, ...evidence.outstanding].map((reference) => [reference.id, reference] as const)
+    );
+    const criteria = recorded.map(({ criterion, origin }) => {
+        const entry = assessed.get(criterion)!;
+        if (origin === "user" && entry.status !== "met") {
+            throw new Error("A requirement the user stated cannot be waived; meet it, or stop with the human input it needs.");
+        }
+        const observations = (entry.observations ?? []).map((id) => {
+            const reference = latestById.get(id);
+            if (!reference) throw new Error("A criterion cites an observation that is not this goal's latest run of that check.");
+            if (reference.outcome !== "passed" || reference.freshness === "stale") {
+                const unobserved =
+                    reference.freshness === "stale" && goal.workspaceRevisionFailure
+                        ? ` (the workspace's current revision could not be observed: ${goal.workspaceRevisionFailure})`
+                        : "";
+                throw new Error(
+                    `A criterion cites observation ${id}, which is ${reference.freshness === "stale" ? "stale" : reference.outcome}${unobserved}; rerun the check or cite current passing evidence.`
+                );
+            }
+            return reference;
+        });
+        // Only current passing evidence makes a criterion observed. A cited
+        // pass whose inputs the gateway could not verify (or an XACPX
+        // validator's pass, which carries no workspace revision) stays on the
+        // record, but the criterion remains the agent's assertion.
+        const isObserved = observations.length > 0 && observations.every((reference) => reference.freshness === "fresh");
+        return {
+            criterion,
+            origin,
+            status: entry.status,
+            evidence: entry.evidence,
+            basis: isObserved ? ("observed" as const) : ("asserted" as const),
+            observations
+        };
+    });
+    const explanations = new Map(report.failures.map((entry) => [entry.observation, entry.explanation]));
+    const unexplained = evidence.outstanding.filter((reference) => !explanations.has(reference.id));
+    if (unexplained.length > 0) {
+        throw new Error(
+            `Explain every outstanding observed failure in completionReport.failures: ${unexplained.map((reference) => `${reference.id} (${reference.name} ${reference.outcome})`).join(", ")}.`
+        );
+    }
+    const failures = report.failures.map(({ observation, explanation }) => {
+        const reference = evidence.outstanding.find((entry) => entry.id === observation);
+        if (!reference) throw new Error("completionReport.failures may only explain this goal's outstanding observations.");
+        return { observation: reference, explanation };
+    });
+    return { recordedAt: nowIso, summary: report.summary, criteria, failures, limitations: report.limitations, observations: evidence };
+}
+
+function completionStopMessage(record: ChatgptGoalCompletionRecord): string {
+    const observed = record.criteria.filter((entry) => entry.basis === "observed").length;
+    const passed = record.observations.passed.length;
+    return `Completed: ${record.criteria.length} criteria assessed (${observed} backed by gateway observations); ${passed} observed checks passed; ${record.failures.length} observed failures explained.`.slice(
+        0,
+        300
+    );
+}
+
+/**
+Apply a completion request: validate the report, then complete the goal or
+keep it open with the reason completion is held.
+*/
 function verifyGoalCompletion(
     candidate: ChatgptGoal,
     previous: ChatgptGoal,
-    options: ChatgptGoalUpdateOptions,
-    nowIso: string,
-    hasPendingCommand: () => boolean
-): { readonly goal: ChatgptGoal; readonly verification?: ChatgptGoalVerificationSummary; readonly completionHeldBy?: string } {
-    if (candidate.status !== "completion_requested") return { goal: candidate };
+    request: {
+        readonly report: ChatgptGoalCompletionReport | undefined;
+        readonly options: ChatgptGoalUpdateOptions;
+        readonly nowIso: string;
+        readonly hasPendingCommand: () => boolean;
+    }
+): { readonly goal: ChatgptGoal; readonly evidence?: ChatgptGoalEvidenceSummary; readonly completionHeldBy?: string } {
+    if (request.report === undefined) return { goal: candidate };
     if (!canRequestGoalCompletion(previous)) {
         throw new Error("Resume the paused or blocked goal before requesting completion.");
     }
-    if (candidate.acceptanceCriteria.length === 0 || candidate.evidence.length === 0) {
-        throw new Error("Completion requests require acceptance criteria and evidence; verification is not yet available.");
-    }
-    if (candidate.remainingWork.length > 0) {
-        throw new Error("Completion cannot be requested while remaining work is recorded.");
-    }
-    let goal = candidate;
-    if (options.workspaceRevisionFailure === "observation_capacity") {
-        goal = { ...goal, workspaceRevisionFailure: options.workspaceRevisionFailure };
-    } else if (options.workspaceRevisions !== undefined) {
-        const revisions = options.workspaceRevisions;
-        const isUnobserved = Object.values(revisions).includes(null);
-        goal = {
-            ...goal,
-            workspaceRevisionFailure: options.workspaceRevisionFailure ?? (isUnobserved ? goal.workspaceRevisionFailure : undefined),
-            verifiedChecks: goal.verifiedChecks.map((check) =>
-                check.source === "gateway_command" &&
-                check.outcome === "passed" &&
-                !check.stale &&
-                check.workspaceRevision !== (revisions[workspaceExclusionKey(check.workspaceExclusions)] ?? null)
-                    ? { ...check, stale: true, invalidatedAt: nowIso }
-                    : check
-            )
-        };
-    }
-    const verification = evaluateGoalVerification(goal);
-    const completionHeldBy = verification.status === "verified" ? goalCompletionHold(goal, options, hasPendingCommand) : null;
-    if (completionHeldBy === null && verification.status === "verified") {
+    const { nowIso } = request;
+    const goal = refreshObservationFreshness(candidate, request.options, nowIso);
+    const evidence = summarizeGoalEvidence(goal);
+    const record = buildCompletionRecord(goal, request.report, evidence, nowIso);
+    const completionHeldBy = goalCompletionHold(goal, evidence, request.options, request.hasPendingCommand);
+    if (completionHeldBy === null) {
         return {
             goal: {
                 ...goal,
                 status: "completed",
                 progressPercent: 100,
+                completion: record,
                 observedUsage: { ...goal.observedUsage, lastResumedAt: null },
                 continuationRequest: "not_requested",
-                stopReason: {
-                    code: "completed_verified",
-                    message: `Verified by gateway checks: ${verification.passedChecks.join(", ")}.`,
-                    recordedAt: nowIso
-                }
+                stopReason: { code: "completed_verified", message: completionStopMessage(record), recordedAt: nowIso }
             },
-            verification
+            evidence
         };
     }
-    if (!isGoalExecutionActive(previous.status)) {
-        goal = {
+    const isActive = isGoalExecutionActive(previous.status);
+    return {
+        goal: {
             ...goal,
-            status: previous.status,
-            observedUsage: { ...goal.observedUsage, lastResumedAt: null },
-            stopReason: previous.stopReason,
-            continuationRequest: "not_requested"
-        };
-    }
-    return { goal, verification, ...(completionHeldBy && { completionHeldBy }) };
+            status: isActive ? "open" : previous.status,
+            stopReason: isActive ? goal.stopReason : previous.stopReason,
+            ...(!isActive && { observedUsage: { ...goal.observedUsage, lastResumedAt: null }, continuationRequest: "not_requested" as const })
+        },
+        evidence,
+        completionHeldBy
+    };
 }
 
-const continuationPreemptingStatuses = new Set<ChatgptGoalStatus>(["paused", "cancelled", "blocked", "completion_requested"]);
+const continuationPreemptingStatuses = new Set<ChatgptGoalStatus | "completion_requested">([
+    "paused",
+    "cancelled",
+    "blocked",
+    "completion_requested"
+]);
 
-function bankActiveElapsed(goal: ChatgptGoal, now: number, nextStatus: ChatgptGoalStatus, nowIso: string): ChatgptGoalObservedUsage {
+function bankActiveElapsed(
+    goal: ChatgptGoal,
+    now: number,
+    nextStatus: ChatgptGoalStatus | "completion_requested",
+    nowIso: string
+): ChatgptGoalObservedUsage {
     const currentElapsed = computeGoalActiveElapsedMs(goal, now);
     if (isGoalExecutionActive(nextStatus)) {
         return {
@@ -1622,9 +1908,6 @@ function stopGoalAtClaim(goal: ChatgptGoal, blocker: ChatgptGoalProviderBlocker 
             now,
             revision
         );
-    }
-    if (goal.observedUsage.consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
-        return stopGoalBeforeDispatch(goal, "blocked", { code: "repeated_failures", message: REPEATED_FAILURES_MESSAGE, recordedAt }, now, revision);
     }
     const stopReason = goalWallTimeStopReason(goal, now);
     return stopReason ? stopGoalBeforeDispatch(goal, "paused", stopReason, now, revision) : null;
@@ -1779,8 +2062,7 @@ function operatorGoalTransition(
         stopReason: null,
         observedUsage: {
             ...bankActiveElapsed(goal, now, "open", nowIso),
-            consecutiveNoProgress: 0,
-            consecutiveFailures: 0
+            consecutiveNoProgress: 0
         },
         updatedAt: nowIso
     };
@@ -1788,7 +2070,7 @@ function operatorGoalTransition(
 }
 
 function buildGoalContinuationPrompt(dispatchId: string): string {
-    return `${CONTINUATION_PROMPT_PREFIX} Call workspace__get_goal with {"dispatchId":"${dispatchId}"}. If that lookup fails, stop this continuation. Otherwise review the returned objective, checkpoint, verification status, and remaining work. Investigate failed checks, rejoin pending commands, coordinate concurrent edits, and rerun stale checks within budget. Do not stop on recoverable failures. Continue until the acceptance criteria are independently verified or a genuine external action is required.`;
+    return `${CONTINUATION_PROMPT_PREFIX} Call workspace__get_goal with {"dispatchId":"${dispatchId}"}. If that lookup fails, stop this continuation. Otherwise review the returned objective, checkpoint, remaining work and observed evidence, then continue the work. Rejoin pending commands, investigate failures and decide whether they relate to this goal, remediate regressions, and run the checks the actual changes need. Do not stop on recoverable failures. Continue until every acceptance criterion is met and reported, or a genuine external action is required.`;
 }
 
 function replayReceipt(receipt: ReceiptV1 | ReceiptV2 | undefined, requestDigest: string): MutationResponse | null {
@@ -1977,7 +2259,7 @@ export function createChatgptGoalStore(
 
         let parsed: StoredGoalV1 | StoredGoalV2;
         try {
-            parsed = storedGoalSchema.parse(JSON.parse(raw));
+            parsed = storedGoalSchema.parse(migrateStoredGoalRecord(JSON.parse(raw)));
         } catch (error) {
             throw new Error("The scoped goal record is invalid; refusing access.", {
                 cause: error
@@ -1999,7 +2281,7 @@ export function createChatgptGoalStore(
             parsed.goal = {
                 ...goal,
                 lastWorkspaceMutationAt: invalidatedAt,
-                verifiedChecks: invalidateGoalChecks(goal.verifiedChecks, invalidatedAt, Date.parse(invalidatedAt))
+                observedChecks: invalidateGoalChecks(goal.observedChecks, invalidatedAt, Date.parse(invalidatedAt))
             };
         }
         return parsed;
@@ -2402,8 +2684,8 @@ export function createChatgptGoalStore(
                     ...(command?.kind === "start" && { objective: command.objective }),
                     description: input.description,
                     acceptanceCriteria: input.acceptanceCriteria,
+                    userRequirements: input.userRequirements,
                     remainingWork: input.remainingWork,
-                    requiredChecks: input.requiredChecks,
                     budget: input.budget,
                     status: input.status,
                     progressPercent: input.progressPercent,
@@ -2412,7 +2694,6 @@ export function createChatgptGoalStore(
                     observedUsage: {
                         continuationsDispatched: 0,
                         consecutiveNoProgress: 0,
-                        consecutiveFailures: 0,
                         activeElapsedMs: 0,
                         lastResumedAt: timestamp,
                         lastDispatchAt: null
@@ -2454,13 +2735,14 @@ export function createChatgptGoalStore(
                         humanSteering,
                         reconcileDispatchId,
                         reconcileOutcome,
+                        completionReport,
                         ...patch
                     } = input;
                     if (current.goal.status === "cancelled" || current.goal.status === "completed") {
                         throw new Error(`A ${current.goal.status} goal must be cleared before starting new work.`);
                     }
 
-                    const hasNewRequirements = hasNewVerificationRequirements(current.goal, patch);
+                    assertRetainedUserRequirements(current.goal, patch.userRequirements);
                     const nowIso = new Date(now).toISOString();
                     const reconciledGoal =
                         reconcileDispatchId && reconcileOutcome
@@ -2494,11 +2776,7 @@ export function createChatgptGoalStore(
                     const candidate = goalSchema.parse({
                         ...current.goal,
                         ...patch,
-                        ...(hasNewRequirements && {
-                            verificationPlanChangedAt: nowIso,
-                            verifiedChecks: invalidateGoalChecks(current.goal.verifiedChecks, nowIso)
-                        }),
-                        status: requestedStatus,
+                        status: requestedStatus === "completion_requested" ? "open" : requestedStatus,
                         ...(isRecoveryRequired && {
                             continuationRequest: "requested",
                             progressSummary:
@@ -2507,9 +2785,13 @@ export function createChatgptGoalStore(
                                     500
                                 )
                         }),
-                        observedUsage:
-                            isReopening && isStopped ? { ...nextObservedUsage, consecutiveNoProgress: 0, consecutiveFailures: 0 } : nextObservedUsage,
-                        stopReason: goalUpdateStopReason(reconciledGoal, requestedStatus, input, nowIso),
+                        observedUsage: isReopening && isStopped ? { ...nextObservedUsage, consecutiveNoProgress: 0 } : nextObservedUsage,
+                        stopReason: goalUpdateStopReason(
+                            reconciledGoal,
+                            requestedStatus === "completion_requested" ? "open" : requestedStatus,
+                            input,
+                            nowIso
+                        ),
                         inFlightDispatch: dispatchState.inFlightDispatch,
                         recentDispatches: dispatchState.recentDispatches,
                         updatedAt: nowIso
@@ -2517,9 +2799,14 @@ export function createChatgptGoalStore(
 
                     const {
                         goal: verifiedGoal,
-                        verification,
+                        evidence,
                         completionHeldBy
-                    } = verifyGoalCompletion(candidate, current.goal, options, nowIso, () => hasPendingWorkspaceCommand(binding.workspace));
+                    } = verifyGoalCompletion(candidate, current.goal, {
+                        report: completionReport,
+                        options,
+                        nowIso,
+                        hasPendingCommand: () => hasPendingWorkspaceCommand(binding.workspace)
+                    });
                     const revision = current.revision + 1;
                     const updatedGoal = recoverInactiveDispatch(verifiedGoal, revision, now);
                     const goal: ChatgptGoal = {
@@ -2531,19 +2818,10 @@ export function createChatgptGoalStore(
                         status: "updated",
                         revision,
                         goalId: goal.id,
-                        ...(verification && {
+                        ...(evidence && {
                             goalStatus: goal.status,
-                            verificationStatus: verification.status,
                             ...(goal.workspaceRevisionFailure && { workspaceRevisionFailure: goal.workspaceRevisionFailure }),
-                            missingChecks: [...verification.missingChecks],
-                            failedChecks: [...verification.failedChecks],
-                            staleChecks: [...verification.staleChecks],
-                            pendingChecks: [...verification.pendingChecks],
-                            interruptedChecks: [...verification.interruptedChecks],
-                            unavailableChecks: [...verification.unavailableChecks],
-                            unknownChecks: [...verification.unknownChecks],
-                            blockedChecks: [...verification.blockedChecks],
-                            remediatedValidatorFailures: [...verification.remediatedValidatorFailures]
+                            evidence
                         }),
                         ...(completionHeldBy && { completionHeldBy }),
                         ...(input.status === "blocked" && { goalStatus: goal.status, stopReason: goal.stopReason }),
@@ -2596,6 +2874,7 @@ export function createChatgptGoalStore(
             const parsedName = checkNameSchema.safeParse(check.name);
             if (!parsedName.success) return false;
             if (check.executionId !== undefined && !executionIdSchema.safeParse(check.executionId).success) return false;
+            if (check.scope !== undefined && !checkScopeSchema.safeParse(check.scope).success) return false;
             return withWriteLock(() => {
                 const { v2 } = inspectStore(conversation, scope);
                 if (
@@ -2612,7 +2891,7 @@ export function createChatgptGoalStore(
                 const sameRun =
                     check.executionId === undefined
                         ? undefined
-                        : v2.goal.verifiedChecks.find(
+                        : v2.goal.observedChecks.find(
                               (prior) => prior.executionId === check.executionId && prior.source === check.source && prior.name === check.name
                           );
                 if (sameRun && !canSupersedeRunCheck(sameRun.outcome, check.outcome)) return false;
@@ -2625,14 +2904,11 @@ export function createChatgptGoalStore(
                     return false;
                 }
                 const isStale =
-                    check.stale === true ||
-                    (v2.goal.verificationPlanChangedAt !== null && Date.parse(v2.goal.verificationPlanChangedAt) >= started) ||
-                    (v2.goal.lastWorkspaceMutationAt !== null && Date.parse(v2.goal.lastWorkspaceMutationAt) >= started);
+                    check.stale === true || (v2.goal.lastWorkspaceMutationAt !== null && Date.parse(v2.goal.lastWorkspaceMutationAt) >= started);
                 if (
-                    v2.goal.verifiedChecks.some(
+                    v2.goal.observedChecks.some(
                         (prior) =>
-                            prior.name === check.name &&
-                            prior.source === check.source &&
+                            goalCheckKey(prior) === goalCheckKey({ source: check.source, name: parsedName.data, scope: check.scope }) &&
                             prior.startedAt === startedAt &&
                             prior.observedAt === observedAt &&
                             prior.workspaceRevision === check.workspaceRevision &&
@@ -2642,10 +2918,11 @@ export function createChatgptGoalStore(
                     )
                 )
                     return false;
-                const entry = verifiedCheckSchema.parse({
+                const entry = observedCheckSchema.parse({
                     id: sameRun?.id ?? randomUUID(),
                     source: check.source,
                     name: parsedName.data,
+                    ...(check.scope !== undefined && { scope: check.scope }),
                     outcome: check.outcome,
                     observedAt,
                     startedAt,
@@ -2658,51 +2935,23 @@ export function createChatgptGoalStore(
                     invalidatedAt: isStale ? observedAt : null,
                     ...(check.detail && { detail: check.detail.slice(0, 240) })
                 });
-                const priorChecks = sameRun ? v2.goal.verifiedChecks.filter((prior) => prior !== sameRun) : v2.goal.verifiedChecks;
-                const nextChecks = [...priorChecks, entry].sort(compareGoalChecks);
-                const boundedChecks = nextChecks.slice(-MAX_VERIFIED_CHECKS);
-                const validatorFailure = latestValidatorFailure(nextChecks);
-                // Preserve the most recent failure's completion barrier even if many
-                // later observations do not independently verify the declared checks.
-                if (validatorFailure && !boundedChecks.includes(validatorFailure)) {
-                    boundedChecks[0] = validatorFailure;
-                }
-                const isOlderObservation = priorChecks.some((prior) => !prior.stale && compareGoalChecks(prior, entry) > 0);
-                const usage = v2.goal.observedUsage;
-                let consecutiveFailures = usage.consecutiveFailures;
-                if (!isStale && !isOlderObservation) {
-                    if (check.outcome === "failed") consecutiveFailures++;
-                    else if (check.outcome === "passed") consecutiveFailures = 0;
-                }
+                const priorChecks = sameRun ? v2.goal.observedChecks.filter((prior) => prior !== sameRun) : v2.goal.observedChecks;
                 const validationProgress = v2.goal.validationProgressChecks;
+                const progressKey = digest(goalCheckKey(entry)).slice(0, 16);
                 const isNewPass =
                     entry.source === "gateway_command" &&
                     entry.outcome === "passed" &&
                     !isStale &&
-                    validationProgress.length < MAX_VERIFIED_CHECKS &&
-                    !validationProgress.includes(entry.name);
-                const goal: ChatgptGoal = {
-                    ...v2.goal,
-                    verifiedChecks: boundedChecks,
-                    validationProgressChecks: isNewPass ? [...validationProgress, entry.name] : validationProgress,
-                    observedUsage: { ...usage, consecutiveFailures }
-                };
-                if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES && isGoalExecutionActive(goal.status)) {
-                    const now = Date.now();
-                    const revision = Math.min(v2.revision + 1, Number.MAX_SAFE_INTEGER);
-                    const stopReason = {
-                        code: "repeated_failures",
-                        message: REPEATED_FAILURES_MESSAGE,
-                        recordedAt: new Date(now).toISOString()
-                    } as const;
-                    write({
-                        ...v2,
-                        revision,
-                        goal: stopGoalBeforeDispatch(goal, "blocked", stopReason, now, revision)
-                    });
-                } else {
-                    write({ ...v2, goal });
-                }
+                    validationProgress.length < MAX_OBSERVED_CHECKS &&
+                    !validationProgress.includes(progressKey);
+                write({
+                    ...v2,
+                    goal: {
+                        ...v2.goal,
+                        observedChecks: boundObservedChecks([...priorChecks, entry].sort(compareGoalChecks)),
+                        validationProgressChecks: isNewPass ? [...validationProgress, progressKey] : validationProgress
+                    }
+                });
                 return true;
             });
         },
@@ -2726,23 +2975,13 @@ export function createChatgptGoalStore(
                 const operations = v2.goal.workspaceProgressOperations;
                 const signature = expectedGoalId === undefined ? null : (observedProgress ?? null);
                 const isNewOperation = signature !== null && operations.length < MAX_WORKSPACE_PROGRESS_OPERATIONS && !operations.includes(signature);
-                const invalidatedChecks = invalidateGoalChecks(v2.goal.verifiedChecks, timestamp, Date.parse(timestamp));
                 write({
                     ...v2,
                     goal: {
                         ...v2.goal,
-                        verifiedChecks: invalidatedChecks,
+                        observedChecks: invalidateGoalChecks(v2.goal.observedChecks, timestamp, Date.parse(timestamp)),
                         lastWorkspaceMutationAt: latestMutation,
-                        workspaceProgressOperations: signature && isNewOperation ? [...operations, signature] : operations,
-                        // A new goal-owned mutation after the last fresh failure
-                        // is a remediation attempt, not another identical retry.
-                        observedUsage:
-                            isNewOperation &&
-                            v2.goal.verifiedChecks.every(
-                                (check) => !(check.outcome === "failed" && !isGoalCheckStale(check) && check.observedAt >= timestamp)
-                            )
-                                ? { ...v2.goal.observedUsage, consecutiveFailures: 0 }
-                                : v2.goal.observedUsage
+                        workspaceProgressOperations: signature && isNewOperation ? [...operations, signature] : operations
                     }
                 });
                 return true;
@@ -2835,8 +3074,7 @@ export function createChatgptGoalStore(
                 if (goal !== v2.goal) write({ ...v2, goal });
                 const remainingBudget = computeGoalRemainingBudget(goal, now);
 
-                const isRemediation = goal.status === "completion_requested" && evaluateGoalVerification(goal).status !== "verified";
-                if (!isRemediation && goal.status !== "open") {
+                if (goal.status !== "open") {
                     return {
                         dispatched: false,
                         stopped: true,
@@ -2877,10 +3115,6 @@ export function createChatgptGoalStore(
                 if (providerBlocker) {
                     const { code, message } = providerAllocationStop(providerBlocker);
                     return persistStop("blocked", code, message, { ...goal, lastProviderBlockerAt: providerBlocker.observedAt });
-                }
-
-                if (goal.observedUsage.consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
-                    return persistStop("blocked", "repeated_failures", REPEATED_FAILURES_MESSAGE);
                 }
 
                 if (context.providerBlockedReason) {
@@ -3065,7 +3299,7 @@ export function createChatgptGoalStore(
                     !v2?.goal ||
                     v2.ownerScopeDigest !== scope ||
                     v2.revision !== expectedRevision ||
-                    (v2.goal.status !== "open" && v2.goal.status !== "completion_requested") ||
+                    v2.goal.status !== "open" ||
                     v2.goal.inFlightDispatch
                 ) {
                     return { stopped: false, revision: v2?.revision ?? 0 };
@@ -3118,7 +3352,7 @@ export function createChatgptGoalStore(
                     workspaceLabel: exactBinding?.workspaceLabel ?? null,
                     revision: record.revision,
                     goal,
-                    verification: evaluateGoalVerification(goal),
+                    evidence: summarizeGoalEvidence(goal),
                     remainingBudget: computeGoalRemainingBudget(goal, now)
                 });
             }

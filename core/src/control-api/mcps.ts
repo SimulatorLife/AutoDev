@@ -457,14 +457,16 @@ export const externalWorkspaceAdmissionMutationSchema = z.discriminatedUnion("ac
 ]);
 
 const chatgptGoalRecordKeySchema = z.string().regex(/^[0-9a-f]{64}$/u);
-const chatgptGoalStatusViewSchema = z.enum(["open", "paused", "blocked", "completion_requested", "completed", "cancelled"]);
-const chatgptGoalVerificationStatusViewSchema = z.enum(["verified", "failed", "stale", "unverified"]);
-const chatgptGoalVerifiedCheckViewSchema = z
+const chatgptGoalStatusViewSchema = z.enum(["open", "paused", "blocked", "completed", "cancelled"]);
+const chatgptGoalCheckSourceViewSchema = z.enum(["gateway_command", "gateway_xacpx_validator"]);
+const chatgptGoalCheckOutcomeViewSchema = z.enum(["passed", "failed", "pending", "interrupted", "unavailable", "unknown", "blocked"]);
+const chatgptGoalObservedCheckViewSchema = z
     .object({
         id: z.string().min(1),
-        source: z.enum(["gateway_command", "gateway_xacpx_validator"]),
+        source: chatgptGoalCheckSourceViewSchema,
         name: z.string().min(1),
-        outcome: z.enum(["passed", "failed", "pending", "interrupted", "unavailable", "unknown", "blocked"]),
+        scope: z.string().min(1).exactOptional(),
+        outcome: chatgptGoalCheckOutcomeViewSchema,
         observedAt: z.string().min(1),
         startedAt: z.iso.datetime().optional(),
         executionId: z.string().min(1).exactOptional(),
@@ -481,7 +483,7 @@ const chatgptGoalCheckpointViewSchema = z
         progressPercent: z.number().int().min(0).max(100),
         progressSummary: z.string(),
         remainingWorkCount: z.number().int().nonnegative(),
-        verifiedCheckCount: z.number().int().nonnegative(),
+        passedCheckCount: z.number().int().nonnegative(),
         fingerprint: z.string().min(1)
     })
     .readonly();
@@ -510,19 +512,46 @@ const chatgptGoalStopReasonViewSchema = z
     })
     .readonly();
 
-const chatgptGoalVerificationViewSchema = z
+const chatgptGoalObservationReferenceViewSchema = z
     .object({
-        status: chatgptGoalVerificationStatusViewSchema,
-        passedChecks: z.array(z.string()).readonly(),
-        failedChecks: z.array(z.string()).readonly(),
-        staleChecks: z.array(z.string()).readonly(),
-        pendingChecks: z.array(z.string()).readonly(),
-        interruptedChecks: z.array(z.string()).readonly(),
-        unavailableChecks: z.array(z.string()).readonly(),
-        unknownChecks: z.array(z.string()).readonly(),
-        blockedChecks: z.array(z.string()).readonly(),
-        missingChecks: z.array(z.string()).readonly(),
-        remediatedValidatorFailures: z.array(z.string()).readonly()
+        id: z.string().min(1),
+        source: chatgptGoalCheckSourceViewSchema,
+        name: z.string().min(1),
+        scope: z.string().min(1).exactOptional(),
+        outcome: chatgptGoalCheckOutcomeViewSchema,
+        freshness: z.enum(["fresh", "stale", "unverified"]),
+        executionId: z.string().min(1).exactOptional()
+    })
+    .readonly();
+const chatgptGoalEvidenceViewSchema = z
+    .object({
+        passed: z.array(chatgptGoalObservationReferenceViewSchema).readonly(),
+        pending: z.array(chatgptGoalObservationReferenceViewSchema).readonly(),
+        outstanding: z.array(chatgptGoalObservationReferenceViewSchema).readonly()
+    })
+    .readonly();
+const chatgptGoalCompletionCriterionViewSchema = z
+    .object({
+        criterion: z.string().min(1),
+        origin: z.enum(["user", "agent"]),
+        status: z.enum(["met", "not_applicable"]),
+        evidence: z.string().min(1),
+        basis: z.enum(["observed", "asserted"]),
+        observations: z.array(chatgptGoalObservationReferenceViewSchema).readonly()
+    })
+    .readonly();
+const chatgptGoalCompletionFailureViewSchema = z
+    .object({ observation: chatgptGoalObservationReferenceViewSchema, explanation: z.string().min(1) })
+    .readonly();
+
+const chatgptGoalCompletionViewSchema = z
+    .object({
+        recordedAt: z.string().min(1),
+        summary: z.string(),
+        criteria: z.array(chatgptGoalCompletionCriterionViewSchema).readonly(),
+        failures: z.array(chatgptGoalCompletionFailureViewSchema).readonly(),
+        limitations: z.array(z.string().min(1)).readonly(),
+        observations: chatgptGoalEvidenceViewSchema
     })
     .readonly();
 const chatgptGoalBudgetViewSchema = z
@@ -536,7 +565,6 @@ const chatgptGoalObservedUsageViewSchema = z
     .object({
         continuationsDispatched: z.number().int().nonnegative(),
         consecutiveNoProgress: z.number().int().nonnegative(),
-        consecutiveFailures: z.number().int().nonnegative(),
         activeElapsedMs: z.number().int().nonnegative(),
         lastResumedAt: z.string().min(1).nullable(),
         lastDispatchAt: z.string().min(1).nullable()
@@ -603,13 +631,14 @@ const chatgptGoalOperatorViewSchema = z
         description: z.string(),
         status: chatgptGoalStatusViewSchema,
         acceptanceCriteria: z.array(z.string()).readonly(),
+        userRequirements: z.array(z.string()).readonly(),
         remainingWork: z.array(z.string()).readonly(),
-        requiredChecks: z.array(z.string()).readonly(),
         progressPercent: z.number().int().min(0).max(100),
         progressSummary: z.string(),
         reportedEvidence: z.array(z.string()).readonly(),
-        verifiedChecks: z.array(chatgptGoalVerifiedCheckViewSchema).readonly(),
-        verification: chatgptGoalVerificationViewSchema,
+        observedChecks: z.array(chatgptGoalObservedCheckViewSchema).readonly(),
+        evidence: chatgptGoalEvidenceViewSchema,
+        completion: chatgptGoalCompletionViewSchema.nullable(),
         checkpoints: z.array(chatgptGoalCheckpointViewSchema).readonly(),
         commandsRecovery: z.enum(["idle", "busy", "unavailable"]).nullable(),
         clearBlockedReason: z.string().min(1).nullable(),

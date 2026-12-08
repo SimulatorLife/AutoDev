@@ -606,7 +606,7 @@ test("operator clear waits for pending nested Commands and archives invalidated 
             assert.match(await refused.text(), /Commands recovery lease/u);
             assert.equal(store.pendingWorkspaceCommands(workspace).length, 1);
             assert.equal(store.getLastOperatorClear(action.recordKey), null);
-            assert.partialDeepStrictEqual(store.get(binding).goal?.verifiedChecks, [{ stale: false }]);
+            assert.partialDeepStrictEqual(store.get(binding).goal?.observedChecks, [{ stale: false }]);
         } finally {
             lease.release();
         }
@@ -615,7 +615,7 @@ test("operator clear waits for pending nested Commands and archives invalidated 
         assert.deepEqual(store.pendingWorkspaceCommands(workspace), []);
         assert.partialDeepStrictEqual(store.getLastOperatorClear(action.recordKey), {
             revision: initial.revision + 1,
-            goal: { verifiedChecks: [{ name: "test", outcome: "passed", stale: true }] }
+            goal: { observedChecks: [{ name: "test", outcome: "passed", stale: true }] }
         });
     });
 });

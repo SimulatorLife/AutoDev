@@ -6,17 +6,24 @@ role, workspace and session grants live in the canonical execution contract
 and in the Runtime's own admission, and the effective surface is always the
 intersection of the two.
 
-Every entry is a fixed executable with a fixed argument vector. The only
-model-supplied values are the narrowly typed parameters an entry declares,
-and a parameter replaces a *whole* argument element -- it is never spliced
-into the middle of one. Nothing declared here is ever handed to a shell.
+Every entry is a fixed executable with a fixed argument template. The only
+model-supplied values are the narrowly typed options and the shared scope
+selectors (`workspaces`, `paths`) an entry declares. A value always becomes
+a *whole* argument element, or the value of one declared `--option=` prefix;
+it is never spliced into the middle of another argument, and a positional
+value only ever follows an end-of-options `--`. Nothing declared here is ever
+handed to a shell.
 */
 import { z } from "zod";
 
 /**
-A parameter's name, and the placeholder that refers to it in an argument.
+A command's name: its MCP tool name.
 */
-const parameterName = z.string().regex(/^[a-z][a-z0-9_]{0,31}$/u);
+const commandName = z.string().regex(/^[a-z][a-z0-9_]{0,31}$/u);
+/**
+An option's name, and the placeholder that refers to it in an argument.
+*/
+const parameterName = z.string().regex(/^[a-z][a-zA-Z0-9_]{0,31}$/u);
 /**
 One argument element. A NUL byte is rejected outright: it truncates a C
 string, so an argument carrying one would not reach the program the
@@ -31,7 +38,7 @@ const argvElement = z
 /**
 A placeholder is a whole argument element naming exactly one parameter.
 */
-const placeholderPattern = /^\{([a-z][a-z0-9_]{0,31})\}$/u;
+const placeholderPattern = /^\{([a-z][a-zA-Z0-9_]{0,31})\}$/u;
 /**
 Whitespace, as the JSON walk skips over it between a token and its colon.
 */
@@ -41,26 +48,159 @@ The execution classes the runtime knows how to confine.
 */
 const commandExecutionClasses = ["validation", "workspace_mutation", "dependency_install"] as const;
 
-const CONTROL_CHAR_PATTERN = /[\u0000-\u001F\u007F]/u;
+/**
+Bounds on a result's recorded selection: resolved workspaces can include
+dependents beyond those selected.
+*/
+const MAX_SELECTED_PATH_LENGTH_BOUND = 1024;
+const MAX_WORKSPACE_PACKAGES_BOUND = 256;
+const selectedOptionSchema = z.union([z.string().max(4096), z.boolean()]);
 
-export function isSafeWorkspaceRelativePath(value: string): boolean {
-    if (value.length === 0 || value.startsWith("/") || value.startsWith("~") || value.startsWith("-") || value.includes("\\")) {
-        return false;
+const DELETE_CODE_POINT = 0x7f;
+const FIRST_PRINTABLE_CODE_POINT = 0x20;
+/**
+Whether a value contains a C0 control character or DEL.
+*/
+function hasControlCharacter(value: string): boolean {
+    for (let index = 0; index < value.length; index += 1) {
+        const code = value.charCodeAt(index);
+        if (code === DELETE_CODE_POINT || code < FIRST_PRINTABLE_CODE_POINT) return true;
     }
-    if (CONTROL_CHAR_PATTERN.test(value)) return false;
+    return false;
+}
+
+/**
+Whether a value is a lexically safe workspace-relative path: no absolute,
+home-relative, backslashed, empty, `.` or `..` segment. Callers normalize
+before checking; this never consults the filesystem.
+
+A name that starts with `-` is a legitimate file name, not an option: the
+catalogue only ever places a path after an end-of-options `--` or inside a
+declared `--name=` prefix, so it can never be read as an option.
+*/
+export function isSafeWorkspaceRelativePath(value: string): boolean {
+    if (value.length === 0 || value.startsWith("/") || value.startsWith("~") || value.includes("\\") || hasControlCharacter(value)) return false;
     const segments = value.split("/");
     return segments.every((segment) => segment.length > 0 && segment !== "." && segment !== "..");
 }
 
-const commandParameterSchema = z.strictObject({
-    description: z.string().trim().min(1).max(300),
-    minLength: z.number().int().min(0).max(4096),
-    maxLength: z.number().int().min(1).max(4096),
-    enum: z.array(z.string().min(1).max(256)).min(1).max(32).optional(),
-    pattern: z.string().min(1).max(512).optional(),
-    forbidLeadingDash: z.boolean().optional(),
-    relativePath: z.boolean().optional()
-});
+const enumValueSchema = z.string().min(1).max(256);
+const enumValuesSchema = z.array(enumValueSchema).min(1).max(32);
+const pathKindsSchema = z
+    .array(z.enum(["file", "directory"]))
+    .min(1)
+    .max(2);
+const selectedValueSchema = z.string().max(MAX_SELECTED_PATH_LENGTH_BOUND);
+
+/**
+A typed, operation-specific option. A `string` option is a bounded value; a
+`boolean` option only switches declared literal arguments on.
+*/
+const commandParameterSchema = z.discriminatedUnion("type", [
+    z.strictObject({
+        type: z.literal("string").default("string"),
+        description: z.string().trim().min(1).max(300),
+        optional: z.boolean().optional(),
+        minLength: z.number().int().min(0).max(4096),
+        maxLength: z.number().int().min(1).max(4096),
+        enum: enumValuesSchema.optional(),
+        pattern: z.string().min(1).max(512).optional(),
+        forbidLeadingDash: z.boolean().optional()
+    }),
+    z.strictObject({
+        type: z.literal("boolean"),
+        description: z.string().trim().min(1).max(300)
+    })
+]);
+export type CommandParameter = z.infer<typeof commandParameterSchema>;
+
+/**
+The shared scope selector names. Their contracts (normalization, containment,
+symbolic-link and existence checks, workspace-package resolution) are defined
+once, in `command-invocation.ts`; a catalogue entry only says which ones it
+supports and how its operation uses them.
+*/
+export const COMMAND_SELECTOR_NAMES = ["workspaces", "paths"] as const;
+export type CommandSelectorName = (typeof COMMAND_SELECTOR_NAMES)[number];
+export const MAX_SELECTED_WORKSPACES = 16;
+export const MAX_SELECTED_PATHS = 64;
+export const MAX_SELECTED_PATH_LENGTH = MAX_SELECTED_PATH_LENGTH_BOUND;
+/**
+The bound on one call's argument elements (keys plus list items) the MCP
+server enforces: every option plus full selector lists.
+*/
+export const MAX_COMMAND_INPUT_ELEMENTS = 16 + 2 + MAX_SELECTED_WORKSPACES + MAX_SELECTED_PATHS;
+
+const commandSelectorsSchema = z
+    .strictObject({
+        /**
+    pnpm workspace packages, named by package directory (`.` for the root)
+    or package name. `includeDependents` adds every package that depends on
+    a selected one (transitively, and the root package, which aggregates the
+    workspace), so a scoped check never covers less than the change needs.
+    */
+        workspaces: z
+            .strictObject({
+                description: z.string().trim().min(1).max(300),
+                includeDependents: z.boolean().optional(),
+                maxItems: z.number().int().min(1).max(MAX_SELECTED_WORKSPACES).optional()
+            })
+            .optional(),
+        /**
+    Workspace-relative files or directories. `mustExist` requires each to
+    exist with one of `kinds`; Git operations leave it off so deleted paths
+    stay addressable. `toWorkspaces` resolves each path to its owning
+    workspace package instead of passing it on.
+    */
+        paths: z
+            .strictObject({
+                description: z.string().trim().min(1).max(300),
+                kinds: pathKindsSchema,
+                mustExist: z.boolean(),
+                minItems: z.number().int().min(0).max(1).optional(),
+                maxItems: z.number().int().min(1).max(MAX_SELECTED_PATHS).optional(),
+                toWorkspaces: z.boolean().optional()
+            })
+            .optional()
+    })
+    .optional();
+export type CommandSelectors = NonNullable<z.infer<typeof commandSelectorsSchema>>;
+
+/**
+One element of an argument template:
+
+- a literal string, or `{name}` naming a *required* string option;
+- `{ each, prefix? }`: one element per selected value of a selector or a
+  string option (none when it is absent). Without a `--name=` prefix the
+  values are positional and must follow an end-of-options `--`;
+- `{ when, equals?, args, otherwise? }`: `args` when any named option or
+  selector is present (a boolean is present when true; with `equals`, the
+  single named enum option must have that value), else `otherwise`.
+*/
+export type CommandArgumentTemplate =
+    | string
+    | { readonly each: string; readonly prefix?: string | undefined }
+    | {
+          readonly when: readonly string[];
+          readonly equals?: string | undefined;
+          readonly args: readonly CommandArgumentTemplate[];
+          readonly otherwise?: readonly CommandArgumentTemplate[] | undefined;
+      };
+const optionPrefixPattern = /^--[a-z][a-z0-9-]{0,63}=$/u;
+const referenceName = z.union([parameterName, z.enum(COMMAND_SELECTOR_NAMES)]);
+const argumentTemplateSchema: z.ZodType<CommandArgumentTemplate> = z.lazy(() =>
+    z.union([
+        argvElement,
+        z.strictObject({ each: referenceName, prefix: z.string().regex(optionPrefixPattern).optional() }),
+        z.strictObject({
+            when: z.array(referenceName).min(1).max(8),
+            equals: z.string().min(1).max(256).optional(),
+            args: z.array(argumentTemplateSchema).max(32),
+            otherwise: z.array(argumentTemplateSchema).max(32).optional()
+        })
+    ])
+);
+const MAX_TEMPLATE_DEPTH = 3;
 
 /**
 A bare executable name, never a path or a dot-directory.
@@ -125,8 +265,14 @@ const commandDefinitionSchema = z
     .strictObject({
         description: z.string().trim().min(1).max(500),
         executable: commandExecutableNameSchema,
-        args: z.array(argvElement).max(64),
+        args: z.array(argumentTemplateSchema).max(64),
         parameters: z.record(parameterName, commandParameterSchema).default({}),
+        selectors: commandSelectorsSchema,
+        /**
+    Groups of options/selectors of which a call must supply exactly one,
+    where an operation has no safe whole-workspace default.
+    */
+        exactlyOneOf: z.array(referenceName).min(2).max(4).optional(),
         timeoutMs: z.number().int().positive().max(900_000),
         executionClass: z.enum(commandExecutionClasses),
         concurrency: z.enum(["exclusive", "read_only"]),
@@ -222,6 +368,7 @@ const commandDefinitionSchema = z
             });
         }
         for (const [name, parameter] of Object.entries(definition.parameters)) {
+            if (parameter.type === "boolean") continue;
             if (parameter.minLength > parameter.maxLength) {
                 context.addIssue({
                     code: "custom",
@@ -231,7 +378,6 @@ const commandDefinitionSchema = z
             }
             if (parameter.pattern !== undefined) {
                 try {
-                    // eslint-disable-next-line security/detect-non-literal-regexp -- operator-approved catalogue pattern validation
                     new RegExp(parameter.pattern, "u");
                 } catch {
                     context.addIssue({
@@ -256,48 +402,164 @@ const commandDefinitionSchema = z
                 }
             }
         }
-        const declared = new Set(Object.keys(definition.parameters));
-        if (declared.size > 16) {
+        if (Object.keys(definition.parameters).length > 16) {
             context.addIssue({
                 code: "custom",
                 path: ["parameters"],
                 message: "A command may declare at most 16 parameters"
             });
         }
-        const referenced = new Set<string>();
-        for (const [index, element] of definition.args.entries()) {
-            const placeholder = placeholderPattern.exec(element);
-            if (!placeholder) continue;
-            const name = placeholder[1]!;
-            if (!declared.has(name)) {
-                context.addIssue({
-                    code: "custom",
-                    path: ["args", index],
-                    message: `Argument refers to undeclared parameter "${name}"`
-                });
-                continue;
-            }
-            referenced.add(name);
-        }
-        for (const name of declared) {
-            if (!referenced.has(name)) {
-                context.addIssue({
-                    code: "custom",
-                    path: ["parameters", name],
-                    message: `Parameter "${name}" is never used by an argument`
-                });
-            }
-        }
+        for (const issue of argumentTemplateIssues(definition)) context.addIssue({ code: "custom", ...issue });
     });
+
+type TemplateIssue = { path: Array<string | number>; message: string };
+
+/**
+What one walk of an argument template knows and has found.
+*/
+interface TemplateCheck {
+    readonly parameters: Readonly<Record<string, CommandParameter>>;
+    readonly selectors: CommandSelectors;
+    readonly referenced: Set<string>;
+    readonly issues: TemplateIssue[];
+}
+
+function isSelectorName(name: string): name is CommandSelectorName {
+    return name === "workspaces" || name === "paths";
+}
+
+function declaredParameter(check: TemplateCheck, name: string): CommandParameter | undefined {
+    return Object.hasOwn(check.parameters, name) ? check.parameters[name] : undefined;
+}
+
+function isDeclaredReference(check: TemplateCheck, name: string): boolean {
+    const declaration = isSelectorName(name) ? check.selectors[name] : declaredParameter(check, name);
+    return declaration !== undefined;
+}
+
+function checkLiteralTemplate(check: TemplateCheck, template: string, where: Array<string | number>): void {
+    const placeholder = placeholderPattern.exec(template);
+    if (!placeholder) return;
+    const name = placeholder[1]!;
+    const parameter = declaredParameter(check, name);
+    check.referenced.add(name);
+    if (parameter?.type !== "string" || parameter.optional) {
+        check.issues.push({ path: where, message: `Argument "{${name}}" must name a required string parameter` });
+    }
+}
+
+function checkEachTemplate(
+    check: TemplateCheck,
+    template: { readonly each: string; readonly prefix?: string | undefined },
+    where: Array<string | number>,
+    isAfterEnd: boolean
+): void {
+    check.referenced.add(template.each);
+    if (!isDeclaredReference(check, template.each) || declaredParameter(check, template.each)?.type === "boolean") {
+        check.issues.push({ path: where, message: `Argument expands undeclared or boolean "${template.each}"` });
+    } else if (template.each === "paths" && check.selectors.paths?.toWorkspaces) {
+        check.issues.push({ path: where, message: "Paths resolved to workspaces are passed as workspaces" });
+    } else if (!isAfterEnd && template.prefix === undefined) {
+        check.issues.push({ path: where, message: "Positional values must follow an end-of-options '--'" });
+    }
+}
+
+function checkConditionTemplate(
+    check: TemplateCheck,
+    template: Extract<CommandArgumentTemplate, { when: readonly string[] }>,
+    where: Array<string | number>
+): void {
+    for (const name of template.when) {
+        check.referenced.add(name);
+        if (!isDeclaredReference(check, name)) check.issues.push({ path: [...where, "when"], message: `Condition names undeclared "${name}"` });
+    }
+    if (template.equals === undefined) return;
+    const parameter = template.when.length === 1 ? declaredParameter(check, template.when[0]!) : undefined;
+    if (parameter?.type !== "string" || !parameter.enum?.includes(template.equals)) {
+        check.issues.push({ path: [...where, "equals"], message: "equals must name one value of a single enum parameter" });
+    }
+}
+
+/**
+Check one template sequence and return whether an end-of-options `--` has
+been passed on every path through it.
+*/
+function hasEndOfOptions(
+    check: TemplateCheck,
+    templates: readonly CommandArgumentTemplate[],
+    at: Array<string | number>,
+    depth: number,
+    isAfterEndOfOptions: boolean
+): boolean {
+    let isAfterEnd = isAfterEndOfOptions;
+    for (const [index, template] of templates.entries()) {
+        const where = [...at, index];
+        if (typeof template === "string") {
+            checkLiteralTemplate(check, template, where);
+            isAfterEnd ||= template === "--";
+        } else if ("each" in template) {
+            checkEachTemplate(check, template, where, isAfterEnd);
+        } else if (depth >= MAX_TEMPLATE_DEPTH) {
+            check.issues.push({ path: where, message: `Argument templates nest at most ${MAX_TEMPLATE_DEPTH} levels` });
+        } else {
+            checkConditionTemplate(check, template, where);
+            const isEndAfterArguments = hasEndOfOptions(check, template.args, [...where, "args"], depth + 1, isAfterEnd);
+            const isEndAfterOtherwise = hasEndOfOptions(check, template.otherwise ?? [], [...where, "otherwise"], depth + 1, isAfterEnd);
+            isAfterEnd = isEndAfterArguments && isEndAfterOtherwise;
+        }
+    }
+    return isAfterEnd;
+}
+
+/**
+Every way an entry's argument template can disagree with its declarations.
+*/
+function argumentTemplateIssues(definition: Pick<CommandDefinitionShape, "args" | "parameters" | "selectors" | "exactlyOneOf">): TemplateIssue[] {
+    const selectors = definition.selectors ?? {};
+    const check: TemplateCheck = { parameters: definition.parameters, selectors, referenced: new Set(), issues: [] };
+    if (selectors.paths?.toWorkspaces && !selectors.workspaces) {
+        check.issues.push({
+            path: ["selectors", "paths", "toWorkspaces"],
+            message: "Resolving paths to workspaces requires the workspaces selector"
+        });
+    }
+    hasEndOfOptions(check, definition.args, ["args"], 1, false);
+    const exclusive = definition.exactlyOneOf ?? [];
+    for (const name of exclusive) {
+        check.referenced.add(name);
+        if (!isDeclaredReference(check, name)) check.issues.push({ path: ["exactlyOneOf"], message: `exactlyOneOf names undeclared "${name}"` });
+    }
+    const declaredSelectors = COMMAND_SELECTOR_NAMES.filter((selector) => selectors[selector]);
+    const declared = [...Object.keys(definition.parameters), ...declaredSelectors];
+    for (const name of declared) {
+        if (!check.referenced.has(name)) {
+            check.issues.push({ path: [isSelectorName(name) ? "selectors" : "parameters", name], message: `"${name}" is never used` });
+        }
+    }
+    return check.issues;
+}
 
 const commandCatalogueSchema = z.strictObject({
     version: z.literal(1),
     commands: z
-        .record(parameterName, commandDefinitionSchema)
+        .record(commandName, commandDefinitionSchema)
         .refine((commands) => Object.keys(commands).length <= 64, "A catalogue may declare at most 64 commands")
+        .refine(
+            (commands) =>
+                Object.entries(commands).every(([name, definition]) =>
+                    name.startsWith("git_") ? definition.executable === "git" : definition.executable !== "git"
+                ),
+            "Exactly the commands that run git are named git_*"
+        )
 });
 
 export type CommandDefinition = z.infer<typeof commandDefinitionSchema>;
+interface CommandDefinitionShape {
+    readonly args: readonly CommandArgumentTemplate[];
+    readonly parameters: Readonly<Record<string, CommandParameter>>;
+    readonly selectors?: CommandSelectors | undefined;
+    readonly exactlyOneOf?: readonly string[] | undefined;
+}
 export type CommandCatalogue = z.infer<typeof commandCatalogueSchema>;
 
 /**
@@ -308,6 +570,17 @@ a regression suite that builds a dependency closure, for instance -- declares
 it, because a command that cannot reach the registry cannot finish, and a
 command that never finishes is a command whose result the caller never sees.
 */
+/**
+Whether a command's runs are goal evidence. Git operations (`git_*`, the
+only commands that run `git`) are version-control inspection and
+bookkeeping; every other approved command is a project check or tool whose
+outcome a goal records as an independent observation.
+*/
+export function isGoalEvidenceCommand(commandId: string): boolean {
+    return !commandId.startsWith(GIT_COMMAND_PREFIX);
+}
+const GIT_COMMAND_PREFIX = "git_";
+
 export function isPackageRegistryRequired(definition: CommandDefinition): boolean {
     return definition.executionClass === "dependency_install" || definition.requiresPackageRegistry === true;
 }
@@ -393,43 +666,129 @@ export class CommandCatalogueError extends Error {
 }
 
 /**
-Resolve the fixed argument vector for one invocation.
-
-Every declared parameter is required: an optional parameter would have to
-drop an argument element, and dropping one shifts the vector the catalogue
-describes. The input must carry exactly the declared parameters -- an
-undeclared one is rejected rather than ignored, so a caller cannot smuggle
-an argument past the schema.
+One call's validated input, before its selectors are resolved against the
+workspace: option values by name, and the raw selector lists.
 */
-export function resolveCommandArguments(definition: CommandDefinition, input: Readonly<Record<string, unknown>>): string[] {
+export interface CommandInputValues {
+    readonly options: Readonly<Record<string, string | boolean>>;
+    readonly workspaces?: readonly string[];
+    readonly paths?: readonly string[];
+}
+
+/**
+The resolved values one invocation's argument template expands: options,
+and the normalized, workspace-checked selector values.
+*/
+export interface ResolvedCommandValues {
+    readonly options: Readonly<Record<string, string | boolean>>;
+    readonly workspaces: readonly string[];
+    readonly paths: readonly string[];
+}
+
+/**
+Validate one call's input against the entry's declared options and
+selectors. An undeclared key is rejected rather than ignored, so a caller
+cannot smuggle an argument past the schema, and an empty selector list is
+rejected rather than read as "everything".
+*/
+export function parseCommandInput(definition: CommandDefinition, input: Readonly<Record<string, unknown>>): CommandInputValues {
     const validated = commandInputSchema(definition).safeParse(input);
     if (!validated.success) {
         // Do not return Zod's raw messages: invalid values or undeclared
         // parameter names can themselves contain sensitive caller content.
         for (const name of Object.keys(input)) {
-            if (!Object.hasOwn(definition.parameters, name)) {
+            const isDeclaredSelector = isSelectorName(name) && definition.selectors?.[name] !== undefined;
+            if (!isDeclaredSelector && !Object.hasOwn(definition.parameters, name)) {
                 throw new CommandCatalogueError("Command received an undeclared parameter.", "UNKNOWN_PARAMETER");
             }
         }
-        for (const name of Object.keys(definition.parameters)) {
-            if (!Object.hasOwn(input, name) || typeof input[name] !== "string") {
+        for (const [name, parameter] of Object.entries(definition.parameters)) {
+            if (parameter.type === "string" && !parameter.optional && (!Object.hasOwn(input, name) || typeof input[name] !== "string")) {
                 throw new CommandCatalogueError(`Command requires the parameter "${name}".`, "MISSING_PARAMETER");
             }
         }
         throw new CommandCatalogueError("Command parameter violates its declared bounds or contains a NUL byte.", "INVALID_PARAMETER");
     }
-    return definition.args.map((element) => {
-        const placeholder = placeholderPattern.exec(element);
-        return placeholder ? validated.data[placeholder[1]!]! : element;
-    });
+    const { workspaces, paths, ...options } = validated.data as Record<string, unknown>;
+    const values: CommandInputValues = {
+        // A boolean option only switches arguments on, so `false` runs exactly
+        // what omitting it runs; dropping it keeps the recorded selection (and
+        // a goal check's identity) equal for the same command.
+        options: Object.fromEntries(Object.entries(options).filter(([, value]) => value !== undefined && value !== false)) as Record<
+            string,
+            string | boolean
+        >,
+        ...(Array.isArray(workspaces) && { workspaces: workspaces as string[] }),
+        ...(Array.isArray(paths) && { paths: paths as string[] })
+    };
+    if (definition.exactlyOneOf) {
+        const supplied = definition.exactlyOneOf.filter((name) => isPresent(values, name));
+        if (supplied.length !== 1) {
+            throw new CommandCatalogueError(`Command requires exactly one of: ${definition.exactlyOneOf.join(", ")}.`, "INVALID_SELECTION");
+        }
+    }
+    return values;
+}
+
+function isPresent(
+    values: Pick<ResolvedCommandValues, "options"> & Partial<Pick<ResolvedCommandValues, "workspaces" | "paths">>,
+    name: string
+): boolean {
+    if (isSelectorName(name)) return (values[name]?.length ?? 0) > 0;
+    const value = values.options[name];
+    return value !== undefined && value !== false;
 }
 
 /**
-One source for the MCP input schema and parameter validation.
+Expand an entry's argument template with resolved values. Only this
+function turns caller-influenced values into argument elements.
+*/
+export function expandCommandArguments(definition: Pick<CommandDefinition, "args">, values: ResolvedCommandValues): string[] {
+    const expand = (templates: readonly CommandArgumentTemplate[]): string[] =>
+        templates.flatMap((template): string[] => {
+            if (typeof template === "string") {
+                const placeholder = placeholderPattern.exec(template);
+                if (!placeholder) return [template];
+                const value = values.options[placeholder[1]!];
+                if (typeof value !== "string") throw new CommandCatalogueError("Command argument template is incomplete.", "INVALID_COMMAND");
+                return [value];
+            }
+            if ("each" in template) {
+                const selected = isSelectorName(template.each) ? values[template.each] : [values.options[template.each]];
+                return selected.filter((value): value is string => typeof value === "string").map((value) => `${template.prefix ?? ""}${value}`);
+            }
+            const isMatched =
+                template.equals === undefined
+                    ? template.when.some((name) => isPresent(values, name))
+                    : values.options[template.when[0]!] === template.equals;
+            return expand(isMatched ? template.args : (template.otherwise ?? []));
+        });
+    return expand(definition.args);
+}
+
+/**
+The argument vector of a call with no selectors and only default options:
+what a no-argument call runs, or null when the entry has no such default.
+*/
+export function defaultCommandArguments(definition: CommandDefinition): string[] | null {
+    const requiresInput =
+        definition.exactlyOneOf !== undefined ||
+        (definition.selectors?.paths?.minItems ?? 0) > 0 ||
+        Object.values(definition.parameters).some((parameter) => parameter.type === "string" && !parameter.optional);
+    return requiresInput ? null : expandCommandArguments(definition, { options: {}, workspaces: [], paths: [] });
+}
+
+/**
+One source for the MCP input schema and option validation. Selector values
+are bounded here and resolved against the workspace in `command-invocation.ts`.
 */
 export function commandInputSchema(definition: CommandDefinition) {
-    const shape: Record<string, z.ZodType<string>> = {};
+    const shape: Record<string, z.ZodType> = {};
     for (const [name, parameter] of Object.entries(definition.parameters)) {
+        if (parameter.type === "boolean") {
+            shape[name] = z.boolean().optional().describe(parameter.description);
+            continue;
+        }
         let field: z.ZodType<string> = z
             .string()
             .min(parameter.minLength)
@@ -442,13 +801,7 @@ export function commandInputSchema(definition: CommandDefinition) {
                 message: "A parameter must not start with '-'"
             });
         }
-        if (parameter.relativePath) {
-            field = field.refine((value) => isSafeWorkspaceRelativePath(value), {
-                message: "A parameter must be a safe workspace-relative path"
-            });
-        }
         if (parameter.pattern !== undefined) {
-            // eslint-disable-next-line security/detect-non-literal-regexp -- operator-approved catalogue pattern
             const regex = new RegExp(parameter.pattern, "u");
             field = field.refine((value) => regex.test(value), {
                 message: "A parameter must match its approved pattern"
@@ -460,7 +813,24 @@ export function commandInputSchema(definition: CommandDefinition) {
                 message: "A parameter must be one of the approved values"
             });
         }
-        shape[name] = field.describe(parameter.description);
+        shape[name] = (parameter.optional ? field.optional() : field).describe(parameter.description);
+    }
+    const { workspaces, paths } = definition.selectors ?? {};
+    if (workspaces) {
+        shape.workspaces = z
+            .array(z.string().min(1).max(214))
+            .min(1)
+            .max(workspaces.maxItems ?? MAX_SELECTED_WORKSPACES)
+            .optional()
+            .describe(workspaces.description);
+    }
+    if (paths) {
+        const list = z
+            .array(z.string().min(1).max(MAX_SELECTED_PATH_LENGTH))
+            .min(1)
+            .max(paths.maxItems ?? MAX_SELECTED_PATHS)
+            .describe(paths.description);
+        shape.paths = (paths.minItems ?? 0) > 0 ? list : list.optional();
     }
     return z.strictObject(shape);
 }
@@ -532,6 +902,12 @@ export const commandInputObservationDiagnosticsSchema = z.strictObject({
 });
 export type CommandInputObservationDiagnostics = z.infer<typeof commandInputObservationDiagnosticsSchema>;
 
+const commandSelectionSchema = z.strictObject({
+    workspaces: z.array(selectedValueSchema).max(MAX_WORKSPACE_PACKAGES_BOUND).optional(),
+    paths: z.array(selectedValueSchema).max(MAX_SELECTED_PATHS).optional(),
+    options: z.record(z.string(), selectedOptionSchema).optional()
+});
+
 export const commandResultSchema = z.strictObject({
     commandId: z.string().regex(/^[a-z][a-z0-9_]{0,63}$/u),
     status: z.enum([
@@ -568,6 +944,12 @@ export const commandResultSchema = z.strictObject({
     workspaceExclusions: z.array(excludedInputSchema).max(MAX_EXCLUDED_INPUTS).optional(),
     inputObservationFailure: commandInputObservationFailureSchema.optional(),
     inputObservationDiagnostics: z.array(commandInputObservationDiagnosticsSchema).max(2).optional(),
+    /**
+  The normalized scope this execution covered: the selected workspaces
+  (including resolved owners and dependents), paths and options. Absent for
+  a whole-workspace default run.
+  */
+    selection: commandSelectionSchema.optional(),
     cleanupVerified: z.boolean().optional(),
     workspaceMayHaveChanged: z.boolean().optional(),
     settledAt: z.iso.datetime().optional(),

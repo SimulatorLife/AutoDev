@@ -24,6 +24,7 @@ import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
 
 import { roleContract } from "../shared/execution-contract.ts";
 import { commandInputObservation } from "./command-input-revision.ts";
+import { type CommandSelection, resolveCommandInvocation } from "./command-invocation.ts";
 import { CommandScheduler, type CommandSchedulingEvent, type SettleWorkspaceCommand } from "./command-scheduler.ts";
 import type { SupervisedCommandProgress } from "./command-supervisor.ts";
 import { DurableCommandTaskStore } from "./command-task-store.ts";
@@ -34,10 +35,10 @@ import {
     type CommandResult,
     commandResultSchema,
     isWorkspaceChangePossible,
-    parseCommandCatalogue,
-    resolveCommandArguments
+    MAX_COMMAND_INPUT_ELEMENTS,
+    parseCommandCatalogue
 } from "./commands-catalogue.ts";
-import { type ApprovedCommandScope, assertConfinedCommandArguments, prepareCommand, runApprovedCommand } from "./commands-execution.ts";
+import { type ApprovedCommandScope, prepareCommand, runApprovedCommand } from "./commands-execution.ts";
 import {
     recordCommandCleanupOutcome,
     recordCommandDenial,
@@ -284,7 +285,7 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
                 tasks: { list: {}, cancel: {}, requests: { tools: { call: {} } } }
             },
             maxTaskQueueSize: 16,
-            maxToolInputElements: 16
+            maxToolInputElements: MAX_COMMAND_INPUT_ELEMENTS
         }
     );
     mcpServer = server;
@@ -292,7 +293,7 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
         const inputSchema = commandInputSchema(definition);
         // Do not advertise a tool the scope cannot actually launch.
         try {
-            prepareCommand(grant.scope, definition, definition.args, grant.scope.scratch);
+            prepareCommand(grant.scope, definition, [], grant.scope.scratch);
         } catch {
             continue;
         }
@@ -323,10 +324,10 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
                         recordCommandDenial(commandId, definition.executionClass, "authorization_revoked", admittedContext);
                         throw error;
                     }
-                    let argv: string[];
+                    let argv: readonly string[];
+                    let selection: CommandSelection | null;
                     try {
-                        argv = resolveCommandArguments(definition, arguments_ as Record<string, unknown>);
-                        assertConfinedCommandArguments(grant.scope.workspace, definition, argv);
+                        ({ argv, selection } = resolveCommandInvocation(definition, arguments_ as Record<string, unknown>, grant.scope.workspace));
                     } catch (error) {
                         recordCommandDenial(commandId, definition.executionClass, "invalid_arguments", admittedContext);
                         throw error;
@@ -476,6 +477,7 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
                                         result.status === "succeeded" ? "completed" : "failed",
                                         resultPayload({
                                             ...result,
+                                            ...(selection && { selection }),
                                             cleanupVerified: isCleanupVerified,
                                             workspaceMayHaveChanged: isWorkspaceChangePossible(result, definition.concurrency === "read_only"),
                                             ...(isCleanupVerified && { settledAt: new Date().toISOString() })

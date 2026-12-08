@@ -6,6 +6,32 @@
 >
 > **Last reviewed:** 2026-12-07 (ChatGPT web session registration, durable diagnostics-only identity verification, non-truncating native session evidence, unified XACPX/ACP/goal/Router lineage, direct MCP + delegated child usage views, and live installed-system qualification across two independent ordinary non-`/goal` ChatGPT conversations are complete).
 
+## Model-directed goal lifecycle and consolidated Commands selectors — implemented in source (2026-12-07)
+
+**Implemented in source:**
+
+- **Goals:** `requiredChecks`, `verifiedChecks`, the `completion_requested` stored status, `consecutiveFailures` and the `repeated_failures` stop are removed. The agent defines and refines `acceptanceCriteria`. Explicit user requirements are kept append-only in `userRequirements`. Commands/XACPX checks are recorded as `observedChecks`, keyed by source, name and scope, with `fresh`/`stale`/`unverified` freshness. A completion request carries a `completionReport`:
+  - Each criterion is marked `observed` (cited passes) or `asserted`.
+  - Every outstanding failure is explained.
+  - A request is refused if it omits a user requirement, cites a failed or stale check, or arrives while workspace work is still active (the request is then held).
+  - Stored goals and held enrollment requests are migrated on read.
+- **Commands:** one canonical tool per operation:
+  - `test` is scoped by `workspaces`, `paths` and `names`.
+  - `lint`, `lint_fix`, `format_check`, `format_fix`, `build`, `knip` and `duplicates` take scoped selectors.
+  - `typecheck` takes projects plus path owners and dependents.
+  - `git_add`, `git_unstage`, `git_diff` (`staged`/`format`/`paths`) and `git_log` are merged.
+
+  `command-invocation.ts` resolves selectors. It refuses traversal, symlink escapes and out-of-scope paths, and records the normalized `selection` in the result and the coalescing identity. `scripts/run-scoped-check.ts` (`pnpm run check:scoped`) replaces `scripts/run-focused-test.ts`.
+
+**Remaining:** live qualification of ChatGPT goals in ordinary Chat:
+- a targeted fix
+- unrelated baseline failures
+- docs-only work
+- a regression
+- cancellation and continuation
+
+The installed catalogue also needs qualification after the next installer run.
+
 ## ChatGPT web session observability and diagnostics — live-qualified (2026-12-07)
 
 **Implemented and installed (`src-856bea4a0f62cb44`):**

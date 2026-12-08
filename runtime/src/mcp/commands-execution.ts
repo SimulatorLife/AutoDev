@@ -28,8 +28,7 @@ import {
     commandExecutableNameSchema,
     type CommandResult,
     commandResultSchema,
-    isPackageRegistryRequired,
-    isSafeWorkspaceRelativePath
+    isPackageRegistryRequired
 } from "./commands-catalogue.ts";
 import { REGISTRY_PROXY_MAX_ACTIVE_REQUESTS } from "./commands-registry-proxy.ts";
 
@@ -381,14 +380,13 @@ export interface PreparedCommand {
 }
 
 /**
-Resolve a fixed invocation, using only the independently supplied scope.
+Prepare one command's confined launch, using only the independently
+supplied scope.
 
 Nothing here consults the caller's environment or working directory: the
 workspace, the executables and the toolchain all come from the scope the
-Runtime established.
-*/
-/**
-Prepare one command's confined launch.
+Runtime established. `arguments_` is the vector `resolveCommandInvocation`
+produced, whose selector values it has already confined to the workspace.
 
 `executionScratch` is the command's own `HOME`/`TMPDIR`: a fresh private
 child of the scope's scratch root for a real execution, so no execution reads
@@ -396,33 +394,6 @@ another's leftovers and nothing accumulates between runs. Callers that only
 need the command's identity or launchability pass the scratch root itself;
 the name of a per-execution directory is not part of what a command is.
 */
-const PLACEHOLDER_PATTERN = /^\{([a-z][a-z0-9_]{0,31})\}$/u;
-
-/**
-Verify that any `relativePath` parameter resolves physically within the
-authorized workspace (blocking symlink escapes and path traversal even if
-arguments bypassed schema checks).
-*/
-export function assertConfinedCommandArguments(workspace: string, definition: CommandDefinition, arguments_: readonly string[]): void {
-    const workspaceRoot = directory(workspace);
-    for (const [index, template] of definition.args.entries()) {
-        const match = PLACEHOLDER_PATTERN.exec(template);
-        if (!match) continue;
-        const name = match[1];
-        if (!name || !Object.hasOwn(definition.parameters, name)) continue;
-        const parameter = definition.parameters[name];
-        if (!parameter?.relativePath) continue;
-        const value = arguments_[index];
-        if (value === undefined || !isSafeWorkspaceRelativePath(value)) {
-            throw new Error(`Command parameter '${name}' must be a safe workspace-relative path.`);
-        }
-        const resolved = resolvePathWithExistingAncestor(path.resolve(workspaceRoot, value));
-        if (!isPathWithin(workspaceRoot, resolved)) {
-            throw new Error(`Command parameter '${name}' resolves outside the authorized workspace.`);
-        }
-    }
-}
-
 export function prepareCommand(
     scope: ApprovedCommandScope,
     definition: CommandDefinition,
@@ -437,7 +408,6 @@ export function prepareCommand(
         throw new Error("Dependency installation requires an approved package-registry boundary.");
     }
     const workspace = directory(scope.workspace);
-    assertConfinedCommandArguments(workspace, definition, arguments_);
     const scratchRoot = directory(scope.scratch);
     const scratch = directory(executionScratch);
     const cache = directory(scope.cache);

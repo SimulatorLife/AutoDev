@@ -32,6 +32,7 @@ import { z } from "zod";
 
 import { chatgptGoalSetInputSchema, createChatgptGoalStore } from "../src/mcp/chatgpt-goals.ts";
 import { observeCommandWorkspaceRevision } from "../src/mcp/command-input-revision.ts";
+import { resolveCommandInvocation } from "../src/mcp/command-invocation.ts";
 import { CommandScheduler } from "../src/mcp/command-scheduler.ts";
 import { DurableCommandTaskStore } from "../src/mcp/command-task-store.ts";
 import {
@@ -39,13 +40,13 @@ import {
     type CommandDefinition,
     commandInputSchema,
     type CommandResult,
+    defaultCommandArguments,
     parseCommandCatalogue,
     parseCommandCatalogueText,
-    resolveCommandArguments
+    parseCommandInput
 } from "../src/mcp/commands-catalogue.ts";
 import {
     type ApprovedCommandScope,
-    assertConfinedCommandArguments,
     commandSandboxProfile,
     commandWorkspaceKey,
     prepareCommand,
@@ -95,7 +96,16 @@ coalescing prepare it: against the scope's scratch root rather than a
 per-execution directory.
 */
 function prepareIdentity(scope: ApprovedCommandScope, definition: CommandDefinition) {
-    return prepareCommand(scope, definition, definition.args, scope.scratch);
+    return prepareCommand(scope, definition, literalArguments(definition), scope.scratch);
+}
+
+/**
+The argument vector a fixture runs with no input: its default invocation.
+*/
+function literalArguments(definition: CommandDefinition): string[] {
+    const argv = defaultCommandArguments(definition);
+    assert.ok(argv, "the fixture has a no-argument invocation");
+    return argv;
 }
 
 const PRINTF = realpathSync("/usr/bin/printf");
@@ -324,24 +334,36 @@ test("parameters are validated, substituted literally, and never interpolated", 
         executable: "sh",
         args: ["-c", 'printf "%s" "$1"', "sh", "{message}"],
         parameters: {
-            message: { description: "the message", minLength: 1, maxLength: 32 }
+            message: { type: "string", description: "the message", minLength: 1, maxLength: 32 }
         }
     } satisfies CommandDefinition;
     // A value that would be catastrophic in a shell is one literal argument.
     const schema = commandInputSchema(definition);
     assert.equal(schema.safeParse({ message: "a\0b" }).success, false);
     assert.equal(schema.safeParse({ message: "ok", extra: "no" }).success, false);
-    const argv = resolveCommandArguments(definition, {
-        message: "; rm -rf / #$(whoami)`id`"
-    });
-    assert.equal(argv.length, 4);
-    assert.equal(argv[3], "; rm -rf / #$(whoami)`id`");
-    assert.throws(() => resolveCommandArguments(definition, { message: "" }), CommandCatalogueError);
-    assert.throws(() => resolveCommandArguments(definition, { message: "x".repeat(33) }), CommandCatalogueError);
-    assert.throws(() => resolveCommandArguments(definition, { message: "a\0b" }), CommandCatalogueError);
-    assert.throws(() => resolveCommandArguments(definition, {}), CommandCatalogueError);
-    // An undeclared parameter is rejected, not ignored.
-    assert.throws(() => resolveCommandArguments(definition, { message: "ok", extra: "no" }), CommandCatalogueError);
+    const workspace = mkdtempSync(path.join(tmpdir(), "autodev-parameter-"));
+    try {
+        const { argv, selection } = resolveCommandInvocation(definition, { message: "; rm -rf / #$(whoami)`id`" }, workspace);
+        assert.equal(argv.length, 4);
+        assert.equal(argv[3], "; rm -rf / #$(whoami)`id`");
+        assert.deepEqual(selection, { options: { message: "; rm -rf / #$(whoami)`id`" } });
+    } finally {
+        rmSync(workspace, { recursive: true, force: true });
+    }
+    for (const [input, code] of [
+        [{ message: "" }, "INVALID_PARAMETER"],
+        [{ message: "x".repeat(33) }, "INVALID_PARAMETER"],
+        [{ message: "a\0b" }, "INVALID_PARAMETER"],
+        [{}, "MISSING_PARAMETER"],
+        [{ message: "ok", extra: "no" }, "UNKNOWN_PARAMETER"]
+    ] as const) {
+        assert.throws(
+            () => parseCommandInput(definition, input),
+            (error: unknown) => error instanceof CommandCatalogueError && error.code === code
+        );
+    }
+    // A command with a required option has no implicit no-argument default.
+    assert.equal(defaultCommandArguments(definition), null);
 });
 
 test("a role's grant decides the effective command set, and a read-only role gets none", (t) => {
@@ -704,8 +726,7 @@ test(
             chatgptGoalSetInputSchema.parse({
                 title: "Verify workspace after build",
                 expectedRevision: 0,
-                idempotencyKey: "native-command-assigned-goal",
-                requiredChecks: ["test"]
+                idempotencyKey: "native-command-assigned-goal"
             })
         );
         assert.equal(
@@ -738,7 +759,7 @@ test(
             beginWorkspaceCommand: goals.beginWorkspaceCommand,
             tryAcquireWorkspace: () =>
                 inertLease(() => {
-                    isObservedBeforeRelease = createChatgptGoalStore(goalStoreRoot).get(binding).goal?.verifiedChecks[0]?.stale === true;
+                    isObservedBeforeRelease = createChatgptGoalStore(goalStoreRoot).get(binding).goal?.observedChecks[0]?.stale === true;
                     released.resolve();
                 })
         });
@@ -1435,7 +1456,7 @@ test(
                 executable: "sh",
                 args: ["-c", `cat ${JSON.stringify(globalConfig)}`]
             };
-            const result = await runApprovedCommand("probe", definition, definition.args, scope, new AbortController().signal);
+            const result = await runApprovedCommand("probe", definition, literalArguments(definition), scope, new AbortController().signal);
             // The file is outside every admitted root, so the read is refused and
             // the configuration never reaches the command.
             assert.equal(result.status, "failed");
@@ -2016,41 +2037,34 @@ test("the installed catalogue is a valid, generic catalogue", () => {
         Object.entries(parsed.commands)
             .filter(([, definition]) => definition.allowsLocalListening)
             .map(([id]) => id),
-        ["test", "test_workspace", "test_file", "test_file_name"]
+        ["test"]
     );
-    const ids = Object.keys(parsed.commands);
-    for (const required of [
+    // One canonical command per operation: the scoped variants are options
+    // and selectors of these, never separate commands.
+    assert.deepEqual(Object.keys(parsed.commands), [
         "install_dependencies",
         "typecheck",
         "test",
-        "lint_fix",
-        "git_status",
-        "git_diff",
-        "git_add",
-        "git_diff_staged",
-        "git_diff_path",
-        "git_log",
-        "git_log_path",
-        "git_show",
-        "git_branches",
-        "git_head",
-        "git_blame",
-        "git_diff_stat",
-        "git_ls_files",
-        "git_merge_base",
-        "git_unstage",
         "lint",
-        "knip",
-        "knip_production",
-        "duplicates",
-        "duplicates_similar",
+        "lint_fix",
+        "format_check",
         "format_fix",
         "build",
-        "git_stage",
+        "knip",
+        "duplicates",
+        "git_status",
+        "git_diff",
+        "git_log",
+        "git_show",
+        "git_blame",
+        "git_ls_files",
+        "git_branches",
+        "git_head",
+        "git_merge_base",
+        "git_add",
+        "git_unstage",
         "git_commit"
-    ]) {
-        assert.ok(ids.includes(required), `missing ${required}`);
-    }
+    ]);
     // Git inspection must use the no-write profile; mutations must never
     // bypass the durable workspace recovery guard.
     for (const definition of Object.values(parsed.commands)) {
@@ -2070,52 +2084,280 @@ test("the installed catalogue is a valid, generic catalogue", () => {
     }
     // The commit message is a validated parameter, not free-form argv.
     assert.deepEqual(parsed.commands.git_commit!.parameters.message, {
+        type: "string",
         description: "The commit message for the staged changes.",
         minLength: 1,
         maxLength: 500
     });
     assert.deepEqual(parsed.commands.git_commit!.args, ["commit", "-m", "{message}"]);
-    for (const command of ["git_add", "git_diff_path", "git_log_path", "git_blame", "git_unstage"]) {
-        const arguments_ = resolveCommandArguments(parsed.commands[command]!, {
-            path: ":(glob)*"
-        });
-        assert.ok(arguments_.includes("--literal-pathspecs"));
-        assert.deepEqual(arguments_.slice(-2), ["--", ":(glob)*"]);
+    for (const id of ["typecheck", "test", "lint", "format_check", "knip", "duplicates"]) {
+        assert.equal(parsed.commands[id]!.executionClass, "validation", id);
+        assert.equal(parsed.commands[id]!.coalescing, "verified_inputs", id);
     }
-    assert.deepEqual(
-        resolveCommandArguments(parsed.commands.git_show!, {
-            revision: "--format=%B"
-        }).slice(-3),
-        ["--end-of-options", "--format=%B", "--"]
-    );
-    assert.deepEqual(
-        resolveCommandArguments(parsed.commands.git_merge_base!, {
-            left: "--all",
-            right: "HEAD"
-        }),
-        ["merge-base", "--", "--all", "HEAD"]
-    );
-    assert.deepEqual(parsed.commands.git_unstage!.args, ["--literal-pathspecs", "restore", "--staged", "--", "{path}"]);
-    assert.equal(parsed.commands.git_unstage!.executionClass, "workspace_mutation");
-    assert.deepEqual(parsed.commands.lint!.args, ["run", "lint"]);
-    assert.deepEqual(parsed.commands.knip!.args, ["run", "knip"]);
-    assert.deepEqual(parsed.commands.knip_production!.args, ["run", "knip:production"]);
-    assert.deepEqual(parsed.commands.duplicates!.args, ["run", "duplicates"]);
-    assert.deepEqual(parsed.commands.duplicates_similar!.args, ["run", "duplicates:similar"]);
-    for (const id of ["knip", "knip_production", "duplicates", "duplicates_similar"]) {
-        assert.equal(parsed.commands[id]!.executionClass, "validation");
-        assert.deepEqual(parsed.commands[id]!.parameters, {});
+    for (const id of ["lint_fix", "format_fix", "build", "git_add", "git_unstage", "git_commit"]) {
+        assert.equal(parsed.commands[id]!.executionClass, "workspace_mutation", id);
+        assert.equal(parsed.commands[id]!.coalescing, undefined, id);
     }
-    assert.deepEqual(parsed.commands.format_fix!.args, ["run", "format"]);
-    assert.equal(parsed.commands.format_fix!.executionClass, "workspace_mutation");
-    assert.deepEqual(parsed.commands.build!.args, ["run", "build"]);
-    assert.equal(parsed.commands.build!.executionClass, "workspace_mutation");
     assert.equal(parsed.commands.build!.concurrency, "exclusive");
-    assert.equal(parsed.commands.build!.coalescing, undefined);
-    for (const id of ["typecheck", "test", "lint", "knip", "knip_production", "duplicates", "duplicates_similar"]) {
-        assert.equal(parsed.commands[id]!.coalescing, "verified_inputs");
+    // A no-argument call keeps the whole-project default where one is
+    // meaningful; a call that would otherwise be ambiguous or destructive
+    // has none.
+    const defaults = Object.fromEntries(Object.entries(parsed.commands).map(([id, definition]) => [id, defaultCommandArguments(definition)]));
+    assert.deepEqual(defaults.typecheck, ["run", "typecheck"]);
+    assert.deepEqual(defaults.test, ["test"]);
+    assert.deepEqual(defaults.lint, ["run", "lint"]);
+    assert.deepEqual(defaults.lint_fix, ["run", "lint:fix"]);
+    assert.deepEqual(defaults.format_check, ["run", "format:check"]);
+    assert.deepEqual(defaults.format_fix, ["run", "format"]);
+    assert.deepEqual(defaults.build, ["run", "build"]);
+    assert.deepEqual(defaults.knip, ["run", "knip"]);
+    assert.deepEqual(defaults.duplicates, ["run", "duplicates"]);
+    assert.deepEqual(defaults.git_diff, ["--no-pager", "--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--"]);
+    for (const id of ["git_show", "git_blame", "git_merge_base", "git_add", "git_unstage", "git_commit"]) {
+        assert.equal(defaults[id], null, `${id} has no implicit default`);
     }
-    assert.equal(Object.hasOwn(parsed.commands, "format_check"), false);
+});
+
+/**
+A pnpm workspace with a root package and three packages, where `app`
+depends on `lib` and `tools` depends on nothing.
+*/
+function selectorWorkspace(): string {
+    const workspace = mkdtempSync(path.join(tmpdir(), "autodev-selectors-"));
+    writeFileSync(path.join(workspace, "pnpm-workspace.yaml"), "packages:\n  - lib\n  - app\n  - tools\n");
+    writeFileSync(path.join(workspace, "package.json"), JSON.stringify({ name: "root", private: true }));
+    for (const [directory, manifest] of [
+        ["lib", { name: "@fixture/lib" }],
+        ["app", { name: "@fixture/app", dependencies: { "@fixture/lib": "workspace:*" } }],
+        ["tools", { name: "@fixture/tools" }]
+    ] as const) {
+        mkdirSync(path.join(workspace, directory, "tests"), { recursive: true });
+        writeFileSync(path.join(workspace, directory, "package.json"), JSON.stringify(manifest));
+        writeFileSync(path.join(workspace, directory, "tests", "unit.test.ts"), "export {};");
+    }
+    return workspace;
+}
+
+function installedCommands() {
+    const cataloguePath = path.join(import.meta.dirname, "..", "..", "config", "commands.json");
+    return parseCommandCatalogueText(readFileSync(cataloguePath, "utf8")).commands;
+}
+
+function assertRejected(run: () => unknown, code: string): void {
+    assert.throws(run, (error: unknown) => error instanceof CommandCatalogueError && error.code === code && !error.message.includes(".."));
+}
+
+test("an explicit false switch is the same call as omitting it", () => {
+    const commands = installedCommands();
+    const workspace = selectorWorkspace();
+    try {
+        for (const [id, option] of [
+            ["knip", "production"],
+            ["duplicates", "similarity"],
+            ["git_diff", "staged"]
+        ] as const) {
+            const omitted = resolveCommandInvocation(commands[id]!, {}, workspace);
+            const switchedOff = resolveCommandInvocation(commands[id]!, { [option]: false }, workspace);
+            // Same argv (one execution) and the same recorded selection (one goal check).
+            assert.deepEqual(switchedOff, omitted, id);
+        }
+    } finally {
+        rmSync(workspace, { recursive: true, force: true });
+    }
+});
+
+test("scoped test runs normalize workspaces, paths and name patterns into one canonical selection", () => {
+    const commands = installedCommands();
+    const workspace = selectorWorkspace();
+    try {
+        assert.deepEqual(resolveCommandInvocation(commands.test!, {}, workspace), { argv: ["test"], selection: null });
+        const scoped = resolveCommandInvocation(
+            commands.test!,
+            {
+                workspaces: ["@fixture/app", "lib", "lib"],
+                paths: ["./app/tests//", "app/tests/unit.test.ts", "tools/tests/unit.test.ts"],
+                testNamePattern: "digest"
+            },
+            workspace
+        );
+        // Duplicates and paths inside another selected directory collapse;
+        // package names resolve to their directories.
+        assert.deepEqual(scoped.selection, {
+            workspaces: ["app", "lib"],
+            paths: ["app/tests", "tools/tests/unit.test.ts"],
+            options: { testNamePattern: "digest" }
+        });
+        assert.deepEqual(scoped.argv, [
+            "run",
+            "check:scoped",
+            "--",
+            "test",
+            "--workspace=app",
+            "--workspace=lib",
+            "--path=app/tests",
+            "--path=tools/tests/unit.test.ts",
+            "--name=digest"
+        ]);
+        // Equivalent selections share one argument vector and so one execution identity.
+        assert.deepEqual(
+            resolveCommandInvocation(
+                commands.test!,
+                { workspaces: ["lib", "app"], paths: ["tools/tests/unit.test.ts", "app/tests"], testNamePattern: "digest" },
+                workspace
+            ).argv,
+            scoped.argv
+        );
+        assert.deepEqual(resolveCommandInvocation(commands.test!, { workspaces: ["."] }, workspace).argv, [
+            "run",
+            "check:scoped",
+            "--",
+            "test",
+            "--workspace=."
+        ]);
+    } finally {
+        rmSync(workspace, { recursive: true, force: true });
+    }
+});
+
+test("invalid selectors are rejected without broadening scope or echoing the value", () => {
+    const commands = installedCommands();
+    const workspace = selectorWorkspace();
+    const outside = mkdtempSync(path.join(tmpdir(), "autodev-selectors-outside-"));
+    try {
+        writeFileSync(path.join(outside, "escaped.test.ts"), "export {};");
+        symlinkSync(path.join(outside, "escaped.test.ts"), path.join(workspace, "app", "tests", "escaped.test.ts"));
+        symlinkSync(outside, path.join(workspace, "linked"));
+        writeFileSync(path.join(outside, "inner.test.ts"), "export {};");
+        for (const [input, code] of [
+            [{ paths: ["../app/tests"] }, "INVALID_PATH"],
+            [{ paths: ["/etc/passwd"] }, "INVALID_PATH"],
+            // An option-like name is only ever a literal path; it must still exist.
+            [{ paths: ["-e"] }, "PATH_NOT_FOUND"],
+            [{ paths: ["app/tests/missing.test.ts"] }, "PATH_NOT_FOUND"],
+            [{ paths: ["app/tests/escaped.test.ts"] }, "UNSAFE_PATH"],
+            [{ paths: ["linked/inner.test.ts"] }, "UNSAFE_PATH"],
+            [{ workspaces: ["missing"] }, "UNKNOWN_WORKSPACE"],
+            [{ workspaces: ["../lib"] }, "UNKNOWN_WORKSPACE"],
+            [{ testNamePattern: "--test-only" }, "INVALID_PARAMETER"],
+            [{ paths: [] }, "INVALID_PARAMETER"],
+            [{ workspaces: [] }, "INVALID_PARAMETER"],
+            [{ path: "app/tests" }, "UNKNOWN_PARAMETER"]
+        ] as const) {
+            assertRejected(() => resolveCommandInvocation(commands.test!, input, workspace), code);
+        }
+        // A selector a command does not declare is never accepted.
+        assertRejected(() => resolveCommandInvocation(commands.build!, { paths: ["lib"] }, workspace), "UNKNOWN_PARAMETER");
+        // git_blame takes exactly one existing file, never a directory.
+        assertRejected(() => resolveCommandInvocation(commands.git_blame!, { paths: ["lib"] }, workspace), "INVALID_PATH_KIND");
+        assertRejected(() => resolveCommandInvocation(commands.git_blame!, {}, workspace), "INVALID_PARAMETER");
+    } finally {
+        rmSync(workspace, { recursive: true, force: true });
+        rmSync(outside, { recursive: true, force: true });
+    }
+});
+
+test("typecheck resolves changed paths to their packages plus dependents and the root aggregate", () => {
+    const commands = installedCommands();
+    const workspace = selectorWorkspace();
+    try {
+        const byPath = resolveCommandInvocation(commands.typecheck!, { paths: ["lib/tests/unit.test.ts"] }, workspace);
+        assert.deepEqual(byPath.selection, { workspaces: [".", "app", "lib"], paths: ["lib/tests/unit.test.ts"] });
+        assert.deepEqual(byPath.argv, ["run", "check:scoped", "--", "typecheck", "--workspace=.", "--workspace=app", "--workspace=lib"]);
+        const byName = resolveCommandInvocation(commands.typecheck!, { workspaces: ["tools"] }, workspace);
+        assert.deepEqual(byName.selection, { workspaces: [".", "tools"] });
+        // Build stays on exactly the packages named.
+        assert.deepEqual(resolveCommandInvocation(commands.build!, { workspaces: ["lib"] }, workspace).argv, [
+            "run",
+            "check:scoped",
+            "--",
+            "build",
+            "--workspace=lib"
+        ]);
+    } finally {
+        rmSync(workspace, { recursive: true, force: true });
+    }
+});
+
+test("consolidated git commands take literal pathspecs and typed options after the end of options", () => {
+    const commands = installedCommands();
+    const workspace = selectorWorkspace();
+    try {
+        // A pathspec that would glob is passed literally, after `--`.
+        for (const id of ["git_status", "git_diff", "git_log", "git_ls_files"]) {
+            const { argv } = resolveCommandInvocation(commands[id]!, { paths: [":(glob)*"] }, workspace);
+            assert.ok(argv.includes("--literal-pathspecs"), id);
+            assert.deepEqual(argv.slice(-2), ["--", ":(glob)*"], id);
+        }
+        assert.deepEqual(resolveCommandInvocation(commands.git_diff!, { staged: true, format: "stat", paths: ["lib"] }, workspace).argv, [
+            "--no-pager",
+            "--literal-pathspecs",
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--cached",
+            "--stat",
+            "--",
+            "lib"
+        ]);
+        assertRejected(() => resolveCommandInvocation(commands.git_diff!, { format: "raw" }, workspace), "INVALID_PARAMETER");
+        assert.deepEqual(resolveCommandInvocation(commands.git_show!, { revision: "--format=%B" }, workspace).argv.slice(-3), [
+            "--end-of-options",
+            "--format=%B",
+            "--"
+        ]);
+        assert.deepEqual(resolveCommandInvocation(commands.git_merge_base!, { left: "--all", right: "HEAD" }, workspace).argv, [
+            "merge-base",
+            "--",
+            "--all",
+            "HEAD"
+        ]);
+        // Staging and unstaging need an explicit choice: paths or everything.
+        for (const id of ["git_add", "git_unstage"]) {
+            assertRejected(() => resolveCommandInvocation(commands[id]!, {}, workspace), "INVALID_SELECTION");
+            assertRejected(() => resolveCommandInvocation(commands[id]!, { all: true, paths: ["lib"] }, workspace), "INVALID_SELECTION");
+            assertRejected(() => resolveCommandInvocation(commands[id]!, { all: false }, workspace), "INVALID_SELECTION");
+        }
+        assert.deepEqual(resolveCommandInvocation(commands.git_add!, { paths: ["lib", "app/gone.ts"] }, workspace).argv, [
+            "--literal-pathspecs",
+            "add",
+            "--",
+            "app/gone.ts",
+            "lib"
+        ]);
+        assert.deepEqual(resolveCommandInvocation(commands.git_add!, { all: true }, workspace).argv, ["--literal-pathspecs", "add", "--all", "--"]);
+        assert.deepEqual(resolveCommandInvocation(commands.git_unstage!, { paths: ["lib", "app"] }, workspace).argv, [
+            "--literal-pathspecs",
+            "restore",
+            "--staged",
+            "--",
+            "app",
+            "lib"
+        ]);
+        assert.deepEqual(resolveCommandInvocation(commands.git_unstage!, { all: true }, workspace).argv, [
+            "--literal-pathspecs",
+            "restore",
+            "--staged",
+            "--",
+            "."
+        ]);
+        assert.deepEqual(resolveCommandInvocation(commands.knip!, { workspaces: ["lib"], production: true }, workspace).argv, [
+            "run",
+            "check:scoped",
+            "--",
+            "knip",
+            "--workspace=lib",
+            "--production"
+        ]);
+        assert.deepEqual(resolveCommandInvocation(commands.duplicates!, { similarity: true }, workspace).argv, [
+            "run",
+            "check:scoped",
+            "--",
+            "duplicates",
+            "--similarity"
+        ]);
+    } finally {
+        rmSync(workspace, { recursive: true, force: true });
+    }
 });
 
 test("[host] the host's sandbox tooling really confines, so the negative tests mean something", () => {
@@ -2276,56 +2518,3 @@ test(
         }
     }
 );
-
-test("focused test commands validate workspace, path, and name arguments strictly and block symlink escapes", () => {
-    const cataloguePath = path.join(import.meta.dirname, "..", "..", "config", "commands.json");
-    const parsed = parseCommandCatalogueText(readFileSync(cataloguePath, "utf8"));
-    const testWorkspace = parsed.commands.test_workspace!;
-    const testFile = parsed.commands.test_file!;
-    const testFileName = parsed.commands.test_file_name!;
-
-    assert.deepEqual(resolveCommandArguments(testWorkspace, { workspace: "core" }), ["run", "test:workspace", "--", "core"]);
-    assert.throws(() => resolveCommandArguments(testWorkspace, { workspace: "../runtime" }), CommandCatalogueError);
-    assert.throws(() => resolveCommandArguments(testWorkspace, { workspace: "--eval=1" }), CommandCatalogueError);
-
-    assert.deepEqual(resolveCommandArguments(testFile, { path: "runtime/tests/command-task-store.test.ts" }), [
-        "run",
-        "test:file",
-        "--",
-        "runtime/tests/command-task-store.test.ts"
-    ]);
-    for (const badFile of [
-        "../runtime/tests/foo.test.ts",
-        "/etc/passwd.test.ts",
-        "-e.test.ts",
-        "package.json",
-        "runtime/src/index.ts",
-        "runtime/tests/foo.test.ts;rm -rf /"
-    ]) {
-        assert.throws(() => resolveCommandArguments(testFile, { path: badFile }), CommandCatalogueError, `should reject ${badFile}`);
-    }
-
-    assert.deepEqual(resolveCommandArguments(testFileName, { path: "core/tests/sha256.test.ts", name: "digest" }), [
-        "run",
-        "test:file:name",
-        "--",
-        "core/tests/sha256.test.ts",
-        "digest"
-    ]);
-    assert.throws(() => resolveCommandArguments(testFileName, { path: "core/tests/sha256.test.ts", name: "--test-only" }), CommandCatalogueError);
-
-    // Physical symlink escape check blocks a workspace-relative test path pointing outside the workspace.
-    const root = mkdtempSync(path.join(tmpdir(), "autodev-focused-symlink-"));
-    try {
-        const workspace = path.join(root, "ws");
-        const outside = path.join(root, "outside");
-        mkdirSync(path.join(workspace, "runtime", "tests"), { recursive: true });
-        mkdirSync(outside, { recursive: true });
-        writeFileSync(path.join(outside, "escaped.test.ts"), "export {};");
-        symlinkSync(path.join(outside, "escaped.test.ts"), path.join(workspace, "runtime", "tests", "escaped.test.ts"));
-        const argv = resolveCommandArguments(testFile, { path: "runtime/tests/escaped.test.ts" });
-        assert.throws(() => assertConfinedCommandArguments(workspace, testFile, argv), /resolves outside the authorized workspace/u);
-    } finally {
-        rmSync(root, { recursive: true, force: true });
-    }
-});

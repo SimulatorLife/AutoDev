@@ -1786,18 +1786,8 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
                 } finally {
                     finishOperation();
                 }
-                // A reused worker has multiple historical tasks. A follow-up belongs
-                // only to its latest task, not to every task previously run on it.
-                const task = latestTaskByWorker.get(target.sessionId);
-                if (task) {
-                    task.resultText = result.outputText;
-                    task.summary = `Follow-up completed (${result.session.provider}/${result.session.model})`;
-                    appendEvent(task, {
-                        type: "progress",
-                        status: task.status,
-                        summary: task.summary
-                    });
-                }
+                // A direct message is its own turn, not a new outcome for a
+                // historical delegation. Return its result only to the sender.
                 return {
                     messageId,
                     status: "injected",

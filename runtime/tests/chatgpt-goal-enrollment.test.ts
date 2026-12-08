@@ -289,6 +289,23 @@ test("existing version-two enrollments without goal requests are preserved", () 
     assert.equal(toBrowserTabEnrollmentView(verified!).origin, "operator");
 });
 
+test("a held /goal request that named required checks migrates them into acceptance criteria", () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-enroll-migrate-"));
+    const store = createBrowserEnrollmentStore(root.path);
+    const { enrollment } = beginCandidate(store, BROWSER_A, A);
+    const file = path.join(root.path, "browser-tabs.json");
+    const stored = JSON.parse(readFileSync(file, "utf8")) as { enrollments: Array<{ activation: { input: Record<string, unknown> } | null }> };
+    for (const entry of stored.enrollments) {
+        if (entry.activation)
+            entry.activation.input = { ...entry.activation.input, acceptanceCriteria: ["Ship it"], requiredChecks: ["test", "lint"] };
+    }
+    writeFileSync(file, JSON.stringify(stored), { mode: 0o600 });
+    const held = createBrowserEnrollmentStore(root.path).pendingActivationFor(A, ROLE);
+    assert.equal(held?.id, enrollment.id);
+    assert.deepEqual(held?.activation?.input.acceptanceCriteria, ["Ship it", "The test check passes", "The lint check passes"]);
+    assert.equal(Object.hasOwn(held?.activation?.input ?? {}, "requiredChecks"), false);
+});
+
 test("the /goal candidate is the focused tab only while it is running a turn", async () => {
     using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-enroll-candidate-"));
     const enrollments = createBrowserEnrollmentStore(root.path);

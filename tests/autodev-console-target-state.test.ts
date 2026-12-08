@@ -483,8 +483,15 @@ test("root quality scripts validate all code workspaces", () => {
 
     assert.match(manifest.scripts.test ?? "", /test:root.*--recursive.*--workspace-concurrency=1.*test/u);
     assert.match(manifest.scripts.typecheck ?? "", /typecheck:root.*--recursive.*typecheck/u);
+    // Formatting runs through the scoped runner; its unscoped run covers the
+    // runner's whole formatting scope, which must name every code workspace.
+    assert.equal(manifest.scripts.format, "node scripts/run-scoped-check.ts format");
+    const formatScope =
+        /const FORMAT_SCOPE[^=]*=\s*\[\s*\.\.\.\[([^\]]*)\]/u.exec(
+            readFileSync(new URL("scripts/run-scoped-check.ts", repositoryRoot), "utf8")
+        )?.[1] ?? "";
     for (const workspace of ["core", "data", "console", "runtime"]) {
-        assert.match(manifest.scripts.format ?? "", new RegExp(`${workspace}`));
+        assert.match(formatScope, new RegExp(`"${workspace}"`, "u"));
         const workspaceManifest = JSON.parse(readFileSync(new URL(`${workspace}/package.json`, repositoryRoot), "utf8")) as {
             scripts: Record<string, string>;
         };

@@ -16,8 +16,14 @@ import {
     workspaceDigestFromRevision,
     type WorkspaceRevisionObservation
 } from "../src/mcp/command-input-revision.ts";
-import type { CommandDefinition } from "../src/mcp/commands-catalogue.ts";
+import { type CommandDefinition, defaultCommandArguments } from "../src/mcp/commands-catalogue.ts";
 import { type ApprovedCommandScope, commandSandboxProfile, runApprovedCommand } from "../src/mcp/commands-execution.ts";
+
+function defaultArguments(definition: CommandDefinition): string[] {
+    const argv = defaultCommandArguments(definition);
+    assert.ok(argv, "the fixture has a no-argument invocation");
+    return argv;
+}
 
 function fixture(parent = os.tmpdir()): { root: string; workspace: string; dispose(): void } {
     const root = realpathSync(mkdtempSync(path.join(parent, "autodev-input-revision-")));
@@ -127,12 +133,12 @@ test(
             const consoleDirectory = path.join(workspace, "console");
             mkdirSync(consoleDirectory);
             writeFileSync(path.join(consoleDirectory, "page.tsx"), "export const value = 1;");
-            const observation = commandInputObservation("catalogue-revision", "typecheck", definition, definition.args, scope);
+            const observation = commandInputObservation("catalogue-revision", "typecheck", definition, defaultArguments(definition), scope);
             assert.ok(observation);
             const before = await observation.revision(AbortSignal.timeout(10_000));
             assert.ok(before, JSON.stringify({ failure: observation.failure?.(), diagnostics: observation.diagnostics?.() }));
 
-            const result = await runApprovedCommand("typecheck", definition, definition.args, scope, AbortSignal.timeout(10_000));
+            const result = await runApprovedCommand("typecheck", definition, defaultArguments(definition), scope, AbortSignal.timeout(10_000));
             assert.equal(result.status, "succeeded", result.stderr);
             const after = await observation.revision(AbortSignal.timeout(10_000));
             assert.equal(after, before);
@@ -521,7 +527,7 @@ test(
                 coalescing: "verified_inputs",
                 isolatedPaths: ["tmp"]
             };
-            return runApprovedCommand("isolation", definition, definition.args, scope, AbortSignal.timeout(10_000));
+            return runApprovedCommand("isolation", definition, defaultArguments(definition), scope, AbortSignal.timeout(10_000));
         };
         try {
             mkdirSync(path.join(workspace, "tmp"));
@@ -571,7 +577,7 @@ test(
         };
         try {
             writeFileSync(path.join(workspace, "source.ts"), "export {};");
-            const observation = commandInputObservation("catalogue-revision", "validate", definition, definition.args, scope);
+            const observation = commandInputObservation("catalogue-revision", "validate", definition, defaultArguments(definition), scope);
             assert.ok(observation);
             const before = await observation.revision(AbortSignal.timeout(10_000));
             assert.ok(before, JSON.stringify(observation.diagnostics?.()));

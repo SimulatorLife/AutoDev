@@ -258,7 +258,7 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
         const scope = settled.conversationKey && settled.role ? dependencies.resolveScope(settled.conversationKey, settled.role) : null;
         if (scope && dependencies.enrollments.verifiedFor(scope.conversationKey, scope.role)?.id === settled.id) {
             const { goal, revision } = dependencies.goals.get(scope);
-            if (goal && (goal.status === "open" || goal.status === "completion_requested") && !goal.inFlightDispatch) {
+            if (goal?.status === "open" && !goal.inFlightDispatch) {
                 const stopped = dependencies.goals.stopForBrowserEvent(scope, {
                     expectedRevision: revision,
                     code: "transport_unavailable",
@@ -298,7 +298,7 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
             note(enrollment, "no_goal", observed, "No goal is set for this conversation.");
             return null;
         }
-        if (goal.status !== "open" && goal.status !== "completion_requested") {
+        if (goal.status !== "open") {
             note(enrollment, "goal_not_eligible", observed, `The goal is ${goal.status}.`);
             return null;
         }

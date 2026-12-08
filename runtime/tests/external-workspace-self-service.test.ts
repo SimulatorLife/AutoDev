@@ -321,8 +321,7 @@ test("a restarted gateway retains probe receipts and recovers continuation settl
                 workspace: f.projectA,
                 expectedRevision: 0,
                 idempotencyKey: "restart-continuation-goal",
-                acceptanceCriteria: ["Tests pass"],
-                requiredChecks: ["test"]
+                acceptanceCriteria: ["Tests pass"]
             });
             assert.notEqual(goal.isError, true);
         }
@@ -348,7 +347,8 @@ test("a restarted gateway retains probe receipts and recovers continuation settl
                     expectedRevision: 2,
                     idempotencyKey: "restart-continuation-completion",
                     status: "completion_requested",
-                    evidence: ["Requested verification"]
+                    evidence: ["Requested verification"],
+                    completionReport: { summary: "Done", criteria: [{ criterion: "Tests pass", status: "met", evidence: "Requested verification" }] }
                 })
             ).isError,
             true
@@ -448,7 +448,8 @@ test("a restarted gateway retains probe receipts and recovers continuation settl
         assert.ok(isRecord(text) && typeof text.text === "string");
         assert.partialDeepStrictEqual(JSON.parse(text.text), {
             goal: {
-                status: "completion_requested",
+                // The claimed continuation holds completion; the goal stays open.
+                status: "open",
                 inFlightDispatch: { dispatchId: claimedContinuation.dispatchId, status: "claimed" }
             }
         });
@@ -621,6 +622,7 @@ test("workspace switching fences every goal operation until settlement", async (
             idempotencyKey: "goal-fence-completion-0001",
             status: "completion_requested",
             acceptanceCriteria: ["Work is reviewed"],
+            completionReport: { summary: "Reviewed", criteria: [{ criterion: "Work is reviewed", status: "met", evidence: "Review completed" }] },
             evidence: ["Review completed"]
         });
         assert.equal(prematureCompletion.isError, true);
@@ -639,11 +641,22 @@ test("workspace switching fences every goal operation until settlement", async (
             status: "completion_requested",
             acceptanceCriteria: ["Work is reviewed"],
             evidence: ["Review completed"],
-            requiredChecks: ["test"]
+            completionReport: { summary: "Reviewed", criteria: [{ criterion: "Work is reviewed", status: "met", evidence: "Review completed" }] }
         };
+        // A check still running holds completion, and the goal keeps working.
+        assert.equal(
+            control.goals.recordObservedCheck(scope, {
+                source: "gateway_command",
+                name: "test",
+                outcome: "pending",
+                startedAt: new Date().toISOString()
+            }),
+            true
+        );
         const requested = await call("update_goal", completion);
         assert.notEqual(requested.isError, true);
-        assert.equal(control.goals.get(scope).goal?.status, "completion_requested");
+        assert.match(JSON.stringify(requested.structuredContent), /Observed checks have not settled/u);
+        assert.equal(control.goals.get(scope).goal?.status, "open");
         assert.equal(inspections, 2);
         assert.deepEqual(await call("update_goal", completion), requested);
         assert.equal(inspections, 2);
@@ -692,8 +705,7 @@ test("workspace switching fences every goal operation until settlement", async (
             ...initial,
             expectedRevision: 7,
             idempotencyKey: "goal-fence-recovery-set",
-            remainingWork: ["Repair validation"],
-            requiredChecks: ["test"]
+            remainingWork: ["Repair validation"]
         });
         assert.notEqual(restartedGoal.isError, true);
         const recovery = await call("update_goal", {
@@ -1252,7 +1264,6 @@ test("a restarted gateway verifies a budget-paused goal after unfinished Command
             idempotencyKey: "restart-command-goal",
             expectedRevision: 0,
             acceptanceCriteria: ["Tests pass"],
-            requiredChecks: ["test"],
             budget: { maxContinuations: 1 }
         })
     );
@@ -1295,7 +1306,7 @@ test("a restarted gateway verifies a budget-paused goal after unfinished Command
     const recovered = newGateway.workspaceControl!.goals;
     assert.equal(recovered.pendingWorkspaceCommands(f.projectA).length, 1);
     assert.equal(recovered.pendingWorkspaceCommands(f.projectB).length, 0);
-    assert.partialDeepStrictEqual(recovered.get(binding).goal?.verifiedChecks, [{ stale: false }]);
+    assert.partialDeepStrictEqual(recovered.get(binding).goal?.observedChecks, [{ stale: false }]);
 
     const pool = await startChatgptBackendPool(
         {
@@ -1318,17 +1329,23 @@ test("a restarted gateway verifies a budget-paused goal after unfinished Command
                 requestInit: { headers: { Authorization: `Bearer ${pool.token}` } }
             })
         );
-        const complete = async (revision: number) => {
-            const result = await client.callTool({
+        const request = (revision: number, observations: readonly string[], key = `restart-command-complete-${revision}`) =>
+            client.callTool({
                 name: "update_goal",
                 arguments: {
                     expectedRevision: revision,
-                    idempotencyKey: `restart-command-complete-${revision}`,
+                    idempotencyKey: key,
                     status: "completion_requested",
-                    evidence: ["Ran tests"]
+                    evidence: ["Ran tests"],
+                    completionReport: {
+                        summary: "Verified after the restart",
+                        criteria: [{ criterion: "Tests pass", status: "met", evidence: "The test run passed", observations }]
+                    }
                 },
                 _meta: meta
             });
+        const complete = async (revision: number, observations: readonly string[]) => {
+            const result = await request(revision, observations);
             assert.notEqual(result.isError, true, JSON.stringify(result));
             const content = result.content;
             assert.ok(Array.isArray(content) && content[0]?.type === "text");
@@ -1336,29 +1353,45 @@ test("a restarted gateway verifies a budget-paused goal after unfinished Command
         };
         const paused = recovered.get(binding).goal;
         assert.ok(paused);
-        const busy = await complete(2);
+        const earlierPass = paused.observedChecks.at(-1)!.id;
+        // The unfinished Commands run holds a budget-paused goal's completion.
+        const busy = await complete(2, []);
         assert.partialDeepStrictEqual(busy, { goalStatus: "paused" });
+        assert.match(busy.completionHeldBy ?? "", /recovery lease still protects an active workspace execution/u);
         assert.equal(recovered.pendingWorkspaceCommands(f.projectA).length, 1);
         execution.release();
 
-        const stale = await complete(3);
-        assert.partialDeepStrictEqual(stale, { goalStatus: "paused", staleChecks: ["test"] });
+        // The run may have changed the workspace, so the earlier pass is stale
+        // and cannot back the criterion.
+        const stale = await request(3, [earlierPass], "restart-command-stale-citation");
+        assert.equal(stale.isError, true);
+        assert.match(JSON.stringify(stale), /which is stale/u);
         assert.partialDeepStrictEqual(recovered.get(binding).goal, {
             status: "paused",
             stopReason: paused.stopReason,
             observedUsage: paused.observedUsage
         });
         assert.deepEqual(recovered.pendingWorkspaceCommands(f.projectA), []);
-        assert.equal(recordPass(recovered), true);
+        assert.equal(
+            recovered.recordObservedCheck(binding, {
+                source: "gateway_command",
+                name: "test",
+                outcome: "passed",
+                startedAt: new Date().toISOString()
+            }),
+            true
+        );
+        const rerun = recovered.get(binding).goal!.observedChecks.at(-1)!.id;
 
-        const after = await complete(4);
-        assert.partialDeepStrictEqual(after, { goalStatus: "completed", verificationStatus: "verified" });
+        const after = await complete(3, [rerun]);
+        assert.partialDeepStrictEqual(after, { goalStatus: "completed" });
         assert.partialDeepStrictEqual(recovered.get(binding).goal, {
             status: "completed",
             stopReason: { code: "completed_verified" },
-            observedUsage: paused.observedUsage
+            observedUsage: paused.observedUsage,
+            completion: { criteria: [{ basis: "asserted", observations: [{ id: rerun, freshness: "unverified" }] }] }
         });
-        assert.deepEqual(await complete(4), after);
+        assert.deepEqual(await complete(3, [rerun]), after);
     } finally {
         execution.release();
         await Promise.allSettled([client.close(), pool.close()]);
@@ -1394,8 +1427,7 @@ test("[host] a gateway goal needs a fresh workspace revision after a direct edit
             title: "Check edited sources",
             idempotencyKey: "editor-change-goal",
             expectedRevision: 0,
-            acceptanceCriteria: ["Tests pass"],
-            requiredChecks: ["test"]
+            acceptanceCriteria: ["Tests pass"]
         })
     );
     assert.equal(goals.hasActiveGoalForWorkspace(f.projectA), true);
@@ -1413,12 +1445,14 @@ test("[host] a gateway goal needs a fresh workspace revision after a direct edit
                 source: "gateway_command",
                 name: "test",
                 outcome: "passed",
+                startedAt: new Date().toISOString(),
                 workspaceRevision
             }),
             true
         );
+        return goals.get(binding).goal!.observedChecks.at(-1)!.id;
     };
-    await recordPass();
+    let latestPass = await recordPass();
     writeFileSync(source, "const count = 2;");
     const pool = await startChatgptBackendPool(
         {
@@ -1441,32 +1475,37 @@ test("[host] a gateway goal needs a fresh workspace revision after a direct edit
                 requestInit: { headers: { Authorization: `Bearer ${pool.token}` } }
             })
         );
-        const complete = (revision: number) =>
+        const complete = (key: string) =>
             client.callTool({
                 name: "update_goal",
                 _meta: meta,
                 arguments: {
-                    expectedRevision: revision,
-                    idempotencyKey: `editor-change-complete-${revision}`,
+                    expectedRevision: goals.get(binding).revision,
+                    idempotencyKey: `editor-change-complete-${key}`,
                     status: "completion_requested",
-                    evidence: ["Ran tests"]
+                    evidence: ["Ran tests"],
+                    completionReport: {
+                        summary: "Tests pass",
+                        criteria: [{ criterion: "Tests pass", status: "met", evidence: "The test run passed", observations: [latestPass] }]
+                    }
                 }
             });
-        const original = await complete(1);
-        assert.notEqual(original.isError, true, JSON.stringify(original));
-        assert.equal(goals.get(binding).goal?.status, "completion_requested");
-        assert.partialDeepStrictEqual(goals.get(binding).goal?.verifiedChecks, [{ stale: true }]);
+        // A direct edit after the pass makes it stale: it cannot back the criterion.
+        const original = await complete("after-edit");
+        assert.equal(original.isError, true);
+        assert.match(JSON.stringify(original), /which is stale/u);
+        assert.equal(goals.get(binding).goal?.status, "open");
 
         const bridge = (arguments_: Record<string, unknown>) =>
             client.callTool({ name: "goal_continuation_bridge", _meta: meta, arguments: arguments_ });
         const remediation = await client.callTool({
             name: "request_goal_continuation",
             _meta: meta,
-            arguments: { expectedRevision: 2 }
+            arguments: { expectedRevision: goals.get(binding).revision }
         });
         const reservation = remediation.structuredContent;
         assert.ok(isRecord(reservation), JSON.stringify(remediation));
-        assert.partialDeepStrictEqual(reservation, { continuationReady: true, expectedRevision: 3 });
+        assert.partialDeepStrictEqual(reservation, { continuationReady: true });
         const { dispatchId, continuationPermit, expectedRevision } = reservation;
         const claim = await bridge({ action: "claim", dispatchId, permit: continuationPermit, expectedRevision });
         const claimResult = claim.structuredContent;
@@ -1484,21 +1523,17 @@ test("[host] a gateway goal needs a fresh workspace revision after a direct edit
             observedUsage: { continuationsDispatched: 1 }
         });
 
-        await recordPass();
+        latestPass = await recordPass();
         const sourceLink = path.join(f.projectA, "outside-directory");
         symlinkSync(f.projectB, sourceLink);
-        const unobservable = await complete(3);
-        assert.notEqual(unobservable.isError, true, JSON.stringify(unobservable));
-        assert.ok(Array.isArray(unobservable.content));
-        const diagnostic = unobservable.content[0];
-        assert.ok(diagnostic?.type === "text" && typeof diagnostic.text === "string");
-        assert.partialDeepStrictEqual(JSON.parse(diagnostic.text), {
-            workspaceRevisionFailure: "uncovered_link"
-        });
-        assert.equal(goals.get(binding).goal?.workspaceRevisionFailure, "uncovered_link");
+        // An unobservable workspace revision means the pass cannot be shown
+        // current; the refusal names why.
+        const unobservable = await complete("uncovered-link");
+        assert.equal(unobservable.isError, true);
+        assert.match(JSON.stringify(unobservable), /could not be observed: uncovered_link/u);
         unlinkSync(sourceLink);
-        await recordPass();
-        const checked = await complete(4);
+        latestPass = await recordPass();
+        const checked = await complete("observable");
         assert.notEqual(checked.isError, true, JSON.stringify(checked));
         assert.equal(goals.get(binding).goal?.status, "completed");
         assert.equal(goals.get(binding).goal?.workspaceRevisionFailure, undefined);
@@ -1605,8 +1640,7 @@ test("SDK goal continuation fails closed when delegated work is active or unobse
                     rawCommand: "/goal Wait for prerequisites",
                     expectedRevision: 0,
                     idempotencyKey: "goal-task-evidence-set",
-                    acceptanceCriteria: ["The test passes"],
-                    requiredChecks: ["test"]
+                    acceptanceCriteria: ["The test passes"]
                 })
             ).isError,
             true
@@ -1646,7 +1680,7 @@ test("SDK goal continuation fails closed when delegated work is active or unobse
         const observeCheck = async (result: Record<string, unknown>) => {
             writeFileSync(commandResult, JSON.stringify(result));
             await commandsClient.callTool({ name: "test", arguments: {}, _meta: meta });
-            return (await getGoal()).verifiedChecks.at(-1);
+            return (await getGoal()).observedChecks.at(-1);
         };
         assert.partialDeepStrictEqual(await observeCheck({ status: "succeeded" }), {
             outcome: "unknown",
@@ -1658,16 +1692,19 @@ test("SDK goal continuation fails closed when delegated work is active or unobse
                 inputFreshness: "changed",
                 cleanupVerified: true
             }),
-            { outcome: "unavailable", stale: false }
+            // A real pass over inputs that changed while it ran is kept as a
+            // stale pass, never promoted to current evidence.
+            { outcome: "passed", stale: true }
         );
-        assert.partialDeepStrictEqual(
-            await observeCheck({
-                ...completeCommand,
-                inputFreshness: "unchanged",
-                cleanupVerified: true
-            }),
-            { outcome: "unavailable", stale: false }
-        );
+        const unmeasured = await observeCheck({
+            ...completeCommand,
+            inputFreshness: "unchanged",
+            cleanupVerified: true
+        });
+        // A pass with no measured input revision is kept without one: its
+        // freshness reads as unverified.
+        assert.partialDeepStrictEqual(unmeasured, { outcome: "passed", stale: false });
+        assert.equal(unmeasured?.workspaceRevision, undefined);
         assert.partialDeepStrictEqual(
             await observeCheck({
                 ...completeCommand,
@@ -1697,7 +1734,7 @@ test("SDK goal continuation fails closed when delegated work is active or unobse
         );
         assert.notEqual((await commandsClient.callTool({ name: "build", arguments: {}, _meta: meta })).isError, true);
         const afterBuild = await getGoal();
-        assert.partialDeepStrictEqual(afterBuild.verifiedChecks.slice(-2), [
+        assert.partialDeepStrictEqual(afterBuild.observedChecks.slice(-2), [
             { name: "test", stale: true },
             { name: "build", stale: true }
         ]);
@@ -1728,7 +1765,7 @@ test("SDK goal continuation fails closed when delegated work is active or unobse
                 arguments: { taskId: validator.taskId },
                 _meta: meta
             });
-            return (await getGoal()).verifiedChecks.filter((check: { source: string }) => check.source === "gateway_xacpx_validator");
+            return (await getGoal()).observedChecks.filter((check: { source: string }) => check.source === "gateway_xacpx_validator");
         };
         assert.deepEqual(await observeValidator("completed"), []);
         // A failed validator admitted under another goal incarnation, or with
@@ -1952,7 +1989,7 @@ test("SDK goal continuation fails closed when delegated work is active or unobse
         });
         const quotaGoal = await getGoal();
         assert.equal(
-            quotaGoal.verifiedChecks.some((check: { name: string }) => check.name === "validator:allocation-validator"),
+            quotaGoal.observedChecks.some((check: { name: string }) => check.name === "validator:allocation-validator"),
             false
         );
         const resume = () =>
@@ -2011,8 +2048,7 @@ test("SDK goal continuation fails closed when delegated work is active or unobse
                     title: "Finish after peer approval",
                     allowUserConfirmedFallback: true,
                     rawCommand: "/goal Finish after peer approval",
-                    acceptanceCriteria: ["The test passes"],
-                    requiredChecks: ["test"]
+                    acceptanceCriteria: ["The test passes"]
                 })
             ).isError,
             true
@@ -2044,29 +2080,47 @@ test("SDK goal continuation fails closed when delegated work is active or unobse
                 ]
             })
         );
-        const requestCompletion = await call("update_goal", {
-            expectedRevision: 6,
-            idempotencyKey: "goal-task-evidence-completion",
-            status: "completion_requested",
-            remainingWork: [],
-            evidence: ["The required test passed"]
-        });
-        assert.notEqual(requestCompletion.isError, true);
-        assert.partialDeepStrictEqual(requestCompletion.structuredContent, {
-            status: "updated",
-            goalStatus: "completion_requested",
-            verificationStatus: "failed",
-            failedChecks: ["validator:unpolled-validator"],
-            missingChecks: ["test"]
-        });
+        const goalRevision = async () => {
+            const current = await call("get_goal", {});
+            assert.ok(isRecord(current.structuredContent) && typeof current.structuredContent.revision === "number");
+            return current.structuredContent.revision;
+        };
+        const requestCompletion = (
+            expectedRevision: number,
+            idempotencyKey: string,
+            observations: readonly string[],
+            failures: readonly { observation: string; explanation: string }[]
+        ) =>
+            call("update_goal", {
+                expectedRevision,
+                idempotencyKey,
+                status: "completion_requested",
+                remainingWork: [],
+                evidence: ["The test passed"],
+                completionReport: {
+                    summary: "Finished after peer approval",
+                    criteria: [{ criterion: "The test passes", status: "met", evidence: "The gateway observed the test pass", observations }],
+                    failures
+                }
+            });
+        // The goal's own validator failure must be explained, never concealed;
+        // the prior goal's failure is not this goal's to explain.
+        const unexplained = await requestCompletion(6, "goal-task-evidence-completion", [], []);
+        assert.equal(unexplained.isError, true);
+        assert.match(JSON.stringify(unexplained), /Explain every outstanding observed failure[^"]*validator:unpolled-validator failed/u);
+        assert.doesNotMatch(JSON.stringify(unexplained), /validator-from-prior-goal/u);
         const structuredGoal = await call("get_goal", {});
         assert.partialDeepStrictEqual(structuredGoal.structuredContent, {
             status: "set",
-            verification: { status: "failed", staleChecks: [], missingChecks: ["test"] }
+            evidence: { passed: [], pending: [], outstanding: [{ name: "validator:unpolled-validator", outcome: "failed" }] }
         });
         const failedGoal = await getGoal();
-        assert.equal(failedGoal.status, "completion_requested");
-        assert.partialDeepStrictEqual(failedGoal.verifiedChecks, [
+        assert.equal(failedGoal.status, "open");
+        const validatorFailure = {
+            observation: failedGoal.observedChecks[0]!.id,
+            explanation: "The validator reviewed a draft the passing test now covers."
+        };
+        assert.partialDeepStrictEqual(failedGoal.observedChecks, [
             {
                 name: "validator:unpolled-validator",
                 outcome: "failed"
@@ -2094,14 +2148,14 @@ test("SDK goal continuation fails closed when delegated work is active or unobse
         );
         const { task: nativeCheck } = await startNativeCheck();
         const pendingGoal = await getGoal();
-        assert.equal(pendingGoal.verifiedChecks.length, failedGoal.verifiedChecks.length + 1);
-        assert.partialDeepStrictEqual(pendingGoal.verifiedChecks.at(-1), {
+        assert.equal(pendingGoal.observedChecks.length, failedGoal.observedChecks.length + 1);
+        assert.partialDeepStrictEqual(pendingGoal.observedChecks.at(-1), {
             name: "test",
             outcome: "pending",
             stale: false
         });
         await assert.rejects(getNativeCheck(nativeCheck.taskId, other), /Task not found/u);
-        assert.deepEqual((await getGoal()).verifiedChecks, pendingGoal.verifiedChecks);
+        assert.deepEqual((await getGoal()).observedChecks, pendingGoal.observedChecks);
         const getCheckStatus = (identity = meta) =>
             commandsClient.request(
                 {
@@ -2111,18 +2165,18 @@ test("SDK goal continuation fails closed when delegated work is active or unobse
                 TaskSchema
             );
         await assert.rejects(getCheckStatus(other), /Task not found/u);
-        assert.deepEqual((await getGoal()).verifiedChecks, pendingGoal.verifiedChecks);
+        assert.deepEqual((await getGoal()).observedChecks, pendingGoal.observedChecks);
         const withheld = path.join(f.projectA, "withhold-native-result");
         writeFileSync(withheld, "");
         const terminalWithoutResult = await getCheckStatus();
         assert.equal(terminalWithoutResult.status, "completed");
         // Every observation of the native task is the same run: its one check
         // is updated in place rather than joined by another.
-        const runCheck = pendingGoal.verifiedChecks.at(-1)!;
+        const runCheck = pendingGoal.observedChecks.at(-1)!;
         assert.equal(typeof runCheck.executionId, "string");
         const unknownGoal = await getGoal();
-        assert.equal(unknownGoal.verifiedChecks.length, pendingGoal.verifiedChecks.length);
-        assert.partialDeepStrictEqual(unknownGoal.verifiedChecks.at(-1), {
+        assert.equal(unknownGoal.observedChecks.length, pendingGoal.observedChecks.length);
+        assert.partialDeepStrictEqual(unknownGoal.observedChecks.at(-1), {
             id: runCheck.id,
             executionId: runCheck.executionId,
             name: "test",
@@ -2139,8 +2193,8 @@ test("SDK goal continuation fails closed when delegated work is active or unobse
         });
         const checked = await getGoal();
         const checkOutcomes = (checks: readonly { readonly outcome: string }[]) => checks.map((check) => check.outcome);
-        assert.deepEqual(checkOutcomes(checked.verifiedChecks), [...checkOutcomes(failedGoal.verifiedChecks), "passed"]);
-        assert.equal(checked.verifiedChecks.at(-1)!.id, runCheck.id);
+        assert.deepEqual(checkOutcomes(checked.observedChecks), [...checkOutcomes(failedGoal.observedChecks), "passed"]);
+        assert.equal(checked.observedChecks.at(-1)!.id, runCheck.id);
         const results = await Promise.all([getNativeCheck(nativeCheck.taskId), getNativeCheck(nativeCheck.taskId)]);
         assert.partialDeepStrictEqual(
             results.map((result) => result.structuredContent),
@@ -2150,47 +2204,47 @@ test("SDK goal continuation fails closed when delegated work is active or unobse
             ]
         );
         const observedGoal = await getGoal();
-        assert.deepEqual(observedGoal.verifiedChecks, checked.verifiedChecks);
-        assert.partialDeepStrictEqual(observedGoal.verifiedChecks.at(-1), {
+        assert.deepEqual(observedGoal.observedChecks, checked.observedChecks);
+        assert.partialDeepStrictEqual(observedGoal.observedChecks.at(-1), {
             name: "test",
             outcome: "passed",
             stale: false
         });
+        // A pending approval holds a valid completion request open.
         activity = "approval_required";
-        const updateSummary = (expectedRevision: number) =>
-            call("update_goal", {
-                expectedRevision,
-                idempotencyKey: `goal-task-evidence-summary-${String(expectedRevision)}`,
-                progressSummary: "Validation finished"
-            });
-        assert.notEqual((await updateSummary(7)).isError, true);
-        assert.equal((await getGoal()).status, "completion_requested");
+        const held = await requestCompletion(await goalRevision(), "goal-task-evidence-held", [runCheck.id], [validatorFailure]);
+        assert.notEqual(held.isError, true);
+        assert.partialDeepStrictEqual(held.structuredContent, { goalStatus: "open" });
+        assert.ok(isRecord(held.structuredContent) && typeof held.structuredContent.completionHeldBy === "string");
+        assert.equal((await getGoal()).status, "open");
         activity = "idle";
         const heldAtCompletion = rootLease.tryAcquire();
         assert.ok(heldAtCompletion);
         try {
-            assert.notEqual((await updateSummary(8)).isError, true);
-            const pending = await getGoal();
-            assert.equal(pending.status, "completion_requested");
-            assert.partialDeepStrictEqual(pending.verifiedChecks.at(-1), { name: "test", stale: true });
+            const blocked = await requestCompletion(await goalRevision(), "goal-task-evidence-leased", [runCheck.id], [validatorFailure]);
+            assert.notEqual((await getGoal()).status, "completed", JSON.stringify(blocked));
         } finally {
             heldAtCompletion.release();
         }
-        assert.partialDeepStrictEqual(
-            await observeCheck({
-                ...completeCommand,
-                inputFreshness: "unchanged",
-                workspaceRevision: "a".repeat(64),
-                cleanupVerified: true
-            }),
-            { outcome: "passed", stale: false }
-        );
-        assert.notEqual((await updateSummary(9)).isError, true);
-        assert.equal((await getGoal()).status, "completed");
+        const rerun = await observeCheck({
+            ...completeCommand,
+            inputFreshness: "unchanged",
+            workspaceRevision: "a".repeat(64),
+            cleanupVerified: true
+        });
+        assert.partialDeepStrictEqual(rerun, { outcome: "passed", stale: false });
+        const completed = await requestCompletion(await goalRevision(), "goal-task-evidence-done", [rerun!.id], [validatorFailure]);
+        assert.notEqual(completed.isError, true, JSON.stringify(completed));
+        const done = await getGoal();
+        assert.equal(done.status, "completed");
+        assert.partialDeepStrictEqual(done.completion, {
+            criteria: [{ basis: "observed", observations: [{ id: rerun!.id, freshness: "fresh" }] }],
+            failures: [{ observation: { name: "validator:unpolled-validator", outcome: "failed" } }]
+        });
         assert.notEqual(
             (
                 await call("clear_goal", {
-                    expectedRevision: 10,
+                    expectedRevision: await goalRevision(),
                     idempotencyKey: "goal-task-evidence-approval-clear",
                     rawCommand: "/goal clear"
                 })
@@ -2266,8 +2320,7 @@ test("[host] only a signed ACP worker running for the goal can contribute scoped
                 rawCommand: "/goal Verify the goal",
                 expectedRevision: 0,
                 idempotencyKey: "delegate-evidence-goal",
-                acceptanceCriteria: ["The suite passes"],
-                requiredChecks: ["test"]
+                acceptanceCriteria: ["The suite passes"]
             })
         );
     setGoal(parent);
@@ -2396,13 +2449,13 @@ test("[host] only a signed ACP worker running for the goal can contribute scoped
             await verify("other-goal-validator", f.projectA, coordinator);
             await verify("no-goal-validator", f.projectA, coordinator);
             await verify("other-goal-peer-validator", f.projectA, coordinator);
-            assert.deepEqual(store.get(parent).goal?.verifiedChecks, []);
+            assert.deepEqual(store.get(parent).goal?.observedChecks, []);
             await verify("peer-validator", f.projectA, coordinator);
-            assert.partialDeepStrictEqual(store.get(parent).goal?.verifiedChecks, [
+            assert.partialDeepStrictEqual(store.get(parent).goal?.observedChecks, [
                 { name: "test", source: "gateway_command", outcome: "passed", stale: false }
             ]);
             await verify("root-validator", f.projectA, coordinator);
-            assert.partialDeepStrictEqual(store.get(parent).goal?.verifiedChecks.at(-1), {
+            assert.partialDeepStrictEqual(store.get(parent).goal?.observedChecks.at(-1), {
                 name: "test",
                 source: "gateway_command",
                 outcome: "passed",
@@ -2419,25 +2472,25 @@ test("[host] only a signed ACP worker running for the goal can contribute scoped
             const isSandboxAvailable = process.platform === "darwin";
             if (isSandboxAvailable) {
                 await write("./change.txt", "initial");
-                assert.partialDeepStrictEqual(store.get(parent).goal?.verifiedChecks, [{ stale: false }]);
+                assert.partialDeepStrictEqual(store.get(parent).goal?.observedChecks, [{ stale: false }]);
                 assert.deepEqual(store.get(parent).goal?.workspaceProgressOperations, []);
             }
             await write("change.txt", "changed");
-            assert.partialDeepStrictEqual(store.get(parent).goal?.verifiedChecks, [{ stale: true }]);
-            assert.partialDeepStrictEqual(store.get(unrelated).goal?.verifiedChecks, [{ stale: true }]);
-            assert.partialDeepStrictEqual(store.get(independent).goal?.verifiedChecks, [{ stale: false }]);
+            assert.partialDeepStrictEqual(store.get(parent).goal?.observedChecks, [{ stale: true }]);
+            assert.partialDeepStrictEqual(store.get(unrelated).goal?.observedChecks, [{ stale: true }]);
+            assert.partialDeepStrictEqual(store.get(independent).goal?.observedChecks, [{ stale: false }]);
             assert.equal(store.get(parent).goal?.workspaceProgressOperations.length, isSandboxAvailable ? 1 : 0);
             if (isSandboxAvailable) {
                 await verify("root-validator", f.projectA, coordinator);
                 await write("./change.txt", "changed");
-                assert.partialDeepStrictEqual(store.get(parent).goal?.verifiedChecks.at(-1), { stale: false });
+                assert.partialDeepStrictEqual(store.get(parent).goal?.observedChecks.at(-1), { stale: false });
                 assert.equal(store.get(parent).goal?.workspaceProgressOperations.length, 1);
 
                 // An oversized destination cannot supply credit, but the write must
                 // still invalidate the prior validation.
                 writeFileSync(path.join(nested, "large.txt"), Buffer.alloc(4 * 1024 * 1024 + 1));
                 await write("large.txt", "replacement");
-                assert.partialDeepStrictEqual(store.get(parent).goal?.verifiedChecks.at(-1), { stale: true });
+                assert.partialDeepStrictEqual(store.get(parent).goal?.observedChecks.at(-1), { stale: true });
                 assert.equal(store.get(parent).goal?.workspaceProgressOperations.length, 1);
             }
             await verify("root-validator", f.projectA, coordinator);
@@ -2447,15 +2500,15 @@ test("[host] only a signed ACP worker running for the goal can contribute scoped
             if (isSandboxAvailable) {
                 writeFileSync(partialWrite, failureContent);
                 await write("partial-write.txt", failureContent, true);
-                assert.partialDeepStrictEqual(store.get(parent).goal?.verifiedChecks.at(-1), { stale: false });
+                assert.partialDeepStrictEqual(store.get(parent).goal?.observedChecks.at(-1), { stale: false });
             }
             writeFileSync(partialWrite, Buffer.alloc(4 * 1024 * 1024 + 1));
             await write("partial-write.txt", failureContent, true);
             assert.equal(readFileSync(partialWrite, "utf8"), failureContent);
-            assert.partialDeepStrictEqual(store.get(parent).goal?.verifiedChecks.at(-1), { stale: true });
+            assert.partialDeepStrictEqual(store.get(parent).goal?.observedChecks.at(-1), { stale: true });
             assert.equal(store.get(parent).goal?.workspaceProgressOperations.length, progressBeforeFailure);
             await verify("root-validator", f.projectA, coordinator);
-            const checkCount = store.get(parent).goal!.verifiedChecks.length;
+            const checkCount = store.get(parent).goal!.observedChecks.length;
             const progressCount = store.get(parent).goal!.workspaceProgressOperations.length;
             writeFileSync(
                 path.join(nested, "command-result.json"),
@@ -2473,10 +2526,10 @@ test("[host] only a signed ACP worker running for the goal can contribute scoped
                 })
             );
             await verify("nested-validator", nested, coordinator);
-            assert.equal(store.get(parent).goal?.verifiedChecks.length, checkCount);
-            assert.partialDeepStrictEqual(store.get(parent).goal?.verifiedChecks.at(-1), { stale: true });
+            assert.equal(store.get(parent).goal?.observedChecks.length, checkCount);
+            assert.partialDeepStrictEqual(store.get(parent).goal?.observedChecks.at(-1), { stale: true });
             assert.equal(store.get(parent).goal?.workspaceProgressOperations.length, progressCount);
-            const unrelatedCheckCount = store.get(unrelated).goal!.verifiedChecks.length;
+            const unrelatedCheckCount = store.get(unrelated).goal!.observedChecks.length;
             assert.equal(unrelatedCheckCount, 1);
             assert.deepEqual(store.get(unrelated).goal?.workspaceProgressOperations, []);
 
@@ -2487,31 +2540,38 @@ test("[host] only a signed ACP worker running for the goal can contribute scoped
                 _meta: { [SESSION_GRANT_META_KEY]: grant("standalone-worker", nested, undefined, "worker") }
             });
             assert.notEqual(result.isError, true);
-            assert.partialDeepStrictEqual(store.get(parent).goal?.verifiedChecks.at(-1), { stale: true });
+            assert.partialDeepStrictEqual(store.get(parent).goal?.observedChecks.at(-1), { stale: true });
             assert.equal(store.get(parent).goal?.workspaceProgressOperations.length, progressCount);
             const reopenedStore = createChatgptGoalStore(path.join(mcpGatewayDirectory(f.codexHome), "goals"));
-            assert.partialDeepStrictEqual(reopenedStore.get(unrelated).goal?.verifiedChecks, [{ stale: true }]);
-            assert.partialDeepStrictEqual(reopenedStore.get(independent).goal?.verifiedChecks, [{ stale: false }]);
-            const completion = (expectedRevision: number) =>
+            assert.partialDeepStrictEqual(reopenedStore.get(unrelated).goal?.observedChecks, [{ stale: true }]);
+            assert.partialDeepStrictEqual(reopenedStore.get(independent).goal?.observedChecks, [{ stale: false }]);
+            const latestCheck = () => reopenedStore.get(parent).goal!.observedChecks.at(-1)!.id;
+            const completion = (observation: string) =>
                 reopenedStore.update(
                     parent,
                     chatgptGoalUpdateInputSchema.parse({
-                        expectedRevision,
-                        idempotencyKey: `after-shared-write-${expectedRevision}`,
+                        expectedRevision: 1,
+                        idempotencyKey: "after-shared-write",
                         status: "completion_requested",
-                        evidence: ["Ran the canonical test command"]
+                        evidence: ["Ran the canonical test command"],
+                        completionReport: {
+                            summary: "The suite passes",
+                            criteria: [
+                                {
+                                    criterion: "The suite passes",
+                                    status: "met",
+                                    evidence: "The validator's test run passed",
+                                    observations: [observation]
+                                }
+                            ]
+                        }
                     }),
                     { hasActiveWork: false }
                 );
-            assert.partialDeepStrictEqual(completion(1), {
-                goalStatus: "completion_requested",
-                verificationStatus: "stale"
-            });
+            // The shared write made the validator's pass stale: it cannot back the criterion.
+            assert.throws(() => completion(latestCheck()), /which is stale/u);
             await verify("root-validator", f.projectA, coordinator);
-            assert.partialDeepStrictEqual(completion(2), {
-                goalStatus: "completed",
-                verificationStatus: "verified"
-            });
+            assert.partialDeepStrictEqual(completion(latestCheck()), { goalStatus: "completed" });
         } finally {
             await Promise.allSettled([validator.close(), worker.close(), pool.close()]);
         }

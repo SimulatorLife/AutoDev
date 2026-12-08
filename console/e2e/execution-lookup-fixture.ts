@@ -42,35 +42,48 @@ export const GOALS_FIXTURE: ChatgptGoalsStatus = {
             description: "Implement verification and budgets",
             status: "open",
             acceptanceCriteria: ["Typecheck passes", "Unit tests pass"],
+            userRequirements: ["Keep the operator view read-only"],
             remainingWork: ["Run full build"],
-            requiredChecks: ["typecheck", "test"],
             progressPercent: 70,
             progressSummary: "Core logic updated",
             reportedEvidence: ["Edited chatgpt-goals.ts"],
-            verifiedChecks: [
+            observedChecks: [
                 {
                     id: "check-1",
                     source: "gateway_command",
                     name: "typecheck",
+                    scope: "workspaces=runtime",
                     outcome: "passed",
                     observedAt: "2026-12-02T20:55:00.000Z",
                     stale: false,
                     invalidatedAt: null
+                },
+                {
+                    id: "check-2",
+                    source: "gateway_command",
+                    name: "test",
+                    outcome: "failed",
+                    observedAt: "2026-12-02T20:55:30.000Z",
+                    stale: false,
+                    invalidatedAt: null,
+                    detail: "1 failing test"
                 }
             ],
-            verification: {
-                status: "unverified",
-                passedChecks: ["typecheck"],
-                failedChecks: [],
-                staleChecks: [],
-                pendingChecks: ["pending-check"],
-                interruptedChecks: ["interrupted-check"],
-                unavailableChecks: ["unavailable-check"],
-                unknownChecks: ["unknown-check"],
-                blockedChecks: ["blocked-check"],
-                missingChecks: ["test"],
-                remediatedValidatorFailures: ["validator:task-4"]
+            evidence: {
+                passed: [
+                    {
+                        id: "check-1",
+                        source: "gateway_command",
+                        name: "typecheck",
+                        scope: "workspaces=runtime",
+                        outcome: "passed",
+                        freshness: "fresh"
+                    }
+                ],
+                pending: [],
+                outstanding: [{ id: "check-2", source: "gateway_command", name: "test", outcome: "failed", freshness: "fresh" }]
             },
+            completion: null,
             checkpoints: [
                 {
                     revision: 3,
@@ -79,7 +92,7 @@ export const GOALS_FIXTURE: ChatgptGoalsStatus = {
                     progressPercent: 70,
                     progressSummary: "Core logic updated",
                     remainingWorkCount: 1,
-                    verifiedCheckCount: 1,
+                    passedCheckCount: 1,
                     fingerprint: "0123456789abcdef"
                 }
             ],
@@ -105,7 +118,6 @@ export const GOALS_FIXTURE: ChatgptGoalsStatus = {
             observedUsage: {
                 continuationsDispatched: 2,
                 consecutiveNoProgress: 0,
-                consecutiveFailures: 0,
                 activeElapsedMs: 600_000,
                 lastResumedAt: "2026-12-02T20:50:00.000Z",
                 lastDispatchAt: "2026-12-02T20:55:00.000Z"

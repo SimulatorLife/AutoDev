@@ -2,11 +2,13 @@ import type {
     ChatgptGoalBrowserTabView,
     ChatgptGoalCheckpointView,
     ChatgptGoalDispatchAttemptView,
+    ChatgptGoalEvidenceView,
+    ChatgptGoalObservationReferenceView,
+    ChatgptGoalObservedCheckView,
     ChatgptGoalOperatorView,
     ChatgptGoalProbeEvidence,
     ChatgptGoalsStatus,
-    ChatgptGoalStatusView,
-    ChatgptGoalVerifiedCheckView
+    ChatgptGoalStatusView
 } from "@simulatorlife/autodev-core";
 import React from "react";
 
@@ -52,7 +54,6 @@ const GOAL_STATUS_LABEL: Record<ChatgptGoalStatusView, string> = {
     open: "In progress",
     paused: "Paused",
     blocked: "Blocked",
-    completion_requested: "Completion requested",
     completed: "Completed",
     cancelled: "Cancelled"
 };
@@ -60,14 +61,19 @@ const GOAL_STATUS_LABEL: Record<ChatgptGoalStatusView, string> = {
 function goalBadgeStatus(status: ChatgptGoalOperatorView["status"]): StatusBadgeStatus {
     if (status === "completed") return "ready";
     if (status === "open") return "info";
-    if (status === "paused" || status === "completion_requested") return "warning";
+    if (status === "paused") return "warning";
     return "error";
 }
 
-function verificationBadgeStatus(status: ChatgptGoalOperatorView["verification"]["status"]): StatusBadgeStatus {
-    if (status === "verified") return "ready";
-    if (status === "failed") return "error";
-    return "warning";
+/**
+The evidence badge summarizes what the gateway itself observed: outstanding
+results the agent must explain, runs still settling, or only passes.
+*/
+function evidenceBadge(evidence: ChatgptGoalEvidenceView): { readonly status: StatusBadgeStatus; readonly label: string } {
+    if (evidence.outstanding.length > 0) return { status: "warning", label: `Observed: ${String(evidence.outstanding.length)} outstanding` };
+    if (evidence.pending.length > 0) return { status: "info", label: `Observed: ${String(evidence.pending.length)} pending` };
+    if (evidence.passed.length > 0) return { status: "ready", label: `Observed: ${String(evidence.passed.length)} passing` };
+    return { status: NOT_OBSERVED_STATUS, label: "Observed: none" };
 }
 
 function hiddenField(name: string, value: string): React.ReactElement {
@@ -131,7 +137,7 @@ function goalActions(goal: ChatgptGoalOperatorView): React.ReactElement[] {
     const inFlight = goal.inFlightDispatch;
     const isDispatchUnresolved = inFlight?.status === "claimed" || inFlight?.status === "ambiguous";
     if (goal.recordVersion === 2 && !goal.orphaned) {
-        if (goal.status === "open" || goal.status === "completion_requested") {
+        if (goal.status === "open") {
             actions.push(actionForm(goal, "pause", "Pause"));
         }
         const canResume =
@@ -158,37 +164,22 @@ function goalActions(goal: ChatgptGoalOperatorView): React.ReactElement[] {
     return actions;
 }
 
-function formatVerificationChecks(verification: ChatgptGoalOperatorView["verification"]): string {
+function observationLabel(observation: ChatgptGoalObservationReferenceView): string {
+    const scope = observation.scope ? ` (${observation.scope})` : "";
+    const freshness = observation.freshness === "fresh" ? "" : ` [${observation.freshness}]`;
+    return `${observation.name}${scope}${freshness}`;
+}
+
+function formatEvidence(evidence: ChatgptGoalEvidenceView): string {
     const parts: string[] = [];
-    if (verification.passedChecks.length > 0) {
-        parts.push(`passed: ${verification.passedChecks.join(", ")}`);
+    if (evidence.outstanding.length > 0) {
+        parts.push(`outstanding: ${evidence.outstanding.map((entry) => `${observationLabel(entry)} ${entry.outcome}`).join(", ")}`);
     }
-    if (verification.failedChecks.length > 0) {
-        parts.push(`failed: ${verification.failedChecks.join(", ")}`);
+    if (evidence.pending.length > 0) {
+        parts.push(`pending: ${evidence.pending.map(observationLabel).join(", ")}`);
     }
-    if (verification.staleChecks.length > 0) {
-        parts.push(`stale: ${verification.staleChecks.join(", ")}`);
-    }
-    if (verification.pendingChecks.length > 0) {
-        parts.push(`pending: ${verification.pendingChecks.join(", ")}`);
-    }
-    if (verification.interruptedChecks.length > 0) {
-        parts.push(`interrupted: ${verification.interruptedChecks.join(", ")}`);
-    }
-    if (verification.unavailableChecks.length > 0) {
-        parts.push(`input unavailable: ${verification.unavailableChecks.join(", ")}`);
-    }
-    if (verification.unknownChecks.length > 0) {
-        parts.push(`outcome unknown: ${verification.unknownChecks.join(", ")}`);
-    }
-    if (verification.blockedChecks.length > 0) {
-        parts.push(`blocked: ${verification.blockedChecks.join(", ")}`);
-    }
-    if (verification.remediatedValidatorFailures.length > 0) {
-        parts.push(`validator failures resolved: ${verification.remediatedValidatorFailures.join(", ")}`);
-    }
-    if (verification.missingChecks.length > 0) {
-        parts.push(`missing: ${verification.missingChecks.join(", ")}`);
+    if (evidence.passed.length > 0) {
+        parts.push(`passed: ${evidence.passed.map(observationLabel).join(", ")}`);
     }
     return parts.length > 0 ? parts.join(" · ") : "None observed yet";
 }
@@ -202,10 +193,7 @@ function goalCardHeader(goal: ChatgptGoalOperatorView): React.ReactElement {
             status: goalBadgeStatus(goal.status),
             label: GOAL_STATUS_LABEL[goal.status]
         }),
-        React.createElement(StatusBadge, {
-            status: verificationBadgeStatus(goal.verification.status),
-            label: `Verification: ${goal.verification.status}`
-        }),
+        React.createElement(StatusBadge, evidenceBadge(goal.evidence)),
         goal.orphaned
             ? React.createElement(StatusBadge, {
                   status: "warning",
@@ -283,7 +271,8 @@ function goalDetailGrid(goal: ChatgptGoalOperatorView): React.ReactElement {
     const reserved = goal.budget.maxContinuations - accepted - goal.remainingBudget.continuationsRemaining;
     const held = reserved > 0 ? ` · ${String(reserved)} reserved` : "";
     const budgetText = `${String(accepted)}/${String(goal.budget.maxContinuations)} turns used${held} · ${String(activeMinutes)}/${String(goal.budget.maxWallTimeMinutes)} min · ${String(goal.observedUsage.consecutiveNoProgress)}/${String(goal.budget.maxNoProgressContinuations)} no-progress`;
-    const checksText = formatVerificationChecks(goal.verification);
+    const checksText = formatEvidence(goal.evidence);
+    const requirementsText = goal.userRequirements.length > 0 ? goal.userRequirements.join("; ") : "None recorded";
     const criteriaText = goal.acceptanceCriteria.length > 0 ? goal.acceptanceCriteria.join("; ") : "None recorded";
     const remainingText = goal.remainingWork.length > 0 ? goal.remainingWork.join("; ") : "None recorded";
 
@@ -299,7 +288,8 @@ function goalDetailGrid(goal: ChatgptGoalOperatorView): React.ReactElement {
         React.createElement(DetailValue, { label: "Role" }, goal.role ?? NOT_OBSERVED_LABEL),
         React.createElement(DetailValue, { label: "Reported progress" }, progressText),
         React.createElement(DetailValue, { label: "Continuation budget" }, budgetText),
-        React.createElement(DetailValue, { label: "Gateway-verified checks" }, checksText),
+        React.createElement(DetailValue, { label: "Gateway-observed checks" }, checksText),
+        React.createElement(DetailValue, { label: "User requirements" }, requirementsText),
         React.createElement(DetailValue, { label: "Acceptance criteria" }, criteriaText),
         React.createElement(DetailValue, { label: "Remaining work" }, remainingText),
         React.createElement(
@@ -332,7 +322,7 @@ function checkpointRow(checkpoint: ChatgptGoalCheckpointView): React.ReactElemen
             React.Fragment,
             null,
             React.createElement(InstantDisplay, { value: checkpoint.recordedAt, label: "Checkpoint recorded" }),
-            ` · Remaining items ${String(checkpoint.remainingWorkCount)} · Passing checks ${String(checkpoint.verifiedCheckCount)}`
+            ` · Remaining items ${String(checkpoint.remainingWorkCount)} · Passing checks ${String(checkpoint.passedCheckCount)}`
         ),
         checkpoint.progressSummary
     );
@@ -360,7 +350,7 @@ function dispatchRow(attempt: ChatgptGoalDispatchAttemptView): React.ReactElemen
     return historyRow(attempt.dispatchId, `${mode} · ${attempt.status}${evidence} · revision ${String(attempt.revision)}`, times, attempt.reason);
 }
 
-function checkRow(check: ChatgptGoalVerifiedCheckView): React.ReactElement {
+function checkRow(check: ChatgptGoalObservedCheckView): React.ReactElement {
     const source = check.source === "gateway_command" ? "Commands" : "XACPX validator";
     const metadata = React.createElement(
         React.Fragment,
@@ -379,7 +369,45 @@ function checkRow(check: ChatgptGoalVerifiedCheckView): React.ReactElement {
         check.executionId ? ` · Task ${check.executionId}` : null
     );
     const stale = check.stale ? " · stale" : "";
-    return historyRow(check.id, `${check.name} · ${source} · ${check.outcome}${stale}`, metadata, check.detail);
+    const scope = check.scope ? ` (${check.scope})` : "";
+    return historyRow(check.id, `${check.name}${scope} · ${source} · ${check.outcome}${stale}`, metadata, check.detail);
+}
+
+/**
+The completion record keeps the agent's assessment apart from what the
+gateway observed: each criterion says whether observations back it.
+*/
+function completionRows(completion: NonNullable<ChatgptGoalOperatorView["completion"]>): React.ReactElement[] {
+    const criteria = completion.criteria.map((entry, index) => {
+        const origin = entry.origin === "user" ? "User requirement" : "Acceptance criterion";
+        const basis = entry.basis === "observed" ? `backed by ${entry.observations.map(observationLabel).join(", ")}` : "agent assertion";
+        return historyRow(
+            `criterion:${String(index)}`,
+            `${origin} · ${entry.status.replaceAll("_", " ")} · ${basis}`,
+            entry.criterion,
+            entry.evidence
+        );
+    });
+    const failures = completion.failures.map((entry) =>
+        historyRow(
+            `failure:${entry.observation.id}`,
+            `Explained ${entry.observation.outcome} · ${observationLabel(entry.observation)}`,
+            "Outstanding at completion",
+            entry.explanation
+        )
+    );
+    const limitations = completion.limitations.map((text) => historyRow(`limitation:${text}`, "Limitation", "Reported by the agent", text));
+    return [
+        historyRow(
+            "summary",
+            "Summary",
+            React.createElement(InstantDisplay, { value: completion.recordedAt, label: "Completion recorded" }),
+            completion.summary
+        ),
+        ...criteria,
+        ...failures,
+        ...limitations
+    ];
 }
 
 function historySection(title: string, rows: readonly React.ReactElement[]): React.ReactElement | null {
@@ -402,7 +430,8 @@ function goalHistory(goal: ChatgptGoalOperatorView): React.ReactElement | null {
     const sections = [
         historySection("Continuation attempts", dispatches.map(dispatchRow)),
         historySection("Checkpoint history", goal.checkpoints.toReversed().map(checkpointRow)),
-        historySection("Gateway check results", goal.verifiedChecks.toReversed().map(checkRow)),
+        goal.completion ? historySection("Completion report", completionRows(goal.completion)) : null,
+        historySection("Gateway check results", goal.observedChecks.toReversed().map(checkRow)),
         historySection("Reported evidence", reported)
     ];
     if (sections.every((section) => section === null)) return null;

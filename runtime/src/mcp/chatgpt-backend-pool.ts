@@ -94,17 +94,17 @@ import type { ChatgptBrowserTabDriver } from "./chatgpt-browser-turns.ts";
 import { observeGoalFilesystemPaths } from "./chatgpt-filesystem-sandbox.ts";
 import { GOAL_CONTINUE_BRIDGE_TOOL, GOAL_CONTINUE_TOOL, GOAL_UI_HTML, GOAL_UI_MIME, GOAL_UI_URI, hasGoalUiResource } from "./chatgpt-goal-ui.ts";
 import {
-    CHATGPT_GOAL_VERIFICATION_COMMANDS,
     chatgptGoalMutationOutputSchema,
     type ChatgptGoalProviderBlocker,
     type ChatgptGoalScope,
+    formatCheckScope,
     goalBindingDigests
 } from "./chatgpt-goals.ts";
 import type { ChatgptSessionObserver } from "./chatgpt-session-observation.ts";
 import { createCocoIndexDaemonSupervisor } from "./cocoindex-daemon.ts";
 import { observeCommandWorkspaceRevision } from "./command-input-revision.ts";
 import type { CommandScheduler } from "./command-scheduler.ts";
-import { type CommandResult, commandResultSchema, type ExcludedInput } from "./commands-catalogue.ts";
+import { type CommandResult, commandResultSchema, type ExcludedInput, isGoalEvidenceCommand } from "./commands-catalogue.ts";
 import {
     collectNativeTaskEvidence,
     type GatewayCallObservations,
@@ -1909,7 +1909,11 @@ class PooledBackendController {
                         try {
                             const definition = resolved.catalogue.commands[commandId];
                             if (definition?.coalescing === "verified_inputs") return true;
-                            return GOAL_VERIFICATION_COMMANDS.has(commandId) && goals.hasActiveGoalForWorkspace(resolved.workspace);
+                            return (
+                                definition?.executionClass !== "dependency_install" &&
+                                isGoalEvidenceCommand(commandId) &&
+                                goals.hasActiveGoalForWorkspace(resolved.workspace)
+                            );
                         } catch {
                             return false;
                         }
@@ -3264,7 +3268,6 @@ interface DelegationAdmission {
 // peer requests); each is signed an execution context at admission.
 const XACPX_DELEGATION_TOOLS = new Set(["delegate_request", "delegate_batch", "peer_delegate"]);
 
-const GOAL_VERIFICATION_COMMANDS = new Set<string>(CHATGPT_GOAL_VERIFICATION_COMMANDS);
 // Successful mutation results own their incarnation (including replays).
 // Other goal controls capture the existing binding before dispatch. Standalone
 // diagnostic probes are intentionally not attributed to a development goal.
@@ -3352,12 +3355,13 @@ function didRecordGoalCommandCheck(
     detail: string,
     observedAt = new Date().toISOString(),
     extra: {
+        readonly scope?: string;
         readonly stale?: boolean;
         readonly workspaceRevision?: string;
         readonly workspaceExclusions?: readonly ExcludedInput[];
     } = {}
 ): boolean {
-    if (!isGoalWorkspaceRoot || !GOAL_VERIFICATION_COMMANDS.has(tool)) return false;
+    if (!isGoalWorkspaceRoot || !isGoalEvidenceCommand(tool)) return false;
     return goals.recordObservedCheck(scope, {
         ...attempt,
         observedAt,
@@ -3390,10 +3394,10 @@ export function classifyGoalCommandResult(command: CommandResult | null, hasTool
             return "pending";
         }
         case "succeeded": {
+            // Input freshness is recorded separately; it never turns a real
+            // pass into another outcome or a changed input into a pass.
             if (command.cleanupVerified !== true) return "blocked";
-            if (command.exitCode !== 0) return "unknown";
-            if (command.inputFreshness !== "unchanged" || !command.workspaceRevision) return "unavailable";
-            return "passed";
+            return command.exitCode === 0 ? "passed" : "unknown";
         }
         case "failed": {
             if (command.exitCode === null || command.exitCode === 0) return "unknown";
@@ -3457,13 +3461,7 @@ function goalTaskOutcome(status: Task["status"]): GoalCommandEvidenceOutcome {
 
 function recordGoalTaskOutcome(goals: WorkspaceControl["goals"], pin: TaskPin, outcome: GoalCommandEvidenceOutcome, detail: string): void {
     const observation = pin.goalCommand;
-    if (
-        !observation ||
-        pin.goalCommandOutcome === outcome ||
-        !observation.isGoalWorkspaceRoot ||
-        !GOAL_VERIFICATION_COMMANDS.has(pin.invocation.tool)
-    )
-        return;
+    if (!observation || pin.goalCommandOutcome === outcome || !observation.isGoalWorkspaceRoot || !isGoalEvidenceCommand(pin.invocation.tool)) return;
     if (didRecordGoalCommandCheck(goals, pin.invocation.tool, observation, outcome, detail)) pin.goalCommandOutcome = outcome;
 }
 
@@ -3523,11 +3521,13 @@ function recordGoalCommandResult(
             expectedGoalId: observation.attempt.expectedGoalId
         });
     }
-    if (!observation.isGoalWorkspaceRoot || !GOAL_VERIFICATION_COMMANDS.has(tool)) return command;
+    if (!observation.isGoalWorkspaceRoot || !isGoalEvidenceCommand(tool)) return command;
 
     const outcome = classifyGoalCommandResult(command, hasToolError);
     const detail = goalCommandResultDetail(tool, command, outcome);
+    const scope = formatCheckScope(command?.selection);
     didRecordGoalCommandCheck(goals, tool, observation, outcome, detail, command?.settledAt ?? new Date().toISOString(), {
+        ...(scope !== undefined && { scope }),
         ...(outcome === "passed" &&
             command?.inputFreshness === "changed" && {
                 stale: true

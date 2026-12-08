@@ -20,10 +20,13 @@ const succeeded: CommandResult = {
 test("goal command results keep process, freshness, and infrastructure outcomes distinct", () => {
     const cases: readonly [CommandResult | null, boolean, GoalCommandEvidenceOutcome][] = [
         [succeeded, false, "passed"],
-        [{ ...succeeded, inputFreshness: "changed" }, false, "unavailable"],
-        [{ ...succeeded, inputFreshness: "unverified" }, false, "unavailable"],
-        [{ ...succeeded, inputFreshness: undefined }, false, "unavailable"],
-        [{ ...succeeded, workspaceRevision: undefined }, false, "unavailable"],
+        // A real pass stays a pass whatever its input freshness; freshness is
+        // recorded beside it (stale or unverified) and decides whether it can
+        // back a completion criterion.
+        [{ ...succeeded, inputFreshness: "changed" }, false, "passed"],
+        [{ ...succeeded, inputFreshness: "unverified" }, false, "passed"],
+        [{ ...succeeded, inputFreshness: undefined }, false, "passed"],
+        [{ ...succeeded, workspaceRevision: undefined }, false, "passed"],
         [{ ...succeeded, cleanupVerified: false }, false, "blocked"],
         [{ ...succeeded, status: "failed", exitCode: 2 }, false, "failed"],
         [{ ...succeeded, status: "failed", exitCode: 2 }, true, "failed"],

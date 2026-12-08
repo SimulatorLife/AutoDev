@@ -23,27 +23,19 @@ autodev:
       tools:
         - typecheck
         - test
-        - test_workspace
-        - test_file
-        - test_file_name
         - git_status
         - git_diff
-        - git_diff_staged
-        - git_diff_path
         - git_log
-        - git_log_path
         - git_show
         - git_branches
         - git_head
         - git_blame
-        - git_diff_stat
         - git_ls_files
         - git_merge_base
         - lint
+        - format_check
         - knip
-        - knip_production
         - duplicates
-        - duplicates_similar
     cocoindex-code:
       approval: approve
       envVars:

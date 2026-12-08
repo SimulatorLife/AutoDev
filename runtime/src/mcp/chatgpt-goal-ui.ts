@@ -327,7 +327,7 @@ export const GOAL_UI_HTML = `<!doctype html>
     button.textContent = "Continue goal";
   };
   const continuationStopReasons = {
-    completed_verified: "Goal is already completed and verified.",
+    completed_verified: "Goal is already completed.",
     user_paused: "Goal is paused.",
     operator_paused: "Goal is paused by an operator.",
     user_cancelled: "Goal was cancelled.",
@@ -338,7 +338,6 @@ export const GOAL_UI_HTML = `<!doctype html>
     provider_quota_or_rate_limit: "Goal stopped: provider quota or rate limit reached.",
     human_input_or_approval_required: "Goal stopped: human input or approval is required.",
     external_blocker: "Goal stopped due to an external blocker.",
-    repeated_failures: "Goal stopped after repeated failures.",
     transport_unavailable: "Goal stopped: continuation transport is unavailable.",
     transport_ambiguous: "Previous continuation outcome is ambiguous; reconcile the goal before continuing."
   };

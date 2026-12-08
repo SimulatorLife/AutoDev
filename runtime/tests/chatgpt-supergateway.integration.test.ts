@@ -40,10 +40,10 @@ import {
 } from "../src/mcp/chatgpt-backend-pool.ts";
 import { externalMcpBackend, filesystemSandboxProfile, observeGoalFilesystemPaths } from "../src/mcp/chatgpt-filesystem-sandbox.ts";
 import { GOAL_UI_CLAIM_TOOL, GOAL_UI_HTML, GOAL_UI_MIME, GOAL_UI_STATUS_TOOL, GOAL_UI_TOOL, GOAL_UI_URI } from "../src/mcp/chatgpt-goal-ui.ts";
+import { chatgptGoalSetInputSchema, summarizeGoalEvidence } from "../src/mcp/chatgpt-goals.ts";
 import { probeSupergateway } from "../src/mcp/chatgpt-supergateway-probe.ts";
-import { CommandScheduler } from "../src/mcp/command-scheduler.ts";
-import { chatgptGoalSetInputSchema } from "../src/mcp/chatgpt-goals.ts";
 import { observeCommandWorkspaceRevision } from "../src/mcp/command-input-revision.ts";
+import { CommandScheduler } from "../src/mcp/command-scheduler.ts";
 import { admitExternalWorkspace } from "../src/mcp/external-workspace-admission.ts";
 import { createGatewayAdmission, ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
 import { WORKSPACE_CONTROL_TOOLS } from "../src/mcp/workspace-control.ts";
@@ -4357,8 +4357,7 @@ test(
                     title: "Complete after hosted runs",
                     idempotencyKey: "hosted-runs-settle",
                     expectedRevision: 0,
-                    acceptanceCriteria: ["Tests pass"],
-                    requiredChecks: ["test"]
+                    acceptanceCriteria: ["Tests pass"]
                 })
             );
             const runLog = path.join(workspace, "runs.log");
@@ -4406,7 +4405,7 @@ test(
             const firstReceipt = receiptOf(await callPrimary({ name: "commands__test", arguments: {} }, undefined, { timeout: 30_000 }));
             // The goal checks recorded for that one run.
             const runChecks = () =>
-                goals.get(deadlineBinding).goal!.verifiedChecks.filter((check) => check.name === "test" && check.executionId === firstReceipt);
+                goals.get(deadlineBinding).goal!.observedChecks.filter((check) => check.name === "test" && check.executionId === firstReceipt);
             const dropping = await connect();
             const dropped = inConversation(dropping, "command-deadline-conv")({ name: "commands__test", arguments: {} }, undefined, {
                 timeout: 30_000
@@ -4421,7 +4420,7 @@ test(
             assert.deepEqual(
                 pendingChecks.map(({ outcome }) => outcome),
                 ["pending"],
-                JSON.stringify(goals.get(deadlineBinding).goal!.verifiedChecks)
+                JSON.stringify(goals.get(deadlineBinding).goal!.observedChecks)
             );
             writeFileSync(hostedRelease, "");
             const recovered = await callPrimary({ name: "commands__test", arguments: {} }, undefined, { timeout: 30_000 });
@@ -4441,7 +4440,7 @@ test(
             assert.equal(settled[0]!.id, pendingChecks[0]!.id);
             assert.equal(settled[0]!.startedAt, pendingChecks[0]!.startedAt);
             assert.equal(
-                goals.get(deadlineBinding).goal!.verifiedChecks.filter((check) => check.name === "test" && check.outcome === "pending").length,
+                goals.get(deadlineBinding).goal!.observedChecks.filter((check) => check.name === "test" && check.outcome === "pending").length,
                 0
             );
             rmSync(hostedRelease);
@@ -4465,20 +4464,41 @@ test(
 
             // Settled hosted runs -- delivered, and cancelled with nobody left to
             // collect the result -- are not active workspace work, so a goal whose
-            // checks passed on the current revision completes.
+            // check passed on the current revision completes once every other
+            // observed outcome is explained.
             const currentRevision = await observeCommandWorkspaceRevision(workspace, undefined, true);
             assert.ok(currentRevision.revision, JSON.stringify(currentRevision));
             goals.recordObservedCheck(deadlineBinding, {
                 source: "gateway_command",
                 name: "test",
+                scope: "paths=tests/current.test.ts",
                 outcome: "passed",
+                startedAt: new Date().toISOString(),
                 workspaceRevision: currentRevision.revision
             });
+            const evidence = summarizeGoalEvidence(goals.get(deadlineBinding).goal!);
+            const current = evidence.passed.find((reference) => reference.scope === "paths=tests/current.test.ts");
+            assert.ok(current, JSON.stringify(evidence));
             const completion = await callPrimary({
                 name: "workspace__update_goal",
-                arguments: { expectedRevision: 1, idempotencyKey: "hosted-runs-complete", status: "completion_requested", evidence: ["Tests passed"] }
+                arguments: {
+                    expectedRevision: 1,
+                    idempotencyKey: "hosted-runs-complete",
+                    status: "completion_requested",
+                    evidence: ["Tests passed"],
+                    completionReport: {
+                        summary: "Tests pass on the current revision",
+                        criteria: [
+                            { criterion: "Tests pass", status: "met", evidence: "The current revision's test run passed", observations: [current.id] }
+                        ],
+                        failures: evidence.outstanding.map(({ id }) => ({
+                            observation: id,
+                            explanation: "A cancelled fixture run, superseded by the passing run."
+                        }))
+                    }
+                }
             });
-            assert.partialDeepStrictEqual(completion.structuredContent, { goalStatus: "completed", verificationStatus: "verified" });
+            assert.partialDeepStrictEqual(completion.structuredContent, { goalStatus: "completed" });
             assert.equal((completion.structuredContent as { completionHeldBy?: string }).completionHeldBy, undefined);
             goals.clear(deadlineBinding, { idempotencyKey: "hosted-runs-clear", expectedRevision: 2 });
 

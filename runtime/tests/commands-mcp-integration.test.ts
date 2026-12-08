@@ -93,36 +93,33 @@ test(
         assert.deepEqual(names, [
             "build",
             "duplicates",
-            "duplicates_similar",
+            "format_check",
             "format_fix",
             "git_add",
             "git_blame",
             "git_branches",
             "git_commit",
             "git_diff",
-            "git_diff_path",
-            "git_diff_staged",
-            "git_diff_stat",
             "git_head",
             "git_log",
-            "git_log_path",
             "git_ls_files",
             "git_merge_base",
             "git_show",
-            "git_stage",
             "git_status",
             "git_unstage",
             "install_dependencies",
             "knip",
-            "knip_production",
             "lint",
             "lint_fix",
             "test",
-            "test_file",
-            "test_file_name",
-            "test_workspace",
             "typecheck"
         ]);
+        // Scoped variants are typed selectors and options of one command.
+        const testTool = listed.tools.find((tool) => tool.name === "test")!;
+        const testSchema = testTool.inputSchema as { properties?: Record<string, { type?: string }>; required?: string[] };
+        assert.deepEqual(Object.keys(testSchema.properties ?? {}).sort(compareStrings), ["paths", "testNamePattern", "workspaces"]);
+        assert.equal(testSchema.properties?.paths?.type, "array");
+        assert.equal(testSchema.required, undefined);
         // The commit tool declares its parameter rather than accepting free argv.
         const commit = listed.tools.find((tool) => tool.name === "git_commit")!;
         const schema = commit.inputSchema as {
@@ -163,27 +160,19 @@ test(
         const listed = await client.listTools();
         assert.deepEqual(listed.tools.map((tool) => tool.name).sort(compareStrings), [
             "duplicates",
-            "duplicates_similar",
+            "format_check",
             "git_blame",
             "git_branches",
             "git_diff",
-            "git_diff_path",
-            "git_diff_staged",
-            "git_diff_stat",
             "git_head",
             "git_log",
-            "git_log_path",
             "git_ls_files",
             "git_merge_base",
             "git_show",
             "git_status",
             "knip",
-            "knip_production",
             "lint",
             "test",
-            "test_file",
-            "test_file_name",
-            "test_workspace",
             "typecheck"
         ]);
     }
@@ -429,7 +418,7 @@ test(
         writeFileSync(path.join(workspace, "--literal.txt"), "selected\n");
         const staged = await client.callTool({
             name: "git_add",
-            arguments: { path: "--literal.txt" }
+            arguments: { paths: ["--literal.txt"] }
         });
         assert.equal((staged.structuredContent as { status: string }).status, "succeeded");
 
@@ -445,7 +434,7 @@ test(
         assert.equal(result.status, "succeeded", result.stderr);
         assert.equal(result.exitCode, 0);
 
-        const run = async (name: string, arguments_: Record<string, string> = {}) => {
+        const run = async (name: string, arguments_: Record<string, unknown> = {}) => {
             const response = await client.callTool({ name, arguments: arguments_ });
             const value = response.structuredContent as {
                 status: string;
@@ -457,22 +446,26 @@ test(
         };
         assert.match(await run("git_status"), /\?\? README\.md/u);
         assert.match(await run("git_log"), /fixture commit/u);
-        assert.match(await run("git_log_path", { path: "--literal.txt" }), /fixture commit/u);
+        assert.match(await run("git_log", { paths: ["--literal.txt"] }), /fixture commit/u);
         const head = (await run("git_head")).trim();
         assert.match(head, /^[0-9a-f]{40,64}$/u);
         assert.match(await run("git_show", { revision: head }), /selected/u);
         assert.match(await run("git_branches"), /main/u);
-        assert.match(await run("git_blame", { path: "--literal.txt" }), /selected/u);
+        assert.match(await run("git_blame", { paths: ["--literal.txt"] }), /selected/u);
         assert.match(await run("git_ls_files"), /--literal\.txt/u);
         assert.equal((await run("git_merge_base", { left: "HEAD", right: head })).trim(), head);
         writeFileSync(path.join(workspace, "--literal.txt"), "updated\n");
-        assert.match(await run("git_diff_stat"), /--literal\.txt/u);
-        assert.match(await run("git_diff_path", { path: "--literal.txt" }), /\+updated/u);
-        await run("git_add", { path: "--literal.txt" });
-        assert.match(await run("git_diff_staged"), /\+updated/u);
-        await run("git_unstage", { path: "--literal.txt" });
-        assert.equal((await run("git_diff_staged")).trim(), "");
-        assert.match(await run("git_diff_path", { path: "--literal.txt" }), /\+updated/u);
+        assert.match(await run("git_diff", { format: "stat" }), /--literal\.txt/u);
+        assert.match(await run("git_diff", { format: "name_only" }), /^--literal\.txt$/mu);
+        assert.match(await run("git_diff", { paths: ["--literal.txt"] }), /\+updated/u);
+        await run("git_add", { paths: ["--literal.txt"] });
+        assert.match(await run("git_diff", { staged: true }), /\+updated/u);
+        await run("git_unstage", { paths: ["--literal.txt"] });
+        assert.equal((await run("git_diff", { staged: true })).trim(), "");
+        assert.match(await run("git_diff", { paths: ["--literal.txt"] }), /\+updated/u);
+        // Staging everything needs an explicit choice; the default is refused.
+        const ambiguous = await client.callTool({ name: "git_add", arguments: {} });
+        assert.equal(ambiguous.isError, true);
 
         // The commit exists and carries the Runtime's own agent identity, which
         // is the only identity a confined command can be given.

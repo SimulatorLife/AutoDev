@@ -224,13 +224,12 @@ launchd services and the live provider surfaces still carry the previous state.
   and the Codex projection, and the `orchestrator`, `worker` and `validator`
   role subagents (`.rulesync/subagents/`) grant it. `config/execution-contract.json`
   is regenerated from those role subagents by the canonical renderer. The orchestrator and worker hold
-  `install_dependencies`, `typecheck`, `test`, `lint_fix`, `git_status`,
-  `git_diff`, `git_stage`, `git_commit` and the expanded Git catalogue:
-  `git_add` (one literal path), `git_diff_staged`, `git_diff_path`, `git_log`,
-  `git_log_path`, `git_show`, `git_branches`, `git_head`, `git_blame`,
-  `git_diff_stat`, `git_ls_files`, `git_merge_base` and `git_unstage`,
-  plus `lint`, `knip`, `knip_production`, `duplicates`, `duplicates_similar`,
-  `format_fix` and `build`. The jscpd scans are validation operations using
+  `install_dependencies`, `typecheck`, `test`, `lint`, `lint_fix`,
+  `format_check`, `format_fix`, `build`, `knip`, `duplicates` and the Git
+  catalogue: `git_status`, `git_diff`, `git_log`, `git_show`, `git_blame`,
+  `git_ls_files`, `git_branches`, `git_head`, `git_merge_base`, `git_add`,
+  `git_unstage` and `git_commit` (one canonical command per operation; see
+  [§4](#4-declarative-catalogue-and-tool-interface)). The jscpd scans are validation operations using
   fixed project scripts, with no automatic code changes or threshold gate.
   Both Knip operations use the project's fixed scripts and configuration, report
   dead-code candidates without auto-deletion, and retain normal exit status
@@ -603,7 +602,35 @@ Calibrate these provisional maximum durations using observed runs. They are not 
 
 Project scripts remain single-sourced; the command definition references the task instead of copying its body. A change to a task's implementation should not require a corresponding content edit to tests or prompts. Authorization of the invocation does not imply that any modified script is safe; confinement is mandatory.
 
-Register each command through the SDK as an individually discoverable named MCP tool. Use the existing gateway namespace conventions. Initial tools accept an empty strict input object; reject extra input rather than ignore it. The server resolves workspace, executable, argv, environment and policy from trusted context. Do not expose a generic execute(command, args, cwd, env) tool, shell string, arbitrary stdin or PID manipulation.
+Register each command through the SDK as an individually discoverable named MCP tool. Use the existing gateway namespace conventions. Each tool's input is a strict object generated from its declaration; extra input is rejected rather than ignored.
+
+**One canonical command per operation, with shared typed selectors (2026-12-07).** Scoped variants are inputs of one command, never separate commands. A declaration may accept:
+
+- `selectors.workspaces`: pnpm workspace packages, named by directory (`.` for the root package) or package name, read from the workspace's own `pnpm-workspace.yaml` (literal or `dir/*` patterns) and `package.json` files (size-capped, YAML aliases refused). `includeDependents` adds every transitive dependent package and the root aggregate.
+- `selectors.paths`: workspace-relative files or directories, with the kinds the command accepts, whether they must exist, an item range, and `toWorkspaces` to resolve each path to the package that owns it instead of passing it.
+- `parameters`: typed options, `string` (bounded, optional, enum or pattern, `forbidLeadingDash`) or `boolean`; `exactlyOneOf` names choices of which exactly one must be supplied.
+
+`args` is a template: literal strings, a `{name}` placeholder for a required string option, `{ "each": "<selector or option>", "prefix"?: "--name=" }` for one element per value, and `{ "when": [...], "equals"?, "args": [...], "otherwise"?: [...] }` for elements present only when an input is supplied (nesting depth 3). The catalogue refuses a template that places a caller value as a bare positional before an end-of-options `--` or with a prefix that is not `--name=`, so no value can ever become an option; a path that begins with `-` is therefore a legitimate literal name. A command's executable is Git exactly when its name starts with `git_`.
+
+`runtime/src/mcp/command-invocation.ts` is the one resolver. It validates input against the declaration, normalizes each path lexically (`./a//b/` is `a/b`), refuses absolute, home-relative, backslashed, `.`/`..` and control-character paths, intermediate symbolic links, and final links that resolve outside the workspace, checks kind and existence where the command needs them, collapses duplicates and paths nested in another selected directory, resolves packages, and expands the template. An empty selector list, an unknown package or an unsupported workspace pattern is refused, never read as "everything", and errors never echo a caller value. The normalized selection is returned on the result as `selection` and, because the scheduler's execution identity hashes the resolved argv, equivalent selections coalesce and different ones never do.
+
+A no-argument call keeps the command's whole-project default where one is meaningful. Commands whose default would be ambiguous or destructive have none: `git_add` and `git_unstage` take `paths` or `all: true` (exactly one), `git_blame` exactly one existing file, and `git_show`, `git_merge_base` and `git_commit` their required options.
+
+| Command | Selectors and options | Scoped execution |
+| --- | --- | --- |
+| `test` | `workspaces`, `paths` (test files or directories containing tests), `testNamePattern` | `pnpm run check:scoped -- test` |
+| `typecheck` | `workspaces` (plus dependents and root), `paths` resolved to owning packages | `check:scoped -- typecheck` |
+| `lint`, `lint_fix`, `format_check`, `format_fix` | `workspaces`, `paths` | `check:scoped -- lint` / `lint:fix` / `format:check` / `format` |
+| `build` | `workspaces` | `check:scoped -- build` |
+| `knip` | `workspaces`, `production` | `check:scoped -- knip` |
+| `duplicates` | `paths`, `similarity` | `check:scoped -- duplicates` |
+| `git_status`, `git_log`, `git_ls_files` | `paths` (literal pathspecs) | |
+| `git_diff` | `paths`, `staged`, `format` (`patch`, `stat`, `name_only`, `name_status`) | |
+| `git_show` | `revision`, `paths` | |
+| `git_blame` | exactly one existing file | |
+| `git_add`, `git_unstage` | exactly one of `paths` or `all` | |
+
+`scripts/run-scoped-check.ts` (`pnpm run check:scoped`) is the zero-shell runner behind every scoped run. It resolves packages the same way, runs tests per package with the Runtime's state-isolation preload and the `[host] ` skip pattern, runs each package's own `typecheck`/`build` script (the root's `<check>:root` script when present), and keeps lint and format within the canonical source scope. The canonical `lint`, `lint:fix`, `format` and `format:check` scripts call the same runner. The server resolves workspace, executable, argv, environment and policy from trusted context. Do not expose a generic execute(command, args, cwd, env) tool, shell string, arbitrary stdin or PID manipulation.
 
 Return structured results using native MCP structured content and task contracts where applicable. Example:
 
@@ -1561,7 +1588,7 @@ remains required.
 
 ### Infrastructure reliability, focused validation, and observability (2026-12-05)
 
-- **Focused regression test commands:** `config/commands.json` now declares `test_workspace`, `test_file`, and `test_file_name` backed by a zero-shell runner (`scripts/run-focused-test.ts`) that enforces state isolation and skips `[host] ` tests. Parameter constraints (`enum`, `pattern`, `forbidLeadingDash`, `relativePath`) are enforced in `commands-catalogue.ts`, and `assertConfinedCommandArguments` in `commands-execution.ts` verifies physical `realpath` containment inside the authorized workspace before task creation and command launch. Focused commands are excluded from `CHATGPT_GOAL_VERIFICATION_COMMANDS` and never substitute for a required full-suite `test` check.
+- **Focused regression test commands:** superseded on 2026-12-07 by the consolidated `test` command and its shared selectors ([§4](#4-declarative-catalogue-and-tool-interface)); `test_workspace`, `test_file`, `test_file_name`, `scripts/run-focused-test.ts` and `assertConfinedCommandArguments` were removed.
 - **Live progress and timeout output preservation:** `command-supervisor.ts` emits throttled progress IPC (`elapsedMs`, `stdoutBytes`, `stderrBytes`, `lastActivityAt`, `latestOutput`, `rootPid`, `descendantCount`, `possiblyStalled`), preserves UTF-8 boundaries and omitted-byte counts on bounded output, and keeps captured stdout/stderr on settlement-grace or cleanup failures. `command-scheduler.ts` preserves real captured output when a command times out or cancels after launch instead of replacing it with a generic subscription-ended message, and exposes bounded `activeCommands` (`commandId`, `phase`, `elapsedMs`, `subscribers`, `possiblyStalled`) on `CommandScheduler.snapshot()` for Console `/mcps`.
 - **Task store retention and hosted recovery:** `DurableCommandTaskStore` retains up to 64 tasks for up to 15 minutes, evicting the oldest already-delivered terminal record when capacity is reached so routine short inspections (such as repeated `git_status` calls) cannot crowd out active or uncollected tasks, and ensures `interruptedResult` carries valid `commandResultSchema` structured content and emits task status notifications. The gateway pool canonicalizes hosted rejoin keys, deduplicates concurrent first submissions, eagerly collects settled hosted/goal results, and persists a private durable hosted-command index (`hosted-command-index/<hash>.json`, mode `0600`) so settled results survive backend replacement and interrupted runs are reported explicitly without replaying uncertain work.
 - **Trustworthy input-freshness verification:** `command-input-revision.ts` shares one physical workspace digest cache across standard and goal budgets, merges entries across differing exclusion sets instead of discarding them, persists cache progress on `recheck` races, enforces deadlines inside hashing and recheck loops, clamps counter bounds against concurrent-reader drift, and preserves `input_changed` + `inputClass` when a bounded retry hits `observation_timeout`. `config/commands.json` declares all `tsconfig.tsbuildinfo` outputs on `typecheck` and isolates `.cocoindex_code` alongside `tmp` on verified-input validation commands. `command-scheduler.ts` separates post-run input observation cancellation from the command's execution deadline. OpenTelemetry records `autodev.command.input_observations` and `autodev.command.input_observation.duration` with bounded enum dimensions only.

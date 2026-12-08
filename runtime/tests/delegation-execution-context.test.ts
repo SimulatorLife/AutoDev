@@ -71,6 +71,7 @@ function start(f: Fixture) {
         executionContextSecret: () => SECRET,
         manager: createScriptedAcpManager(async (prompt) => {
             f.prompts.push(prompt);
+            if (prompt === "DIRECT_FOLLOW_UP") return "FOLLOW_UP_RESULT";
             // The worker's first action: what the durable journal says about
             // its task, before the delegation reply has been read by anyone.
             const checkpoint = readXacpxCoordinatorCheckpoint(f.journal, f.coordinator, f.workspace);
@@ -197,6 +198,55 @@ test("delegation admission persists signed goal provenance before dispatch and k
             f.prompts.some((prompt) => prompt.includes("REPLAYED")),
             false
         );
+    } finally {
+        await ipc.close();
+        rmSync(f.root, { recursive: true, force: true });
+    }
+});
+
+test("direct follow-ups preserve settled delegation records on a reused worker across restart", async () => {
+    const f = fixture();
+    let ipc = await start(f);
+    try {
+        await rpcOk(f.socketPath, "coordinator.register_external", { coordinatorSession: f.coordinator, workspace: f.workspace });
+        const first = await admitted(f, "HISTORICAL_A", { executionContext: context(f, GOAL_A) });
+        const second = await admitted(f, "HISTORICAL_B", { executionContext: context(f, GOAL_B) });
+        const readTask = (taskId: string) =>
+            rpcOk<{ workerSession: string; resultText: string; provenance?: XacpxTaskProvenance }>(f.socketPath, "task.get", {
+                coordinatorSession: f.coordinator,
+                taskId
+            });
+        const before = await Promise.all([readTask(first), readTask(second)]);
+        assert.equal(before[0]?.workerSession, before[1]?.workerSession);
+        assert.deepEqual(
+            before.map((task) => task.resultText),
+            ["DONE", "DONE"]
+        );
+        assert.deepEqual(
+            before.map((task) => task.provenance?.goal?.id),
+            [GOAL_A, GOAL_B]
+        );
+
+        const followUp = await rpcOk<{ resultText: string }>(f.socketPath, "agent.send", {
+            coordinatorSession: f.coordinator,
+            to: before[1]!.workerSession,
+            message: "DIRECT_FOLLOW_UP"
+        });
+        assert.equal(followUp.resultText, "FOLLOW_UP_RESULT");
+        assert.deepEqual(await Promise.all([readTask(first), readTask(second)]), before);
+        const checkpoint = readXacpxCoordinatorCheckpoint(f.journal, f.coordinator, f.workspace);
+        assert.ok(checkpoint && checkpoint !== "unavailable");
+        for (const [index, taskId] of [first, second].entries()) {
+            assert.deepEqual(
+                checkpoint.tasks.find((task) => task.taskId === taskId),
+                before[index]
+            );
+        }
+
+        await ipc.close();
+        ipc = await start(f);
+        await rpcOk(f.socketPath, "coordinator.register_external", { coordinatorSession: f.coordinator, workspace: f.workspace });
+        assert.deepEqual(await Promise.all([readTask(first), readTask(second)]), before);
     } finally {
         await ipc.close();
         rmSync(f.root, { recursive: true, force: true });
@@ -552,10 +602,10 @@ test(
             await call("set_goal", {
                 title: "Attribute delegated work",
                 rawCommand: "/goal Attribute delegated work",
+                allowUserConfirmedFallback: true,
                 expectedRevision: 0,
                 idempotencyKey: "execution-context-set",
-                acceptanceCriteria: ["Delegations carry provenance"],
-                requiredChecks: ["test"]
+                acceptanceCriteria: ["Delegations carry provenance"]
             });
             const first = await goal();
             assert.ok(first.goal);
@@ -603,10 +653,10 @@ test(
             await call("set_goal", {
                 title: "Replacement goal",
                 rawCommand: "/goal Replacement goal",
+                allowUserConfirmedFallback: true,
                 expectedRevision: (await goal()).revision,
                 idempotencyKey: "execution-context-replace",
-                acceptanceCriteria: ["Replacement"],
-                requiredChecks: ["test"]
+                acceptanceCriteria: ["Replacement"]
             });
             const second = await goal();
             assert.ok(second.goal && second.goal.id !== first.goal.id);

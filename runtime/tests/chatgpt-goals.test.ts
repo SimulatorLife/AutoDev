@@ -12,10 +12,10 @@ import {
     chatgptGoalUpdateInputSchema,
     CONTINUATION_PROMPT_PREFIX,
     createChatgptGoalStore,
-    evaluateGoalVerification,
     goalBindingDigests,
     MAX_GOAL_COMMAND_LENGTH,
     parseChatgptGoalCommand,
+    summarizeGoalEvidence,
     workspaceExclusionKey
 } from "../src/mcp/chatgpt-goals.ts";
 import { tryAcquireRuntimeDirectoryLease } from "../src/shared/runtime-directory-lease.ts";
@@ -45,6 +45,27 @@ const setInput = chatgptGoalSetInputSchema.parse({
     progressPercent: 10,
     evidence: ["Unit test plan recorded"]
 });
+/**
+A completion report that assesses each criterion as met, citing the given
+gateway observations for every criterion.
+*/
+function completionReport(
+    criteria: readonly string[],
+    extra: { readonly observations?: readonly string[]; readonly failures?: readonly { observation: string; explanation: string }[] } = {}
+) {
+    return {
+        summary: "Goal complete",
+        criteria: criteria.map((criterion) => ({
+            criterion,
+            status: "met" as const,
+            evidence: `Confirmed: ${criterion}`,
+            ...(extra.observations && { observations: [...extra.observations] })
+        })),
+        failures: [...(extra.failures ?? [])],
+        limitations: []
+    };
+}
+
 
 test("long multiline goal commands are admitted and retain their objective after restart", () => {
     using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-long-"));
@@ -635,100 +656,45 @@ test("a reported provider blocker cancels an unclaimed continuation", () => {
     );
 });
 
-test("fresh repeated failures persist a blocker and fence reserved dispatches", () => {
+test("repeated observed failures never stop a goal: it stays open and keeps continuing", () => {
     using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-repeated-failures-"));
-    for (const priorDispatchStatus of ["pending", "claimed"] as const) {
-        const directory = path.join(root.path, priorDispatchStatus);
-        const store = createChatgptGoalStore(directory);
-        const { revision } = store.set(BINDING_A, chatgptGoalSetInputSchema.parse(setInput));
-        const goal = store.get(BINDING_A).goal;
-        assert.ok(goal);
-        const createdAt = Date.parse(goal.createdAt);
-        const context = {
-            expectedRevision: revision,
-            mode: "user_confirmed",
-            transportState: "user_confirmed_only"
-        } as const;
-        const attempt = store.beginContinuationDispatch(BINDING_A, context);
-        assert.ok(attempt.dispatched);
-        if (priorDispatchStatus === "claimed") {
-            assert.equal(
-                store.settleContinuationDispatch(BINDING_A, {
-                    dispatchId: attempt.dispatchId,
-                    outcome: "claimed"
-                }).settled,
-                true
-            );
-        }
-        const failure = (offset: number) =>
-            ({
+    const store = createChatgptGoalStore(root.path);
+    const { revision, goalId } = store.set(BINDING_A, chatgptGoalSetInputSchema.parse(setInput));
+    assert.ok(goalId);
+    const createdAt = Date.parse(store.get(BINDING_A).goal!.createdAt);
+    for (let index = 1; index <= 6; index += 1) {
+        assert.equal(
+            store.recordObservedCheck(BINDING_A, {
                 source: "gateway_command",
                 name: "test",
                 outcome: "failed",
-                observedAt: new Date(createdAt + offset).toISOString()
-            }) as const;
-        assert.equal(store.recordObservedCheck(BINDING_A, failure(1)), true);
-        assert.equal(store.recordObservedCheck(BINDING_A, failure(1)), false);
-        assert.equal(store.recordObservedCheck(BINDING_A, { ...failure(2), stale: true }), true);
-        assert.equal(store.recordObservedCheck(BINDING_A, failure(3)), true);
-        assert.equal(
-            store.recordObservedCheck(BINDING_A, {
-                ...failure(2),
-                outcome: "passed"
+                startedAt: new Date(createdAt + index * 10).toISOString(),
+                observedAt: new Date(createdAt + index * 10 + 1).toISOString(),
+                expectedGoalId: goalId
             }),
             true
         );
-        assert.equal(store.get(BINDING_A).goal?.observedUsage.consecutiveFailures, 2);
-        assert.equal(store.get(BINDING_A).goal?.status, "open");
-        assert.equal(store.recordObservedCheck(BINDING_A, failure(4)), true);
-
-        const restarted = createChatgptGoalStore(directory);
-        const blocked = restarted.get(BINDING_A);
-        assert.equal(blocked.revision, revision + 1);
-        assert.equal(blocked.goal?.status, "blocked");
-        assert.equal(blocked.goal?.stopReason?.code, "repeated_failures");
-        assert.equal(blocked.goal?.observedUsage.consecutiveFailures, 3);
-        assert.deepEqual(blocked.goal?.remainingWork, goal.remainingWork);
-        assert.equal(blocked.goal?.checkpoints.at(-1)?.revision, blocked.revision);
-        assert.equal(blocked.goal?.inFlightDispatch?.status ?? null, priorDispatchStatus === "claimed" ? "claimed" : null);
-        assert.equal(
-            restarted.settleContinuationDispatch(BINDING_A, {
-                dispatchId: attempt.dispatchId,
-                outcome: "claimed"
-            }).settled,
-            false
-        );
-        assert.partialDeepStrictEqual(
-            restarted.beginContinuationDispatch(BINDING_A, {
-                ...context,
-                expectedRevision: blocked.revision
-            }),
-            { dispatched: false, stopped: true }
-        );
-
-        restarted.update(
-            BINDING_A,
-            chatgptGoalUpdateInputSchema.parse({
-                expectedRevision: blocked.revision,
-                idempotencyKey: "blocked-progress-001",
-                progressSummary: "Documented the failed validation"
-            })
-        );
-        const afterProgress = createChatgptGoalStore(directory).get(BINDING_A).goal;
-        assert.deepEqual(afterProgress?.stopReason, blocked.goal?.stopReason);
-        assert.deepEqual(afterProgress?.observedUsage, blocked.goal?.observedUsage);
-        assert.equal(afterProgress?.progressSummary, "Documented the failed validation");
-        if (priorDispatchStatus !== "claimed") continue;
-        const claimedAt = afterProgress?.inFlightDispatch?.claimedAt;
-        assert.ok(claimedAt);
-        const afterTimeout = Date.parse(claimedAt) + 60_001;
-        const [timedOut] = restarted.listOperatorGoals([], afterTimeout);
-        assert.partialDeepStrictEqual(timedOut?.goal, {
-            status: "blocked",
-            stopReason: { code: "repeated_failures" },
-            inFlightDispatch: { status: "ambiguous" }
-        });
     }
+    const restarted = createChatgptGoalStore(root.path);
+    const current = restarted.get(BINDING_A);
+    // Recording observations is not a goal revision, and no failure count
+    // turns into a stop: the model investigates and remediates instead.
+    assert.equal(current.revision, revision);
+    assert.equal(current.goal?.status, "open");
+    assert.equal(current.goal?.stopReason, null);
+    assert.equal(current.goal?.observedChecks.length, 6);
+    const evidence = summarizeGoalEvidence(current.goal!);
+    assert.deepEqual(
+        evidence.outstanding.map(({ name, outcome }) => [name, outcome]),
+        [["test", "failed"]]
+    );
+    assert.ok(
+        restarted.beginContinuationDispatch(BINDING_A, {
+            expectedRevision: revision,
+            mode: "user_confirmed",
+            transportState: "user_confirmed_only"
+        }).dispatched
+    );
 });
 
 test("recoverable caller stops stay open and can reach verified completion after restart", () => {
@@ -737,7 +703,6 @@ test("recoverable caller stops stay open and can reach verified completion after
     const { goalId } = store.set(BINDING_A, chatgptGoalSetInputSchema.parse({
         ...setInput,
         acceptanceCriteria: ["Implement and verify"],
-        requiredChecks: ["test", "typecheck"],
         remainingWork: ["Resolve validation"]
     }));
     assert.ok(goalId);
@@ -758,7 +723,7 @@ test("recoverable caller stops stay open and can reach verified completion after
     });
     const rejected = store.update(BINDING_A, attemptedStop);
     assert.equal(rejected.goalStatus, "open");
-    assert.match(rejected.recoveryRequired ?? "", /rerun stale or failed/u);
+    assert.match(rejected.recoveryRequired ?? "", /investigate failures/u);
     assert.deepEqual(store.update(BINDING_A, attemptedStop), rejected);
     const restarted = createChatgptGoalStore(root.path);
     const recovered = restarted.get(BINDING_A);
@@ -778,39 +743,20 @@ test("recoverable caller stops stay open and can reach verified completion after
     }).settled);
     check("typecheck", "passed", 40);
     check("test", "passed", 50);
+    const passed = summarizeGoalEvidence(restarted.get(BINDING_A).goal!).passed.map(({ id }) => id);
+    assert.equal(passed.length, 2);
     const completed = restarted.update(BINDING_A, chatgptGoalUpdateInputSchema.parse({
         expectedRevision: dispatch.revision, idempotencyKey: "recovered-completion-0001", status: "completion_requested",
-        remainingWork: [], evidence: ["Corrected failure and reran checks"]
+        remainingWork: [], evidence: ["Corrected failure and reran checks"],
+        completionReport: completionReport(["Implement and verify"], { observations: passed })
     }), { hasActiveWork: false, workspaceRevisions: { [workspaceExclusionKey(undefined)]: workspaceRevision } });
     assert.equal(completed.goalStatus, "completed");
+    assert.partialDeepStrictEqual(restarted.get(BINDING_A).goal?.completion, {
+        criteria: [{ criterion: "Implement and verify", origin: "agent", basis: "observed" }],
+        failures: []
+    });
     assert.equal(restarted.get(BINDING_A).goal?.progressPercent, 100);
     assert.equal(restarted.get(BINDING_A).goal?.stopReason?.code, "completed_verified");
-});
-
-test("goal-owned corrective edits reset the failure streak, not duplicate or unrelated mutations", () => {
-    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-remediation-"));
-    const store = createChatgptGoalStore(root.path);
-    const { goalId } = store.set(BINDING_A, setInput);
-    assert.ok(goalId);
-    const created = Date.parse(store.get(BINDING_A).goal!.createdAt);
-    const at = (offset: number) => new Date(created + offset).toISOString();
-    const fail = (offset: number) => store.recordObservedCheck(BINDING_A, {
-        source: "gateway_command", name: "test", outcome: "failed", observedAt: at(offset)
-    });
-    const signature = "a".repeat(64);
-    fail(10);
-    fail(20);
-    store.recordWorkspaceMutation(BINDING_A, { observedAt: at(21) });
-    assert.equal(store.get(BINDING_A).goal?.observedUsage.consecutiveFailures, 2);
-    store.recordWorkspaceMutation(BINDING_A, { expectedGoalId: goalId, observedAt: at(22), observedProgress: signature });
-    assert.equal(store.get(BINDING_A).goal?.observedUsage.consecutiveFailures, 0);
-    fail(30);
-    store.recordWorkspaceMutation(BINDING_A, { expectedGoalId: goalId, observedAt: at(31), observedProgress: signature });
-    assert.equal(store.get(BINDING_A).goal?.observedUsage.consecutiveFailures, 1);
-    fail(40);
-    fail(50);
-    assert.equal(store.get(BINDING_A).goal?.status, "blocked");
-    assert.equal(store.get(BINDING_A).goal?.stopReason?.code, "repeated_failures");
 });
 
 test("a widget claim cannot submit after the goal's active wall-time budget", () => {
@@ -887,13 +833,15 @@ test("the wall-time deadline cancels a reservation on a repeated continuation re
                 idempotencyKey: `wall-time-completion-${expectedRevision}`,
                 status: "completion_requested",
                 acceptanceCriteria: ["Tests pass"],
-                requiredChecks: ["test"]
+                completionReport: completionReport(["Tests pass"])
             },
-            { hasActiveWork: false, now: expiry + 1 }
+            { hasActiveWork: true, activeWorkSummary: "A delegated task is still running.", now: expiry + 1 }
         );
+    // A budget-stopped goal may request completion without resuming; a hold
+    // leaves it in its stopped state rather than reopening it.
     assert.partialDeepStrictEqual(completion(current.revision), {
         goalStatus: "paused",
-        missingChecks: ["test"]
+        completionHeldBy: "A delegated task is still running."
     });
     const manualPause = restarted.update(
         BINDING_A,
@@ -965,7 +913,7 @@ test("the wall-time deadline preserves a claim until it settles or times out", (
     }
 });
 
-test("incomplete verification can reserve a remediation turn within the original wall-time budget", () => {
+test("a held completion can reserve a remediation turn within the original wall-time budget", () => {
     using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-verification-remediation-"));
     const store = createChatgptGoalStore(path.join(root.path, "goals"));
     for (const [binding, elapsed, canContinue] of [
@@ -977,24 +925,30 @@ test("incomplete verification can reserve a remediation turn within the original
             chatgptGoalSetInputSchema.parse({
                 ...setInput,
                 acceptanceCriteria: ["Tests pass"],
-                requiredChecks: ["test"],
                 budget: { maxWallTimeMinutes: 1 }
             })
         );
         const started = Date.parse(store.get(binding).goal!.createdAt);
+        store.recordObservedCheck(binding, {
+            source: "gateway_command",
+            name: "test",
+            outcome: "pending",
+            startedAt: new Date(started + 500).toISOString(),
+            observedAt: new Date(started + 600).toISOString()
+        });
+        // A held completion leaves the goal open to keep working.
         const completion = store.update(
             binding,
             {
                 expectedRevision: revision,
-                idempotencyKey: "check-missing-before-remediation",
-                status: "completion_requested"
+                idempotencyKey: "check-pending-before-remediation",
+                status: "completion_requested",
+                completionReport: completionReport(["Tests pass"])
             },
             { now: started + 1000, hasActiveWork: false }
         );
-        assert.partialDeepStrictEqual(completion, {
-            goalStatus: "completion_requested",
-            missingChecks: ["test"]
-        });
+        assert.equal(completion.goalStatus, "open");
+        assert.match(completion.completionHeldBy ?? "", /Observed checks have not settled/u);
         const context = {
             expectedRevision: completion.revision,
             mode: "user_confirmed",
@@ -1025,16 +979,16 @@ test("incomplete verification can reserve a remediation turn within the original
             }),
             { dispatched: false, stopReason: { code: "transport_unavailable" } }
         );
-        assert.equal(store.get(binding).goal?.status, "completion_requested");
+        assert.equal(store.get(binding).goal?.status, "open");
         const reservation = store.beginContinuationDispatch(binding, context);
         assert.ok(reservation.dispatched);
-        assert.equal(reservation.revision, completion.revision + 1);
+        // The goal never left `open`, so reserving the turn changes no revision.
+        assert.equal(reservation.revision, completion.revision);
         assert.equal(reservation.remainingBudget.activeElapsedMs, elapsed);
         assert.partialDeepStrictEqual(store.get(binding), {
             revision: reservation.revision,
             goal: { status: "open", inFlightDispatch: { dispatchId: reservation.dispatchId } }
         });
-        assert.throws(() => store.beginContinuationDispatch(binding, context), /Goal revision changed/u);
         assert.partialDeepStrictEqual(
             store.beginContinuationDispatch(binding, {
                 ...context,
@@ -1053,8 +1007,7 @@ test("verified completion revokes an unclaimed dispatch and waits for an authori
             BINDING_A,
             chatgptGoalSetInputSchema.parse({
                 ...setInput,
-                acceptanceCriteria: ["Tests pass"],
-                requiredChecks: ["test"]
+                acceptanceCriteria: ["Tests pass"]
             })
         );
         assert.equal(
@@ -1078,7 +1031,8 @@ test("verified completion revokes an unclaimed dispatch and waits for an authori
                 {
                     expectedRevision,
                     idempotencyKey: `verified-completion-${expectedRevision}`,
-                    status: "completion_requested"
+                    status: "completion_requested",
+                    completionReport: completionReport(["Tests pass"])
                 },
                 { hasActiveWork: false }
             );
@@ -1095,7 +1049,8 @@ test("verified completion revokes an unclaimed dispatch and waits for an authori
         const claim = store.settleContinuationDispatch(BINDING_A, { dispatchId, outcome: "claimed" });
         assert.ok(claim.settlementToken);
         const verifying = complete(revision);
-        assert.partialDeepStrictEqual(verifying, { goalStatus: "completion_requested", verificationStatus: "verified" });
+        assert.equal(verifying.goalStatus, "open");
+        assert.match(verifying.completionHeldBy ?? "", /continuation dispatch .* still in flight/u);
         assert.partialDeepStrictEqual(
             store.beginContinuationDispatch(BINDING_A, {
                 expectedRevision: verifying.revision,
@@ -1116,7 +1071,7 @@ test("verified completion revokes an unclaimed dispatch and waits for an authori
 
         const settled = store.get(BINDING_A);
         const wasDenied = dispatchState === "denied";
-        assert.equal(settled.goal?.status, wasDenied ? "blocked" : "completion_requested");
+        assert.equal(settled.goal?.status, wasDenied ? "blocked" : "open");
         assert.partialDeepStrictEqual(complete(settled.revision), { goalStatus: "completed" });
         assert.partialDeepStrictEqual(store.get(BINDING_A).goal, {
             inFlightDispatch: null,
@@ -1266,7 +1221,8 @@ test("copied reports, repeat writes, and repeated validation cannot replenish no
     const current = restarted.get(BINDING_A).goal;
     assert.equal(current?.observedUsage.lastDispatchProgress, 2);
     assert.equal(current?.workspaceProgressOperations.length, 1);
-    assert.deepEqual(current?.validationProgressChecks, ["test"]);
+    // One distinct check newly passing counts once, however often it reruns.
+    assert.equal(current?.validationProgressChecks.length, 1);
     assert.partialDeepStrictEqual(
         restarted.beginContinuationDispatch(BINDING_A, {
             ...context,
@@ -1290,7 +1246,7 @@ test("copied reports, repeat writes, and repeated validation cannot replenish no
     );
 });
 
-test("pending-completion remediation preserves no-progress and failure counts", () => {
+test("a held completion request preserves the no-progress count", () => {
     using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-remediation-budget-"));
     const store = createChatgptGoalStore(path.join(root.path, "goals"));
     const { revision } = store.set(
@@ -1299,7 +1255,6 @@ test("pending-completion remediation preserves no-progress and failure counts", 
             ...setInput,
             acceptanceCriteria: ["The test passes"],
             evidence: ["The test was run"],
-            requiredChecks: ["test"],
             budget: { maxNoProgressContinuations: 2 }
         })
     );
@@ -1326,26 +1281,25 @@ test("pending-completion remediation preserves no-progress and failure counts", 
             true
         );
     }
-    const counts = { consecutiveNoProgress: 1, consecutiveFailures: 1 };
+    const counts = { consecutiveNoProgress: 1 };
     assert.partialDeepStrictEqual(store.get(BINDING_A).goal?.observedUsage, counts);
+    const [failure] = summarizeGoalEvidence(store.get(BINDING_A).goal!).outstanding;
+    assert.ok(failure);
     const requested = store.update(
         BINDING_A,
         {
             expectedRevision: revision,
             idempotencyKey: "remediation-budget-request",
-            status: "completion_requested"
+            status: "completion_requested",
+            completionReport: completionReport(["The test passes"], {
+                failures: [{ observation: failure.id, explanation: "Superseded by a later fix still being validated." }]
+            })
         },
-        { hasActiveWork: false }
+        { hasActiveWork: true, activeWorkSummary: "Validation is still running." }
     );
-    assert.equal(requested.goalStatus, "completion_requested");
-    const reopened = store.update(BINDING_A, {
-        expectedRevision: requested.revision,
-        idempotencyKey: "remediation-budget-reopen",
-        status: "open",
-        humanSteering: true
-    });
+    assert.equal(requested.goalStatus, "open");
     assert.partialDeepStrictEqual(store.get(BINDING_A).goal?.observedUsage, counts);
-    assert.partialDeepStrictEqual(store.beginContinuationDispatch(BINDING_A, { ...context, expectedRevision: reopened.revision }), {
+    assert.partialDeepStrictEqual(store.beginContinuationDispatch(BINDING_A, { ...context, expectedRevision: requested.revision }), {
         dispatched: false,
         stopped: true,
         stopReason: { code: "budget_no_progress_exhausted" }
@@ -1589,9 +1543,11 @@ test("goal checkpoints, finite budgets and completion requests preserve stop inv
                 expectedRevision: revision,
                 idempotencyKey: key,
                 ...patch
-            })
+            }),
+            { hasActiveWork: false }
         );
-    assert.throws(() => update(1, "unfinished-goal-0001", { status: "completion_requested" }), /remaining work/u);
+    const report = completionReport(["Regression suite passes"]);
+    assert.throws(() => update(1, "unfinished-goal-0001", { status: "completion_requested", completionReport: report }), /remaining work/u);
     update(1, "pause-goal-key-0001", { status: "paused" });
     assert.equal(store.get(BINDING_A).goal?.continuationRequest, "not_requested");
     update(2, "paused-request-0001", { continuationRequest: "requested" });
@@ -1601,19 +1557,22 @@ test("goal checkpoints, finite budgets and completion requests preserve stop inv
     update(4, "complete-goal-key-0001", {
         status: "completion_requested",
         evidence: ["Caller reports regression passed"],
-        remainingWork: []
+        remainingWork: [],
+        completionReport: report
     });
     for (const [key, patch] of [
         ["remove-evidence-0001", { evidence: [] }],
         ["remove-criteria-0001", { acceptanceCriteria: [] }],
         ["add-unfinished-0001", { remainingWork: ["Fix a failing check"] }]
     ] as const) {
-        assert.throws(() => update(5, key, patch), /Completion/u);
+        assert.throws(() => update(5, key, patch), /completed goal must be cleared/u);
         assert.equal(store.get(BINDING_A).revision, 5);
     }
     const restarted = createChatgptGoalStore(path.join(root.path, "goals"));
     const current = restarted.get(BINDING_A).goal;
-    assert.equal(current?.status, "completion_requested");
+    assert.equal(current?.status, "completed");
+    // With no gateway observation behind it, the criterion is recorded as asserted.
+    assert.partialDeepStrictEqual(current?.completion?.criteria, [{ criterion: "Regression suite passes", basis: "asserted" }]);
     assert.equal(current?.continuationRequest, "not_requested");
     assert.deepEqual(current?.budget, {
         maxContinuations: 6,
@@ -1790,8 +1749,7 @@ test("goal state transitions recheck overlapping Commands admitted by another ga
     const concurrent = createChatgptGoalStore(root.path, options);
     const { revision } = store.set(BINDING_A, {
         ...setInput,
-        acceptanceCriteria: ["Tests pass"],
-        requiredChecks: ["test"]
+        acceptanceCriteria: ["Tests pass"]
     });
     store.set(independent, setInput);
     assert.equal(
@@ -1843,15 +1801,15 @@ test("goal state transitions recheck overlapping Commands admitted by another ga
             {
                 expectedRevision,
                 idempotencyKey: `complete-after-command-${expectedRevision}`,
-                status: "completion_requested"
+                status: "completion_requested",
+                completionReport: completionReport(["Tests pass"])
             },
             { hasActiveWork: false }
         );
+    // A Commands run another gateway admitted holds completion open.
     const pending = complete(revision);
-    assert.partialDeepStrictEqual(pending, {
-        goalStatus: "completion_requested",
-        verificationStatus: "verified"
-    });
+    assert.equal(pending.goalStatus, "open");
+    assert.match(pending.completionHeldBy ?? "", /workspace command/u);
     lateCommand(check);
     assert.partialDeepStrictEqual(complete(pending.revision), { goalStatus: "completed" });
 
@@ -1907,7 +1865,7 @@ test("a damaged current goal record cannot block an independent conversation", (
     settle({ mayHaveChanged: true, cleanupVerified: true });
     const restarted = createChatgptGoalStore(root.path);
     assert.deepEqual(restarted.pendingWorkspaceCommands(BINDING_A.workspace), []);
-    assert.partialDeepStrictEqual(restarted.get(BINDING_A).goal?.verifiedChecks, [{ name: "test", stale: true }]);
+    assert.partialDeepStrictEqual(restarted.get(BINDING_A).goal?.observedChecks, [{ name: "test", stale: true }]);
 
     writeFileSync(damaged, '{"version":1,');
     assert.throws(() => store.get(BINDING_A), /scoped goal record is invalid/u);
@@ -2391,7 +2349,7 @@ test("goal evidence cannot cross a replacement goal or a workspace mutation", ()
         }),
         true
     );
-    assert.partialDeepStrictEqual(store.get(BINDING_A).goal?.verifiedChecks.at(-1), {
+    assert.partialDeepStrictEqual(store.get(BINDING_A).goal?.observedChecks.at(-1), {
         name: "test",
         stale: true
     });
@@ -2406,41 +2364,49 @@ test("goal evidence cannot cross a replacement goal or a workspace mutation", ()
     );
     const verifiedGoal = store.get(BINDING_A).goal;
     assert.ok(verifiedGoal);
-    const fresh = verifiedGoal.verifiedChecks.at(-1);
+    const fresh = verifiedGoal.observedChecks.at(-1);
     assert.partialDeepStrictEqual(fresh, { name: "test", stale: false });
     assert.ok(fresh);
     const file = path.join(root.path, "goals", `${goalBindingDigests(BINDING_A).conversation}.json`);
     const record = JSON.parse(readFileSync(file, "utf8")) as { goal: Record<string, unknown> };
-    const verifiedChecks = [
+    const observedChecks = [
         { ...fresh, name: "typecheck", startedAt: undefined },
         { ...fresh, name: "validator:completed-task", source: "gateway_xacpx_validator" }
     ];
-    writeFileSync(file, JSON.stringify({ ...record, goal: { ...record.goal, verifiedChecks } }));
+    writeFileSync(file, JSON.stringify({ ...record, goal: { ...record.goal, observedChecks } }));
     const [visible] = store.listOperatorGoals([{ ...BINDING_A, workspaceLabel: "Alpha" }]);
     assert.ok(visible);
-    assert.partialDeepStrictEqual(visible.goal.verifiedChecks, [
+    assert.partialDeepStrictEqual(visible.goal.observedChecks, [
         { name: "typecheck", stale: true },
-        { name: "validator:completed-task", stale: true }
+        { name: "validator:completed-task", stale: false }
     ]);
-    assert.deepEqual(visible.verification.passedChecks, []);
-    assert.deepEqual(visible.verification.staleChecks, ["typecheck", "validator:completed-task"]);
+    // A pass with no recorded start is stale and can never back a criterion;
+    // a validator pass, whose inputs the gateway did not measure, is labelled
+    // unverified rather than fresh.
+    assert.deepEqual(
+        visible.evidence.passed.map(({ name, freshness }) => [name, freshness]),
+        [
+            ["typecheck", "stale"],
+            ["validator:completed-task", "unverified"]
+        ]
+    );
 });
 
-test("fresh declared checks reconcile a retained validator failure", () => {
-    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-validator-rerun-"));
+test("an outstanding validator failure is explained, never concealed, when the goal completes", () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-validator-explained-"));
     const store = createChatgptGoalStore(path.join(root.path, "goals"));
     store.set(
         BINDING_A,
         chatgptGoalSetInputSchema.parse({
             expectedRevision: 0,
-            idempotencyKey: "validator-rerun-setup",
+            idempotencyKey: "validator-explained-setup",
             title: "Repair validation",
-            acceptanceCriteria: ["Typecheck and tests pass"],
-            requiredChecks: ["typecheck", "test"]
+            acceptanceCriteria: ["The parser change is covered by tests"]
         })
     );
     const initial = store.get(BINDING_A).goal!;
     const at = (offset: number) => new Date(Date.parse(initial.createdAt) + offset).toISOString();
+    const workspaceRevision = "b".repeat(64);
     store.recordObservedCheck(BINDING_A, {
         source: "gateway_xacpx_validator",
         name: "validator:failed-task",
@@ -2448,47 +2414,131 @@ test("fresh declared checks reconcile a retained validator failure", () => {
         observedAt: at(5),
         outcome: "failed"
     });
-    const pass = (name: string, started: number, completed: number) =>
-        store.recordObservedCheck(BINDING_A, {
-            source: "gateway_command",
-            name,
-            startedAt: at(started),
-            observedAt: at(completed),
-            outcome: "passed"
-        });
-    pass("test", 3, 8);
-    pass("typecheck", 6, 9);
-    assert.equal(evaluateGoalVerification(store.get(BINDING_A).goal!).status, "failed");
-    for (let offset = 10; offset < 45; offset++) pass("lint", offset, offset);
-    assert.deepEqual(evaluateGoalVerification(store.get(BINDING_A).goal!).failedChecks, ["validator:failed-task"]);
+    store.recordObservedCheck(BINDING_A, {
+        source: "gateway_command",
+        name: "test",
+        scope: "paths=core/tests/parser.test.ts",
+        startedAt: at(6),
+        observedAt: at(8),
+        outcome: "passed",
+        workspaceRevision
+    });
+    const evidence = summarizeGoalEvidence(store.get(BINDING_A).goal!);
+    const [failure] = evidence.outstanding;
+    const [pass] = evidence.passed;
+    assert.ok(failure && pass);
+    assert.deepEqual([failure.name, failure.outcome], ["validator:failed-task", "failed"]);
+    assert.deepEqual([pass.name, pass.scope, pass.freshness], ["test", "paths=core/tests/parser.test.ts", "fresh"]);
+    const options = { hasActiveWork: false, workspaceRevisions: { [workspaceExclusionKey(undefined)]: workspaceRevision } } as const;
+    const request = (idempotencyKey: string, report: ReturnType<typeof completionReport>) =>
+        store.update(
+            BINDING_A,
+            chatgptGoalUpdateInputSchema.parse({ expectedRevision: 1, idempotencyKey, status: "completion_requested", completionReport: report }),
+            options
+        );
 
-    pass("test", 5, 46);
-    pass("typecheck", 46, 47);
-    assert.equal(evaluateGoalVerification(store.get(BINDING_A).goal!).status, "failed");
-    pass("test", 47, 48);
-    const goal = store.get(BINDING_A).goal!;
-    const verification = evaluateGoalVerification(goal);
-    assert.equal(verification.status, "verified");
-    assert.deepEqual(verification.remediatedValidatorFailures, ["validator:failed-task"]);
-    assert.deepEqual(verification.passedChecks, ["lint", "test", "typecheck"]);
-    assert.equal(evaluateGoalVerification({ ...goal, requiredChecks: [] }).status, "failed");
-    assert.equal(goal.verifiedChecks.find((check) => check.name === "validator:failed-task")?.outcome, "failed");
-
-    const completed = store.update(
-        BINDING_A,
-        chatgptGoalUpdateInputSchema.parse({
-            expectedRevision: 1,
-            idempotencyKey: "validator-rerun-complete",
-            status: "completion_requested",
-            evidence: ["Re-ran the declared checks"]
-        }),
-        { hasActiveWork: false }
+    // An unexplained failure blocks completion with the observation named.
+    assert.throws(
+        () => request("validator-unexplained", completionReport(["The parser change is covered by tests"], { observations: [pass.id] })),
+        /Explain every outstanding observed failure.*validator:failed-task failed/u
+    );
+    // The scoped pass backs the criterion; the failure is explained, and both
+    // are kept in the completion record.
+    const completed = request(
+        "validator-explained",
+        completionReport(["The parser change is covered by tests"], {
+            observations: [pass.id],
+            failures: [{ observation: failure.id, explanation: "The validator reviewed an earlier draft that the scoped test now covers." }]
+        })
     );
     assert.equal(completed.goalStatus, "completed");
-    assert.deepEqual(completed.remediatedValidatorFailures, ["validator:failed-task"]);
+    const goal = store.get(BINDING_A).goal!;
+    assert.partialDeepStrictEqual(goal.completion, {
+        criteria: [{ basis: "observed", observations: [{ id: pass.id, scope: "paths=core/tests/parser.test.ts" }] }],
+        failures: [{ observation: { id: failure.id, outcome: "failed" } }]
+    });
+    assert.match(goal.stopReason?.message ?? "", /1 observed failures explained/u);
 });
 
-test("gateway-observed verification promotes completion only when fresh checks pass without active work", () => {
+test("completion is model-directed: asserted criteria complete docs-only goals, observed failures never fabricate passes", () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-model-directed-"));
+    const store = createChatgptGoalStore(path.join(root.path, "goals"));
+    store.set(
+        BINDING_A,
+        chatgptGoalSetInputSchema.parse({
+            expectedRevision: 0,
+            idempotencyKey: "model-directed-set-01",
+            rawCommand: "/goal Document the retry policy",
+            title: "Document the retry policy",
+            acceptanceCriteria: ["The retry policy is documented"],
+            userRequirements: ["Link the policy from the README"],
+            remainingWork: ["Write the section"]
+        })
+    );
+    // Every refused request leaves the goal at revision 1.
+    const complete = (idempotencyKey: string, report: unknown) =>
+        store.update(
+            BINDING_A,
+            chatgptGoalUpdateInputSchema.parse({ expectedRevision: 1, idempotencyKey, status: "completion_requested", completionReport: report, remainingWork: [] }),
+            { hasActiveWork: false }
+        );
+    // The report must assess exactly the recorded criteria and requirements.
+    assert.throws(
+        () => complete("model-directed-partial", completionReport(["The retry policy is documented"])),
+        /assess exactly the recorded acceptance criteria and user requirements/u
+    );
+    // A requirement the user stated cannot be waived.
+    const waived = completionReport(["The retry policy is documented", "Link the policy from the README"]);
+    assert.throws(
+        () =>
+            complete("model-directed-waived", {
+                ...waived,
+                criteria: waived.criteria.map((entry) => (entry.criterion.startsWith("Link") ? { ...entry, status: "not_applicable" } : entry))
+            }),
+        /cannot be waived/u
+    );
+    // ...nor removed or reworded.
+    assert.throws(
+        () =>
+            store.update(
+                BINDING_A,
+                chatgptGoalUpdateInputSchema.parse({ expectedRevision: 1, idempotencyKey: "model-directed-reword", userRequirements: ["Link it somewhere"] })
+            ),
+        /must be retained/u
+    );
+    // A failing observation cannot be cited as backing a criterion.
+    store.recordObservedCheck(BINDING_A, { source: "gateway_command", name: "lint", outcome: "failed", startedAt: new Date().toISOString() });
+    const [lint] = summarizeGoalEvidence(store.get(BINDING_A).goal!).outstanding;
+    assert.ok(lint);
+    assert.throws(
+        () =>
+            complete(
+                "model-directed-cite-failure",
+                completionReport(["The retry policy is documented", "Link the policy from the README"], {
+                    observations: [lint.id],
+                    failures: [{ observation: lint.id, explanation: "Pre-existing lint debt in an untouched package." }]
+                })
+            ),
+        /cites observation .* which is failed/u
+    );
+    // With no tests, lint or builds required, an asserted, explained report completes.
+    const done = complete(
+        "model-directed-done",
+        completionReport(["The retry policy is documented", "Link the policy from the README"], {
+            failures: [{ observation: lint.id, explanation: "Pre-existing lint debt in an untouched package." }]
+        })
+    );
+    assert.equal(done.goalStatus, "completed");
+    const goal = store.get(BINDING_A).goal!;
+    assert.partialDeepStrictEqual(goal.completion?.criteria, [
+        { criterion: "Link the policy from the README", origin: "user", basis: "asserted" },
+        { criterion: "The retry policy is documented", origin: "agent", basis: "asserted" }
+    ]);
+    assert.equal(goal.progressPercent, 100);
+    assert.equal(goal.stopReason?.code, "completed_verified");
+});
+
+test("completion waits for settled work and current evidence, then records the gateway's observations", () => {
     using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-verification-"));
     const store = createChatgptGoalStore(path.join(root.path, "goals"));
     store.set(
@@ -2499,129 +2549,69 @@ test("gateway-observed verification promotes completion only when fresh checks p
             rawCommand: "/goal Harden goal verification",
             title: "Harden goal verification",
             acceptanceCriteria: ["Typecheck and tests pass"],
-            remainingWork: ["Run checks"],
-            requiredChecks: ["typecheck", "test"]
+            remainingWork: ["Run checks"]
         })
     );
-
-    // Caller-reported evidence alone cannot mark the goal completed.
-    const unverified = store.update(
-        BINDING_A,
-        chatgptGoalUpdateInputSchema.parse({
-            expectedRevision: 1,
-            idempotencyKey: "verify-unverified-01",
-            status: "completion_requested",
-            remainingWork: [],
-            evidence: ["Assistant says everything passed"]
-        })
-    );
-    assert.equal(unverified.goalStatus, "completion_requested");
-    assert.equal(unverified.verificationStatus, "unverified");
-    assert.deepEqual(unverified.missingChecks, ["test", "typecheck"]);
-
-    // Passing typecheck + failing test keeps verification failed.
-    assert.equal(
-        store.recordObservedCheck(BINDING_A, {
-            source: "gateway_command",
-            name: "typecheck",
-            outcome: "passed"
-        }),
-        true
-    );
-    assert.equal(
-        store.recordObservedCheck(BINDING_A, {
-            source: "gateway_command",
-            name: "test",
-            outcome: "failed"
-        }),
-        true
-    );
-    const failed = store.update(
-        BINDING_A,
-        chatgptGoalUpdateInputSchema.parse({
-            expectedRevision: 2,
-            idempotencyKey: "verify-failed-000001",
-            status: "completion_requested",
-            remainingWork: [],
-            evidence: ["Ran checks"]
-        })
-    );
-    assert.equal(failed.goalStatus, "completion_requested");
-    assert.equal(failed.verificationStatus, "failed");
-    assert.deepEqual(failed.failedChecks, ["test"]);
-
-    // Workspace edit invalidates earlier passing checks as stale.
-    assert.equal(store.recordWorkspaceMutation(BINDING_A), true);
-    assert.equal(evaluateGoalVerification(store.get(BINDING_A).goal!).status, "stale");
-
-    // Fresh passes for both required checks while work is still active must not finalize.
+    const criteria = ["Typecheck and tests pass"];
+    const request = (expectedRevision: number, idempotencyKey: string, report: ReturnType<typeof completionReport>, options: Record<string, unknown>) =>
+        store.update(
+            BINDING_A,
+            chatgptGoalUpdateInputSchema.parse({ expectedRevision, idempotencyKey, status: "completion_requested", remainingWork: [], completionReport: report }),
+            { hasActiveWork: false, ...options }
+        );
+    const opened = Date.parse(store.get(BINDING_A).goal!.createdAt);
+    const at = (offset: number) => new Date(opened + offset).toISOString();
     const workspaceRevision = "a".repeat(64);
-    store.recordObservedCheck(BINDING_A, {
-        source: "gateway_command",
-        name: "typecheck",
-        outcome: "passed",
-        workspaceRevision
-    });
-    store.recordObservedCheck(BINDING_A, {
-        source: "gateway_command",
-        name: "test",
-        outcome: "passed",
-        workspaceRevision
-    });
-    const whileBusy = store.update(
-        BINDING_A,
-        chatgptGoalUpdateInputSchema.parse({
-            expectedRevision: 3,
-            idempotencyKey: "verify-while-busy-01",
-            status: "completion_requested",
-            remainingWork: [],
-            evidence: ["Re-ran typecheck and test"]
-        }),
-        { hasActiveWork: true, activeWorkSummary: "Commands is still running or queued for this workspace." }
-    );
-    assert.equal(whileBusy.goalStatus, "completion_requested");
-    assert.equal(whileBusy.verificationStatus, "verified");
-    // A held completion says why, instead of silently staying requested.
+    const pass = (name: string, offset: number) =>
+        store.recordObservedCheck(BINDING_A, { source: "gateway_command", name, outcome: "passed", startedAt: at(offset), observedAt: at(offset + 1), workspaceRevision });
+    pass("typecheck", 10);
+    pass("test", 20);
+    // A workspace edit makes the earlier passes stale: they cannot be cited.
+    assert.equal(store.recordWorkspaceMutation(BINDING_A, { observedAt: at(30) }), true);
+    const stale = summarizeGoalEvidence(store.get(BINDING_A).goal!).passed.map(({ id }) => id);
+    assert.throws(() => request(1, "verify-stale-cite-01", completionReport(criteria, { observations: stale }), {}), /which is stale; rerun the check/u);
+
+    pass("typecheck", 40);
+    pass("test", 50);
+    const fresh = summarizeGoalEvidence(store.get(BINDING_A).goal!).passed.map(({ id }) => id);
+    const report = completionReport(criteria, { observations: fresh });
+    // Active work holds a valid request open and says why.
+    const whileBusy = request(1, "verify-while-busy-01", report, { hasActiveWork: true, activeWorkSummary: "Commands is still running or queued for this workspace." });
+    assert.equal(whileBusy.goalStatus, "open");
     assert.equal(whileBusy.completionHeldBy, "Commands is still running or queued for this workspace.");
+    assert.equal(whileBusy.evidence?.passed.length, 2);
 
-    const withoutCapacity = store.update(
-        BINDING_A,
-        chatgptGoalUpdateInputSchema.parse({
-            expectedRevision: 4,
-            idempotencyKey: "verify-after-capacity-check",
-            status: "completion_requested"
-        }),
-        { hasActiveWork: false, workspaceRevisionFailure: "observation_capacity" }
-    );
-    assert.equal(withoutCapacity.goalStatus, "completion_requested");
-    assert.equal(withoutCapacity.verificationStatus, "unverified");
+    const withoutCapacity = request(whileBusy.revision, "verify-after-capacity-check", report, { workspaceRevisionFailure: "observation_capacity" });
+    assert.equal(withoutCapacity.goalStatus, "open");
     assert.equal(withoutCapacity.workspaceRevisionFailure, "observation_capacity");
-    assert.deepEqual(evaluateGoalVerification(store.get(BINDING_A).goal!).passedChecks, ["test", "typecheck"]);
 
-    // Once idle, fresh passed checks promote to completed with verified stopReason.
-    const finalized = store.update(
-        BINDING_A,
-        chatgptGoalUpdateInputSchema.parse({
-            expectedRevision: 5,
-            idempotencyKey: "verify-final-0000001",
-            status: "completion_requested",
-            remainingWork: [],
-            evidence: ["All checks passed and settled"]
-        }),
-        { hasActiveWork: false, workspaceRevisions: { [workspaceExclusionKey(undefined)]: workspaceRevision } }
+    // A cited pass whose inputs changed since it ran is refused.
+    assert.throws(
+        () => request(withoutCapacity.revision, "verify-changed-inputs", report, { workspaceRevisions: { [workspaceExclusionKey(undefined)]: "c".repeat(64) } }),
+        /which is stale/u
     );
+
+    const finalized = request(withoutCapacity.revision, "verify-final-0000001", report, {
+        workspaceRevisions: { [workspaceExclusionKey(undefined)]: workspaceRevision }
+    });
     assert.equal(finalized.goalStatus, "completed");
-    assert.equal(finalized.verificationStatus, "verified");
     assert.equal(finalized.completionHeldBy, undefined);
     const done = store.get(BINDING_A).goal;
     assert.equal(done?.status, "completed");
     assert.equal(done?.stopReason?.code, "completed_verified");
+    assert.deepEqual(
+        done?.completion?.observations.passed.map(({ name, freshness }) => [name, freshness]),
+        [
+            ["typecheck", "fresh"],
+            ["test", "fresh"]
+        ]
+    );
     assert.throws(
         () =>
             store.update(
                 BINDING_A,
                 chatgptGoalUpdateInputSchema.parse({
-                    expectedRevision: 6,
+                    expectedRevision: finalized.revision,
                     idempotencyKey: "after-complete-00001",
                     progressPercent: 100
                 })
@@ -2651,12 +2641,12 @@ test("a late mutation receipt only invalidates checks that had already started",
     assert.equal(store.recordWorkspaceMutation(BINDING_A, { observedAt: at(3), expectedGoalId: goalId }), true);
     const goal = store.get(BINDING_A).goal!;
     assert.equal(goal.lastWorkspaceMutationAt, at(4));
-    assert.partialDeepStrictEqual(goal.verifiedChecks, [
+    assert.partialDeepStrictEqual(goal.observedChecks, [
         { name: "typecheck", stale: true, invalidatedAt: at(4) },
         { name: "test", stale: false }
     ]);
     assert.equal(record("lint", 4, 7), true);
-    assert.equal(store.get(BINDING_A).goal?.verifiedChecks.find((check) => check.name === "lint")?.stale, true);
+    assert.equal(store.get(BINDING_A).goal?.observedChecks.find((check) => check.name === "lint")?.stale, true);
 });
 
 test("retrieving an older Commands result leaves a newer failure in effect", () => {
@@ -2666,8 +2656,7 @@ test("retrieving an older Commands result leaves a newer failure in effect", () 
         BINDING_A,
         chatgptGoalSetInputSchema.parse({
             ...setInput,
-            acceptanceCriteria: ["Tests pass"],
-            requiredChecks: ["test"]
+            acceptanceCriteria: ["Tests pass"]
         })
     );
     const opened = Date.parse(store.get(BINDING_A).goal!.createdAt);
@@ -2684,38 +2673,36 @@ test("retrieving an older Commands result leaves a newer failure in effect", () 
     assert.equal(record("passed", 1, 4), true);
     const goal = store.get(BINDING_A).goal!;
     assert.deepEqual(
-        goal.verifiedChecks.map((check) => check.outcome),
+        goal.observedChecks.map((check) => check.outcome),
         ["passed", "failed"]
     );
-    assert.deepEqual(evaluateGoalVerification(goal).failedChecks, ["test"]);
-    assert.equal(goal.observedUsage.consecutiveFailures, 1);
+    assert.deepEqual(
+        summarizeGoalEvidence(goal).outstanding.map(({ name, outcome }) => [name, outcome]),
+        [["test", "failed"]]
+    );
+    assert.deepEqual(summarizeGoalEvidence(goal).passed, []);
 });
 
-test("verification keeps pending and unverified lifecycle outcomes separate from failures", () => {
+test("evidence keeps pending runs separate from outstanding results that need an explanation", () => {
     using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-check-lifecycle-"));
     const store = createChatgptGoalStore(path.join(root.path, "goals"));
-    store.set(
-        BINDING_A,
-        chatgptGoalSetInputSchema.parse({
-            ...setInput,
-            acceptanceCriteria: ["All required checks pass"],
-            requiredChecks: ["test", "typecheck", "lint", "build", "knip", "knip_production", "duplicates"]
-        })
-    );
+    store.set(BINDING_A, chatgptGoalSetInputSchema.parse({ ...setInput, acceptanceCriteria: ["The change is validated"] }));
     const opened = Date.parse(store.get(BINDING_A).goal!.createdAt);
     const at = (offset: number) => new Date(opened + offset).toISOString();
     const record = (
         name: string,
         outcome: "passed" | "failed" | "pending" | "interrupted" | "unavailable" | "unknown" | "blocked",
         startedAt: number,
-        observedAt: number
+        observedAt: number,
+        scope?: string
     ) =>
         store.recordObservedCheck(BINDING_A, {
             source: "gateway_command",
             name,
             outcome,
             startedAt: at(startedAt),
-            observedAt: at(observedAt)
+            observedAt: at(observedAt),
+            ...(scope && { scope })
         });
 
     assert.equal(record("test", "failed", 1, 2), true);
@@ -2723,24 +2710,41 @@ test("verification keeps pending and unverified lifecycle outcomes separate from
     assert.equal(record("lint", "interrupted", 5, 6), true);
     assert.equal(record("build", "unavailable", 7, 8), true);
     assert.equal(record("knip", "unknown", 9, 10), true);
-    assert.equal(record("knip_production", "blocked", 11, 12), true);
+    assert.equal(record("duplicates", "blocked", 11, 12), true);
+    // A scoped run is a distinct check: it neither hides nor replaces the
+    // whole-suite failure.
+    assert.equal(record("test", "passed", 13, 14, "workspaces=core"), true);
 
-    const goal = store.get(BINDING_A).goal!;
-    const verification = evaluateGoalVerification(goal);
-    assert.deepEqual(verification.failedChecks, ["test"]);
-    assert.deepEqual(verification.pendingChecks, ["typecheck"]);
-    assert.deepEqual(verification.interruptedChecks, ["lint"]);
-    assert.deepEqual(verification.unavailableChecks, ["build"]);
-    assert.deepEqual(verification.unknownChecks, ["knip"]);
-    assert.deepEqual(verification.blockedChecks, ["knip_production"]);
-    assert.equal(verification.status, "failed");
-    assert.equal(goal.observedUsage.consecutiveFailures, 1);
+    const evidence = summarizeGoalEvidence(store.get(BINDING_A).goal!);
+    assert.deepEqual(
+        evidence.outstanding.map(({ name, outcome }) => [name, outcome]),
+        [
+            ["test", "failed"],
+            ["lint", "interrupted"],
+            ["build", "unavailable"],
+            ["knip", "unknown"],
+            ["duplicates", "blocked"]
+        ]
+    );
+    assert.deepEqual(evidence.pending.map(({ name }) => name), ["typecheck"]);
+    assert.deepEqual(evidence.passed.map(({ name, scope }) => [name, scope]), [["test", "workspaces=core"]]);
 
-    assert.equal(record("test", "passed", 13, 14), true);
-    assert.equal(store.get(BINDING_A).goal?.observedUsage.consecutiveFailures, 0);
+    const explainedOutstanding = evidence.outstanding.map(({ id }) => ({ observation: id, explanation: "Unrelated to this change." }));
+    const held = store.update(
+        BINDING_A,
+        chatgptGoalUpdateInputSchema.parse({
+            expectedRevision: 1,
+            idempotencyKey: "lifecycle-pending-hold",
+            status: "completion_requested",
+            completionReport: completionReport(["The change is validated"], { failures: explainedOutstanding })
+        }),
+        { hasActiveWork: false }
+    );
+    assert.equal(held.goalStatus, "open");
+    assert.match(held.completionHeldBy ?? "", /Observed checks have not settled/u);
 });
 
-test("goal completion retains recorded requirements and fences evidence when they expand", () => {
+test("the agent refines acceptance criteria while user requirements persist across restarts", () => {
     using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-requirements-"));
     const directory = path.join(root.path, "goals");
     const store = createChatgptGoalStore(directory);
@@ -2749,81 +2753,27 @@ test("goal completion retains recorded requirements and fences evidence when the
         chatgptGoalSetInputSchema.parse({
             ...setInput,
             acceptanceCriteria: ["Tests pass"],
-            evidence: ["Validation results"]
+            userRequirements: ["Keep the public API unchanged"]
         })
     );
-    const opened = Date.parse(store.get(BINDING_A).goal!.createdAt);
-    const at = (offset: number) => new Date(opened + offset).toISOString();
-    const recordPass = (name: string, start: number, end: number) =>
-        store.recordObservedCheck(BINDING_A, {
-            source: "gateway_command",
-            name,
-            outcome: "passed",
-            startedAt: at(start),
-            observedAt: at(end)
-        });
     const patch = (expectedRevision: number, idempotencyKey: string, values: Record<string, unknown>) =>
         chatgptGoalUpdateInputSchema.parse({ expectedRevision, idempotencyKey, ...values });
-
-    assert.equal(recordPass("test", 1, 2), true);
-    const incidental = store.update(
-        BINDING_A,
-        patch(1, "incidental-pass-1", {
-            status: "completion_requested"
-        }),
-        { now: opened + 3, hasActiveWork: false }
-    );
-    assert.equal(incidental.goalStatus, "completion_requested");
-    assert.equal(incidental.verificationStatus, "unverified");
-    assert.equal(
-        chatgptGoalUpdateInputSchema.safeParse({
-            expectedRevision: 2,
-            idempotencyKey: "unsupported-verify",
-            requiredChecks: ["pretend_pass"]
-        }).success,
-        false
-    );
-
-    const expanded = store.update(
-        BINDING_A,
-        patch(2, "expand-requirements", {
-            acceptanceCriteria: ["Tests pass", "Typechecks pass"],
-            requiredChecks: ["test", "typecheck"]
-        }),
-        { now: opened + 5, hasActiveWork: false }
-    );
-    assert.equal(expanded.goalStatus, "completion_requested");
-    assert.deepEqual(expanded.staleChecks, ["test"]);
-    assert.equal(recordPass("test", 4, 6), true);
-    assert.equal(recordPass("typecheck", 6, 7), true);
-
-    const reopened = createChatgptGoalStore(directory);
-    for (const [key, values] of [
-        ["omit-stale-test-01", { requiredChecks: ["typecheck"] }],
-        ["rewrite-criteria-01", { acceptanceCriteria: ["Typechecks pass"] }]
-    ] as const) {
-        assert.throws(
-            () =>
-                reopened.update(BINDING_A, patch(3, key, values), {
-                    now: opened + 8,
-                    hasActiveWork: false
-                }),
-            /requirements already recorded/u
-        );
+    // There is no fixed validation plan to declare.
+    for (const legacy of [{ requiredChecks: ["test"] }, { status: "completion_requested" }]) {
+        assert.equal(chatgptGoalUpdateInputSchema.safeParse({ expectedRevision: 1, idempotencyKey: "legacy-plan-0001", ...legacy }).success, false);
     }
-    assert.equal(reopened.get(BINDING_A).revision, 3);
-    assert.equal(evaluateGoalVerification(reopened.get(BINDING_A).goal!).status, "stale");
-    assert.equal(recordPass("test", 8, 9), true);
+    assert.equal(chatgptGoalSetInputSchema.safeParse({ ...setInput, requiredChecks: ["test"] }).success, false);
 
-    const complete = reopened.update(
-        BINDING_A,
-        patch(3, "all-declared-checks-pass", {
-            status: "completion_requested"
-        }),
-        { now: opened + 10, hasActiveWork: false }
-    );
-    assert.equal(complete.goalStatus, "completed");
-    assert.deepEqual(evaluateGoalVerification(reopened.get(BINDING_A).goal!).passedChecks, ["test", "typecheck"]);
+    // Criteria are the agent's to refine as the work clarifies them.
+    const refined = store.update(BINDING_A, patch(1, "refine-criteria-01", { acceptanceCriteria: ["The parser handles empty input", "Docs describe the change"] }));
+    assert.equal(refined.status, "updated");
+    // User requirements may grow, never shrink.
+    store.update(BINDING_A, patch(2, "add-requirement-01", { userRequirements: ["Keep the public API unchanged", "Note it in the changelog"] }));
+    assert.throws(() => store.update(BINDING_A, patch(3, "drop-requirement-01", { userRequirements: ["Note it in the changelog"] })), /must be retained/u);
+
+    const reopened = createChatgptGoalStore(directory).get(BINDING_A).goal!;
+    assert.deepEqual(reopened.acceptanceCriteria, ["The parser handles empty input", "Docs describe the change"]);
+    assert.deepEqual(reopened.userRequirements, ["Keep the public API unchanged", "Note it in the changelog"]);
 });
 
 test("continuation dispatch enforces budgets, single-flight, human precedence, active work, and ambiguous reconciliation", () => {
@@ -3189,7 +3139,7 @@ test("every observation of one command run updates a single goal check", () => {
             startedAt: at(1),
             observedAt: at(offset)
         });
-    const runChecks = (executionId: string) => store.get(BINDING_A).goal!.verifiedChecks.filter((check) => check.executionId === executionId);
+    const runChecks = (executionId: string) => store.get(BINDING_A).goal!.observedChecks.filter((check) => check.executionId === executionId);
 
     // Hosted receipts and rejoins of one run, as a retried or coalesced caller
     // would see them: one pending check, refreshed in place.
@@ -3214,14 +3164,14 @@ test("every observation of one command run updates a single goal check", () => {
         runChecks("run-a").map(({ id, outcome, startedAt }) => ({ id, outcome, startedAt })),
         [{ id: first!.id, outcome: "failed", startedAt: at(1) }]
     );
-    // Repeated result retrieval does not count the failure twice.
-    assert.equal(store.get(BINDING_A).goal!.observedUsage.consecutiveFailures, 1);
+    // Repeated result retrieval records the failure once.
+    assert.equal(runChecks("run-a").length, 1);
 
     // A genuinely distinct run stays independently observable.
     assert.equal(observe("run-b", "pending", 800), true);
     assert.equal(observe("run-b", "pending", 900), true);
     assert.equal(runChecks("run-b").length, 1);
-    assert.equal(store.get(BINDING_A).goal!.verifiedChecks.filter((check) => check.name === "test").length, 2);
+    assert.equal(store.get(BINDING_A).goal!.observedChecks.filter((check) => check.name === "test").length, 2);
 
     // The identity survives a restart, so a rejoin after one still settles
     // the same check rather than adding another.
@@ -3241,7 +3191,7 @@ test("every observation of one command run updates a single goal check", () => {
     assert.deepEqual(
         restarted
             .get(BINDING_A)
-            .goal!.verifiedChecks.filter((check) => check.executionId === "run-b")
+            .goal!.observedChecks.filter((check) => check.executionId === "run-b")
             .map(({ outcome }) => outcome),
         ["passed"]
     );
@@ -3286,56 +3236,75 @@ test("a run started before a replacement goal is never attributed to it", () => 
         }),
         false
     );
-    assert.deepEqual(store.get(BINDING_A).goal!.verifiedChecks, []);
+    assert.deepEqual(store.get(BINDING_A).goal!.observedChecks, []);
     assert.ok(replacement.revision > revision);
 });
 
-test("goal update surfaces unavailableChecks and pendingChecks, and focused tests never satisfy full-suite test", () => {
-    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-focused-checks-"));
+test("records written under the fixed verification plan migrate into the model-directed form", () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-migration-"));
     const store = createChatgptGoalStore(root.path);
-    const { revision } = store.set(BINDING_A, {
-        ...setInput,
-        acceptanceCriteria: ["Typecheck and tests pass"],
-        requiredChecks: ["typecheck", "test"]
+    const set = { ...setInput, acceptanceCriteria: ["Typecheck passes"] };
+    const { revision } = store.set(BINDING_A, set);
+    const opened = Date.parse(store.get(BINDING_A).goal!.createdAt);
+    store.recordObservedCheck(BINDING_A, {
+        source: "gateway_command",
+        name: "test",
+        outcome: "failed",
+        startedAt: new Date(opened + 1).toISOString(),
+        observedAt: new Date(opened + 2).toISOString()
     });
-    // Passing focused test commands are NOT full-suite `test` checks.
-    assert.equal(
-        store.recordObservedCheck(BINDING_A, {
-            source: "gateway_command",
-            name: "test_file",
-            outcome: "passed"
-        }),
-        true
-    );
-    assert.equal(
-        store.recordObservedCheck(BINDING_A, {
-            source: "gateway_command",
-            name: "typecheck",
-            outcome: "unavailable"
-        }),
-        true
-    );
-    assert.equal(
-        store.recordObservedCheck(BINDING_A, {
-            source: "gateway_command",
-            name: "test",
-            outcome: "pending"
-        }),
-        true
-    );
-    const updated = store.update(
-        BINDING_A,
-        {
-            expectedRevision: revision,
-            idempotencyKey: "goal-update-checks-visibility",
-            evidence: ["Ran focused test_file"],
-            status: "completion_requested"
+    const file = path.join(root.path, `${goalBindingDigests(BINDING_A).conversation}.json`);
+    const current = JSON.parse(readFileSync(file, "utf8")) as {
+        goal: Record<string, unknown> & { observedUsage: Record<string, unknown>; checkpoints: Record<string, unknown>[] };
+        receipts: { response: Record<string, unknown> }[];
+    };
+    const { observedChecks, checkpoints, ...goal } = current.goal;
+    const legacy = {
+        ...current,
+        goal: {
+            ...goal,
+            status: "completion_requested",
+            requiredChecks: ["typecheck", "test"],
+            verifiedChecks: observedChecks,
+            verificationPlanChangedAt: null,
+            validationProgressChecks: ["typecheck"],
+            observedUsage: { ...goal.observedUsage, consecutiveFailures: 1 },
+            stopReason: { code: "repeated_failures", message: "Stopped after repeated failures.", recordedAt: new Date(opened + 3).toISOString() },
+            checkpoints: checkpoints.map(({ passedCheckCount, ...checkpoint }) => ({ ...checkpoint, status: "completion_requested", verifiedCheckCount: passedCheckCount }))
         },
-        { hasActiveWork: false }
+        receipts: current.receipts.map((receipt) => ({
+            ...receipt,
+            response: { ...receipt.response, verificationStatus: "unverified", missingChecks: ["typecheck", "test"] }
+        }))
+    };
+    writeFileSync(file, JSON.stringify(legacy));
+
+    const migrated = createChatgptGoalStore(root.path).get(BINDING_A);
+    assert.equal(migrated.revision, revision);
+    // Required checks become criteria the agent can refine; observations,
+    // including the failure, are kept; a pending completion request reopens.
+    assert.deepEqual(migrated.goal?.acceptanceCriteria, ["Typecheck passes", "The typecheck check passes", "The test check passes"]);
+    assert.deepEqual(migrated.goal?.userRequirements, []);
+    assert.equal(migrated.goal?.status, "open");
+    assert.partialDeepStrictEqual(migrated.goal?.observedChecks, [{ name: "test", outcome: "failed" }]);
+    assert.equal(migrated.goal?.stopReason?.code, "external_blocker");
+    assert.equal(migrated.goal?.completion, null);
+    assert.equal(migrated.goal?.validationProgressChecks.length, 1);
+    assert.match(migrated.goal!.validationProgressChecks[0]!, /^[0-9a-f]{16}$/u);
+    assert.partialDeepStrictEqual(migrated.goal?.checkpoints, [{ status: "open", passedCheckCount: 0 }]);
+    assert.equal(Object.hasOwn(migrated.goal!.observedUsage, "consecutiveFailures"), false);
+    // A retried mutation replays its migrated receipt.
+    const replay = createChatgptGoalStore(root.path).set(BINDING_A, set);
+    assert.equal(replay.revision, revision);
+    assert.equal(Object.hasOwn(replay, "verificationStatus"), false);
+    assert.equal(Object.hasOwn(replay, "missingChecks"), false);
+    // The migrated record is written back in the current form on its next change.
+    createChatgptGoalStore(root.path).update(
+        BINDING_A,
+        chatgptGoalUpdateInputSchema.parse({ expectedRevision: revision, idempotencyKey: "post-migration-0001", progressSummary: "Migrated" })
     );
-    assert.equal(updated.status, "updated");
-    assert.equal(store.get(BINDING_A).goal?.status, "completion_requested");
-    assert.deepEqual(updated.unavailableChecks, ["typecheck"]);
-    assert.deepEqual(updated.pendingChecks, ["test"]);
-    assert.deepEqual(updated.missingChecks, []);
+    const rewritten = readFileSync(file, "utf8");
+    for (const legacyField of ["requiredChecks", "verifiedChecks", "verificationPlanChangedAt", "consecutiveFailures", "verificationStatus", "completion_requested"]) {
+        assert.equal(rewritten.includes(legacyField), false, legacyField);
+    }
 });

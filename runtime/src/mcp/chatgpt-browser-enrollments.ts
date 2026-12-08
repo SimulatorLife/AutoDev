@@ -37,7 +37,7 @@ import {
 import { z } from "zod";
 
 import { privateRead, privateWrite } from "../shared/private-service-files.ts";
-import { BROWSER_ENROLLMENT_CHALLENGE_PATTERN, chatgptGoalSetInputSchema, withGoalStoreWriteLock } from "./chatgpt-goals.ts";
+import { BROWSER_ENROLLMENT_CHALLENGE_PATTERN, chatgptGoalSetInputSchema, foldRequiredChecks, withGoalStoreWriteLock } from "./chatgpt-goals.ts";
 
 export const BROWSER_ENROLLMENT_CHALLENGE_TTL_MS = 10 * 60_000;
 /**
@@ -93,6 +93,26 @@ const activationSchema = z.strictObject({
     outcome: reasonSchema.nullable()
 });
 type GoalEnrollmentActivation = z.infer<typeof activationSchema>;
+
+/**
+A request held before goals dropped their fixed verification plan names its
+checks in `requiredChecks`; they become acceptance criteria, as they do for
+stored goals.
+*/
+function migrateHeldGoalRequests(file: Record<string, unknown>): Record<string, unknown> {
+    if (!Array.isArray(file.enrollments)) return file;
+    return {
+        ...file,
+        enrollments: file.enrollments.map((enrollment: unknown) => {
+            if (typeof enrollment !== "object" || enrollment === null) return enrollment;
+            const activation = (enrollment as { readonly activation?: unknown }).activation;
+            if (typeof activation !== "object" || activation === null) return enrollment;
+            const input = (activation as { readonly input?: unknown }).input;
+            if (typeof input !== "object" || input === null || Array.isArray(input)) return enrollment;
+            return { ...enrollment, activation: { ...activation, input: foldRequiredChecks(input as Record<string, unknown>) } };
+        })
+    };
+}
 
 /**
 The authenticated conversation and validated request a `/goal` enrollment holds.
@@ -352,7 +372,7 @@ export function createBrowserEnrollmentStore(directory: string, options: Browser
 
         const version = (parsed as { readonly version?: unknown }).version;
         if (version === 2) {
-            const current = fileSchema.safeParse(parsed);
+            const current = fileSchema.safeParse(migrateHeldGoalRequests(parsed as Record<string, unknown>));
             if (!current.success) throw invalidStore("has an invalid version 2 record", current.error);
             return current.data.enrollments;
         }

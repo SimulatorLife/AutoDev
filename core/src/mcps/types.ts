@@ -277,15 +277,24 @@ export interface ChatgptConversationVerificationResponse {
     readonly prompt: string;
 }
 
-export type ChatgptGoalStatusView = "open" | "paused" | "blocked" | "completion_requested" | "completed" | "cancelled";
+export type ChatgptGoalStatusView = "open" | "paused" | "blocked" | "completed" | "cancelled";
 
-export type ChatgptGoalVerificationStatusView = "verified" | "failed" | "stale" | "unverified";
+export type ChatgptGoalCheckSourceView = "gateway_command" | "gateway_xacpx_validator";
 
-export interface ChatgptGoalVerifiedCheckView {
+export type ChatgptGoalCheckOutcomeView = "passed" | "failed" | "pending" | "interrupted" | "unavailable" | "unknown" | "blocked";
+
+/**
+One execution the gateway itself observed for a goal (never an agent assertion).
+*/
+export interface ChatgptGoalObservedCheckView {
     readonly id: string;
-    readonly source: "gateway_command" | "gateway_xacpx_validator";
+    readonly source: ChatgptGoalCheckSourceView;
     readonly name: string;
-    readonly outcome: "passed" | "failed" | "pending" | "interrupted" | "unavailable" | "unknown" | "blocked";
+    /**
+  The normalized selection the run covered; absent for a whole-workspace run.
+  */
+    readonly scope?: string | undefined;
+    readonly outcome: ChatgptGoalCheckOutcomeView;
     readonly observedAt: string;
     readonly startedAt?: string | undefined;
     /**
@@ -297,6 +306,49 @@ export interface ChatgptGoalVerifiedCheckView {
     readonly detail?: string | undefined;
 }
 
+export interface ChatgptGoalObservationReferenceView {
+    readonly id: string;
+    readonly source: ChatgptGoalCheckSourceView;
+    readonly name: string;
+    readonly scope?: string | undefined;
+    readonly outcome: ChatgptGoalCheckOutcomeView;
+    readonly freshness: "fresh" | "stale" | "unverified";
+    readonly executionId?: string | undefined;
+}
+
+/**
+The latest observation of each distinct check: passes, unsettled runs, and
+outstanding results completion must explain.
+*/
+export interface ChatgptGoalEvidenceView {
+    readonly passed: readonly ChatgptGoalObservationReferenceView[];
+    readonly pending: readonly ChatgptGoalObservationReferenceView[];
+    readonly outstanding: readonly ChatgptGoalObservationReferenceView[];
+}
+
+/**
+A completed goal's record: the agent's assessment of each criterion, marked
+`observed` when backed by gateway observations and `asserted` otherwise.
+*/
+export interface ChatgptGoalCompletionView {
+    readonly recordedAt: string;
+    readonly summary: string;
+    readonly criteria: readonly {
+        readonly criterion: string;
+        readonly origin: "user" | "agent";
+        readonly status: "met" | "not_applicable";
+        readonly evidence: string;
+        readonly basis: "observed" | "asserted";
+        readonly observations: readonly ChatgptGoalObservationReferenceView[];
+    }[];
+    readonly failures: readonly {
+        readonly observation: ChatgptGoalObservationReferenceView;
+        readonly explanation: string;
+    }[];
+    readonly limitations: readonly string[];
+    readonly observations: ChatgptGoalEvidenceView;
+}
+
 export interface ChatgptGoalCheckpointView {
     readonly revision: number;
     readonly recordedAt: string;
@@ -304,7 +356,7 @@ export interface ChatgptGoalCheckpointView {
     readonly progressPercent: number;
     readonly progressSummary: string;
     readonly remainingWorkCount: number;
-    readonly verifiedCheckCount: number;
+    readonly passedCheckCount: number;
     readonly fingerprint: string;
 }
 
@@ -421,25 +473,14 @@ export interface ChatgptGoalOperatorView {
     readonly description: string;
     readonly status: ChatgptGoalStatusView;
     readonly acceptanceCriteria: readonly string[];
+    readonly userRequirements: readonly string[];
     readonly remainingWork: readonly string[];
-    readonly requiredChecks: readonly string[];
     readonly progressPercent: number;
     readonly progressSummary: string;
     readonly reportedEvidence: readonly string[];
-    readonly verifiedChecks: readonly ChatgptGoalVerifiedCheckView[];
-    readonly verification: {
-        readonly status: ChatgptGoalVerificationStatusView;
-        readonly passedChecks: readonly string[];
-        readonly failedChecks: readonly string[];
-        readonly staleChecks: readonly string[];
-        readonly pendingChecks: readonly string[];
-        readonly interruptedChecks: readonly string[];
-        readonly unavailableChecks: readonly string[];
-        readonly unknownChecks: readonly string[];
-        readonly blockedChecks: readonly string[];
-        readonly missingChecks: readonly string[];
-        readonly remediatedValidatorFailures: readonly string[];
-    };
+    readonly observedChecks: readonly ChatgptGoalObservedCheckView[];
+    readonly evidence: ChatgptGoalEvidenceView;
+    readonly completion: ChatgptGoalCompletionView | null;
     readonly checkpoints: readonly ChatgptGoalCheckpointView[];
     readonly commandsRecovery: "idle" | "busy" | "unavailable" | null;
     readonly clearBlockedReason: string | null;
@@ -481,7 +522,6 @@ export interface ChatgptGoalOperatorView {
     readonly observedUsage: {
         readonly continuationsDispatched: number;
         readonly consecutiveNoProgress: number;
-        readonly consecutiveFailures: number;
         readonly activeElapsedMs: number;
         readonly lastResumedAt: string | null;
         readonly lastDispatchAt: string | null;
