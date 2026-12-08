@@ -162,8 +162,16 @@ const openTurnSpans = new Map<string, OpenTurnSpans>();
 /**
 Open one logical request and its single provider attempt for a turn. A
 pinned session serves a turn on exactly one provider/model, so the turn is
-one logical request with one physical attempt; the requested model stays
-unknown because the role, not a model selector, chose the provider.
+one logical request with one physical attempt.
+
+The requested model is the model the routing policy allocated to the
+session, and the producer knows it: the session is pinned to it, and the
+attempt asks the provider for exactly that model. Leaving it off the
+logical request left the model dimension empty everywhere it is read -- the
+model filter offered no values and the requested-model breakdown counted
+nothing -- while the same model was published on the attempt. The served
+model stays a separate fact: it is what the provider reports back, and it is
+not inferred from the request.
 */
 function startTurnSpans(event: XacpxTurnEvent): void {
     const context = {
@@ -176,12 +184,18 @@ function startTurnSpans(event: XacpxTurnEvent): void {
         requestId: null,
         providerRole: event.role === "orchestrator" ? "orchestrator" : "subagent",
         subject: "turn",
-        requestedModel: null
+        requestedModel: event.model
     });
     const attempt = startAttemptSpan({
         ...context,
         provider: event.provider,
         model: event.model,
+        // The attempt asks the provider for exactly the model the session was
+        // pinned to, so the requested model is the same fact on both spans.
+        // It is published on the attempt as well because the dashboard's
+        // "Requested model" filter is a span-scope filter: it has to be on
+        // the attempt span to filter the attempt widgets.
+        requestedModel: event.model,
         selection: "pinned",
         attemptNumber: 1,
         parent: logical
