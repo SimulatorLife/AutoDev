@@ -1754,7 +1754,8 @@ export async function fetchSessionDiagnostics(
     return {
         kind: INVALID_RESPONSE_KIND,
         code: "autodev_control_api_invalid_diagnostics_response",
-        message: "AutoDev Control API returned an incompatible session diagnostics response; the Console requires the v1 diagnostics contract."
+        message:
+            "AutoDev Control API returned an incompatible session diagnostics response; the Console and the Runtime must publish the same diagnostics contract."
     };
 }
 

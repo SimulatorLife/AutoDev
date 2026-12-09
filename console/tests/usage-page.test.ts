@@ -390,6 +390,40 @@ test("a session id in the top bar scopes the whole page to that session", async 
     }
 });
 
+test("the session page does not narrate how the typed id matched", async (t) => {
+    const restore = withUsageConfig();
+    const restoreControl = withControlApiConfig();
+    try {
+        t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+            const url = String(input);
+            if (url.startsWith("http://control.test/control/diagnostics/sessions/")) {
+                return Response.json(diagnosticsReport);
+            }
+            if (url === "http://openlit.test/api/autodev/usage/session") {
+                const body = JSON.parse(String(init?.body)) as { limit: number };
+                return Response.json({ ...sessionUsageResponse, limit: body.limit });
+            }
+            throw new Error(`Unexpected Usage request: ${url}`);
+        });
+
+        const markup = renderToStaticMarkup(
+            await UsagePage({
+                searchParams: Promise.resolve({ range: "24H", sessionId })
+            })
+        );
+
+        // The page names the session it is about.
+        assert.match(markup, new RegExp(`value="${sessionId}"`));
+        // It does not explain how that id was matched, in any wording.
+        assert.doesNotMatch(markup, /Matched an observed exact internal session ID/u);
+        assert.doesNotMatch(markup, /Matched by/u);
+        assert.doesNotMatch(markup, /Resolved from/u);
+    } finally {
+        restoreControl();
+        restore();
+    }
+});
+
 test("a session id that matched nothing shows a blank page instead of zeroed metrics", async (t) => {
     const restore = withUsageConfig();
     const restoreControl = withControlApiConfig();

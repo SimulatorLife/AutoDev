@@ -1197,26 +1197,15 @@ async function renderSessionScopedPage(
     return React.createElement(UsageView, {
         selection: resolvedState.selection,
         sessionScope,
-        sessionView: React.createElement(
-            React.Fragment,
-            null,
-            resolvedState.chatgptReference?.kind === "conversation"
-                ? React.createElement(
-                      "p",
-                      { className: "text-sm text-fg-muted", role: "status", "data-chatgpt-alias": "exact" },
-                      "Matched an observed exact internal session ID."
-                  )
-                : null,
-            React.createElement(SessionDiagnosticsView, {
-                state: viewState,
-                report,
-                diagnosticsFailure: diagnosticsFailureValue,
-                spans: spansEvidence,
-                spansFailure: spansFailureValue,
-                childUsage,
-                spanHrefFor
-            })
-        ),
+        sessionView: React.createElement(SessionDiagnosticsView, {
+            state: viewState,
+            report,
+            diagnosticsFailure: diagnosticsFailureValue,
+            spans: spansEvidence,
+            spansFailure: spansFailureValue,
+            childUsage,
+            spanHrefFor
+        }),
         ...(traceResult !== undefined && {
             traceLookup: usageTraceLookup(traceResult)
         })

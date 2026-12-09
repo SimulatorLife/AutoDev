@@ -725,6 +725,7 @@ test("a page states its subject once and never narrates the search that reached 
         const source = readFileSync(file, "utf8");
         assert.doesNotMatch(source, /Matched by/u, `${file} must not narrate how a looked-up id was resolved`);
         assert.doesNotMatch(source, /Resolved from/u, `${file} must not repeat the id the operator typed`);
+        assert.doesNotMatch(source, /Matched an observed exact internal session ID/u, `${file} must not narrate how a looked-up id was resolved`);
     }
 });
 
