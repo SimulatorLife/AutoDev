@@ -7,6 +7,7 @@ import { InMemorySpanExporter } from "@opentelemetry/sdk-trace";
 import { GOAL_CONTINUE_BRIDGE_TOOL, GOAL_CONTINUE_TOOL } from "../src/mcp/chatgpt-goal-ui.ts";
 import {
     configureCommandExecutionTelemetry,
+    configureExternalMcpTelemetry,
     getFinishedSpans,
     recordCommandCleanupOutcome,
     recordCommandDenial,
@@ -26,9 +27,19 @@ class CollectingMetricReader extends MetricReader {
 
 const exporter = new InMemorySpanExporter();
 
+/**
+The shared MCP gateway is the producer of the `tools/call` observation, so
+a test that records one declares the gateway first. A process that declares
+no producer exports nothing.
+*/
+function declareGatewayProducer(): void {
+    configureExternalMcpTelemetry("pooled", "http://127.0.0.1:4318/v1/traces", {});
+}
+
 test.before(async () => {
     await shutdownTelemetryForTest();
     setTestExporter(exporter);
+    declareGatewayProducer();
 });
 
 test.afterEach(() => resetTelemetryForTest());
@@ -179,6 +190,7 @@ test("MCP and Commands metrics record bounded counts, duration, active work, den
     const metricReader = new CollectingMetricReader();
     setTestExporter(exporter);
     setTestMetricReader(metricReader);
+    declareGatewayProducer();
     try {
         await recordToolCallSpan("read_text_file", async () => ({ status: "ok" }), undefined, {
             server: "filesystem",

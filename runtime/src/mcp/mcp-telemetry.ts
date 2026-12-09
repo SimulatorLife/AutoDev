@@ -1,13 +1,28 @@
 /**
-Source-owned OpenTelemetry instrumentation for the Codex tools MCP shim.
+Source-owned OpenTelemetry instrumentation for the AutoDev MCP producers.
 
-The shim is the producer that owns the `tools/call` operation: Claude
-sends a JSON-RPC `tools/call` request over stdio, this shim forwards the
-call to its owning bridge, and the bridge replies with Codex's tool
-output. Every `tools/call` therefore produces exactly one observation at
-this producer; no other layer sees the operation.
+Two producers share this module, and each one owns a different operation:
 
-The shim uses the official OpenTelemetry JS SDK and OTLP HTTP exporter.
+- The shared MCP gateway (`service.name=autodev-chatgpt-mcp`) owns the
+  `tools/call` operation. A role's MCP client sends a JSON-RPC
+  `tools/call` request, the gateway routes it to the owning backend, and
+  the backend's tool output comes back. Every `tools/call` therefore
+  produces exactly one observation at this producer; no other layer sees
+  the operation.
+- The Commands MCP (`service.name=autodev-commands-mcp`) owns approved
+  command execution and the refusals, schedules and cleanups around it.
+  Those spans are execution spans, not a second `tools/call` observation.
+
+A producer is declared by its owner before the first observation: the
+gateway through `configureExternalMcpTelemetry`, the Commands MCP through
+`configureCommandExecutionTelemetry`. A process that declares neither
+exports nothing at all. That is deliberate: a producer identity that
+names an operation nobody performs is worse than an absent observation,
+because a consumer that filters on it reads the silence as "this never
+happened" when the truth is "nobody was watching".
+
+The instrumentation uses the official OpenTelemetry JS SDK and OTLP HTTP
+exporter.
 It never hand-builds OTLP, never duplicates telemetry from the router,
 never reads from or writes to the router's telemetry module, and never
 alters `/status` aggregation. The exporter's endpoint and headers
@@ -18,18 +33,13 @@ exported when a real `OTEL_EXPORTER_OTLP_ENDPOINT` (or `OTEL_EXPORTER_OTLP_TRACE
 is configured; without an endpoint the OTel API's no-op tracer remains
 in place and the call path is unchanged.
 
-Resource identity: the shim is a separate subprocess launched by
-Claude MCP config in runtime/src/providers/claude.ts. Its parent chain
-(router -> Claude CLI -> shim) is the only source for any per-turn
-`OTEL_RESOURCE_ATTRIBUTES`. This module reads the env-detected
-resource so per-turn `autodev.workspace` and `autodev.agent.role`
-inherited from the Claude CLI (@simulatorlife/autodev-runtime/telemetry/resource-context)
-still flow to the shim's spans; it then layers the shim's own
-`service.name=autodev-codex-tools-mcp` and `service.version` on top
-so the producer is identifiable regardless of the operator-set
-`OTEL_SERVICE_NAME`. Validated AutoDev context is only attached
-after `safeAutoDevWorkspaceKey` / `safeAutoDevelopmentAgentRole` accept the
-value, so the same privacy contract holds for inherited attributes.
+Resource identity: the producer's own `service.name` and `service.version`
+are layered on top of the env-detected resource (`OTEL_RESOURCE_ATTRIBUTES`,
+`OTEL_SERVICE_NAME`) so the producer is identifiable regardless of the
+operator-set `OTEL_SERVICE_NAME`. Validated AutoDev context is only
+attached after `safeAutoDevWorkspaceKey` / `safeAutoDevelopmentAgentRole`
+accept the value, so the same privacy contract holds for inherited
+attributes.
 
 Per-call correlation: a shared gateway serves many roles, workspaces and
 sessions from one process, so its resource cannot name them. The caller
@@ -40,7 +50,7 @@ metric dimensions, and only after the same `safeAutoDev*` validation the
 router applies. A value that is absent or fails validation is left off the
 span -- Not observed -- rather than replaced by a placeholder.
 
-Privacy contract (mirrors docs/observability-target-state.md):
+Privacy contract (mirrors docs/autodev-console-target-state.md):
 - Tool names are bounded and appear only on this MCP operation span;
   arguments, results, prompts, request IDs, conversation IDs, raw
   workspace paths and JSON-RPC ids are never attached. The only session
@@ -50,8 +60,8 @@ Privacy contract (mirrors docs/observability-target-state.md):
 - If tracer setup or export fails, the MCP callback still runs exactly
   once and its result remains authoritative.
 
-Semantic conventions: this shim handles the MCP server-side operation,
-so the span kind is SERVER. MCP/GenAI attribute strings are pinned to
+Semantic conventions: the MCP producers handle the MCP server-side
+operation, so the span kind is SERVER. MCP/GenAI attribute strings are pinned to
 open-telemetry/semantic-conventions-genai at
 MCP_SEMCONV_GENAI_REVISION. That mapping is Development-only and has no
 tagged release; tests lock the revision and attributes so a convention
@@ -114,13 +124,49 @@ export const MCP_SEMCONV_GENAI_REVISION = "bcc7f9c2856fa7f4feb753f54d4ebba9455cc
 const MCP_METHOD_NAME_VALUE_TOOLS_CALL = "tools/call" as const;
 const MCP_OPERATION_NAME_EXECUTE_TOOL = "execute_tool" as const;
 
-const TRACER_NAME = "autodev.codex-tools-mcp";
-const TRACER_VERSION = "1.0.0";
-const SERVICE_NAME = "autodev-codex-tools-mcp";
+/**
+The identity one MCP producer exports under.
+
+`serviceName` is what a telemetry consumer filters on; `scopeName` is the
+instrumentation scope the SDK registers. Both are declared by the owner of
+the operation, because the producer is the only thing that knows which
+operation it is.
+*/
+interface McpTelemetryProducer {
+    readonly serviceName: string;
+    readonly scopeName: string;
+}
+
+/**
+The shared MCP gateway: the owner of the `tools/call` observation.
+*/
+const GATEWAY_PRODUCER: McpTelemetryProducer = {
+    serviceName: "autodev-chatgpt-mcp",
+    scopeName: "autodev.chatgpt-mcp"
+};
+
+/**
+The Commands MCP: the owner of the approved command execution observation.
+*/
+const COMMANDS_PRODUCER: McpTelemetryProducer = {
+    serviceName: "autodev-commands-mcp",
+    scopeName: "autodev.commands-mcp"
+};
+
+const INSTRUMENTATION_VERSION = "1.0.0";
+/**
+The scope a process carries before it declares a producer. It names no
+operation: a process that never declares one exports nothing.
+*/
+const UNCONFIGURED_SCOPE_NAME = "autodev.mcp";
 const externalTelemetryState: { value: { server: string; endpoint: string; headers: Record<string, string> } | undefined } = { value: undefined };
 
 /**
-Reuse the same MCP span contract in the externally scoped tool filter.
+Declare the shared MCP gateway as the producer of the `tools/call`
+observation, and the endpoint its spans are exported to.
+
+`server` is the server name the gateway falls back to when a call carried
+no verified server attribution; the gateway names the real server per call.
 */
 export function configureExternalMcpTelemetry(server: string, endpoint: string, headers: Record<string, string>): void {
     if (commandExecutionContextState.value || state.initialized) {
@@ -163,7 +209,7 @@ export type CommandDenialReason = "authorization_revoked" | "invalid_arguments" 
 
 export type CommandCleanupOutcome = "verified" | "uncertain";
 
-interface ShimTelemetryState {
+interface McpTelemetryState {
     tracer: Tracer;
     provider: TracerProvider | null;
     meterProvider: MeterProvider | null;
@@ -175,8 +221,8 @@ interface ShimTelemetryState {
     testMetricReader: MetricReader | null;
 }
 
-const state: ShimTelemetryState = {
-    tracer: trace.getTracer(TRACER_NAME, TRACER_VERSION),
+const state: McpTelemetryState = {
+    tracer: trace.getTracer(UNCONFIGURED_SCOPE_NAME, INSTRUMENTATION_VERSION),
     provider: null,
     meterProvider: null,
     instruments: null,
@@ -265,22 +311,34 @@ function createOtlpMetricReader(): MetricReader | null {
 }
 
 /**
-Build the resource the shim attaches to its spans: an explicit shim
+The producer this process exports under, or null when the process declared
+none.
+
+A process that declared no producer exports nothing: the caller owns the
+operation, and only the caller knows which one it is.
+*/
+function declaredProducer(): McpTelemetryProducer | null {
+    if (commandExecutionContextState.value) return COMMANDS_PRODUCER;
+    if (externalTelemetryState.value) return GATEWAY_PRODUCER;
+    return null;
+}
+
+/**
+Build the resource the producer attaches to its spans: an explicit producer
 `service.name` and `service.version`, merged with the env-detected
-attributes (`OTEL_RESOURCE_ATTRIBUTES`, `OTEL_SERVICE_NAME`) that the
-Claude CLI passes down to this MCP server subprocess. AutoDev context
-is validated through `safeAutoDevWorkspaceKey` / `safeAutoDevelopmentAgentRole`
-before it can become telemetry; missing or unsafe values are dropped.
+attributes (`OTEL_RESOURCE_ATTRIBUTES`, `OTEL_SERVICE_NAME`). AutoDev
+context is validated through `safeAutoDevWorkspaceKey` /
+`safeAutoDevelopmentAgentRole` before it can become telemetry; missing or
+unsafe values are dropped.
 
 The function is intentionally synchronous against the env detector
 (which is itself sync); no other async detector is enabled. This
 keeps `ensureOtelInitialized` synchronous and guarantees the SDK
 registration happens before any tool call.
 */
-function buildResource(): Resource {
-    // Start with the env-detected attributes so the parent's
-    // OTEL_RESOURCE_ATTRIBUTES (set by withAutoDevelopmentOtelResourceContext in
-    // runtime/src/providers/claude.ts) and OTEL_SERVICE_NAME reach the shim's
+function buildResource(producer: McpTelemetryProducer): Resource {
+    // Start with the env-detected attributes so an inherited
+    // OTEL_RESOURCE_ATTRIBUTES and OTEL_SERVICE_NAME reach the producer's
     // spans. Non-AutoDev attributes pass through verbatim; AutoDev
     // context is validated below.
     const environmentResource = detectResources({ detectors: [envDetector] });
@@ -288,10 +346,10 @@ function buildResource(): Resource {
     for (const [key, value] of Object.entries(environmentResource.attributes)) {
         if (typeof value === "string" && value.length > 0) merged[key] = value;
     }
-    // The shim's own producer identity always wins, so a misconfigured
+    // The producer's own identity always wins, so a misconfigured
     // OTEL_SERVICE_NAME=autodev-router cannot mislabel these spans.
-    merged[ATTR_SERVICE_NAME] = commandExecutionContextState.value ? "autodev-commands-mcp" : externalTelemetryState.value ? "autodev-chatgpt-mcp" : SERVICE_NAME;
-    merged[ATTR_SERVICE_VERSION] = TRACER_VERSION;
+    merged[ATTR_SERVICE_NAME] = producer.serviceName;
+    merged[ATTR_SERVICE_VERSION] = INSTRUMENTATION_VERSION;
     const workspace = safeAutoDevWorkspaceKey(commandExecutionContextState.value ? commandExecutionContextState.value.workspace : merged[ATTR_AUTODEV_WORKSPACE]);
     if (workspace) merged[ATTR_AUTODEV_WORKSPACE] = workspace;
     else delete merged[ATTR_AUTODEV_WORKSPACE];
@@ -312,8 +370,8 @@ function safeTrim(value: unknown): string | null {
 
 function logTelemetryError(message: string): void {
     try {
-        const producer = commandExecutionContextState.value ? "autodev-commands" : "autodev-codex-tools";
-        process.stderr.write(`[${producer}-telemetry] ${message}\n`);
+        const producer = declaredProducer();
+        process.stderr.write(`[${producer ? producer.scopeName : "autodev.mcp"}-telemetry] ${message}\n`);
     } catch {
         /*
     ignore
@@ -323,16 +381,23 @@ function logTelemetryError(message: string): void {
 
 /**
 Initialize the official OpenTelemetry SDK synchronously and exactly
-once. With no configured endpoint and no test exporter, the API's
-no-op tracer remains in place. Exporter initialization is non-blocking
-with respect to MCP traffic; BatchSpanProcessor sends spans
+once. With no declared producer, no configured endpoint and no test
+exporter, the API's no-op tracer remains in place. Exporter initialization
+is non-blocking with respect to MCP traffic; BatchSpanProcessor sends spans
 asynchronously.
 */
 export function ensureOtelInitialized(): Tracer {
     if (state.initialized) return state.tracer;
     state.initialized = true;
-    const scopeName = commandExecutionContextState.value ? "autodev.commands-mcp" : externalTelemetryState.value ? "autodev.chatgpt-mcp" : TRACER_NAME;
-    const resource = buildResource();
+    const producer = declaredProducer();
+    if (producer === null) {
+        // The process declared no producer, so it owns no operation to
+        // observe. Nothing is exported: an observation nobody can attribute
+        // to a real operation is not evidence of anything.
+        return state.tracer;
+    }
+    const scopeName = producer.scopeName;
+    const resource = buildResource(producer);
     try {
         const built = buildOtlpSpanProcessors({
             endpoint: externalTelemetryState.value?.endpoint ?? readOtlpTraceEndpoint(),
@@ -348,7 +413,7 @@ export function ensureOtelInitialized(): Tracer {
                 spanProcessors
             });
             state.provider = provider;
-            state.tracer = trace.getTracer(scopeName, TRACER_VERSION);
+            state.tracer = trace.getTracer(scopeName, INSTRUMENTATION_VERSION);
         }
     } catch {
         state.provider = null;
@@ -365,7 +430,7 @@ export function ensureOtelInitialized(): Tracer {
             const meterProvider = new MeterProvider({ resource, readers });
             state.meterProvider = meterProvider;
             metrics.setGlobalMeterProvider(meterProvider);
-            state.instruments = createMcpMetricInstruments(meterProvider.getMeter(scopeName, TRACER_VERSION));
+            state.instruments = createMcpMetricInstruments(meterProvider.getMeter(scopeName, INSTRUMENTATION_VERSION));
         }
     } catch {
         state.meterProvider = null;
@@ -401,7 +466,7 @@ its contents between cases rather than replacing the global SDK.
 */
 export function setTestExporter(exporter: SpanExporter | null): void {
     if (state.initialized && state.testExporter !== exporter) {
-        throw new Error("The codex-tools-shim telemetry test exporter must be set before the first span.");
+        throw new Error("The MCP telemetry test exporter must be set before the first span.");
     }
     state.testExporter = exporter;
 }
@@ -486,7 +551,7 @@ export async function shutdownTelemetryForTest(): Promise<void> {
     state.provider = null;
     state.meterProvider = null;
     state.instruments = null;
-    state.tracer = trace.getTracer(TRACER_NAME, TRACER_VERSION);
+    state.tracer = trace.getTracer(UNCONFIGURED_SCOPE_NAME, INSTRUMENTATION_VERSION);
     state.otlpExporterInstalled = false;
     state.otlpMetricExporterInstalled = false;
     state.initialized = false;
