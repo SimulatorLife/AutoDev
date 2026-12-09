@@ -40,6 +40,7 @@ import { chipList } from "../../components/tables/Chips.ts";
 import { DataTable, type DataTableFeatures, type DataTableProperties } from "../../components/tables/DataTable.ts";
 import { liveSessionColumns, redactedSessionLabel, type UsageActiveSessionIdentity } from "../../components/tables/live-session-columns.ts";
 import { TraceStatus } from "../../components/traces/TraceStatus.ts";
+import { DiffCounts, type DiffTone } from "../../components/ui/DiffCounts.ts";
 import { formatDurationMs, formatSpanDuration } from "../../components/ui/duration.ts";
 import { FIELD_GROUP_CLASS, TEXT_CONTROL_CLASS } from "../../components/ui/field-classes.ts";
 import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
@@ -1090,6 +1091,38 @@ function renderAgentLaunchMetrics(metrics: UsageAgentLaunchMetrics): React.JSX.E
     );
 }
 
+/**
+The line totals, in the colours a diff's lines are read in.
+
+Git's numstat reports both halves of a diff or neither, so a window with a
+partial diff has no line measurement at all. That is shown as the label it is
+rather than as a coloured zero, which would read as "no lines were added".
+*/
+function renderGitLineCounts(metrics: UsageGitChangeMetrics): React.ReactNode {
+    if (metrics.linesAdded === null || metrics.linesRemoved === null) {
+        return `${formatCount(metrics.linesAdded)} / ${formatCount(metrics.linesRemoved)}`;
+    }
+    return React.createElement(DiffCounts, {
+        parts: [
+            { value: metrics.linesAdded, tone: "added", label: "Added lines" },
+            { value: metrics.linesRemoved, tone: "removed", label: "Removed lines" }
+        ],
+        separator: " / "
+    });
+}
+
+/**
+One file count, in the colour its direction wears.
+*/
+function renderGitFileCount(value: number | null, tone: DiffTone, label: string): React.ReactNode {
+    if (value === null) return NOT_OBSERVED_LABEL;
+    return React.createElement(DiffCounts, { parts: [{ value, tone, label }] });
+}
+
+/**
+The git change cards, with every count that carries a direction in the colour
+that direction wears.
+*/
 function renderGitChangeSummaryCards(metrics: UsageGitChangeMetrics): React.JSX.Element {
     return React.createElement(
         StatGrid,
@@ -1106,17 +1139,17 @@ function renderGitChangeSummaryCards(metrics: UsageGitChangeMetrics): React.JSX.
         }),
         React.createElement(StatCard, {
             title: "Lines Added / Removed",
-            value: `${formatCount(metrics.linesAdded)} / ${formatCount(metrics.linesRemoved)}`,
+            value: renderGitLineCounts(metrics),
             subtitle: "Git numstat; unavailable when any diff is partial"
         }),
         React.createElement(StatCard, {
             title: "Files Added",
-            value: formatCount(metrics.filesAdded),
+            value: renderGitFileCount(metrics.filesAdded, "added", "Added files"),
             subtitle: "Subset of files changed"
         }),
         React.createElement(StatCard, {
             title: "Files Deleted",
-            value: formatCount(metrics.filesDeleted),
+            value: renderGitFileCount(metrics.filesDeleted, "removed", "Deleted files"),
             subtitle: "Subset of files changed"
         }),
         React.createElement(StatCard, {
@@ -1444,7 +1477,14 @@ interface UsageMcpServerRow {
     readonly usedByRoles: readonly string[] | null;
     readonly enabled: boolean | null;
     readonly usageState:
-        "used" | "used-with-errors" | "no-calls-observed" | "disabled" | "not-exposed" | "observed-unconfigured" | "stale" | typeof MCP_USAGE_NOT_OBSERVED;
+        | "used"
+        | "used-with-errors"
+        | "no-calls-observed"
+        | "disabled"
+        | "not-exposed"
+        | "observed-unconfigured"
+        | "stale"
+        | typeof MCP_USAGE_NOT_OBSERVED;
     /**
     The calls the durable telemetry observed in the selected range, or
     null when the durable source did not answer for this server.
@@ -1492,10 +1532,7 @@ A server missing from a complete breakdown made no calls. A server
 missing from a truncated one is simply not reported, and calling that a
 measured zero would report a number the source never measured.
 */
-function durableCallsFor(
-    evidence: UsageMcpDurableEvidence,
-    server: string
-): { readonly calls: number | null; readonly roles: readonly string[] } {
+function durableCallsFor(evidence: UsageMcpDurableEvidence, server: string): { readonly calls: number | null; readonly roles: readonly string[] } {
     if (evidence.callsByServer === null) return { calls: null, roles: [] };
     const roles = new Set<string>();
     let calls = 0;

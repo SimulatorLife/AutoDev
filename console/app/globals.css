@@ -42,6 +42,23 @@
   --color-error: #fecdd3;
   --color-neutral: var(--color-fg-secondary);
 
+  /*
+   * The diff vocabulary: the direction a change carries, read the way a diff is
+   * read.
+   *
+   * These are their own tokens rather than the status palette. A removed line
+   * is not an error and an added one is not a success, so borrowing the status
+   * colours would say something the diff does not mean -- and it would say it
+   * badly, because the status palette is deliberately pale: its error is a
+   * soft pink that reads as near-white text, not as the red a diff is read in.
+   * These are the diff's colours, and the sign in the text carries the meaning
+   * for anyone who cannot see them.
+   */
+  --color-diff-added: #34d399;
+  --color-diff-removed: #f87171;
+  --color-diff-modified: #fbbf24;
+  --color-diff-renamed: #60a5fa;
+
   /* Chart series (categorical/data-visualization palette) */
   --color-chart-1: #e4e4e7;
   --color-chart-2: #2dd4bf;

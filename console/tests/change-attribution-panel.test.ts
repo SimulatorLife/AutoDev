@@ -140,6 +140,19 @@ test("ChangeAttributionPanel renders partial line semantics, lineage breakdown, 
     assert.match(markup, /endDate=2026-12-08/u);
 });
 
+test("the file breakdown and the line totals are read in the colours a diff is read in", () => {
+    const markup = renderToStaticMarkup(React.createElement(ChangeAttributionPanel, { report: sampleReport() }));
+
+    // The breakdown card: one added, one modified, none deleted, none renamed.
+    assert.match(markup, /<span class="text-diff-added" title="Added files">\+1<\/span>/u);
+    assert.match(markup, /<span class="text-diff-modified" title="Modified files">~1<\/span>/u);
+    assert.match(markup, /<span class="text-diff-removed" title="Deleted files">-0<\/span>/u);
+    assert.match(markup, /<span class="text-diff-renamed" title="Renamed files">R0<\/span>/u);
+    // The direct scope's measured lines: twelve added, three removed.
+    assert.match(markup, /<span class="text-diff-added" title="Added lines">\+12<\/span>/u);
+    assert.match(markup, /<span class="text-diff-removed" title="Removed lines">-3<\/span>/u);
+});
+
 test("ChangeAttributionPanel renders explicit unavailable and zero-activity states", () => {
     const unavailable = renderToStaticMarkup(
         React.createElement(ChangeAttributionPanel, {

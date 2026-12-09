@@ -209,6 +209,9 @@ test("Usage renders Git output without double-counting file subsets or hiding pa
     assert.match(markup, /Commits by workspace/u);
     assert.match(markup, /Commits by provider/u);
     assert.match(markup, /Commits by agent role/u);
+    // The file counts carry their direction in the colour that direction wears.
+    assert.match(markup, /<span class="text-diff-added" title="Added files">\+2<\/span>/u);
+    assert.match(markup, /<span class="text-diff-removed" title="Deleted files">-1<\/span>/u);
 });
 
 test("Usage shows the cached share of the prompt, and leaves it unobserved when no cache read was reported", () => {

@@ -26,6 +26,7 @@ import { StatGrid } from "../../components/panels/DetailGrid.ts";
 import { NOT_OBSERVED_LABEL } from "../../components/status/StatusBadge.ts";
 import { Tag } from "../../components/status/Tag.ts";
 import { DataTable, type DataTableFeatures } from "../../components/tables/DataTable.ts";
+import { DiffCounts } from "../../components/ui/DiffCounts.ts";
 import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
 import { ACTION_LINK_CLASS, MUTED_BODY_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
 
@@ -48,10 +49,19 @@ function formatCount(value: number): string {
     return COUNT_FORMATTER.format(value);
 }
 
-function formatLineTotals(counts: ChangeAttributionScopeCounts): { readonly value: string; readonly detail: string } {
+/**
+The line totals, in the colours a diff's lines are read in.
+*/
+function formatLineTotals(counts: ChangeAttributionScopeCounts): { readonly value: React.ReactNode; readonly detail: string } {
     if (counts.lineMeasurementStatus === "complete" && counts.linesAdded !== null && counts.linesRemoved !== null) {
         return {
-            value: `+${formatCount(counts.linesAdded)} / -${formatCount(counts.linesRemoved)}`,
+            value: React.createElement(DiffCounts, {
+                parts: [
+                    { value: counts.linesAdded, tone: "added", label: "Added lines" },
+                    { value: counts.linesRemoved, tone: "removed", label: "Removed lines" }
+                ],
+                separator: " / "
+            }),
             detail: "Complete text line measurement"
         };
     }
@@ -73,9 +83,15 @@ function formatLineTotals(counts: ChangeAttributionScopeCounts): { readonly valu
     };
 }
 
-function formatItemLines(item: ChangeAttributionEvidenceItem): string {
+function formatItemLines(item: ChangeAttributionEvidenceItem): React.ReactNode {
     if (item.lineStatus === "measured" && item.linesAdded !== null && item.linesRemoved !== null) {
-        return `+${formatCount(item.linesAdded)} / -${formatCount(item.linesRemoved)}`;
+        return React.createElement(DiffCounts, {
+            parts: [
+                { value: item.linesAdded, tone: "added", label: "Added lines" },
+                { value: item.linesRemoved, tone: "removed", label: "Removed lines" }
+            ],
+            separator: " / "
+        });
     }
     if (item.lineStatus === "binary") return "Binary";
     return "Unavailable";
@@ -102,7 +118,7 @@ function renderScopeSummaryRow(label: string, counts: ChangeAttributionScopeCoun
         React.createElement("span", null, commitsText),
         React.createElement("span", null, filesText),
         React.createElement("span", null, eventsText),
-        React.createElement("span", null, `Lines: ${lines.value}`),
+        React.createElement("span", null, "Lines: ", lines.value),
         React.createElement("span", null, commitSplitText)
     );
     return React.createElement(
@@ -218,7 +234,14 @@ function renderStatCards(totals: ChangeAttributionScopeCounts): React.JSX.Elemen
     const lineSummary = formatLineTotals(totals);
     const commitsSubtitle =
         totals.partialCommits > 0 ? `${formatCount(totals.partialCommits)} partial commit diffs` : "Distinct commit objects created";
-    const breakdownValue = `+${formatCount(totals.filesAdded)} ~${formatCount(totals.filesModified)} -${formatCount(totals.filesDeleted)} R${formatCount(totals.filesRenamed)}`;
+    const breakdownValue = React.createElement(DiffCounts, {
+        parts: [
+            { value: totals.filesAdded, tone: "added", label: "Added files" },
+            { value: totals.filesModified, tone: "modified", label: "Modified files" },
+            { value: totals.filesDeleted, tone: "removed", label: "Deleted files" },
+            { value: totals.filesRenamed, tone: "renamed", label: "Renamed files" }
+        ]
+    });
     const committedValue = `${formatCount(totals.committedFilesChanged)} / ${formatCount(totals.uncommittedFilesTouched)}`;
 
     const commitsCard = React.createElement(StatCard, {

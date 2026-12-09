@@ -5,7 +5,16 @@ import { MUTED_BODY_CLASS, SECTION_LABEL_CLASS } from "../ui/text-classes.ts";
 
 export interface StatCardProperties {
     readonly title: string;
-    readonly value: string | number;
+    /**
+  The card's measurement.
+
+  A composed measurement -- a count whose parts carry their own meaning, such
+  as a diff's added and removed totals -- is a node rather than a string, so
+  the card does not have to flatten it into text that loses what each part
+  meant. A string value is still compared against the not-observed label, so
+  the meta treatment for an absent measurement is unchanged.
+  */
+    readonly value: React.ReactNode;
     readonly subtitle?: React.ReactNode;
     readonly trend?: {
         readonly value: number;
@@ -30,8 +39,8 @@ measurement anywhere in this value? A composite counts as observed when any
 part is observed, including a measured `0`, so a genuinely half-observed card
 keeps the value scale rather than being understated.
 */
-function isUnobserved(value: string | number): boolean {
-    if (typeof value === "number") return false;
+function isUnobserved(value: React.ReactNode): boolean {
+    if (typeof value !== "string") return false;
     const parts = value
         .split("/")
         .map((part) => part.trim())
