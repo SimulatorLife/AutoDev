@@ -248,11 +248,11 @@ test("each opencli provider discovers its own site's models from the shared brid
             ]
         });
     };
-    assert.deepEqual(await discoverBridgeModels(opencliModelSource("opencli-gemini", {} as NodeJS.ProcessEnv), listing), [
+    assert.deepEqual((await discoverBridgeModels(opencliModelSource("opencli-gemini", {} as NodeJS.ProcessEnv), listing)).models, [
         { id: "opencli-gemini-3.1-pro", displayName: null },
         { id: "opencli-gemini-3.8-flash", displayName: null }
     ]);
-    assert.deepEqual(await discoverBridgeModels(opencliModelSource("opencli-chatgpt", {} as NodeJS.ProcessEnv), listing), [
+    assert.deepEqual((await discoverBridgeModels(opencliModelSource("opencli-chatgpt", {} as NodeJS.ProcessEnv), listing)).models, [
         { id: "opencli-chatgpt-advanced", displayName: null }
     ]);
     // Each provider asks for its own list, so one slow site does not hold

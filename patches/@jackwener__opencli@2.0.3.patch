@@ -44,7 +44,7 @@ index 4b294f1db04d234f44a88729727093c2ac44f413..288c992da8b97617f84d4cafcafee35a
        }
      ],
      "columns": [
-@@ -12172,16 +12194,23 @@
+@@ -12172,16 +12194,24 @@
          "required": false,
          "help": "Start a new chat first (true/false, default: false)"
        },
@@ -66,7 +66,8 @@ index 4b294f1db04d234f44a88729727093c2ac44f413..288c992da8b97617f84d4cafcafee35a
      "columns": [
 -      "response"
 +      "response",
-+      "url"
++      "url",
++      "models"
      ],
      "defaultFormat": "plain",
      "type": "js",
@@ -1337,7 +1338,7 @@ index 4ffdfc9788c16a912681b50ef3d564b4c3450d3e..1880ad65d9099ac84ae51794c23b6127
 +        { name: 'thinking', required: false, help: 'Thinking level: low, medium, high, standard or extended (omitted = leave unchanged)', default: null },
      ],
 -    columns: ['response'],
-+    columns: ['response', 'url'],
++    columns: ['response', 'url', 'models'],
      func: async (page, kwargs) => {
          const prompt = kwargs.prompt;
          const timeout = kwargs.timeout;
@@ -1426,7 +1427,7 @@ index 4ffdfc9788c16a912681b50ef3d564b4c3450d3e..1880ad65d9099ac84ae51794c23b6127
 +        if (conversation && geminiChatIdOf(url) !== conversation) {
 +            throw new CommandExecutionError(`Gemini answered in chat ${geminiChatIdOf(url) ?? 'none'}, not ${conversation}`);
 +        }
-+        return [{ response: `💬 ${response}`, url }];
++        return [{ response: `💬 ${response}`, url, models: discoveredModels?.map(entry => entry.model) }];
      },
  });
 diff --git a/clis/gemini/auth.js b/clis/gemini/auth.js
@@ -2602,13 +2603,15 @@ diff --git a/package.json b/package.json
 index 72854af4cfbce9c944f6ce6e999ac121b3811a47..28664afc2c27fed2fb934fc27d62762798bded28 100644
 --- a/package.json
 +++ b/package.json
-@@ -28,7 +28,12 @@
+@@ -28,7 +28,14 @@
      "./download/article-download": "./dist/src/download/article-download.js",
      "./download/media-download": "./dist/src/download/media-download.js",
      "./download/progress": "./dist/src/download/progress.js",
 -    "./pipeline": "./dist/src/pipeline/index.js"
 +    "./pipeline": "./dist/src/pipeline/index.js",
 +    "./browser/daemon-client": "./dist/src/browser/daemon-client.js",
++    "./browser/daemon-lifecycle": "./dist/src/browser/daemon-lifecycle.js",
++    "./browser/bridge-readiness": "./dist/src/browser/bridge-readiness.js",
 +    "./chatgpt": {
 +      "types": "./clis/chatgpt/utils.d.ts",
 +      "default": "./clis/chatgpt/utils.js"

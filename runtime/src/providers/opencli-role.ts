@@ -282,7 +282,7 @@ export function verifiedOpencliSettlement(
         : null;
 }
 
-function resolveOpencliServiceEndpoint(environment: NodeJS.ProcessEnv = process.env): { readonly baseUrl: string; readonly token: string } {
+export function resolveOpencliServiceEndpoint(environment: NodeJS.ProcessEnv = process.env): { readonly baseUrl: string; readonly token: string } {
     const token = environment[OPENCLI_ROUTER_AUTH_VARIABLE]?.trim();
     if (!token) {
         throw new OpencliRoleTurnRejected("OpenCLI Runtime service credential is missing; reconcile the installer.", "AUTH_REQUIRED", null);

@@ -19,6 +19,7 @@ import path from "node:path";
 import { type CHATGPT_GOAL_BROWSER_LIFECYCLES, isChatgptConversationDigest } from "@simulatorlife/autodev-core";
 import { z } from "zod";
 
+import { checkOpencliBrowserBridgeReadiness, type OpencliBrowserBridgeReadiness } from "../shared/opencli-bridge-readiness.ts";
 import { privateRead, privateWrite } from "../shared/private-service-files.ts";
 import { withGoalStoreWriteLock } from "./chatgpt-goals.ts";
 
@@ -364,18 +365,6 @@ async function readOpenCliDaemonHealth(daemon: OpenCliDaemon): Promise<OpenCliDa
     }
 }
 
-export interface ChatgptBrowserBridgeReadiness {
-    /**
-  `ready`: the Browser Bridge is connected and compatible. `on_demand`: the
-  OpenCLI daemon is not running yet; the gateway starts it with its first
-  bridge command. `not_connected`: Chrome is closed or the extension is
-  disabled or missing. `incompatible`: installed components cannot support
-  automatic `/goal` enrollment.
-  */
-    readonly state: "ready" | "on_demand" | "not_connected" | "incompatible";
-    readonly detail: string;
-}
-
 /**
 Machine-level readiness for automatic `/goal` enrollment and continuation:
 the patched OpenCLI ChatGPT module agrees with AutoDev's stability window, and
@@ -383,32 +372,14 @@ the Browser Bridge extension in the operator's Chrome is connected, unique and
 new enough to journal commands (so a retried command is never replayed). Reads
 health only; never binds, observes or types into a tab.
 */
-export async function checkChatgptBrowserBridgeReadiness(): Promise<ChatgptBrowserBridgeReadiness> {
+export async function checkChatgptBrowserBridgeReadiness(): Promise<OpencliBrowserBridgeReadiness> {
     let daemon: Awaited<ReturnType<typeof loadOpenCliChatgpt>>["daemon"];
     try {
         ({ daemon } = await loadOpenCliChatgpt());
     } catch (error) {
         return { state: "incompatible", detail: error instanceof Error ? error.message : "The OpenCLI ChatGPT module could not be loaded." };
     }
-    const health = await daemon.getDaemonHealth();
-    if (health.state === "stopped") {
-        return { state: "on_demand", detail: "The OpenCLI daemon starts with the gateway's first browser command." };
-    }
-    if (health.state !== "ready") {
-        const hint =
-            health.state === "profile-required"
-                ? "More than one Chrome profile runs the OpenCLI Browser Bridge; keep it enabled in exactly one."
-                : "Open Chrome with the OpenCLI Browser Bridge extension enabled.";
-        return { state: "not_connected", detail: `Browser Bridge ${health.state}. ${hint}` };
-    }
-    const { extensionVersion, extensionCompatRange } = health.status ?? {};
-    if (!daemon.supportsCommandJournal(extensionVersion, extensionCompatRange)) {
-        return {
-            state: "incompatible",
-            detail: `The Browser Bridge extension ${extensionVersion ?? "(unknown version)"} predates command journaling (${daemon.MIN_JOURNAL_EXTENSION_VERSION}); update it in Chrome.`
-        };
-    }
-    return { state: "ready", detail: `Browser Bridge ${extensionVersion ?? ""} connected.`.replace("  ", " ") };
+    return checkOpencliBrowserBridgeReadiness(daemon);
 }
 
 export function createOpenCliChatgptTabDriver(): ChatgptBrowserTabDriver {

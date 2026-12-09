@@ -227,8 +227,7 @@ overrides:
 
 patchedDependencies:
   '@ganglion/xacpx@0.24.10': befd3d0f9a73036d4b041b3bb65a0a7d9d08e96715b9ba14a27bb01ecc514d3d
-  '@jackwener/opencli@2.0.3': 414ee12be2a8db783d4e91c623067ea1fe7254b30f4955018b0432c5a9a0aa96
-  quota-axi@0.1.70: dc3f33cd9a62efd1c0f02900932efdba90f16c5009f39cf938bb9c52b93eeb14
+  '@jackwener/opencli@2.0.3': c7697db9ccbea25777efc41d0d70239dcd4381d45fdce6cd2f3c6ade8afa75d1
   supergateway@4.4.0: c691f92e17f3eba9a0265c8dbca589515810f33a418234c6c92ef95a45965856
   zod@3.25.76: cb9e5439444816fe787af573a161ccd944a7fc2fe530929493bae426c567139e
 
@@ -460,7 +459,7 @@ importers:
         version: 1.0.119
       '@jackwener/opencli':
         specifier: 2.0.3
-        version: 2.0.3(patch_hash=414ee12be2a8db783d4e91c623067ea1fe7254b30f4955018b0432c5a9a0aa96)
+        version: 2.0.3(patch_hash=c7697db9ccbea25777efc41d0d70239dcd4381d45fdce6cd2f3c6ade8afa75d1)
       '@letta-ai/trajectory':
         specifier: ^0.4.4
         version: 0.4.4
@@ -534,8 +533,8 @@ importers:
         specifier: 'catalog:'
         version: 1.65.2
       quota-axi:
-        specifier: 0.1.70
-        version: 0.1.70(patch_hash=dc3f33cd9a62efd1c0f02900932efdba90f16c5009f39cf938bb9c52b93eeb14)
+        specifier: 0.1.72
+        version: 0.1.72
       semver:
         specifier: 7.8.6
         version: 7.8.6
@@ -4554,8 +4553,8 @@ packages:
   queue-microtask@1.2.3:
     resolution: {integrity: sha512-NuaNSa6flKT5JaSYQzJok04JzTL1CA6aGhv5rfLW3PgqA+M2ChpZQnAC8h8i4ZFkBS8X5RqkDBHA7r4hej3K9A==}
 
-  quota-axi@0.1.70:
-    resolution: {integrity: sha512-kJ1S3jjdjbg7RH/VGjeLemWzYjONntGQQuhtV657nowa8Q3OWLPnmKsGw6G6yFaPCECmuEehzISpafeC/QPq0A==}
+  quota-axi@0.1.72:
+    resolution: {integrity: sha512-efgSmrqZweW2gruuhD04qEzUEXMzJUW9JepRujLuy6ulsaARbyHa6hbdH4xwgYA1Zwh67+CxWWXagjEgzbkvsg==}
     engines: {node: '>=22.19'}
     hasBin: true
 
@@ -5773,7 +5772,7 @@ snapshots:
 
   '@isaacs/nonrecursive-glob-match@1.1.0': {}
 
-  '@jackwener/opencli@2.0.3(patch_hash=414ee12be2a8db783d4e91c623067ea1fe7254b30f4955018b0432c5a9a0aa96)':
+  '@jackwener/opencli@2.0.3(patch_hash=c7697db9ccbea25777efc41d0d70239dcd4381d45fdce6cd2f3c6ade8afa75d1)':
     dependencies:
       '@mozilla/readability': 0.6.0
       acorn: 8.19.0
@@ -8910,7 +8909,7 @@ snapshots:
 
   queue-microtask@1.2.3: {}
 
-  quota-axi@0.1.70(patch_hash=dc3f33cd9a62efd1c0f02900932efdba90f16c5009f39cf938bb9c52b93eeb14):
+  quota-axi@0.1.72:
     dependencies:
       '@toon-format/toon': 2.3.1
       axi-sdk-js: 0.1.14

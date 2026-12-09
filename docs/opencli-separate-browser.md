@@ -1,7 +1,10 @@
 # opencli in a separate browser: findings and design
 
-Status: **dedicated browser is the only site-command path in current source;
-live native-input, occlusion and session-longevity acceptance remains.**
+Status: **historical investigation; the dedicated browser design is superseded by
+the native Browser Bridge target.** Do not use the historical installation or
+configuration instructions below for a new deployment. See [local setup](local-setup.md)
+and [provider routing](provider-routing.md) for the current design and qualification
+requirements.
 This document records the 2026-11-11 investigation into moving the opencli
 providers (`opencli-chatgpt`, `opencli-gemini`) out of the user's own Chrome.
 It is subordinate to [`provider-routing.md`](provider-routing.md) and the
@@ -9,7 +12,7 @@ It is subordinate to [`provider-routing.md`](provider-routing.md) and the
 
 ## Interactive ChatGPT web goal boundary
 
-The [ChatGPT web goal continuation target](autodev-console-target-state.md#chatgpt-web-goal-continuation) covers explicitly activated goals in ordinary, operator-opened ChatGPT conversations, independently of managed OpenCLI provider execution. Existing managed browser isolation remains mandatory: do not restore the retired shared-browser provider path, navigate unrelated tabs, assume an MCP identity equals a browser conversation ID, or silently move the goal into the dedicated browser.
+The [ChatGPT web goal continuation target](autodev-console-target-state.md#chatgpt-web-goal-continuation) covers explicitly activated goals in ordinary, operator-opened ChatGPT conversations, independently of managed OpenCLI provider execution. The managed adapter-tab ownership boundary remains mandatory: do not navigate unrelated tabs, assume an MCP identity equals a browser conversation ID, or move an enrolled goal into a managed adapter tab. Both surfaces use the native Browser Bridge transport under the current target.
 
 For permitted interactive lifecycle observation, prefer official events; otherwise reuse the pinned OpenCLI ChatGPT adapter's generation checks and stability confirmation independently of its managed browser, response retrieval and message submission. Do not install or enroll an ordinary-tab adapter merely to work around missing host permission: verify platform support and the identity, lifecycle and dispatch contracts first. An explicitly enrolled conversation-scoped adapter supplies lifecycle evidence to the existing Runtime goal coordinator; it does not own continuation policy or dispatch. A scoped `MutationObserver` is an optional wake-up optimization, not another detector. Follow the canonical target's privacy, transport qualification and acceptance requirements. The dedicated-browser tests in this document do not cover interactive continuation; see the enrolled-tab section below.
 
@@ -19,12 +22,13 @@ For permitted interactive lifecycle observation, prefer official events; otherwi
 
 The Runtime's `chatgpt-browser-turns.ts` drives the operator's own Chrome only through the OpenCLI Browser Bridge (`bindTab` for the focused tab during enrollment, which an explicit `/goal` from an unenrolled conversation starts automatically and the `goal-tabs enroll` recovery command starts manually, then `Page(session)` pinned with `setActivePage` to the bound tab's page identity for observation and `sendChatGPTMessage` for submission). An unpinned command against a session whose tab was closed makes the bridge silently provision an `about:blank` replacement in its own window; a pinned one fails with `Page not found: <id> — stale page identity`, and `tabs list` for the session no longer lists the page, which is the signal the coordinator uses to revoke the enrollment. It never opens, navigates or selects tabs and never touches the managed provider browser. The gateway goal coordinator (`chatgpt-browser-continuation.ts`) owns every decision; see the [operator guide](chatgpt-secure-mcp-tunnel.md#automatic-continuation-through-an-enrolled-browser-tab).
 
-## Implementation status
+**Outstanding ordinary-tab transport requirement (2026-12-09):** The focused `bindTab` path described above is current implementation evidence, not the target interface. Replace it with authorized explicit conversation/page targeting and independent background observation and submission across tabs/windows, including enrollment and recovery. Do not use focus as a proxy for identity or activate windows to compensate for the bridge limitation. Follow the [canonical focus-independent enrollment and live acceptance contract](autodev-console-target-state.md#chatgpt-web-goal-continuation); preserve the managed-provider browser boundary and the shared lifecycle detector.
 
-The source no longer uses the former opt-in Dedicated browser toggle or
-the shared Browser Bridge extension for recognized site commands. The
-following describes the dedicated owner; the installed revision must be
-verified separately.
+## Historical implementation status
+
+The former dedicated-browser implementation is described below for historical
+context. It is no longer the active source design. Current provider execution
+uses the native Browser Bridge, pending installed qualification.
 
 The bridge owns a separate headed Chromium process, an AutoDev-private
 profile, a loopback-only ephemeral CDP port, and a per-site tab pool capped by

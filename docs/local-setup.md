@@ -1290,31 +1290,29 @@ its `node_modules` link, so launchd's `PATH` never decides which opencli runs
 (`OPENCLI_BIN` overrides it). Its pnpm `postinstall` (shell completions only)
 is not needed.
 
-opencli drives a **dedicated Chrome for Testing**, never your own Chrome. The
-normal typed installer installs the pinned headed build into
-`$CODEX_HOME/provider-runtime/opencli/browsers`, without using or altering
-your Chrome installation. The bridge starts this browser with a private
-profile at `$CODEX_HOME/run/opencli-browser-profile` and exposes CDP only on
-loopback. The window is visible because ChatGPT blocks headless Chromium.
-Sign in to ChatGPT and Gemini in that window once; the cookies remain in that
-profile and are not exported, and you may need to sign in again when a site's
-session expires.
+OpenCLI uses the upstream **Browser Bridge extension** in your normal Chrome
+profile. Install and enable the official OpenCLI Browser Bridge extension in
+the profile you authorize for provider execution. Keep only that profile's
+bridge connected; if the daemon cannot identify one compatible profile,
+AutoDev refuses execution. Sign in to ChatGPT and Gemini in that profile
+through their normal site workflows, and manually complete any required
+security verification. AutoDev never copies credentials or selects a different
+browser in response to a site challenge.
 
-The browser opens lazily and is reused:
+The upstream daemon and extension own the provider adapter tabs and enforce
+per-site slot admission. Ordinary tabs, including enrolled ChatGPT goal tabs,
+are not provider execution targets. AutoDev owns role authorization, process
+supervision and execution settlement. Its installer does not provision a second
+Chromium installation or start or close your browser.
 
-- Nothing opens when the bridge starts. The first turn that needs ChatGPT or
-  Gemini starts the browser and opens that site only, preferring a tab
-  already on the site (for example the one you signed in with), then the
-  startup blank tab, and only then a new tab in the same window. A site gains
-  another tab only while every tab it holds is busy, up to its route's
-  concurrent-turn limit.
-- Background probes never open it: Gemini model discovery reads only a Gemini
-  tab that is already open.
-- The browser outlives the bridge. A reinstall or bridge restart adopts the
-  running browser and its tabs rather than opening new windows. Quit it
-  yourself when you want it gone; the next turn that needs it relaunches it.
-
-See [`opencli-separate-browser.md`](opencli-separate-browser.md#lazy-opening-and-reuse).
+Source migration is in progress: the provider runner uses the native
+transport. An authorized Gemini turn reuses the model list already read during
+native model selection. The operator's provider Check action can bootstrap or
+refresh that listing in an owned adapter tab. Background refreshes only consume
+recent observations, preserve their original observation time, and report
+stale/unavailable when those expire. Live concurrency, authenticated turns,
+and discovery still require qualification. Existing dedicated browser data is
+not migrated or deleted automatically.
 
 When the selected browser is signed in to several Google accounts, set
 `OPENCLI_GEMINI_ACCOUNT` to an account that has Gemini enabled in
@@ -1333,52 +1331,26 @@ node runtime/node_modules/@jackwener/opencli/dist/src/main.js doctor
 node runtime/node_modules/@jackwener/opencli/dist/src/main.js chatgpt status
 ```
 
-With the dedicated browser on, the opencli proxy starts that browser before
-reporting healthy, and Provider status in the Console reports browser
-startup/transport failures separately from a site's Sign-in required state.
-Site login is not a prerequisite for the bridge to start.
+Provider readiness reports whether the compatible Browser Bridge and selected
+profile are connected. This is transport readiness, not proof of site login or
+available model quota. If a command reports an authentication gate, human
+verification, or unavailable composer, inspect the normal browser and complete
+the site's requirements yourself; AutoDev must not replay an uncertain turn.
 
-**"Native input requires a visible browser page".** Only ChatGPT's app menu,
-site-tool menu and model picker need native input, and the dedicated browser
-raises the leased tab's own window before those turns (`Page.bringToFront`),
-so a minimized, fully covered or other-Space window is brought forward
-automatically. If the turn still reports the page as hidden, macOS refused
-the activation: un-minimize the Chrome for Testing window, move it to the
-current Space, bring it to the front and retry the turn. AutoDev never fakes
-`document.visibilityState`, and it never replays a turn whose submission is
-uncertain.
+**Native input requires a visible browser page.** OpenCLI's own visibility
+guard remains authoritative. If it refuses native input, inspect the automation
+tab and ensure its window is visible; do not spoof visibility or retry a possibly
+submitted turn.
 
-**What an opencli change has to refresh.** An opencli change lives in up to
-three places, and each one is live at a different moment:
-
-- The **site adapter** (`clis/<site>/…` inside the `@jackwener/opencli` package)
-  runs in the CLI process the bridge spawns for a turn. The bridge resolves
-  that package through the installed tree's `node_modules` link, and Node caches
-  the resolution for the life of the process — a link that moves under a
-  running bridge does not move that bridge. A patch to the adapter is live
-  only for processes started after the link moved.
-- In your own Chrome, the **daemon** (opencli's Browser Bridge session, shared
-  machine-wide on one port) also holds the adapter it loaded. A patch keeps the
-  package version, so the daemon cannot tell it is stale and the bridge's
-  stale-daemon recovery (which replaces a daemon of another _version_) never
-  fires: run `opencli daemon stop` after a patch. The dedicated browser has no
-  daemon.
-- The **bridge and browser owner** (`runtime/src/providers/opencli*.ts`) runs
-  from the generation the installer publishes behind the `$CODEX_HOME/src`
-  symlink (`$CODEX_HOME/.src-<hash>/providers/`, swapped atomically so a
-  restarting process never observes a half-written tree and retained for 7 days
-  after replacement for in-flight sessions), the path
-  `run-autodev-opencli-proxy.sh` executes. The bridge owns Chrome for
-  Testing's lifecycle and CDP tab pool; the browser and its private profile
-  outlive bridge restarts. The normal installer
-  refreshes the bridge and ensures the build pinned by Runtime's Playwright
-  dependency is installed.
-
-After a patch: `pnpm install --frozen-lockfile` re-applies the patch and moves
-the link (live for processes started afterwards), then `bash scripts/install.sh`
-deploys the bridge, reconciles the pinned browser and reloads the proxy; in
-your own Chrome, `opencli daemon stop` then lets the next command start a
-daemon with the patched adapter.
+**What an OpenCLI change has to refresh.** The site adapters come from the
+pinned Runtime dependency. Its upstream daemon and extension are shared by
+managed provider commands and ordinary enrolled ChatGPT goal tabs, but their
+tab ownership is distinct. A dependency change is applied with
+`pnpm install --frozen-lockfile`; the normal AutoDev installer deploys the new
+Runtime release and reconciles the proxy. Do not stop the shared daemon during
+active provider work or enrolled goal continuation. Qualify the new release
+with normal operator-authorized sessions before retiring the old installed
+generation.
 
 Every normal install also reconciles the shared MCP gateway service
 (`com.codex.autodev-mcp-gateway`, Supergateway plus the backend pool on

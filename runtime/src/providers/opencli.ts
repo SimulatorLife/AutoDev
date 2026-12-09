@@ -1,7 +1,6 @@
 /**
-`opencli` site process runner, dedicated Chrome for Testing lifecycle, and
-health/model-discovery daemon used for site-backed role turns and model
-discovery.
+OpenCLI site process runner and authenticated role-turn service.
+The upstream Browser Bridge owns the browser and adapter slot lifecycle.
 */
 
 import { type ChildProcess, type ChildProcessByStdio, spawn } from "node:child_process";
@@ -10,13 +9,16 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import path from "node:path";
 import type { Readable } from "node:stream";
 
+import { waitForBridgeReady } from "@jackwener/opencli/browser/bridge-readiness";
+import * as daemonClient from "@jackwener/opencli/browser/daemon-client";
+import { resolveDaemonLaunchSpec } from "@jackwener/opencli/browser/daemon-lifecycle";
 import { isRecord } from "@simulatorlife/autodev-core";
 import { autodevRunDirectory } from "@simulatorlife/autodev-runtime/shared/autodev-home";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { parseNonNegativeInteger } from "@simulatorlife/autodev-runtime/shared/environment";
 import { type OpencliCommand, resolveOpencliCommand } from "@simulatorlife/autodev-runtime/shared/executables";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
-import { sendJson } from "@simulatorlife/autodev-runtime/shared/provider-http";
+import { sendJson, signInRequiredBody } from "@simulatorlife/autodev-runtime/shared/provider-http";
 import {
     OPENCLI_PROVIDER_SITES,
     OPENCLI_PROVIDERS,
@@ -32,7 +34,11 @@ import { isLoopbackAddress, isRouterAuthorizationValid } from "../router/auth.ts
 import { type ProviderRoute } from "../router/routing.ts";
 import { ROUTES, ROUTING_POLICY } from "../router/routing-state.ts";
 import { hasRoleContract, providerContract } from "../shared/execution-contract.ts";
-import { OpencliBrowser, OpencliSitePageNotOpenError, resolveOpencliBrowserExecutable } from "./opencli-browser.ts";
+import {
+    checkOpencliBrowserBridgeReadiness,
+    createOpencliBridgeReadiness,
+    type OpencliBrowserBridgeReadiness
+} from "../shared/opencli-bridge-readiness.ts";
 import {
     OPENCLI_SETTLEMENT_REASONS,
     type OpencliExecutionRecord,
@@ -48,7 +54,7 @@ import {
     OPENCLI_ROUTER_AUTH_VARIABLE,
     opencliRoleTurnSchema
 } from "./opencli-role.ts";
-import { doesOpencliCommandRequireForeground, OPENCLI_SITE_SPECS, OpencliCommandError, parseOpencliOutput } from "./opencli-turn.ts";
+import { OPENCLI_SITE_SPECS, OpencliCommandError, opencliOperatorAction, parseOpencliOutput } from "./opencli-turn.ts";
 
 type JsonRecord = Record<string, unknown>;
 type OpencliRoleTurnTask = z.infer<typeof opencliRoleTurnSchema>;
@@ -147,8 +153,9 @@ export const PROVIDER = "opencli";
 const MAX_ROLE_TURN_BYTES = 512 * 1024;
 const KILL_GRACE_MS = 2000;
 const CANCEL_SETTLE_MS = 5000;
-const MODEL_LIST_TTL_MS = 5 * 60 * 1000;
-const MODEL_LIST_TIMEOUT_MS = 60_000;
+const MODEL_LIST_TTL_MS = 15 * 60 * 1000;
+const SITE_MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$/u;
+const MODEL_LIST_TIMEOUT_MS = 25_000;
 
 const SAFE_CHILD_ENV_KEYS = [
     "PATH",
@@ -163,7 +170,6 @@ const SAFE_CHILD_ENV_KEYS = [
     "TERM",
     "CODEX_HOME",
     "AUTODEV_HOME",
-    "PLAYWRIGHT_BROWSERS_PATH",
     "OPENCLI_GEMINI_ACCOUNT",
     "SSL_CERT_FILE",
     "SSL_CERT_DIR",
@@ -187,14 +193,20 @@ export interface OpencliRunRequest {
     readonly onProgress?: (record: Record<string, unknown>) => void;
     readonly onSpawned?: (pid: number, startIdentity: string | null) => void;
     /**
-  Run only on a site page that is already open: never start the dedicated
-  browser or open a page. Background probes set it, and get
-  `OpencliSitePageNotOpenError` when no such page exists.
+  A passive probe must not create, navigate or activate browser tabs.
+  Refuse the probe if the native adapter cannot guarantee that property.
   */
     readonly existingPageOnly?: boolean;
 }
 
 export type OpencliRunner = (request: OpencliRunRequest) => Promise<Record<string, unknown>[]>;
+
+export class OpencliPassiveDiscoveryUnavailableError extends Error {
+    constructor() {
+        super("Native Browser Bridge does not expose a passive owned-tab model discovery command.");
+        this.name = "OpencliPassiveDiscoveryUnavailableError";
+    }
+}
 
 function progressRecord(line: string): JsonRecord | null {
     try {
@@ -214,20 +226,41 @@ export function routedSiteTabs(routes: readonly Pick<ProviderRoute, "provider" |
     return tabs;
 }
 
+function nativeBridgeReadiness(): (contextId?: string) => Promise<OpencliBrowserBridgeReadiness> {
+    return createOpencliBridgeReadiness(
+        (contextId) => checkOpencliBrowserBridgeReadiness(daemonClient, contextId),
+        async (contextId) => {
+            // Recheck before starting; another native client may have started it.
+            if ((await daemonClient.getDaemonHealth()).state === "stopped") {
+                const spec = resolveDaemonLaunchSpec();
+                const daemon = spawn(spec.binary, spec.args, {
+                    detached: true,
+                    stdio: "ignore",
+                    env: sanitizeOpencliChildEnvironment(process.env)
+                });
+                daemon.on("error", () => {});
+                daemon.unref();
+            }
+            await waitForBridgeReady(daemonClient.getDaemonHealth, { timeoutMs: 5000, ...(contextId !== undefined && { contextId }) });
+        }
+    );
+}
+
 export function processRunner(
     resolveCommand: () => OpencliCommand,
     siteTabs: Readonly<Record<OpencliSite, number>>,
     live: Set<ChildProcess> = new Set(),
-    browser = new OpencliBrowser({
-        executable: resolveOpencliBrowserExecutable(process.env) ?? "",
-        siteTabs
-    }),
+    bridgeReadiness: (contextId?: string) => Promise<OpencliBrowserBridgeReadiness> = nativeBridgeReadiness(),
     spawnCommand: typeof spawn = spawn
 ): OpencliRunner & {
-    readonly browser: OpencliBrowser;
-    close(): Promise<void>;
+    health(): Promise<{ readonly ready: boolean; readonly error: string | null }>;
+    close(): void;
 } {
     const childEnvironment = sanitizeOpencliChildEnvironment(process.env);
+    const slotPolicy = OPENCLI_SITES.map((site) => `${site}:${siteTabs[site]}`).join(",");
+    // A connected profile is pinned for the service lifetime; a disconnect
+    // must never select another profile implicitly.
+    let profileId: string | undefined;
     const spawnOpencli = (
         arguments_: readonly string[],
         environment: NodeJS.ProcessEnv,
@@ -245,7 +278,6 @@ export function processRunner(
                 );
                 return;
             }
-            const dedicatedEndpoint = environment.OPENCLI_CDP_ENDPOINT || null;
             const command = resolveCommand();
             const child = spawnCommand(command.command, [...command.args, ...arguments_], {
                 detached: process.platform !== "win32",
@@ -292,7 +324,6 @@ export function processRunner(
             }
             let isClosed = false;
             let isSettled = false;
-            let isQuarantined = false;
             let killTimer: ReturnType<typeof setTimeout> | null = null;
             let settleTimer: ReturnType<typeof setTimeout> | null = null;
             const signalChild = (name: NodeJS.Signals): void => {
@@ -316,9 +347,6 @@ export function processRunner(
                 signal.removeEventListener("abort", onAbort);
                 if (killTimer) clearTimeout(killTimer);
                 if (settleTimer) clearTimeout(settleTimer);
-                if (isQuarantined && dedicatedEndpoint) {
-                    browser.releaseQuarantine(dedicatedEndpoint);
-                }
             };
             const onAbort = (): void => {
                 if (isClosed) return;
@@ -328,10 +356,6 @@ export function processRunner(
                 }, KILL_GRACE_MS);
                 settleTimer = setTimeout(() => {
                     if (isClosed || isSettled) return;
-                    if (dedicatedEndpoint) {
-                        browser.quarantine(dedicatedEndpoint);
-                        isQuarantined = true;
-                    }
                     isSettled = true;
                     reject(
                         new OpencliCommandError("turn cancelled: opencli did not exit after SIGKILL", "CANCELLED", null, {
@@ -365,8 +389,8 @@ export function processRunner(
                 if (signal.aborted) {
                     reject(
                         new OpencliCommandError("turn cancelled", "CANCELLED", code, {
-                            settled: true,
-                            settlementReason: "cancelled"
+                            settled: false,
+                            settlementReason: "cleanup_unverified"
                         })
                     );
                     return;
@@ -374,15 +398,15 @@ export function processRunner(
                 try {
                     if (code === null) {
                         throw new OpencliCommandError(`OpenCLI process terminated: ${terminationSignal ?? "unknown reason"}`, "COMMAND_EXEC", null, {
-                            settled: true,
-                            settlementReason: "provider_failed"
+                            settled: false,
+                            settlementReason: "cleanup_unverified"
                         });
                     }
                     const rows = parseOpencliOutput(stdout, code);
                     if (code !== 0) {
                         throw new OpencliCommandError(`OpenCLI exited with code ${code}`, "COMMAND_EXEC", code, {
-                            settled: true,
-                            settlementReason: "provider_failed"
+                            settled: false,
+                            settlementReason: "cleanup_unverified"
                         });
                     }
                     resolve(rows);
@@ -391,8 +415,11 @@ export function processRunner(
                         const message = stderr.trim() ? `${error.message}; stderr: ${stderr.trim().slice(-800)}` : error.message;
                         reject(
                             new OpencliCommandError(message, error.code, error.exitCode, {
-                                settled: true,
-                                settlementReason: error.settlementReason ?? "provider_failed",
+                                settled: error.settled !== false && error.code !== "INVALID_OUTPUT" && error.code !== "TIMEOUT",
+                                settlementReason:
+                                    error.settled === false || error.code === "INVALID_OUTPUT" || error.code === "TIMEOUT"
+                                        ? "cleanup_unverified"
+                                        : (error.settlementReason ?? "provider_failed"),
                                 executionId: error.executionId
                             })
                         );
@@ -402,60 +429,62 @@ export function processRunner(
                 }
             });
         });
-    const run: OpencliRunner = ({ args, signal, onProgress, onSpawned, existingPageOnly }) => {
+    const run: OpencliRunner = async ({ args, signal, onProgress, onSpawned, existingPageOnly }) => {
         const site = args[0] as OpencliSite;
         if (!OPENCLI_SITES.includes(site)) {
-            return spawnOpencli(args, childEnvironment, signal, onProgress, onSpawned);
+            throw new OpencliCommandError("Unsupported OpenCLI site.", "INVALID_OUTPUT", null, {
+                settled: true,
+                settlementReason: "rejected_before_start"
+            });
         }
-        return browser.run(
-            site,
-            signal,
-            (endpoint, releaseForeground) =>
-                spawnOpencli(
-                    [...args, "--site-session", "ephemeral"],
-                    {
-                        ...childEnvironment,
-                        OPENCLI_CDP_ENDPOINT: endpoint,
-                        OPENCLI_SITE_SLOTS: undefined
-                    },
-                    signal,
-                    (record) => {
-                        if (record.phase === "submitted" || typeof record.text === "string") {
-                            releaseForeground();
-                        }
-                        onProgress?.(record);
-                    },
-                    onSpawned
-                ),
+        // The CLI's slot acquisition may create or activate a tab. A passive
+        // catalog refresh must never invoke it merely to discover models.
+        if (existingPageOnly) throw new OpencliPassiveDiscoveryUnavailableError();
+        const readiness = await bridgeReadiness(profileId);
+        if (readiness.state !== "ready" || (profileId !== undefined && profileId !== readiness.contextId)) {
+            throw new OpencliCommandError(
+                readiness.state === "ready" ? "Browser Bridge profile changed; inspect the operator's selected profile." : readiness.detail,
+                "BROWSER_UNAVAILABLE",
+                null,
+                { settled: true, settlementReason: "rejected_before_start" }
+            );
+        }
+        profileId ??= readiness.contextId;
+        return spawnOpencli(
+            ["--profile", profileId, ...args, "--site-session", "persistent"],
             {
-                // Only the operations that open a menu with a native click need the
-                // browser's foreground; the rest run without it and stay concurrent.
-                requiresVisiblePage: doesOpencliCommandRequireForeground(args),
-                shouldOpenPage: existingPageOnly !== true
-            }
+                ...childEnvironment,
+                OPENCLI_SITE_SLOTS: slotPolicy
+            },
+            signal,
+            onProgress,
+            onSpawned
         );
     };
     return Object.assign(run, {
-        browser,
-        close: async () => {
+        health: async () => {
             try {
-                for (const child of live) {
-                    if (process.platform !== "win32" && child.pid) {
-                        try {
-                            process.kill(-child.pid, "SIGKILL");
-                            continue;
-                        } catch {
-                            // Child process group already exited.
-                        }
-                    }
+                const readiness = await bridgeReadiness(profileId);
+                return { ready: readiness.state === "ready", error: readiness.state === "ready" ? null : readiness.detail };
+            } catch {
+                return { ready: false, error: "Browser Bridge health unavailable." };
+            }
+        },
+        close: () => {
+            for (const child of live) {
+                if (process.platform !== "win32" && child.pid) {
                     try {
-                        child.kill("SIGKILL");
+                        process.kill(-child.pid, "SIGKILL");
+                        continue;
                     } catch {
-                        // Child already exited.
+                        // Child process group already exited.
                     }
                 }
-            } finally {
-                await browser.close();
+                try {
+                    child.kill("SIGKILL");
+                } catch {
+                    // Child already exited.
+                }
             }
         }
     });
@@ -468,10 +497,8 @@ export interface OpencliHealthServerOptions {
   */
     readonly roleTurnToken?: string;
     readonly executionStore?: OpencliExecutionStore;
-    readonly browserHealth?: () => {
-        readonly ready: boolean;
-        readonly error: string | null;
-    };
+    readonly browserHealth?: () =>
+        Promise<{ readonly ready: boolean; readonly error: string | null }> | { readonly ready: boolean; readonly error: string | null };
 }
 
 interface ActiveExecution {
@@ -489,7 +516,10 @@ export function createOpencliHealthServer(options: OpencliHealthServerOptions): 
     const isOwnsStore = !options.executionStore;
     const executionStore = options.executionStore ?? new OpencliExecutionStore(null);
     const activeExecutions = new Map<string, ActiveExecution>();
-    const modelLists = new Map<OpencliSite, { at: number; models: readonly string[] }>();
+    type SiteObservation = { readonly at: number | null; readonly models: readonly string[] };
+    const modelLists = new Map<OpencliSite, { at: number; models: readonly string[] | null }>();
+    const modelRefreshes = new Map<OpencliSite, Promise<SiteObservation>>();
+    const discoveryShutdown = new AbortController();
 
     function isAuthorizedRoleRequest(request: IncomingMessage): boolean {
         return (
@@ -499,32 +529,52 @@ export function createOpencliHealthServer(options: OpencliHealthServerOptions): 
         );
     }
 
-    async function discoverSiteModels(site: OpencliSite): Promise<readonly string[]> {
-        const cached = modelLists.get(site);
-        if (cached && Date.now() - cached.at < MODEL_LIST_TTL_MS) {
-            return cached.models;
-        }
+    function invalidateSiteModels(site: OpencliSite, at: number): void {
+        if ((modelLists.get(site)?.at ?? 0) <= at) modelLists.set(site, { at, models: null });
+    }
+
+    function observeSiteModels(site: OpencliSite, value: unknown, at: number): SiteObservation | null {
+        if (!Array.isArray(value) || value.length === 0 || value.length > 512) return null;
+        if (!value.every((model): model is string => typeof model === "string" && SITE_MODEL_ID.test(model))) return null;
+        const models = [...new Set(value)];
+        if (models.length !== value.length) return null;
+        const previous = modelLists.get(site);
+        if (previous && previous.at > at) return previous.models ? { at: previous.at, models: previous.models } : null;
+        modelLists.set(site, { at, models });
+        return { at, models };
+    }
+
+    async function discoverSiteModels(site: OpencliSite, isOperatorRequested: boolean): Promise<SiteObservation> {
         const specModels = OPENCLI_SITE_SPECS[site].models;
-        if (typeof specModels !== "function") return specModels;
-        let models: readonly string[];
-        try {
-            // Discovery is a background probe: it reads a site page only when a
-            // turn already opened one, and never opens a browser window itself.
-            models = await specModels((arguments_) =>
-                options.run({
-                    args: arguments_,
-                    signal: AbortSignal.timeout(MODEL_LIST_TIMEOUT_MS),
-                    existingPageOnly: true
-                })
-            );
-        } catch (error) {
-            if (error instanceof OpencliSitePageNotOpenError) {
-                return cached?.models ?? [];
-            }
-            throw error;
+        if (typeof specModels !== "function") return { at: null, models: specModels };
+        const cached = modelLists.get(site);
+        if (!isOperatorRequested) {
+            if (cached?.models && Date.now() - cached.at < MODEL_LIST_TTL_MS) return { at: cached.at, models: cached.models };
+            throw new OpencliPassiveDiscoveryUnavailableError();
         }
-        modelLists.set(site, { at: Date.now(), models });
-        return models;
+        // Only the authenticated operator check may acquire an adapter slot.
+        // A repeated check joins the existing discovery, not a second browser command.
+        const pending = modelRefreshes.get(site);
+        if (pending) return pending;
+        const signal = AbortSignal.any([discoveryShutdown.signal, AbortSignal.timeout(MODEL_LIST_TIMEOUT_MS)]);
+        const refresh = (async () => {
+            const at = Date.now();
+            try {
+                const models = await specModels((args) => options.run({ args, signal }));
+                const confirmed = observeSiteModels(site, models, at);
+                if (!confirmed) throw new Error("OpenCLI did not confirm a valid model listing.");
+                return confirmed;
+            } catch (error) {
+                invalidateSiteModels(site, at);
+                throw error;
+            }
+        })();
+        modelRefreshes.set(site, refresh);
+        try {
+            return await refresh;
+        } finally {
+            if (modelRefreshes.get(site) === refresh) modelRefreshes.delete(site);
+        }
     }
 
     async function handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
@@ -538,11 +588,16 @@ export function createOpencliHealthServer(options: OpencliHealthServerOptions): 
             return;
         }
         if ((url.pathname === "/health" || url.pathname === "/health/liveliness") && request.method === "GET") {
-            sendHealth(response);
+            await sendHealth(response);
             return;
         }
-        if (url.pathname === "/v1/models" && request.method === "GET") {
-            await sendModelList(response, url);
+        if (url.pathname === "/v1/models" && (request.method === "GET" || request.method === "POST")) {
+            const isOperatorRequested = request.method === "POST";
+            if (isOperatorRequested && !isAuthorizedRoleRequest(request)) {
+                sendJson(response, 401, { error: { message: "Model refresh is not authorized." } });
+                return;
+            }
+            await sendModelList(response, url, isOperatorRequested);
             return;
         }
         sendJson(response, 404, {
@@ -801,15 +856,29 @@ export function createOpencliHealthServer(options: OpencliHealthServerOptions): 
         };
         response.once("close", onClose);
         let isChildSpawned = false;
-        const trackedRun: OpencliRunner = (runRequest) =>
-            options.run({
-                ...runRequest,
-                onSpawned: (pid, startIdentity) => {
-                    isChildSpawned = true;
-                    executionStore.markRunning(executionId, pid, startIdentity);
-                    runRequest.onSpawned?.(pid, startIdentity);
+        const trackedRun: OpencliRunner = async (runRequest) => {
+            const at = Date.now();
+            const site = OPENCLI_PROVIDER_SITES[task.provider];
+            try {
+                const rows = await options.run({
+                    ...runRequest,
+                    onSpawned: (pid, startIdentity) => {
+                        isChildSpawned = true;
+                        executionStore.markRunning(executionId, pid, startIdentity);
+                        runRequest.onSpawned?.(pid, startIdentity);
+                    }
+                });
+                // The native adapter already reads its model picker during
+                // authorized turns. Reuse that evidence without another tab action.
+                if (site === "gemini" && !runRequest.signal.aborted) {
+                    observeSiteModels(site, rows[0]?.models, at);
                 }
-            });
+                return rows;
+            } catch (error) {
+                if (opencliOperatorAction(error) !== null) invalidateSiteModels(site, at);
+                throw error;
+            }
+        };
         try {
             const signal = AbortSignal.any([disconnected.signal, AbortSignal.timeout(task.timeoutSeconds * 1000)]);
             const result = await executeOpencliRoleTurn(task, trackedRun, signal);
@@ -867,8 +936,8 @@ export function createOpencliHealthServer(options: OpencliHealthServerOptions): 
     /**
   The health route.
   */
-    function sendHealth(response: ServerResponse): void {
-        const health = options.browserHealth?.() ?? { ready: true, error: null };
+    async function sendHealth(response: ServerResponse): Promise<void> {
+        const health = (await options.browserHealth?.()) ?? { ready: true, error: null };
         if (!health.ready) {
             sendJson(response, 503, {
                 status: "unhealthy",
@@ -884,34 +953,63 @@ export function createOpencliHealthServer(options: OpencliHealthServerOptions): 
   The model-discovery route. Every provider's site is read independently, so
   the reads run together and the answer keeps the provider order.
   */
-    async function sendModelList(response: ServerResponse, url: URL): Promise<void> {
+    async function sendModelList(response: ServerResponse, url: URL, isOperatorRequested: boolean): Promise<void> {
         const providerParameter = url.searchParams.get("provider");
-        const providers =
-            providerParameter && (OPENCLI_PROVIDERS as readonly string[]).includes(providerParameter)
-                ? [providerParameter as OpencliProvider]
-                : OPENCLI_PROVIDERS;
-        const perProvider = await Promise.all(
-            providers.map(async (provider) => {
-                const site = OPENCLI_PROVIDER_SITES[provider];
-                try {
-                    const models = await discoverSiteModels(site);
-                    return models.map((model) => ({
-                        id: opencliModelId(provider, model),
-                        object: "model" as const,
-                        owned_by: provider
-                    }));
-                } catch {
-                    // Leave unreachable site empty in discovery response.
-                    return [];
+        const isKnown = providerParameter !== null && (OPENCLI_PROVIDERS as readonly string[]).includes(providerParameter);
+        if ((providerParameter !== null && !isKnown) || (isOperatorRequested && !isKnown)) {
+            sendJson(response, 400, { error: { message: "A known OpenCLI provider is required for model refresh." } });
+            return;
+        }
+        const providers = isKnown ? [providerParameter as OpencliProvider] : OPENCLI_PROVIDERS;
+        try {
+            const perProvider = await Promise.all(
+                providers.map(async (provider) => {
+                    try {
+                        const observation = await discoverSiteModels(OPENCLI_PROVIDER_SITES[provider], isOperatorRequested);
+                        return {
+                            at: observation.at,
+                            data: observation.models.map((model) => ({
+                                id: opencliModelId(provider, model),
+                                object: "model" as const,
+                                owned_by: provider
+                            }))
+                        };
+                    } catch (error) {
+                        // An aggregate read may still return other providers' models.
+                        // A scoped read must distinguish unavailable from observed-empty.
+                        if (isKnown) throw error;
+                        return { at: null, data: [] };
+                    }
+                })
+            );
+            const observedAt = isKnown ? perProvider[0]?.at : null;
+            sendJson(
+                response,
+                200,
+                { object: "list", data: perProvider.flatMap((entry) => entry.data) },
+                observedAt == null ? {} : { "x-autodev-model-observed-at": new Date(observedAt).toISOString() }
+            );
+        } catch (error) {
+            const action = opencliOperatorAction(error);
+            if (action !== null) {
+                sendJson(response, 401, signInRequiredBody(action));
+                return;
+            }
+            sendJson(response, 503, {
+                error: {
+                    code: error instanceof OpencliPassiveDiscoveryUnavailableError ? "model_refresh_required" : "model_listing_unavailable",
+                    message:
+                        error instanceof OpencliPassiveDiscoveryUnavailableError
+                            ? "Gemini model availability is not current. Use the operator's provider Check action to refresh it."
+                            : "OpenCLI model availability could not be confirmed."
                 }
-            })
-        );
-        const data = perProvider.flat();
-        sendJson(response, 200, { object: "list", data });
+            });
+        }
     }
 
     async function close(): Promise<void> {
-        const pending: Promise<void>[] = [];
+        discoveryShutdown.abort();
+        const pending: Promise<void>[] = [...modelRefreshes.values()].map((refresh) => refresh.then(() => undefined, () => undefined));
         for (const [executionId, active] of activeExecutions) {
             active.shuttingDown = true;
             executionStore.markCancelling(executionId);
@@ -942,21 +1040,14 @@ if (IS_MAIN) {
     const port = parseNonNegativeInteger(process.env.OPENCLI_PROXY_PORT, OPENCLI_DEFAULT_PORT);
     const live = new Set<ChildProcess>();
     const siteTabs = routedSiteTabs();
-    const browser = new OpencliBrowser({
-        executable: resolveOpencliBrowserExecutable(process.env) ?? "",
-        siteTabs
-    });
-    const runner = processRunner(() => resolveOpencliCommand(), siteTabs, live, browser);
+    const runner = processRunner(() => resolveOpencliCommand(), siteTabs, live);
     const executionStore = new OpencliExecutionStore(path.join(autodevRunDirectory(), "opencli-executions"));
     const roleTurnToken = process.env[OPENCLI_ROUTER_AUTH_VARIABLE]?.trim();
     const healthServer = createOpencliHealthServer({
         run: runner,
         executionStore,
         ...(roleTurnToken && { roleTurnToken }),
-        browserHealth: () => {
-            const error = browser.unavailableReason;
-            return { ready: error === null, error };
-        }
+        browserHealth: runner.health
     });
     const server = createServer((request, response) => {
         void healthServer.handle(request, response);
@@ -972,12 +1063,13 @@ if (IS_MAIN) {
                 .catch(() => {})
                 .finally(() => {
                     executionStore.close();
-                    void runner.close().finally(() => process.exit(0));
+                    runner.close();
+                    process.exit(0);
                 });
         });
     }
-    // The browser starts on the first turn that needs a site page, not here:
-    // a service (re)start opens no window.
+    // The operator owns Chrome and its extension. Starting the service never
+    // starts, closes or navigates a browser.
     server.listen(port, host, () => {
         writeErrorLine(`opencli service listening at http://${host}:${port}`);
     });

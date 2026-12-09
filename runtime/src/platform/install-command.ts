@@ -31,7 +31,6 @@ import {
 } from "./install-state.ts";
 import { installedServiceRunner } from "./mcp-gateway-service.ts";
 import { requireGatewayXacpxReady } from "./mcp-gateway-task-listing.ts";
-import { installOpencliBrowser } from "./opencli-browser-install.ts";
 
 export interface InstallCommandOptions {
     readonly repositoryRoot?: string;
@@ -160,8 +159,7 @@ export async function runInstallCommand(arguments_: readonly string[], overrides
                     HOME: home,
                     CODEX_HOME: codexHome
                 }) !== 0 ||
-                installGitHubMcpServer(dependencyOptions) !== 0 ||
-                installOpencliBrowser({ repositoryRoot, codexHome }) !== 0
+                installGitHubMcpServer(dependencyOptions) !== 0
             )
                 return 1;
         }
@@ -219,9 +217,9 @@ the same guidance. Existing enrollments are never touched here.
 async function reportChatgptBrowserBridgeReadiness(): Promise<void> {
     const readiness = await checkChatgptBrowserBridgeReadiness();
     if (readiness.state === "incompatible") {
-        throw new ConfigError(`ChatGPT /goal browser integration is incompatible: ${readiness.detail}`);
+        throw new ConfigError(`OpenCLI Browser Bridge integration is incompatible: ${readiness.detail}`);
     }
-    const line = `ChatGPT /goal browser integration: ${readiness.state} (${readiness.detail})`;
+    const line = `OpenCLI Browser Bridge integration: ${readiness.state} (${readiness.detail})`;
     if (readiness.state === "not_connected") writeErrorLine(`Warning: ${line}`);
     else writeErrorLine(line);
 }

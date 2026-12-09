@@ -41,7 +41,6 @@ allowBuilds:
 patchedDependencies:
   "@ganglion/xacpx@0.24.10": patches/@ganglion__xacpx@0.24.10.patch
   "@jackwener/opencli@2.0.3": patches/@jackwener__opencli@2.0.3.patch
-  quota-axi@0.1.70: patches/quota-axi@0.1.70.patch
   supergateway@4.4.0: patches/supergateway@4.4.0.patch
   zod@3.25.76: patches/zod@3.25.76.patch
 # Transitive versions that carry advisories no direct dependency can raise.

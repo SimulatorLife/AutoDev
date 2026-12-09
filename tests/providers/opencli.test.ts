@@ -4,13 +4,20 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
 
-import { createOpencliHealthServer, processRunner, routedSiteTabs } from "@simulatorlife/autodev-runtime/providers/opencli";
-import { type OpencliBrowser, type OpencliRunOptions, OpencliSitePageNotOpenError } from "@simulatorlife/autodev-runtime/providers/opencli-browser";
+import {
+    createOpencliHealthServer,
+    OpencliPassiveDiscoveryUnavailableError,
+    processRunner,
+    routedSiteTabs
+} from "@simulatorlife/autodev-runtime/providers/opencli";
 import {
     CHATGPT_MODELS,
     geminiConversationId,
     geminiModelLimit,
+    isGeminiModelSelectionFailure,
+    isGeminiThinkingSelectionFailure,
     OpencliCommandError,
+    opencliOperatorAction,
     parseOpencliOutput,
     replyFromRow
 } from "@simulatorlife/autodev-runtime/providers/opencli-turn";
@@ -19,7 +26,7 @@ import { ROUTES } from "@simulatorlife/autodev-runtime/router/routing-state";
 test("opencli health server reports liveliness, browser errors, and discovered models without /v1/responses", async () => {
     let isBrowserReady = true;
     const health = createOpencliHealthServer({
-        browserHealth: () => (isBrowserReady ? { ready: true, error: null } : { ready: false, error: "dedicated Chrome missing" }),
+        browserHealth: () => (isBrowserReady ? { ready: true, error: null } : { ready: false, error: "Browser Bridge not connected" }),
         run: async ({ args }) => {
             if (args[0] === "gemini" && args[1] === "models") {
                 return [{ model: "3.1-pro" }, { model: "3.1-flash" }];
@@ -42,7 +49,7 @@ test("opencli health server reports liveliness, browser errors, and discovered m
         const modelsJson = (await modelsResp.json()) as {
             data: { id: string }[];
         };
-        assert.ok(modelsJson.data.some((entry) => entry.id === "opencli-gemini-3.1-pro"));
+        assert.ok(!modelsJson.data.some((entry) => entry.id === "opencli-gemini-3.1-pro"));
         assert.ok(modelsJson.data.some((entry) => entry.id === "opencli-chatgpt-balanced"));
 
         isBrowserReady = false;
@@ -59,16 +66,15 @@ test("opencli health server reports liveliness, browser errors, and discovered m
     }
 });
 
-test("model discovery reads Gemini only from an open page and never opens one", async () => {
-    const requests: {
-        args: readonly string[];
-        existingPageOnly: boolean | undefined;
-    }[] = [];
-    let isGeminiOpen = false;
+test("Gemini discovery requires an authenticated explicit check; passive reads never acquire a slot", async () => {
+    const requests: string[][] = [];
+    let isAvailable = true;
+    const token = "fixture-model-discovery-token";
     const health = createOpencliHealthServer({
-        run: async ({ args, existingPageOnly }) => {
-            requests.push({ args, existingPageOnly });
-            if (!isGeminiOpen) throw new OpencliSitePageNotOpenError("gemini");
+        roleTurnToken: token,
+        run: async ({ args }) => {
+            requests.push([...args]);
+            if (!isAvailable) throw new OpencliCommandError("Sign in", "AUTH_REQUIRED", 1);
             return [{ model: "3.1-pro" }];
         }
     });
@@ -79,50 +85,83 @@ test("model discovery reads Gemini only from an open page and never opens one", 
     await once(server, "listening");
     try {
         const port = (server.address() as AddressInfo).port;
-        const list = async (): Promise<string[]> => {
-            const response = await fetch(`http://127.0.0.1:${port}/v1/models?provider=opencli-gemini`);
-            assert.equal(response.status, 200);
-            const body = (await response.json()) as { data: { id: string }[] };
-            return body.data.map((entry) => entry.id);
-        };
-        // No Gemini page: the listing is empty (the Runtime keeps its last list).
-        assert.deepEqual(await list(), []);
-        isGeminiOpen = true;
-        assert.deepEqual(await list(), ["opencli-gemini-3.1-pro"]);
-        assert.ok(requests.length === 2);
-        assert.ok(requests.every((request) => request.existingPageOnly === true));
+        const url = `http://127.0.0.1:${port}/v1/models?provider=opencli-gemini`;
+        const check = () => fetch(url, { method: "POST", headers: { authorization: `Bearer ${token}` } });
+        assert.equal((await fetch(url)).status, 503);
+        assert.equal((await fetch(url, { method: "POST" })).status, 401);
+        assert.equal(requests.length, 0);
+        const refreshed = await check();
+        assert.equal(refreshed.status, 200);
+        assert.deepEqual((await refreshed.json() as { data: { id: string }[] }).data.map((entry) => entry.id), ["opencli-gemini-3.1-pro"]);
+        assert.equal((await fetch(url)).status, 200);
+        assert.equal(requests.length, 1);
+        isAvailable = false;
+        assert.equal((await check()).status, 401);
+        assert.equal((await fetch(url)).status, 503);
+        assert.equal(requests.length, 2);
+        assert.deepEqual(requests[0], ["gemini", "models", "-f", "json"]);
     } finally {
+        await health.close();
         server.close();
     }
 });
 
-test("the process runner opens site pages for turns but not for probes", async () => {
-    const calls: OpencliRunOptions[] = [];
-    const browser = {
-        run: async (_site: string, _signal: AbortSignal, _command: unknown, options: OpencliRunOptions) => {
-            calls.push(options);
-            return [];
-        },
-        close: async () => undefined
-    } as unknown as OpencliBrowser;
-    const run = processRunner(() => ({ command: "opencli", args: [] }), { chatgpt: 1, gemini: 1 }, new Set(), browser);
-    await run({
-        args: ["gemini", "ask", "hi"],
-        signal: AbortSignal.timeout(1000)
-    });
-    await run({
-        args: ["gemini", "models"],
-        signal: AbortSignal.timeout(1000),
-        existingPageOnly: true
-    });
-    assert.equal(calls[0]?.shouldOpenPage, true);
-    assert.equal(calls[1]?.shouldOpenPage, false);
+test("the process runner refuses passive discovery before touching the bridge", async () => {
+    let calls = 0;
+    const run = processRunner(
+        () => ({ command: "opencli", args: [] }),
+        { chatgpt: 1, gemini: 1 },
+        new Set(),
+        async () => {
+            calls += 1;
+            return { state: "not_connected", detail: "not connected" };
+        }
+    );
+    await assert.rejects(
+        run({ args: ["gemini", "models"], signal: AbortSignal.timeout(1000), existingPageOnly: true }),
+        OpencliPassiveDiscoveryUnavailableError
+    );
+    assert.equal(calls, 0);
 });
 
 test("routedSiteTabs derive from ROUTES", () => {
     const tabs = routedSiteTabs(ROUTES);
     assert.ok(tabs.chatgpt >= 1);
     assert.ok(tabs.gemini >= 1);
+});
+
+test("operator-action failures preserve native errors and never trigger model-selection fallback", () => {
+    const missingComposer = "ChatGPT model selection requires a logged-in ChatGPT session with a visible composer.";
+    assert.throws(
+        () => parseOpencliOutput(JSON.stringify({ ok: false, error: { code: "COMMAND_EXEC", message: missingComposer } }), 1),
+        (error: unknown) =>
+            error instanceof OpencliCommandError &&
+            error.code === "COMMAND_EXEC" &&
+            error.message.startsWith(missingComposer) &&
+            error.message.includes("confirm the composer is visible")
+    );
+    for (const error of [
+        new OpencliCommandError("Gemini model selection: human verification required", "COMMAND_EXEC", 1),
+        new OpencliCommandError("Could not select thinking level", "AUTH_REQUIRED", 1)
+    ]) {
+        assert.ok(opencliOperatorAction(error));
+        assert.equal(isGeminiModelSelectionFailure(error), false);
+        assert.equal(isGeminiThinkingSelectionFailure(error), false);
+    }
+    assert.equal(opencliOperatorAction(new OpencliCommandError("Socket closed", "COMMAND_EXEC", 1)), null);
+    assert.throws(
+        () =>
+            parseOpencliOutput(
+                JSON.stringify({
+                    ok: false,
+                    error: { code: "command_result_unknown", message: "Command result unknown", outcome: "unknown" }
+                }),
+                1
+            ),
+        (error: unknown) => error instanceof OpencliCommandError && error.settled === false && error.settlementReason === "cleanup_unverified"
+    );
+    assert.equal(isGeminiModelSelectionFailure(new OpencliCommandError("Gemini model selection failed", "COMMAND_EXEC", 1)), true);
+    assert.equal(isGeminiThinkingSelectionFailure(new OpencliCommandError("Could not select thinking level", "COMMAND_EXEC", 1)), true);
 });
 
 test("opencli output parsing, conversation id extraction, and limit helpers behave deterministically", () => {

@@ -7,7 +7,6 @@ import { PassThrough } from "node:stream";
 import test from "node:test";
 
 import { createOpencliHealthServer, processRunner } from "../src/providers/opencli.ts";
-import type { OpencliBrowser } from "../src/providers/opencli-browser.ts";
 import {
     buildOpencliRoleTaskSpec,
     executeOpencliRoleTurn,
@@ -16,7 +15,8 @@ import {
     OpencliRoleTurnRejected,
     runOpencliRoleTurn
 } from "../src/providers/opencli-role.ts";
-import { doesOpencliCommandRequireForeground, OpencliCommandError } from "../src/providers/opencli-turn.ts";
+import { OpencliCommandError } from "../src/providers/opencli-turn.ts";
+import type { OpencliBrowserBridgeReadiness } from "../src/shared/opencli-bridge-readiness.ts";
 
 /**
 A stand-in for a Node child process. A real ChildProcess reports its lifecycle
@@ -138,9 +138,6 @@ test("delegation uses the authenticated browser owner with native role argv and 
         "-f",
         "json"
     ]);
-    // The turn selects a model and attaches an app, both of which the ChatGPT
-    // adapter can only do natively, so the turn must hold the foreground.
-    assert.equal(doesOpencliCommandRequireForeground(calls[0]!), true);
     error = new OpencliCommandError("App unavailable (Connect the role app)", "APP_NOT_FOUND", 1);
     await assert.rejects(
         runOpencliRoleTurn(task),
@@ -156,6 +153,54 @@ test("delegation uses the authenticated browser owner with native role argv and 
         runOpencliRoleTurn(task),
         (cause: unknown) => cause instanceof OpencliCommandError && cause.exitCode === null && /ENOENT/u.test(cause.message)
     );
+});
+
+test("authorized Gemini turns publish the observed model list without a separate discovery command", async (t) => {
+    const token = "fixture-model-observation-token";
+    const calls: string[][] = [];
+    const service = createOpencliHealthServer({
+        roleTurnToken: token,
+        run: async ({ args }) => {
+            calls.push([...args]);
+            return [{ response: "💬 OK", url: "https://gemini.google.com/app/gem-123", models: ["3.1-pro", "3.8-flash"] }];
+        }
+    });
+    const server = createServer((request, response) => {
+        void service.handle(request, response);
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    t.after(async () => {
+        await service.close();
+        server.closeAllConnections();
+        server.close();
+    });
+    const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const listUrl = `${baseUrl}/v1/models?provider=opencli-gemini`;
+    assert.equal((await fetch(listUrl)).status, 503);
+    const response = await fetch(`${baseUrl}${OPENCLI_ROLE_TURN_PATH}`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+            role: "github-worker",
+            provider: "opencli-gemini",
+            model: "opencli-gemini-3.1-pro",
+            conversationId: null,
+            mcpApp: null,
+            prompt: "Return OK.",
+            timeoutSeconds: 30
+        })
+    });
+    assert.equal(response.status, 200);
+    const first = await fetch(listUrl);
+    assert.equal(first.status, 200);
+    assert.ok(first.headers.get("x-autodev-model-observed-at"));
+    const payload = await first.json() as { data: { id: string }[] };
+    assert.deepEqual(payload.data.map((entry) => entry.id), ["opencli-gemini-3.1-pro", "opencli-gemini-3.8-flash"]);
+    const second = await fetch(listUrl);
+    assert.equal(second.headers.get("x-autodev-model-observed-at"), first.headers.get("x-autodev-model-observed-at"));
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0]?.[1], "ask");
 });
 
 test("Gemini role turns forward model and thinking level, handle fallbacks, strip prefix, and map quota errors", async () => {
@@ -230,22 +275,55 @@ test("Gemini role turns forward model and thinking level, handle fallbacks, stri
     );
 });
 
-test("processRunner sanitizes secrets from child env and releases foreground on submitted progress", async () => {
+test("Gemini operator-action failures do not resubmit with a different model or thinking level", async () => {
+    const geminiTask = buildOpencliRoleTaskSpec({
+        role: "explorer",
+        provider: "opencli-gemini",
+        model: "opencli-gemini-3.1-pro",
+        reasoningEffort: "high",
+        sessionId: "gemini-operator-action",
+        workspace: process.cwd(),
+        systemPrompt: "",
+        task: "Return OK."
+    });
+    for (const failure of [
+        new OpencliCommandError("Gemini model selection: human verification required", "COMMAND_EXEC", 1),
+        new OpencliCommandError("Could not select thinking level", "AUTH_REQUIRED", 1),
+        new OpencliCommandError("Gemini model selection outcome unknown", "command_result_unknown", 1, {
+            settled: false,
+            settlementReason: "cleanup_unverified"
+        })
+    ]) {
+        let calls = 0;
+        await assert.rejects(
+            executeOpencliRoleTurn(
+                geminiTask,
+                async () => {
+                    calls += 1;
+                    throw failure;
+                },
+                AbortSignal.timeout(5000)
+            ),
+            (error: unknown) => error === failure
+        );
+        assert.equal(calls, 1);
+    }
+});
+
+const bridgeReady = async (): Promise<OpencliBrowserBridgeReadiness> => ({
+    state: "ready",
+    contextId: "fixture-profile",
+    detail: "connected"
+});
+
+test("processRunner uses the native bridge and sanitizes child environment", async () => {
     const previousToken = process.env[OPENCLI_ROUTER_AUTH_VARIABLE];
     const previousCustomSecret = process.env.AUTODEV_CONTROL_API_TOKEN;
     process.env[OPENCLI_ROUTER_AUTH_VARIABLE] = "super-secret-opencli-key";
     process.env.AUTODEV_CONTROL_API_TOKEN = "super-secret-control-token";
     let seenEnvironment: NodeJS.ProcessEnv | undefined;
-    const fakeBrowser = {
-        run: async (
-            _site: "chatgpt" | "gemini",
-            _signal: AbortSignal,
-            command: (endpoint: string, releaseForeground: () => void) => Promise<Record<string, unknown>[]>
-        ) => command("ws://127.0.0.1:9555/devtools/page/1", () => undefined),
-        close: async () => undefined
-    } as unknown as OpencliBrowser;
     try {
-        const runner = processRunner(() => ({ command: "opencli", args: [] }), { chatgpt: 1, gemini: 1 }, new Set(), fakeBrowser, ((
+        const runner = processRunner(() => ({ command: "opencli", args: [] }), { chatgpt: 1, gemini: 1 }, new Set(), bridgeReady, ((
             _command: string,
             _arguments: readonly string[],
             options: { env: NodeJS.ProcessEnv }
@@ -269,7 +347,9 @@ test("processRunner sanitizes secrets from child env and releases foreground on 
         });
         assert.equal(seenEnvironment?.[OPENCLI_ROUTER_AUTH_VARIABLE], undefined);
         assert.equal(seenEnvironment?.AUTODEV_CONTROL_API_TOKEN, undefined);
-        assert.equal(seenEnvironment?.OPENCLI_CDP_ENDPOINT, "ws://127.0.0.1:9555/devtools/page/1");
+        assert.equal(seenEnvironment?.OPENCLI_CDP_ENDPOINT, undefined);
+        assert.equal(seenEnvironment?.PLAYWRIGHT_BROWSERS_PATH, undefined);
+        assert.equal(seenEnvironment?.OPENCLI_SITE_SLOTS, "chatgpt:1,gemini:1");
     } finally {
         if (previousToken === undefined) delete process.env[OPENCLI_ROUTER_AUTH_VARIABLE];
         else process.env[OPENCLI_ROUTER_AUTH_VARIABLE] = previousToken;
@@ -278,29 +358,76 @@ test("processRunner sanitizes secrets from child env and releases foreground on 
     }
 });
 
-test("only the operations that open a menu natively need the browser's foreground", () => {
-    // Gemini's adapter never clicks natively, so none of its commands may take
-    // the exclusive foreground away from a live ChatGPT turn.
-    for (const command of [
-        ["gemini", "ask", "hello"],
-        ["gemini", "ask", "hello", "--model", "3.1-pro"],
-        ["gemini", "ask", "hello", "--thinking", "high"],
-        ["gemini", "models"],
-        ["gemini", "new"]
-    ]) {
-        assert.equal(doesOpencliCommandRequireForeground(command), false, `${command.join(" ")} must not require the foreground`);
-    }
-    // ChatGPT's composer accepts inserted text and its submit button is a
-    // scripted click, so a plain turn does not need a visible page either.
-    assert.equal(doesOpencliCommandRequireForeground(["chatgpt", "ask", "hello", "--new", "true"]), false);
-    assert.equal(doesOpencliCommandRequireForeground(["chatgpt", "ask-file", "hello", "--file", "p.md"]), false);
-    // Attaching an app and enabling a site tool open the composer's menu with
-    // a native click, which a hidden page refuses.
-    assert.equal(doesOpencliCommandRequireForeground(["chatgpt", "ask", "hello", "--app", "AutoDev worker"]), true);
-    assert.equal(doesOpencliCommandRequireForeground(["chatgpt", "ask", "hello", "--deep-research", "true"]), true);
-    // Selecting a model opens the reasoning slider or the model menu. The
-    // settings API covers only some models, and for the rest the visible
-    // picker is the only path, so a model switch always needs the foreground.
-    assert.equal(doesOpencliCommandRequireForeground(["chatgpt", "ask", "hello", "--model", "balanced"]), true);
-    assert.equal(doesOpencliCommandRequireForeground(["chatgpt", "ask", "hello", "--model", "advanced"]), true);
+test("processRunner preserves unknown browser outcomes after the child exits", async () => {
+    const runner = processRunner(() => ({ command: "opencli", args: [] }), { chatgpt: 1, gemini: 1 }, new Set(), bridgeReady, (() => {
+        const child = new FakeChildProcess();
+        queueMicrotask(() => {
+            child.stdout.end(
+                JSON.stringify({
+                    ok: false,
+                    error: { code: "command_result_unknown", message: "Command result unknown", outcome: "unknown" }
+                })
+            );
+            child.emit("close", 1, null);
+        });
+        return child as unknown as ChildProcess;
+    }) as never);
+    await assert.rejects(
+        runner({ args: ["chatgpt", "ask", "hi"], signal: AbortSignal.timeout(1000) }),
+        (error: unknown) =>
+            error instanceof OpencliCommandError &&
+            error.code === "command_result_unknown" &&
+            error.settled === false &&
+            error.settlementReason === "cleanup_unverified"
+    );
+});
+
+test("processRunner cancellation does not claim settlement from child exit", async () => {
+    const controller = new AbortController();
+    const { promise: spawned, resolve: signalSpawned } = Promise.withResolvers<FakeChildProcess>();
+    const runner = processRunner(() => ({ command: "opencli", args: [] }), { chatgpt: 1, gemini: 1 }, new Set(), bridgeReady, (() => {
+        const child = new FakeChildProcess();
+        signalSpawned(child);
+        return child as unknown as ChildProcess;
+    }) as never);
+    const result = runner({ args: ["chatgpt", "ask", "hi"], signal: controller.signal });
+    const rejected = assert.rejects(result, (error: unknown) =>
+        error instanceof OpencliCommandError &&
+        error.code === "CANCELLED" &&
+        error.settled === false &&
+        error.settlementReason === "cleanup_unverified"
+    );
+    const child = await spawned;
+    controller.abort();
+    child.emit("close", null, "SIGTERM");
+    await rejected;
+});
+
+test("processRunner refuses passive probes and a changed profile without spawning", async () => {
+    let calls = 0;
+    let selectedContext = "fixture-profile";
+    const runner = processRunner(
+        () => ({ command: "opencli", args: [] }),
+        { chatgpt: 1, gemini: 1 },
+        new Set(),
+        async () => ({ state: "ready", contextId: selectedContext, detail: "connected" }),
+        (() => {
+            calls += 1;
+            const child = new FakeChildProcess();
+            queueMicrotask(() => {
+                child.stdout.end(JSON.stringify({ ok: true, data: [{ response: "OK" }] }));
+                child.emit("close", 0, null);
+            });
+            return child as unknown as ChildProcess;
+        }) as never
+    );
+    await assert.rejects(runner({ args: ["gemini", "models"], signal: AbortSignal.timeout(1000), existingPageOnly: true }));
+    assert.equal(calls, 0);
+    await runner({ args: ["chatgpt", "ask", "hi"], signal: AbortSignal.timeout(1000) });
+    selectedContext = "different-profile";
+    await assert.rejects(
+        runner({ args: ["gemini", "ask", "hi"], signal: AbortSignal.timeout(1000) }),
+        (error: unknown) => error instanceof OpencliCommandError && error.code === "BROWSER_UNAVAILABLE"
+    );
+    assert.equal(calls, 1);
 });

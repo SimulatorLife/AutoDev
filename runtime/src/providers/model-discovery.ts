@@ -24,6 +24,7 @@ import { execa } from "execa";
 import { ROUTES, ROUTING_POLICY } from "../router/routing-state.ts";
 import { readClaudeOAuthToken } from "./claude-credential.ts";
 import { loadCodexAuth } from "./codex-auth.ts";
+import { resolveOpencliServiceEndpoint } from "./opencli-role.ts";
 
 /**
 The marker `boundedResponseText` puts in an oversized-body error.
@@ -94,6 +95,11 @@ export interface ProviderModelDiscoveryItem {
     readonly displayName: string | null;
 }
 
+export interface ProviderModelObservation {
+    readonly models: readonly ProviderModelDiscoveryItem[];
+    readonly observedAt: string | null;
+}
+
 export interface ProviderModelDiscoveryAdapter {
     readonly source: string;
     /**
@@ -102,7 +108,7 @@ export interface ProviderModelDiscoveryAdapter {
   not a missing listing. Allocation refuses an omitted model before launch.
   */
     readonly exhaustive?: boolean;
-    discover(signal: AbortSignal): Promise<readonly ProviderModelDiscoveryItem[]>;
+    discover(signal: AbortSignal, options?: { readonly isOperatorRequested?: boolean }): Promise<readonly ProviderModelDiscoveryItem[] | ProviderModelObservation>;
 }
 
 export interface ProviderModelDiscoveryOptions {
@@ -524,18 +530,24 @@ export interface BridgeModelListSource {
 export async function discoverBridgeModels(
     source: BridgeModelListSource,
     fetchImpl: typeof fetch = fetch,
-    parentSignal?: AbortSignal
-): Promise<readonly ProviderModelDiscoveryItem[]> {
-    const timeout = AbortSignal.timeout(PROVIDER_API_DISCOVERY_TIMEOUT_MS);
+    parentSignal?: AbortSignal,
+    operatorEndpoint?: { readonly baseUrl: string; readonly token: string }
+): Promise<ProviderModelObservation> {
+    const timeout = AbortSignal.timeout(operatorEndpoint ? 28_000 : PROVIDER_API_DISCOVERY_TIMEOUT_MS);
     const signal = parentSignal === undefined ? timeout : AbortSignal.any([parentSignal, timeout]);
-    const response = await fetchImpl(`http://${source.host}:${source.port}/v1/models${source.query ? `?${source.query}` : ""}`, {
-        method: "GET",
-        headers: { Accept: "application/json" },
+    const baseUrl = operatorEndpoint?.baseUrl ?? `http://${source.host}:${source.port}`;
+    const response = await fetchImpl(`${baseUrl}/v1/models${source.query ? `?${source.query}` : ""}`, {
+        method: operatorEndpoint ? "POST" : "GET",
+        headers: { Accept: "application/json", ...(operatorEndpoint && { authorization: `Bearer ${operatorEndpoint.token}` }) },
         signal
     });
     if (!response.ok) {
-        const signIn = providerSignInRequiredMessage(await boundedResponseTextOrEmpty(response, MAX_HTTP_RESPONSE_BYTES));
+        const body = await boundedResponseTextOrEmpty(response, MAX_HTTP_RESPONSE_BYTES);
+        const signIn = providerSignInRequiredMessage(body);
         if (signIn !== null) throw new ProviderSignInRequiredError(signIn);
+        if (source.label === "opencli-gemini" && response.status === 503 && body.includes('"model_refresh_required"')) {
+            throw new Error("Gemini model availability is not current. Use the operator's provider Check action to refresh it.");
+        }
         throw new Error(`${source.label} bridge model list returned HTTP ${response.status}.`);
     }
     let payload: unknown;
@@ -547,7 +559,11 @@ export async function discoverBridgeModels(
     }
     const models = parseOpenAiModelList(payload, source.label);
     const prefix = source.modelPrefix;
-    return prefix === undefined ? models : models.filter((model) => model.id.startsWith(prefix));
+    const observedAt = response.headers.get("x-autodev-model-observed-at");
+    if (observedAt !== null && !Number.isFinite(Date.parse(observedAt))) {
+        throw new Error("OpenCLI returned an invalid model observation time.");
+    }
+    return { models: prefix === undefined ? models : models.filter((model) => model.id.startsWith(prefix)), observedAt };
 }
 
 /**
@@ -567,7 +583,8 @@ export function opencliModelSource(provider: OpencliProvider, environment: NodeJ
 function bridgeModelAdapter(source: BridgeModelListSource, fetchImpl: typeof fetch = fetch): ProviderModelDiscoveryAdapter {
     return {
         source: `${source.label} bridge GET /v1/models`,
-        discover: (signal) => discoverBridgeModels(source, fetchImpl, signal)
+        discover: (signal, options) =>
+            discoverBridgeModels(source, fetchImpl, signal, options?.isOperatorRequested ? resolveOpencliServiceEndpoint() : undefined)
     };
 }
 
@@ -877,7 +894,11 @@ export class ProviderModelDiscoveryService {
     /**
   Refresh providers; resolves to how many did not confirm their models.
   */
-    private async refreshProviders(signal: AbortSignal, providers: readonly string[] = this.providerIds()): Promise<number> {
+    private async refreshProviders(
+        signal: AbortSignal,
+        providers: readonly string[] = this.providerIds(),
+        isOperatorRequested = false
+    ): Promise<number> {
         let unconfirmed = 0;
         await Promise.all(
             providers.map(async (provider) => {
@@ -886,10 +907,11 @@ export class ProviderModelDiscoveryService {
                 if (!adapter || previous?.status === "declared") return;
                 const attemptedAt = this.now().toISOString();
                 try {
-                    const discovered = await adapter.discover(signal);
+                    const discovered = await adapter.discover(signal, { isOperatorRequested });
                     if (this.stopped || signal.aborted) return;
                     const ids = new Set<string>();
-                    const models = discovered.map((model) => {
+                    const observedModels = "models" in discovered ? discovered.models : discovered;
+                    const models = observedModels.map((model) => {
                         if (!MODEL_ID_PATTERN.test(model.id) || ids.has(model.id)) {
                             throw new Error("Provider model source returned an invalid or duplicate ID.");
                         }
@@ -923,7 +945,7 @@ export class ProviderModelDiscoveryService {
                     }
                     if (models.length === 0) unconfirmed += 1;
                     else this.onSignIn?.(provider, null);
-                    const observedAt = this.now().toISOString();
+                    const observedAt = ("models" in discovered ? discovered.observedAt : null) ?? this.now().toISOString();
                     this.states.set(provider, {
                         status: "observed",
                         source: adapter.source,
@@ -1046,7 +1068,7 @@ export class ProviderModelDiscoveryService {
         const state = this.states.get(provider);
         if (state?.status === "declared") return state;
         if (!Object.hasOwn(this.adapters, provider)) return null;
-        await this.refreshProviders(AbortSignal.timeout(ANTIGRAVITY_CLI_TIMEOUT_MS), [provider]);
+        await this.refreshProviders(AbortSignal.timeout(ANTIGRAVITY_CLI_TIMEOUT_MS), [provider], true);
         return this.states.get(provider) ?? null;
     }
 }

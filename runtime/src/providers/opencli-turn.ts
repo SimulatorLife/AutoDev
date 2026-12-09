@@ -38,51 +38,49 @@ export function answeredIn(site: string, expected: string | null, reply: Opencli
     return reply;
 }
 
+const SITE_AUTH_REQUIRED = "AUTH_REQUIRED";
+const CHATGPT_COMPOSER_REQUIRED = /^ChatGPT (?:model|tool|app) selection requires a logged-in ChatGPT session with a visible composer\.(?:$|\s)/u;
+const SITE_VERIFICATION_REQUIRED =
+    /\b(?:human verification required|verify (?:that )?you are human|complete (?:the )?(?:human verification|security challenge|CAPTCHA))\b/iu;
+
 /**
-Whether one opencli invocation needs the browser's foreground.
-
-OpenCLI refuses native input -- a real mouse or key event -- on a page the
-browser does not consider visible, so an operation that changes something
-chosen from the ChatGPT composer's own UI needs the browser's active tab.
-
-Three ChatGPT operations are chosen that way. Attaching an app and enabling
-a site tool open the composer's menu and click an entry in it, with no
-other way to reach them. Selecting a model opens the reasoning slider or the
-model menu; the site can also be told its level through its own settings
-API, but only for the models that API covers -- for the rest the visible
-picker is the only path, and the command fails without one.
-
-Everything else runs without the foreground. The plain prompt is typed
-through the page's own input with a scripted fallback when the page is not
-visible, and Gemini's adapter never clicks natively at all. Serializing
-every command behind the foreground would make the dedicated browser's tab
-pool meaningless and would let a read-only discovery command block a live
-turn, so the requirement is derived from the command itself.
+An authentication refusal or an explicitly reported verification challenge
+requires operator action. An unavailable ChatGPT composer is ambiguous: it
+may indicate a login gate, verification page, or inaccessible UI.
 */
-export function doesOpencliCommandRequireForeground(arguments_: readonly string[]): boolean {
-    // Only the ChatGPT adapter clicks natively, and only when it is asked to
-    // change the conversation's model, its attached app or a site tool.
-    if (arguments_[0] !== "chatgpt" || arguments_[1] !== "ask") return false;
-    return (
-        arguments_.includes("--model") ||
-        arguments_.includes("--app") ||
-        arguments_.includes("--deep-research") ||
-        arguments_.includes("--web-search")
-    );
+export function opencliOperatorAction(error: unknown): string | null {
+    if (!(error instanceof OpencliCommandError)) return null;
+    if (error.code === SITE_AUTH_REQUIRED || SITE_VERIFICATION_REQUIRED.test(error.message)) {
+        return "Open the provider's browser and complete any required sign-in or human verification yourself before retrying.";
+    }
+    if (CHATGPT_COMPOSER_REQUIRED.test(error.message)) {
+        return "Inspect the provider's browser: the composer is unavailable. Complete any required sign-in or human verification yourself, and confirm the composer is visible before retrying.";
+    }
+    return null;
 }
 
 const GEMINI_MODEL_SELECTION_FAILURE =
     /Gemini model discovery returned no selectable models|Gemini model selection|Failed to open (?:Gemini )?model picker|model picker button was not found|Failed to click Gemini model picker|not found in picker menu/u;
 
 export function isGeminiModelSelectionFailure(error: unknown): boolean {
-    return error instanceof OpencliCommandError && GEMINI_MODEL_SELECTION_FAILURE.test(error.message);
+    return (
+        error instanceof OpencliCommandError &&
+        error.settled !== false &&
+        opencliOperatorAction(error) === null &&
+        GEMINI_MODEL_SELECTION_FAILURE.test(error.message)
+    );
 }
 
 const GEMINI_THINKING_SELECTION_FAILURE =
     /Could not select thinking level|--thinking must be one of|--thinking '[^']*' is not (?:currently )?available/u;
 
 export function isGeminiThinkingSelectionFailure(error: unknown): boolean {
-    return error instanceof OpencliCommandError && GEMINI_THINKING_SELECTION_FAILURE.test(error.message);
+    return (
+        error instanceof OpencliCommandError &&
+        error.settled !== false &&
+        opencliOperatorAction(error) === null &&
+        GEMINI_THINKING_SELECTION_FAILURE.test(error.message)
+    );
 }
 
 const GEMINI_MODEL_LIMIT = "MODEL_LIMIT";
@@ -197,11 +195,13 @@ export function parseOpencliOutput(stdout: string, exitCode: number | null): Jso
         const error = isRecord(envelope.error) ? envelope.error : {};
         const message = stringField(error, "message") ?? "opencli command failed";
         const hint = stringField(error, "hint");
-        throw new OpencliCommandError(
-            hint ? `${message} (${hint})` : message,
-            stringField(error, "code") ?? "COMMAND_EXEC",
-            typeof error.exitCode === "number" ? error.exitCode : exitCode
-        );
+        const code = stringField(error, "code") ?? "COMMAND_EXEC";
+        const status = typeof error.exitCode === "number" ? error.exitCode : exitCode;
+        const action = opencliOperatorAction(new OpencliCommandError(message, code, status));
+        const detail = [hint, action].filter(Boolean).join(" ");
+        throw new OpencliCommandError(detail ? `${message} (${detail})` : message, code, status, {
+            ...(error.outcome === "unknown" && { settled: false, settlementReason: "cleanup_unverified" })
+        });
     }
     const data = Array.isArray(envelope.data) ? envelope.data : [envelope.data];
     return data.filter(isRecord);

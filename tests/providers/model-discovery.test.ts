@@ -1,7 +1,26 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { discoverClaudeModels, parseAnthropicModelList, parseCodexModelList } from "@simulatorlife/autodev-runtime/providers/model-discovery";
+import { discoverBridgeModels, discoverClaudeModels, opencliModelSource, parseAnthropicModelList, parseCodexModelList } from "@simulatorlife/autodev-runtime/providers/model-discovery";
+
+test("OpenCLI discovery sends credentials only to the explicit operator refresh", async () => {
+    const calls: { url: string; method: string | undefined; authorization: string | null }[] = [];
+    const fetchImpl = (async (url: string, init: RequestInit) => {
+        calls.push({ url, method: init.method, authorization: new Headers(init.headers).get("authorization") });
+        return Response.json(
+            { data: [{ id: "opencli-gemini-3.1-pro" }] },
+            { headers: { "x-autodev-model-observed-at": "2026-12-09T14:00:00.000Z" } }
+        );
+    }) as unknown as typeof fetch;
+    const source = opencliModelSource("opencli-gemini", {});
+    const expected = { models: [{ id: "opencli-gemini-3.1-pro", displayName: null }], observedAt: "2026-12-09T14:00:00.000Z" };
+    assert.deepEqual(await discoverBridgeModels(source, fetchImpl), expected);
+    assert.deepEqual(await discoverBridgeModels(source, fetchImpl, undefined, { baseUrl: "http://127.0.0.1:4004", token: "fixture" }), expected);
+    assert.deepEqual(calls, [
+        { url: "http://127.0.0.1:4004/v1/models?provider=opencli-gemini", method: "GET", authorization: null },
+        { url: "http://127.0.0.1:4004/v1/models?provider=opencli-gemini", method: "POST", authorization: "Bearer fixture" }
+    ]);
+});
 
 /**
 The Anthropic listing reports the models the signed-in Claude account can
