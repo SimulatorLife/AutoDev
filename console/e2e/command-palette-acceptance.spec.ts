@@ -353,6 +353,25 @@ test("the palette looks up exact delegated task and goal IDs", async ({ page }) 
     await expect(page.locator('[data-usage-execution-scoped="goal"]')).toContainText("Harden ChatGPT goal lifecycle");
 });
 
+test("the palette looks up the session id a host shows its operator", async ({ page }) => {
+    await page.goto("/agents");
+    await waitForPageContent(page);
+    await (await paletteTrigger(page)).click();
+
+    const dialog = page.getByRole("dialog", { name: "Search" });
+    const field = page.locator("#command-palette-input");
+    // The id MiniMax Code's own application shows the operator.
+    const hostSessionId = "mvs_ccc0f15d0dcd4c649d6bbe15b7a82511";
+    await field.fill(hostSessionId);
+    const session = dialog.getByRole("option", { name: /Look up AutoDev session/u });
+    await expect(session).toBeVisible();
+    await expect(session).toHaveAttribute("href", "/usage?sessionId=" + hostSessionId);
+    await session.click();
+    await page.waitForURL(/sessionId=mvs_/u);
+    await waitForPageContent(page);
+    expect(new URL(page.url()).searchParams.get("sessionId")).toBe(hostSessionId);
+});
+
 test("partial record failures are announced and retried when Search is reopened", async ({ page }) => {
     let requests = 0;
     await page.route("**/api/console/search", async (route) => {

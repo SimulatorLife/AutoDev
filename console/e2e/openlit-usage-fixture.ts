@@ -611,7 +611,7 @@ exact total, whether another page follows, and the session's whole cost
 estimate rather than this page's.
 */
 function respondSessionUsage(body: string, response: ServerResponse): void {
-    let request: { limit?: unknown; offset?: unknown; sortDirection?: unknown };
+    let request: { limit?: unknown; offset?: unknown; sortDirection?: unknown; sessionId?: unknown };
     try {
         request = JSON.parse(body) as typeof request;
     } catch {
@@ -624,7 +624,11 @@ function respondSessionUsage(body: string, response: ServerResponse): void {
         response.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({ error: { code: "invalid_page" } }));
         return;
     }
-    const ordered = Array.from({ length: SESSION_SPAN_COUNT }, (_, index) => sessionSpan(index));
+    // A session's spans belong to that session: an id the fixture never
+    // recorded has no spans, so the Console can tell "no usage" from
+    // "this session's usage".
+    const spanCount = request.sessionId === DIAGNOSTICS_SESSION_ID ? SESSION_SPAN_COUNT : 0;
+    const ordered = Array.from({ length: spanCount }, (_, index) => sessionSpan(index));
     if (request.sortDirection !== "asc") ordered.reverse();
     const page = ordered.slice(offset, offset + limit);
     response.writeHead(200, { "content-type": "application/json" }).end(
@@ -632,11 +636,11 @@ function respondSessionUsage(body: string, response: ServerResponse): void {
             schema: "autodev-openlit-session-usage-v4",
             status: "observed",
             partial: false,
-            total: SESSION_SPAN_COUNT,
+            total: spanCount,
             limit,
             offset,
-            hasMore: offset + page.length < SESSION_SPAN_COUNT,
-            estimatedCostUsd: 0.25,
+            hasMore: offset + page.length < spanCount,
+            estimatedCostUsd: spanCount > 0 ? 0.25 : null,
             spans: page
         })
     );

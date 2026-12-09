@@ -12,7 +12,9 @@ import {
     classifyToolFailure,
     compareStrings,
     extractCoordinatorThreadId,
+    isSameSessionIdentity,
     type NativeObservedTurn,
+    nativeSessionHostId,
     SESSION_DIAGNOSTICS_SCHEMA,
     type SessionDiagnosticsAggregates,
     type SessionDiagnosticsReport,
@@ -24,8 +26,7 @@ import {
     type SessionThreadEfficiency,
     type SessionThreadItem,
     type SessionThreadPromptOverhead,
-    type SessionThreadTrace
-} from "@simulatorlife/autodev-core";
+    type SessionThreadTrace} from "@simulatorlife/autodev-core";
 
 import { linkedAcpPinsForSession, matchThreadAcpPin, readAcpPinLedger } from "./acp-pins.ts";
 import { queryChangeAttribution } from "./change-attribution.ts";
@@ -487,6 +488,27 @@ interface ResolvedNativeContext {
     readonly hasNativeChatgptEvidence: boolean;
 }
 
+/**
+The observed host-native session an operator's own session id names.
+
+A host shows its operator the session id it owns (`mvs_...` for MiniMax
+Code, a UUID for Claude Code), and AutoDev records that session under an
+identity namespaced by the client that owns it. The host's id is therefore
+an alias for the namespaced identity, and an operator who pastes the id
+their own host showed them must reach the same session.
+
+The alias resolves only against observed evidence, and only when it is
+unambiguous: two clients that report the same host id name two different
+sessions, and neither of them may be guessed.
+*/
+function findNativeSessionByHostId(
+    sessions: readonly ObservedNativeSession[],
+    requestedId: string
+): ObservedNativeSession | undefined {
+    const matches = sessions.filter((session) => nativeSessionHostId(session.id) === requestedId);
+    return matches.length === 1 ? matches[0] : undefined;
+}
+
 function resolveNativeContext(input: {
     readonly codexHome: string;
     readonly routerLog: string;
@@ -498,8 +520,10 @@ function resolveNativeContext(input: {
     readonly xacpxEvidence: SessionXacpxEvidence;
 }): ResolvedNativeContext {
     const nativeLookupId = input.resolvedNativeParentId ?? (input.requestedId.startsWith("native:") ? input.requestedId : null);
+    const observedNativeSessions = readNativeSessionEvidence(input.routerLog);
     const observedNative =
-        nativeLookupId === null ? undefined : readNativeSessionEvidence(input.routerLog).find((session) => session.id === nativeLookupId);
+        (nativeLookupId === null ? undefined : observedNativeSessions.find((session) => session.id === nativeLookupId)) ??
+        findNativeSessionByHostId(observedNativeSessions, input.requestedId);
     const bindingWorkspace = nativeLookupId === null ? null : workspaceLabelForNativeChatgpt(nativeLookupId, input.chatgptBindings);
     const bindingWorkspaceHistory = nativeLookupId === null ? [] : workspaceHistoryForNativeChatgpt(nativeLookupId, input.chatgptBindings);
     const bindingStamps = nativeLookupId === null ? null : bindingTimestampsForNativeChatgpt(nativeLookupId, input.chatgptBindings);
@@ -599,7 +623,7 @@ function resolveRootIdentity(input: {
         input.threads.find((thread) => thread.parentId === null);
     const rootSessionId =
         input.native?.id ?? confirmedNativeParentId ?? rootThread?.sessionId ?? rootThread?.id ?? input.threads[0]?.sessionId ?? pinRootId;
-    const isMatchedByThreadId = rootSessionId !== null && input.requestedId !== rootSessionId;
+    const isMatchedByThreadId = rootSessionId !== null && !isSameSessionIdentity(input.requestedId, rootSessionId);
     const clientSurface = input.native?.clientSurface ?? (input.hasNativeChatgptEvidence ? "chatgpt" : (rootThread?.clientSurface ?? null));
     return { rootSessionId, isMatchedByThreadId, clientSurface };
 }

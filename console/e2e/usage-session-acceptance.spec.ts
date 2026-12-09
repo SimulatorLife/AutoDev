@@ -169,6 +169,28 @@ test("an invalid session id fails closed and keeps the fleet off the page", asyn
     await expect(fleetMetrics(page)).toHaveCount(0);
 });
 
+test("a session id that matched nothing shows a blank page, not a page of zeroes", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto("/usage");
+    await waitForPageContent(page);
+
+    // The id MiniMax Code's own application shows its operator, for a session
+    // this machine never observed.
+    const unknown = "mvs_ccc0f15d0dcd4c649d6bbe15b7a82511";
+    await sessionField(page).fill(unknown);
+    await applyButton(page).click();
+    await page.waitForURL(new RegExp(`sessionId=${unknown}`, "u"));
+    await waitForPageContent(page);
+
+    await expect(page.getByText("No matching usage found.")).toBeVisible();
+    // No metrics at all: a page of zeroes beside a warning reads as "nothing
+    // happened" to an operator who misses the warning.
+    await expect(fleetMetrics(page)).toHaveCount(0);
+    await expect(page.getByText("Total tokens")).toHaveCount(0);
+    await expect(page.getByText("Router requests")).toHaveCount(0);
+    await expect(page.getByText("No rollout or retained native lifecycle observation")).toHaveCount(0);
+});
+
 test("clearing the session returns the page to the fleet usage", async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto(`/usage?range=24H&sessionId=${SESSION_ID}`);

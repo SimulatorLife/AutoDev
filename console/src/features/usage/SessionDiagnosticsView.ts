@@ -506,11 +506,14 @@ function renderScopeHeader(state: SessionDiagnosticsViewState, report: SessionDi
 function renderAlerts(report: SessionDiagnosticsReport): React.JSX.Element[] {
     const alerts: React.JSX.Element[] = [];
     if (!report.found) {
+        // The session page renders this only when the session has usage to
+        // show, so the note explains the empty session metrics rather than
+        // announcing that nothing was ever recorded.
         alerts.push(
             React.createElement(
                 "p",
-                { className: CALLOUT_WARNING_CLASS, role: "status" },
-                "No rollout or retained native lifecycle observation matched this session ID."
+                { className: MUTED_BODY_CLASS, role: "status" },
+                "No rollout or retained native lifecycle observation was recorded for this session ID."
             )
         );
     }

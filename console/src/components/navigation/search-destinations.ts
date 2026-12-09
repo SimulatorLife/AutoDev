@@ -4,9 +4,9 @@ import {
     type ControlApiProvidersResponse,
     type ControlApiWorkspacesResponse,
     exactGoalId,
+    exactSessionId,
     exactTaskId,
-    parseChatgptConversationReference,
-    safeAutoDevelopmentSessionId
+    parseChatgptConversationReference
 } from "@simulatorlife/autodev-core";
 
 import { modelPath, providerPath } from "../../lib/provider-paths.ts";
@@ -109,30 +109,30 @@ export function executionLookupResults(query: string): readonly SearchableLookup
                 path: `/usage?${new URLSearchParams({ taskId })}`
             }
         ];
+    const results: SearchableLookup[] = [];
     const goalId = exactGoalId(trimmed);
     if (goalId) {
-        return [
-            {
-                id: `goal-lookup:${goalId}`,
-                title: "Look up goal",
-                detail: goalId,
-                path: `/usage?${new URLSearchParams({ goalId })}`
-            }
-        ];
+        results.push({
+            id: `goal-lookup:${goalId}`,
+            title: "Look up goal",
+            detail: goalId,
+            path: `/usage?${new URLSearchParams({ goalId })}`
+        });
     }
-    const internalSessionId =
-        (trimmed.startsWith("native:") || trimmed.startsWith("child-")) && safeAutoDevelopmentSessionId(trimmed) === trimmed ? trimmed : null;
-    if (internalSessionId) {
-        return [
-            {
-                id: `session-lookup:${internalSessionId}`,
-                title: "Look up AutoDev session",
-                detail: internalSessionId,
-                path: `/usage?${new URLSearchParams({ sessionId: internalSessionId })}`
-            }
-        ];
+    // A session id is looked up as the host showed it: `mvs_...` for MiniMax
+    // Code, a UUID for Claude Code or a Codex rollout, `child-<role>-<hex>`
+    // for an AutoDev delegated session, or a host-native identity copied whole.
+    // The Usage page resolves it against observed evidence.
+    const sessionId = exactSessionId(trimmed);
+    if (sessionId) {
+        results.push({
+            id: `session-lookup:${sessionId}`,
+            title: "Look up AutoDev session",
+            detail: sessionId,
+            path: `/usage?${new URLSearchParams({ sessionId })}`
+        });
     }
-    return [];
+    return results;
 }
 
 interface SearchableLookup {

@@ -55,6 +55,70 @@ Provider attribution for ChatGPT work observed at the plugin gateway.
 */
 export const CHATGPT_OBSERVED_PROVIDER = "opencli-chatgpt";
 
+/**
+The namespace a host-native session's internal identity carries.
+*/
+export const NATIVE_SESSION_ID_PREFIX = "native:";
+
+/**
+A host-native session's internal identity, split into the client that owns
+the session and the host's own session id.
+*/
+export interface NativeSessionIdentity {
+    readonly client: NativeSessionClient;
+    readonly hostSessionId: string;
+}
+
+/**
+Read a `native:<client>:<hostSessionId>` identity.
+
+A host-native session has two names. The host's own application shows the
+operator its own session id (`mvs_...` for MiniMax Code, a UUID for Claude
+Code, an anonymized digest for ChatGPT), and AutoDev records the session
+under an identity namespaced by the client that owns it, so two clients
+that happen to agree on a host id stay two different sessions. Returns
+`null` for anything that is not such an identity.
+*/
+export function parseNativeSessionIdentity(value: string): NativeSessionIdentity | null {
+    if (!value.startsWith(NATIVE_SESSION_ID_PREFIX)) return null;
+    const rest = value.slice(NATIVE_SESSION_ID_PREFIX.length);
+    const separator = rest.indexOf(":");
+    if (separator <= 0) return null;
+    const client = rest.slice(0, separator);
+    if (!isNativeSessionClient(client)) return null;
+    const hostSessionId = rest.slice(separator + 1);
+    if (!hostSessionId) return null;
+    return { client, hostSessionId };
+}
+
+/**
+The host's own session id inside a host-native session's identity.
+*/
+export function nativeSessionHostId(value: string): string | null {
+    return parseNativeSessionIdentity(value)?.hostSessionId ?? null;
+}
+
+/**
+Whether two ids name the same session.
+
+A host-native session's host id and its namespaced internal identity are
+two names for one session, so an id that names either names the other too.
+Two namespaced identities are the same session only when the client and the
+host id both agree, because two clients that share a host id own two
+different sessions.
+*/
+export function isSameSessionIdentity(left: string, right: string): boolean {
+    if (left === right) return true;
+    const leftIdentity = parseNativeSessionIdentity(left);
+    const rightIdentity = parseNativeSessionIdentity(right);
+    if (leftIdentity !== null && rightIdentity !== null) {
+        return leftIdentity.client === rightIdentity.client && leftIdentity.hostSessionId === rightIdentity.hostSessionId;
+    }
+    if (leftIdentity !== null) return leftIdentity.hostSessionId === right;
+    if (rightIdentity !== null) return rightIdentity.hostSessionId === left;
+    return false;
+}
+
 const CHATGPT_CONVERSATION_DIGEST_RE = /^[a-f0-9]{24}$/u;
 
 /**
@@ -68,8 +132,8 @@ export function isChatgptConversationDigest(value: string): boolean {
 Identify a gateway-observed session without claiming how the chat opened.
 */
 export function isChatgptObservedSessionId(value: string): boolean {
-    const prefix = "native:chatgpt:";
-    return value.startsWith(prefix) && isChatgptConversationDigest(value.slice(prefix.length));
+    const identity = parseNativeSessionIdentity(value);
+    return identity !== null && identity.client === "chatgpt" && isChatgptConversationDigest(identity.hostSessionId);
 }
 
 /**

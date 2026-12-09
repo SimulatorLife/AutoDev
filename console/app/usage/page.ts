@@ -18,7 +18,7 @@ import React from "react";
 import type { BreadcrumbsProperties } from "../../src/components/navigation/Breadcrumbs.ts";
 import { NavigationLink } from "../../src/components/navigation/NavigationLink.ts";
 import { ResourceUnavailable } from "../../src/components/status/ResourceUnavailable.ts";
-import { ACTION_LINK_CLASS } from "../../src/components/ui/text-classes.ts";
+import { ACTION_LINK_CLASS, MUTED_BODY_CLASS } from "../../src/components/ui/text-classes.ts";
 import { ChatgptGoalDetail } from "../../src/features/mcps/ChatgptGoalsPanel.ts";
 import { ChangeAttributionPanel } from "../../src/features/usage/ChangeAttributionPanel.ts";
 import { ChatgptVerificationAction } from "../../src/features/usage/ChatgptVerificationAction.ts";
@@ -1148,6 +1148,23 @@ async function resolveSessionScope(
     return alias;
 }
 
+/**
+The session the operator looked up, and whether anything was ever observed
+for it.
+
+A session id that matches nothing is not a session whose usage is zero: it
+is a session that was never observed. A page of zeroed metrics beside a
+warning the operator may miss reads as "nothing happened", so the session
+page says plainly that there is no matching usage and shows no metrics.
+*/
+function sessionUsageEvidence(scope: {
+    readonly report: SessionDiagnosticsReport | null;
+    readonly spansEvidence: UsageSessionEvidence | null;
+}): { readonly hasUsage: boolean } {
+    const spanCount = scope.spansEvidence ? (scope.spansEvidence.total ?? scope.spansEvidence.spans.length) : 0;
+    return { hasUsage: (scope.report?.found ?? false) || spanCount > 0 };
+}
+
 async function renderSessionScopedPage(
     parameters: UsageSearchParameters,
     state: ReturnType<typeof usageViewStateFromSearchParameters>,
@@ -1157,6 +1174,19 @@ async function renderSessionScopedPage(
     const { state: resolvedState, sessionId, viewState, report, diagnosticsFailureValue, spansEvidence, spansFailureValue, childUsage } = scope;
     const selectedSpanId = selectedUsageSpanId(parameters);
     const traceResult = selectedSpanId === undefined ? undefined : await loadOpenLITTrace(selectedSpanId);
+    const sessionScope = { sessionId, invalid: false, rawSessionId: resolvedState.rawSessionId };
+    const { hasUsage } = sessionUsageEvidence(scope);
+    if (!hasUsage && diagnosticsFailureValue === null && spansFailureValue === null) {
+        return React.createElement(UsageView, {
+            selection: resolvedState.selection,
+            sessionScope,
+            sessionView: React.createElement(
+                "p",
+                { className: MUTED_BODY_CLASS, role: "status" },
+                "No matching usage found."
+            )
+        });
+    }
 
     const spanHrefFor = (offset: number): string =>
         usageSessionHref(viewState, {
@@ -1169,11 +1199,7 @@ async function renderSessionScopedPage(
 
     return React.createElement(UsageView, {
         selection: resolvedState.selection,
-        sessionScope: {
-            sessionId,
-            invalid: false,
-            rawSessionId: resolvedState.rawSessionId
-        },
+        sessionScope,
         sessionView: React.createElement(
             React.Fragment,
             null,

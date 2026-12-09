@@ -321,6 +321,17 @@ test("SessionDiagnosticsView renders ACP pin provider/model attribution directly
     assert.match(requests, />acp-pin</u);
 });
 
+test("a session with no recorded observation says so quietly instead of raising a warning", () => {
+    const base = sessionDiagnosticsReport();
+    assert.ok(isSessionDiagnosticsReport(base));
+    const markup = render("overview", undefined, { ...base, found: false, threads: [], router: [] });
+    assert.match(
+        markup,
+        /<p class="text-sm text-fg-muted" role="status">No rollout or retained native lifecycle observation was recorded for this session ID\.<\/p>/u
+    );
+    assert.doesNotMatch(markup, /No rollout or retained native lifecycle observation matched this session ID/u);
+});
+
 test("child session overview identifies the exact worker model instead of the native parent model", () => {
     const base = sessionDiagnosticsReport();
     const child = {

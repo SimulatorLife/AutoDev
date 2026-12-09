@@ -1,5 +1,5 @@
 /**
-Exact task and goal identifiers, recognised without a schema library.
+Exact task, goal and session identifiers, recognised without a schema library.
 
 These predicates are read by the Console's command palette, which every
 page ships to the browser. They live apart from the lookup contract in
@@ -9,8 +9,22 @@ carry zod and those schemas into every page.
 */
 
 import { parseChatgptConversationReference } from "../usage/chatgpt-conversation-reference.ts";
+import { safeAutoDevelopmentSessionId } from "../usage/session-id.ts";
 
 const TASK_ID_PATTERN = /^task-[a-z0-9][a-z0-9-]{0,110}$/u;
+
+/**
+MiniMax Code's own session id: `mvs_` followed by the host's session UUID
+without its dashes.
+*/
+const MINIMAX_CODE_SESSION_ID_PATTERN = /^mvs_[0-9a-f]{32}$/iu;
+
+/**
+The session id format the UUID-based hosts show their operator: Claude Code
+shows the conversation's UUID, and a Codex rollout is filed under its
+session's UUID.
+*/
+const PROVIDER_SESSION_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 
 export function exactTaskId(value: string): string | null {
     const id = value.trim();
@@ -20,4 +34,27 @@ export function exactTaskId(value: string): string | null {
 export function exactGoalId(value: string): string | null {
     const reference = parseChatgptConversationReference(value);
     return reference?.kind === "conversation" && reference.source === "uuid" ? reference.uuid : null;
+}
+
+/**
+The session id an operator can paste into a lookup.
+
+Every supported host shows its operator a session id of its own: MiniMax
+Code shows `mvs_...`, Claude Code and Codex show a UUID, and AutoDev's own
+delegated sessions are `child-<role>-<hex>`. A host-native session's
+internal identity namespaces the host's id by the client that owns it, and
+an operator who copied that identity pastes it as it stands.
+
+The predicate reads the *shape* of the text only. It never claims that a
+session exists: the lookup that follows is what resolves the id against
+observed evidence, and an id that matches nothing says so.
+*/
+export function exactSessionId(value: string): string | null {
+    const id = value.trim();
+    if (!id) return null;
+    if (id.startsWith("native:") || id.startsWith("child-")) {
+        return safeAutoDevelopmentSessionId(id) === id ? id : null;
+    }
+    if (MINIMAX_CODE_SESSION_ID_PATTERN.test(id) || PROVIDER_SESSION_ID_PATTERN.test(id)) return id;
+    return null;
 }

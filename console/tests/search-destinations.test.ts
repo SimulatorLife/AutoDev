@@ -74,3 +74,28 @@ test("exact task and goal IDs produce distinct Usage destinations without guessi
     assert.deepEqual(executionLookupResults("task-../secret"), []);
     assert.deepEqual(executionLookupResults("https://chatgpt.com/c/" + goalId), []);
 });
+
+test("the session id each supported host shows its operator links to the Usage session lookup", () => {
+    const sessionIds = [
+        "mvs_ccc0f15d0dcd4c649d6bbe15b7a82511",
+        "6a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+        "child-explorer-4ce742ca",
+        "native:minimax_code:mvs_ccc0f15d0dcd4c649d6bbe15b7a82511"
+    ];
+    for (const sessionId of sessionIds) {
+        const session = executionLookupResults(sessionId).filter((result) => result.id.startsWith("session-lookup:"));
+        assert.equal(session.length, 1, sessionId);
+        assert.equal(session[0]?.path, `/usage?${new URLSearchParams({ sessionId }).toString()}`, sessionId);
+        assert.equal(session[0]?.detail, sessionId);
+    }
+});
+
+test("text that is not a session id produces no session lookup", () => {
+    for (const query of ["codex", "mvs_", "mvs_ccc0f15d0dcd4c649d6bbe15b7a8251", "6a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4"]) {
+        assert.deepEqual(
+            executionLookupResults(query).filter((result) => result.id.startsWith("session-lookup:")),
+            [],
+            query
+        );
+    }
+});

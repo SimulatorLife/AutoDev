@@ -210,8 +210,8 @@ export function CommandPaletteDialog({
 
     const chatgptLookup = React.useMemo(() => chatgptLookupResult(query), [query]);
 
-    const shown = React.useMemo(
-        () => [
+    const shown = React.useMemo(() => {
+        const lookups = [
             ...executionLookupResults(query),
             ...(chatgptLookup?.kind === "lookup"
                 ? [
@@ -222,11 +222,21 @@ export function CommandPaletteDialog({
                           path: chatgptLookup.path
                       } satisfies PaletteResult
                   ]
-                : []),
+                : [])
+        ];
+        // A bare UUID is both a ChatGPT conversation reference and a provider
+        // session id, and both read the same Usage session page. Offer the one
+        // destination, not the same link twice under two labels.
+        const seenPaths = new Set<string>();
+        return [
+            ...lookups.filter((lookup) => {
+                if (seenPaths.has(lookup.path)) return false;
+                seenPaths.add(lookup.path);
+                return true;
+            }),
             ...allResults.filter((result) => isSearchDestinationMatch(result, query))
-        ],
-        [allResults, chatgptLookup, query]
-    );
+        ];
+    }, [allResults, chatgptLookup, query]);
 
     const activeResult = shown.find((result) => resultId(result.id) === activeId) ?? null;
 

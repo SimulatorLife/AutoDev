@@ -603,6 +603,94 @@ test("ChatGPT diagnostics retain sessions beyond 1 MiB logs, preserve workspace 
     assert.equal(report.eventsPage.total, 2);
 });
 
+test("a host's own session id reaches the session its namespaced identity names", async () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "native-host-session-alias-"));
+    const log = path.join(root.path, "router.log");
+    const hostSessionId = "mvs_ccc0f15d0dcd4c649d6bbe15b7a82511";
+    const id = `native:minimax_code:${hostSessionId}`;
+    const event = (timestamp: string, outcome: string) =>
+        JSON.stringify({
+            schema: "autodev-router-event-v1",
+            phase: "native_session",
+            origin: "native_session",
+            timestamp,
+            thread: id,
+            outcome,
+            clientSurface: "minimax_code",
+            model: "MiniMax-M3.1-Flash",
+            workspace: "AutoDev"
+        });
+    writeFileSync(log, [event("2026-12-09T03:02:34.390Z", "start"), event("2026-12-09T03:51:36.058Z", "end")].join("\n") + "\n");
+
+    const report = await buildSessionDiagnosticsReport({
+        id: hostSessionId,
+        codexHome: root.path,
+        routerLog: log,
+        offline: true,
+        includeEfficiency: false,
+        includeEvents: false,
+        includeItems: false,
+        eventsLimit: 50,
+        eventsOffset: 0,
+        itemsLimit: 50,
+        itemsOffset: 0
+    });
+
+    assert.equal(report.found, true);
+    assert.equal(report.rootSessionId, id);
+    // The operator named the session itself, not a thread inside it.
+    assert.equal(report.matchedByThreadId, false);
+    assert.equal(report.clientSurface, "minimax_code");
+    assert.equal(report.nativeSession?.lastObservedAt, "2026-12-09T03:51:36.058Z");
+    assert.equal(report.nativeSession?.model, "MiniMax-M3.1-Flash");
+    assert.equal(report.nativeSession?.workspace, "AutoDev");
+    assert.equal(report.threads.length, 0);
+});
+
+test("a host id two clients claim resolves to neither of them", async () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "native-host-session-ambiguous-"));
+    const log = path.join(root.path, "router.log");
+    const hostSessionId = "mvs_ccc0f15d0dcd4c649d6bbe15b7a82511";
+    const event = (timestamp: string, client: string) =>
+        JSON.stringify({
+            schema: "autodev-router-event-v1",
+            phase: "native_session",
+            origin: "native_session",
+            timestamp,
+            thread: `native:${client}:${hostSessionId}`,
+            outcome: "start",
+            clientSurface: client,
+            model: "fixture-model",
+            workspace: "project"
+        });
+    writeFileSync(
+        log,
+        [
+            event("2026-12-09T03:02:34.390Z", "minimax_code"),
+            event("2026-12-09T03:03:34.390Z", "claude_code")
+        ].join("\n") + "\n"
+    );
+
+    const report = await buildSessionDiagnosticsReport({
+        id: hostSessionId,
+        codexHome: root.path,
+        routerLog: log,
+        offline: true,
+        includeEfficiency: false,
+        includeEvents: false,
+        includeItems: false,
+        eventsLimit: 50,
+        eventsOffset: 0,
+        itemsLimit: 50,
+        itemsOffset: 0
+    });
+
+    // Two clients own two different sessions under the same host id, and
+    // neither of them may be guessed.
+    assert.equal(report.found, false);
+    assert.equal(report.nativeSession, undefined);
+});
+
 test("OpenLITUsageClient does not fabricate $0 cost when total is 0 or no span carries costUsd", async () => {
     const emptyClient = new OpenLITUsageClient({
         baseUrl: "http://127.0.0.1:3000",

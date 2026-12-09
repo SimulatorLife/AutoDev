@@ -390,6 +390,47 @@ test("a session id in the top bar scopes the whole page to that session", async 
     }
 });
 
+test("a session id that matched nothing shows a blank page instead of zeroed metrics", async (t) => {
+    const restore = withUsageConfig();
+    const restoreControl = withControlApiConfig();
+    try {
+        const unknown = "mvs_ccc0f15d0dcd4c649d6bbe15b7a82511";
+        t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+            const url = String(input);
+            if (url.startsWith("http://control.test/control/diagnostics/sessions/")) {
+                return Response.json({
+                    ...diagnosticsReport,
+                    found: false,
+                    requestedId: unknown,
+                    rootSessionId: null,
+                    threads: [],
+                    router: []
+                });
+            }
+            if (url === "http://openlit.test/api/autodev/usage/session") {
+                const body = JSON.parse(String(init?.body)) as { limit: number };
+                return Response.json({ ...sessionUsageResponse, total: 0, spans: [], limit: body.limit });
+            }
+            throw new Error(`Unexpected Usage request: ${url}`);
+        });
+
+        const markup = renderToStaticMarkup(await UsagePage({ searchParams: Promise.resolve({ range: "24H", sessionId: unknown }) }));
+
+        // The page says that nothing matched, in a quiet colour, and shows no
+        // metrics: a page of zeroes reads as "nothing happened" to an operator
+        // who misses the message.
+        assert.match(markup, /No matching usage found\./u);
+        assert.match(markup, /text-sm text-fg-muted/u);
+        assert.doesNotMatch(markup, />Total tokens</u);
+        assert.doesNotMatch(markup, />Router requests</u);
+        assert.doesNotMatch(markup, /Session threads/u);
+        assert.doesNotMatch(markup, /No rollout or retained native lifecycle observation/u);
+    } finally {
+        restoreControl();
+        restore();
+    }
+});
+
 test("a bare UUID with no exact session evidence resolves through verified enrollment", async (t) => {
     const restore = withUsageConfig();
     const restoreControl = withControlApiConfig();
