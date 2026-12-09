@@ -728,9 +728,7 @@ async function resolveReviewedFromRoleContract(
     reviewed: Record<string, string[]>;
 }> {
     const hasSecret =
-        dependencies.hasSecret ??
-        ((name: string, currentEnvironment: NodeJS.ProcessEnv) =>
-            Boolean(resolveRuntimeSecret(name, currentEnvironment)));
+        dependencies.hasSecret ?? ((name: string, currentEnvironment: NodeJS.ProcessEnv) => Boolean(resolveRuntimeSecret(name, currentEnvironment)));
     // The Commands backend serves only the operator-approved catalogue of the
     // Runtime home it runs from, and refuses to start without one. Its revision
     // is part of the reviewed policy, so approving one re-reviews the grants.
