@@ -114,12 +114,12 @@ index 00000000..0b977e4f
 +            ]
 +          }),
 +          expect.objectContaining({
-+            scope: "resource",
++            scope: "span",
 +            filters: [
 +              expect.objectContaining({
 +                key: "service.name",
 +                op: "eq",
-+                value: "autodev-codex-tools-mcp"
++                value: "autodev-chatgpt-mcp"
 +              })
 +            ]
 +          })

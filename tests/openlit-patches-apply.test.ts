@@ -180,11 +180,11 @@ function assertRemovedOpenlitAdminSurfaces(directory: string) {
     // hand the runner the seeded definition rather than an id lookup.
     const usageRoute = readFileSync(join(directory, "src/client/src/app/api/autodev/usage/route.ts"), "utf8");
     assert.match(usageRoute, /runWidgetQuery\(seedWidget, \{/u, "the Usage endpoint must hand the runner the seeded widget definition");
-    assert.match(usageRoute, /schema: "autodev-openlit-usage-v5"/u, "patch 55 exposes the fixed v5 Usage response");
+    assert.match(usageRoute, /schema: "autodev-openlit-usage-v6"/u, "the patch series exposes the fixed v6 Usage response");
     assert.match(usageRoute, /USAGE_VARIABLE_SOURCES/u);
     assert.match(usageRoute, /key: "service\.name"/u);
     assert.match(usageRoute, /scope: "resource"/u);
-    assert.match(usageRoute, /autodev-codex-tools-mcp/u);
+    assert.match(usageRoute, /autodev-chatgpt-mcp/u);
     assert.doesNotMatch(
         usageRoute,
         /autodev-openlit-usage-v3|metricTimeSeries|queryConnectorTraces|SELECT\s|readContextCompactionWidgets|COMPACTION_TRACE_LIMIT/u,
@@ -328,12 +328,12 @@ function assertRemovedOpenlitAdminSurfaces(directory: string) {
     const usageVariableIds = usageApiSource.slice(usageApiSource.indexOf("USAGE_VARIABLE_IDS"), usageApiSource.indexOf("] as const"));
     assert.doesNotMatch(usageVariableIds, /"session"/u, "session IDs must not become Usage filter dimensions");
     const usageRouteTests = readFileSync(join(directory, "src/client/src/__tests__/app/api/autodev/usage/route.test.ts"), "utf8");
-    assert.match(usageRouteTests, /autodev-openlit-usage-v5/u);
+    assert.match(usageRouteTests, /autodev-openlit-usage-v6/u);
     assert.doesNotMatch(usageRouteTests, /autodev-openlit-usage-v3/u, "the upstream API tests must not preserve a v3 compatibility expectation");
     assert.match(usageRouteTests, /expect\(response\.status\)\.toBe\(200\)/u);
     assert.match(usageRouteTests, /const lookups = mockFetchVariableAllowedValues\.mock\.calls/u);
-    assert.match(usageRouteTests, /scope: "resource"/u);
-    assert.match(usageRouteTests, /autodev-codex-tools-mcp/u);
+    assert.match(usageRouteTests, /scope: "span"/u);
+    assert.match(usageRouteTests, /autodev-chatgpt-mcp/u);
     const variableLookup = readFileSync(join(directory, "src/client/src/lib/platform/dashboard-variables/distinct-values.ts"), "utf8");
     assert.match(variableLookup, /filters: req\.filters/u, "bounded filter lookup must carry service scope into the source adapter");
 
@@ -1515,9 +1515,10 @@ test("[host] openlit patch set applies cleanly to pinned commit", { timeout: 180
     // Every widget must use a structured query scoped to a single
     // AutoDev-owned service.name. The router widgets scope to
     // autodev-router; the G10 source-owned MCP server widget scopes to
-    // autodev-codex-tools-mcp. No widget may use a different owner
+    // autodev-chatgpt-mcp, the shared MCP gateway that owns the
+    // tools/call observation. No widget may use a different owner
     // and no widget may use raw SQL.
-    const ALLOWED_USAGE_SERVICE_NAMES = new Set(["autodev-router", "autodev-codex-tools-mcp"]);
+    const ALLOWED_USAGE_SERVICE_NAMES = new Set(["autodev-router", "autodev-chatgpt-mcp"]);
     assert.ok(
         Object.values(usageDashboard.widgets).every(
             ({ config }) =>
@@ -1533,23 +1534,30 @@ test("[host] openlit patch set applies cleanly to pinned commit", { timeout: 180
                         ALLOWED_USAGE_SERVICE_NAMES.has(String(filter.value))
                 )
         ),
-        "the Usage seed must use typed queries scoped to a single AutoDev-owned service.name (router or codex-tools-mcp), never raw SQL"
+        "the Usage seed must use typed queries scoped to a single AutoDev-owned service.name (router or chatgpt-mcp), never raw SQL"
     );
     // The G10 widgets must opt into the existing workspace and
-    // agent/role variables at Resource scope via a widget-level
-    // override, and must NOT duplicate Resource values onto spans.
-    const g10Titles = ["MCP tool calls", "P95 tool-call duration", "MCP tool-call errors", "MCP tool calls by tool name"];
+    // agent/role variables at Span scope via a widget-level override:
+    // the shared gateway serves every role from one process, so the
+    // verified role and workspace are facts about the call's span.
+    const g10Titles = [
+        "MCP tool calls",
+        "P95 tool-call duration",
+        "MCP tool-call errors",
+        "MCP tool calls by tool name",
+        "MCP tool calls by server"
+    ];
     const g10Widgets = g10Titles
         .map((title) => Object.values(usageDashboard.widgets).find((candidate) => candidate.title === title))
         .filter((widget): widget is NonNullable<typeof widget> => widget !== undefined);
-    assert.equal(g10Widgets.length, g10Titles.length, "Usage seed must include the four G10 source-owned MCP tool-call widgets");
+    assert.equal(g10Widgets.length, g10Titles.length, "Usage seed must include the G10 source-owned MCP tool-call widgets");
     for (const widget of g10Widgets) {
         assert.deepEqual(widget.properties.optInVariables, ["workspace", "agent"]);
         assert.deepEqual(widget.properties.variableScopeOverrides, {
-            workspace: "resource",
-            agent: "resource"
+            workspace: "span",
+            agent: "span"
         });
-        // Every G10 widget must filter on the shim's resource
+        // Every G10 widget must filter on the shared gateway's resource
         // service.name AND on the MCP method name span attribute so the
         // source-owned observation is uniquely identified by the
         // combination.
@@ -1568,7 +1576,7 @@ test("[host] openlit patch set applies cleanly to pinned commit", { timeout: 180
             scope: "resource",
             key: "service.name",
             op: "eq",
-            value: "autodev-codex-tools-mcp"
+            value: "autodev-chatgpt-mcp"
         });
         const mcpMethodFilter = filters.find(
             (filter) => filter !== null && typeof filter === "object" && "key" in filter && (filter as { key: unknown }).key === "mcp.method.name"

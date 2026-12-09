@@ -184,7 +184,9 @@ const observedMetrics: UsageMetricsData = {
         { model: "gpt-5.4", count: 36 },
         { model: "claude-sonnet-4-5", count: 12 }
     ],
-    callsByTool: [{ tool: "mcp__playwright__test", count: 5 }]
+    callsByTool: [{ tool: "mcp__playwright__test", count: 5 }],
+    mcpCallsByServer: null,
+    mcpCallsByServerPartial: false
 };
 
 test("Usage cost formatting keeps catalog estimates explicit and unobserved distinct", () => {
@@ -899,7 +901,7 @@ const sampleMcpRuntime: ControlApiMcpRuntimeResponse = {
     ]
 };
 
-test("UsageView renders MCP servers exposed vs. used alongside MCP Calls by Tool Name", () => {
+test("UsageView renders MCP servers with the durable per-server evidence beside the live gateway ledger", () => {
     const mcpInventory: UsageMcpInventory = {
         kind: "observed",
         servers: sampleMcpServers,
@@ -908,19 +910,32 @@ test("UsageView renders MCP servers exposed vs. used alongside MCP Calls by Tool
         runtime: sampleMcpRuntime,
         runtimeFailure: null
     };
-    const markup = renderToStaticMarkup(React.createElement(UsageView, { metrics: observedMetrics, mcpInventory }));
+    const markup = renderToStaticMarkup(
+        React.createElement(UsageView, {
+            metrics: {
+                ...observedMetrics,
+                // lsp was called before the gateway restarted, so the live
+                // ledger never saw it. The durable telemetry did.
+                mcpCallsByServer: [{ server: "lsp", role: "worker", count: 812 }],
+                mcpCallsByServerPartial: false
+            },
+            mcpInventory
+        })
+    );
 
     assert.match(markup, /MCP Calls by Tool Name/u);
     assert.match(markup, /mcp__playwright__test/u);
     assert.match(markup, /data-mcp-inventory-status="observed"/u);
-    assert.match(markup, /every call the shared MCP gateway served since it started/u);
-    assert.match(markup, /3 configured · 2 exposed · 2 used · 1 exposed, never used/u);
+    assert.match(markup, /Calls in the selected range come from the durable MCP telemetry/u);
+    assert.match(markup, /3 configured · 2 exposed · 3 used · 0 no calls observed/u);
     assert.match(markup, /playwright/u);
     assert.match(markup, /data-mcp-usage-state="used-with-errors"/u);
     assert.match(markup, /Used \(errors\)/u);
+    // lsp is used: the durable telemetry observed its calls even though the
+    // live ledger for this gateway process never saw them.
     assert.match(markup, /lsp/u);
-    assert.match(markup, /data-mcp-usage-state="exposed-never-used"/u);
-    assert.match(markup, /Exposed, never used/u);
+    assert.match(markup, /data-mcp-usage-state="used"/u);
+    assert.match(markup, /812/u);
     assert.match(markup, /legacy-disabled/u);
     assert.match(markup, /data-mcp-usage-state="disabled"/u);
     assert.match(markup, /ephemeral-mcp/u);
@@ -931,12 +946,59 @@ test("UsageView renders MCP servers exposed vs. used alongside MCP Calls by Tool
         .matchAll(/data-chips="usage-mcp-used-by-roles"[^>]*>(.*?)<\/ul>/gu)
         .map((match) => match[1] ?? "")
         .toArray();
-    assert.equal(usedByRoles.length, 1);
+    assert.equal(usedByRoles.length, 2);
     assert.match(usedByRoles[0] ?? "", />worker</u);
     assert.doesNotMatch(usedByRoles[0] ?? "", /orchestrator/u);
-    // lsp was exposed but never called; ephemeral-mcp was called by no verified
-    // role; legacy-disabled was never called.
-    assert.equal(markup.matchAll(/No verified role/gu).toArray().length, 3);
+    // lsp's durable calls were admitted under the worker role.
+    assert.match(usedByRoles[1] ?? "", />worker</u);
+    assert.doesNotMatch(usedByRoles[1] ?? "", /orchestrator/u);
+    // No role was observed for legacy-disabled or for the unconfigured
+    // server, so both read as not observed rather than as a role nobody
+    // called.
+    assert.doesNotMatch(markup, /No verified role/u);
+});
+
+test("UsageView does not call an MCP server unused when no source observed it", () => {
+    const mcpInventory: UsageMcpInventory = {
+        kind: "observed",
+        servers: sampleMcpServers,
+        sourceValidity: true,
+        validationIssues: [],
+        runtime: sampleMcpRuntime,
+        runtimeFailure: null
+    };
+    // Without the durable breakdown, the panel has no evidence about lsp:
+    // the live ledger only covers this gateway process. That is an absence
+    // of evidence, not a measured zero.
+    const unobserved = renderToStaticMarkup(
+        React.createElement(UsageView, { metrics: { ...observedMetrics, mcpCallsByServer: null }, mcpInventory })
+    );
+    assert.match(unobserved, /data-mcp-usage-state="not-observed"/u);
+    assert.doesNotMatch(unobserved, /Exposed, never used/u);
+    assert.doesNotMatch(unobserved, /data-mcp-usage-state="no-calls-observed"/u);
+
+    // A complete breakdown that does not mention lsp measured zero calls
+    // for it, which is a different fact from having looked and found none.
+    const measured = renderToStaticMarkup(
+        React.createElement(UsageView, {
+            metrics: { ...observedMetrics, mcpCallsByServer: [], mcpCallsByServerPartial: false },
+            mcpInventory
+        })
+    );
+    assert.match(measured, /data-mcp-usage-state="no-calls-observed"/u);
+    assert.match(measured, /No calls observed/u);
+    assert.match(measured, /3 configured · 2 exposed · 2 used · 1 no calls observed/u);
+
+    // A truncated breakdown does not establish a zero for the servers it
+    // does not mention.
+    const truncated = renderToStaticMarkup(
+        React.createElement(UsageView, {
+            metrics: { ...observedMetrics, mcpCallsByServer: [], mcpCallsByServerPartial: true },
+            mcpInventory
+        })
+    );
+    assert.doesNotMatch(truncated, /data-mcp-usage-state="no-calls-observed"/u);
+    assert.match(truncated, /data-mcp-usage-state="not-observed"/u);
 });
 
 test("UsageView renders explicit unavailable state when Control API MCP inventory or runtime observations fail", () => {
@@ -1000,7 +1062,7 @@ test("UsageView renders explicit unavailable state when Control API MCP inventor
     assert.match(staleMarkup, /data-mcp-runtime-stale="true"/u);
     assert.match(staleMarkup, /data-mcp-usage-state="stale"/u);
     assert.match(staleMarkup, /Stale/u);
-    assert.match(staleMarkup, /3 configured · 2 exposed · 2 used · 1 exposed, never used · 2 stale/u);
+    assert.match(staleMarkup, /3 configured · 2 exposed · 2 used · 0 no calls observed · 2 stale/u);
 });
 
 test("UsageView separates root launches from child delegations and marks pre-selection metrics not applicable under provider/model filters", () => {

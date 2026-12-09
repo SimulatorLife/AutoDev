@@ -36,6 +36,7 @@ export type UsageWidgetId =
     | "mcp-duration"
     | "mcp-errors"
     | "mcp-by-tool"
+    | "mcp-by-server"
     | "attempt-errors-by-provider"
     | "context-compactions"
     | "context-compactions-over-time"
@@ -110,6 +111,21 @@ would report a measured zero the source never measured.
 export interface UsageWorkspaceRequestBreakdown {
     readonly rows: readonly UsageWorkspaceRequestCount[];
     readonly partial: boolean;
+}
+
+/**
+One MCP server's observed tool calls, attributed to the role that made them.
+
+`server` is the MCP server the shared gateway routed the call to, and
+`role` is the AutoDev role the call was admitted under. `role` is null
+when the observation carried no verified role: the gateway serves many
+roles from one process, so the role is a fact about the call, and a call
+without one belongs to no role that can be named.
+*/
+export interface UsageMcpServerCallCount {
+    readonly server: string;
+    readonly role: string | null;
+    readonly count: number;
 }
 
 /**
@@ -392,6 +408,29 @@ export interface UsageMetricsData {
     readonly mcpCalls: number | null;
     readonly p95McpDurationMs: number | null;
     readonly mcpErrors: number | null;
+    /**
+    MCP tool calls grouped by the server that served them and the role
+    that called them, over the selected range.
+
+    This is the durable per-server evidence: it survives the restart of
+    the gateway process whose live ledger the Runtime publishes, so a
+    server that was used before that restart is still reported as used.
+
+    It is null when the source did not answer with the breakdown. That is
+    not the same as an empty list: an empty list is a measured zero and a
+    null is an absence of evidence.
+    */
+    readonly mcpCallsByServer: readonly UsageMcpServerCallCount[] | null;
+    /**
+    True when the source's own row limit truncated the per-server
+    breakdown.
+
+    It decides what an *absent* server means: a server missing from a
+    complete breakdown made no calls, while a server missing from a
+    truncated one is simply not reported, and reading the second as the
+    first would report a measured zero the source never measured.
+    */
+    readonly mcpCallsByServerPartial: boolean;
     readonly failedAttempts: number | null;
     readonly attemptErrorsByProvider: readonly { readonly provider: string; readonly count: number }[] | null;
     readonly contextCompactions: number | null;

@@ -279,7 +279,7 @@ test("the Console's Usage read honours the Runtime's observation declaration", a
             });
         }
         return Response.json({
-            schema: "autodev-openlit-usage-v5",
+            schema: "autodev-openlit-usage-v6",
             widgets: USAGE_WIDGET_IDS.map((id) => ({
                 key: id,
                 querySucceeded: true,

@@ -20,6 +20,7 @@ import {
     type UsageFilterSelection,
     type UsageGitChangeMetrics,
     type UsageGitChangeUnsupportedFilter,
+    type UsageMcpServerCallCount,
     type UsageMetricsData,
     type UsageProviderHopUnsupportedFilter,
     type UsageSessionEvidence,
@@ -102,6 +103,11 @@ const CONTEXT_COMPACTION_PROVIDER_WIDGET: UsageWidgetId = "context-compactions-b
 const PROVIDER_HOP_WIDGET: UsageWidgetId = "provider-hops";
 const PROVIDER_HOP_TIME_SERIES_WIDGET: UsageWidgetId = "provider-hops-over-time";
 const ATTEMPTS_BY_MODEL_WIDGET: UsageWidgetId = "attempts-by-model";
+/**
+The per-server MCP breakdown: the durable evidence of which MCP server
+served which role's calls.
+*/
+const MCP_BY_SERVER_WIDGET: UsageWidgetId = "mcp-by-server";
 
 export const USAGE_WIDGET_IDS: readonly UsageWidgetId[] = [
     "logical-requests",
@@ -120,6 +126,7 @@ export const USAGE_WIDGET_IDS: readonly UsageWidgetId[] = [
     "mcp-duration",
     "mcp-errors",
     "mcp-by-tool",
+    MCP_BY_SERVER_WIDGET,
     "attempt-errors-by-provider",
     CONTEXT_COMPACTION_WIDGET,
     CONTEXT_COMPACTION_TIME_SERIES_WIDGET,
@@ -174,10 +181,18 @@ interface OpenLITWidgetResult {
     readonly ratio?: OpenLITRatio;
     readonly xAxis?: string;
     readonly yAxis?: string;
+    /**
+    The grouping axes a breakdown carries, in order.
+
+    A breakdown grouped on more than one attribute names each axis
+    separately, so a consumer reads the server and the role from their
+    own columns instead of guessing which column holds which fact.
+    */
+    readonly groupAxes?: readonly string[];
 }
 
 interface OpenLITUsageResponse {
-    readonly schema: "autodev-openlit-usage-v5";
+    readonly schema: "autodev-openlit-usage-v6";
     readonly widgets: readonly OpenLITWidgetResult[];
     readonly filterOptions: Readonly<Record<UsageVariableId, { readonly supported: boolean; readonly values: readonly string[] }>>;
     readonly traceList: UsageTraceList;
@@ -707,7 +722,7 @@ function parseOpenLITTraceDetail(value: unknown): UsageTraceDetail | null {
 }
 
 function parseOpenLITUsageResponse(value: unknown): OpenLITUsageResponse | null {
-    if (!isRecord(value) || value.schema !== "autodev-openlit-usage-v5" || !Array.isArray(value.widgets)) return null;
+    if (!isRecord(value) || value.schema !== "autodev-openlit-usage-v6" || !Array.isArray(value.widgets)) return null;
 
     const widgets: OpenLITWidgetResult[] = [];
     const seenWidgetIds = new Set<UsageWidgetId>();
@@ -727,7 +742,7 @@ function parseOpenLITUsageResponse(value: unknown): OpenLITUsageResponse | null 
     const traceList = parseOpenLITTraceList(value.traceList);
     if (!traceList) return null;
     return {
-        schema: "autodev-openlit-usage-v5",
+        schema: "autodev-openlit-usage-v6",
         widgets,
         filterOptions,
         traceList
@@ -803,6 +818,10 @@ function parseWidgetResult(candidate: unknown): OpenLITWidgetResult | null {
 
     const ratio = candidate.ratio === undefined ? undefined : parseRatio(candidate.ratio);
     if (ratio === null && candidate.ratio !== undefined) return null;
+    const groupAxes = candidate.groupAxes === undefined ? undefined : parseGroupAxes(candidate.groupAxes);
+    // A declared axis list that is not usable is a broken answer, not an
+    // absent one: the widget claims a breakdown it cannot deliver.
+    if (groupAxes === null) return null;
     return {
         key: candidate.key as UsageWidgetId,
         querySucceeded: candidate.querySucceeded,
@@ -814,8 +833,30 @@ function parseWidgetResult(candidate: unknown): OpenLITWidgetResult | null {
         }),
         ...(ratio && { ratio }),
         ...(typeof candidate.xAxis === "string" && { xAxis: candidate.xAxis }),
-        ...(typeof candidate.yAxis === "string" && { yAxis: candidate.yAxis })
+        ...(typeof candidate.yAxis === "string" && { yAxis: candidate.yAxis }),
+        ...(groupAxes && { groupAxes })
     };
+}
+
+/**
+Whether a declared grouping axis names a column a row can carry.
+*/
+function isGroupAxis(value: unknown): value is string {
+    return typeof value === "string" && value.length > 0 && value.length <= 64;
+}
+
+/**
+The grouping axes a breakdown declares, or null when the declared list is
+not a usable answer.
+
+An absent list means the breakdown groups on a single axis, which the
+widget's own xAxis already names. A present list must name every axis
+with a column the rows actually carry, so a consumer never reads a
+column that is not there.
+*/
+function parseGroupAxes(value: unknown): readonly string[] | null {
+    if (!Array.isArray(value) || value.length < 2 || value.some((axis) => !isGroupAxis(axis))) return null;
+    return value as readonly string[];
 }
 
 function parseRatio(value: unknown): OpenLITRatio | null {
@@ -899,6 +940,40 @@ function groupedRows(widget: OpenLITWidgetResult | undefined): readonly { readon
         const count = numberValue(candidate[widget.yAxis]);
         if (typeof name !== "string" || count === null || count < 0) return null;
         rows.push({ name, count });
+    }
+    return rows;
+}
+
+/**
+The per-server MCP calls the source observed.
+
+The breakdown groups on two axes: the server that served the call and the
+role the call was admitted under. A row must name a server -- that is the
+identity a consumer matches -- while a missing role is reported as an
+absence, never as a placeholder: the gateway serves many roles from one
+process, so the role is a fact about the call, and a call without one
+belongs to no role that can be named.
+*/
+function mcpCallsByServerRows(widget: OpenLITWidgetResult | undefined): readonly UsageMcpServerCallCount[] | null {
+    if (!widget?.observed || !widget.yAxis) return null;
+    const axes = widget.groupAxes;
+    if (!axes || axes.length < 2) return null;
+    const serverAxis = axes[0];
+    const roleAxis = axes[1];
+    if (!serverAxis || !roleAxis) return null;
+    const rows: UsageMcpServerCallCount[] = [];
+    for (const candidate of widget.rows) {
+        if (!isRecord(candidate)) return null;
+        const server = candidate[serverAxis];
+        const count = numberValue(candidate[widget.yAxis]);
+        if (count === null || typeof server !== "string" || count < 0 || server.length === 0) return null;
+        const role = candidate[roleAxis];
+        if (role !== undefined && role !== null && typeof role !== "string") return null;
+        rows.push({
+            server,
+            role: typeof role === "string" && role.length > 0 ? role : null,
+            count
+        });
     }
     return rows;
 }
@@ -1516,6 +1591,8 @@ function toUsageSnapshot(
         mcpCalls: observedMetric(widgets.get("mcp-calls")),
         p95McpDurationMs: milliseconds(observedMetric(widgets.get("mcp-duration"))),
         mcpErrors: observedMetric(widgets.get("mcp-errors")),
+        mcpCallsByServer: mcpCallsByServerRows(widgets.get(MCP_BY_SERVER_WIDGET)),
+        mcpCallsByServerPartial: widgets.get(MCP_BY_SERVER_WIDGET)?.partial === true,
         failedAttempts: attemptErrors === null ? null : attemptErrors.reduce((total, row) => total + row.count, 0),
         attemptErrorsByProvider: attemptErrors === null ? null : attemptErrors.map(({ name, count }) => ({ provider: name, count })),
         ...compactions,

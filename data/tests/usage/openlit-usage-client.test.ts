@@ -76,7 +76,7 @@ function makeWidget(key: string, overrides: Record<string, unknown> = {}): Usage
 }
 
 const partialPayload = {
-    schema: "autodev-openlit-usage-v5",
+    schema: "autodev-openlit-usage-v6",
     widgets: [
         makeWidget("logical-requests", {
             observed: true,
@@ -147,6 +147,17 @@ const partialPayload = {
             rows: [],
             xAxis: "tool",
             yAxis: "calls"
+        }),
+        makeWidget("mcp-by-server", {
+            observed: true,
+            rows: [
+                { g0: "filesystem", g1: "orchestrator", calls: "12" },
+                { g0: "filesystem", g1: "worker", calls: "3" },
+                { g0: "lsp", g1: "", calls: "1" }
+            ],
+            xAxis: "g0",
+            yAxis: "calls",
+            groupAxes: ["g0", "g1"]
         }),
         makeWidget("attempt-errors-by-provider", {
             observed: true,
@@ -428,6 +439,15 @@ test("OpenLITUsageClient sends typed URL filter state with server credentials", 
     assert.deepEqual(result.data.metrics.providerHopsByReason, [{ name: "fallback", count: 3 }]);
     assert.deepEqual(result.data.metrics.providerHopsUnsupportedFilters, []);
     assert.equal(result.data.metrics.providerHopsBreakdownsPartial, true);
+    // The per-server breakdown carries the server and the role each call
+    // was admitted under. A call with no verified role belongs to no role
+    // that can be named, so its role is an absence rather than a placeholder.
+    assert.deepEqual(result.data.metrics.mcpCallsByServer, [
+        { server: "filesystem", role: "orchestrator", count: 12 },
+        { server: "filesystem", role: "worker", count: 3 },
+        { server: "lsp", role: null, count: 1 }
+    ]);
+    assert.equal(result.data.metrics.mcpCallsByServerPartial, false);
     assert.deepEqual(result.data.metrics.skillEventsByEvent, [{ event: "used", count: 4 }]);
     assert.equal(result.data.metrics.estimatedCostUsd, 0.0081);
     assert.deepEqual(result.data.metrics.gitChanges, {

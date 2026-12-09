@@ -1,0 +1,63 @@
+diff --git a/src/client/src/__tests__/app/api/autodev/usage/route.test.ts b/src/client/src/__tests__/app/api/autodev/usage/route.test.ts
+index 10aeff9..9d25659 100644
+--- a/src/client/src/__tests__/app/api/autodev/usage/route.test.ts
++++ b/src/client/src/__tests__/app/api/autodev/usage/route.test.ts
+@@ -113,7 +113,7 @@ describe("AutoDev Usage endpoint filter lookup", () => {
+ 
+     expect(response.status).toBe(200);
+     const body = await response.json();
+-    expect(body.schema).toBe("autodev-openlit-usage-v5");
++    expect(body.schema).toBe("autodev-openlit-usage-v6");
+     expect(body.traceList).toEqual({ kind: "not-applicable", reason: "skill-filter" });
+     expect(body.widgets.every((widget: { querySucceeded: unknown; partial: unknown }) =>
+       typeof widget.querySucceeded === "boolean" && typeof widget.partial === "boolean"
+@@ -140,7 +140,8 @@ describe("AutoDev Usage endpoint filter lookup", () => {
+         "attempts-by-model",
+         "skill-events-by-event",
+         "estimated-cost",
+-        "requests-by-workspace"
++        "requests-by-workspace",
++        "mcp-by-server"
+       ])
+     );
+     expect(body.filterOptions.skill).toEqual({ supported: true, values: [] });
+@@ -253,7 +254,7 @@ describe("AutoDev Usage endpoint filter lookup", () => {
+     );
+ 
+     expect(response.status).toBe(200);
+-    expect(body.schema).toBe("autodev-openlit-usage-v5");
++    expect(body.schema).toBe("autodev-openlit-usage-v6");
+     expect(gitWidgets).toHaveLength(10);
+     expect(gitWidgets.find((widget: { key: string }) => widget.key === "git-commits"))
+       .toMatchObject({ observed: true, rows: [{ commits: 3 }] });
+@@ -312,7 +313,7 @@ describe("AutoDev Usage endpoint filter lookup", () => {
+       body.widgets.find((candidate: { key: string }) => candidate.key === key);
+ 
+     expect(response.status).toBe(200);
+-    expect(body.schema).toBe("autodev-openlit-usage-v5");
++    expect(body.schema).toBe("autodev-openlit-usage-v6");
+     expect(widget("context-compactions-over-time")).toMatchObject({
+       querySucceeded: true,
+       observed: true,
+@@ -386,7 +387,7 @@ describe("AutoDev Usage endpoint filter lookup", () => {
+     const body = await response.json();
+ 
+     expect(response.status).toBe(200);
+-    expect(body.schema).toBe("autodev-openlit-usage-v5");
++    expect(body.schema).toBe("autodev-openlit-usage-v6");
+     expect(body.traceList).toEqual({
+       kind: "observed",
+       partial: false,
+diff --git a/src/client/src/app/api/autodev/usage/route.ts b/src/client/src/app/api/autodev/usage/route.ts
+index 0040492..6117fe7 100644
+--- a/src/client/src/app/api/autodev/usage/route.ts
++++ b/src/client/src/app/api/autodev/usage/route.ts
+@@ -264,7 +264,7 @@ export async function POST(request: NextRequest): Promise<Response> {
+ 		]);
+ 
+ 	return Response.json({
+-		schema: "autodev-openlit-usage-v5",
++		schema: "autodev-openlit-usage-v6",
+ 		widgets: [...widgets, ...gitWidgets, ...launchWidgets],
+ 		filterOptions,
+ 		traceList,

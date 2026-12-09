@@ -12,6 +12,7 @@ import {
     type UsageFilterOptions,
     type UsageFilterSelection,
     type UsageGitChangeMetrics,
+    type UsageMcpServerCallCount,
     type UsageMetricsData,
     type UsageTraceAttempt,
     type UsageTraceDetail,
@@ -1419,67 +1420,167 @@ function renderProviderHopMetrics(metrics: UsageMetricsData): React.JSX.Element 
     return React.createElement("div", null, heading, content);
 }
 
+/**
+The usage state of a server no source observed a call for.
+
+A source that did not answer leaves the server unobserved, not unused:
+only the durable evidence can say that a server nobody called made no
+calls at all.
+*/
+const MCP_USAGE_NOT_OBSERVED = "not-observed";
+
 interface UsageMcpServerRow {
     readonly name: string;
     readonly configured: boolean;
     readonly roles: readonly string[];
     /**
-  The roles whose verified calls the gateway served, or null when the
-  Runtime published no observations.
-  */
+    The roles whose calls the sources observed for this server, or null
+    when no source observed a role for it.
+
+    Null is the absence of evidence, not an empty set of roles: a server
+    nobody called has no roles, and that is not the same fact as a server
+    whose calls were observed under a role nobody recorded.
+    */
     readonly usedByRoles: readonly string[] | null;
     readonly enabled: boolean | null;
     readonly usageState:
-        "used" | "used-with-errors" | "exposed-never-used" | "disabled" | "not-exposed" | "observed-unconfigured" | "stale" | "not-observed";
+        "used" | "used-with-errors" | "no-calls-observed" | "disabled" | "not-exposed" | "observed-unconfigured" | "stale" | typeof MCP_USAGE_NOT_OBSERVED;
+    /**
+    The calls the durable telemetry observed in the selected range, or
+    null when the durable source did not answer for this server.
+    */
+    readonly rangeToolCalls: number | null;
+    /**
+    The calls the live gateway ledger accumulated since it started, or
+    null when the Runtime published no observations at all.
+    */
     readonly toolCalls: number | null;
     readonly failures: number | null;
+}
+
+/**
+The durable per-server MCP evidence for the selected range.
+
+The live gateway ledger only covers the calls served since the gateway
+process started, so it cannot answer whether a server was used before
+that restart. The durable telemetry can, and it carries the role each
+call was admitted under.
+*/
+interface UsageMcpDurableEvidence {
+    /**
+    The observed calls per server and role, or null when the durable
+    source did not answer with the breakdown.
+    */
+    readonly callsByServer: readonly UsageMcpServerCallCount[] | null;
+    /**
+    True when the durable source's own row limit truncated the
+    breakdown, so a server missing from it is not reported rather than
+    measured at zero.
+    */
+    readonly partial: boolean;
 }
 
 function observedRoles(observation: ControlApiMcpRuntimeResponse["servers"][number] | undefined): readonly string[] {
     return (observation?.roles ?? []).map((seen) => seen.role);
 }
 
-function buildUsageMcpRows(servers: readonly McpServerResource[], runtime: ControlApiMcpRuntimeResponse | null): readonly UsageMcpServerRow[] {
+/**
+The durable calls one server is attributed with, and the roles they were
+admitted under.
+
+A server missing from a complete breakdown made no calls. A server
+missing from a truncated one is simply not reported, and calling that a
+measured zero would report a number the source never measured.
+*/
+function durableCallsFor(
+    evidence: UsageMcpDurableEvidence,
+    server: string
+): { readonly calls: number | null; readonly roles: readonly string[] } {
+    if (evidence.callsByServer === null) return { calls: null, roles: [] };
+    const roles = new Set<string>();
+    let calls = 0;
+    for (const row of evidence.callsByServer) {
+        if (row.server !== server) continue;
+        calls += row.count;
+        if (row.role !== null) roles.add(row.role);
+    }
+    if (calls > 0) return { calls, roles: [...roles] };
+    if (evidence.partial) return { calls: null, roles: [] };
+    return { calls: 0, roles: [] };
+}
+
+/**
+The row of a server the live gateway ledger never reported on.
+
+The ledger only covers the calls served since the gateway process
+started, so a server it does not mention is not an unused server: only
+the durable telemetry can say that nobody called it.
+*/
+function unobservedMcpRow(
+    server: McpServerResource,
+    durableEvidence: { readonly calls: number | null; readonly roles: readonly string[] }
+): UsageMcpServerRow {
+    return {
+        name: server.name,
+        configured: true,
+        roles: server.roles,
+        usedByRoles: durableEvidence.roles.length > 0 ? durableEvidence.roles : null,
+        enabled: server.enabled,
+        usageState: MCP_USAGE_NOT_OBSERVED,
+        rangeToolCalls: durableEvidence.calls,
+        toolCalls: null,
+        failures: null
+    };
+}
+
+/**
+The usage state of a server both sources reported on.
+
+"No calls observed" is only honest when both sources were read and
+neither saw a call. A source that did not answer leaves the server
+unobserved, not unused.
+*/
+function mcpUsageState(
+    server: McpServerResource,
+    observation: ControlApiMcpRuntimeResponse["servers"][number] | undefined,
+    durableEvidence: { readonly calls: number | null }
+): UsageMcpServerRow["usageState"] {
+    if (observation?.health === "stale") return "stale";
+    const toolCalls = observation?.toolCalls ?? 0;
+    const failures = observation?.failures ?? 0;
+    const hasActivity = toolCalls > 0 || failures > 0 || (durableEvidence.calls ?? 0) > 0;
+    if (hasActivity) return failures > 0 ? "used-with-errors" : "used";
+    if (server.enabled === false) return "disabled";
+    if (server.roles.length === 0) return "not-exposed";
+    return durableEvidence.calls === null ? MCP_USAGE_NOT_OBSERVED : "no-calls-observed";
+}
+
+function buildUsageMcpRows(
+    servers: readonly McpServerResource[],
+    runtime: ControlApiMcpRuntimeResponse | null,
+    durable: UsageMcpDurableEvidence
+): readonly UsageMcpServerRow[] {
     const isRuntimeObserved = runtime !== null && runtime.observedServers !== null;
     const observationsByName = new Map((runtime?.servers ?? []).map((server) => [server.name, server] as const));
     const configuredNames = new Set(servers.map((server) => server.name));
 
     const rows: UsageMcpServerRow[] = servers.map((server) => {
         const observation = observationsByName.get(server.name);
+        const durableEvidence = durableCallsFor(durable, server.name);
         if (!isRuntimeObserved) {
-            return {
-                name: server.name,
-                configured: true,
-                roles: server.roles,
-                usedByRoles: null,
-                enabled: server.enabled,
-                usageState: "not-observed",
-                toolCalls: null,
-                failures: null
-            };
+            return unobservedMcpRow(server, durableEvidence);
         }
         const toolCalls = observation?.toolCalls ?? 0;
         const failures = observation?.failures ?? 0;
-        const hasActivity = toolCalls > 0 || failures > 0;
-        const usageState: UsageMcpServerRow["usageState"] =
-            observation?.health === "stale"
-                ? "stale"
-                : hasActivity
-                  ? failures > 0
-                      ? "used-with-errors"
-                      : "used"
-                  : server.enabled === false
-                    ? "disabled"
-                    : server.roles.length > 0
-                      ? "exposed-never-used"
-                      : "not-exposed";
+        const usedByRoles = [...new Set([...durableEvidence.roles, ...observedRoles(observation)])];
         return {
             name: server.name,
             configured: true,
             roles: server.roles,
-            usedByRoles: observedRoles(observation),
+            usedByRoles: usedByRoles.length > 0 ? usedByRoles : null,
             enabled: server.enabled,
-            usageState,
+            usageState: mcpUsageState(server, observation, durableEvidence),
+            rangeToolCalls: durableEvidence.calls,
             toolCalls,
             failures
         };
@@ -1495,6 +1596,7 @@ function buildUsageMcpRows(servers: readonly McpServerResource[], runtime: Contr
                 usedByRoles: observedRoles(observed),
                 enabled: null,
                 usageState: observed.health === "stale" ? "stale" : "observed-unconfigured",
+                rangeToolCalls: null,
                 toolCalls: observed.toolCalls,
                 failures: observed.failures
             });
@@ -1515,9 +1617,9 @@ const MCP_USAGE_BADGE_DESCRIPTORS: Readonly<
 > = {
     used: { status: "configured", label: "Used" },
     "used-with-errors": { status: "invalid", label: "Used (errors)" },
-    "exposed-never-used": {
+    "no-calls-observed": {
         status: NOT_OBSERVED_STATUS,
-        label: "Exposed, never used"
+        label: "No calls observed"
     },
     disabled: { status: NOT_OBSERVED_STATUS, label: "Disabled" },
     "not-exposed": { status: NOT_OBSERVED_STATUS, label: "Not exposed" },
@@ -1526,7 +1628,7 @@ const MCP_USAGE_BADGE_DESCRIPTORS: Readonly<
         label: "Observed (unconfigured)"
     },
     stale: { status: "unavailable", label: "Stale" },
-    "not-observed": { status: NOT_OBSERVED_STATUS, label: NOT_OBSERVED_LABEL }
+    [MCP_USAGE_NOT_OBSERVED]: { status: NOT_OBSERVED_STATUS, label: NOT_OBSERVED_LABEL }
 };
 
 function mcpUsageBadge(state: UsageMcpServerRow["usageState"]): React.JSX.Element {
@@ -1541,11 +1643,11 @@ function mcpUsageBadge(state: UsageMcpServerRow["usageState"]): React.JSX.Elemen
     );
 }
 
-function renderMcpServersPanel(mcpInventory: UsageMcpInventory | undefined): React.JSX.Element {
+function renderMcpServersPanel(mcpInventory: UsageMcpInventory | undefined, durable: UsageMcpDurableEvidence): React.JSX.Element {
     const windowNote = React.createElement(
         "p",
         { className: `${MUTED_META_CLASS} mb-3` },
-        "Inventory from Control API (/control/mcps). Observed calls and failures come from Runtime observations (/control/mcp-runtime): every call the shared MCP gateway served since it started — independent of the OpenLIT time range and filters above."
+        "Inventory from Control API (/control/mcps). Calls in the selected range come from the durable MCP telemetry (OpenLIT), which keeps the calls the shared gateway served before its last restart. Calls since start come from the Runtime's live gateway ledger (/control/mcp-runtime). A server counts as used when either source observed a call for it."
     );
 
     if (mcpInventory === undefined || mcpInventory.kind === "unavailable") {
@@ -1570,7 +1672,7 @@ function renderMcpServersPanel(mcpInventory: UsageMcpInventory | undefined): Rea
     }
 
     const isRuntimeObserved = mcpInventory.runtime !== null && mcpInventory.runtime.observedServers !== null;
-    const rows = buildUsageMcpRows(mcpInventory.servers, mcpInventory.runtime);
+    const rows = buildUsageMcpRows(mcpInventory.servers, mcpInventory.runtime, durable);
     const exposedCount = rows.filter((row) => row.configured && row.enabled !== false && row.roles.length > 0).length;
     const usedCount = rows.filter(
         (row) =>
@@ -1581,7 +1683,7 @@ function renderMcpServersPanel(mcpInventory: UsageMcpInventory | undefined): Rea
     ).length;
     const staleCount = rows.filter((row) => row.usageState === "stale").length;
     const isRuntimeStale = staleCount > 0 || (mcpInventory.runtime?.health?.stale ?? 0) > 0;
-    const exposedNeverUsedCount = rows.filter((row) => row.usageState === "exposed-never-used").length;
+    const noCallsObservedCount = rows.filter((row) => row.usageState === "no-calls-observed").length;
 
     const columns: ColumnDef<DataTableFeatures, UsageMcpServerRow>[] = [
         {
@@ -1618,7 +1720,7 @@ function renderMcpServersPanel(mcpInventory: UsageMcpInventory | undefined): Rea
                     ? NOT_OBSERVED_LABEL
                     : chipList({
                           items: server.usedByRoles,
-                          emptyLabel: "No verified role",
+                          emptyLabel: NOT_OBSERVED_LABEL,
                           testId: "usage-mcp-used-by-roles"
                       }),
             meta: { align: "tokens", weight: 140 }
@@ -1635,9 +1737,15 @@ function renderMcpServersPanel(mcpInventory: UsageMcpInventory | undefined): Rea
         },
         {
             id: "usage",
-            header: "Runtime use",
+            header: "Observed use",
             cell: ({ row: { original: server } }) => mcpUsageBadge(server.usageState),
             meta: { weight: 200 }
+        },
+        {
+            id: "rangeCalls",
+            header: "Calls (in range)",
+            cell: ({ row: { original: server } }) => formatCount(server.rangeToolCalls),
+            meta: { weight: 115 }
         },
         {
             id: "calls",
@@ -1685,7 +1793,7 @@ function renderMcpServersPanel(mcpInventory: UsageMcpInventory | undefined): Rea
               "Runtime MCP observations are stale: the shared MCP gateway process has exited, so shown calls and failures reflect the last ledger written before exit."
           )
         : null;
-    const summaryText = `${COUNT_FORMATTER.format(mcpInventory.servers.length)} configured · ${COUNT_FORMATTER.format(exposedCount)} exposed · ${COUNT_FORMATTER.format(usedCount)} used · ${COUNT_FORMATTER.format(exposedNeverUsedCount)} exposed, never used${staleCount > 0 ? ` · ${COUNT_FORMATTER.format(staleCount)} stale` : ""}`;
+    const summaryText = `${COUNT_FORMATTER.format(mcpInventory.servers.length)} configured · ${COUNT_FORMATTER.format(exposedCount)} exposed · ${COUNT_FORMATTER.format(usedCount)} used · ${COUNT_FORMATTER.format(noCallsObservedCount)} no calls observed${staleCount > 0 ? ` · ${COUNT_FORMATTER.format(staleCount)} stale` : ""}`;
     const summary = React.createElement("p", { className: `${MUTED_BODY_CLASS} mb-3` }, summaryText);
     const observedNotice = React.createElement(React.Fragment, null, staleNotice, summary);
     const runtimeFailureMessage =
@@ -2016,7 +2124,10 @@ function renderMcpToolActivity(metrics: UsageMetricsData, mcpInventory: UsageMcp
         "No MCP tool calls were observed in this time range.",
         CHART_PALETTE.series3
     );
-    const servers = renderMcpServersPanel(mcpInventory);
+    const servers = renderMcpServersPanel(mcpInventory, {
+        callsByServer: metrics.mcpCallsByServer,
+        partial: metrics.mcpCallsByServerPartial
+    });
     return React.createElement(React.Fragment, null, heading, summary, toolChart, servers);
 }
 

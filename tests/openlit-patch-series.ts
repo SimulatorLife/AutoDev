@@ -102,7 +102,8 @@ export const OPENLIT_PATCH_NAMES = [
     "83-autodev-clickhouse-max-threads",
     "84-autodev-agent-launches-usage",
     "85-autodev-chatgpt-session-usage",
-    "86-autodev-usage-context-compaction-span"
+    "86-autodev-usage-context-compaction-span",
+    "87-autodev-mcp-server-usage"
 ] as const;
 
 /**

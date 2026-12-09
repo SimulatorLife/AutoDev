@@ -55,9 +55,9 @@ index 5a802c99..05e85542 100644
 +		]);
 +	});
 +
- 	it("scopes the G10 source-owned MCP tool-call widgets to autodev-codex-tools-mcp", () => {
- 		// Every G10 widget MUST filter on the shim's resource
- 		// service.name AND on the MCP method name span attribute,
+ 	it("scopes the G10 source-owned MCP tool-call widgets to autodev-chatgpt-mcp", () => {
+ 		// Every G10 widget MUST filter on the shared MCP gateway's
+ 		// resource service.name AND on the MCP method name span
 diff --git a/src/client/src/app/api/autodev/usage/route.ts b/src/client/src/app/api/autodev/usage/route.ts
 index c89a9d8a..2945ca0d 100644
 --- a/src/client/src/app/api/autodev/usage/route.ts

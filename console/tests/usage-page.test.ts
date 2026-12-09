@@ -29,6 +29,7 @@ const usageWidgetIds = [
     "mcp-duration",
     "mcp-errors",
     "mcp-by-tool",
+    "mcp-by-server",
     "attempt-errors-by-provider",
     "context-compactions",
     "context-compactions-over-time",
@@ -63,7 +64,7 @@ const usageWidgetIds = [
     "estimated-cost"
 ] as const;
 const usageResponse = {
-    schema: "autodev-openlit-usage-v5",
+    schema: "autodev-openlit-usage-v6",
     widgets: usageWidgetIds.map((key) => ({
         key,
         querySucceeded: false,
@@ -922,7 +923,11 @@ test("UsagePage loads Control API MCP inventory and runtime observations server-
         assert.match(markup, /playwright/u);
         assert.match(markup, /data-mcp-usage-state="used"/u);
         assert.match(markup, /lsp/u);
-        assert.match(markup, /data-mcp-usage-state="exposed-never-used"/u);
+        // The durable per-server breakdown did not answer, and the live
+        // ledger never saw lsp, so the panel reports no observation rather
+        // than claiming the server was never used.
+        assert.match(markup, /data-mcp-usage-state="not-observed"/u);
+        assert.doesNotMatch(markup, /data-mcp-usage-state="no-calls-observed"/u);
     } finally {
         restoreControl();
         restore();

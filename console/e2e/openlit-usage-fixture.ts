@@ -2,7 +2,7 @@
 Deterministic, explicitly synthetic Usage telemetry fixture for browser
 acceptance tests.
 
-It serves the fixed read-only `autodev-openlit-usage-v5` contract that
+It serves the fixed read-only `autodev-openlit-usage-v6` contract that
 Data and the Console already speak, so the Console can render a Usage
 surface without a live OpenLIT deployment. Only the widgets the acceptance
 assertions depend on are observed; the rest answer as unobserved rather
@@ -86,6 +86,7 @@ const USAGE_WIDGET_IDS = [
     "mcp-duration",
     "mcp-errors",
     "mcp-by-tool",
+    "mcp-by-server",
     "attempt-errors-by-provider",
     "context-compactions",
     "context-compactions-over-time",
@@ -426,7 +427,7 @@ function observedWidgets(): readonly UsageWidget[] {
 function usageResponse(): unknown {
     const observed = new Map(observedWidgets().map((widget) => [widget.key, widget]));
     return {
-        schema: "autodev-openlit-usage-v5",
+        schema: "autodev-openlit-usage-v6",
         widgets: USAGE_WIDGET_IDS.map((key) => observed.get(key) ?? unobserved(key)),
         filterOptions: {
             workspace: { supported: true, values: [WORKSPACE_ID] },
@@ -478,7 +479,7 @@ function respond(scope: string | null, response: ServerResponse): void {
     if (scope === INVALID_RESPONSE_SCOPE) {
         // A body that is not the Usage contract. The schema is right and the
         // payload is not, so the source answered and the answer is unusable.
-        response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ schema: "autodev-openlit-usage-v5", widgets: "none" }));
+        response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ schema: "autodev-openlit-usage-v6", widgets: "none" }));
         return;
     }
     if (scope === HTTP_ERROR_SCOPE || fixtureState.mode === "http_503") {
