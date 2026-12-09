@@ -348,8 +348,8 @@ The session context header.
 The header names the session the page is about: its identity, its
 workspace, its threads and its lifecycle. It does not report how the
 operator's id reached that session -- the search field still holds the id
-that was typed, and a page that names what it found has nothing to add by
-explaining what it matched.
+the page is scoped to, and a page that names what it found has nothing to
+add by explaining what it matched.
 */
 /*
 ------------------------------------------------------------------
@@ -422,7 +422,9 @@ readable against the session that asked for it.
 
 This panel is the task's only owner on the page. The task's scope, its id,
 its lineage and its window are stated here and nowhere else, so a reader
-is never shown the same fact twice under two labels.
+is never shown the same fact twice under two labels. A task-scoped page
+always has the task's record: the route resolves the task before it
+renders, so the panel is what states the scope.
 */
 function renderTaskScopePanel(task: DelegatedTaskEvidence, state: SessionDiagnosticsViewState): React.JSX.Element {
     const sessionHrefFor = (sessionId: string): string => usageScopeHref({ kind: "session", sessionId }, state, { tab: "overview" });

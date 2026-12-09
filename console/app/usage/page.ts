@@ -359,8 +359,10 @@ The task-scoped page.
 A task's page is the session's page, scoped to the task: the same tabs, the
 same components and the same metrics, read for the worker session the task
 ran in and narrowed to the task's own window. The task's lineage -- its
-parent session, its worker session and its lifecycle -- is the header the
-session page does not have, because a session has no parent.
+parent session, its worker session and its lifecycle -- is the panel the
+session page does not have, because a session has no parent. It is the
+task's only owner on the page: the route resolves the task's record
+before it renders, so the panel is what states the task's scope.
 */
 async function renderTaskScopedPage(
     state: ReturnType<typeof usageViewStateFromSearchParameters>,

@@ -710,8 +710,8 @@ test("a page states its subject once and never narrates the search that reached 
     );
     assert.match(
         target,
-        /The control that carried the search keeps what was typed; the page keeps what was found\./u,
-        "the policy must say that the search control keeps the typed id while the page keeps what was found"
+        /The control that scoped the page keeps the id the page is scoped to; the page states what was found\./u,
+        "the policy must say that the search control keeps the scoped id while the page states what was found"
     );
 
     // Its consequence for the session diagnostics page and its contract.
