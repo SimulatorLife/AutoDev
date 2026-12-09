@@ -108,17 +108,17 @@ test("resolveRuntimeSecret resolves the process environment, then the Keychain, 
 
         // The process environment wins over every other home, and no Keychain read happens.
         assert.equal(
-            resolveRuntimeSecret("AUTODEV_GITHUB_TOKEN", { ...environment, AUTODEV_GITHUB_TOKEN: "process-token" }, dependencies),
+            resolveRuntimeSecret("AUTODEV_GITHUB_TOKEN", { ...environment, AUTODEV_GITHUB_TOKEN: "process-token" }, { deps: dependencies }),
             "process-token"
         );
         assert.equal(calls.length, 0);
 
         // A secret AutoDev manages in the Keychain resolves there before the secret file.
-        assert.equal(resolveRuntimeSecret("AUTODEV_GITHUB_TOKEN", environment, dependencies), "keychain-token");
+        assert.equal(resolveRuntimeSecret("AUTODEV_GITHUB_TOKEN", environment, { deps: dependencies }), "keychain-token");
         assert.equal(calls.length, 1);
 
         // A secret AutoDev does not manage is never looked up in the Keychain.
-        assert.equal(resolveRuntimeSecret("AUTODEV_CONTROL_API_TOKEN", environment, dependencies), null);
+        assert.equal(resolveRuntimeSecret("AUTODEV_CONTROL_API_TOKEN", environment, { deps: dependencies }), null);
         assert.equal(calls.length, 1);
 
         // A managed secret the Keychain does not hold falls back to the secret file.
@@ -128,7 +128,7 @@ test("resolveRuntimeSecret resolves the process environment, then the Keychain, 
                 throw new Error("not found");
             }
         };
-        assert.equal(resolveRuntimeSecret("AUTODEV_GITHUB_TOKEN", environment, absent), "file-token");
+        assert.equal(resolveRuntimeSecret("AUTODEV_GITHUB_TOKEN", environment, { deps: absent }), "file-token");
     } finally {
         rmSync(f.root, { recursive: true, force: true });
     }

@@ -38,6 +38,12 @@ import { resolveRuntimeSecret } from "../shared/runtime-secrets.ts";
 import { resolveRuntimeSourceRoot } from "../shared/runtime-source-root.ts";
 
 const GITHUB_WORKFLOW_YAML_SOURCE = ".github/workflows";
+
+/**
+The default GitHub token secret, used when the consumer config names another
+one.
+*/
+const DEFAULT_GITHUB_TOKEN_SECRET = "AUTODEV_GITHUB_TOKEN";
 const DEFAULT_REPO_ROOT = resolveRuntimeSourceRoot(import.meta.dirname, process.env.AUTODEV_REPO_ROOT);
 
 /**
@@ -221,8 +227,12 @@ function resolveGithubRuntimeBinding(
     }
     const consumerGithub = consumerRead.config.github;
     const tokenSecretName = consumerGithub.tokenSecretName;
+    // The second resolve is skipped when the configured name is the default one: it
+    // would read the same Keychain item and the same secret file a second time.
     const configuredToken =
-        options.token ?? resolveRuntimeSecret(tokenSecretName, process.env) ?? resolveRuntimeSecret("AUTODEV_GITHUB_TOKEN", process.env);
+        options.token ??
+        resolveRuntimeSecret(tokenSecretName, process.env) ??
+        (tokenSecretName === DEFAULT_GITHUB_TOKEN_SECRET ? null : resolveRuntimeSecret(DEFAULT_GITHUB_TOKEN_SECRET, process.env));
     const token = configuredToken?.trim() ? configuredToken.trim() : undefined;
     const repository =
         options.repository ??

@@ -98,7 +98,7 @@ file. A missing token fails closed. There is no `gh auth` or OAuth fallback, so
 the server never acts with a credential the operator did not give AutoDev.
 */
 export function githubMcpEnvironment(environment: NodeJS.ProcessEnv, dependencies: KeychainDependencies = {}): NodeJS.ProcessEnv {
-    const token = resolveRuntimeSecret(GITHUB_MCP_TOKEN_SECRET, environment, dependencies);
+    const token = resolveRuntimeSecret(GITHUB_MCP_TOKEN_SECRET, environment, { deps: dependencies });
     if (!token) throw new Error(`AutoDev GitHub MCP server needs ${GITHUB_MCP_TOKEN_SECRET} in the runtime secrets; it will not start without it`);
     const child: NodeJS.ProcessEnv = { ...environment };
     for (const name of GITHUB_MCP_CONTROLLED_ENVIRONMENT) delete child[name];

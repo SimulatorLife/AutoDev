@@ -278,20 +278,20 @@ export function readRuntimeSecret(name: string, environment: NodeJS.ProcessEnv =
 }
 
 /**
- * The one runtime secret resolution order: the process environment, then the
- * macOS Keychain for a secret AutoDev manages there, then the owner-only
- * secret file.
- *
- * Every consumer of a runtime secret resolves it this way, so a credential
- * AutoDev keeps in the Keychain reaches the same child process as one written
- * to the secret file, and neither is copied into a model process environment
- * or a command-line argument. A secret AutoDev does not manage in the
- * Keychain is never looked up there.
+The one runtime secret resolution order: the process environment, then the
+macOS Keychain for a secret AutoDev manages there, then the owner-only
+secret file.
+
+Every consumer of a runtime secret resolves it this way, so a credential
+AutoDev keeps in the Keychain reaches the same child process as one written
+to the secret file, and neither is copied into a model process environment
+or a command-line argument. A secret AutoDev does not manage in the
+Keychain is never looked up there.
 */
 export function resolveRuntimeSecret(
     name: string,
-    environment: NodeJS.ProcessEnv = process.env,
-    dependencies: KeychainDependencies = {}
+    environment: NodeJS.ProcessEnv,
+    options: { readonly deps?: KeychainDependencies } = {}
 ): string | null {
-    return resolveManagedSecret(name, environment, dependencies) ?? readRuntimeSecret(name, environment);
+    return resolveManagedSecret(name, environment, options.deps ?? {}) ?? readRuntimeSecret(name, environment);
 }
