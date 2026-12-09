@@ -8,7 +8,7 @@ import { listBundledPlugins } from "@simulatorlife/autodev-runtime/shared/bundle
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared/output";
-import { isKeychainAvailable, readRuntimeSecret, resolveManagedSecret } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
+import { isKeychainAvailable, resolveRuntimeSecret } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
 import { requireSupportedNodeRuntime } from "../config/node-runtime.ts";
@@ -205,7 +205,7 @@ export function checkRemoteBackendCredentials(repositoryRoot: string, environmen
         roleAllowedServers: new Set(Object.keys(catalogue)),
         requiredSecretNames: (server: string, descriptor: Record<string, unknown>) =>
             descriptor.url === undefined ? [] : requiredRemoteSecretNames(descriptor),
-        hasSecret: (name: string) => Boolean(resolveManagedSecret(name, environment) ?? readRuntimeSecret(name, environment))
+        hasSecret: (name: string) => Boolean(resolveRuntimeSecret(name, environment))
     });
     for (const [server, names] of unavailable) {
         writeLine(`unavailable-mcp-backend ${server} needs ${names.join(", ")}`);

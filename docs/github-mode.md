@@ -87,7 +87,7 @@ Constraint: the CI agent workflows (`agent-invoke.yml` `@agent` comments, `targe
 - `runtime/src/mcp/launcher.ts`:
   - add `github` to `McpName`, with `resolveGitHubMcpBinary` in `runtime/src/shared/executables.ts` (done for the `github-worker` role, which runs the server's default toolsets; github-pr delivery still narrows its roles to the toolsets below);
   - args: `stdio --toolsets pull_requests,actions`. The `actions` toolset is only for reading failed job logs; the hook denies its write tools (rerun, dispatch, cancel);
-  - read `AUTODEV_GITHUB_TOKEN` via `readRuntimeSecret`. If it is missing, exit 2 with a clear message (fail closed, no `gh auth` fallback) (done);
+  - read `AUTODEV_GITHUB_TOKEN` via `resolveRuntimeSecret` (the process environment, else the macOS Keychain item AutoDev manages it in, else `$CODEX_HOME/openlit-secrets.env`). If it is missing, exit 2 with a clear message (fail closed, no `gh auth` fallback) (done);
   - pass the token only as `GITHUB_PERSONAL_ACCESS_TOKEN` in the child env, and strip any inherited `GITHUB_TOOLSETS` (done, together with `GITHUB_TOOLS` and `GITHUB_READ_ONLY`).
 - the `tools` allowlist of each role's `github` grant in `.rulesync/subagents/*.md`:
 

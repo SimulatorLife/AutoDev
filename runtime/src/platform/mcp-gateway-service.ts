@@ -75,7 +75,7 @@ import { resolveRemoteMcpHeaders } from "../shared/mcp-headers.ts";
 import { NATIVE_SESSION_EVENTS_PATH } from "../shared/native-session-observation.ts";
 import { ensurePrivateDirectory, privateRead, privateWrite } from "../shared/private-service-files.ts";
 import { postRuntimeObservation } from "../shared/runtime-observation.ts";
-import { readRuntimeSecret, resolveManagedSecret } from "../shared/runtime-secrets.ts";
+import { resolveRuntimeSecret } from "../shared/runtime-secrets.ts";
 import { compareStrings } from "../shared/sorting.ts";
 import { MCP_SERVER_COMMANDS, MCP_SERVER_FILESYSTEM, MCP_SERVER_XACPX } from "../shared/tool-names.ts";
 import type { XacpxDiscoveryProbe } from "../shared/xacpx-discovery.ts";
@@ -730,7 +730,7 @@ async function resolveReviewedFromRoleContract(
     const hasSecret =
         dependencies.hasSecret ??
         ((name: string, currentEnvironment: NodeJS.ProcessEnv) =>
-            Boolean(resolveManagedSecret(name, currentEnvironment) ?? readRuntimeSecret(name, currentEnvironment)));
+            Boolean(resolveRuntimeSecret(name, currentEnvironment)));
     // The Commands backend serves only the operator-approved catalogue of the
     // Runtime home it runs from, and refuses to start without one. Its revision
     // is part of the reviewed policy, so approving one re-reviews the grants.
