@@ -46,7 +46,7 @@ import {
     OBSOLETE_PATHS,
     renderCodexUserHooks,
     RULES,
-    RUNTIME_MODULES,
+    runtimeModules,
     runtimeSourceTree,
     staleUserSkillLinks
 } from "./install-materializer.ts";
@@ -109,7 +109,6 @@ function arePrivateOpenlitSecretsReady(codexHome: string): boolean {
         return false;
     }
 }
-
 
 function sourceRoot(options: InstallCheckOptions): string {
     return path.resolve(options.repositoryRoot ?? process.env.AUTODEV_REPO_ROOT ?? resolveRuntimeSourceRoot(import.meta.dirname));
@@ -213,7 +212,6 @@ export function checkRemoteBackendCredentials(repositoryRoot: string, environmen
     }
 }
 
-
 function resolveRunInstallPaths(overrides: InstallCheckOptions): RunInstallPaths {
     const repositoryRoot = sourceRoot(overrides);
     const home = overrides.home ?? (process.env.HOME?.trim() || homedir());
@@ -284,7 +282,7 @@ function checkRuntimeAndOt(paths: RunInstallPaths, failures: { value: number }):
     const sourceGeneration = checkRuntimeSourceGeneration(paths.codexHome, runtimeSourceTree(paths.repositoryRoot, paths.codexHome));
     check(`runtime source generation ${RUNTIME_SOURCE_LINK}`, sourceGeneration.generation, failures);
     check(`runtime ${RUNTIME_SOURCE_LINK}/package.json`, sourceGeneration.manifest, failures);
-    for (const filePath of RUNTIME_MODULES) {
+    for (const filePath of runtimeModules(paths.repositoryRoot)) {
         check(
             `runtime ${filePath}`,
             doesRuntimeFileMatch(path.join(paths.repositoryRoot, filePath), runtimeTarget(filePath, paths.codexHome, paths.hooks)),
@@ -579,7 +577,6 @@ function checkOtelIngress(paths: RunInstallPaths, failures: { value: number }): 
     );
 }
 
-
 function checkObsoleteSkillPaths(paths: RunInstallPaths, failures: { value: number }): void {
     const skills = userLevelSkills(path.join(paths.repositoryRoot, ".rulesync/skills"));
     for (const skill of skills) {
@@ -590,15 +587,12 @@ function checkObsoleteSkillPaths(paths: RunInstallPaths, failures: { value: numb
     }
 }
 
-
-
 /**
 The AutoDev-managed MiniMax Code profile has to hold the artifacts
 MiniMax Code discovers natively, generated from the canonical RuleSync
 sources. A profile that drifted from the canonical sources is a provider
 running stale instructions, hooks or permissions.
 */
-
 
 function checkGitExcludes(paths: RunInstallPaths, failures: { value: number }): void {
     try {
@@ -682,8 +676,6 @@ function checkGlobalExcludes(paths: RunInstallPaths, failures: { value: number }
         check("autodev-bootstrap executable", false, failures);
     }
 }
-
-
 
 function checkLaunchAgents(paths: RunInstallPaths, failures: { value: number }): void {
     const values = resolveLaunchAgentValues({

@@ -1,15 +1,8 @@
 /**
-The import closure of the Runtime module manifest.
-
-The installer copies exactly the modules `RUNTIME_MODULES` lists, so a module
-the list omits is simply absent from the installed tree, and nothing notices
-until a service imports it at startup. This reads every listed module's
-relative imports with the TypeScript parser and reports the ones the
-manifest does not list, so a gap fails the install before anything is
-published instead of after a service crash-loops.
+Executable source dependency closure for installation and ingress identity.
 */
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 
 import ts from "typescript";
@@ -17,8 +10,32 @@ import ts from "typescript";
 import type { RuntimeSourceTree } from "../shared/runtime-source-release.ts";
 import { compareStrings } from "../shared/sorting.ts";
 
-const PATH_ORDER = new Intl.Collator("en");
-const DYNAMIC_IMPORT_PATTERN = /\bimport\s*\(/u;
+const RUNTIME_CODE_EXTENSION = /\.(?:ts|js|mjs)$/u;
+const RUNTIME_IMPORT_EXTENSION = /\.(?:ts|js|mjs|json)$/u;
+const URL_SCHEME = /^[a-z][a-z\d+.-]*:/iu;
+
+/**
+A literal module-relative URL may name a child-process or Worker entrypoint
+rather than an import. Its code must be shipped with the importing module.
+*/
+function runtimeModuleUrl(node: ts.Node): string | null {
+    if (!ts.isNewExpression(node) || !ts.isIdentifier(node.expression) || node.expression.text !== "URL") return null;
+    const [target, base] = node.arguments ?? [];
+    if (
+        !target ||
+        !base ||
+        !ts.isStringLiteralLike(target) ||
+        !ts.isPropertyAccessExpression(base) ||
+        base.name.text !== "url" ||
+        !ts.isMetaProperty(base.expression) ||
+        base.expression.keywordToken !== ts.SyntaxKind.ImportKeyword ||
+        !RUNTIME_CODE_EXTENSION.test(target.text) ||
+        URL_SCHEME.test(target.text) ||
+        target.text.startsWith("/")
+    )
+        return null;
+    return target.text.startsWith(".") ? target.text : "./" + target.text;
+}
 
 /**
 Find repository-relative runtime dependencies in a module's source. Include
@@ -47,15 +64,15 @@ function runtimeImportSpecifiers(modulePath: string, source: string): { specifie
         }
     }
 
-    if (DYNAMIC_IMPORT_PATTERN.test(source)) {
-        const visit = (node: ts.Node): void => {
-            if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
-                addSpecifier(node.arguments[0]);
-            }
-            ts.forEachChild(node, visit);
-        };
-        visit(file);
-    }
+    const visit = (node: ts.Node): void => {
+        if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+            addSpecifier(node.arguments[0]);
+        }
+        const moduleUrl = runtimeModuleUrl(node);
+        if (moduleUrl !== null) specifiers.push(moduleUrl);
+        ts.forEachChild(node, visit);
+    };
+    visit(file);
     return { specifiers, hasComputedImport };
 }
 
@@ -79,6 +96,7 @@ through.
 */
 interface IngressManifest {
     readonly name: string;
+    readonly type: "module";
     readonly exports: Record<string, unknown>;
 }
 
@@ -90,19 +108,14 @@ function parseIngressManifest(manifestBytes: string | Buffer): IngressManifest {
     };
     if (manifest.name !== "@simulatorlife/autodev-runtime" || manifest.type !== "module" || !manifest.exports || typeof manifest.exports !== "object")
         throw new Error("Invalid Runtime package manifest");
-    return { name: manifest.name, exports: manifest.exports };
+    return { name: manifest.name, type: manifest.type, exports: manifest.exports };
 }
 
 /**
 Resolve one import specifier of an ingress module to the module it names, or
 `null` when the specifier names nothing the closure follows.
 */
-function resolveIngressImport(
-    specifier: string,
-    modulePath: string,
-    manifest: IngressManifest,
-    usedExports: Map<string, string>
-): string | null {
+function resolveIngressImport(specifier: string, modulePath: string, manifest: IngressManifest, usedExports: Map<string, string>): string | null {
     if (specifier.startsWith(".")) {
         return path.normalize(path.join(path.dirname(modulePath), specifier));
     }
@@ -155,25 +168,50 @@ export function ingressRuntimeFingerprint(tree: RuntimeSourceTree): string {
     return hash.digest("hex");
 }
 
+function checkedRuntimeSource(root: string, modulePath: string, importer: string, explicit: ReadonlySet<string>): string {
+    const isSource = modulePath.startsWith("runtime/src/");
+    const isCanonical = modulePath.split("/").every((part) => !["..", ".", ""].includes(part));
+    const absolute = path.resolve(root, modulePath);
+    if (
+        !isCanonical ||
+        !absolute.startsWith(root + path.sep) ||
+        !modulePath.startsWith("runtime/") ||
+        (!explicit.has(modulePath) && (!isSource || !RUNTIME_IMPORT_EXTENSION.test(modulePath)))
+    ) {
+        throw new Error(`Runtime dependency outside installation scope: ${modulePath} (imported by ${importer})`);
+    }
+    if (!existsSync(absolute)) throw new Error(`Missing Runtime dependency: ${modulePath} (imported by ${importer})`);
+    if (realpathSync(absolute) !== absolute || !lstatSync(absolute).isFile()) {
+        throw new Error(`Runtime dependency is not a regular source file: ${modulePath} (imported by ${importer})`);
+    }
+    return absolute;
+}
+
 /**
-Every relative import reachable from the listed TypeScript modules that the
-list itself does not contain, as `"<missing> (imported by <module>)"`,
-sorted. Empty when the manifest is closed.
+Resolve the installed source inventory from intentional entry points and
+assets, following executable imports (including package self-imports).
+Only regular files within Runtime source, or explicitly named external
+assets, may be copied. Computed imports cannot prove this closure.
 */
-export function runtimeManifestGaps(repositoryRoot: string, modules: readonly string[]): string[] {
-    const listed = new Set(modules);
-    const pending = modules.filter((entry) => entry.endsWith(".ts"));
+export function resolveRuntimeModuleClosure(repositoryRoot: string, roots: readonly string[], runtimePackage: unknown): string[] {
+    const manifest = parseIngressManifest(JSON.stringify(runtimePackage));
+    const root = realpathSync(repositoryRoot);
+    const explicit = new Set(roots);
+    const pending = roots.map((modulePath) => ({ modulePath, importer: "installation roots" }));
     const visited = new Set<string>();
-    const gaps: string[] = [];
+    const usedExports = new Map<string, string>();
     while (pending.length > 0) {
-        const modulePath = pending.pop()!;
+        const { modulePath, importer } = pending.pop()!;
         if (visited.has(modulePath)) continue;
+        const absolute = checkedRuntimeSource(root, modulePath, importer, explicit);
         visited.add(modulePath);
-        const source = readFileSync(path.join(repositoryRoot, modulePath), "utf8");
-        for (const target of relativeImportsFromSource(modulePath, source)) {
-            if (!listed.has(target)) gaps.push(`${target} (imported by ${modulePath})`);
-            if (target.endsWith(".ts")) pending.push(target);
+        if (!modulePath.startsWith("runtime/src/") || !RUNTIME_CODE_EXTENSION.test(modulePath)) continue;
+        const { specifiers, hasComputedImport } = runtimeImportSpecifiers(modulePath, readFileSync(absolute, "utf8"));
+        if (hasComputedImport) throw new Error(`Computed Runtime import cannot be materialized: ${modulePath}`);
+        for (const specifier of specifiers) {
+            const target = resolveIngressImport(specifier, modulePath.slice("runtime/".length), manifest, usedExports);
+            if (target !== null) pending.push({ modulePath: "runtime/" + target.split(path.sep).join("/"), importer: modulePath });
         }
     }
-    return gaps.sort(PATH_ORDER.compare);
+    return [...visited].sort(compareStrings);
 }

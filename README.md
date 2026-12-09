@@ -63,7 +63,7 @@ pnpm run install:autodev -- --approve-command-catalogue="$CATALOGUE_DIGEST"
 
 Expected result:
 
-- Materializes AutoDev runtime sources into `$AUTODEV_HOME` (default `~/.autodev`) and client MCP/hook projections into `$CODEX_HOME` (default `~/.codex`).
+- Materializes AutoDev runtime sources into `$AUTODEV_HOME` (default `~/.autodev`) and client MCP/hook projections into `$CODEX_HOME` (default `~/.codex`). The installed source inventory follows executable imports from package exports and explicit service/asset roots; new imported modules require no manual registration. Missing or out-of-scope dependencies fail preflight before installation state changes.
 - Initializes empty persistent consumer files at `~/.autodev/config/consumer.json` and `~/.autodev/config/workspaces.json` without registering third-party repositories.
 - Starts or reconciles the local Model Router and MCP Gateway (use `--materialize-only` if updating files without restarting running host services).
 

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, normalize, relative, sep } from "node:path";
 import test from "node:test";
@@ -7,13 +8,12 @@ import { fileURLToPath } from "node:url";
 
 import { SUBAGENTS_SOURCE } from "@simulatorlife/autodev-data/rulesync-subagents";
 import {
-    assertRuntimeManifestClosed,
     LAUNCH_LABELS,
     OBSOLETE_DASHBOARD,
     OBSOLETE_LAUNCH,
     OBSOLETE_RUNTIME_DATA_FILES,
-    RUNTIME_MODULES,
     RUNTIME_PERMISSIONS_SOURCE,
+    runtimeModules as resolveInstalledModules,
     runtimeSourceTree
 } from "@simulatorlife/autodev-runtime/platform/install-materializer";
 import { runtimeDependencyClosure } from "@simulatorlife/autodev-runtime/platform/runtime-dependency-closure";
@@ -21,12 +21,14 @@ import { runtimeTarget } from "@simulatorlife/autodev-runtime/platform/runtime-f
 import {
     ingressRuntimeFingerprint,
     relativeImportsFromSource,
-    runtimeManifestGaps
+    resolveRuntimeModuleClosure
 } from "@simulatorlife/autodev-runtime/platform/runtime-module-closure";
+import { materializeRuntimeSourceGeneration } from "@simulatorlife/autodev-runtime/platform/runtime-source-generation";
 import * as ts from "typescript";
 
 const repositoryRoot = fileURLToPath(new URL("../../", import.meta.url));
 const PATH_ORDER = new Intl.Collator("en");
+const installedModules = resolveInstalledModules(repositoryRoot);
 
 function relativeImports(modulePath: string): string[] {
     return relativeImportsFromSource(modulePath, readFileSync(join(repositoryRoot, modulePath), "utf8"));
@@ -89,20 +91,20 @@ function assertInstalledSourceDependencies(
 }
 
 test("every manifest entry exists in the repository", () => {
-    const absent = [...RUNTIME_MODULES].filter((modulePath) => !existsSync(join(repositoryRoot, modulePath)));
+    const absent = [...installedModules].filter((modulePath) => !existsSync(join(repositoryRoot, modulePath)));
     assert.deepEqual(absent, [], `manifest lists files that do not exist:\n${absent.join("\n")}`);
 });
 
 /**
 The installed tree is rebuilt whole on every install and swapped in, so it
-holds exactly the manifest's `runtime/src` modules, the canonical permission
+holds exactly the inventory's `runtime/src` modules, the canonical permission
 policy the installed Runtime reads from that tree, the canonical role subagents
 it reads the roles from, and its package manifest:
 a module removed from the manifest has no stale copy left to clean up.
 */
 test("the installed source tree is exactly the manifest's runtime/src modules", () => {
     const tree = runtimeSourceTree(repositoryRoot, "/codex-home");
-    const expected = (RUNTIME_MODULES as readonly string[])
+    const expected = (installedModules as readonly string[])
         .filter((modulePath) => modulePath.startsWith("runtime/src/"))
         .map((modulePath) => modulePath.slice("runtime/src/".length));
     // The canonical role subagents travel with the tree, because the installed
@@ -139,68 +141,86 @@ test("runtime manifest closure follows side-effect and deferred imports", () => 
     ]);
 });
 
-test("runtime manifest is closed under relative imports", () => {
-    const gaps = runtimeManifestGaps(repositoryRoot, RUNTIME_MODULES);
-    assert.deepEqual(
-        gaps,
-        [],
-        `RUNTIME_MODULES is not self-contained; add these entries to runtime/src/platform/install-materializer.ts:\n${gaps.join("\n")}`
-    );
+test("runtime inventory includes every relative import", () => {
+    const listed = new Set(installedModules);
+    for (const modulePath of installedModules) {
+        if (!modulePath.endsWith(".ts")) continue;
+        for (const target of relativeImports(modulePath)) {
+            assert.ok(listed.has(target), `${target} (imported by ${modulePath})`);
+        }
+    }
 });
 
-test("the installer refuses a Runtime tree whose manifest misses an imported module", () => {
-    const root = mkdtempSync(join(tmpdir(), "autodev-manifest-gap-"));
+test("new relative, self-export and lazy dependencies are materialized without registration", () => {
+    const root = mkdtempSync(join(tmpdir(), "autodev-manifest-closure-"));
+    const manifest = {
+        name: "@simulatorlife/autodev-runtime",
+        type: "module",
+        exports: { "./policy": "./src/policy.ts" }
+    };
+    const entry = "runtime/src/entry.ts";
     try {
-        mkdirSync(join(root, "runtime/src/xacpx"), { recursive: true });
-        writeFileSync(join(root, "runtime/src/xacpx/http.ts"), 'import { probe } from "./discovery-probe.ts";\nexport const run = probe;\n');
-        writeFileSync(join(root, "runtime/src/xacpx/discovery-probe.ts"), "export const probe = 1;\n");
-        assert.deepEqual(runtimeManifestGaps(root, ["runtime/src/xacpx/http.ts"]), [
-            "runtime/src/xacpx/discovery-probe.ts (imported by runtime/src/xacpx/http.ts)"
+        mkdirSync(join(root, "runtime/src"), { recursive: true });
+        writeFileSync(
+            join(root, entry),
+            'import "./relative.ts";\nimport type { WorkerType } from "./worker.ts";\nvoid import("@simulatorlife/autodev-runtime/policy");\nnew URL("worker.ts", import.meta.url);\n'
+        );
+        writeFileSync(join(root, "runtime/src/relative.ts"), 'export { value } from "./transitive.ts";\n');
+        writeFileSync(join(root, "runtime/src/transitive.ts"), "export const value = 1;\n");
+        writeFileSync(join(root, "runtime/src/policy.ts"), "export const policy = 1;\n");
+        writeFileSync(join(root, "runtime/src/unrelated.ts"), "export const unrelated = 1;\n");
+        writeFileSync(join(root, "runtime/src/worker.ts"), "export type WorkerType = string;\nexport const worker = 1;\n");
+        assert.deepEqual(resolveRuntimeModuleClosure(root, [entry], manifest), [
+            entry,
+            "runtime/src/policy.ts",
+            "runtime/src/relative.ts",
+            "runtime/src/transitive.ts",
+            "runtime/src/worker.ts"
         ]);
-        assert.deepEqual(runtimeManifestGaps(root, ["runtime/src/xacpx/http.ts", "runtime/src/xacpx/discovery-probe.ts"]), []);
+        rmSync(join(root, "runtime/src/transitive.ts"));
+        assert.throws(() => resolveRuntimeModuleClosure(root, [entry], manifest), /Missing Runtime dependency: runtime\/src\/transitive\.ts/u);
+        writeFileSync(join(root, "runtime/private.ts"), "export const privateValue = 1;\n");
+        writeFileSync(join(root, entry), 'import "../private.ts";\n');
+        assert.throws(() => resolveRuntimeModuleClosure(root, [entry], manifest), /outside installation scope/u);
+        symlinkSync(join(root, "runtime/private.ts"), join(root, "runtime/src/link.ts"));
+        writeFileSync(join(root, entry), 'import "./link.ts";\n');
+        assert.throws(() => resolveRuntimeModuleClosure(root, [entry], manifest), /not a regular source file/u);
+        writeFileSync(join(root, entry), 'import "@simulatorlife/autodev-runtime/not-exported";\n');
+        assert.throws(() => resolveRuntimeModuleClosure(root, [entry], manifest), /Unsupported ingress self-import/u);
+        writeFileSync(join(root, entry), "void import(process.env.FIXTURE_MODULE!);\n");
+        assert.throws(() => resolveRuntimeModuleClosure(root, [entry], manifest), /Computed Runtime import/u);
     } finally {
         rmSync(root, { recursive: true, force: true });
     }
 });
 
-/**
-The manifest names every module the installed tree holds, so a module it
-omits is absent from the installed tree and the Runtime fails to load when a
-service imports it. The closure is a property of the checkout's own sources,
-so the install refuses it before it changes the machine.
-*/
-test("the installer refuses a manifest that is not closed under its imports", () => {
-    const root = mkdtempSync(join(tmpdir(), "autodev-manifest-refusal-"));
+test("the generated Runtime loads the ChatGPT backend and its goal-progress dependency", () => {
+    const home = mkdtempSync(join(tmpdir(), "autodev-runtime-load-"));
     try {
-        mkdirSync(join(root, "runtime/src/xacpx"), { recursive: true });
-        writeFileSync(join(root, "runtime/src/xacpx/http.ts"), 'import { probe } from "./discovery-probe.ts";\nexport const run = probe;\n');
-        writeFileSync(join(root, "runtime/src/xacpx/discovery-probe.ts"), "export const probe = 1;\n");
-        assert.throws(
-            () => assertRuntimeManifestClosed(root, ["runtime/src/xacpx/http.ts"]),
-            /RUNTIME_MODULES is not closed under its imports[\s\S]*runtime\/src\/xacpx\/discovery-probe\.ts \(imported by runtime\/src\/xacpx\/http\.ts\)/u
+        // This exercises the real source publication, with the checkout's
+        // installed dependencies. Production dependency deployment is tested separately.
+        const tree = runtimeSourceTree(repositoryRoot, home, join(repositoryRoot, "runtime/node_modules"));
+        assert.ok(tree.files.has("mcp/chatgpt-goal-progress.ts"));
+        assert.ok(tree.files.has("mcp/command-supervisor.ts"));
+        materializeRuntimeSourceGeneration(home, tree);
+        const result = spawnSync(
+            process.execPath,
+            [
+                "--input-type=module",
+                "-e",
+                'await import("./src/mcp/chatgpt-backend-pool.ts"); const progress = await import("./src/mcp/chatgpt-goal-progress.ts"); if (typeof progress.appendGoalMutationReceipt !== "function") process.exitCode = 1;'
+            ],
+            { cwd: home, encoding: "utf8", timeout: 30_000 }
         );
-        assert.doesNotThrow(() => assertRuntimeManifestClosed(root, ["runtime/src/xacpx/http.ts", "runtime/src/xacpx/discovery-probe.ts"]));
+        assert.ifError(result.error);
+        assert.equal(result.status, 0, result.stderr);
     } finally {
-        rmSync(root, { recursive: true, force: true });
+        rmSync(home, { recursive: true, force: true });
     }
 });
 
-/**
-Every module the installed tree imports has to be in the manifest, and the
-manifest is maintained by hand. A new shared module that its importers reach
-but the manifest omits fails the install, so the closure is asserted against
-the real manifest rather than only against a fixture.
-*/
-test("the real manifest names every module the shared Runtime imports", () => {
-    const sharedModules = readdirSync(join(repositoryRoot, "runtime/src/shared"))
-        .filter((name) => name.endsWith(".ts"))
-        .map((name) => `runtime/src/shared/${name}`);
-    for (const modulePath of sharedModules) {
-        assert.ok(
-            (RUNTIME_MODULES as readonly string[]).includes(modulePath),
-            `${modulePath} is a shared Runtime module and must be in RUNTIME_MODULES`
-        );
-    }
+test("the runtime inventory excludes erased type-only shared contracts", () => {
+    assert.equal(installedModules.includes("runtime/src/shared/xacpx-discovery.ts"), false);
 });
 
 /**
@@ -253,8 +273,8 @@ function packageSelfImports(modulePath: string): string[] {
 }
 
 test("runtime manifest is closed under package imports", () => {
-    const listed = new Set<string>(RUNTIME_MODULES);
-    const pending: string[] = RUNTIME_MODULES.filter((entry) => entry.endsWith(".ts"));
+    const listed = new Set<string>(installedModules);
+    const pending: string[] = installedModules.filter((entry) => entry.endsWith(".ts"));
     const visited = new Set<string>();
     const gaps: string[] = [];
     while (pending.length > 0) {
@@ -269,7 +289,7 @@ test("runtime manifest is closed under package imports", () => {
     assert.deepEqual(
         gaps.sort(PATH_ORDER.compare),
         [],
-        `RUNTIME_MODULES does not own every module the installed tree imports by package name; add these entries to runtime/src/platform/install-materializer.ts:\n${gaps.join("\n")}`
+        `installedModules does not own every module the installed tree imports by package name; verify installation entry points and dependency resolution:\n${gaps.join("\n")}`
     );
 });
 
@@ -300,7 +320,7 @@ function pathResolvedModules(modulePath: string): string[] {
 }
 
 test("every Runtime module resolved by path is materialized into CODEX_HOME", () => {
-    const listed = new Set<string>(RUNTIME_MODULES);
+    const listed = new Set<string>(installedModules);
     const gaps: string[] = [];
     for (const modulePath of runtimeSourceFiles()) {
         for (const resolved of pathResolvedModules(modulePath)) {
@@ -311,12 +331,12 @@ test("every Runtime module resolved by path is materialized into CODEX_HOME", ()
     assert.deepEqual(
         gaps.sort(PATH_ORDER.compare),
         [],
-        `modules resolved by path must be materialized into CODEX_HOME/src; add these entries to runtime/src/platform/install-materializer.ts:\n${gaps.join("\n")}`
+        `modules resolved by path must be materialized into CODEX_HOME/src; verify installation entry points and dependency resolution:\n${gaps.join("\n")}`
     );
 });
 
 test("the playtest analyst dispatch is fully materialized into the installed tree", () => {
-    const listed = new Set<string>(RUNTIME_MODULES);
+    const listed = new Set<string>(installedModules);
     // The analyst child process is spawned by path, and its Codex overrides
     // register the playtest MCP entry point by path.
     const pending = ["runtime/src/cli/provider-agent.ts", "runtime/src/playtesting/mcp-main.ts"];
@@ -332,7 +352,7 @@ test("the playtest analyst dispatch is fully materialized into the installed tre
     assert.deepEqual(
         gaps.sort(PATH_ORDER.compare),
         [],
-        `the playtest analyst dispatch must be materialized in full; add these entries to runtime/src/platform/install-materializer.ts:\n${gaps.join("\n")}`
+        `the playtest analyst dispatch must be materialized in full; verify installation entry points and dependency resolution:\n${gaps.join("\n")}`
     );
 });
 
@@ -346,7 +366,7 @@ test("configuration tools are Runtime-owned behind a workspace export", () => {
         "render-bridge-mcp-catalogue.ts",
         "render-execution-contract.ts"
     ];
-    const runtimeModules = RUNTIME_MODULES as readonly string[];
+    const runtimeModules = installedModules as readonly string[];
     for (const filename of sourceFiles) {
         const runtimePath = `runtime/src/config/${filename}`;
         const legacyPath = `src/config/${filename}`;
@@ -433,7 +453,7 @@ test("Runtime shared contracts are Runtime-owned and loaded through workspace ex
         assert.equal(existsSync(join(repositoryRoot, contract.runtimeFile)), true, `${contract.runtimeFile} must exist`);
         assert.equal(existsSync(join(repositoryRoot, contract.legacyFile)), false, `${contract.legacyFile} must be deleted after callers migrate`);
         assert.equal(
-            (RUNTIME_MODULES as readonly string[]).includes(contract.legacyFile),
+            (installedModules as readonly string[]).includes(contract.legacyFile),
             false,
             `${contract.legacyFile} must not be recopied from the legacy install manifest`
         );
@@ -447,7 +467,7 @@ test("all hooks are Runtime-owned and installed at canonical RuleSync paths", ()
 
     const hookSources = ["block-ccc-cli.ts", "hook-log.ts", "hook-roots.ts", "lifecycle.ts", "session-start.ts", "skill-read-telemetry.ts"];
     const materializedHookSources = new Set(["block-ccc-cli.ts", "hook-log.ts", "hook-roots.ts", "session-start.ts", "skill-read-telemetry.ts"]);
-    const runtimeModules = RUNTIME_MODULES as readonly string[];
+    const runtimeModules = installedModules as readonly string[];
     const hookExports = readFileSync(join(repositoryRoot, "runtime/src/hooks/index.ts"), "utf8");
     for (const name of hookSources) {
         const runtimePath = `runtime/src/hooks/${name}`;
@@ -468,7 +488,7 @@ test("MCP implementations are Runtime-owned and installed at canonical paths", (
     assert.equal(runtimePackage.exports["./mcp"], "./src/mcp/index.ts");
 
     const mcpModules = ["mcp-telemetry.ts", "launcher.ts"];
-    const runtimeModules = RUNTIME_MODULES as readonly string[];
+    const runtimeModules = installedModules as readonly string[];
     const mcpExports = readFileSync(join(repositoryRoot, "runtime/src/mcp/index.ts"), "utf8");
     for (const name of mcpModules) {
         const runtimePath = `runtime/src/mcp/${name}`;
@@ -499,7 +519,7 @@ test("router events and live feed are Runtime-owned behind workspace subpaths", 
             legacyPath: "src/router/live-feed.ts"
         }
     ];
-    const modules = RUNTIME_MODULES as readonly string[];
+    const modules = installedModules as readonly string[];
     for (const migration of migrations) {
         assert.equal(runtimePackage.exports[`./router/${migration.name}`], migration.exportTarget);
         assert.equal(existsSync(join(repositoryRoot, migration.runtimePath)), true);
@@ -513,7 +533,7 @@ test("remaining router implementations are Runtime-owned and installed from Runt
     const runtimePackage = JSON.parse(readFileSync(join(repositoryRoot, "runtime/package.json"), "utf8")) as { exports: Record<string, string> };
     const moduleNames = ["http", "proxy", "server", "telemetry", "usage"];
     const packageExports = new Set(["http", "proxy", "server", "telemetry", "usage"]);
-    const modules = RUNTIME_MODULES as readonly string[];
+    const modules = installedModules as readonly string[];
     for (const name of moduleNames) {
         const runtimePath = `runtime/src/router/${name}.ts`;
         const legacyPath = `src/router/${name}.ts`;
@@ -540,7 +560,7 @@ test("Control API implementation is Runtime-owned outside the model router", () 
     for (const name of ["request-handler.ts", "json-request-body.ts", "github.ts"]) {
         const runtimePath = `runtime/src/control-api/${name}`;
         assert.equal(existsSync(join(repositoryRoot, runtimePath)), true);
-        assert.ok((RUNTIME_MODULES as readonly string[]).includes(runtimePath));
+        assert.ok((installedModules as readonly string[]).includes(runtimePath));
     }
     assert.equal(
         existsSync(join(repositoryRoot, "runtime/src/control-api/index.ts")),
@@ -559,8 +579,8 @@ test("router routing policy is Runtime-owned behind its workspace subpath", () =
     assert.equal(runtimePackage.exports["./router/routing"], "./src/router/routing.ts");
     assert.equal(existsSync(join(repositoryRoot, runtimePath)), true);
     assert.equal(existsSync(join(repositoryRoot, legacyPath)), false);
-    assert.equal((RUNTIME_MODULES as readonly string[]).includes(runtimePath), true);
-    assert.equal((RUNTIME_MODULES as readonly string[]).includes(legacyPath), false);
+    assert.equal((installedModules as readonly string[]).includes(runtimePath), true);
+    assert.equal((installedModules as readonly string[]).includes(legacyPath), false);
 });
 
 test("router persistence is Runtime-owned behind its workspace subpath", () => {
@@ -570,8 +590,8 @@ test("router persistence is Runtime-owned behind its workspace subpath", () => {
     assert.equal(runtimePackage.exports["./router/persistence"], "./src/router/persistence/index.ts");
     assert.equal(existsSync(join(repositoryRoot, runtimePath)), true);
     assert.equal(existsSync(join(repositoryRoot, legacyPath)), false);
-    assert.equal((RUNTIME_MODULES as readonly string[]).includes(runtimePath), true);
-    assert.equal((RUNTIME_MODULES as readonly string[]).includes(legacyPath), false);
+    assert.equal((installedModules as readonly string[]).includes(runtimePath), true);
+    assert.equal((installedModules as readonly string[]).includes(legacyPath), false);
 });
 
 test("router authorization is Runtime-owned behind its workspace subpath", () => {
@@ -581,8 +601,8 @@ test("router authorization is Runtime-owned behind its workspace subpath", () =>
     assert.equal(runtimePackage.exports["./router/auth"], "./src/router/auth.ts");
     assert.equal(existsSync(join(repositoryRoot, runtimePath)), true);
     assert.equal(existsSync(join(repositoryRoot, legacyPath)), false);
-    assert.equal((RUNTIME_MODULES as readonly string[]).includes(runtimePath), true);
-    assert.equal((RUNTIME_MODULES as readonly string[]).includes(legacyPath), false);
+    assert.equal((installedModules as readonly string[]).includes(runtimePath), true);
+    assert.equal((installedModules as readonly string[]).includes(legacyPath), false);
 });
 
 test("router status projection is Runtime-owned behind its workspace subpath", () => {
@@ -592,8 +612,8 @@ test("router status projection is Runtime-owned behind its workspace subpath", (
     assert.equal(runtimePackage.exports["./router/status"], "./src/router/status.ts");
     assert.equal(existsSync(join(repositoryRoot, runtimePath)), true);
     assert.equal(existsSync(join(repositoryRoot, legacyPath)), false);
-    assert.equal((RUNTIME_MODULES as readonly string[]).includes(runtimePath), true);
-    assert.equal((RUNTIME_MODULES as readonly string[]).includes(legacyPath), false);
+    assert.equal((installedModules as readonly string[]).includes(runtimePath), true);
+    assert.equal((installedModules as readonly string[]).includes(legacyPath), false);
 });
 
 test("router concurrency policy is Runtime-owned behind its workspace subpath", () => {
@@ -603,13 +623,13 @@ test("router concurrency policy is Runtime-owned behind its workspace subpath", 
     assert.equal(runtimePackage.exports["./router/concurrency"], "./src/router/concurrency/index.ts");
     assert.equal(existsSync(join(repositoryRoot, runtimePath)), true);
     assert.equal(existsSync(join(repositoryRoot, legacyPath)), false);
-    assert.equal((RUNTIME_MODULES as readonly string[]).includes(runtimePath), true);
-    assert.equal((RUNTIME_MODULES as readonly string[]).includes(legacyPath), false);
+    assert.equal((installedModules as readonly string[]).includes(runtimePath), true);
+    assert.equal((installedModules as readonly string[]).includes(legacyPath), false);
 });
 
 test("dead MCP process-registry module is removed", () => {
     const runtimePackage = JSON.parse(readFileSync(join(repositoryRoot, "runtime/package.json"), "utf8")) as { exports: Record<string, string> };
-    const modules = RUNTIME_MODULES as readonly string[];
+    const modules = installedModules as readonly string[];
     assert.equal("./mcp/process-registry" in runtimePackage.exports, false);
     assert.equal(existsSync(join(repositoryRoot, "runtime/src/mcp/process-registry.ts")), false);
     assert.equal(existsSync(join(repositoryRoot, "src/router/mcp-process-registry.ts")), false);
@@ -638,8 +658,8 @@ test("CLI implementations are Runtime-owned behind workspace subpaths", () => {
     }
     assert.equal(runtimePackage.exports["./cli"], "./src/cli/index.ts");
     assert.equal(runtimePackage.exports["./cli/provider-agent"], "./src/cli/provider-agent.ts");
-    assert.equal((RUNTIME_MODULES as readonly string[]).includes("runtime/src/cli/router-status.ts"), true);
-    assert.equal((RUNTIME_MODULES as readonly string[]).includes("runtime/src/cli/router-status-client.ts"), true);
+    assert.equal((installedModules as readonly string[]).includes("runtime/src/cli/router-status.ts"), true);
+    assert.equal((installedModules as readonly string[]).includes("runtime/src/cli/router-status-client.ts"), true);
     assert.equal(existsSync(join(repositoryRoot, "src")), false);
 });
 
@@ -731,7 +751,7 @@ test("platform host and installation primitives are Runtime-owned behind package
             exportTarget: "./src/platform/install-materializer.ts"
         }
     ];
-    const modules = RUNTIME_MODULES as readonly string[];
+    const modules = installedModules as readonly string[];
     for (const migration of migrations) {
         assert.equal(runtimePackage.exports[`./platform/${migration.name}`], migration.exportTarget);
         assert.equal(existsSync(join(repositoryRoot, migration.runtimePath)), true);
@@ -747,7 +767,7 @@ test("Agents implementations are Runtime-owned behind the workspace package", ()
     assert.equal(runtimePackage.exports["./agents"], "./src/agents/index.ts");
 
     const agentFiles = ["agent-activity.ts"];
-    const runtimeModules = RUNTIME_MODULES as readonly string[];
+    const runtimeModules = installedModules as readonly string[];
     const agentsIndex = readFileSync(join(repositoryRoot, "runtime/src/agents/index.ts"), "utf8");
     for (const filename of agentFiles) {
         const runtimePath = `runtime/src/agents/${filename}`;
@@ -771,8 +791,8 @@ test("opencli provider implementation is Runtime-owned behind workspace exports"
     assert.equal(runtimePackage.exports["./providers/opencli"], "./src/providers/opencli.ts");
     assert.equal(existsSync(join(repositoryRoot, runtimeProviderPath)), true);
     assert.equal(existsSync(join(repositoryRoot, legacyProviderPath)), false);
-    assert.ok((RUNTIME_MODULES as readonly string[]).includes(runtimeProviderPath));
-    assert.equal((RUNTIME_MODULES as readonly string[]).includes(legacyProviderPath), false);
+    assert.ok((installedModules as readonly string[]).includes(runtimeProviderPath));
+    assert.equal((installedModules as readonly string[]).includes(legacyProviderPath), false);
     assert.ok(runtimeProviders.includes('export * as opencli from "./opencli.ts";'));
     assert.equal(existsSync(join(repositoryRoot, "src/providers")), false);
 });
@@ -783,14 +803,14 @@ test("telemetry helpers are Runtime-owned behind the telemetry workspace export"
     assert.equal(existsSync(join(repositoryRoot, "runtime/src/telemetry/github-metrics.ts")), true);
     assert.equal(existsSync(join(repositoryRoot, "src/telemetry")), false);
     assert.equal(
-        (RUNTIME_MODULES as readonly string[]).some((entry) => entry.startsWith("src/telemetry/")),
+        (installedModules as readonly string[]).some((entry) => entry.startsWith("src/telemetry/")),
         false,
         "Runtime telemetry must resolve through CODEX_HOME/node_modules, not copied legacy source"
     );
 });
 
 test("retired router memory, bridge, and tool-call-ownership paths are decommissioned", () => {
-    const runtimeModules = RUNTIME_MODULES as readonly string[];
+    const runtimeModules = installedModules as readonly string[];
     for (const retiredPath of [
         "runtime/src/router/memory/index.ts",
         "runtime/src/router/tool-call-ownership/index.ts",
@@ -814,11 +834,11 @@ test("router lifecycle is Runtime-owned and loaded through its workspace export"
     assert.equal(runtimePackage.exports["./router/lifecycle"], "./src/router/lifecycle/index.ts");
     assert.ok(existsSync(join(repositoryRoot, "runtime/src/router/lifecycle/index.ts")));
     assert.equal(existsSync(join(repositoryRoot, "src/router/lifecycle.ts")), false);
-    assert.equal((RUNTIME_MODULES as readonly string[]).includes("src/router/lifecycle.ts"), false);
+    assert.equal((installedModules as readonly string[]).includes("src/router/lifecycle.ts"), false);
 });
 
 test("router dashboard and chart.js are decommissioned from runtime modules", () => {
-    const runtimeModules = RUNTIME_MODULES as readonly string[];
+    const runtimeModules = installedModules as readonly string[];
     assert.equal(runtimeModules.includes("src/router/dashboard.html"), false);
     assert.equal(runtimeModules.includes("node_modules/chart.js/dist/chart.umd.min.js"), false);
     assert.equal(runtimeModules.includes("src/router/lookback-aggregator.ts"), false);
@@ -856,7 +876,7 @@ test("obsolete quota snapshots and Router model catalogues are removed from CODE
 });
 
 test("AutoDev standalone OTel Collector is decommissioned with no replacement sidecar", () => {
-    const runtimeModules = RUNTIME_MODULES as readonly string[];
+    const runtimeModules = installedModules as readonly string[];
 
     // Repository no longer contains any AutoDev-owned standalone Collector
     // implementation, provisioning, configuration, scripts, or LaunchAgent.
@@ -908,7 +928,7 @@ test("installed sources use dependencies from their owning workspace", () => {
     const rootDependencies = new Set(Object.keys(rootPackage.dependencies ?? {}));
     const runtimeDependencies = new Set(Object.keys(runtimePackage.dependencies ?? {}));
 
-    for (const modulePath of RUNTIME_MODULES)
+    for (const modulePath of installedModules)
         assertInstalledSourceDependencies(modulePath, rootDependencies, runtimeDependencies, runtimePackage.name);
 });
 
@@ -933,7 +953,7 @@ test("the CODEX_HOME copy resolves every bare import through the protected depen
     const closure = new Set([runtimeManifest.name, ...Object.keys(runtimeManifest.dependencies)]);
 
     const unresolvable: string[] = [];
-    for (const modulePath of RUNTIME_MODULES) {
+    for (const modulePath of installedModules) {
         if (!modulePath.endsWith(".ts")) continue;
         const installedPath = runtimeTarget(modulePath, codexHome);
         const inClosureWalk = installedPath.startsWith(`${closureRoot}${sep}`);

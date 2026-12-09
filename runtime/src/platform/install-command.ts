@@ -22,7 +22,7 @@ import {
     installPythonLanguageServer,
     resolveDependencyOptions
 } from "./dependencies.ts";
-import { assertRuntimeManifestClosed, materializeInstallation } from "./install-materializer.ts";
+import { materializeInstallation, runtimeModules } from "./install-materializer.ts";
 import {
     checkRequiredKeychainSecrets,
     ensureBridgeRouterAuth,
@@ -109,7 +109,7 @@ export async function runInstallCommand(arguments_: readonly string[], overrides
     // needs no network, no credential and no installation state to decide. So
     // it is decided before the install provisions a secret or installs a
     // dependency, rather than after the machine has already been changed.
-    assertRuntimeManifestClosed(repositoryRoot);
+    runtimeModules(repositoryRoot);
     const home = overrides.home ?? (process.env.HOME?.trim() || homedir());
     const codexHome = overrides.codexHome ?? (process.env.CODEX_HOME?.trim() || path.join(home, ".codex"));
     const environment = {

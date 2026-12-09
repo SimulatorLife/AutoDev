@@ -6,7 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { RUNTIME_MODULES } from "../src/platform/install-materializer.ts";
+import { runtimeModules } from "../src/platform/install-materializer.ts";
 import { renderRuntimeMirrorPackage } from "../src/platform/runtime-mirror-package.ts";
 import { CODEX_HOST_ARGUMENT } from "../src/shared/codex-host-argument.ts";
 
@@ -31,7 +31,8 @@ mirror manifest beside them, and the execution contract under `config`.
 function installedCodexHome(): string {
     const codexHome = mkdtempSync(path.join(tmpdir(), "autodev-installed-tree-"));
     const source = path.join(codexHome, "src");
-    for (const module of RUNTIME_MODULES) {
+    const modules = runtimeModules(repositoryRoot);
+    for (const module of modules) {
         const target = path.join(codexHome, "src", module.slice("runtime/src/".length));
         mkdirSync(path.dirname(target), { recursive: true });
         copyFileSync(path.join(repositoryRoot, module), target);
@@ -39,7 +40,7 @@ function installedCodexHome(): string {
     const runtimePackagePath = path.join(repositoryRoot, "runtime/package.json");
     const renderedPackage = renderRuntimeMirrorPackage({
         runtimePackage: JSON.parse(readFileSync(runtimePackagePath, "utf8")),
-        materialized: new Set(RUNTIME_MODULES)
+        materialized: new Set(modules)
     });
     writeFileSync(path.join(source, "package.json"), renderedPackage, "utf8");
     // The installed modules resolve their workspace packages through the

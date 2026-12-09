@@ -77,7 +77,7 @@ import {
     writeRepositoryInstallCache as writeRepositoryInstallCache
 } from "./runtime-files.ts";
 import { readRuntimePackageManifest, renderRuntimeMirrorPackage } from "./runtime-mirror-package.ts";
-import { runtimeManifestGaps } from "./runtime-module-closure.ts";
+import { resolveRuntimeModuleClosure } from "./runtime-module-closure.ts";
 import { removeStalePaths } from "./runtime-reconciliation.ts";
 import { materializeRuntimeSourceGeneration } from "./runtime-source-generation.ts";
 import { renderUserInstructions, userInstructionTarget } from "./user-instructions.ts";
@@ -85,288 +85,59 @@ import { resolveUserLevelSkillSource, userLevelSkills } from "./user-level-skill
 
 const OBSOLETE_RUNTIME_PATH_REASON = "obsolete-runtime-path";
 
-export const RUNTIME_MODULES = [
-    "runtime/src/router/quota-poll.ts",
-    "runtime/src/router/telemetry.ts",
-    "runtime/src/router/git-commit-observation.ts",
-    "runtime/src/telemetry/git-change-metrics.ts",
-    "runtime/src/telemetry/otel-resource-context.ts",
-    "runtime/src/telemetry/resource-context/index.ts",
-    "runtime/src/telemetry/workspace-commit-observer.ts",
-    "runtime/src/control-api/json-request-body.ts",
-    "runtime/src/control-api/diagnostics.ts",
-    "runtime/src/router/recovery-diagnostics.ts",
-    "runtime/src/router/xacpx-journal.ts",
-    "runtime/src/router/xacpx-discovery.ts",
-    "runtime/src/router/routing.ts",
-    "runtime/src/router/routing-state.ts",
-    "runtime/src/control-api/playtesting.ts",
-    "runtime/src/control-api/workspace-playtesting.ts",
-    "runtime/src/control-api/workspace-visual-playtesting.ts",
-    "runtime/src/control-api/playtesting-human-studies.ts",
-    "runtime/src/control-api/playtesting-run-control.ts",
-    "runtime/src/playtesting/launch-request-schema.ts",
-    "runtime/src/playtesting/artifact-store.ts",
-    "runtime/src/playtesting/adapter-client.ts",
-    "runtime/src/playtesting/approved-config.ts",
-    "runtime/src/playtesting/cohort-standardization-run.ts",
-    "runtime/src/playtesting/docker-sandbox.ts",
-    "runtime/src/playtesting/episode-runner.ts",
-    "runtime/src/playtesting/hash-chain.ts",
-    "runtime/src/playtesting/highlight-gif.ts",
-    "runtime/src/playtesting/jsonl-framer.ts",
-    "runtime/src/playtesting/loop-guard.ts",
-    "runtime/src/playtesting/mcp.ts",
-    "runtime/src/playtesting/run-control.ts",
-    "runtime/src/playtesting/discovery-review.ts",
-    "runtime/src/playtesting/analyst-process.ts",
+// Public Runtime exports are installed except the checkout-only CLI/barrel surfaces.
+// Independently launched modules and non-imported assets have explicit roots;
+// everything they import is discovered transitively.
+const CHECKOUT_ONLY_RUNTIME_EXPORTS = new Set([
+    ".",
+    "./cli",
+    "./cli/autodev",
+    "./cli/development",
+    "./cli/opencli-version",
+    "./cli/control-api-preflight",
+    "./hooks",
+    "./mcp",
+    "./playtesting",
+    "./providers",
+    "./router"
+]);
+const RUNTIME_INSTALL_ROOTS = [
     "runtime/src/playtesting/mcp-main.ts",
-    "runtime/src/playtesting/stdio.ts",
-    "runtime/src/playtesting/control-api-run-control-client.ts",
-    "runtime/src/playtesting/packet-artifact-reconciliation.ts",
-    "runtime/src/playtesting/policy-validity-run.ts",
-    "runtime/src/playtesting/policies.ts",
-    "runtime/src/playtesting/policy-workspace.ts",
-    "runtime/src/playtesting/run-control-service.ts",
-    "runtime/src/playtesting/smart-direct-policy.ts",
-    "runtime/src/playtesting/codex-decision.ts",
-    "runtime/src/playtesting/onejev-local-policy.ts",
-    "runtime/src/playtesting/visual-browser-driver.ts",
-    "runtime/src/playtesting/visual-browser-page.ts",
-    "runtime/src/playtesting/visual-candidates.ts",
-    "runtime/src/playtesting/control-character-sanitization.ts",
-    "runtime/src/playtesting/visible-observation.ts",
-    "runtime/src/playtesting/statistics/analysis.ts",
-    "runtime/src/playtesting/statistics/environment.ts",
-    "runtime/src/playtesting/statistics/index.ts",
-    "runtime/src/playtesting/statistics/lock-manifest.ts",
     "runtime/src/playtesting/statistics/PYTHON_README.md",
     "runtime/src/playtesting/statistics/pyproject.toml",
     "runtime/src/playtesting/statistics/uv.lock",
     "runtime/src/playtesting/statistics/python_script/__main__.py",
     "runtime/src/playtesting/statistics/python_script/analysis.py",
     "runtime/src/playtesting/statistics/python_script/library_versions.py",
-    "runtime/src/shared/map-concurrent-ordered.ts",
-    "runtime/src/shared/bounded-wait.ts",
-    "runtime/src/shared/serial-queue.ts",
-    "runtime/src/shared/bundled-plugins.ts",
-    "runtime/src/shared/codex-login.ts",
-    "runtime/src/shared/provider-model-ids.ts",
-    "runtime/src/shared/output.ts",
-    "runtime/src/shared/subprocess.ts",
-    "runtime/src/shared/cli-version.ts",
-    "runtime/src/shared/error-message.ts",
-    "runtime/src/shared/executable-path.ts",
-    "runtime/src/shared/executables.ts",
-    "runtime/src/shared/managed-toolchain.ts",
-    "runtime/src/shared/short-temporary-directory.ts",
-    "runtime/src/shared/acp-executors.ts",
-    "runtime/src/shared/code-graph-workspace.ts",
-    "runtime/src/shared/runtime-secrets.ts",
-    "runtime/src/shared/private-service-files.ts",
-    "runtime/src/shared/local-admission.ts",
-    "runtime/src/shared/signed-token.ts",
-    "runtime/src/shared/execution-context.ts",
-    "runtime/src/shared/runtime-source-root.ts",
-    "runtime/src/shared/installed-skills.ts",
-    "runtime/src/shared/mcp-headers.ts",
-    "runtime/src/shared/autodev-home.ts",
-    "runtime/src/shared/environment.ts",
-    "runtime/src/shared/execution-contract.ts",
-    "runtime/src/shared/git-commit-identity.ts",
-    "runtime/src/shared/provider-http.ts",
-    "runtime/src/shared/provider-limits.ts",
-    "runtime/src/shared/provider-reset-headers.ts",
-    "runtime/src/shared/entry-point.ts",
-    "runtime/src/shared/request-content.ts",
-    "runtime/src/shared/resolve-workspace.ts",
-    "runtime/src/shared/tool-names.ts",
-    "runtime/src/shared/shell-tokenize.ts",
-    "runtime/src/shared/skill-reads.ts",
-    "runtime/src/shared/service-lifecycle.ts",
-    "runtime/src/shared/runtime-source-release.ts",
-    "runtime/src/shared/runtime-directory-lease.ts",
-    "runtime/src/shared/router-ingress-client.ts",
-    "runtime/src/shared/router-ingress-secret.ts",
-    "runtime/src/shared/router-shutdown-budget.ts",
-    "runtime/src/shared/unix-socket-ownership.ts",
-    "runtime/src/shared/xacpx-peer-listing.ts",
-    "runtime/src/shared/xacpx-discovery.ts",
-    "runtime/src/shared/xacpx-coordinator-session.ts",
-    "runtime/src/shared/xacpx-recovery-contract.ts",
-    "runtime/src/shared/xacpx-socket-path.ts",
-    "runtime/src/shared/sorting.ts",
-    "runtime/src/shared/core-contract.ts",
-    "runtime/src/shared/codex-host-argument.ts",
-    "runtime/vendor/jev-playtest-lab/src/core.js",
-    "runtime/src/control-api/request-handler.ts",
-    "runtime/src/control-api/github.ts",
-    "runtime/src/router/metric-label.ts",
-    "runtime/src/router/usage.ts",
-    "runtime/src/router/control-plane-config.ts",
-    "runtime/src/router/proxy.ts",
-    "runtime/src/router/http.ts",
-    "runtime/src/router/server.ts",
-    "runtime/src/router/ingress.ts",
-    "runtime/src/router/session-affinity-history.ts",
-    "runtime/src/router/ingress-control.ts",
     "runtime/src/router/ingress-main.ts",
-    "runtime/src/router/shared-state-ipc.ts",
-    "runtime/src/router/xacpx-ipc-proxy.ts",
-    "runtime/src/router/auth.ts",
-    "runtime/src/router/concurrency/index.ts",
-    "runtime/src/router/cooldown/index.ts",
-    "runtime/src/router/events.ts",
-    "runtime/src/router/lifecycle/index.ts",
-    "runtime/src/router/playtesting-shutdown.ts",
-    "runtime/src/router/live-feed.ts",
-    "runtime/src/router/persistence/index.ts",
-    "runtime/src/router/status.ts",
-    "runtime/src/router/client-surface.ts",
-    "runtime/src/agents/index.ts",
-    "runtime/src/agents/agent-activity.ts",
-    "runtime/src/agents/agent-activity-instance.ts",
-    "runtime/src/agents/orchestrator-policy.ts",
-    "runtime/src/agents/read-only-policy.ts",
-    "runtime/src/config/index.ts",
-    "runtime/src/config/cli-arguments.ts",
-    "runtime/src/config/compose-user-config.ts",
-    "runtime/src/config/config-files.ts",
-    "runtime/src/config/render-bridge-mcp-catalogue.ts",
-    "runtime/src/config/render-chatgpt-supergateway.ts",
-    "runtime/src/config/render-execution-contract.ts",
-    "runtime/src/telemetry/index.ts",
-    "runtime/src/telemetry/change-attribution-ledger.ts",
-    "runtime/src/telemetry/github-metrics.ts",
-    "runtime/src/telemetry/provider-phases.ts",
-    "runtime/src/telemetry/tracer-provider.ts",
-    "runtime/src/telemetry/otlp-config.ts",
     "runtime/src/telemetry/otel-headers-helper.ts",
-    "runtime/src/providers/codex-auth.ts",
-    "runtime/src/providers/model-discovery.ts",
-    "runtime/src/providers/cli-versions.ts",
-    "runtime/src/providers/claude-credential.ts",
-    "runtime/src/providers/opencli.ts",
-    "runtime/src/providers/opencli-browser.ts",
-    "runtime/src/providers/opencli-executions.ts",
-    "runtime/src/shared/opencli-mcp-app.ts",
-    "runtime/src/providers/opencli-turn.ts",
-    "runtime/src/providers/opencli-role.ts",
-    "runtime/src/mcp/command-invocation.ts",
-    "runtime/src/mcp/commands-catalogue.ts",
-    "runtime/src/mcp/command-process-tree.ts",
-    "runtime/src/mcp/command-recovery-record.ts",
-    "runtime/src/mcp/command-supervisor.ts",
-    "runtime/src/mcp/command-input-revision.ts",
-    "runtime/src/mcp/command-scheduler.ts",
-    "runtime/src/mcp/command-task-store.ts",
-    "runtime/src/mcp/commands-execution.ts",
-    "runtime/src/mcp/commands-registry-proxy.ts",
-    "runtime/src/mcp/commands-server.ts",
-    "runtime/src/mcp/commands-main.ts",
-    "runtime/src/mcp/remote-transport.ts",
-    "runtime/src/mcp/filesystem-server.ts",
-    "runtime/src/mcp/mcp-telemetry.ts",
-    "runtime/src/mcp/launcher.ts",
-    "runtime/src/mcp/chatgpt-backend-pool.ts",
-    "runtime/src/mcp/cocoindex-daemon.ts",
-    "runtime/src/mcp/chatgpt-supergateway-probe.ts",
-    "runtime/src/mcp/tool-discovery.ts",
-    "runtime/src/mcp/gateway-admission.ts",
-    "runtime/src/mcp/external-project-policy.ts",
-    "runtime/src/mcp/external-workspace-admission.ts",
-    "runtime/src/mcp/external-workspace-state.ts",
-    "runtime/src/mcp/workspace-control.ts",
-    "runtime/src/mcp/chatgpt-goals.ts",
-    "runtime/src/mcp/chatgpt-goal-operator.ts",
-    "runtime/src/mcp/chatgpt-browser-turns.ts",
-    "runtime/src/mcp/chatgpt-browser-enrollments.ts",
-    "runtime/src/mcp/chatgpt-conversation-aliases.ts",
-    "runtime/src/mcp/chatgpt-browser-continuation.ts",
-    "runtime/src/mcp/chatgpt-goal-ui.ts",
-    "runtime/src/mcp/gateway-observations.ts",
-    "runtime/src/mcp/gateway-client.ts",
-    "runtime/src/mcp/session-grant.ts",
-    "runtime/src/mcp/chatgpt-filesystem-sandbox.ts",
-    "runtime/src/shared/role-subagents.ts",
-    "runtime/src/cli/diagnostics.ts",
-    "runtime/src/cli/command-choice.ts",
     "runtime/src/cli/config.ts",
     "runtime/src/cli/workspaces.ts",
-    "runtime/src/cli/router-status.ts",
-    "runtime/src/cli/router-status-client.ts",
-    "runtime/src/cli/provider-agent.ts",
     "runtime/src/cli/mcp-gateway-service.ts",
-    "runtime/src/hooks/hook-log.ts",
-    "runtime/src/hooks/hook-payload.ts",
-    "runtime/src/hooks/hook-roots.ts",
     "runtime/src/hooks/skill-read-telemetry.ts",
     "runtime/src/hooks/session-start.ts",
-    "runtime/src/hooks/native-session.ts",
-    "runtime/src/shared/runtime-observation.ts",
-    "runtime/src/shared/native-session-observation.ts",
-    "runtime/src/mcp/chatgpt-session-observation.ts",
-    "runtime/src/shared/skill-read-observation.ts",
-    "runtime/src/platform/macos/launchd.ts",
-    "runtime/src/platform/index.ts",
-    "runtime/src/platform/host-arch.ts",
-    "runtime/src/config/node-runtime.ts",
-    "runtime/src/platform/macos/launchagent.ts",
-    "runtime/src/platform/router-ensure.ts",
-    "runtime/src/platform/opencli-ensure.ts",
-    "runtime/src/platform/opencli-browser-install.ts",
-    "runtime/src/platform/code-graph-ensure.ts",
-    "runtime/src/platform/antigravity-settings.ts",
-    "runtime/src/platform/claude-code-telemetry.ts",
-    "runtime/src/platform/runtime-files.ts",
-    "runtime/src/platform/runtime-mirror-package.ts",
-    "runtime/src/platform/runtime-reconciliation.ts",
-    "runtime/src/platform/runtime-source-generation.ts",
-    "runtime/src/platform/runtime-dependency-closure.ts",
-    "runtime/src/platform/runtime-module-closure.ts",
-    "runtime/src/platform/command-catalogue-approval.ts",
-    "runtime/src/platform/user-level-skills.ts",
-    "runtime/src/platform/service-restart.ts",
-    "runtime/src/platform/usage-stack.ts",
     "runtime/src/platform/verify-deployed-usage.ts",
-    "runtime/src/platform/sleep.ts",
-    "runtime/src/platform/install-state.ts",
-    "runtime/src/platform/dependencies.ts",
-    "runtime/src/platform/health-probe.ts",
-    "runtime/src/platform/console-build.ts",
-    "runtime/src/platform/console-ensure.ts",
-    "runtime/src/platform/install-materializer.ts",
-    "runtime/src/platform/mcp-gateway-task-listing.ts",
-    "runtime/src/platform/install-command.ts",
-    "runtime/src/platform/chatgpt-tunnel-install.ts",
-    "runtime/src/platform/mcp-gateway-policy-review.ts",
-    "runtime/src/platform/mcp-gateway-replacement.ts",
-    "runtime/src/platform/mcp-gateway-service.ts",
-    "runtime/src/platform/install-check.ts",
-    "runtime/src/platform/install-check-tools.ts",
-    "runtime/src/platform/toolchain-preflight.ts",
-    "runtime/src/platform/codex-mcp-source.ts",
-    "runtime/src/platform/codex-permissions-source.ts",
-    "runtime/src/platform/hook-trust.ts",
     "runtime/src/hooks/block-ccc-cli.ts",
     "runtime/src/hooks/role-sandbox.ts",
-    "runtime/src/hooks/file-surface.ts",
-    "runtime/src/acp/mcode-model-value.ts",
-    "runtime/src/acp/provider-profiles.ts",
-    "runtime/src/xacpx/coordinator-journal.ts",
-    "runtime/src/xacpx/compaction.ts",
-    "runtime/src/xacpx/discovery-probe.ts",
-    "runtime/src/xacpx/executor-supervisor.ts",
-    "runtime/src/xacpx/http.ts",
-    "runtime/src/xacpx/manager.ts",
-    "runtime/src/xacpx/mcp-launch-environment.ts",
-    "runtime/src/xacpx/orchestration-contracts.ts",
-    "runtime/src/xacpx/orchestration-ipc.ts",
-    "runtime/src/xacpx/peer-delegation.ts",
-    "runtime/src/xacpx/pin-ledger.ts",
-    "runtime/src/platform/mcode-profile.ts",
-    "runtime/src/platform/user-instructions.ts"
+    "runtime/vendor/jev-playtest-lab/src/core.js",
+    "runtime/src/mcp/commands-main.ts",
+    "runtime/src/cli/command-choice.ts",
+    "runtime/src/hooks/hook-roots.ts",
+    "runtime/src/hooks/native-session.ts"
 ] as const;
+
+export function runtimeModules(repositoryRoot: string): string[] {
+    const runtimePackage = readRuntimePackageManifest(repositoryRoot) as { exports: Record<string, unknown> };
+    const installRoots: string[] = [...RUNTIME_INSTALL_ROOTS];
+    for (const [subpath, target] of Object.entries(runtimePackage.exports)) {
+        if (typeof target !== "string" || !target.startsWith("./src/")) {
+            throw new Error(`Runtime export outside installation scope: ${subpath}`);
+        }
+        if (CHECKOUT_ONLY_RUNTIME_EXPORTS.has(subpath)) continue;
+        installRoots.push("runtime/" + target.slice(2));
+    }
+    return resolveRuntimeModuleClosure(repositoryRoot, installRoots, runtimePackage);
+}
 export const OBSOLETE_RUNTIME_DATA_FILES = [
     path.join("run", "claude-rate-limit.json"),
     // Model catalogues the Router served to Codex's retired local provider.
@@ -1159,35 +930,6 @@ The prefix of every manifest entry installed into the source generation.
 const RUNTIME_SOURCE_PREFIX = "runtime/src/";
 
 /**
-The Runtime manifest must list every module the installed tree imports.
-
-The installer copies exactly the modules `RUNTIME_MODULES` lists, so a module
-the list omits is absent from the installed tree, and nothing notices until a
-service imports it at startup. The manifest is a property of the checkout
-alone, so the install refuses the gap before it provisions a secret or
-installs a dependency, and the tree builder refuses it again before it
-publishes.
-*/
-export function assertRuntimeManifestClosed(repositoryRoot: string, modules: readonly string[] = RUNTIME_MODULES): void {
-    const canCache = modules === RUNTIME_MODULES;
-    const fingerprint = canCache ? computeRepositoryPathsFingerprint(repositoryRoot, modules) : undefined;
-    if (fingerprint !== undefined && readRepositoryInstallCache(repositoryRoot).runtimeManifestClosed === fingerprint) {
-        return;
-    }
-    const gaps = runtimeManifestGaps(repositoryRoot, modules);
-    if (gaps.length > 0)
-        throw new Error(
-            `RUNTIME_MODULES is not closed under its imports, so the installed Runtime would fail to load; add these entries to runtime/src/platform/install-materializer.ts:\n${gaps.join("\n")}`
-        );
-    if (fingerprint === undefined) return;
-    const latestCache = readRepositoryInstallCache(repositoryRoot);
-    writeRepositoryInstallCache(repositoryRoot, {
-        ...latestCache,
-        runtimeManifestClosed: fingerprint
-    });
-}
-
-/**
 The canonical permission policy the installed Runtime reads, relative to the
 installed source tree. It travels with the tree because the installed MCP
 filesystem server resolves grants and denials from it.
@@ -1205,9 +947,9 @@ export function runtimeSourceTree(
     codexHome: string,
     nodeModules: string = runtimeDependencyClosure(repositoryRoot, codexHome)
 ): RuntimeSourceTree {
-    assertRuntimeManifestClosed(repositoryRoot);
+    const modules = runtimeModules(repositoryRoot);
     const files = new Map<string, string | Buffer>();
-    for (const filePath of RUNTIME_MODULES)
+    for (const filePath of modules)
         if (filePath.startsWith(RUNTIME_SOURCE_PREFIX))
             files.set(filePath.slice(RUNTIME_SOURCE_PREFIX.length), readFileSync(path.join(repositoryRoot, filePath)));
     files.set(RUNTIME_PERMISSIONS_SOURCE, readFileSync(path.join(repositoryRoot, RUNTIME_PERMISSIONS_SOURCE)));
@@ -1221,7 +963,7 @@ export function runtimeSourceTree(
         "package.json",
         renderRuntimeMirrorPackage({
             runtimePackage: readRuntimePackageManifest(repositoryRoot),
-            materialized: new Set<string>(RUNTIME_MODULES)
+            materialized: new Set(modules)
         })
     );
     return {
@@ -1245,7 +987,7 @@ function materializeRuntimeTree(
     target: FileTarget,
     seedClosureFromHome?: string
 ): void {
-    const files = RUNTIME_MODULES.filter((filePath) => !filePath.startsWith(RUNTIME_SOURCE_PREFIX));
+    const files = runtimeModules(repositoryRoot).filter((filePath) => !filePath.startsWith(RUNTIME_SOURCE_PREFIX));
     for (const filePath of files) materializeRuntimeFile(source(filePath), target(filePath), 0o644);
     // Another installer must not collect the closure before this publication
     // creates its source generation and links the two together.
