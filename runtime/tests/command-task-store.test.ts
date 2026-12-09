@@ -7,8 +7,10 @@ record is allowed to say: an interrupted task is failed, never completed, and
 a finished task keeps its result.
 */
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { fork, spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -166,6 +168,74 @@ test("a live backend's task is not reconciled by a sibling backend", async () =>
     } finally {
         rmSync(directory, { recursive: true, force: true });
     }
+});
+
+test("a surviving backend reconciles tasks after their live sibling dies without restarting", { timeout: 10_000 }, async () => {
+    const directory = directoryFixture();
+    const script = path.join(directory, "backend.ts");
+    writeFileSync(
+        script,
+        [
+            `import { DurableCommandTaskStore } from ${JSON.stringify(STORE)};`,
+            "const store = new DurableCommandTaskStore({ directory: process.argv[2], authorize: () => {} });",
+            'const request = { method: "tools/call", params: { name: "test" } };',
+            'const first = await store.createTask({ ttl: 600_000 }, 1, request, "owner");',
+            'const second = await store.createTask({ ttl: 600_000 }, 2, request, "owner");',
+            "process.send([first.taskId, second.taskId]);",
+            "setInterval(() => {}, 1000);"
+        ].join("\n"),
+        "utf8"
+    );
+    const child = fork(script, [directory], { execArgv: [], stdio: ["ignore", "ignore", "inherit", "ipc"] });
+    const exited = once(child, "exit");
+    try {
+        const prematureExit = async (): Promise<never> => {
+            const [code, signal] = await exited;
+            throw new Error(`Backend exited before task creation: ${code ?? signal}`);
+        };
+        const [message] = await Promise.race([once(child, "message"), prematureExit()]);
+        const [firstId, secondId] = message as [string, string];
+        const sibling = new DurableCommandTaskStore({ directory, authorize: () => {} });
+        assert.equal((await sibling.getTask(firstId, "owner"))?.status, "working");
+        assert.equal((await sibling.getTask(secondId, "owner"))?.status, "working");
+        child.kill("SIGKILL");
+        await exited;
+
+        assert.equal(await sibling.getTask(firstId, "other"), null);
+        assert.equal((await sibling.getTask(firstId, "owner"))?.status, "failed");
+        const listed = await sibling.listTasks(undefined, "owner");
+        assert.equal(listed.tasks.length, 2);
+        assert.ok(listed.tasks.every((task) => task.status === "failed"));
+        const result = await sibling.getTaskResult(secondId, "owner");
+        assert.equal(result.isError, true);
+        assert.match(JSON.stringify(result.content), /unknown.*not replayed/u);
+        assert.deepEqual(await sibling.getTaskResult(secondId, "owner"), result);
+        const reopened = new DurableCommandTaskStore({ directory, authorize: () => {} });
+        assert.deepEqual(await reopened.getTaskResult(secondId, "owner"), result);
+    } finally {
+        if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+        await exited;
+        rmSync(directory, { recursive: true, force: true });
+    }
+});
+
+test("[host] a reused PID does not keep a prior command task working", async (t) => {
+    const directory = directoryFixture();
+    t.after(() => rmSync(directory, { recursive: true, force: true }));
+    const owner = new DurableCommandTaskStore({ directory, authorize: () => {} });
+    const live = await owner.createTask({ ttl: 600_000 }, 1, request);
+    const reused = await owner.createTask({ ttl: 600_000 }, 2, request);
+    const recordFile = path.join(directory, `${reused.taskId}.json`);
+    const record = JSON.parse(readFileSync(recordFile, "utf8")) as Record<string, unknown>;
+    assert.equal(record.ownerPid, process.pid);
+    assert.equal(typeof record.ownerStart, "string", "the native host must observe process identity");
+    // Model a durable record from a predecessor whose PID has been reused
+    // by the current live process. Preserve the PID, change only its start.
+    writeFileSync(recordFile, JSON.stringify({ ...record, ownerStart: "Mon Jan  1 00:00:00 2001" }), { mode: 0o600 });
+    const observer = new DurableCommandTaskStore({ directory, authorize: () => {} });
+    assert.equal((await observer.getTask(live.taskId))?.status, "working");
+    assert.equal((await observer.getTask(reused.taskId))?.status, "failed");
+    assert.match(JSON.stringify((await observer.getTaskResult(reused.taskId)).content), /unknown.*not replayed/u);
 });
 
 test("task IDs cannot address another scope or escape the task directory", async () => {
@@ -379,6 +449,51 @@ test("delivered terminal records are evicted before rejecting new tasks while ac
         assert.equal(parsed.status, "infrastructure_error");
         assert.match(parsed.stderr, /interrupted before it produced a result/u);
         assert.equal((await store.getTask(second.taskId))?.statusMessage, "Interrupted during backend shutdown.");
+    } finally {
+        rmSync(directory, { recursive: true, force: true });
+    }
+});
+
+test("a lost hosted acknowledgement recovers the same native task and retains it until the gateway acknowledges settlement", async () => {
+    const directory = directoryFixture();
+    try {
+        const store = new DurableCommandTaskStore({ directory, authorize: () => {}, maxTasks: 1 });
+        const submissionId = randomUUID();
+        store.prepareHostedSubmission(submissionId, "test");
+        store.registerHostedSubmission("pool:1", submissionId);
+        const task = await store.createTask({ ttl: 1 }, "pool:1", request);
+        assert.equal(task.taskId, submissionId.replaceAll("-", ""));
+        const replacement = new DurableCommandTaskStore({ directory, authorize: () => {}, maxTasks: 1 });
+        await delay(10);
+        assert.equal(replacement.recoverHostedTask(submissionId, "test")?.task.status, "working");
+        assert.throws(() => replacement.recoverHostedTask(submissionId, "git_status"), /identity mismatch/u);
+        assert.throws(() => replacement.prepareHostedSubmission(submissionId, "test"), /already registered/u);
+        assert.throws(() => replacement.registerHostedSubmission("pool:2", submissionId), /no owned pending reservation/u);
+        const result = { content: [{ type: "text", text: "original native result" }] };
+        await store.storeTaskResult(task.taskId, "completed", result);
+        assert.deepEqual(replacement.recoverHostedTask(submissionId, "test")?.result, result);
+        await store.getTaskResult(task.taskId);
+        // SDK collection is not the gateway's durable acknowledgement.
+        await assert.rejects(replacement.createTask({ ttl: 1000 }, "pool:3", request), /retention limit/u);
+        replacement.acknowledgeHostedTask(submissionId, "test");
+        const next = await replacement.createTask({ ttl: 1000 }, "pool:4", request);
+        assert.notEqual(next.taskId, task.taskId);
+    } finally {
+        rmSync(directory, { recursive: true, force: true });
+    }
+});
+
+test("corrupt command task evidence is preserved and blocks new admission", async () => {
+    const directory = directoryFixture();
+    try {
+        const store = new DurableCommandTaskStore({ directory, authorize: () => {} });
+        const task = await store.createTask({ ttl: 600_000 }, 1, request);
+        const file = path.join(directory, task.taskId + ".json");
+        writeFileSync(file, "{broken");
+        await assert.rejects(store.getTask(task.taskId));
+        await assert.rejects(store.createTask({ ttl: 600_000 }, 2, request));
+        assert.throws(() => new DurableCommandTaskStore({ directory, authorize: () => {} }));
+        assert.equal(readFileSync(file, "utf8"), "{broken");
     } finally {
         rmSync(directory, { recursive: true, force: true });
     }

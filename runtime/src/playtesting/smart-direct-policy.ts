@@ -28,7 +28,7 @@ import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-messag
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { isDirectory } from "@simulatorlife/autodev-runtime/shared/resolve-workspace";
 
-import { type Candidate, NO_EXCLUDED_CANDIDATES, type RoutingPolicy } from "../router/routing.ts";
+import { type Candidate, type ManagedTurnLease, NO_EXCLUDED_CANDIDATES, type RoutingPolicy } from "../router/routing.ts";
 import { ROUTING_POLICY } from "../router/routing-state.ts";
 import {
     CodexDecisionError,
@@ -885,32 +885,38 @@ export class SmartDirectVisualPolicy implements PlaytestVisualPolicy {
         const signal = AbortSignal.timeout(Math.max(1, Math.ceil(prepared.timeoutMs)));
         let candidate: Candidate;
         let reasoningEffort: CodexDecisionRequest["reasoningEffort"];
-        let release: () => Promise<void>;
+        let lease: ManagedTurnLease;
         try {
             candidate = selectSmartDirectCandidate(this.routingPolicy, this.model);
             reasoningEffort = decisionEffort(candidate);
             const subject = `smart-direct:${episodeId}`;
-            release = await this.routingPolicy.reserveManagedTurn(candidate, subject, episodeId);
+            lease = await this.routingPolicy.reserveManagedTurn(candidate, subject, episodeId, "smart-direct");
         } catch (error) {
             throw new SmartDirectPolicyError("codex-unavailable", `Smart-direct allocation rejected: ${errorMessage(error)}`);
         }
+        let isSettled = true;
         try {
             if (signal.aborted) throw CODEX_FAILURES.aborted();
+            const binding = await lease.bindExecutor?.();
+            isSettled = false;
             this.providerAttempts += 1;
             const result = await this.runDecision({
                 ...prepared.request,
                 model: candidate.model,
                 reasoningEffort,
-                signal
+                signal,
+                ...(binding && { binding })
             });
+            isSettled = true;
             return { result, modelId: candidate.model };
         } catch (error) {
             if (error instanceof SmartDirectPolicyError) throw error;
             if (!(error instanceof CodexDecisionError)) throw CODEX_FAILURES.failed();
+            isSettled ||= error.settled;
             throw CODEX_FAILURES[error.failure]();
         } finally {
             try {
-                await release();
+                await lease.release(isSettled);
             } catch {
                 writeErrorLine("Smart-direct admission release failed.");
             }

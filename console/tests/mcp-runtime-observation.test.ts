@@ -440,7 +440,8 @@ test("fetchRecoveryDiagnostics validates contract and RecoveryBlockersPanel rend
             blockedCommandLeases: 0
         },
         xacpxCoordinators: [],
-        commandLeases: []
+        commandLeases: [],
+        specializedTurns: { status: "observed", reservations: [] }
     };
     const blockedReport: RecoveryDiagnosticsReportContract = {
         summary: {
@@ -478,7 +479,20 @@ test("fetchRecoveryDiagnostics validates contract and RecoveryBlockersPanel rend
                 isCommandAlive: false,
                 settlement: "uncertain"
             }
-        ]
+        ],
+        specializedTurns: {
+            status: "observed",
+            reservations: [
+                {
+                    id: "f705ad25-3a1c-4cde-99be-4ee415d217ad",
+                    provider: "codex",
+                    model: "gpt-6-luna",
+                    supervisorPid: 123,
+                    state: "unverified",
+                    recommendedAction: "Inspect supervisor settlement evidence."
+                }
+            ]
+        }
     };
 
     const ok = await fetchRecoveryDiagnostics(config, {
@@ -498,7 +512,16 @@ test("fetchRecoveryDiagnostics validates contract and RecoveryBlockersPanel rend
     assert.match(cleanHtml, /No recovery blockers/u);
 
     const blockedHtml = renderToStaticMarkup(React.createElement(RecoveryBlockersPanel, { report: blockedReport }));
-    assert.match(blockedHtml, /2 recovery blockers/u);
+    assert.match(blockedHtml, /3 recovery blockers/u);
+    assert.match(blockedHtml, /Inspect supervisor settlement evidence/u);
+    assert.match(blockedHtml, /f705ad25-3a1c-4cde-99be-4ee415d217ad/u);
+    const unreadableHtml = renderToStaticMarkup(
+        React.createElement(RecoveryBlockersPanel, {
+            report: { ...cleanReport, specializedTurns: { status: "unreadable", reservations: [] } }
+        })
+    );
+    assert.match(unreadableHtml, /Turn recovery evidence could not be read/u);
+    assert.doesNotMatch(unreadableHtml, /No recovery blockers/u);
     assert.match(blockedHtml, /chatgpt-conv-1/u);
     assert.match(blockedHtml, /failed_process_observation/u);
     assert.match(blockedHtml, /ws-key-1/u);

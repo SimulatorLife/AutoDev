@@ -1,5 +1,3 @@
-#!/usr/bin/env node
-
 import { readFileSync } from "node:fs";
 
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
@@ -35,6 +33,101 @@ forbade.
 const SEGMENT_SEPARATORS = new Set([";", "\n", "|", "&", "(", ")"]);
 
 /**
+The characters that open or close a quoted string.
+*/
+const QUOTE_CHARACTERS: ReadonlySet<string> = new Set(["'", '"', "`"]);
+
+/**
+The quote state after one character of a quoted string was read.
+*/
+interface QuoteStep {
+    readonly quote: string | null;
+    readonly index: number;
+}
+
+/**
+The delimiter of a heredoc, and the index just past it.
+*/
+interface HeredocOpening {
+    readonly delimiter: string;
+    readonly nextIndex: number;
+}
+
+/**
+Read one character inside a quoted string.
+
+An escaped character is read as two, so the quote it might carry does not
+close the string.
+*/
+function stepQuotedCharacter(command: string, index: number, quote: string): QuoteStep {
+    const ch = command[index]!;
+    if (ch === "\\" && quote !== "'") return { quote, index: index + 2 };
+    if (ch === quote) return { quote: null, index: index + 1 };
+    return { quote, index: index + 1 };
+}
+
+/**
+Whether a heredoc opens at `index`.
+*/
+function startsHeredoc(command: string, index: number): boolean {
+    return command[index] === "<" && command[index + 1] === "<";
+}
+
+/**
+Read the delimiter of a heredoc, and the index just past it.
+
+The delimiter may be quoted, in which case it runs to the closing quote; an
+unquoted one runs to the first character the shell would read as a separator.
+*/
+function readHeredocOpening(command: string, index: number): HeredocOpening | null {
+    let cursor = index + 2;
+    if (command[cursor] === "-") cursor += 1;
+    while (command[cursor] === " " || command[cursor] === "\t") cursor += 1;
+    const quoteChar = command[cursor];
+    let delimiter = "";
+    if (quoteChar === '"' || quoteChar === "'") {
+        cursor += 1;
+        while (cursor < command.length && command[cursor] !== quoteChar) {
+            delimiter += command[cursor];
+            cursor += 1;
+        }
+        cursor += 1;
+    } else {
+        while (cursor < command.length && !DELIMITER_END.test(command[cursor]!)) {
+            delimiter += command[cursor];
+            cursor += 1;
+        }
+    }
+    if (!delimiter) return null;
+    return { delimiter, nextIndex: cursor };
+}
+
+/**
+The offset of the end of a heredoc body: the start of the delimiter line, or
+the end of the command when the delimiter never appears.
+*/
+function findHeredocBodyEnd(command: string, bodyStart: number, delimiter: string): number {
+    let lineStart = bodyStart + 1;
+    while (lineStart <= command.length) {
+        const lineEnd = command.indexOf("\n", lineStart);
+        const line = command.slice(lineStart, lineEnd === -1 ? command.length : lineEnd);
+        if (line.trim() === delimiter) return lineStart;
+        if (lineEnd === -1) return command.length;
+        lineStart = lineEnd + 1;
+    }
+    return command.length;
+}
+
+/**
+Mask the body of a heredoc with spaces.
+*/
+function maskHeredocBody(masked: string[], bodyStart: number, bodyEnd: number): void {
+    for (let position = bodyStart + 1; position < bodyEnd; position += 1) {
+        if (masked[position] !== "\n") masked[position] = " ";
+    }
+}
+
+/**
 Mask the body of every heredoc with spaces.
 
 A heredoc body is data, not commands: `cat <<'EOF' ... ccc ... EOF` runs
@@ -49,21 +142,21 @@ export function maskHeredocBodies(command: string): string {
     while (index < command.length) {
         const ch = command[index]!;
         if (quote) {
-            if (ch === "\\" && quote !== "'") index += 1;
-            else if (ch === quote) quote = null;
-            index += 1;
+            const step = stepQuotedCharacter(command, index, quote);
+            quote = step.quote;
+            index = step.index;
             continue;
         }
         if (ch === "\\") {
             index += 2;
             continue;
         }
-        if (["'", '"', "`"].includes(ch)) {
+        if (QUOTE_CHARACTERS.has(ch)) {
             quote = ch;
             index += 1;
             continue;
         }
-        if (ch !== "<" || command[index + 1] !== "<") {
+        if (!startsHeredoc(command, index)) {
             index += 1;
             continue;
         }
@@ -72,49 +165,18 @@ export function maskHeredocBodies(command: string): string {
             index += 3;
             continue;
         }
-        let cursor = index + 2;
-        if (command[cursor] === "-") cursor += 1;
-        while (command[cursor] === " " || command[cursor] === "\t") cursor += 1;
-        let delimiter = "";
-        const quoteChar = command[cursor];
-        if (quoteChar === '"' || quoteChar === "'") {
-            cursor += 1;
-            while (cursor < command.length && command[cursor] !== quoteChar) {
-                delimiter += command[cursor];
-                cursor += 1;
-            }
-            cursor += 1;
-        } else {
-            while (cursor < command.length && !DELIMITER_END.test(command[cursor]!)) {
-                delimiter += command[cursor];
-                cursor += 1;
-            }
-        }
-        if (!delimiter) {
+        const opening = readHeredocOpening(command, index);
+        if (!opening) {
             index += 2;
             continue;
         }
-        // The body runs from the end of the opening line to the delimiter line.
-        const bodyStart = command.indexOf("\n", cursor);
+        const bodyStart = command.indexOf("\n", opening.nextIndex);
         if (bodyStart === -1) {
-            index = cursor;
+            index = opening.nextIndex;
             continue;
         }
-        let bodyEnd = command.length;
-        let lineStart = bodyStart + 1;
-        while (lineStart <= command.length) {
-            const lineEnd = command.indexOf("\n", lineStart);
-            const line = command.slice(lineStart, lineEnd === -1 ? command.length : lineEnd);
-            if (line.trim() === delimiter) {
-                bodyEnd = lineStart;
-                break;
-            }
-            if (lineEnd === -1) break;
-            lineStart = lineEnd + 1;
-        }
-        for (let position = bodyStart + 1; position < bodyEnd; position += 1) {
-            if (masked[position] !== "\n") masked[position] = " ";
-        }
+        const bodyEnd = findHeredocBodyEnd(command, bodyStart, opening.delimiter);
+        maskHeredocBody(masked, bodyStart, bodyEnd);
         index = bodyEnd;
     }
     return masked.join("");

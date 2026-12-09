@@ -294,13 +294,12 @@ test("Console build waits for an active lock and reuses the published stamp", ()
                 isProcessAlive: (pid) => pid === 424_242 && polls < 2,
                 sleepSync: () => {
                     polls += 1;
-                    if (polls === 2) {
-                        const current = path.join(consoleRoot, ".next");
-                        mkdirSync(current, { recursive: true });
-                        writeFileSync(path.join(current, "BUILD_ID"), "concurrent-build\n");
-                        writeFileSync(path.join(current, ".autodev-build-stamp"), `${computeConsoleBuildFingerprint(repositoryRoot)}\n`);
-                        rmSync(lockDirectory, { recursive: true, force: true });
-                    }
+                    if (polls !== 2) return;
+                    const current = path.join(consoleRoot, ".next");
+                    mkdirSync(current, { recursive: true });
+                    writeFileSync(path.join(current, "BUILD_ID"), "concurrent-build\n");
+                    writeFileSync(path.join(current, ".autodev-build-stamp"), `${computeConsoleBuildFingerprint(repositoryRoot)}\n`);
+                    rmSync(lockDirectory, { recursive: true, force: true });
                 },
                 run: () => {
                     buildCount += 1;

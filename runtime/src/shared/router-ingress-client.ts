@@ -9,12 +9,12 @@ import type { XacpxOperatorRecoveryRequest } from "./xacpx-recovery-contract.ts"
 // Increment when the stable ingress must be replaced to support a new
 // required ownership, listener, shared-state RPC or lifecycle contract.
 // Worker-only changes do not change this version.
-export const ROUTER_INGRESS_CONTRACT_VERSION = 11;
+export const ROUTER_INGRESS_CONTRACT_VERSION = 16;
 
 // Shared-state wire version is independent of the ingress lifecycle version.
 // Both the worker handshake and installer consume this single declaration.
-// Version 4 adds read-only role readiness at the shared capacity authority.
-export const SHARED_ROUTER_STATE_CONTRACT_VERSION = 4;
+// Version 9 binds ACP and one-shot decision turns to their supervisor lifetime.
+export const SHARED_ROUTER_STATE_CONTRACT_VERSION = 9;
 
 /**
 Single authoritative catalogue of shared-state RPC actions supported by the
@@ -27,8 +27,11 @@ export const SHARED_ROUTER_STATE_RPC_ACTIONS = [
     "record_concurrency_denial",
     "reset_concurrency_telemetry",
     "reserve_managed_turn",
+    "bind_managed_executor",
+    "register_managed_executor",
     "has_eligible_role_capacity",
     "reserve_specialized_turn",
+    "authorize_specialized_turn",
     "release_managed_turn",
     "try_acquire_subagent_slot",
     "set_generation_subagent_slots",

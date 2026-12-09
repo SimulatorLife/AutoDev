@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import type { ChildProcess } from "node:child_process";
-import { EventEmitter, once } from "node:events";
+import { once } from "node:events";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { PassThrough } from "node:stream";
@@ -17,6 +17,33 @@ import {
     runOpencliRoleTurn
 } from "../src/providers/opencli-role.ts";
 import { doesOpencliCommandRequireForeground, OpencliCommandError } from "../src/providers/opencli-turn.ts";
+
+/**
+A stand-in for a Node child process. A real ChildProcess reports its lifecycle
+through emitter events, so the fixture models the same notifications with the
+standard EventTarget and adapts the emitter calls the runner makes.
+*/
+class FakeChildProcess extends EventTarget {
+    readonly stdout = new PassThrough();
+    readonly stderr = new PassThrough();
+    readonly stdio: [null, PassThrough, PassThrough, PassThrough] = [null, this.stdout, this.stderr, new PassThrough()];
+
+    once(event: string, listener: (...arguments_: unknown[]) => void): this {
+        const handler = (dispatched: Event): void => {
+            listener(...((dispatched as CustomEvent<unknown[]>).detail ?? []));
+        };
+        this.addEventListener(event, handler, { once: true });
+        return this;
+    }
+
+    emit(event: string, ...arguments_: unknown[]): boolean {
+        return this.dispatchEvent(new CustomEvent(event, { detail: arguments_ }));
+    }
+
+    kill(): boolean {
+        return true;
+    }
+}
 
 const task = buildOpencliRoleTaskSpec({
     role: "explorer",
@@ -224,19 +251,9 @@ test("processRunner sanitizes secrets from child env and releases foreground on 
             options: { env: NodeJS.ProcessEnv }
         ) => {
             seenEnvironment = options.env;
-            const child = new EventEmitter() as ChildProcess & {
-                stdout: PassThrough;
-                stderr: PassThrough;
-                stdio: [null, PassThrough, PassThrough, PassThrough];
-            };
-            const stdout = new PassThrough();
-            const stderr = new PassThrough();
-            const progress = new PassThrough();
-            child.stdout = stdout;
-            child.stderr = stderr;
-            (child as unknown as { stdio: unknown[] }).stdio = [null, stdout, stderr, progress];
+            const child = new FakeChildProcess();
             queueMicrotask(() => {
-                stdout.end(
+                child.stdout.end(
                     JSON.stringify({
                         ok: true,
                         data: [{ response: "ok", conversationId: "c1" }]

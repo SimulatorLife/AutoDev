@@ -66,13 +66,13 @@ async function invokeControlApi(
                     captured.headers[key.toLowerCase()] = Array.isArray(value) ? value.join(", ") : String(value);
                 }
             }
-            return this;
+            return response;
         },
         end(chunk?: string | Buffer) {
             if (chunk !== undefined) {
                 captured.bodyText += Buffer.isBuffer(chunk) ? chunk.toString("utf8") : String(chunk);
             }
-            return this;
+            return response;
         }
     } as unknown as ServerResponse;
 
@@ -152,7 +152,7 @@ test("Control API GitHub workflow and managed job enablement enforces auth, CAS,
         const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
         const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
 
-        if ((method === "GET" && url.includes("/actions/workflows?")) || (method === "GET" && url.endsWith("/actions/workflows"))) {
+        if (method === "GET" && (url.includes("/actions/workflows?") || url.endsWith("/actions/workflows"))) {
             return Response.json({
                 total_count: 1,
                 workflows: [
@@ -202,9 +202,9 @@ test("Control API GitHub workflow and managed job enablement enforces auth, CAS,
         setGithubActionsAdapterForTests(new GithubActionsAdapter({ fetchFn: mockFetch }));
 
         // 1. GET /control/github returns v2 schema with scheduling & operator capabilities
-        const readRes = await invokeControlApi("GET", "/control/github", { role: "operator", repositoryRoot: root });
-        assert.equal(readRes.statusCode, 200);
-        const parsedRead = controlApiGithubResponseSchema.parse(readRes.body);
+        const readResponse = await invokeControlApi("GET", "/control/github", { role: "operator", repositoryRoot: root });
+        assert.equal(readResponse.statusCode, 200);
+        const parsedRead = controlApiGithubResponseSchema.parse(readResponse.body);
         assert.equal(parsedRead.schema, CONTROL_API_GITHUB_SCHEMA_ID);
         assert.equal(parsedRead.capabilities.workflowEnablement.available, true);
         assert.equal(parsedRead.capabilities.managedJobEnablement.available, true);
@@ -439,40 +439,40 @@ test("Workflow enablement rejects basename-only matches, rejects ambiguous paths
 
         // 1. Basename-only path match must be rejected (404), never mutated.
         mode = "basename_only";
-        const basenameRes = await invokeControlApi("PATCH", "/control/github/workflows/_scheduler.yml", {
+        const basenameResponse = await invokeControlApi("PATCH", "/control/github/workflows/_scheduler.yml", {
             role: "operator",
             body: { enabled: false, expectedState: "active" },
             repositoryRoot: root
         });
-        assert.equal(basenameRes.statusCode, 404);
+        assert.equal(basenameResponse.statusCode, 404);
 
         // 2. Duplicate canonical path must be rejected as ambiguous (409).
         mode = "ambiguous";
-        const ambiguousRes = await invokeControlApi("PATCH", "/control/github/workflows/_scheduler.yml", {
+        const ambiguousResponse = await invokeControlApi("PATCH", "/control/github/workflows/_scheduler.yml", {
             role: "operator",
             body: { enabled: false, expectedState: "active" },
             repositoryRoot: root
         });
-        assert.equal(ambiguousRes.statusCode, 409);
+        assert.equal(ambiguousResponse.statusCode, 409);
 
         // 3. Post-write re-read identity mismatch must fail unconfirmed (502).
         mode = "reobserved_mismatch";
-        const mismatchRes = await invokeControlApi("PATCH", "/control/github/workflows/_scheduler.yml", {
+        const mismatchResponse = await invokeControlApi("PATCH", "/control/github/workflows/_scheduler.yml", {
             role: "operator",
             body: { enabled: false, expectedState: "active" },
             repositoryRoot: root
         });
-        assert.equal(mismatchRes.statusCode, 502);
+        assert.equal(mismatchResponse.statusCode, 502);
 
         // 4. Failed PUT still invalidates cache so next GET performs fresh read.
         mode = "put_failure";
         const beforeCalls = listCalls;
-        const failRes = await invokeControlApi("PATCH", "/control/github/workflows/_scheduler.yml", {
+        const failResponse = await invokeControlApi("PATCH", "/control/github/workflows/_scheduler.yml", {
             role: "operator",
             body: { enabled: false, expectedState: "active" },
             repositoryRoot: root
         });
-        assert.equal(failRes.statusCode, 502);
+        assert.equal(failResponse.statusCode, 502);
         const afterGet = await invokeControlApi("GET", "/control/github", { role: "operator", repositoryRoot: root });
         assert.equal(afterGet.statusCode, 200);
         assert.ok(listCalls >= beforeCalls + 2, "failed write must not leave stale cached snapshot for subsequent GET");

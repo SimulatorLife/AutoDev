@@ -62,7 +62,7 @@ function workerSource(options: { exitAfterReadiness?: boolean; startupDelayMs?: 
         '  if (req.url === "/crash") { process.exit(3); }',
         '  if (req.url === "/stream") {',
         '    res.writeHead(200, { "content-type": "text/event-stream" });',
-        '    res.write("data: " + id + "-first\\n\\n");',
+        String.raw`    res.write("data: " + id + "-first\n\n");`,
         "    return;",
         "  }",
         "  res.end(id);",
@@ -127,7 +127,7 @@ async function waitForStatus(socket: string, isMatchingStatus: (status: Record<s
         if (isMatchingStatus(body)) return body;
         await delay(25);
     } while (performance.now() < deadline);
-    assert.fail("Ingress status never matched");
+    return assert.fail("Ingress status never matched");
 }
 
 function ingressEvents(): Array<Record<string, unknown>> {
@@ -184,7 +184,7 @@ async function waitForWorkerRetirement(socket: string, generationId: string): Pr
         assert.equal(result.status, 202);
         await delay(25);
     } while (performance.now() < deadline);
-    assert.fail("Worker did not retire: " + generationId);
+    return assert.fail("Worker did not retire: " + generationId);
 }
 
 test("XACPX recovery uses authenticated control IPC and never claims an unknown coordinator", async () => {
@@ -373,7 +373,7 @@ test("a worker's running delegated executions hold its retirement until they set
     const stream = await fetch(base + "/stream");
     await stream.body!.getReader().read();
     const heldWorkerPort = Number(await (await fetch(base + "/hold")).text());
-    assert.ok(Number.isInteger(heldWorkerPort) && heldWorkerPort > 0);
+    assert.ok(Number.isSafeInteger(heldWorkerPort) && heldWorkerPort > 0);
 
     await activate("generation-b");
     assert.ok(
@@ -936,7 +936,11 @@ test("an active worker crash flips readiness, restarts its release, and rollback
         const pinned = await fetch(ingress.base, { headers: sessionHeaders });
         assert.equal(await pinned.text(), "generation-b");
 
-        await fetch(ingress.base + "/crash").catch(() => undefined);
+        try {
+            await fetch(ingress.base + "/crash");
+        } catch {
+            // The crash route answers only while the worker is alive.
+        }
         const restarted = await waitForStatus(ingress.socket, (status) => status.activeGenerationId === "generation-b.restart-1");
         assert.equal(restarted.rollbackGenerationId, "generation-a");
         const afterCrash = await fetch(ingress.base, { headers: sessionHeaders });
@@ -1065,16 +1069,15 @@ test("control API stays unavailable until initial worker startup finishes", { ti
 
     let didSeeUnavailable = false;
     const startupState = { isComplete: false };
-    void startupPromise.then(
-        () => {
+    void startupPromise
+        .then(() => {
             startupState.isComplete = true;
             return undefined;
-        },
-        () => {
+        })
+        .catch(() => {
             startupState.isComplete = true;
             return undefined;
-        }
-    );
+        });
     const deadline = performance.now() + 5000;
     while (!startupState.isComplete && performance.now() < deadline) {
         let response: { status: number; body: Record<string, unknown> } | null = null;
@@ -1115,7 +1118,7 @@ test("transient resume failure triggers automatic background recovery once the r
         releases,
         [
             'import { existsSync } from "node:fs";',
-            `if (!existsSync(${JSON.stringify(flagFile)})) { process.stderr.write("transient startup failure\\n"); process.exit(1); }`,
+            String.raw`if (!existsSync(${JSON.stringify(flagFile)})) { process.stderr.write("transient startup failure\n"); process.exit(1); }`,
             workerSource()
         ].join("\n")
     );

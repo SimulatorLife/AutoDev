@@ -13,6 +13,11 @@ const SERVICE_TOKEN = "m".repeat(64);
 const OPERATOR_ACTOR = "mcp-applied-operator";
 
 /**
+The authorization the declaration carries and the applied launch repeats.
+*/
+const DECLARED_AUTHORIZATION = "Bearer FIXTURE_SECRET";
+
+/**
 The canonical declaration the test applies.
 
 Two servers, one stdio and one http, so the comparison has to read both
@@ -110,17 +115,19 @@ function fixture(catalogue: unknown): {
 The credential the Control API requires, installed for the duration of the
 read and removed again afterwards.
 */
-function withControlApiCredential<T>(run: () => Promise<T>): Promise<T> {
+async function withControlApiCredential<T>(run: () => Promise<T>): Promise<T> {
     const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
     const previousOperators = process.env.AUTODEV_CONTROL_OPERATORS;
     process.env.AUTODEV_CONTROL_API_TOKEN = SERVICE_TOKEN;
     process.env.AUTODEV_CONTROL_OPERATORS = OPERATOR_ACTOR;
-    return run().finally(() => {
+    try {
+        return await run();
+    } finally {
         if (previousToken === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;
         else process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;
         if (previousOperators === undefined) delete process.env.AUTODEV_CONTROL_OPERATORS;
         else process.env.AUTODEV_CONTROL_OPERATORS = previousOperators;
-    });
+    }
 }
 
 async function readApplied(options: { readonly repositoryRoot: string; readonly codexHome: string }): Promise<Record<string, unknown>> {
@@ -228,7 +235,7 @@ test("the applied MCP read is refused without the operator credential", async ()
 });
 
 test("the applied MCP read publishes header names, never values, and still reconciles on values", async () => {
-    const read = async (declared: string, applied: string) => {
+    const read = async (applied: string) => {
         const options = fixture({
             ...APPLIED,
             docs: { ...APPLIED.docs, http_headers: { Authorization: applied } }
@@ -237,7 +244,7 @@ test("the applied MCP read publishes header names, never values, and still recon
             path.join(options.repositoryRoot, ".rulesync", "mcp.jsonc"),
             DECLARATION.replaceAll(
                 '"bearer_token_env_var": "DOCS_TOKEN"',
-                `"bearer_token_env_var": "DOCS_TOKEN", "http_headers": { "Authorization": "${declared}" }`
+                () => `"bearer_token_env_var": "DOCS_TOKEN", "http_headers": { "Authorization": "${DECLARED_AUTHORIZATION}" }`
             ),
             "utf8"
         );
@@ -248,13 +255,13 @@ test("the applied MCP read publishes header names, never values, and still recon
             .filter((server: { name: string }) => server.name === "docs")
             .map((server: { httpHeaderNames: string[] }) => server.httpHeaderNames);
 
-    const converged = await read("Bearer FIXTURE_SECRET", "Bearer FIXTURE_SECRET");
+    const converged = await read("Bearer FIXTURE_SECRET");
     assert.deepEqual(headerNames(converged), [["Authorization"], ["Authorization"]]);
     assert.equal(JSON.stringify(converged).includes("FIXTURE_SECRET"), false);
     assert.equal((converged.reconciliation as { status: { convergence: string } }).status.convergence, "converged");
 
     // A value-only change is pending, and the payload still holds no value.
-    const drifted = await read("Bearer FIXTURE_SECRET", "Bearer ROTATED_SECRET");
+    const drifted = await read("Bearer ROTATED_SECRET");
     const status = (
         drifted.reconciliation as {
             status: {

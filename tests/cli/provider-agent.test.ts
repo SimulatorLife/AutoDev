@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -17,6 +18,7 @@ import { writeKeychainSecret } from "@simulatorlife/autodev-runtime/shared/runti
 import { parse as parseRawToml } from "smol-toml";
 
 import { SharedRouterStateClient, SharedRouterStateServer } from "../../runtime/src/router/shared-state-ipc.ts";
+import { authorizeManagedTurnReceipt, openManagedTurnReceipt, settleManagedTurnReceipt } from "../../runtime/src/shared/managed-turn-receipt.ts";
 import { ingressControlSocketPath, routerSharedStateSocketPath } from "../../runtime/src/shared/router-ingress-client.ts";
 import { createRouterIngressTemporaryDirectory } from "../support/test-helpers.ts";
 
@@ -1121,22 +1123,23 @@ test("provider-agent forwards Runtime termination to Codex and waits for its exi
     assert.equal(output, "143");
 });
 
-test("provider-agent retains ownership through repeated termination signals until Codex exits", () => {
+test("[host] provider-agent retains ownership through repeated termination signals until Codex exits", () => {
     const modulePath = fileURLToPath(new URL("../../runtime/src/cli/provider-agent.ts", import.meta.url));
     const moduleUrl = pathToFileURL(modulePath).href;
-    // The child initiates the first signal only after installing its handler,
-    // then sends a second signal while deliberately delaying its own exit.
+    // The child signals the launcher (not its detached supervisor) after
+    // installing its handler, then repeats the signal while flushing output.
+    // The real process-tree launch gate requires native host observation.
     const childScript = [
         "const keepAlive = setInterval(() => {}, 1000);",
         "process.once('SIGTERM', () => {",
-        "    process.kill(process.ppid, 'SIGTERM');",
+        "    process.kill(Number(process.argv[1]), 'SIGTERM');",
         "    setTimeout(() => { clearInterval(keepAlive); process.stdout.write('child settled\\n'); }, 150);",
         "});",
-        "process.kill(process.ppid, 'SIGTERM');"
+        "process.kill(Number(process.argv[1]), 'SIGTERM');"
     ].join("\n");
     const script = [
         `import { runCodex } from ${JSON.stringify(moduleUrl)};`,
-        `const result = await runCodex(process.execPath, ['-e', ${JSON.stringify(childScript)}], process.env, false);`,
+        `const result = await runCodex(process.execPath, ['-e', ${JSON.stringify(childScript)}, String(process.pid)], process.env, false);`,
         "process.stdout.write(String(result));"
     ].join("\n");
     const output = execFileSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8", timeout: 10_000 });
@@ -1286,7 +1289,8 @@ test("standalone role launch obtains the authoritative model and shares worker c
                     assert.equal(environment.AUTODEV_ROUTER_WORKER_GENERATION, undefined);
                     assert.deepEqual(
                         await worker.call("reserve_managed_turn", {
-                            id: "during",
+                            id: randomUUID(),
+                            pid: process.pid,
                             provider: "codex",
                             model: "gpt-6-luna",
                             subject: "other",
@@ -1323,19 +1327,28 @@ test("standalone role launch obtains the authoritative model and shares worker c
         });
         assert.equal(await run(), 0);
         assert.equal(calls, 1);
-        assert.deepEqual(
-            await worker.call("reserve_managed_turn", {
-                id: "after",
-                provider: "codex",
-                model: "gpt-6-luna",
-                subject: "other",
-                sessionId: "other"
-            }),
-            { reason: null }
-        );
-        await assert.rejects(run(), /agent_limit_across_sessions/u);
-        assert.equal(calls, 1);
-        await worker.call("release_managed_turn", { id: "after" });
+        const id = randomUUID();
+        const reservation = await worker.call("reserve_managed_turn", {
+            id,
+            pid: process.pid,
+            provider: "codex",
+            model: "gpt-6-luna",
+            subject: "other",
+            sessionId: "other"
+        });
+        assert.ok(reservation && typeof reservation === "object" && "reason" in reservation && "receiptPath" in reservation);
+        assert.equal(reservation.reason, null);
+        assert.ok(typeof reservation.receiptPath === "string");
+        const fd = openManagedTurnReceipt(reservation.receiptPath, id);
+        try {
+            authorizeManagedTurnReceipt(fd);
+            await assert.rejects(run(), /agent_limit_across_sessions/u);
+            assert.equal(calls, 1);
+            settleManagedTurnReceipt(fd, true);
+        } finally {
+            closeSync(fd);
+        }
+        assert.deepEqual(await worker.call("release_managed_turn", { id }), { ok: true });
 
         const now = Date.now();
         await worker.call("update_cooldowns", {
@@ -1412,6 +1425,34 @@ test("standalone role launch obtains the authoritative model and shares worker c
         worker.close();
         await server.close();
         rmSync(socketDirectory, { recursive: true, force: true });
+        rmSync(f.root, { recursive: true, force: true });
+    }
+});
+
+test("a lost specialized allocation release acknowledgement does not turn a completed execution into a retry", async () => {
+    const f = fixture();
+    try {
+        let calls = 0;
+        let releases = 0;
+        const result = await runProviderAgent(["--role", "smart", "--cwd", join(f.root, "workspace"), "--prompt", "do the task"], f.env, {
+            allocate: async () => ({
+                model: "gpt-6-sol",
+                reasoningEffort: "high",
+                signal: new AbortController().signal,
+                release: async () => {
+                    releases += 1;
+                    throw new Error("release acknowledgement lost");
+                }
+            }),
+            runCodex: () => {
+                calls += 1;
+                return 0;
+            }
+        });
+        assert.equal(result, 0);
+        assert.equal(calls, 1);
+        assert.equal(releases, 1);
+    } finally {
         rmSync(f.root, { recursive: true, force: true });
     }
 });

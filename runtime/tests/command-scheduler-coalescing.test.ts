@@ -167,8 +167,8 @@ test("last subscriber cancellation retains the guard until verified process sett
     const finish = Promise.withResolvers<CommandResult>();
     let isReleased = false;
     let isSettled = false;
-    const pending = scheduler
-        .submit(
+    const pending = (async () => {
+        const outcome = await scheduler.submit(
             request({
                 signal: controller.signal,
                 acquire: () => ({
@@ -182,11 +182,10 @@ test("last subscriber cancellation retains the guard until verified process sett
                     return finish.promise;
                 }
             })
-        )
-        .then((outcome) => {
-            isSettled = true;
-            return outcome;
-        });
+        );
+        isSettled = true;
+        return outcome;
+    })();
     const signal = await running.promise;
     controller.abort();
     assert.equal(signal.aborted, true);
@@ -358,6 +357,7 @@ test("scheduler shutdown rejects new work and waits for the shared process and p
     assert.equal(scheduler.close(), closing);
     void closing.then(() => {
         isClosed = true;
+        return true;
     });
     try {
         assert.equal(processSignal.aborted, true);

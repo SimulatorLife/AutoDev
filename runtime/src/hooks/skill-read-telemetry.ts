@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 // Observe SKILL.md read requests from native PreToolUse hooks and report
 // them to the Runtime with the session's own attribution. A request is not
 // proof that the file read completed.
@@ -59,13 +58,17 @@ export async function reportSkillRead(
     if (observation.success) await postRuntimeObservation(SKILL_READ_EVENTS_PATH, observation.data, environment);
 }
 
-if (isEntryPoint(import.meta.url)) {
+async function runEntryPoint(): Promise<void> {
     try {
         const chunks: Buffer[] = await Array.fromAsync(process.stdin);
         await reportSkillRead(Buffer.concat(chunks).toString("utf8"));
     } catch {
         // Observability must not prevent the host from executing a turn.
     } finally {
-        process.exit(0);
+        process.exitCode = 0;
     }
+}
+
+if (isEntryPoint(import.meta.url)) {
+    await runEntryPoint();
 }

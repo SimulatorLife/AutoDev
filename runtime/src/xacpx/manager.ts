@@ -56,7 +56,9 @@ import {
     type Candidate,
     type ExcludedCandidates,
     isProviderAllocationLimitReason,
+    type ManagedExecutorBinding,
     ManagedTurnAdmissionDenied,
+    type ManagedTurnLease,
     NO_EXCLUDED_CANDIDATES,
     providerAllocationLimitReason,
     type RoutingPolicy
@@ -100,6 +102,7 @@ import {
 import { OpencliCommandError } from "../providers/opencli-turn.ts";
 import { didSettleWithin, rejectAfter } from "../shared/bounded-wait.ts";
 import { resolveCommandOnPath } from "../shared/executables.ts";
+import { openManagedTurnReceipt } from "../shared/managed-turn-receipt.ts";
 import { AcpCompactionCollector, type AcpCompactionObservation, type AcpCompactionUpdate } from "./compaction.ts";
 import {
     ACP_EXECUTOR_FAILURE_REASONS,
@@ -446,7 +449,8 @@ export interface AcpTransportConnection {
 export type AcpTransportFactory = (
     launch: AcpProviderLaunchSpec,
     receipt?: number,
-    diagnostics?: number
+    diagnostics?: number,
+    binding?: ManagedExecutorBinding
 ) => AcpTransportConnection | Promise<AcpTransportConnection>;
 
 export interface SessionTurnResult {
@@ -767,6 +771,7 @@ interface LiveOpencliSessionHandle {
 
 interface LiveAcpSessionHandle {
     readonly transport: AcpTransportConnection;
+    readonly executorId?: string;
     readonly connection: ClientConnection;
     readonly activeSession: ActiveSession;
     readonly acpSessionId: string;
@@ -930,7 +935,12 @@ Start the executor and wait until it is running. A child that cannot start
 `error` event rather than a throw; waiting for `spawn` turns it into a failed
 turn instead of an unhandled event that would take the Runtime down.
 */
-async function defaultAcpTransportFactory(launch: AcpProviderLaunchSpec, receipt?: number, diagnostics?: number): Promise<AcpTransportConnection> {
+async function defaultAcpTransportFactory(
+    launch: AcpProviderLaunchSpec,
+    receipt?: number,
+    diagnostics?: number,
+    binding?: ManagedExecutorBinding
+): Promise<AcpTransportConnection> {
     const settleUnspawnedReceipt = (reason?: string): void => {
         if (receipt === undefined) return;
         try {
@@ -958,7 +968,7 @@ async function defaultAcpTransportFactory(launch: AcpProviderLaunchSpec, receipt
         settleUnspawnedReceipt("executable_not_found");
         throw new ExecutorStartFailure(`ACP executor '${launch.command}' for provider '${launch.routingProvider}' is not installed.`);
     }
-    if (receipt === undefined) {
+    if (receipt === undefined && !binding) {
         const executor = await startExecutor(launch);
         return {
             target: executorStream(executor.child),
@@ -969,14 +979,34 @@ async function defaultAcpTransportFactory(launch: AcpProviderLaunchSpec, receipt
     // The supervisor holds the original private receipt inode and (for
     // managed Router workers) the immutable Runtime release lease.
     const isManaged = Boolean(process.env.AUTODEV_ROUTER_WORKER_GENERATION && process.send);
-    const child = spawn(
-        process.execPath,
-        [path.join(import.meta.dirname, "executor-supervisor.ts"), "--receipt", ...(diagnostics === undefined ? [] : ["--diagnostics"])],
-        {
-            detached: true,
-            stdio: ["pipe", "pipe", "ignore", "ipc", receipt, isManaged ? 4 : "ignore", ...(diagnostics === undefined ? [] : [diagnostics])]
-        }
-    );
+    const managedReceipt = binding ? openManagedTurnReceipt(binding.receiptPath, binding.id) : undefined;
+    let child: ChildProcess;
+    try {
+        child = spawn(
+            process.execPath,
+            [
+                path.join(import.meta.dirname, "executor-supervisor.ts"),
+                receipt === undefined ? "--no-receipt" : "--receipt",
+                diagnostics === undefined ? "--no-diagnostics" : "--diagnostics",
+                ...(binding ? ["--managed-receipt"] : [])
+            ],
+            {
+                detached: true,
+                stdio: [
+                    "pipe",
+                    "pipe",
+                    "ignore",
+                    "ipc",
+                    receipt ?? "ignore",
+                    isManaged ? 4 : "ignore",
+                    diagnostics ?? "ignore",
+                    managedReceipt ?? "ignore"
+                ]
+            }
+        );
+    } finally {
+        if (managedReceipt !== undefined) closeSync(managedReceipt);
+    }
     const exited = Promise.withResolvers<number | null>();
     const startup = Promise.withResolvers<{
         started: boolean;
@@ -1031,6 +1061,10 @@ async function defaultAcpTransportFactory(launch: AcpProviderLaunchSpec, receipt
     const target = executorStream(child);
     let acknowledgement: Awaited<typeof startup.promise>;
     try {
+        if (binding) {
+            if (!child.pid) throw new Error("Managed ACP supervisor PID unavailable.");
+            await binding.registerSupervisor(child.pid);
+        }
         await rejectAfter(
             new Promise<void>((resolve, reject) => {
                 child.send({ type: "start", launch }, (error) => (error ? reject(error) : resolve()));
@@ -1358,11 +1392,12 @@ async function connectLiveAcpSession(
     acpTransportFactory: AcpTransportFactory,
     ticket?: ExecutorTicket,
     signal?: AbortSignal,
-    observe: (summary: string) => void = () => {}
+    observe: (summary: string) => void = () => {},
+    binding?: ManagedExecutorBinding
 ): Promise<LiveAcpSessionHandle> {
     let transport: AcpTransportConnection;
     try {
-        transport = await acpTransportFactory(launch, ticket?.receipt, ticket?.diagnostics);
+        transport = await acpTransportFactory(launch, ticket?.receipt, ticket?.diagnostics, binding);
     } catch (error) {
         const isSettledRejection = error instanceof ExecutorStartFailure;
         const isCleanupFailure = error instanceof AcpSessionCleanupFailure || error instanceof ExecutorCleanupFailure;
@@ -1449,6 +1484,7 @@ async function connectLiveAcpSession(
         startupSignal.throwIfAborted();
         return {
             transport,
+            ...(binding && { executorId: binding.id }),
             connection,
             activeSession,
             acpSessionId: activeSession.sessionId,
@@ -1561,7 +1597,10 @@ export class XacpxSessionManager {
     private readonly activeTurns = new Map<string, ActiveTurn>();
     private readonly uncertainCoordinatorCleanup = new Set<string>();
     private readonly uncertainWorkerCleanup = new Map<string, string>();
-    private readonly recoveryTicketFactories = new Map<string, (attribution: Omit<ExecutorAttribution, "taskId">) => ExecutorTicket>();
+    private readonly recoveryTicketFactories = new Map<
+        string,
+        (attribution: Omit<ExecutorAttribution, "taskId">, executionId?: string) => ExecutorTicket
+    >();
 
     /**
   The client surface each session was started from, kept for the life of the
@@ -1592,15 +1631,22 @@ export class XacpxSessionManager {
         this.activityTracker = options?.activityTracker ?? agentActivity;
     }
 
-    private recoveryTicket(session: PinnedSessionRecord, transport: ExecutorAttribution["transport"]): ExecutorTicket | undefined {
+    private recoveryTicket(
+        session: PinnedSessionRecord,
+        transport: ExecutorAttribution["transport"],
+        executionId?: string
+    ): ExecutorTicket | undefined {
         return session.parentSessionId
-            ? this.recoveryTicketFactories.get(session.parentSessionId)?.({
-                  workerSession: session.sessionId,
-                  role: session.role,
-                  provider: session.provider,
-                  model: session.model,
-                  transport
-              })
+            ? this.recoveryTicketFactories.get(session.parentSessionId)?.(
+                  {
+                      workerSession: session.sessionId,
+                      role: session.role,
+                      provider: session.provider,
+                      model: session.model,
+                      transport
+                  },
+                  executionId
+              )
             : undefined;
     }
 
@@ -1784,28 +1830,37 @@ export class XacpxSessionManager {
             recordLaunch("rejected");
             throw error;
         }
-        let release: () => Promise<void>;
+        let lease: ManagedTurnLease;
         try {
-            release = await this.policy.reserveManagedTurn(
+            lease = await this.policy.reserveManagedTurn(
                 plan.session,
                 plan.session.sessionId,
-                plan.session.parentSessionId ?? plan.session.sessionId
+                plan.session.parentSessionId ?? plan.session.sessionId,
+                plan.kind
             );
         } catch (error) {
             if (isProvisional) this.clearPinnedSession(request.sessionId);
             recordLaunch("rejected", plan.session);
             throw managedTurnAllocationFailure(plan.session, error, isProvisional);
         }
+        let isSettled = true;
         try {
             if (signal?.aborted || this.pins.get(request.sessionId) !== plan.session || this.closingSessions.has(request.sessionId)) {
                 if (isProvisional) this.clearPinnedSession(request.sessionId);
                 throw new Error("Session turn cancelled or closed before dispatch.");
             }
-            return await this.executeAdmittedTurn(request, plan, signal, isProvisional, recordLaunch);
+            return await this.executeAdmittedTurn(request, plan, signal, isProvisional, recordLaunch, lease);
+        } catch (error) {
+            isSettled = !(error instanceof AcpSessionCleanupFailure) && !this.opencliSessions.get(request.sessionId)?.cleanupUncertain;
+            throw error;
         } finally {
-            // A lost release response must not turn completed work into a retry.
-            // The ingress retains the reservation until its owner is retired.
-            await release().catch(() => writeErrorLine("Managed turn admission release failed."));
+            // Unknown cleanup retains the reservation, including after
+            // generation retirement. A lost release response is not a retry.
+            try {
+                await lease.release(isSettled);
+            } catch {
+                writeErrorLine("Managed turn admission release failed.");
+            }
         }
     }
 
@@ -1814,7 +1869,8 @@ export class XacpxSessionManager {
         plan: SessionDispatchPlan,
         signal: AbortSignal | undefined,
         isProvisional: boolean,
-        recordLaunch: (stage: AgentLaunchStage, session?: PinnedSessionRecord) => void
+        recordLaunch: (stage: AgentLaunchStage, session?: PinnedSessionRecord) => void,
+        lease: ManagedTurnLease
     ): Promise<SessionTurnResult> {
         recordLaunch("admitted", plan.session);
         this.reportTurnProgress(request.sessionId, "Turn admitted; preparing executor");
@@ -1861,10 +1917,10 @@ export class XacpxSessionManager {
                 isExecutorStarted = true;
                 recordLaunch("started", plan.session);
                 try {
-                    ticket = this.recoveryTicket(plan.session, "opencli");
+                    ticket = this.recoveryTicket(plan.session, "opencli", lease.id);
                     this.reportTurnProgress(request.sessionId, "OpenCLI request submitted; awaiting provider");
                     isRunnerInvoked = true;
-                    const taskWithExecutionId: OpencliRoleTaskSpec = ticket?.ticketId ? { ...plan.task, executionId: ticket.ticketId } : plan.task;
+                    const taskWithExecutionId: OpencliRoleTaskSpec = { ...plan.task, executionId: lease.id };
                     result = await this.opencliRunner(taskWithExecutionId, controller.signal);
                     // Once opencliRunner resolves, the subprocess has exited and settled.
                     // Validate the response after recording settlement so response-shape
@@ -1970,12 +2026,20 @@ export class XacpxSessionManager {
             if (plan.kind !== "acp") throw new Error("Missing OpenCLI session state.");
 
             let handle = this.liveSessions.get(request.sessionId);
+            if (lease.bindExecutor && handle && !handle.executorId) throw new Error("Persistent ACP executor has no managed settlement identity.");
+            const binding = await lease.bindExecutor?.(handle?.executorId);
             if (!handle) {
                 this.reportTurnProgress(request.sessionId, "Starting ACP executor and negotiating session");
                 const ticket = this.recoveryTicket(plan.session, "acp");
                 try {
-                    handle = await connectLiveAcpSession(request, plan.launch, this.acpTransportFactory, ticket, signal, (summary) =>
-                        this.reportTurnProgress(request.sessionId, summary)
+                    handle = await connectLiveAcpSession(
+                        request,
+                        plan.launch,
+                        this.acpTransportFactory,
+                        ticket,
+                        signal,
+                        (summary) => this.reportTurnProgress(request.sessionId, summary),
+                        binding
                     );
                 } finally {
                     this.closeRecoveryTicket(ticket);
@@ -2184,7 +2248,10 @@ export class XacpxSessionManager {
         }
     }
 
-    registerCoordinatorRecovery(session: string, createTicket: (attribution: Omit<ExecutorAttribution, "taskId">) => ExecutorTicket): void {
+    registerCoordinatorRecovery(
+        session: string,
+        createTicket: (attribution: Omit<ExecutorAttribution, "taskId">, executionId?: string) => ExecutorTicket
+    ): void {
         this.recoveryTicketFactories.set(session, createTicket);
     }
 

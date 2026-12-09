@@ -67,18 +67,11 @@ interface Harness {
     }>;
 }
 
-interface HarnessOptions {
-    /**
-  Whether the repository names a workspace through its own git remote.
-  */
-    readonly remote?: boolean;
-}
-
 /**
 A repository with two catalogue skills -- one installed inside it, one
 installed nowhere -- and the execution contract the assignment writes.
 */
-function harness(options: HarnessOptions = {}): Harness {
+function harness(): Harness {
     // The temporary directory is resolved before use: the machine's own temporary
     // directory is a symlink on macOS, and a path that resolves through one is
     // not a real local directory to the stores that own these roots.
@@ -95,10 +88,8 @@ function harness(options: HarnessOptions = {}): Harness {
     mkdirSync(join(repositoryRoot, ".agents", "skills", "repo-only"), {
         recursive: true
     });
-    if (options.remote !== false) {
-        mkdirSync(join(repositoryRoot, ".git"), { recursive: true });
-        writeFileSync(join(repositoryRoot, ".git", "config"), '[remote "origin"]\n\turl = https://github.com/SimulatorLife/AutoDev.git\n', "utf8");
-    }
+    mkdirSync(join(repositoryRoot, ".git"), { recursive: true });
+    writeFileSync(join(repositoryRoot, ".git", "config"), '[remote "origin"]\n\turl = https://github.com/SimulatorLife/AutoDev.git\n', "utf8");
     // The workspace catalogue: a remote names a project, and the catalogue is
     // what says which projects are workspaces here.
     mkdirSync(join(repositoryRoot, "config"), { recursive: true });

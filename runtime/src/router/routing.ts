@@ -231,8 +231,21 @@ export type { AgentLimitReason, LiveProviderAgent } from "@simulatorlife/autodev
 
 export interface ManagedTurnAdmission {
     hasEligibleRoleCapacity(role: string, sessionId: string): Promise<boolean>;
-    acquire(reservation: ManagedTurnReservation): Promise<ManagedTurnDenial | null>;
-    release(id: string): Promise<void>;
+    acquire(reservation: ManagedTurnReservation, transport?: "opencli" | "acp" | "smart-direct"): Promise<ManagedTurnDenial | null>;
+    bindExecutor(id: string, existingId?: string): Promise<ManagedExecutorBinding>;
+    release(id: string, isSettled: boolean): Promise<void>;
+}
+
+export interface ManagedExecutorBinding {
+    readonly id: string;
+    readonly receiptPath: string;
+    registerSupervisor(pid: number): Promise<void>;
+}
+
+export interface ManagedTurnLease {
+    readonly id: string;
+    bindExecutor?(existingId?: string): Promise<ManagedExecutorBinding>;
+    release(isSettled: boolean): Promise<void>;
 }
 
 export class ManagedTurnAdmissionDenied extends Error {
@@ -996,7 +1009,12 @@ export class RoutingPolicy {
     /**
   Reserve before starting an executor or submitting a turn.
   */
-    async reserveManagedTurn(candidate: Pick<Candidate, "provider" | "model">, subject: string, sessionId: string): Promise<() => Promise<void>> {
+    async reserveManagedTurn(
+        candidate: Pick<Candidate, "provider" | "model">,
+        subject: string,
+        sessionId: string,
+        transport?: "opencli" | "acp" | "smart-direct"
+    ): Promise<ManagedTurnLease> {
         const admissionBlocker = this.admissionBlocker(candidate);
         if (admissionBlocker) {
             throw new AllocationAttemptRejected(
@@ -1017,12 +1035,19 @@ export class RoutingPolicy {
         };
         const admission = this.managedTurnAdmission;
         const reason = admission
-            ? await admission.acquire(reservation)
+            ? await admission.acquire(reservation, transport)
             : this.localManagedTurns.acquire(reservation, this.limitsFor(candidate.provider));
         if (reason) throw new ManagedTurnAdmissionDenied(reason);
-        return async () => {
-            if (admission) await admission.release(reservation.id);
-            else this.localManagedTurns.release(reservation.id, reservation.owner);
+        return {
+            id: reservation.id,
+            ...(admission &&
+                (transport === "acp" || transport === "smart-direct") && {
+                    bindExecutor: (existingId?: string) => admission.bindExecutor(reservation.id, existingId)
+                }),
+            release: async (isSettled) => {
+                if (admission) await admission.release(reservation.id, isSettled);
+                else if (isSettled) this.localManagedTurns.release(reservation.id, reservation.owner);
+            }
         };
     }
 

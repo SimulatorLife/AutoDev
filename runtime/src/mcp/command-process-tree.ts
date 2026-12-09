@@ -238,6 +238,29 @@ export function readProcessStartIdentitySync(pid: number): string | null {
     );
 }
 
+/**
+Determine whether the recorded process still exists. When a start identity
+was captured, a reused PID cannot stand in for its original owner. Failed
+host observation while the PID exists remains fail-closed.
+*/
+export function isRecordedProcessAlive(pid: number, expectedStart: string | null = null): boolean {
+    if (!Number.isSafeInteger(pid) || pid <= 0) return false;
+    try {
+        process.kill(pid, 0);
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ESRCH") return false;
+    }
+    if (!expectedStart) return true;
+    try {
+        const observedStart = readProcessStartIdentitySync(pid);
+        // An empty snapshot is not evidence of a different owner when the
+        // existence probe just reported a live PID. Recheck on the next read.
+        return observedStart === null || observedStart === expectedStart;
+    } catch {
+        return true;
+    }
+}
+
 export interface ProcessTreeObserverOptions {
     readonly intervalMs?: number;
     readonly maxConsecutiveFailures?: number;

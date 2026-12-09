@@ -57,10 +57,11 @@ async function geminiListing(
     timeoutMs?: number
 ): Promise<unknown> {
     const adapter = createAntigravityModelDiscoveryAdapters(environment, timeoutMs)["antigravity-gemini"];
-    return adapter.discover(signal).then(
-        (models) => models,
-        (error: unknown) => error
-    );
+    try {
+        return await adapter.discover(signal);
+    } catch (error) {
+        return error;
+    }
 }
 
 test("Antigravity discovery runs agy once, shares the listing across providers, and filters per provider", async (t) => {

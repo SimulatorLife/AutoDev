@@ -96,8 +96,7 @@ function approval(
         root: string;
         configBytes: Buffer;
         configuration: PlaytestGameConfig;
-    },
-    overrides: Partial<WorkspacePlaytestApproval> = {}
+    }
 ): WorkspacePlaytestApproval {
     const budget = checkout.configuration.budget;
     return {
@@ -130,7 +129,6 @@ function approval(
         revokedAt: null,
         revokedBy: null,
         revocationReason: null,
-        ...overrides
     };
 }
 

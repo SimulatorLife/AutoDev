@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { closeSync, existsSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
 import { connect as connectUnixSocket, createServer as createUnixServer } from "node:net";
@@ -12,11 +13,53 @@ import { startRouterIngressProcess } from "../src/router/ingress-main.ts";
 import { loadRoutingConfig } from "../src/router/routing.ts";
 import { SharedRouterStateClient, SharedRouterStateServer } from "../src/router/shared-state-ipc.ts";
 import { didWaitForProbe } from "../src/shared/bounded-wait.ts";
+import { authorizeManagedTurnReceipt, openManagedTurnReceipt, settleManagedTurnReceipt } from "../src/shared/managed-turn-receipt.ts";
 import { ROUTER_INGRESS_CONTRACT_VERSION, SHARED_ROUTER_STATE_CONTRACT_VERSION } from "../src/shared/router-ingress-client.ts";
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
 import { publishRouterWorker } from "./support/router-worker-release.ts";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
+
+function managedTurnFixture() {
+    const receipts = new Map<string, { id: string; fd: number; owner: SharedRouterStateClient }>();
+    return {
+        async reserve(client: SharedRouterStateClient, label: string, subject: string, sessionId: string, provider: string, model: string) {
+            const id = randomUUID();
+            const result = (await client.call("reserve_managed_turn", { id, subject, sessionId, provider, model, pid: process.pid })) as {
+                reason: string | null;
+                receiptPath?: string;
+            };
+            if (result.reason === null) {
+                assert.ok(result.receiptPath);
+                const fd = openManagedTurnReceipt(result.receiptPath, id);
+                authorizeManagedTurnReceipt(fd);
+                receipts.set(label, { id, fd, owner: client });
+            }
+            return { reason: result.reason };
+        },
+        async release(client: SharedRouterStateClient, label: string) {
+            const receipt = receipts.get(label);
+            assert.ok(receipt);
+            if (receipt.owner === client) {
+                settleManagedTurnReceipt(receipt.fd, true);
+                closeSync(receipt.fd);
+                receipts.delete(label);
+            }
+            return client.call("release_managed_turn", { id: receipt.id });
+        },
+        settleWithoutReply(label: string) {
+            const receipt = receipts.get(label);
+            assert.ok(receipt);
+            settleManagedTurnReceipt(receipt.fd, true);
+            closeSync(receipt.fd);
+            receipts.delete(label);
+        },
+        close() {
+            for (const receipt of receipts.values()) closeSync(receipt.fd);
+            receipts.clear();
+        }
+    };
+}
 
 async function controlCall(
     socketPath: string,
@@ -26,7 +69,7 @@ async function controlCall(
     body?: unknown
 ): Promise<{ status: number; body: Record<string, unknown> }> {
     const payload = body === undefined ? undefined : JSON.stringify(body);
-    return await new Promise((resolve, reject) => {
+    return new Promise((resolve, reject) => {
         const request = httpRequest(
             {
                 socketPath,
@@ -69,7 +112,7 @@ async function xacpxRpc(
     result?: unknown;
     error?: { code: string; message: string };
 }> {
-    return await new Promise((resolve, reject) => {
+    return new Promise((resolve, reject) => {
         const socket = connectUnixSocket({ path: socketPath, signal });
         let buffer = "";
         socket.setTimeout(15_000, () => socket.destroy(new Error("XACPX fixture RPC timed out")));
@@ -155,13 +198,13 @@ function workerHarnessSource(options: { xacpxAnnouncement?: "missing" | "wrong" 
         "    sock.on('data', (c) => {",
         "      buf += c.toString('utf8');",
         "      for (;;) {",
-        "        const idx = buf.indexOf('\\n');",
+        String.raw`        const idx = buf.indexOf('\n');`,
         "        if (idx === -1) break;",
         "        const req = JSON.parse(buf.slice(0, idx));",
         "        buf = buf.slice(idx + 1);",
         "        const cs = req.params?.coordinatorSession ?? req.params?.sourceHandle;",
         "        if (req.method === 'coordinator.register_external' && cs) sessions.add(cs);",
-        "        const reply = JSON.stringify({ id: req.id, ok: true, result: { generationId: id, coordinatorSession: cs, known: sessions.has(cs) } }) + '\\n';",
+        String.raw`        const reply = JSON.stringify({ id: req.id, ok: true, result: { generationId: id, coordinatorSession: cs, known: sessions.has(cs) } }) + '\n';`,
         "        const startedFile = req.method === 'task.watch' && req.params?.fixtureStartedFile;",
         "        if (startedFile) {",
         // Poll for the release: fs.watch needs the host's FSEvents service,
@@ -189,13 +232,13 @@ function workerHarnessSource(options: { xacpxAnnouncement?: "missing" | "wrong" 
         "  }",
         "  if (req.url === '/stream') {",
         "    res.writeHead(200, { 'content-type': 'text/event-stream' });",
-        "    res.write('data: ' + id + '-open\\n\\n');",
+        String.raw`    res.write('data: ' + id + '-open\n\n');`,
         "    streams.add(res);",
         "    res.once('close', () => streams.delete(res));",
         "    return;",
         "  }",
         "  if (req.url === '/finish-streams') {",
-        "    for (const s of streams) s.end('data: ' + id + '-closed\\n\\n');",
+        String.raw`    for (const s of streams) s.end('data: ' + id + '-closed\n\n');`,
         "    res.end('ok');",
         "    return;",
         "  }",
@@ -830,6 +873,7 @@ test("workers reject shared-state ingress missing any required RPC capability ev
 
 test("read-only role readiness observes quota cooldown and managed capacity across generations", async () => {
     const directory = await mkdtemp(path.join(tmpdir(), "autodev-role-readiness-"));
+    const turns = managedTurnFixture();
     const socketPath = path.join(directory, "state.sock");
     const server = new SharedRouterStateServer({ socketPath, stateFile: () => path.join(directory, "state.json") });
     const a = new SharedRouterStateClient({ socketPath, generationId: "a", onSync: () => {} });
@@ -849,14 +893,7 @@ test("read-only role readiness observes quota cooldown and managed capacity acro
             sections: { providerModelDiscovery: { providers: [{ provider: "codex", models: [{ id: "gpt-6-luna" }] }] } }
         });
         const readiness = (sessionId: string) => b.call("has_eligible_role_capacity", { role: "worker", sessionId });
-        const reserve = (id: string, sessionId: string) =>
-            a.call("reserve_managed_turn", {
-                id,
-                subject: id,
-                sessionId,
-                provider: "codex",
-                model: "gpt-6-luna"
-            });
+        const reserve = (id: string, sessionId: string) => turns.reserve(a, id, id, sessionId, "codex", "gpt-6-luna");
         assert.deepEqual(await readiness("parent"), { ready: true });
         assert.deepEqual(await readiness("parent"), { ready: true }, "a read cannot consume capacity");
         assert.deepEqual(await reserve("one", "parent"), { reason: null });
@@ -864,9 +901,9 @@ test("read-only role readiness observes quota cooldown and managed capacity acro
         assert.deepEqual(await readiness("other"), { ready: true });
         assert.deepEqual(await reserve("two", "other"), { reason: null });
         assert.deepEqual(await readiness("third"), { ready: false });
-        assert.deepEqual(await a.call("release_managed_turn", { id: "one" }), { ok: true });
+        assert.deepEqual(await turns.release(a, "one"), { ok: true });
         assert.deepEqual(await readiness("parent"), { ready: true });
-        assert.deepEqual(await a.call("release_managed_turn", { id: "two" }), { ok: true });
+        assert.deepEqual(await turns.release(a, "two"), { ok: true });
 
         const now = Date.now();
         const cooldown = (until: number) => ({
@@ -882,6 +919,7 @@ test("read-only role readiness observes quota cooldown and managed capacity acro
         await a.call("update_cooldowns", { cooldowns: cooldown(now - 1000) });
         assert.deepEqual(await readiness("parent"), { ready: true });
     } finally {
+        turns.close();
         a.close();
         b.close();
         await server.close();
@@ -891,6 +929,7 @@ test("read-only role readiness observes quota cooldown and managed capacity acro
 
 test("managed turn admission is atomic across generations and owner-scoped", async () => {
     const directory = await mkdtemp(path.join(tmpdir(), "autodev-admission-"));
+    const turns = managedTurnFixture();
     const socketPath = path.join(directory, "state.sock");
     const server = new SharedRouterStateServer({
         socketPath,
@@ -915,13 +954,7 @@ test("managed turn admission is atomic across generations and owner-scoped", asy
         codex: "gpt-6-luna"
     };
     const reserve = (client: SharedRouterStateClient, id: string, subject: string, sessionId = "parent", provider = "claude") =>
-        client.call("reserve_managed_turn", {
-            id,
-            subject,
-            sessionId,
-            provider,
-            model: MODELS_BY_PROVIDER[provider] ?? "sonnet"
-        });
+        turns.reserve(client, id, subject, sessionId, provider, MODELS_BY_PROVIDER[provider] ?? "sonnet");
     try {
         await server.listen();
         await Promise.all([a.connectAndSync(), b.connectAndSync()]);
@@ -955,7 +988,7 @@ test("managed turn admission is atomic across generations and owner-scoped", asy
         const loser = winner === a ? b : a;
         const winnerId = winner === a ? "one" : "two";
         const winnerSubject = winner === a ? "child-one" : "child-two";
-        assert.deepEqual(await loser.call("release_managed_turn", { id: winnerId }), { ok: false });
+        assert.deepEqual(await turns.release(loser, winnerId), { ok: false });
         assert.deepEqual(await reserve(loser, "duplicate", winnerSubject, "different-parent", "codex"), {
             reason: "session_turn_in_progress"
         });
@@ -964,11 +997,11 @@ test("managed turn admission is atomic across generations and owner-scoped", asy
             reason: "agent_limit_across_sessions"
         });
         server.purgeGeneration(winner.generationId);
-        assert.deepEqual(await reserve(loser, "replacement", "replacement-child"), {
-            reason: null
-        });
-        assert.deepEqual(await loser.call("release_managed_turn", { id: "replacement" }), { ok: true });
-        assert.deepEqual(await loser.call("release_managed_turn", { id: "other" }), { ok: true });
+        assert.deepEqual(await reserve(loser, "replacement", "replacement-child"), { reason: "agent_limit_across_sessions" });
+        assert.deepEqual(await turns.release(winner, winnerId), { ok: true });
+        assert.deepEqual(await reserve(loser, "replacement", "replacement-child"), { reason: null });
+        assert.deepEqual(await turns.release(loser, "replacement"), { ok: true });
+        assert.deepEqual(await turns.release(loser, "other"), { ok: true });
 
         // A newly published provider exhaustion vetoes an otherwise available slot.
         const now = Date.now();
@@ -1020,7 +1053,8 @@ test("managed turn admission is atomic across generations and owner-scoped", asy
         // yes for names the Runtime has never heard of.
         assert.deepEqual(
             await loser.call("reserve_managed_turn", {
-                id: "unknown-provider",
+                id: randomUUID(),
+                pid: process.pid,
                 provider: "not-a-provider",
                 model: "sonnet",
                 subject: "child-unknown-p",
@@ -1030,7 +1064,8 @@ test("managed turn admission is atomic across generations and owner-scoped", asy
         );
         assert.deepEqual(
             await loser.call("reserve_managed_turn", {
-                id: "unroutable-model",
+                id: randomUUID(),
+                pid: process.pid,
                 provider: "lattice",
                 model: "pylon-embeddinggemma-2-aerodimaris-q8",
                 subject: "child-unroutable-m",
@@ -1040,9 +1075,9 @@ test("managed turn admission is atomic across generations and owner-scoped", asy
         );
         // The refused candidates took no reservation, so the slot is still free.
         assert.deepEqual(await reserve(loser, "after-refusals", "child-after-refusals", "parent", "codex"), { reason: null });
-        assert.deepEqual(await loser.call("release_managed_turn", { id: "after-refusals" }), { ok: true });
+        assert.deepEqual(await turns.release(loser, "after-refusals"), { ok: true });
 
-        // Disconnecting a worker immediately purges its owned managed-turn reservations.
+        // Disconnecting a worker is not proof of settlement.
         const crashClient = new SharedRouterStateClient({
             socketPath,
             generationId: "crashed-gen",
@@ -1055,10 +1090,13 @@ test("managed turn admission is atomic across generations and owner-scoped", asy
         });
         crashClient.close();
         await delay(50);
+        assert.deepEqual(await reserve(loser, "after-crash", "crash-subject", "parent", "codex"), { reason: "session_turn_in_progress" });
+        turns.settleWithoutReply("crash-turn");
         assert.deepEqual(await reserve(loser, "after-crash", "crash-subject", "parent", "codex"), { reason: null });
-        assert.deepEqual(await loser.call("release_managed_turn", { id: "after-crash" }), { ok: true });
-        assert.deepEqual(await loser.call("release_managed_turn", { id: "unrelated" }), { ok: true });
+        assert.deepEqual(await turns.release(loser, "after-crash"), { ok: true });
+        assert.deepEqual(await turns.release(loser, "unrelated"), { ok: true });
     } finally {
+        turns.close();
         a.close();
         b.close();
         await server.close();

@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import type { ChildProcess } from "node:child_process";
-import { EventEmitter } from "node:events";
+import type { ChildProcess, spawn } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
@@ -20,21 +19,42 @@ import { MCP_SERVER_COCOINDEX } from "../src/shared/tool-names.ts";
 
 const repository = realpathSync(path.resolve(import.meta.dirname, "../.."));
 
-function fakeChild(exitCode: number | null = null): ChildProcess {
-    const emitter = new EventEmitter() as ChildProcess & {
-        exitCode: number | null;
-        signalCode: NodeJS.Signals | null;
-        pid: number;
-    };
-    emitter.exitCode = exitCode;
-    emitter.signalCode = null;
-    emitter.pid = 999_999;
-    emitter.kill = (() => {
-        emitter.exitCode = 0;
-        emitter.emit("exit", 0, null);
+/**
+A stand-in for a Node child process. A real ChildProcess reports its lifecycle
+through emitter events, so the fixture models the same notifications with the
+standard EventTarget and adapts the emitter calls the supervisor makes.
+*/
+class FakeChildProcess extends EventTarget {
+    exitCode: number | null;
+    signalCode: NodeJS.Signals | null = null;
+    readonly pid = 999_999;
+
+    constructor(exitCode: number | null = null) {
+        super();
+        this.exitCode = exitCode;
+    }
+
+    once(event: string, listener: (...arguments_: unknown[]) => void): this {
+        const handler = (dispatched: Event): void => {
+            listener(...((dispatched as CustomEvent<unknown[]>).detail ?? []));
+        };
+        this.addEventListener(event, handler, { once: true });
+        return this;
+    }
+
+    emit(event: string, ...arguments_: unknown[]): boolean {
+        return this.dispatchEvent(new CustomEvent(event, { detail: arguments_ }));
+    }
+
+    kill(): boolean {
+        this.exitCode = 0;
+        this.emit("exit", 0, null);
         return true;
-    }) as ChildProcess["kill"];
-    return emitter;
+    }
+}
+
+function fakeChild(exitCode: number | null = null): ChildProcess {
+    return new FakeChildProcess(exitCode) as unknown as ChildProcess;
 }
 
 test("cocoIndexRuntimeDirectory and cocoIndexDaemonSocketPath match upstream path rules", () => {
@@ -141,7 +161,7 @@ test("createCocoIndexDaemonSupervisor reuses an existing host daemon without spa
                 spawnProcess: (() => {
                     spawnCalls += 1;
                     return fakeChild();
-                }) as unknown as typeof import("node:child_process").spawn
+                }) as unknown as typeof spawn
             }
         );
         await supervisor.ensureRunning();
@@ -182,7 +202,7 @@ test("createCocoIndexDaemonSupervisor coalesces concurrent starts, runs unsandbo
                         isListening = true;
                     }, 25);
                     return child;
-                }) as unknown as typeof import("node:child_process").spawn
+                }) as unknown as typeof spawn
             }
         );
 
@@ -202,7 +222,7 @@ test("createCocoIndexDaemonSupervisor coalesces concurrent starts, runs unsandbo
                 isListening: async () => false,
                 pollIntervalMs: 10,
                 startTimeoutMs: 5000,
-                spawnProcess: (() => fakeChild(1)) as unknown as typeof import("node:child_process").spawn
+                spawnProcess: (() => fakeChild(1)) as unknown as typeof spawn
             }
         );
         await assert.rejects(() => failing.ensureRunning(), /CocoIndex host daemon exited before becoming ready/u);
@@ -232,7 +252,7 @@ test("createCocoIndexDaemonSupervisor detects a real Unix socket listener", asyn
                 spawnProcess: (() => {
                     spawnCalls += 1;
                     return fakeChild();
-                }) as unknown as typeof import("node:child_process").spawn
+                }) as unknown as typeof spawn
             }
         );
         await supervisor.ensureRunning();

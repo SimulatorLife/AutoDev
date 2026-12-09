@@ -1,16 +1,4 @@
 /**
-Whether a thread carries any activity.
-
-A thread whose rollout holds nothing the report answers for is not part of
-the report: a scoped report that listed every rollout file of a session would
-show the session's other work as if it were the scope's.
-*/
-function threadHasActivity(thread: SessionThreadTrace): boolean {
-    if (thread.turns.length > 0 || (thread.items?.length ?? 0) > 0) return true;
-    return Object.keys(thread.counts).length > 0;
-}
-
-/**
 The session report composer.
 
 This is where the pieces of one session's evidence are joined: the rollouts
@@ -57,6 +45,18 @@ import { findSessionRollouts, rolloutRoots } from "./rollout-discovery.ts";
 import { readRouterEvents, routerEventsForPin, routerEventsForThread, shift, summarizeRouter, summarizeRouterForPin } from "./router-events.ts";
 import { traceThread } from "./thread-tracer.ts";
 import { readLinkedChatgptGoals, readObservedChatgptTurns, readSessionXacpxEvidence, type SessionXacpxEvidence } from "./xacpx-evidence.ts";
+
+/**
+Whether a thread carries any activity.
+
+A thread whose rollout holds nothing the report answers for is not part of
+the report: a scoped report that listed every rollout file of a session would
+show the session's other work as if it were the scope's.
+*/
+function hasThreadActivity(thread: SessionThreadTrace): boolean {
+    if (thread.turns.length > 0 || (thread.items?.length ?? 0) > 0) return true;
+    return Object.keys(thread.counts).length > 0;
+}
 
 const COLLATOR = new Intl.Collator();
 
@@ -619,6 +619,202 @@ function serializeNativeSession(native: ResolvedNativeContext["native"]): Sessio
     };
 }
 
+/**
+The scope a report answers for: a whole session, or one task inside it.
+*/
+function resolveReportScope(
+    options: SessionDiagnosticsOptions,
+    taskScope: SessionDiagnosticsOptions["taskScope"]
+): NonNullable<SessionDiagnosticsReport["scope"]> {
+    if (taskScope === undefined) return { kind: "session", id: options.id };
+    return {
+        kind: "task",
+        id: taskScope.taskId,
+        parentSessionId: taskScope.parentSessionId,
+        workerSession: taskScope.workerSession,
+        startedAt: taskScope.startedAt,
+        endedAt: taskScope.endedAt,
+        sharedWorker: taskScope.sharedWorker
+    };
+}
+
+/**
+The threads of the session's rollouts, the ACP pins linked to them, and the
+pins that belong to no thread of this session.
+*/
+function resolveSessionThreads(input: {
+    readonly options: SessionDiagnosticsOptions;
+    readonly taskScope: SessionDiagnosticsOptions["taskScope"];
+    readonly initialSeeds: ReadonlySet<string>;
+    readonly initialPins: readonly AcpPinRecord[];
+    readonly discoveredChildSessionIds: readonly string[];
+    readonly ledgerPins: readonly AcpPinRecord[];
+}): {
+    readonly threads: readonly SessionThreadTrace[];
+    readonly acpPins: readonly AcpPinRecord[];
+    readonly standalonePins: readonly AcpPinRecord[];
+} {
+    const pinExtraIds = input.initialPins.flatMap((pin) => {
+        const coordinatorId = extractCoordinatorThreadId(pin.parentSessionId);
+        return [pin.sessionId, ...(pin.acpSessionId ? [pin.acpSessionId] : []), ...(coordinatorId ? [coordinatorId] : [])];
+    });
+    const rollouts = findSessionRollouts(
+        rolloutRoots(input.options.codexHome),
+        input.options.id,
+        [...pinExtraIds, ...input.discoveredChildSessionIds]
+    );
+    const window = input.taskScope === undefined ? undefined : { start: input.taskScope.startedAt, end: input.taskScope.endedAt };
+    const threads = rollouts
+        .map((file) => traceThread(file, { items: input.options.includeItems, window }))
+        .filter((thread) => window === undefined || hasThreadActivity(thread));
+    const seedIds = new Set<string>(input.initialSeeds);
+    for (const thread of threads) {
+        seedIds.add(thread.id);
+        if (thread.sessionId) seedIds.add(thread.sessionId);
+    }
+    const acpPins = linkedAcpPinsForSession(seedIds, input.ledgerPins);
+    const matchedPinIds = new Set<string>();
+    for (const thread of threads) {
+        const matchedPin = matchThreadAcpPin(thread, acpPins);
+        if (matchedPin) matchedPinIds.add(matchedPin.sessionId);
+    }
+    const standalonePins = acpPins.filter((pin) => !matchedPinIds.has(pin.sessionId));
+    return { threads, acpPins, standalonePins };
+}
+
+/**
+The delegated tasks and the peer requests of the scope.
+
+A task's report answers for the task and the work attributable to it: the
+descendants it delegated, and not the siblings it shares a coordinator with.
+*/
+function resolveDelegationScope(
+    xacpxEvidence: SessionXacpxEvidence,
+    taskScope: SessionDiagnosticsOptions["taskScope"]
+): {
+    readonly delegatedTasks: SessionXacpxEvidence["delegatedTasks"];
+    readonly peerRequests: SessionXacpxEvidence["peerRequests"];
+} {
+    if (taskScope === undefined) {
+        return { delegatedTasks: xacpxEvidence.delegatedTasks, peerRequests: xacpxEvidence.peerRequests };
+    }
+    return {
+        delegatedTasks: xacpxEvidence.delegatedTasks.filter((task) => task.coordinatorSession === taskScope.workerSession),
+        peerRequests: xacpxEvidence.peerRequests.filter((peer) => peer.coordinatorSession === taskScope.workerSession)
+    };
+}
+
+/**
+The window the router's log is read over: the window the report answers for,
+so a task's report cannot carry the requests of the session's other work.
+*/
+function resolveRouterRange(
+    stamps: readonly string[],
+    taskScope: SessionDiagnosticsOptions["taskScope"]
+): { readonly start: string; readonly end: string } | null {
+    if (taskScope !== undefined) {
+        return { start: shift(taskScope.startedAt, -5), end: shift(taskScope.endedAt ?? new Date().toISOString(), 60) };
+    }
+    if (stamps.length === 0) return null;
+    return { start: shift(stamps[0]!, -5), end: shift(stamps.at(-1)!, 60) };
+}
+
+/**
+The bridge alerts, the live runtime state and the efficiency summary.
+
+They are facts about the machine rather than about one task, so a task's
+report does not carry them.
+*/
+async function resolveMachineContext(
+    options: SessionDiagnosticsOptions,
+    taskScope: SessionDiagnosticsOptions["taskScope"]
+): Promise<{
+    readonly bridgeAlerts: SessionDiagnosticsReport["bridgeAlerts"];
+    readonly liveResult: Awaited<ReturnType<typeof collectLiveDiagnostics>>;
+    readonly efficiency: SessionDiagnosticsReport["efficiency"];
+}> {
+    if (taskScope !== undefined) {
+        return { bridgeAlerts: [], liveResult: { live: null, status: null }, efficiency: null };
+    }
+    const bridgeAlerts = readBridgeLogAlerts(options.codexHome);
+    const liveResult = await collectLiveDiagnostics({
+        codexHome: options.codexHome,
+        offline: options.offline,
+        ...(options.repoRoot !== undefined && { repoRoot: options.repoRoot }),
+        ...(options.routerStatus !== undefined && {
+            routerStatus: options.routerStatus
+        })
+    });
+    const efficiency = options.includeEfficiency ? buildEfficiencySummary(options.codexHome, liveResult.status) : null;
+    return { bridgeAlerts, liveResult, efficiency };
+}
+
+/**
+The session ids a report's scope owns directly, and the ones it owns only
+through the work it delegated.
+*/
+function resolveScopeSessionIds(input: {
+    readonly rootSessionId: string | null;
+    readonly requestedId: string;
+    readonly resolvedNativeParentId: string | null;
+    readonly discoveredChildSessionIds: readonly string[];
+    readonly delegatedTasks: SessionXacpxEvidence["delegatedTasks"];
+}): {
+    readonly directSessionIds: Set<string>;
+    readonly delegatedSessionIds: readonly string[];
+    readonly delegatedTaskIds: readonly string[];
+} {
+    const directSessionIds = new Set<string>();
+    if (input.rootSessionId) directSessionIds.add(input.rootSessionId);
+    directSessionIds.add(input.requestedId);
+    if (input.resolvedNativeParentId) directSessionIds.add(input.resolvedNativeParentId);
+    const delegatedSessionIdSet = new Set([
+        ...input.discoveredChildSessionIds,
+        ...input.delegatedTasks.map((task) => task.workerSession).filter((id): id is string => typeof id === "string" && id.length > 0)
+    ]);
+    return {
+        directSessionIds,
+        delegatedSessionIds: [...delegatedSessionIdSet.difference(directSessionIds)],
+        delegatedTaskIds: input.delegatedTasks.map((task) => task.taskId)
+    };
+}
+
+/**
+The change attribution of the scope: the session's own work, or the task
+window and the descendants it delegated.
+*/
+function queryScopedChangeAttribution(input: {
+    readonly options: SessionDiagnosticsOptions;
+    readonly taskScope: SessionDiagnosticsOptions["taskScope"];
+    readonly rootSessionId: string | null;
+    readonly directSessionIds: ReadonlySet<string>;
+    readonly delegatedSessionIds: readonly string[];
+    readonly delegatedTaskIds: readonly string[];
+}): ReturnType<typeof queryChangeAttribution> {
+    return queryChangeAttribution({
+        codexHome: input.options.codexHome,
+        ...(input.taskScope === undefined
+            ? {
+                  sessionId: input.rootSessionId ?? input.options.id,
+                  directSessionIds: [...input.directSessionIds],
+                  delegatedSessionIds: input.delegatedSessionIds,
+                  delegatedTaskIds: input.delegatedTaskIds
+              }
+            : {
+                  taskWindow: {
+                      taskId: input.taskScope.taskId,
+                      workerSession: input.taskScope.workerSession,
+                      startedAt: input.taskScope.startedAt,
+                      endedAt: input.taskScope.endedAt,
+                      descendantSessionIds: input.delegatedSessionIds,
+                      descendantTaskIds: input.delegatedTaskIds
+                  }
+              }),
+        ...(input.options.changesLimit !== undefined && { limit: input.options.changesLimit }),
+        ...(input.options.changesOffset !== undefined && { offset: input.options.changesOffset })
+    });
+}
+
 export async function buildSessionDiagnosticsReport(options: SessionDiagnosticsOptions): Promise<SessionDiagnosticsReport> {
     const ledgerPins = readAcpPinLedger(options.codexHome);
     const chatgptBindings = readChatgptWorkspaceBindings(options.codexHome);
@@ -628,40 +824,16 @@ export async function buildSessionDiagnosticsReport(options: SessionDiagnosticsO
         ledgerPins,
         chatgptBindings
     );
-    const pinExtraIds = initialPins.flatMap((pin) => {
-        const coordinatorId = extractCoordinatorThreadId(pin.parentSessionId);
-        return [pin.sessionId, ...(pin.acpSessionId ? [pin.acpSessionId] : []), ...(coordinatorId ? [coordinatorId] : [])];
-    });
-    const rollouts = findSessionRollouts(rolloutRoots(options.codexHome), options.id, [...pinExtraIds, ...xacpxEvidence.discoveredChildSessionIds]);
     const taskScope = options.taskScope;
-    const window = taskScope === undefined ? undefined : { start: taskScope.startedAt, end: taskScope.endedAt };
-    const threads = rollouts
-        .map((file) => traceThread(file, { items: options.includeItems, window }))
-        .filter((thread) => window === undefined || threadHasActivity(thread));
-    const seedIds = new Set<string>(initialSeeds);
-    for (const thread of threads) {
-        seedIds.add(thread.id);
-        if (thread.sessionId) seedIds.add(thread.sessionId);
-    }
-    const acpPins = linkedAcpPinsForSession(seedIds, ledgerPins);
-    const matchedPinIds = new Set<string>();
-    for (const thread of threads) {
-        const matchedPin = matchThreadAcpPin(thread, acpPins);
-        if (matchedPin) matchedPinIds.add(matchedPin.sessionId);
-    }
-    const standalonePins = acpPins.filter((pin) => !matchedPinIds.has(pin.sessionId));
-
-    // A task's report answers for the task and the work attributable to it:
-    // the descendants it delegated, and not the siblings it shares a
-    // coordinator with.
-    const delegatedTasks =
-        taskScope === undefined
-            ? xacpxEvidence.delegatedTasks
-            : xacpxEvidence.delegatedTasks.filter((task) => task.coordinatorSession === taskScope.workerSession);
-    const peerRequests =
-        taskScope === undefined
-            ? xacpxEvidence.peerRequests
-            : xacpxEvidence.peerRequests.filter((peer) => peer.coordinatorSession === taskScope.workerSession);
+    const { threads, acpPins, standalonePins } = resolveSessionThreads({
+        options,
+        taskScope,
+        initialSeeds,
+        initialPins,
+        discoveredChildSessionIds: xacpxEvidence.discoveredChildSessionIds,
+        ledgerPins
+    });
+    const { delegatedTasks, peerRequests } = resolveDelegationScope(xacpxEvidence, taskScope);
 
     const stamps = [
         ...threads.flatMap((thread) => [thread.start, thread.end]),
@@ -670,35 +842,13 @@ export async function buildSessionDiagnosticsReport(options: SessionDiagnosticsO
     ]
         .filter((value): value is string => typeof value === "string" && Number.isFinite(Date.parse(value)))
         .sort(compareStrings);
-    // The router's log is read over the window the report answers for, so a
-    // task's report cannot carry the requests of the session's other work.
-    const routerRange =
-        taskScope === undefined
-            ? stamps.length > 0
-                ? { start: shift(stamps[0]!, -5), end: shift(stamps.at(-1)!, 60) }
-                : null
-            : { start: shift(taskScope.startedAt, -5), end: shift(taskScope.endedAt ?? new Date().toISOString(), 60) };
+    const routerRange = resolveRouterRange(stamps, taskScope);
     const rows = routerRange === null ? [] : readRouterEvents(options.routerLog, routerRange.start, routerRange.end);
     const router = [
         ...threads.map((thread) => summarizeRouter(thread, rows, options.includeEvents, matchThreadAcpPin(thread, acpPins))),
         ...standalonePins.map((pin) => summarizeRouterForPin(pin, rows, options.includeEvents))
     ];
-    // The bridge alerts, the live runtime state and the persisted router state
-    // are facts about the machine rather than about one task, so a task's
-    // report does not carry them.
-    const bridgeAlerts = taskScope === undefined ? readBridgeLogAlerts(options.codexHome) : [];
-    const liveResult =
-        taskScope === undefined
-            ? await collectLiveDiagnostics({
-                  codexHome: options.codexHome,
-                  offline: options.offline,
-                  ...(options.repoRoot !== undefined && { repoRoot: options.repoRoot }),
-                  ...(options.routerStatus !== undefined && {
-                      routerStatus: options.routerStatus
-                  })
-              })
-            : { live: null, status: null };
-    const efficiency = taskScope === undefined && options.includeEfficiency ? buildEfficiencySummary(options.codexHome, liveResult.status) : null;
+    const { bridgeAlerts, liveResult, efficiency } = await resolveMachineContext(options, taskScope);
     const { native, linkedGoals, hasNativeChatgptEvidence } = resolveNativeContext({
         codexHome: options.codexHome,
         routerLog: options.routerLog,
@@ -725,39 +875,21 @@ export async function buildSessionDiagnosticsReport(options: SessionDiagnosticsO
     const allItems: SessionThreadItem[] = threads.flatMap((thread) => (thread.items ?? []).map((item) => ({ ...item, threadId: thread.id })));
     const items = options.threadId ? allItems.filter((item) => item.threadId === options.threadId) : allItems;
 
-    const directSessionIds = new Set<string>();
-    if (rootSessionId) directSessionIds.add(rootSessionId);
-    directSessionIds.add(options.id);
-    if (resolvedNativeParentId) directSessionIds.add(resolvedNativeParentId);
-    const delegatedSessionIds = [
-        ...new Set([
-            ...xacpxEvidence.discoveredChildSessionIds,
-            ...delegatedTasks.map((task) => task.workerSession).filter((id): id is string => typeof id === "string" && id.length > 0)
-        ])
-    ].filter((id) => !directSessionIds.has(id));
-    const delegatedTaskIds = delegatedTasks.map((task) => task.taskId);
+    const { directSessionIds, delegatedSessionIds, delegatedTaskIds } = resolveScopeSessionIds({
+        rootSessionId,
+        requestedId: options.id,
+        resolvedNativeParentId,
+        discoveredChildSessionIds: xacpxEvidence.discoveredChildSessionIds,
+        delegatedTasks
+    });
 
-    const changeAttribution = queryChangeAttribution({
-        codexHome: options.codexHome,
-        ...(taskScope === undefined
-            ? {
-                  sessionId: rootSessionId ?? options.id,
-                  directSessionIds: [...directSessionIds],
-                  delegatedSessionIds,
-                  delegatedTaskIds
-              }
-            : {
-                  taskWindow: {
-                      taskId: taskScope.taskId,
-                      workerSession: taskScope.workerSession,
-                      startedAt: taskScope.startedAt,
-                      endedAt: taskScope.endedAt,
-                      descendantSessionIds: delegatedSessionIds,
-                      descendantTaskIds: delegatedTaskIds
-                  }
-              }),
-        ...(options.changesLimit !== undefined && { limit: options.changesLimit }),
-        ...(options.changesOffset !== undefined && { offset: options.changesOffset })
+    const changeAttribution = queryScopedChangeAttribution({
+        options,
+        taskScope,
+        rootSessionId,
+        directSessionIds,
+        delegatedSessionIds,
+        delegatedTaskIds
     });
 
     const hasChangeAttribution = changeAttribution.inclusive.commits > 0 || changeAttribution.inclusive.mutationEvents > 0;
@@ -776,18 +908,7 @@ export async function buildSessionDiagnosticsReport(options: SessionDiagnosticsO
         rootSessionId,
         matchedByThreadId: isMatchedByThreadId,
         clientSurface,
-        scope:
-            taskScope === undefined
-                ? { kind: "session", id: options.id }
-                : {
-                      kind: "task",
-                      id: taskScope.taskId,
-                      parentSessionId: taskScope.parentSessionId,
-                      workerSession: taskScope.workerSession,
-                      startedAt: taskScope.startedAt,
-                      endedAt: taskScope.endedAt,
-                      sharedWorker: taskScope.sharedWorker
-                  },
+        scope: resolveReportScope(options, taskScope),
         ...(nativeSession && { nativeSession }),
         ...(acpPins.length > 0 && { acpPins }),
         ...(delegatedTasks.length > 0 && { delegatedTasks }),

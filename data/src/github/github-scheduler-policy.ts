@@ -13,7 +13,8 @@ import {
     type GithubRepositoryWeightStatus,
     type GithubWorkflowDefinition,
     isGithubWorkspace,
-    isRecord
+    isRecord,
+    type WorkspaceEntry
 } from "@simulatorlife/autodev-core";
 
 import { ConfigRepository } from "../config/config-repository.ts";
@@ -30,6 +31,11 @@ export const GITHUB_MANAGED_JOB_ID_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9:._-]{0,127}
 const WEIGHT_SCALE = 1000;
 const TASK_CATEGORIES = new Set(["code", "merging", "regressions"]);
 const WORKFLOW_FILE_NAME_PATTERN = /^[a-zA-Z0-9._-]+\.ya?ml$/u;
+const CRON_FIELD_SEPARATOR_PATTERN = /\s+/u;
+const EVERY_N_MINUTES_PATTERN = /^\*\/(\d+)$/u;
+const EVERY_N_HOURS_PATTERN = /^\*\/(\d+)$/u;
+const FIXED_MINUTE_PATTERN = /^\d+$/u;
+const FIXED_HOUR_PATTERN = /^\d+$/u;
 
 interface ParsedSchedulerAgent {
     readonly name: string;
@@ -117,14 +123,14 @@ Parse a fixed-interval 5-field cron expression into its interval in minutes.
 Returns null for non-fixed or unrecognized expressions rather than guessing.
 */
 export function parseFixedCronIntervalMinutes(cron: string): number | null {
-    const parts = cron.trim().split(/\s+/u);
+    const parts = cron.trim().split(CRON_FIELD_SEPARATOR_PATTERN);
     if (parts.length !== 5) return null;
     const [minute, hour, dayOfMonth, month, dayOfWeek] = parts;
     if (dayOfMonth !== "*" || month !== "*" || dayOfWeek !== "*") return null;
 
     if (minute === "*" && hour === "*") return 1;
 
-    const everyNMinutes = /^\*\/(\d+)$/u.exec(minute ?? "");
+    const everyNMinutes = EVERY_N_MINUTES_PATTERN.exec(minute ?? "");
     if (everyNMinutes && hour === "*") {
         const interval = Number(everyNMinutes[1]);
         if (Number.isSafeInteger(interval) && interval >= 1 && interval <= 60 && 60 % interval === 0) {
@@ -133,14 +139,14 @@ export function parseFixedCronIntervalMinutes(cron: string): number | null {
         return null;
     }
 
-    const fixedMinute = /^\d+$/u.exec(minute ?? "");
+    const fixedMinute = FIXED_MINUTE_PATTERN.exec(minute ?? "");
     if (!fixedMinute) return null;
     const minuteNumber = Number(minute);
     if (!Number.isSafeInteger(minuteNumber) || minuteNumber < 0 || minuteNumber > 59) return null;
 
     if (hour === "*") return 60;
 
-    const everyNHours = /^\*\/(\d+)$/u.exec(hour ?? "");
+    const everyNHours = EVERY_N_HOURS_PATTERN.exec(hour ?? "");
     if (everyNHours) {
         const hours = Number(everyNHours[1]);
         if (Number.isSafeInteger(hours) && hours >= 1 && hours <= 24 && 24 % hours === 0) {
@@ -149,7 +155,7 @@ export function parseFixedCronIntervalMinutes(cron: string): number | null {
         return null;
     }
 
-    const fixedHour = /^\d+$/u.exec(hour ?? "");
+    const fixedHour = FIXED_HOUR_PATTERN.exec(hour ?? "");
     if (fixedHour) {
         const hourNumber = Number(hour);
         if (Number.isSafeInteger(hourNumber) && hourNumber >= 0 && hourNumber <= 23) {
@@ -167,11 +173,7 @@ function parseFiniteNumber(value: unknown, label: string): number {
     return value;
 }
 
-function parseSchedulerPolicyDocument(raw: unknown): ParsedSchedulerPolicyDocument {
-    if (!isRecord(raw)) {
-        throw new GithubManagedJobPolicyError(`${GITHUB_SCHEDULER_POLICY_SOURCE} must be a JSON object.`);
-    }
-
+function parseSchedulerAgents(raw: Record<string, unknown>): ParsedSchedulerAgent[] {
     if (!Array.isArray(raw.agents)) {
         throw new GithubManagedJobPolicyError(`${GITHUB_SCHEDULER_POLICY_SOURCE} must declare an agents array.`);
     }
@@ -186,7 +188,7 @@ function parseSchedulerPolicyDocument(raw: unknown): ParsedSchedulerPolicyDocume
 
         const weight = parseFiniteNumber(entry.weight, `agents[${index}].weight`);
         const rawCadence = entry.cadenceTicks === undefined ? 1 : entry.cadenceTicks;
-        if (typeof rawCadence !== "number" || !Number.isInteger(rawCadence) || rawCadence <= 0) {
+        if (typeof rawCadence !== "number" || !Number.isSafeInteger(rawCadence) || rawCadence <= 0) {
             throw new GithubManagedJobPolicyError(`agents[${index}].cadenceTicks must be a positive integer.`);
         }
         if (
@@ -209,7 +211,10 @@ function parseSchedulerPolicyDocument(raw: unknown): ParsedSchedulerPolicyDocume
             maxComplexity
         });
     }
+    return agents;
+}
 
+function parseSchedulerPrompts(raw: Record<string, unknown>): ParsedSchedulerPrompt[] {
     if (!Array.isArray(raw.prompts)) {
         throw new GithubManagedJobPolicyError(`${GITHUB_SCHEDULER_POLICY_SOURCE} must declare a prompts array.`);
     }
@@ -228,7 +233,10 @@ function parseSchedulerPolicyDocument(raw: unknown): ParsedSchedulerPolicyDocume
         const weight = parseFiniteNumber(entry.weight, `prompts[${index}].weight`);
         prompts.push({ name, category, complexity, weight });
     }
+    return prompts;
+}
 
+function parseRepositoryWeights(raw: Record<string, unknown>): Map<string, number> {
     if (!Array.isArray(raw.repositories)) {
         throw new GithubManagedJobPolicyError(`${GITHUB_SCHEDULER_POLICY_SOURCE} must declare a repositories array.`);
     }
@@ -245,62 +253,80 @@ function parseSchedulerPolicyDocument(raw: unknown): ParsedSchedulerPolicyDocume
         const weight = parseFiniteNumber(entry.weight, `repositories[${index}].weight`);
         repositoryWeights.set(workspaceId, weight);
     }
+    return repositoryWeights;
+}
 
+/**
+The managed job's description, or null when the policy declares none.
+*/
+function parseManagedJobDescription(value: unknown): string | null {
+    if (typeof value !== "string") return null;
+    return value.trim() || null;
+}
+
+/**
+Validate one managed job entry of the policy document.
+*/
+function parseManagedJob(entry: Record<string, unknown>, index: number): ControlApiGithubManagedJob {
+    const workflowId = typeof entry.workflowId === "string" ? entry.workflowId.trim() : "";
+    if (!WORKFLOW_FILE_NAME_PATTERN.test(workflowId)) {
+        throw new GithubManagedJobPolicyError(`jobs[${index}].workflowId must be a workflow filename.`);
+    }
+    const jobId = typeof entry.jobId === "string" ? entry.jobId.trim() : "";
+    if (!jobId) {
+        throw new GithubManagedJobPolicyError(`jobs[${index}].jobId is required.`);
+    }
+    const name = typeof entry.name === "string" ? entry.name.trim() : "";
+    if (!name) {
+        throw new GithubManagedJobPolicyError(`jobs[${index}].name is required.`);
+    }
+    if (typeof entry.enabled !== "boolean") {
+        throw new GithubManagedJobPolicyError(`jobs[${index}].enabled must be a boolean.`);
+    }
+    return {
+        id: typeof entry.id === "string" ? entry.id.trim() : "",
+        workflowId,
+        jobId,
+        name,
+        description: parseManagedJobDescription(entry.description),
+        enabled: entry.enabled,
+        source: GITHUB_SCHEDULER_POLICY_SOURCE,
+        policyScope: "local_checkout"
+    };
+}
+
+function parseManagedJobs(raw: Record<string, unknown>): ControlApiGithubManagedJob[] {
     const managedJobs: ControlApiGithubManagedJob[] = [];
-    if (raw.jobs !== undefined) {
-        if (!Array.isArray(raw.jobs)) {
-            throw new GithubManagedJobPolicyError(`${GITHUB_SCHEDULER_POLICY_SOURCE} jobs field must be an array when present.`);
+    if (raw.jobs === undefined) return managedJobs;
+    if (!Array.isArray(raw.jobs)) {
+        throw new GithubManagedJobPolicyError(`${GITHUB_SCHEDULER_POLICY_SOURCE} jobs field must be an array when present.`);
+    }
+    const seenJobs = new Set<string>();
+    for (const [index, entry] of raw.jobs.entries()) {
+        if (!isRecord(entry)) throw new GithubManagedJobPolicyError(`jobs[${index}] must be an object.`);
+        const id = typeof entry.id === "string" ? entry.id.trim() : "";
+        if (!GITHUB_MANAGED_JOB_ID_PATTERN.test(id)) {
+            throw new GithubManagedJobPolicyError(`jobs[${index}].id is invalid.`);
         }
-        const seenJobs = new Set<string>();
-        for (const [index, entry] of raw.jobs.entries()) {
-            if (!isRecord(entry)) throw new GithubManagedJobPolicyError(`jobs[${index}] must be an object.`);
-            const id = typeof entry.id === "string" ? entry.id.trim() : "";
-            const workflowId = typeof entry.workflowId === "string" ? entry.workflowId.trim() : "";
-            const jobId = typeof entry.jobId === "string" ? entry.jobId.trim() : "";
-            const name = typeof entry.name === "string" ? entry.name.trim() : "";
-            const description =
-                entry.description === undefined || entry.description === null
-                    ? null
-                    : typeof entry.description === "string"
-                      ? entry.description.trim() || null
-                      : null;
-            if (!GITHUB_MANAGED_JOB_ID_PATTERN.test(id)) {
-                throw new GithubManagedJobPolicyError(`jobs[${index}].id is invalid.`);
-            }
-            if (seenJobs.has(id)) {
-                throw new GithubManagedJobPolicyError(`Duplicate managed job id: ${id}`);
-            }
-            seenJobs.add(id);
-            if (!WORKFLOW_FILE_NAME_PATTERN.test(workflowId)) {
-                throw new GithubManagedJobPolicyError(`jobs[${index}].workflowId must be a workflow filename.`);
-            }
-            if (!jobId) {
-                throw new GithubManagedJobPolicyError(`jobs[${index}].jobId is required.`);
-            }
-            if (!name) {
-                throw new GithubManagedJobPolicyError(`jobs[${index}].name is required.`);
-            }
-            if (typeof entry.enabled !== "boolean") {
-                throw new GithubManagedJobPolicyError(`jobs[${index}].enabled must be a boolean.`);
-            }
-            managedJobs.push({
-                id,
-                workflowId,
-                jobId,
-                name,
-                description,
-                enabled: entry.enabled,
-                source: GITHUB_SCHEDULER_POLICY_SOURCE,
-                policyScope: "local_checkout"
-            });
+        if (seenJobs.has(id)) {
+            throw new GithubManagedJobPolicyError(`Duplicate managed job id: ${id}`);
         }
+        seenJobs.add(id);
+        managedJobs.push(parseManagedJob(entry, index));
+    }
+    return managedJobs;
+}
+
+function parseSchedulerPolicyDocument(raw: unknown): ParsedSchedulerPolicyDocument {
+    if (!isRecord(raw)) {
+        throw new GithubManagedJobPolicyError(`${GITHUB_SCHEDULER_POLICY_SOURCE} must be a JSON object.`);
     }
 
     return {
-        agents,
-        prompts,
-        repositoryWeights,
-        managedJobs
+        agents: parseSchedulerAgents(raw),
+        prompts: parseSchedulerPrompts(raw),
+        repositoryWeights: parseRepositoryWeights(raw),
+        managedJobs: parseManagedJobs(raw)
     };
 }
 
@@ -319,25 +345,47 @@ function buildSharedScheduler(workflows: readonly GithubWorkflowDefinition[]): C
     };
 }
 
+/**
+The selection mode one workflow runs under, or null when the workflow is not
+scheduled for this repository.
+*/
+function scheduleModeForWorkflow(input: {
+    readonly workflowId: string;
+    readonly isWorkspaceEnabled: boolean;
+    readonly weightStatus: GithubRepositoryWeightStatus;
+    readonly eligibility: GithubRepositoryScheduleEligibility;
+}): ControlApiGithubApplicableSchedule["mode"] | null {
+    if (input.workflowId === "_scheduler.yml") {
+        return input.eligibility === "eligible" ? "shared_weighted_tick" : null;
+    }
+    if (input.workflowId === "target-automerge.yml") {
+        if (input.weightStatus === "configured" && input.isWorkspaceEnabled) return "all_positive_weight_workspaces";
+        return null;
+    }
+    if (input.workflowId === "target-pr-janitor.yml") {
+        return input.isWorkspaceEnabled ? "all_enabled_workspaces" : null;
+    }
+    if (input.workflowId === "metrics-dashboard.yml") {
+        return "all_registered_workspaces";
+    }
+    return null;
+}
+
 function buildApplicableSchedules(
     workflows: readonly GithubWorkflowDefinition[],
-    workspaceEnabled: boolean,
+    isWorkspaceEnabled: boolean,
     weightStatus: GithubRepositoryWeightStatus,
     eligibility: GithubRepositoryScheduleEligibility
 ): readonly ControlApiGithubApplicableSchedule[] {
     const applicable: ControlApiGithubApplicableSchedule[] = [];
     for (const workflow of workflows) {
         if (workflow.schedules.length === 0) continue;
-        let mode: ControlApiGithubApplicableSchedule["mode"] | null = null;
-        if (workflow.id === "_scheduler.yml" && eligibility === "eligible") {
-            mode = "shared_weighted_tick";
-        } else if (workflow.id === "target-automerge.yml" && workspaceEnabled && weightStatus === "configured") {
-            mode = "all_positive_weight_workspaces";
-        } else if (workflow.id === "target-pr-janitor.yml" && workspaceEnabled) {
-            mode = "all_enabled_workspaces";
-        } else if (workflow.id === "metrics-dashboard.yml") {
-            mode = "all_registered_workspaces";
-        }
+        const mode = scheduleModeForWorkflow({
+            workflowId: workflow.id,
+            isWorkspaceEnabled,
+            weightStatus,
+            eligibility
+        });
         if (!mode) continue;
         for (const cron of workflow.schedules) {
             applicable.push({
@@ -368,6 +416,245 @@ function unavailableSchedulingPolicy(status: "invalid" | "unavailable", message:
 Read the canonical GitHub scheduling policy from `.github/workflows/weights.json`,
 joined with `config/workspaces.json` and parsed workflow definitions.
 */
+/**
+A run of zero slots, one per tick of the scheduling cycle.
+*/
+function zeroSlots(cycleTicks: number): number[] {
+    return Array.from({ length: cycleTicks }, (_slot) => 0);
+}
+
+/**
+The per-tick slot counts the shared weighted scheduler hands out: how many
+slots each workspace takes on each tick, and how many slots exist in total.
+*/
+interface TickSlotCounts {
+    readonly workspaceSlotsByTick: ReadonlyMap<string, number[]>;
+    readonly totalSlotsByTick: readonly number[];
+}
+
+/**
+The slots one workspace takes from one agent/prompt pair on one tick, or zero
+when the pair does not apply to the workspace.
+*/
+function candidateSlotsForWorkspace(input: {
+    readonly workspace: WorkspaceEntry;
+    readonly agent: ParsedSchedulerAgent;
+    readonly prompt: ParsedSchedulerPrompt;
+    readonly repositoryWeights: ReadonlyMap<string, number>;
+}): number {
+    if (!input.workspace.enabled || !isGithubWorkspace(input.workspace)) return 0;
+    const repositoryWeight = input.repositoryWeights.get(input.workspace.id);
+    if (repositoryWeight === undefined || repositoryWeight <= 0) return 0;
+    if (Array.isArray(input.workspace.agentRoles) && !input.workspace.agentRoles.includes(input.agent.name)) return 0;
+    const candidateWeight = input.agent.weight * input.prompt.weight * repositoryWeight;
+    if (!Number.isFinite(candidateWeight) || candidateWeight <= 0) return 0;
+    return slotsForWeight(candidateWeight);
+}
+
+/**
+Whether the agent/prompt pair runs on this tick at all.
+*/
+function isCandidatePairOnTick(input: {
+    readonly agent: ParsedSchedulerAgent;
+    readonly prompt: ParsedSchedulerPrompt;
+    readonly runNumber: number;
+}): boolean {
+    const { agent, prompt, runNumber } = input;
+    return (
+        runNumber % agent.cadenceTicks === 0 &&
+        agent.categories.includes(prompt.category) &&
+        (agent.minComplexity === undefined || prompt.complexity >= agent.minComplexity) &&
+        (agent.maxComplexity === undefined || prompt.complexity <= agent.maxComplexity)
+    );
+}
+
+function countTickSlots(input: {
+    readonly workspaces: readonly WorkspaceEntry[];
+    readonly agents: readonly ParsedSchedulerAgent[];
+    readonly prompts: readonly ParsedSchedulerPrompt[];
+    readonly repositoryWeights: ReadonlyMap<string, number>;
+    readonly cycleTicks: number;
+}): TickSlotCounts {
+    const workspaceSlotsByTick = new Map<string, number[]>();
+    for (const workspace of input.workspaces) {
+        workspaceSlotsByTick.set(workspace.id, zeroSlots(input.cycleTicks));
+    }
+    const totalSlotsByTick = zeroSlots(input.cycleTicks);
+
+    for (let tickIndex = 0; tickIndex < input.cycleTicks; tickIndex += 1) {
+        const runNumber = tickIndex + 1;
+        for (const agent of input.agents) {
+            for (const prompt of input.prompts) {
+                if (!isCandidatePairOnTick({ agent, prompt, runNumber })) continue;
+                for (const workspace of input.workspaces) {
+                    const candidateSlots = candidateSlotsForWorkspace({
+                        workspace,
+                        agent,
+                        prompt,
+                        repositoryWeights: input.repositoryWeights
+                    });
+                    if (candidateSlots === 0) continue;
+                    workspaceSlotsByTick.get(workspace.id)![tickIndex]! += candidateSlots;
+                    totalSlotsByTick[tickIndex]! += candidateSlots;
+                }
+            }
+        }
+    }
+
+    return { workspaceSlotsByTick, totalSlotsByTick };
+}
+
+/**
+The weight status of one workspace: whether the policy configures it, and
+whether that configuration gives it any weight.
+*/
+function resolveWeightStatus(
+    workspaceId: string,
+    repositoryWeights: ReadonlyMap<string, number>
+): { readonly weightStatus: GithubRepositoryWeightStatus; readonly configuredWeight: number | null } {
+    const hasPolicyEntry = repositoryWeights.has(workspaceId);
+    if (!hasPolicyEntry) return { weightStatus: "missing_policy", configuredWeight: null };
+    const configuredWeight = repositoryWeights.get(workspaceId)!;
+    return {
+        weightStatus: configuredWeight > 0 ? "configured" : "zero_weight",
+        configuredWeight
+    };
+}
+
+/**
+Whether the workspace can be scheduled at all, and why.
+*/
+function resolveEligibility(input: {
+    readonly isWorkspaceEnabled: boolean;
+    readonly weightStatus: GithubRepositoryWeightStatus;
+    readonly totalWorkspaceSlots: number;
+}): { readonly eligibility: GithubRepositoryScheduleEligibility; readonly eligibilityReason: string } {
+    if (!input.isWorkspaceEnabled) {
+        return {
+            eligibility: "disabled_workspace",
+            eligibilityReason: "Workspace is disabled in config/workspaces.json."
+        };
+    }
+    if (input.weightStatus === "missing_policy") {
+        return {
+            eligibility: "missing_policy",
+            eligibilityReason: "No entry in .github/workflows/weights.json (unconfigured)."
+        };
+    }
+    if (input.weightStatus === "zero_weight") {
+        return {
+            eligibility: "disabled_zero_weight",
+            eligibilityReason: "Configured weight is 0 in .github/workflows/weights.json (disabled by policy)."
+        };
+    }
+    if (input.totalWorkspaceSlots <= 0) {
+        return {
+            eligibility: "no_eligible_candidates",
+            eligibilityReason: "No active agent and prompt pair matches this workspace's role scope."
+        };
+    }
+    return {
+        eligibility: "eligible",
+        eligibilityReason: "Eligible for shared weighted scheduler selection."
+    };
+}
+
+/**
+The workspace's share of the scheduler's ticks, and the runs per day that
+share implies.
+*/
+function resolveWeightShare(input: {
+    readonly eligibility: GithubRepositoryScheduleEligibility;
+    readonly activeTickCount: number;
+    readonly tickSlots: readonly number[];
+    readonly totalSlotsByTick: readonly number[];
+    readonly cycleTicks: number;
+    readonly ticksPerDay: number | null | undefined;
+}): { readonly relativeWeightShare: number | null; readonly derivedExpectedRunsPerDay: number | null } {
+    if (input.eligibility !== "eligible" || input.activeTickCount <= 0) {
+        return { relativeWeightShare: null, derivedExpectedRunsPerDay: null };
+    }
+    let shareSumOverActiveTicks = 0;
+    let shareSumOverAllTicks = 0;
+    for (let tickIndex = 0; tickIndex < input.cycleTicks; tickIndex += 1) {
+        const tickTotal = input.totalSlotsByTick[tickIndex]!;
+        if (tickTotal <= 0) continue;
+        const share = input.tickSlots[tickIndex]! / tickTotal;
+        shareSumOverActiveTicks += share;
+        shareSumOverAllTicks += share;
+    }
+    const relativeWeightShare = Number((shareSumOverActiveTicks / input.activeTickCount).toFixed(4));
+    let derivedExpectedRunsPerDay: number | null = null;
+    if (input.ticksPerDay !== null && input.ticksPerDay !== undefined) {
+        derivedExpectedRunsPerDay = Number(((input.ticksPerDay / input.cycleTicks) * shareSumOverAllTicks).toFixed(2));
+    }
+    return { relativeWeightShare, derivedExpectedRunsPerDay };
+}
+
+/**
+The schedule of one workspace: its weight, its eligibility and the workflows
+that run for it.
+*/
+function buildRepositorySchedule(input: {
+    readonly workspace: WorkspaceEntry;
+    readonly workflows: readonly GithubWorkflowDefinition[];
+    readonly repositoryWeights: ReadonlyMap<string, number>;
+    readonly workspaceSlotsByTick: ReadonlyMap<string, number[]>;
+    readonly totalSlotsByTick: readonly number[];
+    readonly activeTickCount: number;
+    readonly cycleTicks: number;
+    readonly ticksPerDay: number | null | undefined;
+}): ControlApiGithubRepositorySchedule {
+    if (!isGithubWorkspace(input.workspace)) {
+        return {
+            workspaceId: input.workspace.id,
+            workspaceEnabled: input.workspace.enabled,
+            weightStatus: "missing_policy",
+            weight: null,
+            eligibility: "local_only",
+            eligibilityReason: "Workspace is local-only and excluded from GitHub Actions scheduling.",
+            relativeWeightShare: null,
+            derivedExpectedRunsPerDay: null,
+            applicableSchedules: []
+        };
+    }
+
+    const { weightStatus, configuredWeight } = resolveWeightStatus(input.workspace.id, input.repositoryWeights);
+    const tickSlots = input.workspaceSlotsByTick.get(input.workspace.id)!;
+    const totalWorkspaceSlots = tickSlots.reduce((sum, value) => sum + value, 0);
+    const { eligibility, eligibilityReason } = resolveEligibility({
+        isWorkspaceEnabled: input.workspace.enabled,
+        weightStatus,
+        totalWorkspaceSlots
+    });
+    const { relativeWeightShare, derivedExpectedRunsPerDay } = resolveWeightShare({
+        eligibility,
+        activeTickCount: input.activeTickCount,
+        tickSlots,
+        totalSlotsByTick: input.totalSlotsByTick,
+        cycleTicks: input.cycleTicks,
+        ticksPerDay: input.ticksPerDay
+    });
+    const applicableSchedules = buildApplicableSchedules(
+        input.workflows,
+        input.workspace.enabled,
+        weightStatus,
+        eligibility
+    );
+
+    return {
+        workspaceId: input.workspace.id,
+        workspaceEnabled: input.workspace.enabled,
+        weightStatus,
+        weight: configuredWeight,
+        eligibility,
+        eligibilityReason,
+        relativeWeightShare,
+        derivedExpectedRunsPerDay,
+        applicableSchedules
+    };
+}
+
 export function readGithubSchedulingPolicy(repositoryRoot: string, workflows: readonly GithubWorkflowDefinition[]): ControlApiGithubSchedulingPolicy {
     const configRepository = new ConfigRepository(repositoryRoot);
     const policyPath = configRepository.schedulerPolicyPath();
@@ -411,109 +698,27 @@ export function readGithubSchedulingPolicy(repositoryRoot: string, workflows: re
     const activePrompts = policy.prompts.filter((prompt) => prompt.weight > 0);
     const cycleTicks = activeAgents.reduce((accumulator, agent) => lcm(accumulator, agent.cadenceTicks), 1);
 
-    const workspaceSlotsByTick = new Map<string, number[]>();
-    for (const workspace of workspaceCatalog.workspaces) {
-        workspaceSlotsByTick.set(workspace.id, new Array<number>(cycleTicks).fill(0));
-    }
-    const totalSlotsByTick = new Array<number>(cycleTicks).fill(0);
-
-    for (let tickIndex = 0; tickIndex < cycleTicks; tickIndex += 1) {
-        const runNumber = tickIndex + 1;
-        for (const agent of activeAgents) {
-            if (runNumber % agent.cadenceTicks !== 0) continue;
-            for (const prompt of activePrompts) {
-                if (!agent.categories.includes(prompt.category)) continue;
-                if (agent.minComplexity !== undefined && prompt.complexity < agent.minComplexity) continue;
-                if (agent.maxComplexity !== undefined && prompt.complexity > agent.maxComplexity) continue;
-                for (const workspace of workspaceCatalog.workspaces) {
-                    if (!workspace.enabled || !isGithubWorkspace(workspace)) continue;
-                    const repositoryWeight = policy.repositoryWeights.get(workspace.id);
-                    if (repositoryWeight === undefined || repositoryWeight <= 0) continue;
-                    if (Array.isArray(workspace.agentRoles) && !workspace.agentRoles.includes(agent.name)) continue;
-                    const candidateWeight = agent.weight * prompt.weight * repositoryWeight;
-                    if (!Number.isFinite(candidateWeight) || candidateWeight <= 0) continue;
-                    const candidateSlots = slotsForWeight(candidateWeight);
-                    workspaceSlotsByTick.get(workspace.id)![tickIndex]! += candidateSlots;
-                    totalSlotsByTick[tickIndex]! += candidateSlots;
-                }
-            }
-        }
-    }
+    const { workspaceSlotsByTick, totalSlotsByTick } = countTickSlots({
+        workspaces: workspaceCatalog.workspaces,
+        agents: activeAgents,
+        prompts: activePrompts,
+        repositoryWeights: policy.repositoryWeights,
+        cycleTicks
+    });
 
     const activeTickCount = totalSlotsByTick.filter((total) => total > 0).length;
-    const repositories: ControlApiGithubRepositorySchedule[] = workspaceCatalog.workspaces.map((workspace) => {
-        if (!isGithubWorkspace(workspace)) {
-            return {
-                workspaceId: workspace.id,
-                workspaceEnabled: workspace.enabled,
-                weightStatus: "missing_policy",
-                weight: null,
-                eligibility: "local_only",
-                eligibilityReason: "Workspace is local-only and excluded from GitHub Actions scheduling.",
-                relativeWeightShare: null,
-                derivedExpectedRunsPerDay: null,
-                applicableSchedules: []
-            };
-        }
-
-        const hasPolicyEntry = policy.repositoryWeights.has(workspace.id);
-        const configuredWeight = hasPolicyEntry ? policy.repositoryWeights.get(workspace.id)! : null;
-        const weightStatus: GithubRepositoryWeightStatus = hasPolicyEntry ? (configuredWeight! > 0 ? "configured" : "zero_weight") : "missing_policy";
-
-        const tickSlots = workspaceSlotsByTick.get(workspace.id)!;
-        const totalWorkspaceSlots = tickSlots.reduce((sum, value) => sum + value, 0);
-
-        let eligibility: GithubRepositoryScheduleEligibility;
-        let eligibilityReason: string;
-        if (!workspace.enabled) {
-            eligibility = "disabled_workspace";
-            eligibilityReason = "Workspace is disabled in config/workspaces.json.";
-        } else if (weightStatus === "missing_policy") {
-            eligibility = "missing_policy";
-            eligibilityReason = "No entry in .github/workflows/weights.json (unconfigured).";
-        } else if (weightStatus === "zero_weight") {
-            eligibility = "disabled_zero_weight";
-            eligibilityReason = "Configured weight is 0 in .github/workflows/weights.json (disabled by policy).";
-        } else if (totalWorkspaceSlots <= 0) {
-            eligibility = "no_eligible_candidates";
-            eligibilityReason = "No active agent and prompt pair matches this workspace's role scope.";
-        } else {
-            eligibility = "eligible";
-            eligibilityReason = "Eligible for shared weighted scheduler selection.";
-        }
-
-        let relativeWeightShare: number | null = null;
-        let derivedExpectedRunsPerDay: number | null = null;
-        if (eligibility === "eligible" && activeTickCount > 0) {
-            let shareSumOverActiveTicks = 0;
-            let shareSumOverAllTicks = 0;
-            for (let tickIndex = 0; tickIndex < cycleTicks; tickIndex += 1) {
-                const tickTotal = totalSlotsByTick[tickIndex]!;
-                if (tickTotal <= 0) continue;
-                const share = tickSlots[tickIndex]! / tickTotal;
-                shareSumOverActiveTicks += share;
-                shareSumOverAllTicks += share;
-            }
-            relativeWeightShare = Number((shareSumOverActiveTicks / activeTickCount).toFixed(4));
-            if (sharedScheduler?.ticksPerDay !== null && sharedScheduler?.ticksPerDay !== undefined) {
-                derivedExpectedRunsPerDay = Number(((sharedScheduler.ticksPerDay / cycleTicks) * shareSumOverAllTicks).toFixed(2));
-            }
-        }
-
-        const applicableSchedules = buildApplicableSchedules(workflows, workspace.enabled, weightStatus, eligibility);
-
-        return {
-            workspaceId: workspace.id,
-            workspaceEnabled: workspace.enabled,
-            weightStatus,
-            weight: configuredWeight,
-            eligibility,
-            eligibilityReason,
-            relativeWeightShare,
-            derivedExpectedRunsPerDay,
-            applicableSchedules
-        };
-    });
+    const repositories: ControlApiGithubRepositorySchedule[] = workspaceCatalog.workspaces.map((workspace) =>
+        buildRepositorySchedule({
+            workspace,
+            workflows,
+            repositoryWeights: policy.repositoryWeights,
+            workspaceSlotsByTick,
+            totalSlotsByTick,
+            activeTickCount,
+            cycleTicks,
+            ticksPerDay: sharedScheduler?.ticksPerDay
+        })
+    );
 
     const agents: ControlApiGithubAgentCadence[] = policy.agents.map((agent) => ({
         name: agent.name,

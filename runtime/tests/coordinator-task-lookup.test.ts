@@ -18,6 +18,7 @@ setControlApiDiagnosticsHandler((incoming, response, pathname, codexHome, reposi
     })
 );
 
+const collator = new Intl.Collator("en");
 const TOKEN = "s".repeat(64);
 const TASK = "task-fc1d24ba-803";
 const LOOKUP = "/control/diagnostics/tasks/lookup";
@@ -215,7 +216,7 @@ test("task lookup refuses to answer from an incomplete or unsafe journal scan", 
     try {
         saveJournal(f, "coord-a", ["task-other"]);
         saveJournal(f, "coord-b", ["task-more"]);
-        const [victim] = readdirSync(f.root).sort();
+        const [victim] = readdirSync(f.root).sort(collator.compare);
         const checkpoint = path.join(f.root, victim!, "checkpoint.json");
         writeFileSync(checkpoint, "{not json", { mode: 0o600 });
         assert.throws(() => lookupCoordinatorTask(f.root, TASK));

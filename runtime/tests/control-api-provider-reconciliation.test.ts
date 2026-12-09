@@ -109,12 +109,11 @@ async function readProvider(
     ) => Promise<{
         body: Record<string, unknown> | null;
     }>,
-    id: string = PROVIDER
 ): Promise<ProviderRecord> {
     const read = await call("GET", "/control/providers");
     const providers = read.body?.providers as ProviderRecord[] | undefined;
-    const provider = providers?.find((entry) => entry.id === id);
-    assert.ok(provider, `the providers read must carry ${id}`);
+    const provider = providers?.find((entry) => entry.id === PROVIDER);
+    assert.ok(provider, `the providers read must carry ${PROVIDER}`);
     return provider;
 }
 

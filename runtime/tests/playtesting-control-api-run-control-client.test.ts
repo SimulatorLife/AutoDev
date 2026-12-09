@@ -21,12 +21,13 @@ import {
 } from "../src/playtesting/run-control.ts";
 import { responseRecorder } from "./support/control-api-harness.ts";
 
-let launchRequestCounter = 0;
-
-function nextLaunchRequestId(): string {
-    launchRequestCounter += 1;
-    return `client-test-request-${String(launchRequestCounter)}`;
-}
+const nextLaunchRequestId = (() => {
+    let launchRequestCounter = 0;
+    return (): string => {
+        launchRequestCounter += 1;
+        return `client-test-request-${String(launchRequestCounter)}`;
+    };
+})();
 
 function batchLaunch(input: {
     readonly workspaceId?: string;

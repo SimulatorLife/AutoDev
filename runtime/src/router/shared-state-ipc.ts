@@ -7,6 +7,7 @@ import { type CooldownEntry, type PersistedCooldownEntry, ProviderCooldowns } fr
 import { effectiveStateFile, RouterPersistence } from "@simulatorlife/autodev-runtime/router/persistence";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 
+import { isOpencliProvider, queryOpencliRoleTurn } from "../providers/opencli-role.ts";
 import {
     SHARED_ROUTER_STATE_CONTRACT_VERSION,
     SHARED_ROUTER_STATE_RPC_ACTIONS,
@@ -15,6 +16,7 @@ import {
 import { listenOnOwnedUnixSocket } from "../shared/unix-socket-ownership.ts";
 import { mergeQuotaPollPersistence, QuotaPoll } from "./quota-poll.ts";
 import { type DiscoveredProviderModel, loadRoutingConfig, NO_EXCLUDED_CANDIDATES, type RoutingConfig, RoutingPolicy } from "./routing.ts";
+import { SpecializedTurnRecovery, specializedTurnRecoveryDirectory } from "./specialized-turn-recovery.ts";
 
 const SUPPORTED_RPC_ACTION_SET: ReadonlySet<string> = new Set(SHARED_ROUTER_STATE_RPC_ACTIONS);
 
@@ -173,12 +175,16 @@ export class SharedRouterStateServer {
     private readonly activeProviderRequestsByGeneration = new Map<string, Map<string, number>>();
     private subagentSlotSeq = 0;
     private readonly managedTurns = new ManagedTurnReservations();
+    private readonly recoveryDirectory: string;
+    private specializedRecovery: SpecializedTurnRecovery | null = null;
+    private recoveryTimer: NodeJS.Timeout | undefined;
     private readonly quotaPoll = new QuotaPoll();
 
     readonly socketPath: string;
 
     constructor(options: { socketPath: string; stateFile?: () => string }) {
         this.socketPath = options.socketPath;
+        this.recoveryDirectory = specializedTurnRecoveryDirectory((options.stateFile ?? effectiveStateFile)());
         this.persistence = new RouterPersistence({
             stateFile: options.stateFile ?? (() => effectiveStateFile()),
             isMain: true,
@@ -335,9 +341,23 @@ export class SharedRouterStateServer {
         }
     }
 
+    private recovery(): SpecializedTurnRecovery {
+        if (!this.specializedRecovery) throw new Error("Specialized turn recovery authority is unavailable.");
+        return this.specializedRecovery;
+    }
+
+    private reconcileSpecializedReservations(): void {
+        this.recovery().reconcile((owner) => this.clients.values().some((client) => client.generationId === owner));
+    }
+
     private async handleRpc(socket: Socket, action: string, payload: Record<string, unknown>): Promise<unknown> {
         const client = this.clients.get(socket);
-        if (action !== "reserve_specialized_turn" && action !== "release_managed_turn" && client?.isStandalone) {
+        if (
+            action !== "reserve_specialized_turn" &&
+            action !== "authorize_specialized_turn" &&
+            action !== "release_managed_turn" &&
+            client?.isStandalone
+        ) {
             throw new Error("Standalone allocation client cannot mutate Router state.");
         }
         switch (action) {
@@ -367,6 +387,9 @@ export class SharedRouterStateServer {
                     }
                 }
                 const isStandalone = payload.clientKind === "standalone-allocation";
+                if (isStandalone && (typeof required !== "number" || required < 5)) {
+                    throw new Error("Standalone allocation requires durable supervisor registration support.");
+                }
                 if (isStandalone && client?.generationId) throw new Error("Cannot change the identity of an admitted client.");
                 const generationId = isStandalone
                     ? `standalone:${randomUUID()}`
@@ -446,6 +469,7 @@ export class SharedRouterStateServer {
                 if (!owner || role === "orchestrator" || !isBounded(role) || !isBounded(subject) || !isBounded(sessionId) || !client?.isStandalone) {
                     throw new Error("Invalid specialized allocation request.");
                 }
+                this.reconcileSpecializedReservations();
                 // Resolve through the canonical policy using the authority's current
                 // assignments, quota evidence, and request-outcome cooldowns. No
                 // worker snapshot or client-selected model can race the reservation.
@@ -459,27 +483,43 @@ export class SharedRouterStateServer {
                 const admissionBlocker = policy.admissionBlocker(candidate);
                 if (admissionBlocker) throw new Error(`Specialized allocation denied: ${admissionBlocker}.`);
                 const id = randomUUID();
-                const reason = this.managedTurns.acquire(
-                    {
-                        id,
-                        owner,
-                        provider: candidate.provider,
-                        model: candidate.model,
-                        subject: subject as string,
-                        sessionId: sessionId as string
-                    },
-                    policy.limitsFor(candidate.provider)
-                );
+                const reservation = {
+                    id,
+                    owner,
+                    provider: candidate.provider,
+                    model: candidate.model,
+                    subject: subject as string,
+                    sessionId: sessionId as string
+                };
+                const reason = this.managedTurns.acquire(reservation, policy.limitsFor(candidate.provider));
                 if (reason) throw new Error(`Specialized allocation denied: ${reason}`);
+                let receiptPath: string;
+                try {
+                    receiptPath = this.recovery().reserve(reservation);
+                } catch (error) {
+                    this.managedTurns.release(id, owner);
+                    throw error;
+                }
                 return {
                     id,
+                    receiptPath,
                     provider: candidate.provider,
                     model: candidate.model,
                     reasoningEffort: candidate.reasoningEffort ?? null
                 };
             }
 
+            case "authorize_specialized_turn": {
+                const owner = client?.generationId;
+                const { id, pid } = payload;
+                if (!client?.isStandalone || !owner || typeof id !== "string" || typeof pid !== "number" || !Number.isSafeInteger(pid) || pid <= 0) {
+                    throw new Error("Invalid specialized supervisor registration.");
+                }
+                return { ok: this.recovery().authorize(id, owner, pid) };
+            }
+
             case "has_eligible_role_capacity": {
+                this.reconcileSpecializedReservations();
                 const { role, sessionId } = payload;
                 if (
                     typeof role !== "string" ||
@@ -497,10 +537,23 @@ export class SharedRouterStateServer {
             }
 
             case "reserve_managed_turn": {
+                this.reconcileSpecializedReservations();
                 const owner = this.clients.get(socket)?.generationId;
-                const { id, provider, model, subject, sessionId } = payload;
+                const { id, provider, model, subject, sessionId, pid, transport } = payload;
                 const isBounded = (value: unknown): boolean => typeof value === "string" && value.length > 0 && value.length <= 512;
-                if (!owner || !isBounded(id) || !isBounded(provider) || !isBounded(model) || !isBounded(subject) || !isBounded(sessionId)) {
+                if (
+                    !owner ||
+                    !isBounded(id) ||
+                    !isBounded(provider) ||
+                    !isBounded(model) ||
+                    !isBounded(subject) ||
+                    !isBounded(sessionId) ||
+                    typeof pid !== "number" ||
+                    !Number.isSafeInteger(pid) ||
+                    pid <= 0 ||
+                    (transport !== undefined && transport !== "opencli" && transport !== "acp" && transport !== "smart-direct") ||
+                    (transport !== undefined && typeof provider === "string" && (transport === "opencli") !== isOpencliProvider(provider))
+                ) {
                     throw new Error("Invalid managed turn reservation.");
                 }
                 const candidate = {
@@ -517,23 +570,49 @@ export class SharedRouterStateServer {
                 if (admissionBlocker) return { reason: "candidate_unavailable" };
                 const blocker = policy.allocationBlocker(candidate);
                 if (blocker) return { reason: blocker.reason === "cooling_down" ? "candidate_unavailable" : blocker.reason };
-                const reason = this.managedTurns.acquire(
-                    {
-                        id: id as string,
-                        owner,
-                        ...candidate,
-                        subject: subject as string,
-                        sessionId: sessionId as string
-                    },
-                    policy.limitsFor(candidate.provider)
-                );
-                return { reason };
+                const reservation = {
+                    id: id as string,
+                    owner,
+                    ...candidate,
+                    subject: subject as string,
+                    sessionId: sessionId as string
+                };
+                const reason = this.managedTurns.acquire(reservation, policy.limitsFor(candidate.provider));
+                if (reason) return { reason };
+                let receiptPath: string;
+                try {
+                    receiptPath = this.recovery().reserveManaged(
+                        reservation,
+                        pid,
+                        transport === "opencli" || transport === "acp" || transport === "smart-direct" ? transport : undefined
+                    );
+                } catch (error) {
+                    this.managedTurns.release(reservation.id, owner);
+                    throw error;
+                }
+                return { reason: null, receiptPath };
             }
 
+            case "bind_managed_executor": {
+                const owner = client?.generationId;
+                const { id, existingId } = payload;
+                if (!owner || client?.isStandalone || typeof id !== "string" || (existingId !== undefined && typeof existingId !== "string")) {
+                    throw new Error("Invalid managed executor binding request.");
+                }
+                return this.recovery().bindExecutor(id, owner, existingId);
+            }
+            case "register_managed_executor": {
+                const owner = client?.generationId;
+                const { id, pid } = payload;
+                if (!owner || client?.isStandalone || typeof id !== "string" || typeof pid !== "number" || !Number.isSafeInteger(pid) || pid <= 0) {
+                    throw new Error("Invalid managed executor registration request.");
+                }
+                return { ok: this.recovery().registerExecutor(id, owner, pid) };
+            }
             case "release_managed_turn": {
                 const owner = this.clients.get(socket)?.generationId;
                 if (!owner || typeof payload.id !== "string") throw new Error("Invalid managed turn release.");
-                return { ok: this.managedTurns.release(payload.id, owner) };
+                return { ok: this.recovery().release(payload.id, owner) };
             }
 
             case "try_acquire_subagent_slot": {
@@ -745,11 +824,10 @@ export class SharedRouterStateServer {
     }
 
     /**
-  Purge all ephemeral slots and active provider request counts owned by a
-  retired or exited worker generation so limits never leak after crashes.
+  Purge ephemeral slots and request counters, not durable managed-turn
+  reservations. A retired generation is not proof of execution settlement.
   */
     purgeGeneration(generationId: string): void {
-        this.managedTurns.purgeOwner(generationId);
         let isChanged = false;
         for (const [sessionKey, slots] of this.subagentSlotsBySession) {
             const remaining = slots.filter((slot) => slot.generationId !== generationId);
@@ -827,23 +905,55 @@ export class SharedRouterStateServer {
                 const closedClient = this.clients.get(socket);
                 this.clients.delete(socket);
                 const owner = closedClient?.generationId;
-                if (owner && [...this.clients.values()].every((client) => client.generationId !== owner)) {
-                    this.managedTurns.purgeOwner(owner);
+                if (owner && this.clients.values().every((client) => client.generationId !== owner)) {
+                    try {
+                        this.reconcileSpecializedReservations();
+                    } catch {
+                        // Retain reservations on recovery storage failure.
+                    }
                 }
             });
         });
         this.closeSocket = await listenOnOwnedUnixSocket(server, this.socketPath);
-        this.persistence.load();
+        try {
+            this.specializedRecovery ??= new SpecializedTurnRecovery(this.recoveryDirectory, this.managedTurns);
+            this.reconcileSpecializedReservations();
+            this.persistence.load();
+            this.recoveryTimer = setInterval(() => {
+                // Reclaim settled orphan turns even when no new allocation arrives.
+                try {
+                    this.reconcileSpecializedReservations();
+                    void this.specializedRecovery?.reconcileOpencli(queryOpencliRoleTurn).catch(() => undefined);
+                } catch {
+                    // Unreadable evidence retains capacity; diagnostics report it.
+                }
+            }, 5000);
+            this.recoveryTimer.unref();
+        } catch (error) {
+            const closeSocket = this.closeSocket;
+            this.closeSocket = null;
+            await closeSocket();
+            this.specializedRecovery?.close();
+            this.specializedRecovery = null;
+            throw error;
+        }
     }
 
     async close(): Promise<void> {
         const closeSocket = this.closeSocket;
         if (!closeSocket) return;
         this.closeSocket = null;
+        if (this.recoveryTimer) clearInterval(this.recoveryTimer);
+        this.recoveryTimer = undefined;
         this.persistence.cancelScheduledPersist();
         await this.persistence.persistNow().catch(() => false);
-        await closeSocket();
-        this.clients.clear();
+        try {
+            await closeSocket();
+        } finally {
+            this.clients.clear();
+            this.specializedRecovery?.close();
+            this.specializedRecovery = null;
+        }
     }
 }
 

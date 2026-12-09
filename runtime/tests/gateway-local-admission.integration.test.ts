@@ -126,7 +126,12 @@ test(
         const clients: Client[] = [];
         try {
             for (let attempt = 0; ; attempt += 1) {
-                const ready = await fetch(`http://127.0.0.1:${port}/readyz`).catch(() => null);
+                let ready: Response | null = null;
+                try {
+                    ready = await fetch(`http://127.0.0.1:${port}/readyz`);
+                } catch {
+                    // The gateway is not listening yet.
+                }
                 if (ready?.ok) break;
                 assert.ok(attempt < 100, "gateway did not become ready");
                 await delay(200);
@@ -160,18 +165,17 @@ test(
             // A refused admission is a JSON-RPC error; a confined backend's denial
             // is a tool error result. Either way the content never arrives.
             const read = async (file: string, grant?: string) => {
-                const result = await client
-                    .callTool({
+                try {
+                    const result = await client.callTool({
                         name: "read_text_file",
                         arguments: { path: file },
                         ...(grant && { _meta: { [SESSION_GRANT_META_KEY]: grant } })
-                    })
-                    .catch((error: Error) => ({
-                        content: [{ text: error.message }],
-                        isError: true
-                    }));
-                const text = (result.content as Array<{ text?: string }>)[0]?.text ?? "";
-                return { text, isError: result.isError === true };
+                    });
+                    const text = (result.content as Array<{ text?: string }>)[0]?.text ?? "";
+                    return { text, isError: result.isError === true };
+                } catch (error) {
+                    return { text: error instanceof Error ? error.message : String(error), isError: true };
+                }
             };
 
             // A directory nobody registered works the same as a registered one.
@@ -240,7 +244,11 @@ test(
         } finally {
             await Promise.allSettled(clients.map((client) => client.close()));
             gateway.kill("SIGTERM");
-            await once(gateway, "exit").catch(() => {});
+            try {
+                await once(gateway, "exit");
+            } catch {
+                // The gateway already exited.
+            }
             await pool.close();
             rmSync(root, { recursive: true, force: true });
         }

@@ -194,7 +194,7 @@ plus the entry module its binding names.
 `workingDirectory` is the game's own subdirectory, which is the case that
 breaks a working-directory-relative integration lookup.
 */
-function checkout(workingDirectory: string): {
+function checkout(): {
     readonly root: string;
     readonly cleanup: () => void;
 } {
@@ -202,7 +202,7 @@ function checkout(workingDirectory: string): {
     const root = mkdtempSync(path.join(realTemporary, "autodev-playtest-episode-"));
     const integration = path.join(root, PLAYTESTS_INTEGRATION_DIR);
     mkdirSync(integration, { recursive: true });
-    mkdirSync(path.join(root, workingDirectory), { recursive: true });
+    mkdirSync(path.join(root, "game"), { recursive: true });
     writeFileSync(path.join(root, "package.json"), JSON.stringify({ private: true, type: "module" }), "utf8");
     writeFileSync(path.join(integration, "adapter.js"), GAME_MODULE);
     writeFileSync(path.join(integration, "playtest.observation.json"), `${JSON.stringify(observationContract(), null, 2)}\n`);
@@ -256,7 +256,7 @@ function checkout(workingDirectory: string): {
 }
 
 test("a declarative game runs a full episode through the real adapter entrypoint", async () => {
-    const fixture = checkout("game");
+    const fixture = checkout();
     const child = spawn(process.execPath, ["--experimental-strip-types", ADAPTER_ENTRYPOINT, "--integration-dir", PLAYTESTS_INTEGRATION_DIR], {
         cwd: path.join(fixture.root, "game"),
         stdio: ["pipe", "pipe", "pipe"],
@@ -342,7 +342,7 @@ test("a declarative game runs a full episode through the real adapter entrypoint
 });
 
 test("an unbound method is refused by name over the real transport", async () => {
-    const fixture = checkout("game");
+    const fixture = checkout();
     const child = spawn(process.execPath, ["--experimental-strip-types", ADAPTER_ENTRYPOINT, "--integration-dir", PLAYTESTS_INTEGRATION_DIR], {
         cwd: path.join(fixture.root, "game"),
         stdio: ["pipe", "pipe", "pipe"],

@@ -127,7 +127,7 @@ function activateControl(controlId: string): PlaytestVisualCandidate["action"] {
     };
 }
 
-function keyPress(key: "ArrowLeft"): PlaytestVisualCandidate["action"] {
+function keyPress(): PlaytestVisualCandidate["action"] {
     return {
         schema: PLAYTEST_VISUAL_ACTION_SCHEMA,
         workspaceId: WORKSPACE_ID,
@@ -135,7 +135,7 @@ function keyPress(key: "ArrowLeft"): PlaytestVisualCandidate["action"] {
         episodeId: "episode-1",
         observationId: "observation-1",
         kind: "key-press",
-        key
+        key: "ArrowLeft"
     };
 }
 
@@ -149,7 +149,7 @@ function candidates(): PlaytestVisualCandidate[] {
         {
             id: "candidate-left",
             description: "Steer the car to the left.",
-            action: keyPress("ArrowLeft")
+            action: keyPress()
         }
     ];
 }
@@ -582,7 +582,7 @@ test("OneJev-local refuses a chosen action that is not grounded in the observati
         {
             id: "candidate-left",
             description: "Steer the car to the left.",
-            action: keyPress("ArrowLeft")
+            action: keyPress()
         }
     ];
 

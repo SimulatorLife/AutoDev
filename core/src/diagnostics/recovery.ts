@@ -71,6 +71,26 @@ export const commandLeaseReportSchema = z
 
 export type CommandLeaseReportContract = z.infer<typeof commandLeaseReportSchema>;
 
+export const specializedTurnRecoveryEntrySchema = z
+    .object({
+        id: z.string().uuid(),
+        provider: z.string(),
+        model: z.string(),
+        supervisorPid: z.number().int().positive().nullable(),
+        state: z.enum(["awaiting_registration", "supervisor_active", "worker_active", "settled_pending_reclaim", "unverified"]),
+        recommendedAction: z.string()
+    })
+    .readonly();
+
+export const specializedTurnRecoveryReportSchema = z
+    .object({
+        status: z.enum(["observed", "not_initialized", "unreadable"]),
+        reservations: z.array(specializedTurnRecoveryEntrySchema).readonly()
+    })
+    .readonly();
+
+export type SpecializedTurnRecoveryReportContract = z.infer<typeof specializedTurnRecoveryReportSchema>;
+
 export const recoveryDiagnosticsReportSchema = z
     .object({
         summary: z
@@ -82,7 +102,8 @@ export const recoveryDiagnosticsReportSchema = z
             })
             .readonly(),
         xacpxCoordinators: z.array(coordinatorJournalSummarySchema).readonly(),
-        commandLeases: z.array(commandLeaseReportSchema).readonly()
+        commandLeases: z.array(commandLeaseReportSchema).readonly(),
+        specializedTurns: specializedTurnRecoveryReportSchema
     })
     .readonly();
 

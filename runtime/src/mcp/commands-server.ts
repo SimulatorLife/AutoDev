@@ -216,6 +216,18 @@ export interface CommandsServer {
   The command ids this scope exposes, for health and diagnostics.
   */
     readonly commandIds: readonly string[];
+    /**
+    Private in-process gateway capability; not an MCP tool.
+    */
+    readonly hostedRecovery: Pick<
+        DurableCommandTaskStore,
+        | "prepareHostedSubmission"
+        | "rejectHostedSubmission"
+        | "registerHostedSubmission"
+        | "forgetHostedSubmission"
+        | "recoverHostedTask"
+        | "acknowledgeHostedTask"
+    >;
     close(): Promise<void>;
 }
 
@@ -375,6 +387,7 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
                         }, REVOCATION_CHECK_MS);
                         revocationCheck.unref();
                         execution.done = (async () => {
+                            let isCleanupVerified = false;
                             try {
                                 const inputObservation = commandInputObservation(
                                     catalogueRevision,
@@ -463,7 +476,7 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
                                             admittedContext
                                         )
                                 });
-                                const isCleanupVerified = outcome.cleanupVerified;
+                                isCleanupVerified = outcome.cleanupVerified;
                                 const result = outcome.result;
                                 recordCommandInputObservation(commandId, definition.executionClass, result, admittedContext);
                                 if (execution.cancelling) {
@@ -501,7 +514,7 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
                             } catch {
                                 // A lost or revoked task cannot be replayed or left working.
                                 store.interrupt(task.taskId, "Command subscription could not be settled.");
-                                return true;
+                                return isCleanupVerified;
                             } finally {
                                 clearInterval(revocationCheck);
                                 extra.signal.removeEventListener("abort", abortRequest);
@@ -529,6 +542,14 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
     return {
         server,
         commandIds,
+        hostedRecovery: {
+            prepareHostedSubmission: store.prepareHostedSubmission.bind(store),
+            rejectHostedSubmission: store.rejectHostedSubmission.bind(store),
+            registerHostedSubmission: store.registerHostedSubmission.bind(store),
+            forgetHostedSubmission: store.forgetHostedSubmission.bind(store),
+            recoverHostedTask: store.recoverHostedTask.bind(store),
+            acknowledgeHostedTask: store.acknowledgeHostedTask.bind(store)
+        },
         close() {
             if (closing) return closing;
             isClosed = true;
@@ -539,6 +560,7 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
                 execution.controller.abort();
             }
             closing = (async () => {
+                store.rejectPendingHostedSubmissions();
                 await Promise.allSettled(executions.map((execution) => execution.done));
                 // A command that was still running when the backend closed has an
                 // unknown outcome. It is recorded as failed, never as completed.

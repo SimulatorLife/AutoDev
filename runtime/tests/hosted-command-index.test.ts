@@ -1,0 +1,262 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { mkdtempDisposableSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import test from "node:test";
+
+import { DurableCommandTaskStore, observeCurrentOwnerStart } from "../src/mcp/command-task-store.ts";
+import { type DurableHostedCommandEntry, HostedCommandIndex } from "../src/mcp/hosted-command-index.ts";
+
+function intent(key = "a".repeat(64)): DurableHostedCommandEntry {
+    return {
+        key,
+        owner: "external:fixture:session",
+        toolName: "test",
+        taskId: "",
+        submissionId: randomUUID(),
+        createdAt: Date.now() - 20_000,
+        expiresAt: Date.now() - 10_000,
+        status: "creating"
+    };
+}
+
+test("write-ahead submission survives a restart before task acknowledgement and cannot be overwritten", () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "ad-hosted-index-"));
+    const file = path.join(root.path, "index.json");
+    const original = intent();
+    new HostedCommandIndex(file).upsert(original);
+    const recovered = new HostedCommandIndex(file);
+    assert.deepEqual(recovered.read().get(original.key), original);
+    assert.throws(() => recovered.upsert(intent()), /already has a durable recovery record/u);
+    assert.throws(() => recovered.upsert({ ...original, submissionId: randomUUID(), taskId: "foreign", status: "working" }), /identity changed/u);
+    recovered.consume(original.key, "", randomUUID());
+    assert.deepEqual(recovered.read().get(original.key), original);
+    const working = { ...original, taskId: "native-task", status: "working" as const };
+    recovered.upsert(working);
+    assert.deepEqual(new HostedCommandIndex(file).read().get(original.key), working);
+    const result = { content: [{ type: "text", text: "retained result" }] };
+    recovered.settle(working.taskId, result);
+    const settled = new HostedCommandIndex(file);
+    assert.deepEqual(settled.read().get(original.key)?.settledResult, result);
+    settled.consume(original.key, "other-task");
+    assert.equal(settled.read().get(original.key)?.status, "settled");
+    settled.consume(original.key, working.taskId);
+    assert.equal(settled.read().size, 0);
+});
+
+test("corrupt, empty and malformed hosted recovery evidence refuses admission without replacing the evidence", () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "ad-hosted-index-"));
+    const file = path.join(root.path, "index.json");
+    const index = new HostedCommandIndex(file);
+    for (const contents of ["", "{broken", "{}", JSON.stringify([{ ...intent(), submissionId: undefined }])]) {
+        writeFileSync(file, contents, { mode: 0o600 });
+        assert.throws(() => index.upsert(intent()));
+        assert.equal(readFileSync(file, "utf8"), contents);
+    }
+});
+
+test("retention capacity cannot evict an older unresolved hosted submission", () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "ad-hosted-index-"));
+    const index = new HostedCommandIndex(path.join(root.path, "index.json"));
+    const entries = Array.from({ length: 64 }, (_, number) => intent(number.toString(16).padStart(64, "0")));
+    for (const entry of entries) index.upsert(entry);
+    assert.throws(() => index.upsert(intent("f".repeat(64))), /retention capacity reached/u);
+    assert.equal(index.read().size, 64);
+    assert.deepEqual(index.read().get(entries[0]!.key), entries[0]);
+});
+
+test("native recovery reconciles a lost creation acknowledgement and completed result across independent gateway and task store instances", async () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "ad-hosted-native-"));
+    const file = path.join(root.path, "index.json");
+    const taskDirectory = path.join(root.path, "tasks");
+    const original = intent();
+    const submissionId = original.submissionId!;
+    const index = new HostedCommandIndex(file);
+    index.upsert(original);
+    const owner = new DurableCommandTaskStore({ directory: taskDirectory, authorize: () => {} });
+    assert.deepEqual(index.reconcileNative(original, owner), { status: "unavailable" });
+    assert.equal(index.read().get(original.key)?.status, "creating");
+    owner.prepareHostedSubmission(submissionId, "test");
+    owner.registerHostedSubmission("pool:1", submissionId);
+    const native = await owner.createTask({ ttl: 600_000 }, "pool:1", { method: "tools/call", params: { name: "test" } });
+    // Simulate losing the native creation response and restarting the observer.
+    const replacement = new HostedCommandIndex(file);
+    const observer = new DurableCommandTaskStore({ directory: taskDirectory, authorize: () => {} });
+    const active = replacement.reconcileNative(replacement.read().get(original.key)!, observer);
+    assert.equal(active.status, "working");
+    assert.equal(replacement.read().get(original.key)?.taskId, native.taskId);
+    const result = {
+        content: [{ type: "text", text: "only original execution" }],
+        structuredContent: {
+            commandId: "test",
+            status: "succeeded",
+            exitCode: 0,
+            durationMs: 1,
+            stdout: "original",
+            stderr: "",
+            outputTruncated: false,
+            cleanupVerified: true,
+            settledAt: new Date().toISOString()
+        }
+    };
+    await owner.storeTaskResult(native.taskId, "completed", result);
+    const afterRestart = new HostedCommandIndex(file);
+    const recovered = afterRestart.reconcileNative(afterRestart.read().get(original.key)!, observer);
+    assert.equal(recovered.status, "settled");
+    assert.deepEqual(afterRestart.read().get(original.key)?.settledResult, result);
+    assert.equal(afterRestart.read().get(original.key)?.taskId, native.taskId);
+    const record = JSON.parse(readFileSync(path.join(taskDirectory, native.taskId + ".json"), "utf8"));
+    assert.equal(typeof record.resultDeliveredAt, "number");
+});
+
+test("an admitted native task whose owner exited before acknowledgement is recovered as interrupted, never replayed", () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "ad-hosted-native-crash-"));
+    const file = path.join(root.path, "index.json");
+    const taskDirectory = path.join(root.path, "tasks");
+    const original = intent();
+    new HostedCommandIndex(file).upsert(original);
+    const script = path.join(root.path, "backend.ts");
+    const storeModule = path.resolve(import.meta.dirname, "../src/mcp/command-task-store.ts");
+    writeFileSync(
+        script,
+        [
+            `import { DurableCommandTaskStore } from ${JSON.stringify(storeModule)};`,
+            "const store = new DurableCommandTaskStore({ directory: process.argv[2], authorize: () => {} });",
+            "store.prepareHostedSubmission(process.argv[3], 'test');",
+            "store.registerHostedSubmission('pool:1', process.argv[3]);",
+            "await store.createTask({ ttl: 600_000 }, 'pool:1', { method: 'tools/call', params: { name: 'test' } });"
+        ].join("\n")
+    );
+    const child = spawnSync(process.execPath, [script, taskDirectory, original.submissionId!], { encoding: "utf8" });
+    assert.equal(child.status, 0, child.stderr);
+    const index = new HostedCommandIndex(file);
+    const observer = new DurableCommandTaskStore({ directory: taskDirectory, authorize: () => {} });
+    const recovered = index.reconcileNative(index.read().get(original.key)!, observer);
+    assert.equal(recovered.status, "settled");
+    const result = index.read().get(original.key)?.settledResult;
+    assert.equal(result?.isError, true);
+    assert.match(JSON.stringify(result), /unknown.*not replayed/u);
+    assert.equal((result?.structuredContent as { cleanupVerified?: boolean }).cleanupVerified, undefined);
+});
+
+test("live preparation is not confused with admitted execution and only its owner can reject it", () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "ad-hosted-preparation-"));
+    const index = new HostedCommandIndex(path.join(root.path, "index.json"));
+    const directory = path.join(root.path, "tasks");
+    const store = new DurableCommandTaskStore({ directory, authorize: () => {} });
+    const observer = new DurableCommandTaskStore({ directory, authorize: () => {} });
+    const start = observeCurrentOwnerStart();
+    const preparation: DurableHostedCommandEntry = { ...intent(), status: "preparing", preparationOwner: { pid: process.pid, start } };
+    const submissionId = preparation.submissionId!;
+    index.upsert(preparation);
+    assert.deepEqual(index.reconcileNative(preparation, observer), { status: "unavailable" });
+    store.prepareHostedSubmission(submissionId, "test");
+    assert.deepEqual(index.reconcileNative(preparation, observer), { status: "unavailable" });
+    observer.rejectHostedSubmission(submissionId);
+    assert.equal(observer.recoverHostedTask(submissionId, "test")?.admissionPending, true);
+    const creating: DurableHostedCommandEntry = { ...preparation, status: "creating" };
+    index.upsert(creating);
+    assert.deepEqual(index.reconcileNative(creating, observer), { status: "unavailable" });
+    store.registerHostedSubmission("pool:1", submissionId);
+    store.forgetHostedSubmission("pool:1");
+    const outcome = index.reconcileNative(creating, observer);
+    assert.equal(outcome.status, "settled");
+    assert.partialDeepStrictEqual(index.read().get(preparation.key)?.settledResult?.structuredContent, {
+        commandId: "test",
+        status: "startup_failure",
+        cleanupVerified: true,
+        workspaceMayHaveChanged: false
+    });
+    assert.throws(() => store.registerHostedSubmission("pool:2", submissionId), /no owned pending reservation/u);
+});
+
+test("crashes at each pre-admission boundary produce affirmative no-start evidence without replay", () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "ad-hosted-preparation-crash-"));
+    const script = path.join(root.path, "prepare.ts");
+    const storeModule = path.resolve(import.meta.dirname, "../src/mcp/command-task-store.ts");
+    const indexModule = path.resolve(import.meta.dirname, "../src/mcp/hosted-command-index.ts");
+    writeFileSync(
+        script,
+        [
+            `import { DurableCommandTaskStore, observeCurrentOwnerStart } from ${JSON.stringify(storeModule)};`,
+            `import { HostedCommandIndex } from ${JSON.stringify(indexModule)};`,
+            "const [file, directory, raw, phase] = process.argv.slice(2);",
+            "const index = new HostedCommandIndex(file);",
+            "const entry = { ...JSON.parse(raw), status: 'preparing', preparationOwner: { pid: process.pid, start: observeCurrentOwnerStart() } };",
+            "index.upsert(entry);",
+            "if (phase !== 'before-reservation') {",
+            "  const store = new DurableCommandTaskStore({ directory, authorize: () => {} });",
+            "  store.prepareHostedSubmission(entry.submissionId, 'test');",
+            "  if (phase === 'after-forward-authorization') index.upsert({ ...entry, status: 'creating' });",
+            "}",
+            "process.kill(process.pid, 'SIGKILL');"
+        ].join("\n")
+    );
+    for (const phase of ["before-reservation", "after-reservation", "after-forward-authorization"]) {
+        const file = path.join(root.path, phase, "index.json");
+        const taskDirectory = path.join(root.path, phase, "tasks");
+        const original = intent();
+        const child = spawnSync(process.execPath, [script, file, taskDirectory, JSON.stringify(original), phase], { encoding: "utf8" });
+        assert.equal(child.signal, "SIGKILL", child.stderr);
+        const index = new HostedCommandIndex(file);
+        const observer = new DurableCommandTaskStore({ directory: taskDirectory, authorize: () => {} });
+        const outcome = index.reconcileNative(index.read().get(original.key)!, observer);
+        assert.equal(outcome.status, "settled", phase);
+        const recovered = index.read().get(original.key);
+        assert.equal(recovered?.taskId, original.submissionId!.replaceAll("-", ""));
+        assert.partialDeepStrictEqual(recovered?.settledResult?.structuredContent, {
+            commandId: "test",
+            status: "startup_failure",
+            cleanupVerified: true,
+            workspaceMayHaveChanged: false
+        });
+        assert.match(JSON.stringify(recovered?.settledResult), /no command was started/u);
+    }
+});
+
+test("lost cancellation acknowledgement recovers the original verified terminal receipt without replay", async () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "ad-hosted-cancellation-"));
+    const file = path.join(root.path, "index.json");
+    const taskDirectory = path.join(root.path, "tasks");
+    const original = intent();
+    const submissionId = original.submissionId!;
+    const index = new HostedCommandIndex(file);
+    index.upsert(original);
+    const gate = Promise.withResolvers<void>();
+    let cancellations = 0;
+    const owner = new DurableCommandTaskStore({
+        directory: taskDirectory,
+        authorize: () => {},
+        cancel: async () => {
+            cancellations += 1;
+            await gate.promise;
+        }
+    });
+    owner.prepareHostedSubmission(submissionId, "test");
+    owner.registerHostedSubmission("pool:1", submissionId);
+    const task = await owner.createTask({ ttl: 600_000 }, "pool:1", { method: "tools/call", params: { name: "test" } });
+    const cancellation = owner.updateTaskStatus(task.taskId, "cancelled");
+    const observer = new DurableCommandTaskStore({ directory: taskDirectory, authorize: () => {} });
+    const replacement = new HostedCommandIndex(file);
+    assert.equal(replacement.reconcileNative(original, observer).status, "working");
+    assert.equal(observer.recoverHostedTask(submissionId, "test")?.result, undefined);
+    gate.resolve();
+    await cancellation;
+    const terminal = observer.recoverHostedTask(submissionId, "test");
+    assert.equal(terminal?.task.status, "cancelled");
+    assert.partialDeepStrictEqual(terminal?.result?.structuredContent, {
+        commandId: "test",
+        status: "cancelled",
+        cleanupVerified: true,
+        settledAt: terminal?.task.lastUpdatedAt
+    });
+    const recovered = replacement.reconcileNative(replacement.read().get(original.key)!, observer);
+    assert.equal(recovered.status, "settled");
+    const durable = new HostedCommandIndex(file);
+    assert.deepEqual(durable.read().get(original.key)?.settledResult, terminal?.result);
+    assert.equal(durable.reconcileNative(durable.read().get(original.key)!, observer).status, "settled");
+    assert.throws(() => durable.upsert(intent()), /already has a durable recovery record/u);
+    assert.equal(cancellations, 1);
+});

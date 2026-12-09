@@ -58,8 +58,8 @@ function setupCheckout(): {
     readonly configuration: PlaytestGameConfig;
     readonly cleanup: () => void;
 } {
-    const resolvedTempDir = realpathSync(tmpdir());
-    const root = mkdtempSync(path.join(resolvedTempDir, "playtest-mix-shift-"));
+    const resolvedTemporaryDirectory = realpathSync(tmpdir());
+    const root = mkdtempSync(path.join(resolvedTemporaryDirectory, "playtest-mix-shift-"));
     mkdirSync(path.join(root, ".autodev"));
     for (const filename of [
         "playtest.binding.json",

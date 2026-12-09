@@ -119,7 +119,11 @@ test("real supervisor records a closed start gate when IPC disconnects before la
         assert.equal(f.inspect(), undefined);
     } finally {
         if (supervisor.connected) supervisor.disconnect();
-        await exited.catch(() => {});
+        try {
+            await exited;
+        } catch {
+            // The supervisor already exited.
+        }
         held.release();
         f.dispose();
     }

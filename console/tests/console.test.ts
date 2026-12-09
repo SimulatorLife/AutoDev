@@ -3910,7 +3910,9 @@ test("Usage role and provider breakdowns use distinct semantic chart series", ()
         agentLaunches: UNOBSERVED_AGENT_LAUNCHES,
         attemptsByProvider: [{ provider: "codex", count: 5 }],
         attemptsByModel: null,
-        callsByTool: []
+        callsByTool: [],
+        mcpCallsByServer: null,
+        mcpCallsByServerPartial: false
     };
     const markup = renderToStaticMarkup(React.createElement(UsageView, { metrics }));
 
@@ -3994,7 +3996,9 @@ test("Usage values stay readable at large scales and keep unattributed groups ex
                 agentLaunches: UNOBSERVED_AGENT_LAUNCHES,
                 attemptsByProvider: [{ provider: "codex", count: 3419 }],
                 attemptsByModel: null,
-                callsByTool: [{ tool: "", count: 1234 }]
+                callsByTool: [{ tool: "", count: 1234 }],
+                mcpCallsByServer: null,
+                mcpCallsByServerPartial: false
             }
         })
     );
@@ -4421,7 +4425,9 @@ test("UsageView with empty arrays still reports no synthetic counts", () => {
                 agentLaunches: UNOBSERVED_AGENT_LAUNCHES,
                 attemptsByProvider: [],
                 attemptsByModel: [],
-                callsByTool: []
+                callsByTool: [],
+                mcpCallsByServer: null,
+                mcpCallsByServerPartial: false
             }
         })
     );

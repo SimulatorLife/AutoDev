@@ -24,6 +24,7 @@ import { MCP_GRANT_ENV } from "../src/mcp/gateway-client.ts";
 import { resolveMcpCommand } from "../src/mcp/launcher.ts";
 import { verifySessionGrant } from "../src/mcp/session-grant.ts";
 import { buildOpencliRoleTaskSpec, GITHUB_WORKER_ROLE, OpencliRoleTurnRejected } from "../src/providers/opencli-role.ts";
+import { OpencliCommandError } from "../src/providers/opencli-turn.ts";
 import { COOLDOWNS } from "../src/router/cooldown/index.ts";
 import { getRouterStatus, providerState } from "../src/router/http.ts";
 import { QuotaPoll } from "../src/router/quota-poll.ts";
@@ -590,7 +591,14 @@ test("a new session falls through cooling providers to the tier's last healthy o
 });
 
 test("a dispatch plan carries the allocation verdict of the request", () => {
-    const manager = new XacpxSessionManager();
+    const policy = seedTestDiscoveredModels(new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} }));
+    for (const provider of policy.providerIds()) {
+        policy.setProviderAssignment(provider, "subagent", {
+            priority: provider === "codex" ? 1 : "disabled",
+            model: provider === "codex" ? "gpt-6-luna" : null
+        });
+    }
+    const manager = new XacpxSessionManager({ policy });
     const plan = manager.planDispatch({
         sessionId: "acp-worker-allocation",
         role: "worker",
@@ -1384,6 +1392,31 @@ test("XacpxSessionManager executes live ACP turns, enforces read-only permission
     const acpFirstPolicy = seedTestDiscoveredModels(new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} }));
     acpFirstPolicy.setProviderAssignment("opencli-chatgpt", "subagent", { priority: 2, model: null });
     acpFirstPolicy.setProviderAssignment("opencli-gemini", "subagent", { priority: 2, model: null });
+    const admitted: string[] = [];
+    const bindings: Array<{ id: string; existingId?: string }> = [];
+    const released: string[] = [];
+    const registered: string[] = [];
+    acpFirstPolicy.setManagedTurnAdmission({
+        hasEligibleRoleCapacity: async () => true,
+        acquire: async (reservation) => {
+            admitted.push(reservation.id);
+            return null;
+        },
+        bindExecutor: async (id, existingId) => {
+            bindings.push({ id, ...(existingId && { existingId }) });
+            return {
+                id: existingId ?? id,
+                receiptPath: "/fixture/receipt",
+                registerSupervisor: async () => {
+                    registered.push(id);
+                }
+            };
+        },
+        release: async (id, isSettled) => {
+            assert.equal(isSettled, true);
+            released.push(id);
+        }
+    });
     const manager = new XacpxSessionManager({
         policy: acpFirstPolicy,
         eventSink: {
@@ -1391,8 +1424,10 @@ test("XacpxSessionManager executes live ACP turns, enforces read-only permission
                 events.push(event);
             }
         },
-        acpTransportFactory: (launch) => {
+        acpTransportFactory: async (launch, _receipt, _diagnostics, binding) => {
             transportCalls += 1;
+            assert.ok(binding);
+            await binding.registerSupervisor(process.pid);
             launchedPromptMode = launch.isolation.systemPromptInjection;
             return { target: createMockAcpAgent() };
         },
@@ -1430,6 +1465,11 @@ test("XacpxSessionManager executes live ACP turns, enforces read-only permission
     assert.equal(followUpTurn.outputText, "echo:read-file-next");
     assert.equal(transportCalls, 1);
     assert.deepEqual(permissionOutcomes, ["reject", "allow"]);
+    assert.equal(admitted.length, 2);
+    assert.notEqual(admitted[0], admitted[1]);
+    assert.deepEqual(bindings, [{ id: admitted[0] }, { id: admitted[1], existingId: admitted[0] }]);
+    assert.deepEqual(registered, [admitted[0]]);
+    assert.deepEqual(released, admitted);
 
     // Direct github-worker web execution bypasses ACP and /v1/responses.
     acpFirstPolicy.setProviderAssignment("opencli-chatgpt", "subagent", { priority: 1, model: null });
@@ -1450,6 +1490,9 @@ test("XacpxSessionManager executes live ACP turns, enforces read-only permission
     assert.equal(ghResult.outputText, "github pr #42 opened");
     assert.equal(ghResult.conversationId, "github-chat-42");
     assert.equal(opencliCalls.length, 1);
+    assert.equal(admitted.length, 3);
+    assert.equal(bindings.length, 2, "browser turns do not bind ACP supervisors");
+    assert.deepEqual(released, admitted);
 
     // Every turn, on either transport, starts and then completes exactly once,
     // labelled with the session's pinned provider and the turn's own id.
@@ -2183,7 +2226,7 @@ test("managed session reservation survives cancellation until the executor settl
             });
             started.resolve();
             await settle.promise;
-            throw new Error("OpenCLI turn cancelled");
+            throw new OpencliCommandError("OpenCLI turn cancelled", "CANCELLED", null, { settled: true, settlementReason: "cancelled" });
         }
     });
     const request = {
@@ -2273,7 +2316,7 @@ test("generalized ACP allocation confirmation selects model and effort across no
                 .onRequest(AGENT_METHODS.session_set_config_option, async ({ params }) => {
                     applied.push({ configId: params.configId, value: params.value });
                     if (params.configId === "model") currentModel = String(params.value);
-                    if (params.configId === "effort") currentEffort = String(params.value);
+                    else if (params.configId === "effort") currentEffort = String(params.value);
                     return { configOptions: configOptions() };
                 })
                 .onRequest(AGENT_METHODS.session_prompt, async ({ params, client }) => {
@@ -2477,7 +2520,7 @@ test("confirmAcpSessionAllocation decomposes Antigravity compound models and map
                 .onRequest(AGENT_METHODS.session_set_config_option, async ({ params }) => {
                     agConfigSets.push([params.configId, String(params.value)]);
                     if (params.configId === "model") agModel = String(params.value);
-                    if (params.configId === "thought_level") agThought = String(params.value);
+                    else if (params.configId === "thought_level") agThought = String(params.value);
                     return { configOptions: agConfigOptions() };
                 })
                 .onRequest(AGENT_METHODS.session_prompt, async ({ params, client }) => {
@@ -2534,8 +2577,12 @@ test("confirmAcpSessionAllocation decomposes Antigravity compound models and map
         });
     }
     const claudeCandidateModel = claudePolicy.selectSessionCandidate("smart").model;
-    const expectedClaudeAlias = /^claude-(opus|sonnet|haiku)(?:[-@].*)?$/u.exec(claudeCandidateModel)?.[1];
+    const claudeAliasMatch = /^claude-(opus|sonnet|haiku)(.*)$/u.exec(claudeCandidateModel);
+    const expectedClaudeAlias = claudeAliasMatch?.[1];
+    const claudeAliasSuffix = claudeAliasMatch?.[2] ?? "";
     assert.ok(expectedClaudeAlias);
+    // The alias is the whole model, or the head of a versioned or dated spelling.
+    assert.ok(claudeAliasSuffix === "" || claudeAliasSuffix.startsWith("-") || claudeAliasSuffix.startsWith("@"));
     COOLDOWNS.clear("claude");
     let claudeModel = "default";
     const claudeConfigSets: Array<[string, string]> = [];

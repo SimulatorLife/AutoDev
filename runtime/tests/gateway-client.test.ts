@@ -119,7 +119,11 @@ test(
             assert.equal(deleted, 1);
             assert.doesNotMatch(stderr, new RegExp(sentinel, "u"));
         } finally {
-            await client.close().catch(() => {});
+            try {
+                await client.close();
+            } catch {
+                // A client that never connected has nothing to close.
+            }
             const closed = new Promise<void>((resolve) => server.close(() => resolve()));
             server.closeAllConnections();
             await closed;

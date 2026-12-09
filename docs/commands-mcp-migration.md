@@ -1161,6 +1161,10 @@ status because the workspace lease is held. The current real macOS and
 cross-provider regression suites must run after operator-qualified recovery
 and deployment.
 
+### Task recovery in surviving backends (2026-12-08)
+
+A Commands backend can outlive another backend that owns a retained task. Task records now reconcile on authorized lookup and listing as well as at store startup. A dead task owner is not proof of successful command completion or subprocess cleanup: the task reports an interrupted, unknown outcome without replay, and the independent command recovery guard remains responsible for verified settlement and conflict admission. Recovery serializes competing observations using the existing directory lease and re-reads the record after detecting owner death, preserving terminal results published just before exit. A real-process regression starts a sibling while the owner is alive, kills the owner, and verifies lookup, listing, repeat result retrieval, scope isolation and persistence without restarting the sibling. New task records also retain the OS-observed backend start identity when available; task and command-guard recovery now use one process-liveness predicate. A reused PID with a different observed start is not the prior owner. Older records and unavailable process observations remain conservative. A native-host regression models a reused live PID and verifies that only the prior identity is interrupted. Installed gateway/host recovery and native-host PID-reuse qualification remain open.
+
 ### Bounded output settlement and task ownership
 
 **2026-11-27 follow-up (source implemented; live acceptance pending).**

@@ -110,7 +110,7 @@ test("gateway schedules only authorized graph calls using the admitted workspace
     const script = path.join(root, "backend.mjs");
     writeFileSync(
         script,
-        `import { createInterface } from "node:readline";
+        String.raw`import { createInterface } from "node:readline";
 import { readFileSync } from "node:fs";
 createInterface({ input: process.stdin }).on("line", (line) => {
   const request = JSON.parse(line);
@@ -125,7 +125,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         : request.params.name === "get_repository_stats"
           ? { success: true, repository: process.cwd(), stats: { files: Number(readFileSync("files", "utf8")) } }
           : { success: true, results: { total_matches: 1 } }) }] };
-  process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result }) + "\\n");
+  process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result }) + "\n");
 });
 `
     );

@@ -30,7 +30,6 @@ upstreams:
 import { spawn } from "node:child_process";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { once } from "node:events";
-import { mkdirSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { connect as connectUnixSocket } from "node:net";
 import path from "node:path";
@@ -58,7 +57,7 @@ import {
     TaskStatusNotificationSchema
 } from "@modelcontextprotocol/sdk/types.js";
 import { isRecord, type NativeTaskCounts } from "@simulatorlife/autodev-core";
-import { arePathsOverlapping, atomicWriteSync } from "@simulatorlife/autodev-data/files";
+import { arePathsOverlapping } from "@simulatorlife/autodev-data/files";
 import { z } from "zod";
 
 import { autodevRunDirectory } from "../shared/autodev-home.ts";
@@ -67,7 +66,6 @@ import { didVerifyCodeGraphWorkspaceListing, scopedCodeGraphArguments, verifyCod
 import { errorMessage } from "../shared/error-message.ts";
 import { EXECUTION_CONTEXT_META_KEY, type GoalIncarnation, issueDelegationContext, taskGoalAttribution } from "../shared/execution-context.ts";
 import { chatgptConversationDigest, nativeSessionIdentity } from "../shared/native-session-observation.ts";
-import { privateRead } from "../shared/private-service-files.ts";
 import { KEYCHAIN_SECRET_NAMES, readRuntimeSecret } from "../shared/runtime-secrets.ts";
 import {
     MCP_SERVER_COCOINDEX,
@@ -110,8 +108,8 @@ import { appendGoalMutationReceipt, reconcileGoalMutationReceipts } from "./chat
 import { GOAL_CONTINUE_BRIDGE_TOOL, GOAL_CONTINUE_TOOL, GOAL_UI_HTML, GOAL_UI_MIME, GOAL_UI_URI, hasGoalUiResource } from "./chatgpt-goal-ui.ts";
 import {
     AUTOMATIC_READINESS_MAX_AGE_MS,
-    chatgptGoalMutationOutputSchema,
     type ChatgptGoal,
+    chatgptGoalMutationOutputSchema,
     type ChatgptGoalProviderBlocker,
     type ChatgptGoalScope,
     formatCheckScope,
@@ -121,7 +119,9 @@ import type { ChatgptSessionObserver } from "./chatgpt-session-observation.ts";
 import { createCocoIndexDaemonSupervisor } from "./cocoindex-daemon.ts";
 import { observeCommandWorkspaceRevision } from "./command-input-revision.ts";
 import type { CommandScheduler } from "./command-scheduler.ts";
+import { observeCurrentOwnerStart } from "./command-task-store.ts";
 import { type CommandResult, commandResultSchema, type ExcludedInput, isGoalEvidenceCommand } from "./commands-catalogue.ts";
+import type { CommandsServer } from "./commands-server.ts";
 import {
     collectNativeTaskEvidence,
     type GatewayCallObservations,
@@ -132,6 +132,12 @@ import {
     type NativeTaskEvidence,
     type NativeTaskObservation
 } from "./gateway-observations.ts";
+import {
+    type DurableHostedCommandEntry,
+    HOSTED_TERMINAL_RETENTION_MS,
+    HostedCommandIndex,
+    type NativeHostedRecovery
+} from "./hosted-command-index.ts";
 import type * as McpTelemetry from "./mcp-telemetry.ts";
 import type { McpToolCallCorrelation, ToolCallOutcome } from "./mcp-telemetry.ts";
 import { createRemoteMcpTransport, publicRemoteMcpMessage, remoteTransportErrorMessage } from "./remote-transport.ts";
@@ -185,28 +191,7 @@ The `_meta` key of a hosted receipt for a command still running.
 */
 const HOSTED_COMMAND_META_KEY = "autodev/hosted-command";
 const MAX_TASK_STATUS_MESSAGE = 1200;
-const HOSTED_TERMINAL_RETENTION_MS = 15 * 60_000;
-const HOSTED_INDEX_MAX_ENTRIES = 64;
-const HOSTED_INDEX_MAX_BYTES = 128 * 1024 * 1024;
 const HOSTED_CANCEL_TIMEOUT_MS = 35_000;
-
-const hostedGoalAdmissionSchema = z.strictObject({
-    goalId: z.string().uuid(),
-    scopeDigest: z.string().regex(/^[0-9a-f]{64}$/u)
-});
-type HostedGoalAdmission = z.infer<typeof hostedGoalAdmissionSchema>;
-
-interface DurableHostedCommandEntry {
-    readonly key: string;
-    readonly owner: string;
-    readonly toolName: string;
-    readonly taskId: string;
-    readonly createdAt: number;
-    readonly expiresAt: number;
-    readonly status: "working" | "settled" | "cancelled";
-    readonly goalAdmission?: HostedGoalAdmission;
-    readonly settledResult?: JsonRecord;
-}
 
 function canonicalJsonValue(value: unknown): unknown {
     if (Array.isArray(value)) return value.map(canonicalJsonValue);
@@ -855,6 +840,7 @@ interface PendingRpc {
     readonly method: string;
     readonly progressToken?: ProgressToken;
     readonly createsTask: boolean;
+    readonly hostedSubmissionId?: string;
     readonly taskId?: string;
     readonly taskPin?: TaskPin;
     readonly taskInvocation?: GatewayInvocation;
@@ -874,6 +860,7 @@ interface LiveBackend {
   Only the trusted Commands frontend can supply an approved deadline.
   */
     commandTimeoutMs?(tool: string): number | undefined;
+    readonly hostedRecovery?: CommandsServer["hostedRecovery"];
     send(message: JsonRecord): void;
     setProtocolVersion?(version: string): void;
     close(): Promise<void>;
@@ -902,6 +889,39 @@ interface TaskPin {
     statusMessage?: string;
     // Null means execution or retention is not yet known to have ended.
     expiresAt: number | null;
+}
+
+interface HostedCommandRequest {
+    readonly backend: LiveBackend;
+    readonly toolName: string;
+    readonly parameters: JsonRecord;
+    readonly id: JsonRpcId;
+    readonly sessionId: string | null;
+    readonly owner: string;
+    readonly signal: AbortSignal | undefined;
+    readonly invocation: GatewayInvocation;
+    readonly goalCommand?: GoalCommandObservation;
+    readonly changeCapture?: PendingChangeAttribution | null;
+}
+
+type HostedCommandCreationOutcome =
+    { readonly kind: "reply"; readonly response: JsonRecord } | { readonly kind: "created"; readonly taskId: string; readonly pin: TaskPin };
+
+function hostedSettledResponse(id: JsonRpcId, result: JsonRecord, taskId: string, createdAt: number): JsonRecord {
+    const meta = isRecord(result._meta) ? result._meta : {};
+    const structured =
+        isRecord(result.structuredContent) && commandResultSchema.safeParse(result.structuredContent).success
+            ? { ...result.structuredContent, executionId: taskId }
+            : result.structuredContent;
+    return {
+        jsonrpc: "2.0",
+        id,
+        result: {
+            ...result,
+            ...(structured !== undefined && { structuredContent: structured }),
+            _meta: { ...meta, ...hostedCommandMeta({ status: "settled", taskId, createdAt }, { elapsedMs: Math.max(0, Date.now() - createdAt) }) }
+        }
+    };
 }
 
 interface LogicalSession {
@@ -1054,12 +1074,7 @@ class PooledBackendController {
   arguments, to the task that serves them.
   */
     private readonly hostedCommandTasks = new Map<string, string>();
-    private readonly hostedCommandCreations = new Map<
-        string,
-        Promise<
-            { readonly kind: "reply"; readonly response: JsonRecord } | { readonly kind: "created"; readonly taskId: string; readonly pin: TaskPin }
-        >
-    >();
+    private readonly hostedCommandCreations = new Map<string, Promise<HostedCommandCreationOutcome>>();
     private readonly ensureCodeGraphWorkspace: ((workspace: string) => void) | undefined;
     private readonly acquireCodeGraphReadLease: ChatgptBackendPoolOptions["acquireCodeGraphReadLease"];
     private readonly ensureCocoIndexDaemon: (() => Promise<void>) | undefined;
@@ -1139,104 +1154,11 @@ class PooledBackendController {
         }
     }
 
-    private hostedIndexFile(): string | null {
+    private hostedIndex(): HostedCommandIndex | null {
         if (this.spec.kind !== "stdio" || this.spec.server !== MCP_SERVER_COMMANDS) return null;
-        try {
-            const directory = path.join(autodevRunDirectory(this.gatewayEnv), "hosted-command-index");
-            mkdirSync(directory, { recursive: true, mode: 0o700 });
-            const scopeHash = createHash("sha256").update(this.name).digest("hex").slice(0, 24);
-            return path.join(directory, `${scopeHash}.json`);
-        } catch {
-            return null;
-        }
-    }
-
-    private readHostedIndex(): Map<string, DurableHostedCommandEntry> {
-        const result = new Map<string, DurableHostedCommandEntry>();
-        const file = this.hostedIndexFile();
-        if (!file) return result;
-        try {
-            const raw = privateRead(file, HOSTED_INDEX_MAX_BYTES);
-            if (!raw) return result;
-            const parsed = JSON.parse(raw) as unknown;
-            if (!Array.isArray(parsed)) return result;
-            const now = Date.now();
-            for (const entry of parsed) {
-                if (
-                    isRecord(entry) &&
-                    typeof entry.key === "string" &&
-                    typeof entry.owner === "string" &&
-                    typeof entry.toolName === "string" &&
-                    typeof entry.taskId === "string" &&
-                    typeof entry.createdAt === "number" &&
-                    typeof entry.expiresAt === "number" &&
-                    (entry.status === "working" || entry.status === "settled" || entry.status === "cancelled") &&
-                    entry.expiresAt > now
-                ) {
-                    const goalAdmission = hostedGoalAdmissionSchema.safeParse(entry.goalAdmission);
-                    result.set(entry.key, {
-                        key: entry.key,
-                        owner: entry.owner,
-                        toolName: entry.toolName,
-                        taskId: entry.taskId,
-                        createdAt: entry.createdAt,
-                        expiresAt: entry.expiresAt,
-                        status: entry.status,
-                        ...(goalAdmission.success && { goalAdmission: goalAdmission.data }),
-                        ...(isRecord(entry.settledResult) && { settledResult: entry.settledResult })
-                    });
-                }
-            }
-        } catch {
-            // Missing or unreadable index degrades cleanly to in-memory state.
-        }
-        return result;
-    }
-
-    private writeHostedIndex(entries: Map<string, DurableHostedCommandEntry>): void {
-        const file = this.hostedIndexFile();
-        if (!file) return;
-        try {
-            const now = Date.now();
-            const live = [...entries.values()]
-                .filter((entry) => entry.expiresAt > now)
-                .sort((a, b) => b.createdAt - a.createdAt)
-                .slice(0, HOSTED_INDEX_MAX_ENTRIES);
-            atomicWriteSync(file, JSON.stringify(live), { mode: 0o600 });
-        } catch {
-            // Best-effort durable index write.
-        }
-    }
-
-    private upsertHostedIndexEntry(entry: DurableHostedCommandEntry): void {
-        const entries = this.readHostedIndex();
-        entries.set(entry.key, entry);
-        this.writeHostedIndex(entries);
-    }
-
-    private deleteHostedIndexKey(key: string): void {
-        const entries = this.readHostedIndex();
-        if (!entries.delete(key)) return;
-        this.writeHostedIndex(entries);
-    }
-
-    private settleHostedIndexForTask(taskId: string, settledResult: JsonRecord): void {
-        const entries = this.readHostedIndex();
-        let isChanged = false;
-        for (const [key, entry] of entries) {
-            if (entry.taskId !== taskId || entry.status !== "working") {
-                continue;
-            }
-
-            entries.set(key, {
-                ...entry,
-                status: "settled",
-                expiresAt: Date.now() + HOSTED_TERMINAL_RETENTION_MS,
-                settledResult
-            });
-            isChanged = true;
-        }
-        if (isChanged) this.writeHostedIndex(entries);
+        const directory = path.join(autodevRunDirectory(this.gatewayEnv), "hosted-command-index");
+        const scopeHash = createHash("sha256").update(this.name).digest("hex").slice(0, 24);
+        return new HostedCommandIndex(path.join(directory, `${scopeHash}.json`));
     }
 
     private abortTaskChangeCapture(pin: TaskPin): void {
@@ -1334,7 +1256,8 @@ class PooledBackendController {
                     .then(async (reply) => {
                         await pin.changeCaptureSettlement;
                         if (isHosted && isRecord(reply.result)) {
-                            this.settleHostedIndexForTask(task.taskId, reply.result);
+                            const index = this.hostedIndex();
+                            if (index) this.persistHostedResult(index, backend, task.taskId, reply.result);
                         }
                     })
                     .catch(() => {});
@@ -1382,6 +1305,13 @@ class PooledBackendController {
 
     private taskErrorReply(pending: PendingRpc, message: JsonRecord): JsonRecord {
         const error = isRecord(message.error) ? message.error : null;
+        if (pending.hostedSubmissionId) {
+            try {
+                pending.backend.hostedRecovery?.forgetHostedSubmission(pending.internalId);
+            } catch {
+                // A failed durable write cannot establish non-admission.
+            }
+        }
         if (pending.method.startsWith("tasks/")) {
             const outcome = error?.code === -32_601 ? "unavailable" : "unknown";
             const tool = pending.taskPin?.invocation.tool ?? "validation";
@@ -1404,7 +1334,7 @@ class PooledBackendController {
     private createTaskReply(pending: PendingRpc, message: JsonRecord): JsonRecord {
         const parsed = CreateTaskResultSchema.safeParse(message.result);
         if (!parsed.success) {
-            this.uncertainTaskBackend = pending.backend;
+            if (!pending.hostedSubmissionId) this.uncertainTaskBackend = pending.backend;
             return this.unavailableTaskReply(pending);
         }
         const task = parsed.data.task;
@@ -1419,7 +1349,8 @@ class PooledBackendController {
             !Number.isFinite(createdAt) ||
             !Number.isFinite(updatedAt) ||
             updatedAt < createdAt ||
-            this.taskPins.has(task.taskId)
+            this.taskPins.has(task.taskId) ||
+            (pending.hostedSubmissionId !== undefined && task.taskId !== pending.hostedSubmissionId.replaceAll("-", ""))
         ) {
             this.uncertainTaskBackend = pending.backend;
             return this.unavailableTaskReply(pending);
@@ -1687,7 +1618,7 @@ class PooledBackendController {
     private cancelPending(entry: PendingRpc): void {
         if (this.pending.get(entry.internalId) !== entry) return;
         entry.cancelled = true;
-        if (entry.createsTask) this.uncertainTaskBackend = entry.backend;
+        if (entry.createsTask && !entry.hostedSubmissionId) this.uncertainTaskBackend = entry.backend;
         this.removePending(entry);
         entry.backend.send({
             jsonrpc: "2.0",
@@ -1805,7 +1736,8 @@ class PooledBackendController {
         client: InMemoryTransport,
         closeServer: () => Promise<void>,
         failureMessage: string,
-        commandTimeoutMs?: (tool: string) => number | undefined
+        commandTimeoutMs?: (tool: string) => number | undefined,
+        hostedRecovery?: CommandsServer["hostedRecovery"]
     ): Promise<LiveBackend> {
         let closing: Promise<void> | undefined;
         const close = (): Promise<void> => {
@@ -1832,6 +1764,7 @@ class PooledBackendController {
         };
         const live: LiveBackend = {
             ...(commandTimeoutMs && { commandTimeoutMs }),
+            ...(hostedRecovery && { hostedRecovery }),
             send: (message) => {
                 if (closing) return;
                 void sendToClient(message);
@@ -2001,7 +1934,8 @@ class PooledBackendController {
                 client,
                 () => running.close(),
                 "Commands transport closed",
-                (tool) => (registered.has(tool) ? resolved.catalogue.commands[tool]?.timeoutMs : undefined)
+                (tool) => (registered.has(tool) ? resolved.catalogue.commands[tool]?.timeoutMs : undefined),
+                running.server.hostedRecovery
             );
         }
         const child = spawn(this.spec.command, this.spec.args, {
@@ -2081,18 +2015,161 @@ class PooledBackendController {
   the owner for the next identical call. Only an explicit cancellation of the
   call cancels the task (`handleCancellation`).
   */
-    private async hostedCommandCall(
-        backend: LiveBackend,
-        toolName: string,
-        parameters: JsonRecord,
-        id: JsonRpcId,
-        sessionId: string | null,
-        owner: string,
-        signal: AbortSignal | undefined,
-        invocation: GatewayInvocation,
-        goalCommand?: GoalCommandObservation,
-        changeCapture?: PendingChangeAttribution | null
-    ): Promise<JsonRecord> {
+    private persistHostedResult(index: HostedCommandIndex, backend: LiveBackend, taskId: string, result: JsonRecord): void {
+        index.settle(taskId, result);
+        const entry = index
+            .read()
+            .values()
+            .find((record) => record.taskId === taskId && record.status === "settled");
+        if (entry?.submissionId) backend.hostedRecovery?.acknowledgeHostedTask(entry.submissionId, entry.toolName);
+    }
+
+    private rejoinHostedCommand(index: HostedCommandIndex, persisted: DurableHostedCommandEntry, request: HostedCommandRequest): JsonRecord {
+        const { backend, toolName, id, goalCommand, signal } = request;
+        let recovered = persisted;
+        if (["preparing", "creating", "working"].includes(persisted.status)) {
+            if (!backend.hostedRecovery) return errorResponse(id, "Hosted native recovery is unavailable.", -32_603);
+            const outcome = index.reconcileNative(persisted, backend.hostedRecovery);
+            if (outcome.status === "unavailable") {
+                return errorResponse(
+                    id,
+                    "Prior command submission has no verified native task receipt; its outcome is unknown. It was not replayed.",
+                    -32_603
+                );
+            }
+            recovered = outcome.entry;
+            if (outcome.status === "working") {
+                const deadlineMs = backend.commandTimeoutMs?.(toolName);
+                return {
+                    jsonrpc: "2.0",
+                    id,
+                    result: hostedCommandRunningResult(
+                        toolName,
+                        { status: "working", taskId: recovered.taskId, createdAt: recovered.createdAt },
+                        {
+                            elapsedMs: Math.max(0, Date.now() - recovered.createdAt),
+                            ...(outcome.task.statusMessage !== undefined && { phase: outcome.task.statusMessage.slice(0, MAX_TASK_STATUS_MESSAGE) }),
+                            ...(deadlineMs !== undefined && { deadlineMs })
+                        }
+                    )
+                };
+            }
+        }
+        if (recovered.status !== "settled" || !recovered.settledResult) {
+            return errorResponse(id, "Prior command recovery state is unavailable.", -32_603);
+        }
+        if (goalCommand?.isGoalWorkspaceRoot) {
+            this.reconcileHostedGoalCommands(goalCommand.scope, goalCommand.attempt.expectedGoalId);
+        }
+        if (recovered.submissionId) backend.hostedRecovery?.acknowledgeHostedTask(recovered.submissionId, toolName);
+        if (signal?.aborted) return errorResponse(id, EXTERNAL_MCP_REQUEST_CANCELLED_MESSAGE);
+        index.consume(recovered.key, recovered.taskId);
+        return hostedSettledResponse(id, recovered.settledResult, recovered.taskId, recovered.createdAt);
+    }
+
+    private prepareHostedCommand(
+        index: HostedCommandIndex,
+        key: string,
+        request: HostedCommandRequest,
+        deadlineMs: number
+    ): DurableHostedCommandEntry {
+        const { backend, toolName, owner, goalCommand } = request;
+        const recovery = backend.hostedRecovery;
+        if (!recovery) throw new Error("Hosted native admission identity unavailable.");
+        const submissionId = randomUUID();
+        const createdAt = Date.now();
+        const preparation: DurableHostedCommandEntry = {
+            key,
+            owner,
+            toolName,
+            taskId: "",
+            submissionId,
+            createdAt,
+            expiresAt: createdAt + deadlineMs + HOSTED_TERMINAL_RETENTION_MS,
+            status: "preparing",
+            preparationOwner: { pid: process.pid, start: observeCurrentOwnerStart() },
+            ...(goalCommand?.isGoalWorkspaceRoot &&
+                isGoalEvidenceCommand(toolName) && {
+                    goalAdmission: {
+                        goalId: goalCommand.attempt.expectedGoalId,
+                        scopeDigest: goalBindingDigests(goalCommand.scope).scope
+                    }
+                })
+        };
+        index.upsert(preparation);
+        const intent: DurableHostedCommandEntry = { ...preparation, status: "creating" };
+        try {
+            recovery.prepareHostedSubmission(submissionId, toolName);
+            index.upsert(intent);
+        } catch (error) {
+            // No native request has been sent. Preserve an explicit
+            // non-admission receipt even when preparation failed.
+            recovery.rejectHostedSubmission(submissionId);
+            const retained = index.read().get(key);
+            if (retained?.status === "preparing") {
+                index.settlePreparation(preparation);
+                recovery.acknowledgeHostedTask(submissionId, toolName);
+            }
+            throw error;
+        }
+        return intent;
+    }
+
+    private async createHostedCommandTask(
+        index: HostedCommandIndex,
+        key: string,
+        request: HostedCommandRequest
+    ): Promise<HostedCommandCreationOutcome> {
+        const { backend, toolName, parameters, id, sessionId, owner, invocation, goalCommand, changeCapture } = request;
+        // No native dispatch may occur before durable preparation and authorization.
+        if (!this.canCreateTask()) return { kind: "reply", response: errorResponse(id, "Backend task retention capacity unavailable") };
+        if (!backend.hostedRecovery) return { kind: "reply", response: errorResponse(id, "Hosted native admission identity unavailable.", -32_603) };
+        const deadlineMs = backend.commandTimeoutMs?.(toolName) ?? 900_000;
+        const intent = this.prepareHostedCommand(index, key, request, deadlineMs);
+        const created = await this.sendRawRequest(
+            backend,
+            TOOL_CALL_METHOD,
+            { ...parameters, task: {} },
+            id,
+            sessionId,
+            this.toolCallTimeoutMs,
+            owner,
+            undefined,
+            undefined,
+            invocation,
+            goalCommand,
+            changeCapture ?? undefined,
+            intent.submissionId
+        );
+        const receipt = CreateTaskResultSchema.safeParse(created.result);
+        if (!receipt.success) {
+            // A validated invalid-arguments response is a pre-admission rejection.
+            // Retain all ambiguous acknowledgements until independently reconciled.
+            if (isRecord(created.error) && created.error.code === -32_602) {
+                const rejected = index.reconcileNative(intent, backend.hostedRecovery);
+                if (rejected.status === "settled") index.consume(key, rejected.entry.taskId);
+            }
+            return { kind: "reply", response: created };
+        }
+        const taskId = receipt.data.task.taskId;
+        if (taskId !== intent.submissionId?.replaceAll("-", "")) throw new Error("Hosted native task identity did not match submission.");
+        const pin = this.taskPins.get(taskId);
+        if (!pin) return { kind: "reply", response: errorResponse(id, "Backend task creation unavailable", -32_603) };
+        index.upsert({
+            ...intent,
+            taskId,
+            createdAt: pin.createdAt,
+            expiresAt: pin.createdAt + deadlineMs + HOSTED_TERMINAL_RETENTION_MS,
+            status: "working"
+        });
+        this.hostedCommandTasks.set(key, taskId);
+        return { kind: "created", taskId, pin };
+    }
+
+    private async hostedCommandCall(request: HostedCommandRequest): Promise<JsonRecord> {
+        const { backend, toolName, parameters, id, owner, changeCapture } = request;
+        const index = this.hostedIndex();
+        if (!index) throw new Error("Hosted command recovery index is unavailable.");
         const startedAt = performance.now();
         const key = hostedCommandRejoinKey(owner, toolName, parameters.arguments);
         const discardRejoinCapture = () => {
@@ -2101,127 +2178,50 @@ class PooledBackendController {
             abortChangeAttributionCapture(changeCapture);
         };
         this.pruneTaskPins();
-        let taskId = this.hostedCommandTasks.get(key);
-        let pin = taskId === undefined ? undefined : this.taskPins.get(taskId);
-        if (taskId === undefined || !pin || pin.backend !== backend || pin.owner !== owner || pin.status === "cancelled") {
-            this.hostedCommandTasks.delete(key);
-            // Before launching a fresh run, check the durable hosted-command index
-            // for an uncollected terminal result or a restart-interrupted run from
-            // this exact owner, so reconnects and restarts never silently duplicate work.
-            const persisted = this.readHostedIndex().get(key);
-            if (persisted && persisted.owner === owner && persisted.toolName === toolName) {
-                discardRejoinCapture();
-                if (goalCommand?.isGoalWorkspaceRoot && persisted.status === "settled") {
-                    this.reconcileHostedGoalCommands(goalCommand.scope, goalCommand.attempt.expectedGoalId);
-                }
-                this.deleteHostedIndexKey(key);
-                if (persisted.status === "settled" && persisted.settledResult) {
-                    const meta = isRecord(persisted.settledResult._meta) ? persisted.settledResult._meta : {};
-                    return {
-                        jsonrpc: "2.0",
-                        id,
-                        result: {
-                            ...persisted.settledResult,
-                            _meta: {
-                                ...meta,
-                                ...hostedCommandMeta(
-                                    { status: "settled", taskId: persisted.taskId, createdAt: persisted.createdAt },
-                                    { elapsedMs: Math.max(0, Date.now() - persisted.createdAt) }
-                                )
-                            }
-                        }
-                    };
-                }
-                if (persisted.status === "working") {
-                    const elapsedMs = Math.max(0, Date.now() - persisted.createdAt);
-                    const interruptedText =
-                        `Command task ${persisted.taskId} for commands__${toolName} was interrupted when the backend or gateway restarted; ` +
-                        "its outcome is unknown and the command was not automatically replayed. Call commands__" +
-                        toolName +
-                        " again to start a fresh run.";
-                    const interruptedOutcome: CommandResult = {
-                        commandId: toolName,
-                        status: "infrastructure_error",
-                        exitCode: null,
-                        durationMs: elapsedMs,
-                        stdout: "",
-                        stderr: interruptedText,
-                        outputTruncated: false,
-                        executionId: persisted.taskId
-                    };
-                    return {
-                        jsonrpc: "2.0",
-                        id,
-                        result: {
-                            isError: true,
-                            content: [{ type: "text", text: JSON.stringify(interruptedOutcome) }],
-                            structuredContent: interruptedOutcome,
-                            _meta: hostedCommandMeta({ status: "settled", taskId: persisted.taskId, createdAt: persisted.createdAt }, { elapsedMs })
-                        }
-                    };
-                }
-            }
-            // Single-flight task creation so concurrent identical hosted calls join
-            // the same native task rather than racing and duplicating execution.
-            let pendingCreation = this.hostedCommandCreations.get(key);
-            if (pendingCreation) {
-                discardRejoinCapture();
-            } else {
-                pendingCreation = (async (): Promise<
-                    | { readonly kind: "reply"; readonly response: JsonRecord }
-                    | { readonly kind: "created"; readonly taskId: string; readonly pin: TaskPin }
-                > => {
-                    const created = await this.sendRawRequest(
-                        backend,
-                        TOOL_CALL_METHOD,
-                        { ...parameters, task: {} },
-                        id,
-                        sessionId,
-                        this.toolCallTimeoutMs,
-                        owner,
-                        undefined,
-                        undefined,
-                        invocation,
-                        goalCommand,
-                        changeCapture ?? undefined
-                    );
-                    const receipt = CreateTaskResultSchema.safeParse(created.result);
-                    if (!receipt.success) return { kind: "reply", response: created };
-                    const newTaskId = receipt.data.task.taskId;
-                    const newPin = this.taskPins.get(newTaskId);
-                    if (!newPin) return { kind: "reply", response: errorResponse(id, "Backend task creation unavailable", -32_603) };
-                    this.hostedCommandTasks.set(key, newTaskId);
-                    const deadlineMs = backend.commandTimeoutMs?.(toolName) ?? 900_000;
-                    this.upsertHostedIndexEntry({
-                        key,
-                        owner,
-                        toolName,
-                        taskId: newTaskId,
-                        createdAt: newPin.createdAt,
-                        expiresAt: newPin.createdAt + deadlineMs + HOSTED_TERMINAL_RETENTION_MS,
-                        status: "working",
-                        ...(goalCommand?.isGoalWorkspaceRoot &&
-                            isGoalEvidenceCommand(toolName) && {
-                                goalAdmission: {
-                                    goalId: goalCommand.attempt.expectedGoalId,
-                                    scopeDigest: goalBindingDigests(goalCommand.scope).scope
-                                }
-                            })
-                    });
-                    return { kind: "created", taskId: newTaskId, pin: newPin };
-                })().finally(() => {
-                    this.hostedCommandCreations.delete(key);
-                });
-                this.hostedCommandCreations.set(key, pendingCreation);
-            }
-            const createdOutcome = await pendingCreation;
-            if (createdOutcome.kind === "reply") return createdOutcome.response;
-            taskId = createdOutcome.taskId;
-            pin = createdOutcome.pin;
-        } else {
+        const taskId = this.hostedCommandTasks.get(key);
+        const pin = taskId === undefined ? undefined : this.taskPins.get(taskId);
+        if (taskId && pin?.backend === backend && pin.owner === owner && pin.status !== "cancelled") {
             discardRejoinCapture();
+            return this.waitHostedCommand(index, key, request, { taskId, pin, startedAt });
         }
-        if (!taskId || !pin) return errorResponse(id, "Backend task creation unavailable", -32_603);
+        this.hostedCommandTasks.delete(key);
+        // Concurrent callers join creation even while its write-ahead record exists.
+        let creation = this.hostedCommandCreations.get(key);
+        if (creation) {
+            discardRejoinCapture();
+        } else {
+            const persisted = index.read().get(key);
+            if (persisted) {
+                discardRejoinCapture();
+                if (persisted.owner !== owner || persisted.toolName !== toolName)
+                    return errorResponse(id, "Hosted command recovery identity mismatch.", -32_603);
+                return this.rejoinHostedCommand(index, persisted, request);
+            }
+            creation = this.createHostedCommandTask(index, key, request);
+            this.hostedCommandCreations.set(key, creation);
+        }
+        let outcome: HostedCommandCreationOutcome;
+        try {
+            outcome = await creation;
+        } finally {
+            if (this.hostedCommandCreations.get(key) === creation) this.hostedCommandCreations.delete(key);
+        }
+        if (outcome.kind === "reply") return outcome.response;
+        return this.waitHostedCommand(index, key, request, { taskId: outcome.taskId, pin: outcome.pin, startedAt });
+    }
+
+    private async waitHostedCommand(
+        index: HostedCommandIndex,
+        key: string,
+        request: HostedCommandRequest,
+        run: {
+            readonly taskId: string;
+            readonly pin: TaskPin;
+            readonly startedAt: number;
+        }
+    ): Promise<JsonRecord> {
+        const { backend, toolName, id, sessionId, owner, signal } = request;
+        const { taskId, pin, startedAt } = run;
         const budget = new AbortController();
         const remainingMs = this.hostedResponseBudgetMs - (performance.now() - startedAt);
         const timer = setTimeout(() => budget.abort(), Math.max(0, remainingMs));
@@ -2239,7 +2239,6 @@ class PooledBackendController {
                 waitSignal,
                 pin
             );
-            const elapsedMs = Date.now() - pin.createdAt;
             if (budget.signal.aborted && !signal?.aborted) {
                 const deadlineMs = backend.commandTimeoutMs?.(toolName);
                 return {
@@ -2249,7 +2248,7 @@ class PooledBackendController {
                         toolName,
                         { status: "working", taskId, createdAt: pin.createdAt },
                         {
-                            elapsedMs,
+                            elapsedMs: Date.now() - pin.createdAt,
                             ...(pin.statusMessage !== undefined && { phase: pin.statusMessage }),
                             ...(deadlineMs !== undefined && { deadlineMs })
                         }
@@ -2258,23 +2257,12 @@ class PooledBackendController {
             }
             if (signal?.aborted || !isRecord(reply.result)) return reply;
             await pin.changeCaptureSettlement;
-            // A result the caller is no longer there to receive stays with the
-            // task for the next identical call.
+            // Persist settlement before consuming the delivery mapping.
+            this.persistHostedResult(index, backend, taskId, reply.result);
+            if (signal?.aborted) return reply;
             this.hostedCommandTasks.delete(key);
-            this.deleteHostedIndexKey(key);
-            const meta = isRecord(reply.result._meta) ? reply.result._meta : {};
-            const structured =
-                isRecord(reply.result.structuredContent) && commandResultSchema.safeParse(reply.result.structuredContent).success
-                    ? { ...reply.result.structuredContent, executionId: taskId }
-                    : reply.result.structuredContent;
-            return {
-                ...reply,
-                result: {
-                    ...reply.result,
-                    ...(structured !== undefined && { structuredContent: structured }),
-                    _meta: { ...meta, ...hostedCommandMeta({ status: "settled", taskId, createdAt: pin.createdAt }, { elapsedMs }) }
-                }
-            };
+            index.consume(key, taskId);
+            return hostedSettledResponse(id, reply.result, taskId, pin.createdAt);
         } finally {
             clearTimeout(timer);
         }
@@ -2292,7 +2280,8 @@ class PooledBackendController {
         expectedTaskPin?: TaskPin,
         taskInvocation?: GatewayInvocation,
         goalCommand?: GoalCommandObservation,
-        changeCapture?: PendingChangeAttribution
+        changeCapture?: PendingChangeAttribution,
+        hostedSubmissionId?: string
     ): Promise<JsonRecord> {
         if (signal?.aborted) return Promise.resolve(errorResponse(clientId, EXTERNAL_MCP_REQUEST_CANCELLED_MESSAGE));
         const createsTask = method === TOOL_CALL_METHOD && isRecord(parameters) && parameters.task !== undefined;
@@ -2311,6 +2300,10 @@ class PooledBackendController {
                 return Promise.resolve(errorResponse(clientId, TASK_NOT_FOUND_MESSAGE));
         }
         const internalId = `pool:${++this.nextInternalId}`;
+        if (hostedSubmissionId !== undefined) {
+            if (!createsTask || !backend.hostedRecovery) throw new Error("Hosted native submission registration unavailable.");
+            backend.hostedRecovery.registerHostedSubmission(internalId, hostedSubmissionId);
+        }
         const meta = isRecord(parameters) && isRecord(parameters._meta) ? parameters._meta : null;
         const progressToken = ProgressTokenSchema.safeParse(meta?.progressToken);
         const forwardedParameters =
@@ -2320,7 +2313,7 @@ class PooledBackendController {
                 const entry = this.pending.get(internalId);
                 if (!entry) return;
                 this.removePending(entry);
-                if (entry.createsTask) this.uncertainTaskBackend = backend;
+                if (entry.createsTask && !entry.hostedSubmissionId) this.uncertainTaskBackend = backend;
                 if (!entry.cancelled) {
                     backend.send({
                         jsonrpc: "2.0",
@@ -2353,6 +2346,7 @@ class PooledBackendController {
                 sessionId,
                 method,
                 createsTask,
+                ...(hostedSubmissionId !== undefined && { hostedSubmissionId }),
                 ...(taskId !== undefined && { taskId }),
                 ...(taskPin !== undefined && { taskPin }),
                 ...(createsTask && taskInvocation && { taskInvocation }),
@@ -2612,38 +2606,51 @@ class PooledBackendController {
     receipt. Admission is immutable: no historical or foreign run can earn
     credit merely because a new goal asks for its result.
     */
-    reconcileHostedGoalCommands(scope: ChatgptGoalScope, goalId: string): void {
-        if (!this.goals) return;
+    reconcileHostedGoalCommands(scope: ChatgptGoalScope, goalId: string, recovery?: NativeHostedRecovery): boolean {
+        if (!this.goals) return false;
         const owner = `external:${scope.conversationKey}:${scope.session}`;
         const scopeDigest = goalBindingDigests(scope).scope;
-        for (const entry of this.readHostedIndex().values()) {
-            if (
-                entry.owner !== owner ||
-                entry.goalAdmission?.goalId !== goalId ||
-                entry.goalAdmission.scopeDigest !== scopeDigest ||
-                entry.status !== "settled" ||
-                !entry.settledResult
-            )
-                continue;
-            const result = entry.settledResult;
+        const index = this.hostedIndex();
+        if (!index) return false;
+        let isUnresolved = false;
+        for (const entry of index.read().values()) {
+            if (entry.owner !== owner || entry.goalAdmission?.goalId !== goalId || entry.goalAdmission.scopeDigest !== scopeDigest) continue;
+            let recovered = entry;
+            if (entry.status !== "settled") {
+                const outcome = recovery && index.reconcileNative(entry, recovery);
+                if (!outcome || outcome.status !== "settled") {
+                    isUnresolved = true;
+                    continue;
+                }
+                recovered = outcome.entry;
+            }
+            if (!recovered.settledResult) continue;
+            const result = recovered.settledResult;
             const command = commandResultSchema.safeParse(result.structuredContent);
-            if (!command.success || command.data.commandId !== entry.toolName || !command.data.settledAt) continue;
+            if (!command.success || command.data.commandId !== recovered.toolName) continue;
+            // An interrupted native receipt can explain a pending check, but
+            // cannot establish a fresh pass without a verified settlement time.
+            if (!command.data.settledAt && command.data.status === "succeeded") {
+                isUnresolved = true;
+                continue;
+            }
             recordGoalCommandResult(
                 this.goals,
-                entry.toolName,
+                recovered.toolName,
                 observeRun(
                     {
                         scope,
-                        attempt: { expectedGoalId: goalId, startedAt: new Date(entry.createdAt).toISOString() },
+                        attempt: { expectedGoalId: goalId, startedAt: new Date(recovered.createdAt).toISOString() },
                         isGoalWorkspaceRoot: true
                     },
-                    entry.taskId,
-                    entry.createdAt
+                    recovered.taskId,
+                    recovered.createdAt
                 ),
                 isRecord(result.structuredContent) ? result.structuredContent : null,
                 result.isError === true
             );
         }
+        return isUnresolved;
     }
 
     busyForOwner(owner: string, canIgnoreSettledGoalResults = false): boolean {
@@ -2759,14 +2766,8 @@ class PooledBackendController {
         // Explicitly cancelling a hosted command call cancels the task serving it.
         const hosted = entry.method === TASK_RESULT_METHOD && entry.taskId !== undefined ? entry.taskId : undefined;
         if (hosted === undefined || entry.taskPin === undefined || !this.hostedCommandTasks.values().toArray().includes(hosted)) return;
-        for (const [key, taskId] of this.hostedCommandTasks) {
-            if (taskId !== hosted) {
-                continue;
-            }
-
-            this.hostedCommandTasks.delete(key);
-            this.deleteHostedIndexKey(key);
-        }
+        // Keep the durable mapping until the backend acknowledges cancellation
+        // after cleanup. A dropped acknowledgement must not enable another run.
         void this.sendRawRequest(
             entry.backend,
             "tasks/cancel",
@@ -2777,7 +2778,29 @@ class PooledBackendController {
             entry.taskOwner,
             undefined,
             entry.taskPin
-        );
+        )
+            .then((reply) => {
+                const task = TaskSchema.safeParse(reply.result);
+                if (!task.success || task.data.taskId !== hosted || task.data.status !== "cancelled") return undefined;
+                const index = this.hostedIndex();
+                const recovery = entry.backend.hostedRecovery;
+                if (!index || !recovery) return undefined;
+                for (const [key, taskId] of this.hostedCommandTasks) {
+                    if (taskId !== hosted) continue;
+                    const record = index.read().get(key);
+                    if (!record || record.taskId !== hosted) continue;
+                    // Cancellation replies are not delivery of the original
+                    // call's result. Retain the native outcome for rejoin,
+                    // including its settlement time and cleanup evidence.
+                    const outcome = index.reconcileNative(record, recovery);
+                    if (outcome.status !== "settled") continue;
+                    this.hostedCommandTasks.delete(key);
+                }
+                return undefined;
+            })
+            .catch(() => {
+                // Unknown cancellation outcome retains the original record.
+            });
     }
 
     async handleRequest(
@@ -3104,21 +3127,24 @@ class PooledBackendController {
                             chatgptConversationKey(parameters?._meta) !== null &&
                             owner !== null &&
                             parameters?.task === undefined &&
-                            (backend.commandTimeoutMs?.(toolName) ?? 0) > this.hostedResponseBudgetMs;
+                            ((backend.commandTimeoutMs?.(toolName) ?? 0) > this.hostedResponseBudgetMs ||
+                                this.hostedIndex()
+                                    ?.read()
+                                    .has(hostedCommandRejoinKey(owner, toolName, forwardedParameters?.arguments)) === true);
                         let response =
                             isHostedCommand && forwardedParameters
-                                ? await this.hostedCommandCall(
+                                ? await this.hostedCommandCall({
                                       backend,
                                       toolName,
-                                      forwardedParameters,
+                                      parameters: forwardedParameters,
                                       id,
                                       sessionId,
                                       owner,
                                       signal,
                                       invocation,
-                                      goalCommand,
-                                      changeCapture
-                                  )
+                                      ...(goalCommand && { goalCommand }),
+                                      ...(changeCapture && { changeCapture })
+                                  })
                                 : await sendToolCall(backend);
                         if (
                             this.spec.kind === "stdio" &&
@@ -4294,8 +4320,30 @@ class ScopedController {
         );
     }
 
-    reconcileHostedGoalCommands(scope: ChatgptGoalScope, goalId: string): void {
-        this.catalogue.reconcileHostedGoalCommands(scope, goalId);
+    async reconcileHostedGoalCommands(scope: ChatgptGoalScope, goalId: string): Promise<boolean> {
+        if (!this.catalogue.reconcileHostedGoalCommands(scope, goalId)) return false;
+        const admission = this.options.admission;
+        const claims = admission?.resolveExternal?.(scope.conversationKey, scope.role);
+        if (!admission || claims?.workspace !== scope.workspace || claims.session !== scope.session || claims.role !== scope.role) return true;
+        const provision = admission.provision(MCP_SERVER_COMMANDS, scope.role, scope.workspace, undefined, "external");
+        const { resolveCommandRecoveryScope } = await import("./commands-main.ts");
+        const { DurableCommandTaskStore } = await import("./command-task-store.ts");
+        const resolved = resolveCommandRecoveryScope({
+            moduleDirectory: import.meta.dirname,
+            env: { ...this.options.gatewayEnv, ...provision.env },
+            args: ["--role", scope.role, "--workspace", scope.workspace]
+        });
+        const recovery = new DurableCommandTaskStore({
+            directory: resolved.taskDirectory,
+            authorize: () => {
+                if (!resolved.isAuthorized()) throw new Error("Command recovery scope is no longer authorized.");
+                const current = admission.resolveExternal?.(scope.conversationKey, scope.role);
+                if (current?.workspace !== scope.workspace || current.session !== scope.session || current.role !== scope.role) {
+                    throw new Error("Command recovery conversation is no longer authorized.");
+                }
+            }
+        });
+        return this.catalogue.reconcileHostedGoalCommands(scope, goalId, recovery);
     }
 
     isFilesystemMutationActive(workspace: string): boolean {
@@ -4726,7 +4774,13 @@ export async function startChatgptBackendPool(
                 const goal = goals?.get(scope).goal;
                 const commands = controllers.get(`${scope.role}.${MCP_SERVER_COMMANDS}`);
                 if (goal?.status === "open" && commands instanceof ScopedController) {
-                    commands.reconcileHostedGoalCommands(scope, goal.id);
+                    try {
+                        if (await commands.reconcileHostedGoalCommands(scope, goal.id)) {
+                            return { busy: true, summary: "A hosted Commands submission is awaiting verified native recovery." };
+                        }
+                    } catch {
+                        return { busy: true, summary: "Hosted Commands recovery evidence could not be verified." };
+                    }
                 }
             }
             return null;

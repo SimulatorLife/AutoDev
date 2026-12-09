@@ -1,5 +1,3 @@
-#!/usr/bin/env node
-
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -79,6 +77,10 @@ export function createSessionStart(runner: SessionStartRunner = defaultSessionSt
 
 export const runSessionStart: (input?: Buffer | string) => Promise<number> = createSessionStart();
 
+function setExitCode(exitCode: number): void {
+    process.exitCode = exitCode;
+}
+
 if (isEntryPoint(import.meta.url)) {
-    process.exitCode = await runSessionStart();
+    setExitCode(await runSessionStart());
 }

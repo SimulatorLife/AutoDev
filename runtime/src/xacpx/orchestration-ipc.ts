@@ -31,6 +31,7 @@ import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-messag
 import { roleSystemPrompt } from "@simulatorlife/autodev-runtime/shared/role-subagents";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
+import { verifiedOpencliSettlement } from "../providers/opencli-role.ts";
 import { AllocationUnavailableError } from "../router/routing.ts";
 import { operatorCodexHome } from "../shared/codex-login.ts";
 import { MAX_DELEGATION_OPERATION_TASKS, verifyDelegationContext, type XacpxTaskProvenance } from "../shared/execution-context.ts";
@@ -620,15 +621,16 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
             if (workerSession && workerOperations.has(workerSession)) continue;
             const executionId = meta?.executionId ?? receipt.ticketId;
             const lookup = await manager.reconcileOpencliExecution(executionId, { cancel: true }).catch(() => null);
-            if (lookup?.status !== "found" || !lookup.execution.settled) {
-                continue;
-            }
+            const provider = meta?.provider ?? admitted?.attribution.provider;
+            const model = meta?.model ?? admitted?.attribution.model;
+            const settlement = verifiedOpencliSettlement(lookup, { executionId, ...(provider && { provider }), ...(model && { model }) });
+            if (!settlement) continue;
 
-            journal.recordAuthoritativeSettlement(receipt.ticketId, "opencli", lookup.execution.settlementReason ?? "completed");
+            journal.recordAuthoritativeSettlement(receipt.ticketId, "opencli", settlement.settlementReason ?? "completed");
             recordXacpxRecoveryEvent({
                 phase: "opencli_reconciled",
                 transport: "opencli",
-                state: lookup.execution.settlementReason ?? "completed",
+                state: settlement.settlementReason ?? "completed",
                 attempts: attemptState.attempts
             });
         }
@@ -1147,7 +1149,7 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
                         coordinators.set(coordinatorSession, record);
                         persistCoordinator(coordinatorSession);
                         await reconcileRecoveredCoordinator(coordinatorSession);
-                        manager.registerCoordinatorRecovery(coordinatorSession, (attribution) =>
+                        manager.registerCoordinatorRecovery(coordinatorSession, (attribution, executionId) =>
                             journal.createAttributedTicket(
                                 (id) => {
                                     const tickets = recoveryTickets.get(coordinatorSession);
@@ -1169,7 +1171,7 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
                                         model: attribution.model,
                                         transport: attribution.transport,
                                         ...(attribution.transport === "opencli" && {
-                                            executionId: id
+                                            executionId: executionId ?? id
                                         }),
                                         admittedAt: new Date().toISOString()
                                     };
@@ -1988,34 +1990,44 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
         return { reconciled: true, coordinatorSession: session };
     }
 
-    if (journalRoot) {
-        // Defer background reconciliation off the synchronous startup critical path
-        // so worker listener announcement and readiness probes are never blocked by
-        // scanning retained coordinator directories. On-demand registration still
-        // reconciles its own coordinator synchronously before admitting work.
-        const backgroundReconcile = setImmediate(() => {
-            if (isClosing) return;
-            void reconcileUnleasedCoordinatorJournals(journalRoot, {
-                reconcileOpencli: async (executionId) => {
-                    const lookup = await manager.reconcileOpencliExecution(executionId, { cancel: true }).catch(() => null);
-                    if (lookup?.status === "found" && lookup.execution.settled) {
-                        return {
-                            settled: true,
-                            ...(lookup.execution.settlementReason && {
-                                reason: lookup.execution.settlementReason
-                            })
-                        };
+    const offlineRecovery = new AbortController();
+    let offlineRecoveryTimer: ReturnType<typeof setTimeout> | undefined;
+    let offlineRecoveryRun: Promise<void> | undefined;
+    const sweepOfflineJournals = async (): Promise<void> => {
+        if (!journalRoot || offlineRecovery.signal.aborted) return;
+        try {
+            await reconcileUnleasedCoordinatorJournals(journalRoot, {
+                signal: offlineRecovery.signal,
+                reconcileOpencli: async (executionId, expected) => {
+                    try {
+                        const lookup = await manager.reconcileOpencliExecution(executionId, { cancel: true });
+                        const settlement = verifiedOpencliSettlement(lookup, expected);
+                        return settlement ? { settled: true, ...(settlement.settlementReason && { reason: settlement.settlementReason }) } : null;
+                    } catch {
+                        return null;
                     }
-                    return null;
                 }
-            }).catch(() => {});
-        });
-        backgroundReconcile.unref();
+            });
+        } catch {
+            // Preserve evidence on recovery failures and retry later.
+        } finally {
+            if (!offlineRecovery.signal.aborted) {
+                offlineRecoveryTimer = setTimeout(startOfflineSweep, 5000).unref();
+            }
+        }
+    };
+    function startOfflineSweep(): void {
+        offlineRecoveryRun = sweepOfflineJournals();
     }
+    // Defer startup scanning and serialize all subsequent sweeps.
+    if (journalRoot) offlineRecoveryTimer = setTimeout(startOfflineSweep, 0).unref();
 
     let closePromise: Promise<void> | undefined;
     const close = async (): Promise<void> => {
         isClosing = true;
+        offlineRecovery.abort();
+        clearTimeout(offlineRecoveryTimer);
+        await offlineRecoveryRun;
         for (const session of recoveryRechecks.keys()) cancelRecoveryRecheck(session);
         peerController.close();
         for (const execution of executions.values()) {

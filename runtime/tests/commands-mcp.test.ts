@@ -206,11 +206,11 @@ test("a catalogue that declares one key twice is rejected, not silently resolved
     assert.deepEqual(parseCommandCatalogueText(text), parseCommandCatalogue(catalogue));
     // JSON.parse alone keeps the last of two equal keys: the reviewed first
     // definition would not be the effective one.
-    const duplicateCommand = text.replace('"commands": {', `"commands": {\n    "fixture": ${JSON.stringify({ ...fixture, args: ["first"] })},`);
+    const duplicateCommand = text.replace('"commands": {', () => `"commands": {\n    "fixture": ${JSON.stringify({ ...fixture, args: ["first"] })},`);
     assert.equal(JSON.parse(duplicateCommand).commands.fixture.args[0], "%s");
     const duplicateField = text.replace('"executable": "printf",', '"executable": "sh", "executable": "printf",');
     // An escaped spelling of the same key is the same key.
-    const escapedDuplicate = text.replace('"version": 1,', '"version": 1, "vers\\u0069on": 1,');
+    const escapedDuplicate = text.replace('"version": 1,', String.raw`"version": 1, "vers\u0069on": 1,`);
     for (const [duplicated, key] of [
         [duplicateCommand, "fixture"],
         [duplicateField, "executable"],
@@ -1075,7 +1075,7 @@ test("an approved catalogue that declares a key twice grants nothing", () => {
         const cataloguePath = path.join(root, "commands.json");
         writeFileSync(
             cataloguePath,
-            JSON.stringify(catalogue).replace('"commands":{', `"commands":{"fixture":${JSON.stringify({ ...fixture, executable: "sh" })},`),
+            JSON.stringify(catalogue).replace('"commands":{', () => `"commands":{"fixture":${JSON.stringify({ ...fixture, executable: "sh" })},`),
             { mode: 0o600 }
         );
         assert.throws(
@@ -1645,7 +1645,7 @@ test("the registry proxy serves package metadata and tarballs, and nothing else"
     assert.equal(classifyRegistryPath("/@scope%2Fname"), "metadata");
     assert.equal(classifyRegistryPath("/@scope/name"), "metadata");
     assert.equal(classifyRegistryPath("/@scope/name/-/name-1.0.0.tgz"), "tarball");
-    for (const path of [
+    for (const registryPath of [
         "https://evil.example/pnpm",
         "/pnpm/../secret",
         "/pnpm/%2e%2e",
@@ -1655,7 +1655,7 @@ test("the registry proxy serves package metadata and tarballs, and nothing else"
         "/@scope%2fname%2fother",
         "/pnpm/-/foo%2fbar.tgz"
     ]) {
-        assert.equal(classifyRegistryPath(path), null, path);
+        assert.equal(classifyRegistryPath(registryPath), null, registryPath);
     }
     assert.equal(classifyRegistryPath("/pnpm/-/pnpm-1.0.0.tgz"), "tarball");
     assert.equal(classifyRegistryPath("/-/ping"), null);
@@ -2010,6 +2010,14 @@ test(
     }
 );
 
+/**
+Order names the way the default string sort does, by code unit.
+*/
+function byCodeUnit(left: string, right: string): number {
+    if (left === right) return 0;
+    return left < right ? -1 : 1;
+}
+
 test("the installed catalogue separates universal git commands from reusable toolchain profiles", () => {
     const cataloguePath = path.join(import.meta.dirname, "..", "..", "config", "commands.json");
     const parsed = parseCommandCatalogueText(readFileSync(cataloguePath, "utf8"));
@@ -2029,7 +2037,7 @@ test("the installed catalogue separates universal git commands from reusable too
         "git_commit"
     ]);
     assert.ok(parsed.profiles);
-    assert.deepEqual(Object.keys(parsed.profiles).sort(), ["autodev", "go", "none", "npm-node", "pnpm-node", "python-uv", "rust-cargo"]);
+    assert.deepEqual(Object.keys(parsed.profiles).sort(byCodeUnit), ["autodev", "go", "none", "npm-node", "pnpm-node", "python-uv", "rust-cargo"]);
 
     const autodevProfile = parsed.profiles.autodev!;
     assert.deepEqual(autodevProfile.typecheck?.generatedOutputs, [
@@ -2161,9 +2169,9 @@ function selectorWorkspace(): string {
     return workspace;
 }
 
-function installedCommands(profile = "autodev") {
+function installedCommands() {
     const cataloguePath = path.join(import.meta.dirname, "..", "..", "config", "commands.json");
-    return resolveProfileCommands(parseCommandCatalogueText(readFileSync(cataloguePath, "utf8")), profile);
+    return resolveProfileCommands(parseCommandCatalogueText(readFileSync(cataloguePath, "utf8")), "autodev");
 }
 
 function assertRejected(run: () => unknown, code: string): void {
@@ -2452,7 +2460,7 @@ test(
         const held = guard.tryAcquire();
         assert.ok(held);
         let acquisitions = 0;
-        const catalogue = parseCommandCatalogue({
+        const gitCatalogue = parseCommandCatalogue({
             version: 1,
             commands: {
                 git_status: {
@@ -2475,7 +2483,7 @@ test(
         const created = createCommandsMcpServer({
             role: "orchestrator",
             workspaceId: null,
-            catalogue,
+            catalogue: gitCatalogue,
             scope: preparedScope,
             taskDirectory,
             isAuthorized: () => true,

@@ -36,7 +36,7 @@ interface RpcReply {
 }
 
 async function sendIpcRequest(socketPath: string, method: string, parameters: Record<string, unknown>): Promise<RpcReply> {
-    return await new Promise<RpcReply>((resolve, reject) => {
+    return new Promise<RpcReply>((resolve, reject) => {
         const socket = createConnection(socketPath);
         let buffer = "";
         socket.on("error", reject);
@@ -270,11 +270,8 @@ test(
         const cancelCleanupStarted = Promise.withResolvers<void>();
         const releaseCancelCleanup = Promise.withResolvers<void>();
         let isCancelCleanupHeld = false;
-        let releaseHangingTurn: (() => void) | null = null;
-        let notifyHangingTurnStarted: (() => void) | null = null;
-        const hangingTurnStarted = new Promise<void>((resolve) => {
-            notifyHangingTurnStarted = resolve;
-        });
+        const { promise: hangingTurnStarted, resolve: notifyHangingTurnStarted } = Promise.withResolvers<void>();
+        const { promise: hangingTurnReleased, resolve: releaseHangingTurn } = Promise.withResolvers<void>();
 
         const manager = new XacpxSessionManager({
             policy,
@@ -308,10 +305,8 @@ test(
                             }
 
                             if (promptText.includes("WAIT_FOR_CANCEL")) {
-                                notifyHangingTurnStarted?.();
-                                await new Promise<void>((resolve) => {
-                                    releaseHangingTurn = resolve;
-                                });
+                                notifyHangingTurnStarted();
+                                await hangingTurnReleased;
                                 return { stopReason: "cancelled" };
                             }
 
@@ -361,7 +356,7 @@ test(
                         })
                         .onNotification(AGENT_METHODS.session_cancel, () => {
                             cancelledAcpSessions += 1;
-                            releaseHangingTurn?.();
+                            releaseHangingTurn();
                         })
                         .onRequest(AGENT_METHODS.session_close, async () => {
                             if (isCancelCleanupHeld && launch.role === "explorer") {

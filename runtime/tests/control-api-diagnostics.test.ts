@@ -362,8 +362,8 @@ test("ChatGPT lookup uses durable verified aliases independently of goal-tab enr
     const { codexHome, cleanup } = fixture();
     try {
         const lookup = (uuid: string) => withToken(() => call(`${CHATGPT_LOOKUP}?conversationId=${uuid}`, codexHome));
-        const gatewayDir = mcpGatewayDirectory(codexHome);
-        const aliases = createChatgptConversationAliasStore(gatewayDir);
+        const gatewayDirectory = mcpGatewayDirectory(codexHome);
+        const aliases = createChatgptConversationAliasStore(gatewayDirectory);
         const key = chatgptConversationDigest("ordinary-chatgpt-session-identity");
 
         // Diagnostics-only challenge verification persists an alias without creating any goal-tab enrollment.
@@ -373,14 +373,14 @@ test("ChatGPT lookup uses durable verified aliases independently of goal-tab enr
         assert.ok(confirmed);
         assert.equal(confirmed.provenance, "diagnostics_verification");
         assert.deepEqual(responseBody(await lookup(BROWSER_A)), { status: "resolved", sessionId: `native:chatgpt:${key}` });
-        assert.equal(createBrowserEnrollmentStore(path.join(gatewayDir, "goals")).list().length, 0);
+        assert.equal(createBrowserEnrollmentStore(path.join(gatewayDirectory, "goals")).list().length, 0);
 
         // Verified managed OpenCLI ChatGPT conversation mappings also resolve cleanly.
-        const runDir = path.join(codexHome, "run");
-        mkdirSync(runDir, { recursive: true, mode: 0o700 });
+        const runDirectory = path.join(codexHome, "run");
+        mkdirSync(runDirectory, { recursive: true, mode: 0o700 });
         const managedSessionId = "01a1b8f6-4440-7213-aec6-9d0f72acb3a7";
         writeFileSync(
-            path.join(runDir, "opencli-conversations.json"),
+            path.join(runDirectory, "opencli-conversations.json"),
             JSON.stringify({
                 schema: "autodev-opencli-conversations-v1",
                 entries: [[`chatgpt:${managedSessionId}:${"b".repeat(64)}`, BROWSER_B]]
@@ -390,7 +390,7 @@ test("ChatGPT lookup uses durable verified aliases independently of goal-tab enr
         assert.deepEqual(responseBody(await lookup(BROWSER_B)), { status: "resolved", sessionId: managedSessionId });
 
         // Corrupt alias store fails closed with 503 unavailable rather than unresolved.
-        writeFileSync(path.join(gatewayDir, "conversation-aliases.json"), "{invalid", { mode: 0o600 });
+        writeFileSync(path.join(gatewayDirectory, "conversation-aliases.json"), "{invalid", { mode: 0o600 });
         assert.equal((await lookup(BROWSER_A)).statusCode, 503);
     } finally {
         cleanup();
@@ -477,8 +477,8 @@ test("a session route scoped to a delegated task answers for the task's window",
 test("the changes route supports inclusive date bounds, multi-value filters, pagination, and text output", async () => {
     const { codexHome, cleanup } = fixture();
     try {
-        const runDir = path.join(codexHome, "run");
-        mkdirSync(runDir, { recursive: true, mode: 0o700 });
+        const runDirectory = path.join(codexHome, "run");
+        mkdirSync(runDirectory, { recursive: true, mode: 0o700 });
         const base = {
             schema: "autodev-change-attribution-v1",
             worktreeId: "fedcba9876543210fedcba9876543210",
@@ -502,7 +502,7 @@ test("the changes route supports inclusive date bounds, multi-value filters, pag
             lineStatus: "measured"
         };
         writeFileSync(
-            path.join(runDir, "change-attribution.jsonl"),
+            path.join(runDirectory, "change-attribution.jsonl"),
             [
                 JSON.stringify({ ...base, eventId: "evt-ws-alpha", timestamp: "2026-12-08T15:30:00.000Z", workspaceKey: "Alpha", path: "a.ts" }),
                 JSON.stringify({ ...base, eventId: "evt-ws-beta", timestamp: "2026-12-08T16:00:00.000Z", workspaceKey: "Beta", path: "b.ts" }),

@@ -77,8 +77,8 @@ function uniqueStrings(name: string, field: string, value: unknown): readonly st
     return value;
 }
 
-function optionalBoolean(name: string, field: string, value: unknown, fallback: boolean): boolean {
-    if (value === undefined) return fallback;
+function isOptionalBoolean(name: string, field: string, value: unknown, isFallback: boolean): boolean {
+    if (value === undefined) return isFallback;
     if (typeof value !== "boolean") fail(name, `${field} must be a boolean.`);
     return value;
 }
@@ -113,70 +113,105 @@ function parseMcp(name: string, value: unknown): Record<string, RoleMcpGrant> {
 const AUTODEV_KEYS = ["kind", "readOnly", "shell", "hooks", "mcp", "skills", "skillsPolicy", "reasoning", "webResearch"] as const;
 
 /**
-Parses a canonical RuleSync subagent (an AutoDev role) from its source.
+Decodes the frontmatter of a role file and fails with the role-specific
+wording when it is absent, unparseable or not a mapping.
 */
-export function parseRuleSyncSubagent(name: string, content: string): RuleSyncSubagent {
+function requireValidFrontmatter(
+    name: string,
+    content: string
+): { readonly metadata: Record<string, unknown>; readonly body: string } {
     const frontmatter = parseRuleSyncFrontmatter(content);
     if (frontmatter.kind === "missing") fail(name, "must have valid YAML frontmatter.");
-    if (frontmatter.kind === "invalid_yaml") fail(name, "frontmatter is invalid YAML.");
-    if (frontmatter.kind !== "valid") fail(name, "frontmatter must be a mapping.");
-    const { metadata, body } = frontmatter;
+    else if (frontmatter.kind === "invalid_yaml") fail(name, "frontmatter is invalid YAML.");
+    else if (frontmatter.kind !== "valid") fail(name, "frontmatter must be a mapping.");
+    return frontmatter;
+}
+
+/**
+Validates the RuleSync-owned frontmatter fields and returns the AutoDev-owned
+`autodev` section.
+*/
+function requireAutodevSection(
+    name: string,
+    metadata: Record<string, unknown>
+): { readonly description: string; readonly autodev: Record<string, unknown> } {
     if (metadata.name !== name) fail(name, "frontmatter name must match its file name.");
-    if (typeof metadata.description !== "string" || metadata.description.trim().length === 0) fail(name, "must declare a description.");
+    const description = metadata.description;
+    if (typeof description !== "string" || description.trim().length === 0) fail(name, "must declare a description.");
     if (!isRuleSyncTargetList(metadata.targets) || metadata.targets.length > 0)
         fail(name, "must declare `targets: []`; AutoDev roles run only through XACPX and are never projected as native provider subagents.");
     const autodev = metadata.autodev;
     if (!isRecord(autodev)) fail(name, "must declare an autodev section.");
     assertKnownKeys(name, "autodev", autodev, AUTODEV_KEYS);
+    return { description: description.trim(), autodev };
+}
 
-    const kind = autodev.kind ?? "leaf";
+function parseRoleKind(name: string, value: unknown): RoleKind {
+    const kind = value ?? "leaf";
     if (kind !== "leaf" && kind !== "orchestrator") fail(name, "autodev.kind must be leaf or orchestrator.");
+    return kind;
+}
+
+function parseSkillsPolicy(name: string, value: unknown): { readonly includeInstructions?: boolean; readonly bundledEnabled?: boolean } {
+    if (!isRecord(value)) fail(name, "autodev.skillsPolicy must be a mapping.");
+    assertKnownKeys(name, "autodev.skillsPolicy", value, ["includeInstructions", "bundledEnabled"]);
+    const policy: { includeInstructions?: boolean; bundledEnabled?: boolean } = {};
+    const { includeInstructions, bundledEnabled } = value;
+    if (includeInstructions !== undefined)
+        policy.includeInstructions = isOptionalBoolean(name, "autodev.skillsPolicy.includeInstructions", includeInstructions, true);
+    if (bundledEnabled !== undefined) policy.bundledEnabled = isOptionalBoolean(name, "autodev.skillsPolicy.bundledEnabled", bundledEnabled, true);
+    return policy;
+}
+
+function parseReasoning(name: string, value: unknown): { readonly summary?: string } {
+    if (!isRecord(value)) fail(name, "autodev.reasoning must be a mapping.");
+    assertKnownKeys(name, "autodev.reasoning", value, ["summary"]);
+    const { summary } = value;
+    if (summary !== undefined && (typeof summary !== "string" || summary.trim().length === 0))
+        fail(name, "autodev.reasoning.summary must be a string.");
+    return summary === undefined ? {} : { summary: summary.trim() };
+}
+
+function parseWebResearch(name: string, value: unknown, granted: Record<string, RoleMcpGrant>): { readonly optionalMcp: readonly string[] } {
+    if (!isRecord(value)) fail(name, "autodev.webResearch must be a mapping.");
+    assertKnownKeys(name, "autodev.webResearch", value, ["optionalMcp"]);
+    const optionalMcp =
+        value.optionalMcp === undefined
+            ? []
+            : uniqueStrings(name, "autodev.webResearch.optionalMcp", value.optionalMcp);
+    const missing = optionalMcp.filter((server) => !Object.hasOwn(granted, server));
+    if (missing.length > 0) fail(name, `autodev.webResearch.optionalMcp names servers the role is not granted: ${missing.join(", ")}.`);
+    return { optionalMcp };
+}
+
+/**
+Parses a canonical RuleSync subagent (an AutoDev role) from its source.
+*/
+export function parseRuleSyncSubagent(name: string, content: string): RuleSyncSubagent {
+    const { metadata, body } = requireValidFrontmatter(name, content);
+    const { description, autodev } = requireAutodevSection(name, metadata);
+    const kind = parseRoleKind(name, autodev.kind);
     const prompt = body.trim();
     if (prompt.length === 0) fail(name, "must have a non-empty prompt body.");
+    const mcp = parseMcp(name, autodev.mcp);
 
     const subagent: {
         -readonly [K in keyof RuleSyncSubagent]: RuleSyncSubagent[K];
     } = {
         name,
-        description: metadata.description.trim(),
+        description,
         path: `${SUBAGENTS_SOURCE}/${name}.md`,
         prompt,
         kind,
-        readOnly: optionalBoolean(name, "autodev.readOnly", autodev.readOnly, false),
-        shell: optionalBoolean(name, "autodev.shell", autodev.shell, true),
-        hooks: optionalBoolean(name, "autodev.hooks", autodev.hooks, true),
-        mcp: parseMcp(name, autodev.mcp),
+        readOnly: isOptionalBoolean(name, "autodev.readOnly", autodev.readOnly, false),
+        shell: isOptionalBoolean(name, "autodev.shell", autodev.shell, true),
+        hooks: isOptionalBoolean(name, "autodev.hooks", autodev.hooks, true),
+        mcp,
         skills: autodev.skills === undefined ? [] : uniqueStrings(name, "autodev.skills", autodev.skills)
     };
 
-    if (autodev.skillsPolicy !== undefined) {
-        if (!isRecord(autodev.skillsPolicy)) fail(name, "autodev.skillsPolicy must be a mapping.");
-        assertKnownKeys(name, "autodev.skillsPolicy", autodev.skillsPolicy, ["includeInstructions", "bundledEnabled"]);
-        const policy: { includeInstructions?: boolean; bundledEnabled?: boolean } = {};
-        const { includeInstructions, bundledEnabled } = autodev.skillsPolicy;
-        if (includeInstructions !== undefined)
-            policy.includeInstructions = optionalBoolean(name, "autodev.skillsPolicy.includeInstructions", includeInstructions, true);
-        if (bundledEnabled !== undefined) policy.bundledEnabled = optionalBoolean(name, "autodev.skillsPolicy.bundledEnabled", bundledEnabled, true);
-        subagent.skillsPolicy = policy;
-    }
-    if (autodev.reasoning !== undefined) {
-        if (!isRecord(autodev.reasoning)) fail(name, "autodev.reasoning must be a mapping.");
-        assertKnownKeys(name, "autodev.reasoning", autodev.reasoning, ["summary"]);
-        const { summary } = autodev.reasoning;
-        if (summary !== undefined && (typeof summary !== "string" || summary.trim().length === 0))
-            fail(name, "autodev.reasoning.summary must be a string.");
-        subagent.reasoning = summary === undefined ? {} : { summary: summary.trim() };
-    }
-    if (autodev.webResearch !== undefined) {
-        if (!isRecord(autodev.webResearch)) fail(name, "autodev.webResearch must be a mapping.");
-        assertKnownKeys(name, "autodev.webResearch", autodev.webResearch, ["optionalMcp"]);
-        const optionalMcp =
-            autodev.webResearch.optionalMcp === undefined
-                ? []
-                : uniqueStrings(name, "autodev.webResearch.optionalMcp", autodev.webResearch.optionalMcp);
-        const missing = optionalMcp.filter((server) => !(server in subagent.mcp));
-        if (missing.length > 0) fail(name, `autodev.webResearch.optionalMcp names servers the role is not granted: ${missing.join(", ")}.`);
-        subagent.webResearch = { optionalMcp };
-    }
+    if (autodev.skillsPolicy !== undefined) subagent.skillsPolicy = parseSkillsPolicy(name, autodev.skillsPolicy);
+    if (autodev.reasoning !== undefined) subagent.reasoning = parseReasoning(name, autodev.reasoning);
+    if (autodev.webResearch !== undefined) subagent.webResearch = parseWebResearch(name, autodev.webResearch, mcp);
     return subagent;
 }

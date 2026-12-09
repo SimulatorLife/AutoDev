@@ -27,8 +27,9 @@ import {
 import { chatgptGoalSetInputSchema, chatgptGoalUpdateInputSchema, createChatgptGoalStore, goalBindingDigests } from "../src/mcp/chatgpt-goals.ts";
 import { observeCommandWorkspaceRevision } from "../src/mcp/command-input-revision.ts";
 import { CommandScheduler } from "../src/mcp/command-scheduler.ts";
+import { DurableCommandTaskStore } from "../src/mcp/command-task-store.ts";
 import { commandWorkspaceKey } from "../src/mcp/commands-execution.ts";
-import { createWorkspaceLease } from "../src/mcp/commands-main.ts";
+import { commandTaskRoot, createWorkspaceLease, resolveCommandRecoveryScope } from "../src/mcp/commands-main.ts";
 import { createExternalProjectPolicy } from "../src/mcp/external-project-policy.ts";
 import { admitExternalWorkspace, revokeExternalWorkspace } from "../src/mcp/external-workspace-admission.ts";
 import { readExternalWorkspaceState, resolveSelectedExternalWorkspace, selectExternalWorkspace } from "../src/mcp/external-workspace-state.ts";
@@ -1422,6 +1423,27 @@ test("a restarted gateway reconciles an uncollected hosted Commands result only 
             }
         }
     };
+    // An independently retained native receipt whose acknowledgement never
+    // reached the prior gateway must be recovered by goal readiness alone.
+    const submissionId = randomUUID();
+    const provision = admission.provision("commands", ROLE, f.projectA, undefined, "external");
+    const resolved = resolveCommandRecoveryScope({
+        moduleDirectory: path.resolve(import.meta.dirname, "../src/mcp"),
+        env: { ...environment, ...provision.env },
+        args: ["--role", ROLE, "--workspace", f.projectA]
+    });
+    assert.equal(resolved.taskDirectory, commandTaskRoot(path.join(f.codexHome, "run"), ROLE, commandWorkspaceKey(f.projectA)));
+    const nativeStore = new DurableCommandTaskStore({
+        directory: resolved.taskDirectory,
+        authorize: () => {}
+    });
+    nativeStore.prepareHostedSubmission(submissionId, "typecheck");
+    nativeStore.registerHostedSubmission("lost-ack", submissionId);
+    const nativeTask = await nativeStore.createTask({ ttl: 600_000 }, "lost-ack", { method: "tools/call", params: { name: "typecheck" } });
+    await nativeStore.storeTaskResult(nativeTask.taskId, "completed", {
+        content: [{ type: "text", text: "native evidence" }],
+        structuredContent: { ...entry.settledResult.structuredContent, commandId: "typecheck", settledAt: new Date().toISOString() }
+    });
     const indexDirectory = path.join(f.codexHome, "run", "hosted-command-index");
     mkdirSync(indexDirectory, { recursive: true, mode: 0o700 });
     const index = path.join(indexDirectory, createHash("sha256").update("orchestrator.commands").digest("hex").slice(0, 24) + ".json");
@@ -1429,6 +1451,7 @@ test("a restarted gateway reconciles an uncollected hosted Commands result only 
         index,
         JSON.stringify([
             entry,
+            { ...entry, key: "e".repeat(64), toolName: "typecheck", taskId: "", submissionId, status: "creating", settledResult: undefined },
             { ...entry, key: "b".repeat(64), taskId: "b".repeat(32), goalAdmission: { ...entry.goalAdmission, goalId: randomUUID() } },
             { ...entry, key: "c".repeat(64), taskId: "c".repeat(32), owner: "external:foreign:session" },
             { ...entry, key: "d".repeat(64), taskId: "d".repeat(32), goalAdmission: undefined }
@@ -1458,10 +1481,22 @@ test("a restarted gateway reconciles an uncollected hosted Commands result only 
         assert.notEqual(request.isError, true, JSON.stringify(request));
         const goal = goals.get(binding).goal;
         assert.equal(goal?.status, "open", "recovered progress must prevent false no-progress exhaustion");
-        assert.partialDeepStrictEqual(goal?.observedChecks, [{ name: "test", executionId: entry.taskId, outcome: "passed", stale: false }]);
-        assert.equal(goal?.observedChecks.length, 1);
-        assert.equal(goal?.validationProgressChecks.length, 1);
-        assert.equal(JSON.parse(readFileSync(index, "utf8")).length, 4, "evidence reconciliation must not consume delivery receipts");
+        const retained = JSON.parse(readFileSync(index, "utf8"));
+        assert.equal(goal?.observedChecks.length, 2, JSON.stringify({ request, checks: goal?.observedChecks, retained }));
+        for (const executionId of [entry.taskId, nativeTask.taskId]) {
+            assert.partialDeepStrictEqual(
+                goal?.observedChecks.find((check) => check.executionId === executionId),
+                {
+                    name: executionId === entry.taskId ? "test" : "typecheck",
+                    executionId,
+                    outcome: "passed",
+                    stale: false
+                }
+            );
+        }
+        assert.equal(goal?.validationProgressChecks.length, 2);
+        assert.equal(retained.length, 5, "evidence reconciliation must not consume delivery receipts");
+        assert.equal(retained.find((record: { submissionId?: string }) => record.submissionId === submissionId)?.status, "settled");
     } finally {
         await Promise.allSettled([client.close(), pool.close()]);
     }
@@ -3002,11 +3037,11 @@ readline.createInterface({ input: process.stdin }).on("line", line => {
 });
 `;
 
-const BACKEND = `
+const BACKEND = String.raw`
 const readline = require("node:readline");
 const fs = require("node:fs");
 const path = require("node:path");
-const send = (id, result) => process.stdout.write(JSON.stringify({jsonrpc:"2.0",id,result})+"\\n");
+const send = (id, result) => process.stdout.write(JSON.stringify({jsonrpc:"2.0",id,result})+"\n");
 readline.createInterface({input:process.stdin}).on("line", line => {
   const req = JSON.parse(line);
   if (req.method === "initialize") send(req.id,{protocolVersion:req.params.protocolVersion,serverInfo:{name:"fixture",version:"1"},capabilities:{tools:{}}});

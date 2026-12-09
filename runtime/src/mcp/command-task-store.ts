@@ -24,12 +24,15 @@ never observes a half-written record, and every record is dropped once its
 retention window passes.
 */
 import { randomBytes } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { closeSync, lstatSync, readdirSync, rmSync } from "node:fs";
 import path from "node:path";
 
 import { type CreateTaskOptions, isTerminal, type TaskStore } from "@modelcontextprotocol/sdk/experimental/tasks/interfaces.js";
-import type { Request, RequestId, Result, Task } from "@modelcontextprotocol/sdk/types.js";
-import { atomicWriteSync } from "@simulatorlife/autodev-data/files";
+import { type Request, type RequestId, type Result, ResultSchema, type Task, TaskSchema } from "@modelcontextprotocol/sdk/types.js";
+
+import { ensurePrivateDirectory, privateRead, privateWrite } from "../shared/private-service-files.ts";
+import { tryAcquireRuntimeDirectoryLease } from "../shared/runtime-directory-lease.ts";
+import { isRecordedProcessAlive, readProcessStartIdentitySync } from "./command-process-tree.ts";
 
 /**
 The most tasks one scope may hold at once.
@@ -42,6 +45,8 @@ How many tasks one listing page returns.
 */
 const PAGE_SIZE = 10;
 const TASK_ID = /^[a-f0-9]{32}$/u;
+const SUBMISSION_ID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/u;
+const MAX_TASK_RECORD_BYTES = 32 * 1024 * 1024;
 /**
 The temporary file a backend writes before it renames its record into place.
 The capture group holds the writer's process id.
@@ -67,7 +72,13 @@ interface TaskRecord {
   interrupted, and is reconciled as failed rather than left running.
   */
     readonly ownerPid: number;
+    readonly ownerStart?: string;
     readonly commandId?: string;
+    readonly hostedSubmissionId?: string;
+    /**
+    Private write-ahead reservation: no native task or subprocess admitted yet.
+    */
+    readonly admissionPending?: true;
     readonly result?: Result;
     readonly resultDeliveredAt?: number;
     /**
@@ -104,20 +115,12 @@ export interface DurableCommandTaskStoreOptions {
     readonly maxTasks?: number;
 }
 
-/**
-Whether a process is still running.
-
-A record's owner is judged by its process, so a live sibling backend keeps
-its tasks and only a genuinely abandoned record is reconciled.
-*/
-function isProcessAlive(pid: number): boolean {
-    if (!Number.isSafeInteger(pid) || pid <= 0) return false;
+export function observeCurrentOwnerStart(): string | null {
     try {
-        process.kill(pid, 0);
-        return true;
-    } catch (error) {
-        // EPERM means the process exists but belongs to another user.
-        return (error as NodeJS.ErrnoException).code !== "ESRCH";
+        return readProcessStartIdentitySync(process.pid);
+    } catch {
+        // An unavailable observation cannot establish a different owner.
+        return null;
     }
 }
 
@@ -131,14 +134,33 @@ function readRecord(value: unknown): TaskRecord | null {
         record.ownerPid <= 0
     )
         return null;
-    const task = record.task;
-    if (!task || typeof task !== "object" || typeof task.taskId !== "string" || !TASK_ID.test(task.taskId) || typeof task.status !== "string")
+    const parsedTask = TaskSchema.safeParse(record.task);
+    if (!parsedTask.success || !TASK_ID.test(parsedTask.data.taskId)) return null;
+    const task = parsedTask.data;
+    if (
+        record.hostedSubmissionId !== undefined &&
+        (!SUBMISSION_ID.test(record.hostedSubmissionId) || record.hostedSubmissionId.replaceAll("-", "") !== task.taskId)
+    )
+        return null;
+    if (record.result !== undefined && !ResultSchema.safeParse(record.result).success) return null;
+    if (
+        record.admissionPending !== undefined &&
+        (record.admissionPending !== true ||
+            !record.hostedSubmissionId ||
+            !record.commandId ||
+            task.status !== "working" ||
+            record.result !== undefined ||
+            record.resultDeliveredAt !== undefined)
+    )
         return null;
     return {
         task,
         sessionKey: record.sessionKey,
         ownerPid: record.ownerPid,
+        ...(typeof record.ownerStart === "string" && record.ownerStart.length > 0 && { ownerStart: record.ownerStart }),
         ...(typeof record.commandId === "string" && COMMAND_ID_PATTERN.test(record.commandId) && { commandId: record.commandId }),
+        ...(record.hostedSubmissionId !== undefined && { hostedSubmissionId: record.hostedSubmissionId }),
+        ...(record.admissionPending === true && { admissionPending: true }),
         ...(record.result !== undefined && { result: record.result }),
         ...(typeof record.resultDeliveredAt === "number" &&
             Number.isFinite(record.resultDeliveredAt) && { resultDeliveredAt: record.resultDeliveredAt }),
@@ -183,6 +205,54 @@ function interruptedResult(taskId: string, commandId?: string): Result {
     };
 }
 
+/**
+A reservation was never promoted to a native task. No child could start.
+*/
+export function commandNotAdmittedResult(commandId: string, observedAt: string): Result {
+    const message = "The original command submission ended before native task admission; no command was started.";
+    return {
+        content: [{ type: "text", text: message }],
+        isError: true,
+        structuredContent: {
+            commandId,
+            status: "startup_failure",
+            exitCode: null,
+            durationMs: 0,
+            stdout: "",
+            stderr: message,
+            outputTruncated: false,
+            cleanupVerified: true,
+            workspaceMayHaveChanged: false,
+            settledAt: observedAt
+        }
+    };
+}
+
+function cancelledResult(commandId: string, task: Task): Result {
+    return {
+        content: [{ type: "text", text: "The original command subscription was cancelled after verified settlement." }],
+        isError: true,
+        structuredContent: {
+            commandId,
+            status: "cancelled",
+            exitCode: null,
+            durationMs: Math.max(0, Date.parse(task.lastUpdatedAt) - Date.parse(task.createdAt)),
+            stdout: "",
+            stderr: "",
+            outputTruncated: false,
+            cleanupVerified: true,
+            settledAt: task.lastUpdatedAt
+        }
+    };
+}
+
+function isExpired(record: TaskRecord): boolean {
+    // The native task is the recovery authority until the hosted index
+    // durably records the outcome. Never expire an unacknowledged receipt.
+    if (record.hostedSubmissionId !== undefined && record.resultDeliveredAt === undefined) return false;
+    return record.expiresAt !== null && record.expiresAt <= Date.now();
+}
+
 function terminalExpiry(ttl: number | null): number | null {
     if (ttl === null) return null;
     return Date.now() + Math.min(ttl, MAX_TERMINAL_RETENTION_MS);
@@ -208,9 +278,13 @@ export class DurableCommandTaskStore implements TaskStore {
     private readonly cancel: ((taskId: string) => Promise<void>) | undefined;
     private readonly onStatusChange: ((task: Task) => void) | undefined;
     private readonly maxTasks: number;
+    private readonly ownerStart = observeCurrentOwnerStart();
     // A sibling backend may read durable records, but only this store's
     // own invocations may publish results or acknowledge cancellation.
     private readonly ownedTasks = new Set<string>();
+    // Populated only by the trusted in-process gateway, never client metadata.
+    private readonly hostedSubmissions = new Map<RequestId, string>();
+    private readonly ownedPreparations = new Set<string>();
 
     constructor(options: DurableCommandTaskStoreOptions) {
         this.directory = path.resolve(options.directory);
@@ -218,7 +292,7 @@ export class DurableCommandTaskStore implements TaskStore {
         this.cancel = options.cancel;
         this.onStatusChange = options.onStatusChange;
         this.maxTasks = options.maxTasks ?? MAX_RETAINED_TASKS;
-        mkdirSync(this.directory, { recursive: true, mode: 0o700 });
+        ensurePrivateDirectory(this.directory);
         this.reconcile();
     }
 
@@ -239,19 +313,14 @@ export class DurableCommandTaskStore implements TaskStore {
     }
 
     private read(file: string): TaskRecord | null {
-        let raw: string;
-        try {
-            raw = readFileSync(file, "utf8");
-        } catch {
-            return null;
+        const raw = privateRead(file, MAX_TASK_RECORD_BYTES);
+        if (!raw) {
+            if (!lstatSync(file, { throwIfNoEntry: false })) return null;
+            throw new Error("Command task recovery record is empty.");
         }
-        let parsed: unknown;
-        try {
-            parsed = JSON.parse(raw);
-        } catch {
-            return null;
-        }
-        return readRecord(parsed);
+        const record = readRecord(JSON.parse(raw));
+        if (!record || this.recordPath(record.task.taskId) !== file) throw new Error("Command task recovery record is invalid.");
+        return record;
     }
 
     /**
@@ -261,7 +330,9 @@ export class DurableCommandTaskStore implements TaskStore {
   */
     private write(record: TaskRecord): void {
         const file = this.recordPath(record.task.taskId);
-        atomicWriteSync(file, JSON.stringify(record), { mode: 0o600 });
+        const content = JSON.stringify(record);
+        if (Buffer.byteLength(content, "utf8") > MAX_TASK_RECORD_BYTES) throw new Error("Command task record exceeds recovery capacity.");
+        privateWrite(file, content);
     }
 
     /**
@@ -271,31 +342,21 @@ export class DurableCommandTaskStore implements TaskStore {
   bounded by the retention limit without a separate sweeper.
   */
     private records(): TaskRecord[] {
-        let entries: string[];
-        try {
-            entries = readdirSync(this.directory);
-        } catch {
-            return [];
-        }
+        const entries = readdirSync(this.directory);
         const records: TaskRecord[] = [];
         for (const entry of entries) {
             const taskId = entry.slice(0, -5);
             if (!entry.endsWith(".json") || !TASK_ID.test(taskId)) continue;
             const file = this.recordPath(taskId);
             const record = this.read(file);
-            if (!record || record.task.taskId !== taskId) {
-                // A record that cannot be read is not trustworthy. Drop it rather
-                // than serve a task whose state is unknown.
+            if (!record) continue;
+            if (isExpired(record)) {
                 rmSync(file, { force: true });
                 this.ownedTasks.delete(taskId);
                 continue;
             }
-            if (record.expiresAt !== null && record.expiresAt <= Date.now()) {
-                rmSync(file, { force: true });
-                this.ownedTasks.delete(taskId);
-                continue;
-            }
-            records.push(record);
+            const current = this.reconcileRecord(record);
+            if (current) records.push(current);
         }
         return records.sort(
             (left, right) => TASK_ORDER.compare(left.task.createdAt, right.task.createdAt) || TASK_ORDER.compare(left.task.taskId, right.task.taskId)
@@ -314,13 +375,13 @@ export class DurableCommandTaskStore implements TaskStore {
         const file = this.recordPath(taskId);
         const record = this.read(file);
         if (!record || record.task.taskId !== taskId) return null;
-        if (record.expiresAt !== null && record.expiresAt <= Date.now()) {
+        if (isExpired(record)) {
             rmSync(file, { force: true });
             this.ownedTasks.delete(taskId);
             return null;
         }
-        if (record.sessionKey !== this.sessionKey(sessionId)) return null;
-        return record;
+        if (record.admissionPending || record.sessionKey !== this.sessionKey(sessionId)) return null;
+        return this.reconcileRecord(record);
     }
 
     /**
@@ -337,54 +398,207 @@ export class DurableCommandTaskStore implements TaskStore {
         try {
             for (const entry of readdirSync(this.directory)) {
                 const writer = PENDING_RECORD_FILE.exec(entry);
-                if (writer && !isProcessAlive(Number(writer[1]))) {
+                if (writer && !isRecordedProcessAlive(Number(writer[1]))) {
                     rmSync(path.join(this.directory, entry), { force: true });
                 }
             }
         } catch {
             // An unreadable directory has no records to reconcile either.
         }
-        for (const record of this.records()) {
-            if (isTerminal(record.task.status) || isProcessAlive(record.ownerPid)) continue;
+        this.records();
+    }
+
+    /**
+    A sibling may exit after this store starts. Reconcile on observation as
+    well as startup. Serialize recovery with other readers and re-read after
+    the death observation: the owner may have published its result just
+    before exiting. A dead backend is not proof of subprocess settlement;
+    the independent command recovery guard still owns that decision.
+    */
+    private reconcileRecord(record: TaskRecord): TaskRecord | null {
+        if (isTerminal(record.task.status) || this.isOwnerAlive(record)) return record;
+        const file = this.recordPath(record.task.taskId);
+        const lease = tryAcquireRuntimeDirectoryLease(this.directory, "exclusive");
+        if (lease === null) return record; // Another observer is reconciling; retry on the next read.
+        try {
+            const current = this.read(file);
+            if (!current || current.task.taskId !== record.task.taskId || isExpired(current)) return null;
+            if (isTerminal(current.task.status) || this.isOwnerAlive(current)) return current;
             const task: Task = {
-                ...record.task,
+                ...current.task,
                 status: "failed",
                 statusMessage: INTERRUPTED_TASK_STATUS_MESSAGE,
                 lastUpdatedAt: new Date().toISOString()
             };
-            this.write({
-                ...record,
-                task,
-                result: interruptedResult(record.task.taskId, record.commandId),
+            const { admissionPending, ...admittedRecord } = current;
+            const reconciled: TaskRecord = {
+                ...admittedRecord,
+                task: admissionPending ? { ...task, statusMessage: "Submission ended before native admission." } : task,
+                result:
+                    admissionPending && current.commandId
+                        ? commandNotAdmittedResult(current.commandId, task.lastUpdatedAt)
+                        : interruptedResult(task.taskId, current.commandId),
                 expiresAt: terminalExpiry(task.ttl)
-            });
+            };
+            this.write(reconciled);
+            return reconciled;
+        } finally {
+            closeSync(lease);
         }
+    }
+
+    private isOwnerAlive(record: TaskRecord): boolean {
+        if (record.ownerPid === process.pid && this.ownerStart !== null && record.ownerStart !== undefined) {
+            return record.ownerStart === this.ownerStart;
+        }
+        return isRecordedProcessAlive(record.ownerPid, record.ownerStart ?? null);
     }
 
     private assertOwner(taskId: string, record: TaskRecord): void {
         if (record.ownerPid !== process.pid || !this.ownedTasks.has(taskId)) throw new Error("Command task belongs to another backend.");
     }
 
-    createTask(taskParameters: CreateTaskOptions, _requestId: RequestId, request: Request, sessionId?: string): Promise<Task> {
+    private ensureCapacity(): void {
+        let current = this.records();
+        if (current.length >= this.maxTasks) {
+            // Evict the oldest already-delivered terminal record so routine short
+            // commands (such as repeated git_status calls) do not exhaust task
+            // retention capacity, while preserving active and uncollected tasks.
+            const evictable = current
+                .filter((entry) => isTerminal(entry.task.status) && entry.resultDeliveredAt !== undefined)
+                .sort((a, b) => (a.resultDeliveredAt ?? 0) - (b.resultDeliveredAt ?? 0));
+            for (const victim of evictable) {
+                if (current.length < this.maxTasks) break;
+                rmSync(this.recordPath(victim.task.taskId), { force: true });
+                this.ownedTasks.delete(victim.task.taskId);
+                current = current.filter((entry) => entry.task.taskId !== victim.task.taskId);
+            }
+        }
+        if (current.length >= this.maxTasks) {
+            throw new Error("Command task retention limit reached.");
+        }
+    }
+
+    prepareHostedSubmission(submissionId: string, commandId: string): void {
+        this.authorize();
+        if (!SUBMISSION_ID.test(submissionId) || !COMMAND_ID_PATTERN.test(commandId)) throw new Error("Invalid hosted submission reservation.");
+        const taskId = submissionId.replaceAll("-", "");
+        if (this.read(this.recordPath(taskId))) throw new Error("Command task identity already registered.");
+        this.ensureCapacity();
+        const createdAt = new Date().toISOString();
+        this.write({
+            task: {
+                taskId,
+                status: "working",
+                statusMessage: "Awaiting native task admission.",
+                ttl: MAX_TERMINAL_RETENTION_MS,
+                createdAt,
+                lastUpdatedAt: createdAt
+            },
+            sessionKey: "hosted-preparation",
+            ownerPid: process.pid,
+            ...(this.ownerStart !== null && { ownerStart: this.ownerStart }),
+            commandId,
+            hostedSubmissionId: submissionId,
+            admissionPending: true,
+            expiresAt: null
+        });
+        this.ownedPreparations.add(submissionId);
+    }
+
+    registerHostedSubmission(requestId: RequestId, submissionId: string): void {
+        this.authorize();
+        if (!SUBMISSION_ID.test(submissionId) || this.hostedSubmissions.has(requestId)) throw new Error("Invalid hosted submission registration.");
+        const record = this.read(this.recordPath(submissionId.replaceAll("-", "")));
+        if (
+            !this.ownedPreparations.has(submissionId) ||
+            !record?.admissionPending ||
+            record.hostedSubmissionId !== submissionId ||
+            record.ownerPid !== process.pid ||
+            !this.isOwnerAlive(record)
+        ) {
+            throw new Error("Hosted submission has no owned pending reservation.");
+        }
+        this.hostedSubmissions.set(requestId, submissionId);
+    }
+
+    rejectHostedSubmission(submissionId: string): void {
+        if (!SUBMISSION_ID.test(submissionId)) throw new Error("Invalid hosted submission identity.");
+        const record = this.read(this.recordPath(submissionId.replaceAll("-", "")));
+        if (
+            !this.ownedPreparations.has(submissionId) ||
+            !record?.admissionPending ||
+            !record.commandId ||
+            record.ownerPid !== process.pid ||
+            !this.isOwnerAlive(record)
+        )
+            return;
+        const { admissionPending: _pending, ...rest } = record;
+        const observedAt = new Date().toISOString();
+        this.write({
+            ...rest,
+            task: { ...record.task, status: "failed", statusMessage: "Submission rejected before native admission.", lastUpdatedAt: observedAt },
+            result: commandNotAdmittedResult(record.commandId, observedAt),
+            expiresAt: terminalExpiry(record.task.ttl)
+        });
+        this.ownedPreparations.delete(submissionId);
+    }
+
+    rejectPendingHostedSubmissions(): void {
+        for (const submissionId of this.ownedPreparations) this.rejectHostedSubmission(submissionId);
+    }
+
+    forgetHostedSubmission(requestId: RequestId): void {
+        const submissionId = this.hostedSubmissions.get(requestId);
+        this.hostedSubmissions.delete(requestId);
+        if (submissionId) this.rejectHostedSubmission(submissionId);
+    }
+
+    recoverHostedTask(submissionId: string, commandId: string): { task: Task; result?: Result; admissionPending?: true; notAdmitted?: true } | null {
+        this.authorize();
+        if (!SUBMISSION_ID.test(submissionId)) throw new Error("Invalid hosted submission identity.");
+        const record = this.read(this.recordPath(submissionId.replaceAll("-", "")));
+        if (!record) return null;
+        if (record.hostedSubmissionId !== submissionId || record.commandId !== commandId) throw new Error("Hosted task recovery identity mismatch.");
+        const current = this.reconcileRecord(record);
+        return current
+            ? {
+                  task: current.task,
+                  ...(current.result && { result: current.result }),
+                  ...(current.admissionPending && { admissionPending: true }),
+                  ...(!current.admissionPending && current.sessionKey === "hosted-preparation" && { notAdmitted: true })
+              }
+            : null;
+    }
+
+    acknowledgeHostedTask(submissionId: string, commandId: string): void {
+        const recovered = this.recoverHostedTask(submissionId, commandId);
+        if (!recovered) return; // A previously acknowledged and expired native record need not be recreated.
+        if (!isTerminal(recovered.task.status)) throw new Error("Hosted task has no terminal receipt.");
+        const record = this.read(this.recordPath(recovered.task.taskId));
+        if (!record || record.resultDeliveredAt !== undefined) return;
+        this.write({ ...record, resultDeliveredAt: Date.now(), expiresAt: terminalExpiry(record.task.ttl) });
+    }
+
+    createTask(taskParameters: CreateTaskOptions, requestId: RequestId, request: Request, sessionId?: string): Promise<Task> {
         return asPromise(() => {
             this.authorize();
-            let current = this.records();
-            if (current.length >= this.maxTasks) {
-                // Evict the oldest already-delivered terminal record so routine short
-                // commands (such as repeated git_status calls) do not exhaust task
-                // retention capacity, while preserving active and uncollected tasks.
-                const evictable = current
-                    .filter((entry) => isTerminal(entry.task.status) && entry.resultDeliveredAt !== undefined)
-                    .sort((a, b) => (a.resultDeliveredAt ?? 0) - (b.resultDeliveredAt ?? 0));
-                for (const victim of evictable) {
-                    if (current.length < this.maxTasks) break;
-                    rmSync(this.recordPath(victim.task.taskId), { force: true });
-                    this.ownedTasks.delete(victim.task.taskId);
-                    current = current.filter((entry) => entry.task.taskId !== victim.task.taskId);
+            const submissionId = this.hostedSubmissions.get(requestId);
+            const taskId = submissionId?.replaceAll("-", "") ?? randomBytes(16).toString("hex");
+            const reserved = this.read(this.recordPath(taskId));
+            if (submissionId) {
+                if (
+                    !this.ownedPreparations.has(submissionId) ||
+                    !reserved?.admissionPending ||
+                    reserved.hostedSubmissionId !== submissionId ||
+                    reserved.ownerPid !== process.pid ||
+                    !this.isOwnerAlive(reserved)
+                ) {
+                    throw new Error("Hosted submission has no owned pending reservation.");
                 }
-            }
-            if (current.length >= this.maxTasks) {
-                throw new Error("Command task retention limit reached.");
+            } else {
+                if (reserved) throw new Error("Command task identity already registered.");
+                this.ensureCapacity();
             }
             const createdAt = new Date().toISOString();
             const ttl = taskParameters.ttl ?? null;
@@ -393,8 +607,9 @@ export class DurableCommandTaskStore implements TaskStore {
                     ? request.params.name
                     : undefined;
             const commandId = rawName && COMMAND_ID_PATTERN.test(rawName) ? rawName : undefined;
+            if (reserved && reserved.commandId !== commandId) throw new Error("Hosted submission command identity mismatch.");
             const task: Task = {
-                taskId: randomBytes(16).toString("hex"),
+                taskId,
                 status: "working",
                 ttl,
                 createdAt,
@@ -405,9 +620,13 @@ export class DurableCommandTaskStore implements TaskStore {
                 task,
                 sessionKey: this.sessionKey(sessionId),
                 ownerPid: process.pid,
+                ...(this.ownerStart !== null && { ownerStart: this.ownerStart }),
                 ...(commandId && { commandId }),
+                ...(submissionId && { hostedSubmissionId: submissionId }),
                 expiresAt: ttl === null ? null : Date.now() + ttl
             });
+            this.hostedSubmissions.delete(requestId);
+            if (submissionId) this.ownedPreparations.delete(submissionId);
             this.ownedTasks.add(task.taskId);
             return task;
         });
@@ -427,7 +646,7 @@ export class DurableCommandTaskStore implements TaskStore {
             const record = this.find(taskId, sessionId);
             if (!record) throw new Error(`Task ${taskId} not found`);
             if (!record.result) throw new Error(`Task ${taskId} has no result stored`);
-            if (isTerminal(record.task.status) && record.resultDeliveredAt === undefined) {
+            if (isTerminal(record.task.status) && record.resultDeliveredAt === undefined && record.hostedSubmissionId === undefined) {
                 try {
                     this.write({
                         ...record,
@@ -497,7 +716,8 @@ export class DurableCommandTaskStore implements TaskStore {
         this.write({
             ...record,
             task,
-            expiresAt: task.ttl === null ? null : Date.now() + task.ttl
+            ...(status === "cancelled" && this.cancel && record.commandId && { result: cancelledResult(record.commandId, task) }),
+            expiresAt: isTerminal(status) ? terminalExpiry(task.ttl) : task.ttl === null ? null : Date.now() + task.ttl
         });
         if (isTerminal(status)) this.ownedTasks.delete(taskId);
     }
@@ -513,13 +733,7 @@ export class DurableCommandTaskStore implements TaskStore {
     interrupt(taskId: string, statusMessage: string): void {
         if (!this.ownedTasks.has(taskId)) return;
         const record = this.read(this.recordPath(taskId));
-        if (
-            !record ||
-            record.task.taskId !== taskId ||
-            record.ownerPid !== process.pid ||
-            (record.expiresAt !== null && record.expiresAt <= Date.now()) ||
-            isTerminal(record.task.status)
-        )
+        if (!record || record.task.taskId !== taskId || record.ownerPid !== process.pid || isExpired(record) || isTerminal(record.task.status))
             return;
         const task: Task = {
             ...record.task,
@@ -544,7 +758,7 @@ export class DurableCommandTaskStore implements TaskStore {
     listTasks(cursor?: string, sessionId?: string): Promise<{ tasks: Task[]; nextCursor?: string }> {
         return asPromise(() => {
             this.authorize();
-            const owned = this.records().filter((record) => record.sessionKey === this.sessionKey(sessionId));
+            const owned = this.records().filter((record) => !record.admissionPending && record.sessionKey === this.sessionKey(sessionId));
             let startIndex = 0;
             if (cursor) {
                 const cursorIndex = owned.findIndex((record) => record.task.taskId === cursor);

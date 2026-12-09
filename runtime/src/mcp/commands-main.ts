@@ -40,7 +40,7 @@ import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-messag
 import { gitCommitIdentityEnvironment } from "@simulatorlife/autodev-runtime/shared/git-commit-identity";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
-import { readProcessStartIdentitySync } from "./command-process-tree.ts";
+import { isRecordedProcessAlive, readProcessStartIdentitySync } from "./command-process-tree.ts";
 import { recordLeaseTransition, SUPERVISED_NOT_STARTED_KEY, SUPERVISED_SETTLED_KEY } from "./command-recovery-record.ts";
 import type { CommandScheduler, SettleWorkspaceCommand } from "./command-scheduler.ts";
 import { type CommandCatalogue, isPackageRegistryRequired, parseCommandCatalogueText } from "./commands-catalogue.ts";
@@ -306,30 +306,6 @@ function hasLeaseRecoveryGuard(lockPath: string): boolean {
 }
 
 /**
-Whether a recorded process is still running, verifying OS start identity when
-available so PID reuse cannot keep an abandoned settled lease closed forever.
-Fails closed (`true`) if the OS process table cannot be read while `kill(pid, 0)`
-reports a live PID.
-*/
-function isProcessAlive(pid: number, expectedStart: string | null = null): boolean {
-    let isExists = false;
-    try {
-        process.kill(pid, 0);
-        isExists = true;
-    } catch (error) {
-        isExists = (error as NodeJS.ErrnoException).code !== "ESRCH";
-    }
-    if (!isExists) return false;
-    if (!expectedStart) return true;
-    try {
-        const currentStart = readProcessStartIdentitySync(pid);
-        return currentStart !== null && currentStart === expectedStart;
-    } catch {
-        return true;
-    }
-}
-
-/**
 Read a lease's record.
 
 A record this cannot read is one whose provenance is unknown, and a lease
@@ -485,8 +461,8 @@ function assessLease(record: CommandLeaseRecord | null): CommandLeaseAssessment 
             settlement: "unreadable"
         };
     }
-    const isHolderAlive = isProcessAlive(record.holder, record.holderStart);
-    const isCommandAlive = record.command !== null && isProcessAlive(record.command, record.commandStart);
+    const isHolderAlive = isRecordedProcessAlive(record.holder, record.holderStart);
+    const isCommandAlive = record.command !== null && isRecordedProcessAlive(record.command, record.commandStart);
     // A complete prepared record with no registered supervisor proves
     // that the new protocol never sent a start message. A legacy record
     // with a missing PID cannot establish the same fact.
@@ -1231,7 +1207,7 @@ Every value here comes from the Runtime's own configuration, the Runtime's
 own environment and the operator's approved catalogue. Nothing is taken
 from the workspace, and nothing is taken from the MCP request.
 */
-export function resolveCommandsScope(options: CommandsServerOptions): ResolvedCommandsScope {
+export function resolveCommandRecoveryScope(options: CommandsServerOptions): Omit<ResolvedCommandsScope, "workspaceId" | "commandProfile" | "scope"> {
     const environment = options.env ?? process.env;
     const home = options.home ?? (environment.HOME?.trim() || homedir());
     const role = (commandsArgumentValue(options.args, "--role") ?? environment[COMMANDS_ROLE_ENV] ?? "").trim().toLowerCase();
@@ -1247,28 +1223,52 @@ export function resolveCommandsScope(options: CommandsServerOptions): ResolvedCo
     if (!workspaceIdentity.isDirectory()) {
         throw new CommandsAdmissionError("The Commands MCP workspace is not a directory.");
     }
+    const approved = createApprovedCatalogueGrant(approvedCataloguePath(options.moduleDirectory, workspace));
+    const runDirectory = ensureCommandRunDirectory(autodevRunDirectory(environment, home), workspace);
+    const runIdentity = commandDirectoryIdentity(runDirectory, false);
+    const workspaceKey = commandWorkspaceKey(workspace);
+    const taskDirectory = commandTaskRoot(runDirectory, role, workspaceKey);
+    const taskIdentity = commandDirectoryIdentity(taskDirectory, true);
+    return {
+        role,
+        workspace,
+        catalogue: approved.catalogue,
+        digest: approved.digest,
+        isAuthorized() {
+            if (!approved.isAuthorized() || !isSameDirectory(runDirectory, runIdentity) || !isSameDirectory(taskDirectory, taskIdentity, true)) {
+                return false;
+            }
+            try {
+                const current = statSync(workspace);
+                return realpathSync(workspace) === workspace && current.dev === workspaceIdentity.dev && current.ino === workspaceIdentity.ino;
+            } catch {
+                return false;
+            }
+        },
+        workspaceKey,
+        runDirectory,
+        taskDirectory
+    };
+}
+
+/** Resolve execution-only resources after establishing the durable recovery scope. */
+export function resolveCommandsScope(options: CommandsServerOptions): ResolvedCommandsScope {
+    const environment = options.env ?? process.env;
+    const home = options.home ?? (environment.HOME?.trim() || homedir());
+    const recovery = resolveCommandRecoveryScope(options);
+    const { role, workspace, workspaceKey, runDirectory, catalogue } = recovery;
     const workspaceId = commandsArgumentValue(options.args, "--workspace-id")?.trim() ?? environment[COMMANDS_WORKSPACE_ID_ENV]?.trim() ?? null;
     const explicitProfile = commandsArgumentValue(options.args, "--command-profile")?.trim() ?? environment[COMMANDS_PROFILE_ENV]?.trim() ?? null;
-    const cataloguePath = approvedCataloguePath(options.moduleDirectory, workspace);
-    const approved = createApprovedCatalogueGrant(cataloguePath);
     const commandProfile = resolveConfiguredCommandProfile(
         workspace,
         workspaceId,
-        approved.catalogue,
+        catalogue,
         environment,
         home,
         options.moduleDirectory,
         explicitProfile
     );
-    const runDirectory = ensureCommandRunDirectory(autodevRunDirectory(environment, home), workspace);
-    const runIdentity = commandDirectoryIdentity(runDirectory, false);
-    const workspaceKey = commandWorkspaceKey(workspace);
-    const effective = effectiveCommands({
-        role,
-        workspaceId,
-        commandProfile,
-        catalogue: approved.catalogue
-    });
+    const effective = effectiveCommands({ role, workspaceId, commandProfile, catalogue });
     const executables = resolveTrustedExecutables([...effective.values().map((entry) => entry.executable)], environment, home);
     const scope: ApprovedCommandScope = {
         workspace,
@@ -1284,36 +1284,16 @@ export function resolveCommandsScope(options: CommandsServerOptions): ResolvedCo
     };
     const scratchIdentity = commandDirectoryIdentity(scope.scratch, true);
     const cacheIdentity = commandDirectoryIdentity(scope.cache, true);
-    const taskDirectory = commandTaskRoot(runDirectory, role, workspaceKey);
-    const taskIdentity = commandDirectoryIdentity(taskDirectory, true);
     return {
-        role,
-        workspace,
+        ...recovery,
         workspaceId,
         commandProfile,
         scope,
-        catalogue: approved.catalogue,
-        digest: approved.digest,
         isAuthorized() {
-            if (
-                !approved.isAuthorized() ||
-                !isSameDirectory(runDirectory, runIdentity) ||
-                !isSameDirectory(scope.scratch, scratchIdentity, true) ||
-                !isSameDirectory(scope.cache, cacheIdentity, true) ||
-                !isSameDirectory(taskDirectory, taskIdentity, true)
-            ) {
-                return false;
-            }
-            try {
-                const current = statSync(workspace);
-                return realpathSync(workspace) === workspace && current.dev === workspaceIdentity.dev && current.ino === workspaceIdentity.ino;
-            } catch {
-                return false;
-            }
-        },
-        workspaceKey,
-        runDirectory,
-        taskDirectory
+            return (
+                recovery.isAuthorized() && isSameDirectory(scope.scratch, scratchIdentity, true) && isSameDirectory(scope.cache, cacheIdentity, true)
+            );
+        }
     };
 }
 

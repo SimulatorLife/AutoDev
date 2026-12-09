@@ -220,12 +220,7 @@ function sandboxFixture(
     let stepEvents: GameCaptureEvent[] = [];
     let cancelCount = 0;
     let cleanupCount = 0;
-    let resultResolve!: (value: PlaytestSandboxResult) => void;
-    let resultReject!: (error: Error) => void;
-    const result = new Promise<PlaytestSandboxResult>((resolve, reject) => {
-        resultResolve = resolve;
-        resultReject = reject;
-    });
+    const { promise: result, resolve: resultResolve, reject: resultReject } = Promise.withResolvers<PlaytestSandboxResult>();
     const handleExit = (code: number | null, signal: NodeJS.Signals | null): void => {
         stdout.end();
         stderr.end();
@@ -500,7 +495,7 @@ function sandboxFixture(
     };
 }
 
-function branchExecution(branchStep = 2, alternativeActionId = "wait"): NonNullable<Parameters<typeof runPlaytestEpisode>[0]["branch"]> {
+function branchExecution(): NonNullable<Parameters<typeof runPlaytestEpisode>[0]["branch"]> {
     const advertised = capabilities(GAME_BUILD, true);
     const parentEpisode: PlaytestEpisode = {
         schema: PLAYTESTS_EPISODE_SCHEMA,
@@ -605,10 +600,10 @@ function branchExecution(branchStep = 2, alternativeActionId = "wait"): NonNulla
         parentEpisodeId: parentEpisode.episodeId,
         parentEpisodeRevision: parentEpisode.revision,
         parentBatchId: parentEpisode.batchId,
-        branchStep,
+        branchStep: 2,
         parentTrace,
         parentCheckpoint,
-        alternativeActionId,
+        alternativeActionId: "wait",
         rngPolicy: "same-stream",
         rngPolicyVersion: "same-stream-state-v1"
     };
@@ -1288,7 +1283,7 @@ test("episode runner proves replay, hidden-state/RNG equality, snapshot, fork, l
     const temporary = store();
     const sandbox = sandboxFixture({ supportsBranching: true, branchStep: 2 });
     try {
-        const branch = branchExecution(2, "wait");
+        const branch = branchExecution();
         const result = await runPlaytestEpisode(runOptions(sandbox, temporary.artifacts, { branch }));
         assert.ok(result.episode, JSON.stringify({ failure: result.failure, methods: sandbox.sentMethods }));
         assert.equal(result.episode.status, "completed");
@@ -1390,7 +1385,7 @@ test("branch runner rechecks the alternative against current legal actions befor
     try {
         const result = await runPlaytestEpisode(
             runOptions(sandbox, temporary.artifacts, {
-                branch: branchExecution(2, "wait")
+                branch: branchExecution()
             })
         );
         assert.ok(result.episode, JSON.stringify({ failure: result.failure, methods: sandbox.sentMethods }));

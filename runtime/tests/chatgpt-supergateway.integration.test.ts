@@ -4445,15 +4445,23 @@ test(
             );
             rmSync(hostedRelease);
 
-            // Explicitly cancelling the call cancels the task serving it.
+            // Explicit cancellation settles the original task. Losing the
+            // call's reply does not authorize another command invocation.
+            const beforeCancel = runs();
             const cancelling = new AbortController();
             const cancelledCall = callPrimary({ name: "commands__test", arguments: {} }, undefined, { timeout: 30_000, signal: cancelling.signal });
             void cancelledCall.catch(() => undefined);
             await delay(1000);
             cancelling.abort();
             await delay(500);
+            const cancelledHosted = await settledRun(callPrimary({ name: "commands__test", arguments: {} }, undefined, { timeout: 30_000 }));
+            assert.partialDeepStrictEqual(cancelledHosted.structuredContent, { commandId: "test", status: "cancelled", cleanupVerified: true });
+            const cancelledId = (cancelledHosted.structuredContent as { executionId?: string }).executionId;
+            assert.ok(cancelledId);
+            assert.notEqual(cancelledId, firstReceipt);
+            assert.equal(runs(), beforeCancel + 1, "rejoining a cancelled execution cannot launch another command");
             const afterCancel = receiptOf(await callPrimary({ name: "commands__test", arguments: {} }, undefined, { timeout: 30_000 }));
-            assert.notEqual(afterCancel, firstReceipt);
+            assert.notEqual(afterCancel, cancelledId, "a new call after result collection may start a new execution");
             writeFileSync(hostedRelease, "");
             assert.match(
                 JSON.stringify(await callPrimary({ name: "commands__test", arguments: {} }, undefined, { timeout: 30_000 })),

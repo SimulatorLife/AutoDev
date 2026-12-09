@@ -104,7 +104,7 @@ test("writeKeychainSecret passes secret via stdin to security -i and trusts /usr
             if (input && arguments_[0] === "-i") {
                 const match = /-s "([^"]+)" -T "\/usr\/bin\/security" -w "((?:[^"\\]|\\.)*)"/u.exec(input);
                 if (match) {
-                    store.set(match[1]!, match[2]!.replaceAll('\\"', '"').replaceAll("\\\\", "\\"));
+                    store.set(match[1]!, match[2]!.replaceAll(String.raw`\"`, '"').replaceAll("\\\\", "\\"));
                 }
                 return "";
             }

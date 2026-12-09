@@ -135,6 +135,24 @@ export class ClickHouseStatementError extends Error {
 }
 
 /**
+The optional arguments of a parameterized statement: the bound parameter map
+and the request options.
+
+They travel as one tuple so the caller keeps one positional shape -- the
+parameter map, then the request options -- and neither of them is an optional
+parameter in its own right.
+*/
+type ClickHouseStatementArguments = [
+    parameters?: Readonly<Record<string, ClickHouseParameterValue>>,
+    options?: {
+        readonly fetchImpl?: typeof fetch;
+        readonly body?: string;
+        readonly contentType?: string;
+        readonly timeoutMs?: number;
+    }
+];
+
+/**
 Run one parameterized ClickHouse statement (DDL, SELECT, INSERT or ALTER)
 and return the raw response body.
 
@@ -158,13 +176,7 @@ ceiling.
 export function runParameterizedClickHouseStatement(
     endpoint: string,
     query: string,
-    parameters: Readonly<Record<string, ClickHouseParameterValue>> = {},
-    options: {
-        readonly fetchImpl?: typeof fetch;
-        readonly body?: string;
-        readonly contentType?: string;
-        readonly timeoutMs?: number;
-    } = {}
+    ...[parameters = {}, options = {}]: ClickHouseStatementArguments
 ): Promise<string> {
     const fetchImpl = options.fetchImpl ?? globalThis.fetch;
     const url = new URL(endpoint);

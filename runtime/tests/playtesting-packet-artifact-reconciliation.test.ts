@@ -215,9 +215,9 @@ function clickHouseForBatches() {
         const url = new URL(String(input));
         const query = url.searchParams.get("query") ?? "";
         if (query.startsWith("INSERT INTO playtest_batches")) {
-            for (const line of String(init?.body ?? "")
-                .split("\n")
-                .filter(Boolean)) {
+            const insertedLines = String(init?.body ?? "").split("\n");
+            for (const line of insertedLines) {
+                if (!line) continue;
                 rows.push(JSON.parse(line) as Record<string, unknown>);
             }
             return new Response("", { status: 200 });

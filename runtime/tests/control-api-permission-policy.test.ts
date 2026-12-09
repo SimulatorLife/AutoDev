@@ -36,6 +36,8 @@ const POLICY_SOURCE = `{
 }
 `;
 
+const PERMISSIONS_PATH = "/control/permissions";
+
 interface Fixture {
     readonly repositoryRoot: string;
     readonly policyPath: string;
@@ -63,14 +65,16 @@ async function withControlApiCredential<T>(run: () => Promise<T>): Promise<T> {
     process.env.AUTODEV_CONTROL_API_TOKEN = SERVICE_TOKEN;
     process.env.AUTODEV_CONTROL_OPERATORS = OPERATOR_ACTOR;
     process.env.AUTODEV_CONTROL_VIEWERS = VIEWER_ACTOR;
-    return run().finally(() => {
+    try {
+        return await run();
+    } finally {
         if (previousToken === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;
         else process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;
         if (previousOperators === undefined) delete process.env.AUTODEV_CONTROL_OPERATORS;
         else process.env.AUTODEV_CONTROL_OPERATORS = previousOperators;
         if (previousViewers === undefined) delete process.env.AUTODEV_CONTROL_VIEWERS;
         else process.env.AUTODEV_CONTROL_VIEWERS = previousViewers;
-    });
+    }
 }
 
 function request(
@@ -97,7 +101,6 @@ function request(
 
 async function call(
     method: string,
-    url: string,
     options: { readonly repositoryRoot: string; readonly codexHome: string },
     body?: unknown,
     actor: string | null = OPERATOR_ACTOR,
@@ -109,7 +112,12 @@ async function call(
 }> {
     const response = responseRecorder();
     await withControlApiCredential(async () => {
-        await didHandleControlApiRequest(request(method, url, body, actor, token), response, url, options);
+        await didHandleControlApiRequest(
+            request(method, PERMISSIONS_PATH, body, actor, token),
+            response,
+            PERMISSIONS_PATH,
+            options
+        );
     });
     return {
         statusCode: response.statusCode,
@@ -120,7 +128,7 @@ async function call(
 
 test("the permissions read publishes the policy the canonical source states", async () => {
     const options = fixture();
-    const result = await call("GET", "/control/permissions", options);
+    const result = await call("GET", options);
     assert.equal(result.statusCode, 200);
     assert.equal(result.body?.schema, "autodev-control-permissions-v2");
     assert.equal(result.body?.source, ".rulesync/permissions.jsonc");
@@ -147,7 +155,7 @@ test("the permissions read publishes the policy the canonical source states", as
 test("the permissions read publishes the canonical source beside the policy", async (t) => {
     const options = fixture();
     t.after(() => rmSync(options.root, { recursive: true, force: true }));
-    const result = await call("GET", "/control/permissions", options);
+    const result = await call("GET", options);
     assert.equal(result.statusCode, 200);
 
     // The canonical source is a declaration, so it is published whole and with
@@ -160,7 +168,7 @@ test("the permissions read publishes the canonical source beside the policy", as
     // states and never as text: it is the file that can hold credentials.
     const applied = path.join(options.codexHome, "config.toml");
     writeFileSync(applied, 'approval_policy = "never"\n', "utf8");
-    const withApplied = await call("GET", "/control/permissions", options);
+    const withApplied = await call("GET", options);
     assert.equal(withApplied.statusCode, 200);
     assert.equal(withApplied.body?.sourceText, POLICY_SOURCE);
     assert.equal(
@@ -172,7 +180,7 @@ test("the permissions read publishes the canonical source beside the policy", as
 
 test("role permissions expose contract readOnly flags", async () => {
     const options = fixture();
-    const result = await call("GET", "/control/permissions", options);
+    const result = await call("GET", options);
     const rolePermissions = result.body?.rolePermissions as Record<string, { readonly readOnly: boolean }> | undefined;
     assert.equal(rolePermissions?.orchestrator?.readOnly, false);
     assert.equal(rolePermissions?.explorer?.readOnly, true);
@@ -182,7 +190,7 @@ test("role permissions expose contract readOnly flags", async () => {
 test("a policy that cannot be read is reported as not observed, not as defaults", async () => {
     const options = fixture();
     writeFileSync(options.policyPath, "{ invalid jsonc\n", "utf8");
-    const result = await call("GET", "/control/permissions", options);
+    const result = await call("GET", options);
     assert.equal(result.statusCode, 200);
     assert.equal(result.body?.policyStatus, "invalid");
     assert.equal(result.body?.policy, null);
@@ -197,14 +205,13 @@ test("Permissions rejects every non-GET method for both authorized roles without
     writeFileSync(appliedPath, applied);
 
     for (const actor of [OPERATOR_ACTOR, VIEWER_ACTOR]) {
-        const read = await call("GET", "/control/permissions", options, undefined, actor);
+        const read = await call("GET", options, undefined, actor);
         assert.equal(read.statusCode, 200);
         assert.equal(read.body?.readOnly, true);
         assert.deepEqual(read.body?.applied, read.body?.policy);
         for (const method of ["PATCH", "POST", "PUT", "DELETE", "HEAD", "OPTIONS"]) {
             const result = await call(
                 method,
-                "/control/permissions",
                 options,
                 {
                     expectedRevision: read.body?.revision,
@@ -225,10 +232,10 @@ test("Permissions rejects every non-GET method for both authorized roles without
 test("Permissions reports an external repository edit without applying it", async (t) => {
     const options = fixture();
     t.after(() => rmSync(options.root, { recursive: true, force: true }));
-    const before = await call("GET", "/control/permissions", options);
+    const before = await call("GET", options);
     const changed = POLICY_SOURCE.replace('"approval_policy": "never"', '"approval_policy": "on-request"');
     writeFileSync(options.policyPath, changed);
-    const after = await call("GET", "/control/permissions", options);
+    const after = await call("GET", options);
     assert.equal(after.statusCode, 200);
     assert.equal(after.body?.readOnly, true);
     assert.notEqual(after.body?.revision, before.body?.revision);
@@ -241,7 +248,7 @@ test("Permissions rejects unauthenticated reads and writes", async (t) => {
     const options = fixture();
     t.after(() => rmSync(options.root, { recursive: true, force: true }));
     for (const method of ["GET", "PATCH"]) {
-        const result = await call(method, "/control/permissions", options, undefined, OPERATOR_ACTOR, null);
+        const result = await call(method, options, undefined, OPERATOR_ACTOR, null);
         assert.equal(result.statusCode, 401);
     }
     assert.equal(readFileSync(options.policyPath, "utf8"), POLICY_SOURCE);

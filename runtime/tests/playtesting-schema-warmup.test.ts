@@ -47,15 +47,9 @@ test("router startup warms the shared Playtesting schema without blocking other 
     const nativeStderrWrite = process.stderr.write;
     const stderrChunks: string[] = [];
     const clickhouseQueries: string[] = [];
-    let releaseSchema!: () => void;
-    let signalFirstQuery!: () => void;
     let isSchemaReleased = false;
-    const schemaGate = new Promise<void>((resolve) => {
-        releaseSchema = resolve;
-    });
-    const firstQueryStarted = new Promise<void>((resolve) => {
-        signalFirstQuery = resolve;
-    });
+    const { promise: schemaGate, resolve: releaseSchema } = Promise.withResolvers<void>();
+    const { promise: firstQueryStarted, resolve: signalFirstQuery } = Promise.withResolvers<void>();
     let router: Server | undefined;
 
     process.env.CLICKHOUSE_URL = "http://clickhouse.test:8123";
@@ -75,7 +69,7 @@ test("router startup warms the shared Playtesting schema without blocking other 
                 await schemaGate;
                 throw new Error("sensitive ClickHouse response details");
             }
-            return query.includes("count() AS total") ? new Response('{"total":"0"}\n', { status: 200 }) : new Response("", { status: 200 });
+            return new Response(query.includes("count() AS total") ? '{"total":"0"}\n' : "", { status: 200 });
         }
         return nativeFetch(input, init);
     });
@@ -161,7 +155,11 @@ test("router startup warms the shared Playtesting schema without blocking other 
 
         isSchemaReleased = true;
         releaseSchema();
-        await startupInitialization.catch(() => undefined);
+        try {
+            await startupInitialization;
+        } catch {
+            // The warm-up query fails on purpose; the readiness read reports it.
+        }
 
         const failedReadinessResponse = responseRecorder();
         await didHandlePlaytestingControlApiRequest(

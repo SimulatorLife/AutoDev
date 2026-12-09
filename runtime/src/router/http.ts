@@ -1,5 +1,5 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import { existsSync } from "node:fs";
+import { closeSync, existsSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import { brotliDecompressSync, gunzipSync, inflateSync } from "node:zlib";
@@ -62,6 +62,7 @@ import { didHandleControlApiRequest, setControlApiLiveAgentCountsSource, setCont
 import { didRestoreProviderModelDiscoveryPersistence, providerModelDiscoveryPersistenceSnapshot } from "../providers/model-discovery.ts";
 import { providerCapabilities } from "../shared/execution-contract.ts";
 import { readLocalAdmission } from "../shared/local-admission.ts";
+import { authorizeManagedTurnReceipt, openManagedTurnReceipt, settleManagedTurnReceipt } from "../shared/managed-turn-receipt.ts";
 import {
     NATIVE_SESSION_EVENT_LIMIT,
     NATIVE_SESSION_EVENTS_PATH,
@@ -1448,28 +1449,72 @@ export async function initializeWorkerSharedState(): Promise<SharedRouterStateCl
     });
     await client.connectAndSync();
 
+    const managedReceipts = new Map<string, number>();
     ROUTING_POLICY.setManagedTurnAdmission({
         hasEligibleRoleCapacity: async (role, sessionId) => {
             const response = await client.call("has_eligible_role_capacity", { role, sessionId });
             if (!isRecord(response) || typeof response.ready !== "boolean") throw new Error("Invalid shared role readiness response.");
             return response.ready;
         },
-        acquire: async (reservation) => {
+        acquire: async (reservation, transport) => {
             const response = await client.call("reserve_managed_turn", {
-                ...reservation
+                ...reservation,
+                pid: process.pid,
+                ...(transport && { transport })
             });
             if (
                 !isRecord(response) ||
-                ![null, "agent_limit_per_session", "agent_limit_across_sessions", "session_turn_in_progress", "candidate_unavailable"].includes(
-                    response.reason as string | null
-                )
+                ![
+                    null,
+                    "agent_limit_per_session",
+                    "agent_limit_across_sessions",
+                    "session_turn_in_progress",
+                    "candidate_unavailable",
+                    "quota_exhausted",
+                    "rate_limited"
+                ].includes(response.reason as string | null)
             ) {
                 throw new Error("Invalid shared managed turn admission response.");
             }
+            if (response.reason === null) {
+                if (typeof response.receiptPath !== "string") throw new TypeError("Managed turn admission has no durable receipt.");
+                const fd = openManagedTurnReceipt(response.receiptPath, reservation.id);
+                try {
+                    authorizeManagedTurnReceipt(fd);
+                    managedReceipts.set(reservation.id, fd);
+                } catch (error) {
+                    closeSync(fd);
+                    throw error;
+                }
+            }
             return response.reason as ManagedTurnDenial | null;
         },
-        release: async (id) => {
-            await client.call("release_managed_turn", { id });
+        bindExecutor: async (id, existingId) => {
+            const response = await client.call("bind_managed_executor", { id, ...(existingId && { existingId }) });
+            if (!isRecord(response) || response.id !== (existingId ?? id) || typeof response.receiptPath !== "string") {
+                throw new Error("Managed executor binding unavailable.");
+            }
+            return {
+                id: response.id as string,
+                receiptPath: response.receiptPath,
+                registerSupervisor: async (pid) => {
+                    const registration = await client.call("register_managed_executor", { id, pid });
+                    if (!isRecord(registration) || registration.ok !== true) throw new Error("Managed executor registration refused.");
+                }
+            };
+        },
+        release: async (id, isSettled) => {
+            const fd = managedReceipts.get(id);
+            if (fd === undefined) throw new Error("Managed turn settlement receipt unavailable.");
+            // Record settlement before contacting ingress. A lost reply or
+            // replaced ingress cannot discard this positive evidence.
+            try {
+                settleManagedTurnReceipt(fd, isSettled);
+            } finally {
+                managedReceipts.delete(id);
+                closeSync(fd);
+            }
+            if (isSettled) await client.call("release_managed_turn", { id });
         }
     });
 

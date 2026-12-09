@@ -37,7 +37,8 @@ interface JsonRpcResponse {
     };
 }
 
-async function callWorker(request: object, timeoutMs = 60_000): Promise<JsonRpcResponse> {
+async function callWorker(request: object): Promise<JsonRpcResponse> {
+    const timeoutMs = 60_000;
     const environment = resolvePlaytestStatEnvironment();
     const arguments_ = ["run", "--frozen", "--project", environment.projectRoot, "--no-progress", "python", "-m", environment.workerModule];
     const child = spawn("uv", arguments_, {
@@ -98,12 +99,15 @@ async function callWorker(request: object, timeoutMs = 60_000): Promise<JsonRpcR
     throw new Error(`Worker emitted no JSON-RPC envelope; stderr tail: ${stderr.slice(-512)}`);
 }
 
-const PRIMARIES = Array.from({ length: 10 })
-    .fill(1)
-    .concat(Array.from({ length: 90 }).fill(0));
-const GUARDRAILS = Array.from({ length: 30 })
-    .fill(-1)
-    .concat(Array.from({ length: 70 }).fill(0));
+/**
+An array of `count` copies of `value`.
+*/
+function repeated(count: number, value: number): number[] {
+    return Array.from({ length: count }, (_unused) => value);
+}
+
+const PRIMARIES = repeated(10, 1).concat(repeated(90, 0));
+const GUARDRAILS = repeated(30, -1).concat(repeated(70, 0));
 
 test("[host] worker manifest returns the locked library tag and §4 fixture bounds", async () => {
     const id = randomUUID();

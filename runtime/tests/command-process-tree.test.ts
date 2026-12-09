@@ -363,13 +363,14 @@ test(
 
 test(
     "pnpm runs nested lifecycle scripts non-interactively under the command sandbox",
-    { skip: process.platform !== "darwin" || !existsSync(SANDBOX) },
+    {
+        skip:
+            process.platform !== "darwin" ||
+            !existsSync(SANDBOX) ||
+            !resolveTrustedExecutables(["pnpm"]).executables.pnpm
+    },
     async (t) => {
         const trusted = resolveTrustedExecutables(["pnpm"]);
-        if (!trusted.executables.pnpm) {
-            t.skip("pnpm is unavailable");
-            return;
-        }
         const root = mkdtempSync(path.join(tmpdir(), "autodev-command-pnpm-"));
         t.after(() => rmSync(root, { recursive: true, force: true }));
         const scope = { ...scopeFixture(root), ...trusted };
@@ -506,7 +507,11 @@ test(
             assert.deepEqual(inspectCommandLeases(run), []);
         } finally {
             if (broker.exitCode === null && broker.signalCode === null) broker.kill("SIGKILL");
-            await exited.catch(() => {});
+            try {
+                await exited;
+            } catch {
+                // The broker already exited.
+            }
             if (pids) {
                 killIfAlive(pids.group);
                 killIfAlive(pids.detached);

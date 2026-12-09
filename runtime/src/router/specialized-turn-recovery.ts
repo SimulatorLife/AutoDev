@@ -1,0 +1,595 @@
+/**
+Durable turn reservations owned exclusively by the Router ingress.
+Specialized launchers require independent supervisor registration before launch.
+Ordinary managed turns retain capacity until the owning worker reports settlement.
+A disconnected generation is never evidence of settlement.
+*/
+import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import path from "node:path";
+
+import type { ManagedTurnReservation, ManagedTurnReservations, SpecializedTurnRecoveryReportContract } from "@simulatorlife/autodev-core";
+import { z } from "zod";
+
+import { isRecordedProcessAlive, readProcessStartIdentitySync } from "../mcp/command-process-tree.ts";
+import { type OpencliExecutionLookupResult, verifiedOpencliSettlement } from "../providers/opencli-role.ts";
+import { MANAGED_TURN_AUTHORIZED, MANAGED_TURN_SETTLED, MANAGED_TURN_UNCERTAIN } from "../shared/managed-turn-receipt.ts";
+import { assertPrivateDirectory, ensurePrivateDirectory, privateRead, privateWrite } from "../shared/private-service-files.ts";
+import { tryAcquireRuntimeDirectoryLease } from "../shared/runtime-directory-lease.ts";
+import { ACP_EXECUTOR_SETTLED } from "../xacpx/executor-supervisor.ts";
+
+const MAX_RESERVATIONS = 1024;
+const MAX_RECORD_BYTES = 2 * 1024 * 1024;
+const boundedIdentity = z.string().min(1).max(512);
+const receiptIdentity = z.object({ dev: z.number(), ino: z.number() }).strict();
+const SMART_DIRECT_TRANSPORT = "smart-direct" as const;
+const workerIdentity = z.strictObject({
+    pid: z.number().int().positive(),
+    start: boundedIdentity.nullable(),
+    transport: z.enum(["opencli", "acp", SMART_DIRECT_TRANSPORT]).optional()
+});
+const supervisorIdentity = z.strictObject({ pid: z.number().int().positive(), start: boundedIdentity });
+const executorRecordSchema = z.strictObject({
+    id: z.string().uuid(),
+    owner: boundedIdentity,
+    subject: boundedIdentity,
+    sessionId: boundedIdentity,
+    provider: boundedIdentity,
+    model: boundedIdentity,
+    worker: workerIdentity,
+    receipt: receiptIdentity,
+    supervisor: supervisorIdentity.nullable()
+});
+type ExecutorRecoveryRecord = z.infer<typeof executorRecordSchema>;
+
+const recordSchema = z
+    .object({
+        reservation: z
+            .object({
+                id: z.string().uuid(),
+                owner: boundedIdentity,
+                provider: boundedIdentity,
+                model: boundedIdentity,
+                subject: boundedIdentity,
+                sessionId: boundedIdentity
+            })
+            .strict(),
+        receipt: receiptIdentity,
+        worker: workerIdentity.optional(),
+        executorId: z.string().uuid().optional(),
+        supervisor: supervisorIdentity.nullable()
+    })
+    .strict()
+    .refine((record) => !record.worker || !record.supervisor, "A turn cannot be owned by both a worker and a dedicated supervisor.");
+const recordsSchema = z.array(recordSchema).max(MAX_RESERVATIONS);
+type RecoveryRecord = z.infer<typeof recordSchema>;
+
+interface ProcessObservation {
+    readStart(pid: number): string | null;
+    isAlive(pid: number, start: string | null): boolean;
+}
+
+const HOST_PROCESS_OBSERVATION: ProcessObservation = {
+    readStart: readProcessStartIdentitySync,
+    isAlive: isRecordedProcessAlive
+};
+
+export function specializedTurnRecoveryDirectory(stateFile: string): string {
+    return path.resolve(stateFile + ".specialized-turns");
+}
+
+function readPrivateReceipt(file: string, identity: z.infer<typeof receiptIdentity>): string | null {
+    let fd: number | undefined;
+    try {
+        fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+        const stat = fstatSync(fd);
+        if (
+            !stat.isFile() ||
+            stat.nlink !== 1 ||
+            (stat.mode & 0o077) !== 0 ||
+            (process.getuid && stat.uid !== process.getuid()) ||
+            stat.dev !== identity.dev ||
+            stat.ino !== identity.ino ||
+            stat.size > 1024
+        )
+            return null;
+        return readFileSync(fd, "utf8");
+    } catch {
+        return null;
+    } finally {
+        if (fd !== undefined) closeSync(fd);
+    }
+}
+
+function readRecoveryReceipt(directory: string, record: RecoveryRecord): string | null {
+    return readPrivateReceipt(path.join(directory, record.reservation.id + ".receipt"), record.receipt);
+}
+
+function executorDirectory(directory: string): string {
+    return path.join(directory, "executors");
+}
+
+function executorReceiptPath(directory: string, id: string): string {
+    return path.join(executorDirectory(directory), id + ".receipt");
+}
+
+function executorRecordPath(directory: string, id: string): string {
+    return path.join(executorDirectory(directory), id + ".json");
+}
+
+function readExecutorRecord(directory: string, id: string): ExecutorRecoveryRecord | null {
+    if (!z.string().uuid().safeParse(id).success) return null;
+    try {
+        assertPrivateDirectory(executorDirectory(directory));
+        const raw = privateRead(executorRecordPath(directory, id), 4096);
+        const record = executorRecordSchema.parse(JSON.parse(raw));
+        return record.id === id ? record : null;
+    } catch {
+        return null;
+    }
+}
+
+function isExecutorMatchingTurn(executor: ExecutorRecoveryRecord, turn: RecoveryRecord): boolean {
+    const { reservation, worker } = turn;
+    return (
+        worker !== undefined &&
+        executor.owner === reservation.owner &&
+        executor.subject === reservation.subject &&
+        executor.sessionId === reservation.sessionId &&
+        executor.provider === reservation.provider &&
+        executor.model === reservation.model &&
+        executor.worker.pid === worker.pid &&
+        executor.worker.start === worker.start &&
+        executor.worker.transport === worker.transport
+    );
+}
+
+/**
+Read the same atomic index and receipt identities as the ingress without
+acquiring ownership or performing reconciliation. A concurrent removal
+may temporarily appear uncertain; inspection never authorizes release.
+*/
+export function inspectSpecializedTurns(directory: string): SpecializedTurnRecoveryReportContract {
+    try {
+        if (!lstatSync(directory, { throwIfNoEntry: false })) return { status: "not_initialized", reservations: [] };
+        assertPrivateDirectory(directory);
+        const raw = privateRead(path.join(directory, "reservations.json"), MAX_RECORD_BYTES);
+        const records = recordsSchema.parse(JSON.parse(raw));
+        return {
+            status: "observed",
+            reservations: records.map((record) => {
+                const { id, provider, model } = record.reservation;
+                const executor = record.executorId ? readExecutorRecord(directory, record.executorId) : null;
+                const supervisor = record.supervisor ?? (executor && isExecutorMatchingTurn(executor, record) ? executor.supervisor : null);
+                const identity = { id, provider, model, supervisorPid: supervisor?.pid ?? null };
+                if (record.worker) {
+                    const receipt = readRecoveryReceipt(directory, record);
+                    if (receipt === MANAGED_TURN_SETTLED)
+                        return {
+                            ...identity,
+                            state: "settled_pending_reclaim",
+                            recommendedAction: "The ingress will reclaim this verified turn settlement."
+                        };
+                    if ((receipt === "" || receipt === MANAGED_TURN_AUTHORIZED) && isRecordedProcessAlive(record.worker.pid, record.worker.start))
+                        return {
+                            ...identity,
+                            state: "worker_active",
+                            recommendedAction: "Wait for the owning worker to acknowledge turn settlement."
+                        };
+                    return {
+                        ...identity,
+                        state: "unverified",
+                        recommendedAction:
+                            record.worker.transport === "opencli"
+                                ? "Waiting for durable OpenCLI execution settlement. Do not replay or delete the reservation."
+                                : record.worker.transport === "acp" || record.worker.transport === SMART_DIRECT_TRANSPORT
+                                  ? "Waiting for verified executor supervisor settlement. Do not replay or delete the reservation."
+                                  : "Managed turn settlement has not been acknowledged. Reconcile the original execution evidence; do not replay or delete the reservation."
+                    };
+                }
+                if (!supervisor) {
+                    return {
+                        ...identity,
+                        state: "awaiting_registration",
+                        recommendedAction: "The ingress can reclaim this reservation if the launcher disconnects before registration."
+                    };
+                }
+                const receipt = readRecoveryReceipt(directory, record);
+                const isAlive = isRecordedProcessAlive(supervisor.pid, supervisor.start);
+                if (isAlive && (receipt === "" || receipt === ACP_EXECUTOR_SETTLED)) {
+                    return { ...identity, state: "supervisor_active", recommendedAction: "Wait for the registered supervisor to settle and exit." };
+                }
+                if (!isAlive && receipt === ACP_EXECUTOR_SETTLED) {
+                    return {
+                        ...identity,
+                        state: "settled_pending_reclaim",
+                        recommendedAction: "The ingress will reclaim capacity on the next admission or reconciliation."
+                    };
+                }
+                return {
+                    ...identity,
+                    state: "unverified",
+                    recommendedAction:
+                        "Inspect the registered supervisor and descendant settlement evidence. Do not delete or replay the reservation."
+                };
+            })
+        };
+    } catch {
+        return { status: "unreadable", reservations: [] };
+    }
+}
+
+export class SpecializedTurnRecovery {
+    private readonly records = new Map<string, RecoveryRecord>();
+    private readonly indexFile: string;
+    private readonly directory: string;
+    private readonly reservations: ManagedTurnReservations;
+    private readonly processObservation: ProcessObservation;
+    private lease: number | null;
+    private opencliCursor = 0;
+    private isOpencliReconciling = false;
+
+    constructor(directory: string, reservations: ManagedTurnReservations, processObservation: ProcessObservation = HOST_PROCESS_OBSERVATION) {
+        this.directory = directory;
+        this.reservations = reservations;
+        this.processObservation = processObservation;
+        ensurePrivateDirectory(directory);
+        this.indexFile = path.join(directory, "reservations.json");
+        this.lease = tryAcquireRuntimeDirectoryLease(directory, "exclusive");
+        if (this.lease === null) throw new Error("Specialized turn recovery already has an owner.");
+        try {
+            ensurePrivateDirectory(executorDirectory(directory));
+            this.restore();
+        } catch (error) {
+            this.close();
+            throw error;
+        }
+    }
+
+    private restore(): void {
+        const raw = privateRead(this.indexFile, MAX_RECORD_BYTES);
+        if (
+            !raw &&
+            (lstatSync(this.indexFile, { throwIfNoEntry: false }) || readdirSync(this.directory).some((entry) => entry.endsWith(".receipt")))
+        ) {
+            throw new Error("Specialized turn recovery index is missing or empty; refusing to discard uncertain reservations.");
+        }
+        const records = raw ? recordsSchema.parse(JSON.parse(raw)) : [];
+        if (!raw) this.persist([]);
+        for (const record of records) {
+            const { reservation } = record;
+            if (this.reservations.acquire(reservation, undefined) !== null) {
+                throw new Error("Conflicting durable specialized turn reservation.");
+            }
+            this.records.set(reservation.id, record);
+        }
+        // A predecessor that lost its authority socket cannot receive a new
+        // launch authorization. Registered executions still need a receipt.
+        this.reconcile(() => false);
+        for (const entry of readdirSync(this.directory)) {
+            if (!entry.endsWith(".receipt")) continue;
+            const id = entry.slice(0, -".receipt".length);
+            if (z.string().uuid().safeParse(id).success && !this.records.has(id)) {
+                rmSync(this.receiptPath(id), { force: true });
+            }
+        }
+    }
+
+    private receiptPath(id: string): string {
+        return path.join(this.directory, id + ".receipt");
+    }
+
+    private assertOwnedDirectory(): void {
+        if (this.lease === null) throw new Error("Specialized turn recovery is closed.");
+        assertPrivateDirectory(this.directory);
+        const held = fstatSync(this.lease);
+        const current = lstatSync(this.directory);
+        if (held.dev !== current.dev || held.ino !== current.ino) throw new Error("Specialized recovery directory identity changed.");
+    }
+
+    private persist(records: readonly RecoveryRecord[]): void {
+        this.assertOwnedDirectory();
+        privateWrite(this.indexFile, JSON.stringify(recordsSchema.parse(records)));
+    }
+
+    private readReceipt(record: RecoveryRecord): string | null {
+        this.assertOwnedDirectory();
+        return readRecoveryReceipt(this.directory, record);
+    }
+
+    private canRelease(record: RecoveryRecord): boolean {
+        if (record.worker) {
+            const receipt = this.readReceipt(record);
+            if (receipt === MANAGED_TURN_SETTLED) return true;
+            const isWorkerAlive = this.processObservation.isAlive(record.worker.pid, record.worker.start);
+            if (
+                (record.worker.transport === "acp" || record.worker.transport === SMART_DIRECT_TRANSPORT) &&
+                (receipt === MANAGED_TURN_UNCERTAIN || (receipt === MANAGED_TURN_AUTHORIZED && !isWorkerAlive))
+            )
+                return this.hasManagedExecutorSettlement(record);
+            if (receipt !== "" || isWorkerAlive) return false;
+            // Observe death before re-reading the launch marker. The owner
+            // might have authorized dispatch between the first read and exit.
+            return this.readReceipt(record) === "";
+        }
+        if (!record.supervisor) return true;
+        return this.readReceipt(record) === ACP_EXECUTOR_SETTLED && !this.processObservation.isAlive(record.supervisor.pid, record.supervisor.start);
+    }
+
+    private hasManagedExecutorSettlement(record: RecoveryRecord): boolean {
+        // Binding and supervisor registration must precede dispatch. An
+        // unbound or unregistered turn cannot have launched under this contract.
+        if (!record.executorId) return true;
+        const executor = readExecutorRecord(this.directory, record.executorId);
+        if (!executor || !isExecutorMatchingTurn(executor, record)) return false;
+        const evidence = readPrivateReceipt(executorReceiptPath(this.directory, executor.id), executor.receipt);
+        if (!executor.supervisor) return evidence === "" || evidence === ACP_EXECUTOR_SETTLED;
+        return evidence === ACP_EXECUTOR_SETTLED && !this.processObservation.isAlive(executor.supervisor.pid, executor.supervisor.start);
+    }
+
+    private remove(record: RecoveryRecord): void {
+        const { id, owner } = record.reservation;
+        this.persist(
+            this.records
+                .values()
+                .filter((entry) => entry !== record)
+                .toArray()
+        );
+        this.records.delete(id);
+        this.reservations.release(id, owner);
+        // A crash here leaves an orphan receipt, never an unrecorded launch.
+        try {
+            rmSync(this.receiptPath(id), { force: true });
+        } catch {
+            // The durable index has already settled this reservation.
+        }
+    }
+
+    private pruneExecutors(): void {
+        const directory = executorDirectory(this.directory);
+        assertPrivateDirectory(directory);
+        const linked = new Set(this.records.values().map((record) => record.executorId));
+        for (const file of readdirSync(directory)) {
+            if (!file.endsWith(".json")) continue;
+            const id = file.slice(0, -5);
+            if (linked.has(id)) continue;
+            const executor = readExecutorRecord(this.directory, id);
+            if (!executor) continue;
+            const evidence = readPrivateReceipt(executorReceiptPath(this.directory, id), executor.receipt);
+            const supervisor = executor.supervisor;
+            // Parked live executors are not capacity holds but their proof must
+            // survive so a later turn can bind to the same lifetime.
+            if (
+                supervisor
+                    ? evidence !== ACP_EXECUTOR_SETTLED || this.processObservation.isAlive(supervisor.pid, supervisor.start)
+                    : evidence !== "" && evidence !== ACP_EXECUTOR_SETTLED
+            )
+                continue;
+            rmSync(executorRecordPath(this.directory, id), { force: true });
+            rmSync(executorReceiptPath(this.directory, id), { force: true });
+        }
+    }
+
+    private async reconcileOpencliRecord(record: RecoveryRecord, lookup: (id: string) => Promise<OpencliExecutionLookupResult>): Promise<void> {
+        let result: OpencliExecutionLookupResult;
+        try {
+            result = await lookup(record.reservation.id);
+        } catch {
+            return;
+        }
+        if (
+            this.lease === null ||
+            this.records.get(record.reservation.id) !== record ||
+            !verifiedOpencliSettlement(result, {
+                executionId: record.reservation.id,
+                provider: record.reservation.provider,
+                model: record.reservation.model
+            })
+        )
+            return;
+        this.remove(record);
+    }
+
+    /**
+    Called only after the canonical capacity registry grants admission.
+    */
+    reserve(reservation: ManagedTurnReservation, worker?: z.infer<typeof workerIdentity>): string {
+        this.assertOwnedDirectory();
+        if (this.records.size >= MAX_RESERVATIONS || this.records.has(reservation.id)) {
+            throw new Error("Specialized turn recovery capacity exceeded.");
+        }
+        if (!z.string().uuid().safeParse(reservation.id).success) throw new Error("Invalid specialized turn identity.");
+        const file = this.receiptPath(reservation.id);
+        const fd = openSync(file, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+        try {
+            const { dev, ino } = fstatSync(fd);
+            const record = recordSchema.parse({ reservation, receipt: { dev, ino }, supervisor: null, ...(worker && { worker }) });
+            this.persist([...this.records.values(), record]);
+            this.records.set(reservation.id, record);
+            return file;
+        } finally {
+            closeSync(fd);
+        }
+    }
+
+    /**
+    Persist an ordinary managed admission before returning it to its worker.
+    */
+    reserveManaged(reservation: ManagedTurnReservation, pid: number, transport?: "opencli" | "acp" | typeof SMART_DIRECT_TRANSPORT): string {
+        let start: string | null = null;
+        try {
+            start = this.processObservation.readStart(pid);
+        } catch {
+            // Missing process metadata never permits reclaim of an unsettled turn.
+        }
+        return this.reserve(reservation, { pid, start, ...(transport && { transport }) });
+    }
+
+    /**
+    Bind the admitted turn before launching or prompting its ACP executor.
+    The executor lifetime record is independent of any one capacity hold;
+    reusing a parked session links its original private receipt.
+    */
+    bindExecutor(id: string, owner: string, existingId?: string): { id: string; receiptPath: string } {
+        this.assertOwnedDirectory();
+        const turn = this.records.get(id);
+        if (
+            !turn?.worker ||
+            (turn.worker.transport !== "acp" && turn.worker.transport !== SMART_DIRECT_TRANSPORT) ||
+            turn.reservation.owner !== owner ||
+            turn.executorId ||
+            this.readReceipt(turn) !== MANAGED_TURN_AUTHORIZED
+        )
+            throw new Error("Invalid managed executor binding.");
+        const executorId = existingId ?? id;
+        if (!z.string().uuid().safeParse(executorId).success) throw new Error("Invalid managed executor identity.");
+        const file = executorReceiptPath(this.directory, executorId);
+        if (existingId) {
+            if (turn.worker.transport !== "acp") throw new Error("One-shot executor cannot be reused.");
+            const executor = readExecutorRecord(this.directory, existingId);
+            if (
+                !executor ||
+                !isExecutorMatchingTurn(executor, turn) ||
+                !executor.supervisor ||
+                readPrivateReceipt(file, executor.receipt) !== "" ||
+                !this.processObservation.isAlive(executor.supervisor.pid, executor.supervisor.start)
+            ) {
+                throw new Error("Managed executor reuse identity unavailable.");
+            }
+        } else {
+            assertPrivateDirectory(executorDirectory(this.directory));
+            if (readdirSync(executorDirectory(this.directory)).length >= MAX_RESERVATIONS * 2)
+                throw new Error("Managed executor recovery capacity exceeded.");
+            const fd = openSync(file, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+            try {
+                const { dev, ino } = fstatSync(fd);
+                const { subject, sessionId, provider, model } = turn.reservation;
+                const executor = executorRecordSchema.parse({
+                    id: executorId,
+                    owner,
+                    subject,
+                    sessionId,
+                    provider,
+                    model,
+                    worker: turn.worker,
+                    receipt: { dev, ino },
+                    supervisor: null
+                });
+                privateWrite(executorRecordPath(this.directory, executorId), JSON.stringify(executor));
+            } finally {
+                closeSync(fd);
+            }
+        }
+        const updated = recordSchema.parse({ ...turn, executorId });
+        this.persist(
+            this.records
+                .values()
+                .map((entry) => (entry === turn ? updated : entry))
+                .toArray()
+        );
+        this.records.set(id, updated);
+        return { id: executorId, receiptPath: file };
+    }
+
+    registerExecutor(id: string, owner: string, pid: number): boolean {
+        this.assertOwnedDirectory();
+        const turn = this.records.get(id);
+        if (!turn?.executorId || turn.reservation.owner !== owner || this.readReceipt(turn) !== MANAGED_TURN_AUTHORIZED) return false;
+        const executor = readExecutorRecord(this.directory, turn.executorId);
+        if (
+            !executor ||
+            !isExecutorMatchingTurn(executor, turn) ||
+            executor.supervisor ||
+            executor.id !== id ||
+            readPrivateReceipt(executorReceiptPath(this.directory, executor.id), executor.receipt) !== ""
+        )
+            return false;
+        const start = this.processObservation.readStart(pid);
+        if (!start) return false;
+        privateWrite(
+            executorRecordPath(this.directory, executor.id),
+            JSON.stringify(executorRecordSchema.parse({ ...executor, supervisor: { pid, start } }))
+        );
+        return true;
+    }
+
+    /** 
+    Register the actual supervisor before returning permission to send its
+    start message. No registration means no provider could have started.
+    */
+    authorize(id: string, owner: string, pid: number): boolean {
+        const record = this.records.get(id);
+        if (!record || record.worker || record.reservation.owner !== owner || record.supervisor) return false;
+        const start = this.processObservation.readStart(pid);
+        if (!start || this.readReceipt(record) !== "") return false;
+        const updated = recordSchema.parse({ ...record, supervisor: { pid, start } });
+        this.persist(
+            this.records
+                .values()
+                .map((entry) => (entry === record ? updated : entry))
+                .toArray()
+        );
+        this.records.set(id, updated);
+        return true;
+    }
+
+    owns(id: string): boolean {
+        return this.records.has(id);
+    }
+
+    release(id: string, owner: string): boolean {
+        const record = this.records.get(id);
+        if (!record || record.reservation.owner !== owner || !this.canRelease(record)) return false;
+        this.remove(record);
+        return true;
+    }
+
+    reconcile(isConnected: (owner: string) => boolean): void {
+        this.assertOwnedDirectory();
+        for (const record of this.records.values()) {
+            if ((record.worker || !isConnected(record.reservation.owner)) && this.canRelease(record)) this.remove(record);
+        }
+        this.pruneExecutors();
+    }
+
+    /**
+    Reconcile orphaned or explicitly uncertain browser turns using the
+    durable browser owner, never a coordinator's now-prunable ticket.
+    A bounded rotating batch avoids starvation when an authority is offline.
+    */
+    async reconcileOpencli(lookup: (id: string) => Promise<OpencliExecutionLookupResult>): Promise<void> {
+        if (this.lease === null || this.isOpencliReconciling) return;
+        this.isOpencliReconciling = true;
+        try {
+            const candidates = this.records
+                .values()
+                .filter((record) => {
+                    if (record.worker?.transport !== "opencli") return false;
+                    const receipt = this.readReceipt(record);
+                    return (
+                        receipt === MANAGED_TURN_UNCERTAIN ||
+                        (receipt === MANAGED_TURN_AUTHORIZED && !this.processObservation.isAlive(record.worker.pid, record.worker.start))
+                    );
+                })
+                .toArray();
+            const count = Math.min(candidates.length, 8);
+            const batch = Array.from({ length: count }, (_, offset) => candidates[(this.opencliCursor + offset) % candidates.length]!);
+            // Only these bounded, read-only status requests run concurrently.
+            // Wait for every result before allowing another reconciliation pass.
+            const results = await Promise.allSettled(batch.map((record) => this.reconcileOpencliRecord(record, lookup)));
+            this.opencliCursor = candidates.length > 0 ? (this.opencliCursor + count) % candidates.length : 0;
+            const failed = results.find((result) => result.status === "rejected");
+            if (failed?.status === "rejected") throw new Error("OpenCLI recovery evidence could not be persisted.", { cause: failed.reason });
+        } finally {
+            this.isOpencliReconciling = false;
+        }
+    }
+
+    close(): void {
+        if (this.lease === null) return;
+        // Close only the in-memory authority, not its durable reservations.
+        for (const { reservation } of this.records.values()) this.reservations.release(reservation.id, reservation.owner);
+        this.records.clear();
+        closeSync(this.lease);
+        this.lease = null;
+    }
+}

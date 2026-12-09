@@ -55,11 +55,15 @@ import { responseRecorder } from "./support/control-api-harness.ts";
 test("internal Control API diagnostics retain safe location metadata without exception messages", () => {
     const error = new Error("Bearer do-not-log user-provided text");
     Object.assign(error, { code: "ERR_SAFE_DIAGNOSTIC" });
-    error.stack =
-        "Error: Bearer do-not-log user-provided text\n" +
-        "    at encodeBatch (/repo/data/src/playtesting/row-codec.ts:296:18)\n" +
-        "    at execute (/repo/data/src/playtesting/playtest-repository.ts:311:9)\n" +
-        "    at startRun (/repo/runtime/src/playtesting/run-control.ts:6189:11)";
+    Object.defineProperty(error, "stack", {
+        value:
+            "Error: Bearer do-not-log user-provided text\n" +
+            "    at encodeBatch (/repo/data/src/playtesting/row-codec.ts:296:18)\n" +
+            "    at execute (/repo/data/src/playtesting/playtest-repository.ts:311:9)\n" +
+            "    at startRun (/repo/runtime/src/playtesting/run-control.ts:6189:11)",
+        configurable: true,
+        writable: true
+    });
     const diagnostic = formatControlApiInternalErrorDiagnostic(error);
     assert.match(diagnostic, /type=Error/u);
     assert.match(diagnostic, /code=ERR_SAFE_DIAGNOSTIC/u);
@@ -67,12 +71,13 @@ test("internal Control API diagnostics retain safe location metadata without exc
     assert.doesNotMatch(diagnostic, /Bearer|do-not-log|user-provided/u);
 });
 
-let launchRequestCounter = 0;
-
-function nextLaunchRequestId(): string {
-    launchRequestCounter += 1;
-    return `api-test-request-${String(launchRequestCounter)}`;
-}
+const nextLaunchRequestId = (() => {
+    let launchRequestCounter = 0;
+    return (): string => {
+        launchRequestCounter += 1;
+        return `api-test-request-${String(launchRequestCounter)}`;
+    };
+})();
 
 function batchLaunch(input: {
     readonly workspaceId?: string;
@@ -164,8 +169,7 @@ function readRepository(overrides: Partial<PlaytestingControlRepository> = {}): 
 async function call(
     method: string,
     url: string,
-    options: Parameters<typeof didHandlePlaytestingControlApiRequest>[4] = {},
-    actor?: { actor: string; role: "viewer" | "operator" }
+    options: Parameters<typeof didHandlePlaytestingControlApiRequest>[4] = {}
 ): Promise<{
     readonly status: number;
     readonly headers: Record<string, string | number>;
@@ -176,7 +180,7 @@ async function call(
         request(method, url),
         response as unknown as ServerResponse,
         new URL(url, "http://127.0.0.1").pathname,
-        actor ?? { actor: "console-viewer", role: "viewer" },
+        { actor: "console-viewer", role: "viewer" },
         { readWorkspaceCatalog: catalog, repository: readRepository(), ...options }
     );
     return {
@@ -958,7 +962,9 @@ test("Control API run, status, list, and cancel delegate to the shared Runtime r
     const options: PlaytestingRunControlApiOptions = {
         runControl,
         visualTargetRepository: { list: () => [] },
-        audit: (event) => audit.push(event)
+        audit: (event) => {
+            audit.push(event);
+        }
     };
     const operator = { actor: "operator-1", role: "operator" as const };
     const viewer = { actor: "viewer-1", role: "viewer" as const };
@@ -1421,7 +1427,7 @@ test("default workspace-scoped Playtesting reads gate on readiness and reuse an 
         if (isFailSchemaInitialization && /^(?:CREATE TABLE|ALTER TABLE)/iu.test(query.trim())) {
             return new Response("ClickHouse unavailable", { status: 503 });
         }
-        return query.toLowerCase().includes("count(") ? new Response('{"total":"0"}\n', { status: 200 }) : new Response("", { status: 200 });
+        return new Response(query.toLowerCase().includes("count(") ? '{"total":"0"}\n' : "", { status: 200 });
     });
 
     const callDefaultRepository = async (resource: "episodes" | "findings") => {

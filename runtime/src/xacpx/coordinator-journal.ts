@@ -753,7 +753,9 @@ An incomplete scan cannot establish a missing or unique identity.
 export function lookupCoordinatorTask(root: string, taskId: string): DelegatedTaskLookup {
     if (!lstatSync(root, { throwIfNoEntry: false })) return { status: "unresolved" };
     assertPrivateDirectory(root);
-    const entries = readdirSync(root, { withFileTypes: true }).filter((entry) => entry.isDirectory() && JOURNAL_DIRECTORY_NAME_PATTERN.test(entry.name));
+    const entries = readdirSync(root, { withFileTypes: true }).filter(
+        (entry) => entry.isDirectory() && JOURNAL_DIRECTORY_NAME_PATTERN.test(entry.name)
+    );
     if (entries.length > 1000) throw new Error("Coordinator lookup capacity exceeded.");
     let remainingBytes = 64 * 1024 * 1024;
     let match: Extract<DelegatedTaskLookup, { status: "resolved" }> | null = null;
@@ -908,6 +910,8 @@ function readCoordinatorSnapshot(journalDirectory: string): XacpxCoordinatorChec
 interface OpencliSettlementCandidate {
     readonly ticketId: string;
     readonly executionId: string;
+    readonly provider?: string;
+    readonly model?: string;
 }
 
 /**
@@ -926,7 +930,9 @@ function opencliSettlementCandidates(
         const admitted = receipt.diagnostics?.find((d) => d.event === "admitted");
         const transport = meta?.transport ?? admitted?.attribution.transport;
         if (transport !== "opencli") continue;
-        candidates.push({ ticketId, executionId: meta?.executionId ?? ticketId });
+        const provider = meta?.provider ?? admitted?.attribution.provider;
+        const model = meta?.model ?? admitted?.attribution.model;
+        candidates.push({ ticketId, executionId: meta?.executionId ?? ticketId, ...(provider && { provider }), ...(model && { model }) });
     }
     return candidates;
 }
@@ -936,22 +942,25 @@ The tickets OpenCLI confirmed as settled. The authority is asked about one
 execution at a time, so a journal with many tickets never fans out requests.
 */
 async function* opencliSettlementOutcomes(
-    reconcileOpencli: ((executionId: string) => Promise<{ readonly settled: boolean; readonly reason?: string } | null>) | undefined,
+    reconcileOpencli:
+        | ((executionId: string, expected: OpencliSettlementCandidate) => Promise<{ readonly settled: boolean; readonly reason?: string } | null>)
+        | undefined,
     candidates: readonly OpencliSettlementCandidate[],
+    signal: AbortSignal | undefined,
     index = 0
 ): AsyncGenerator<{ readonly ticketId: string; readonly reason: string | undefined }> {
-    if (!reconcileOpencli || index >= candidates.length) return;
+    if (!reconcileOpencli || signal?.aborted || index >= candidates.length) return;
     const candidate = candidates[index]!;
     let outcome: { readonly settled: boolean; readonly reason?: string } | null = null;
     try {
-        outcome = await reconcileOpencli(candidate.executionId);
+        outcome = await reconcileOpencli(candidate.executionId, candidate);
     } catch {
         // An unreachable authority leaves the ticket unreconciled.
     }
     if (outcome?.settled) {
         yield { ticketId: candidate.ticketId, reason: outcome.reason };
     }
-    yield* opencliSettlementOutcomes(reconcileOpencli, candidates, index + 1);
+    yield* opencliSettlementOutcomes(reconcileOpencli, candidates, signal, index + 1);
 }
 
 /**
@@ -1065,7 +1074,11 @@ unverified executions.
 export async function reconcileUnleasedCoordinatorJournals(
     root: string,
     options: {
-        readonly reconcileOpencli?: (executionId: string) => Promise<{ readonly settled: boolean; readonly reason?: string } | null>;
+        readonly reconcileOpencli?: (
+            executionId: string,
+            expected: OpencliSettlementCandidate
+        ) => Promise<{ readonly settled: boolean; readonly reason?: string } | null>;
+        readonly signal?: AbortSignal;
     } = {}
 ): Promise<{
     readonly inspected: number;
@@ -1080,6 +1093,7 @@ export async function reconcileUnleasedCoordinatorJournals(
     const reconciled: string[] = [];
     const remainingDirty: string[] = [];
     for await (const journalDirectory of coordinatorJournalDirectories(root)) {
+        if (options.signal?.aborted) break;
         const snapshot = readCoordinatorSnapshot(journalDirectory);
         if (!snapshot || !snapshot.mayHaveExecuted) continue;
         inspected += 1;
@@ -1088,13 +1102,9 @@ export async function reconcileUnleasedCoordinatorJournals(
             remainingDirty.push(snapshot.coordinatorSession);
             continue;
         }
-        // Perform any async OpenCLI authority queries BEFORE acquiring the
-        // exclusive directory lease so we never hold a lock across an await.
-        const candidates = opencliSettlementCandidates(journalDirectory, snapshot, preTickets);
-        const verifiedOpencli = new Map<string, string | undefined>();
-        for await (const settled of opencliSettlementOutcomes(options.reconcileOpencli, candidates)) {
-            verifiedOpencli.set(settled.ticketId, settled.reason);
-        }
+        // The authority request may cancel an execution. Acquire exclusive
+        // offline ownership before inspecting the current tickets or issuing
+        // any request; a live owner must never be cancelled by this sweep.
         let journal: ReturnType<typeof openXacpxCoordinatorJournal>;
         try {
             journal = openXacpxCoordinatorJournal(root, snapshot.coordinatorSession, snapshot.workspaceRoot);
@@ -1107,7 +1117,14 @@ export async function reconcileUnleasedCoordinatorJournals(
         }
         let result: JournalReconcileResult;
         try {
-            result = reconcileJournal(journal, snapshot, verifiedOpencli);
+            const current = journal.readCurrent();
+            if (!current?.mayHaveExecuted) continue;
+            const candidates = opencliSettlementCandidates(journalDirectory, current, current.recoveryTickets ?? []);
+            const verifiedOpencli = new Map<string, string | undefined>();
+            for await (const settled of opencliSettlementOutcomes(options.reconcileOpencli, candidates, options.signal)) {
+                verifiedOpencli.set(settled.ticketId, settled.reason);
+            }
+            result = reconcileJournal(journal, current, verifiedOpencli);
         } finally {
             journal.close();
         }

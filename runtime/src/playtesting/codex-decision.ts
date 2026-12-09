@@ -11,7 +11,8 @@ screenshot rather than a coding agent's preamble: measured on Codex 0.171,
 about 2.4k input tokens with a screenshot against about 14.7k for the stock
 prompt.
 */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { closeSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -20,6 +21,11 @@ import { hasCodexLogin, linkCodexLogin, operatorCodexHome } from "@simulatorlife
 import { resolveCodexBinary } from "@simulatorlife/autodev-runtime/shared/executables";
 import { managedToolchainPath } from "@simulatorlife/autodev-runtime/shared/managed-toolchain";
 import { type CommandFailure, runCommand } from "@simulatorlife/autodev-runtime/shared/subprocess";
+
+import type { ManagedExecutorBinding } from "../router/routing.ts";
+import { rejectAfter } from "../shared/bounded-wait.ts";
+import type { ExecutorLaunch } from "../shared/executor-launch.ts";
+import { openManagedTurnReceipt } from "../shared/managed-turn-receipt.ts";
 
 const CATALOG_FILE = "decision-model-catalog.json";
 const KILL_GRACE_MS = 2000;
@@ -85,6 +91,7 @@ export interface CodexDecisionRequest {
   */
     readonly maxOutputBytes: number;
     readonly signal: AbortSignal;
+    readonly binding?: ManagedExecutorBinding;
 }
 
 export interface CodexDecisionUsage {
@@ -107,11 +114,13 @@ export type CodexDecisionFailure = "unavailable" | "failed" | "too-large" | "abo
 
 export class CodexDecisionError extends Error {
     readonly failure: CodexDecisionFailure;
+    readonly settled: boolean;
 
-    constructor(failure: CodexDecisionFailure, message: string) {
+    constructor(failure: CodexDecisionFailure, message: string, isSettled = false) {
         super(message);
         this.name = "CodexDecisionError";
         this.failure = failure;
+        this.settled = isSettled;
     }
 }
 
@@ -250,13 +259,152 @@ const CODEX_RUN_FAILURES: Readonly<Record<CommandFailure | "exit", readonly [Cod
     start: ["unavailable", "The Codex CLI could not be started."]
 };
 
+/**
+The detached supervisor, not the caller's socket, owns the process tree.
+*/
+async function runSupervisedDecision(launch: ExecutorLaunch, request: CodexDecisionRequest, binding: ManagedExecutorBinding): Promise<string> {
+    const fd = openManagedTurnReceipt(binding.receiptPath, binding.id);
+    const isManaged = Boolean(process.env.AUTODEV_ROUTER_WORKER_GENERATION && process.send);
+    const child = (() => {
+        try {
+            return spawn(
+                process.execPath,
+                [path.join(import.meta.dirname, "../xacpx/executor-supervisor.ts"), "--no-receipt", "--decision", "--managed-receipt"],
+                {
+                    detached: true,
+                    env: {},
+                    stdio: ["pipe", "pipe", "ignore", "ipc", "ignore", isManaged ? 4 : "ignore", "ignore", fd]
+                }
+            );
+        } finally {
+            closeSync(fd);
+        }
+    })();
+    const spawned = Promise.withResolvers<void>();
+    const closed = Promise.withResolvers<number | null>();
+    const chunks: Buffer[] = [];
+    let bytes = 0;
+    let failure: CommandFailure | undefined;
+    let proof: { status: number | null; notStarted: boolean } | undefined;
+    let settlementTimer: ReturnType<typeof setTimeout> | undefined;
+    let isSpawned = false;
+    const stop = (reason: CommandFailure) => {
+        if (failure) return;
+        failure = reason;
+        // Keep the private channel open for the settlement acknowledgement.
+        // If the close message cannot be sent, disconnect triggers cleanup.
+        if (child.connected) {
+            try {
+                child.send({ type: "close" }, (error) => {
+                    if (error && child.connected) child.disconnect();
+                });
+            } catch {
+                if (child.connected) child.disconnect();
+            }
+        }
+        child.stdin?.destroy();
+        // A caller deadline cannot kill the independent supervisor. Its
+        // original receipt remains authoritative after we stop waiting.
+        settlementTimer ??= setTimeout(() => {
+            if (child.connected) child.disconnect();
+            child.stdout?.destroy();
+            child.unref();
+            closed.resolve(null);
+        }, 45_000);
+        settlementTimer.unref();
+    };
+    const onAbort = () => stop("cancelled");
+    child.once("spawn", () => {
+        isSpawned = true;
+        spawned.resolve();
+    });
+    child.on("error", (error) => {
+        if (isSpawned) {
+            stop("start");
+        } else {
+            spawned.reject(error);
+        }
+    });
+    child.once("close", (code) => closed.resolve(code));
+    child.stdin?.on("error", () => stop("start"));
+    child.stdout?.on("data", (chunk: Buffer) => {
+        if (failure) return;
+        bytes += chunk.length;
+        if (bytes > request.maxOutputBytes) stop("output_limit");
+        else chunks.push(chunk);
+    });
+    child.on("message", (message: unknown) => {
+        if (
+            !isRecord(message) ||
+            message.type !== "decision_settled" ||
+            (message.status !== null && !Number.isSafeInteger(message.status)) ||
+            typeof message.notStarted !== "boolean"
+        )
+            return;
+        proof = { status: message.status as number | null, notStarted: message.notStarted };
+    });
+    request.signal.addEventListener("abort", onAbort, { once: true });
+    if (request.signal.aborted) onAbort();
+    try {
+        try {
+            await spawned.promise;
+            if (!failure) {
+                if (!child.pid) throw new Error("Decision supervisor PID unavailable.");
+                await binding.registerSupervisor(child.pid);
+                if (!failure) {
+                    await rejectAfter(
+                        new Promise<void>((resolve, reject) => {
+                            child.send({ type: "start", launch }, (error) => (error ? reject(error) : resolve()));
+                        }),
+                        10_000,
+                        () => new Error("Decision supervisor dispatch deadline elapsed.")
+                    );
+                    if (!failure) child.stdin?.end(request.prompt);
+                }
+            }
+        } catch {
+            if (!isSpawned) throw new CodexDecisionError("unavailable", "Decision supervisor could not start.", true);
+            stop("start");
+        }
+        const code = await closed.promise;
+        const isSettled = code === 0 && proof !== undefined;
+        if (isSettled && !failure && proof?.status === 0) return Buffer.concat(chunks).toString("utf8");
+        const [kind, message] = CODEX_RUN_FAILURES[failure ?? (proof?.notStarted ? "start" : "exit")];
+        throw new CodexDecisionError(kind, message, isSettled);
+    } finally {
+        request.signal.removeEventListener("abort", onAbort);
+        clearTimeout(settlementTimer);
+    }
+}
+
 async function runCodexProcess(
     binary: string,
     arguments_: readonly string[],
     environment: NodeJS.ProcessEnv,
     request: CodexDecisionRequest
 ): Promise<string> {
-    if (request.signal.aborted) throw new CodexDecisionError("aborted", "The decision was aborted.");
+    if (request.signal.aborted) throw new CodexDecisionError("aborted", "The decision was aborted.", true);
+    if (request.binding) {
+        const environment_ = Object.fromEntries(
+            Object.entries({ ...environment, PATH: managedToolchainPath(environment) }).filter(
+                (entry): entry is [string, string] => entry[1] !== undefined
+            )
+        );
+        return runSupervisedDecision(
+            {
+                program: binary,
+                programArgs: [],
+                args: arguments_,
+                env: environment_,
+                cwd: request.workspacePath,
+                command: binary,
+                provider: "codex",
+                routingProvider: "codex"
+            },
+            request,
+            request.binding
+        );
+    }
     const result = await runCommand(binary, arguments_, {
         cwd: request.workspacePath,
         env: { ...environment, PATH: managedToolchainPath(environment) },
@@ -279,7 +427,7 @@ export async function runCodexDecision(request: CodexDecisionRequest): Promise<C
     try {
         binary = resolveCodexBinary();
     } catch {
-        throw new CodexDecisionError("unavailable", "The Codex CLI is not installed.");
+        throw new CodexDecisionError("unavailable", "The Codex CLI is not installed.", true);
     }
     const scratch = mkdtempSync(path.join(tmpdir(), "autodev-codex-decision-"));
     try {
@@ -289,7 +437,7 @@ export async function runCodexDecision(request: CodexDecisionRequest): Promise<C
         try {
             linkCodexLogin(operatorCodexHome(), codexHome);
         } catch (error) {
-            throw new CodexDecisionError("unavailable", error instanceof Error ? error.message : "The Codex login is missing.");
+            throw new CodexDecisionError("unavailable", error instanceof Error ? error.message : "The Codex login is missing.", true);
         }
         const files = {
             catalog: path.join(codexHome, CATALOG_FILE),
@@ -308,7 +456,14 @@ export async function runCodexDecision(request: CodexDecisionRequest): Promise<C
             mode: 0o600
         });
         const stream = await runCodexProcess(binary, codexDecisionArguments(request, files), decisionEnvironment(home, codexHome), request);
-        return parseCodexDecisionEvents(stream);
+        try {
+            return parseCodexDecisionEvents(stream);
+        } catch (error) {
+            if (request.binding && error instanceof CodexDecisionError) {
+                throw new CodexDecisionError(error.failure, error.message, true);
+            }
+            throw error;
+        }
     } finally {
         rmSync(scratch, { recursive: true, force: true });
     }

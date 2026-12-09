@@ -1,6 +1,20 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { chmodSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { once } from "node:events";
+import {
+    chmodSync,
+    closeSync,
+    constants,
+    copyFileSync,
+    cpSync,
+    existsSync,
+    fstatSync,
+    lstatSync,
+    mkdirSync,
+    openSync,
+    readFileSync,
+    statSync
+} from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
@@ -22,6 +36,7 @@ import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/
 import { runCommand } from "@simulatorlife/autodev-runtime/shared/subprocess";
 
 import { SharedRouterStateClient } from "../router/shared-state-ipc.ts";
+import type { ExecutorLaunch } from "../shared/executor-launch.ts";
 import { ingressControlSocketPath, routerSharedStateSocketPath } from "../shared/router-ingress-client.ts";
 import { compareStrings } from "../shared/sorting.ts";
 
@@ -52,10 +67,17 @@ export interface RoleExecutionSettings {
     readonly readOnly: boolean;
 }
 
+interface SpecializedExecutionRecovery {
+    readonly receiptPath: string;
+    readonly provider: string;
+    authorizeSupervisor(pid: number): Promise<void>;
+}
+
 export interface SpecializedRoleAllocation {
     readonly model: string;
     readonly reasoningEffort: string | null;
     readonly signal: AbortSignal;
+    readonly recovery?: SpecializedExecutionRecovery;
     release(): Promise<void>;
 }
 
@@ -66,7 +88,8 @@ export interface ProviderAgentDependencies {
         arguments_: string[],
         environment: NodeJS.ProcessEnv,
         isCheckOnly: boolean,
-        signal?: AbortSignal
+        signal?: AbortSignal,
+        recovery?: SpecializedExecutionRecovery
     ) => number | Promise<number>;
 }
 
@@ -688,66 +711,134 @@ async function codexCheckStatus(binary: string, arguments_: string[], environmen
     return result.status ?? 1;
 }
 
-export function runCodex(
+function openSpecializedReceipt(file: string): number {
+    const fd = openSync(file, constants.O_WRONLY | constants.O_APPEND | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+        const stat = fstatSync(fd);
+        if (!stat.isFile() || stat.nlink !== 1 || stat.size > 0 || (stat.mode & 0o077) !== 0 || (process.getuid && stat.uid !== process.getuid())) {
+            throw new Error("Specialized execution receipt is not a private, unused record.");
+        }
+        return fd;
+    } catch (error) {
+        closeSync(fd);
+        throw error;
+    }
+}
+
+function spawnSpecializedSupervisor(recovery?: SpecializedExecutionRecovery) {
+    const receipt = recovery ? openSpecializedReceipt(recovery.receiptPath) : undefined;
+    try {
+        return spawn(
+            process.execPath,
+            [
+                path.join(import.meta.dirname, "../xacpx/executor-supervisor.ts"),
+                receipt === undefined ? "--no-receipt" : "--receipt",
+                "--specialized"
+            ],
+            { detached: true, env: {}, stdio: ["ignore", "inherit", "inherit", "ipc", receipt ?? "ignore"] }
+        );
+    } finally {
+        if (receipt !== undefined) closeSync(receipt);
+    }
+}
+
+export async function runCodex(
     binary: string,
     arguments_: string[],
     environment: NodeJS.ProcessEnv,
     isCheckOnly: boolean,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    recovery?: SpecializedExecutionRecovery
 ): Promise<number> {
-    if (signal?.aborted) return Promise.reject(new Error("Router allocation connection closed before execution."));
+    signal?.throwIfAborted();
     if (isCheckOnly) return codexCheckStatus(binary, arguments_, environment);
-    return new Promise<number>((resolve, reject) => {
-        const child = spawn(binary, arguments_, {
-            stdio: ["ignore", "inherit", "inherit"],
-            env: environment
-        });
-        let interruptedBy: NodeJS.Signals | null = null;
-        let forceKill: NodeJS.Timeout | undefined;
-        let isSettled = false;
-        const handlers = new Map<NodeJS.Signals, () => void>();
-        const onAbort = (): void => handlers.get("SIGTERM")?.();
-        const finish = (exitCode: number | null): void => {
-            if (isSettled) return;
-            signal?.removeEventListener("abort", onAbort);
-            isSettled = true;
-            if (forceKill) clearTimeout(forceKill);
-            for (const [terminationSignal, handler] of handlers) {
-                process.removeListener(terminationSignal, handler);
+    const child = spawnSpecializedSupervisor(recovery);
+    const finished = Promise.withResolvers<number | null>();
+    let interruptedBy: NodeJS.Signals | null = null;
+    let settlementDeadline: NodeJS.Timeout | undefined;
+    let supervisorFailure: string | undefined;
+    const handlers = new Map<NodeJS.Signals, () => void>();
+    const disconnect = (): void => {
+        if (child.connected) child.disconnect();
+    };
+    const boundSettlement = (): void => {
+        settlementDeadline ??= setTimeout(() => {
+            // Never kill the independent supervisor merely because the
+            // caller's wait expired. Its durable reservation remains held.
+            disconnect();
+            child.unref();
+            finished.resolve(null);
+        }, 45_000);
+    };
+    const stop = (terminationSignal: NodeJS.Signals): void => {
+        if (interruptedBy !== null) return;
+        interruptedBy = terminationSignal;
+        boundSettlement();
+        if (child.connected) {
+            try {
+                child.send({ type: "close", signal: terminationSignal }, (error) => {
+                    if (error) disconnect();
+                });
+            } catch {
+                disconnect();
             }
-            resolve(interruptedBy === null ? (exitCode ?? 1) : interruptedBy === "SIGINT" ? 130 : interruptedBy === "SIGHUP" ? 129 : 143);
-        };
-        for (const terminationSignal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
-            const handler = (): void => {
-                if (interruptedBy !== null) return;
-                interruptedBy = terminationSignal;
-                child.kill(terminationSignal);
-                forceKill = setTimeout(() => child.kill("SIGKILL"), 3000);
-                forceKill.unref();
-            };
-            handlers.set(terminationSignal, handler);
-            // Keep the handler installed until the child settles. A repeated
-            // termination signal must not kill the launcher and disconnect
-            // its Router reservation while the native turn is still running.
-            process.on(terminationSignal, handler);
         }
-        signal?.addEventListener("abort", onAbort, { once: true });
-        if (signal?.aborted) onAbort();
-        child.once("error", () => {
-            signal?.removeEventListener("abort", onAbort);
-            for (const [terminationSignal, handler] of handlers) {
-                process.removeListener(terminationSignal, handler);
-            }
-            if (isSettled) {
-                return;
-            }
-
-            isSettled = true;
-            if (forceKill) clearTimeout(forceKill);
-            reject(new Error("Codex role process could not be started."));
-        });
-        child.once("close", (exitCode) => finish(exitCode));
+    };
+    const onAbort = (): void => stop("SIGTERM");
+    child.once("exit", (code) => finished.resolve(code ?? 2));
+    child.once("disconnect", boundSettlement);
+    child.on("message", (message: unknown) => {
+        if (!isRecord(message)) return;
+        if (message.type === "startup_failed" && typeof message.message === "string") supervisorFailure = message.message;
+        if (message.type === "cleanup_failed") supervisorFailure = "Specialized executor cleanup could not be verified.";
     });
+    child.on("error", () => {
+        if (child.pid === undefined) finished.resolve(2);
+        else stop("SIGTERM");
+    });
+    for (const terminationSignal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+        const handler = (): void => stop(terminationSignal);
+        handlers.set(terminationSignal, handler);
+        process.on(terminationSignal, handler);
+    }
+    signal?.addEventListener("abort", onAbort, { once: true });
+    if (signal?.aborted) onAbort();
+    try {
+        await once(child, "spawn");
+        if (interruptedBy === null && recovery) {
+            if (child.pid === undefined) throw new Error("Specialized supervisor PID unavailable.");
+            await recovery.authorizeSupervisor(child.pid);
+        }
+        if (interruptedBy === null && child.connected) {
+            const launch: ExecutorLaunch = {
+                program: binary,
+                programArgs: [],
+                args: arguments_,
+                env: Object.fromEntries(Object.entries(environment).filter((entry): entry is [string, string] => entry[1] !== undefined)),
+                cwd: process.cwd(),
+                command: "codex",
+                provider: "codex",
+                routingProvider: recovery?.provider ?? "codex"
+            };
+            await new Promise<void>((resolve, reject) => {
+                child.send({ type: "start", launch }, (error) => (error ? reject(error) : resolve()));
+            });
+        } else stop("SIGTERM");
+        const exitCode = await finished.promise;
+        if (exitCode === null) throw new Error("Specialized executor settlement could not be observed; reservation retained.");
+        if (supervisorFailure && interruptedBy === null) throw new Error(supervisorFailure);
+        return exitCode;
+    } catch (error) {
+        stop("SIGTERM");
+        disconnect();
+        await finished.promise;
+        throw error;
+    } finally {
+        child.off("disconnect", boundSettlement);
+        if (settlementDeadline) clearTimeout(settlementDeadline);
+        signal?.removeEventListener("abort", onAbort);
+        for (const [terminationSignal, handler] of handlers) process.removeListener(terminationSignal, handler);
+    }
 }
 
 interface ProviderAgentRuntimeEnvironment {
@@ -818,20 +909,32 @@ export async function allocateSpecializedRole(role: string, codexHome: string): 
             // provider this launcher can serve, whatever the response says.
             providerCapabilities(allocation.provider).specializedExecutor !== true ||
             typeof allocation.id !== "string" ||
+            typeof allocation.receiptPath !== "string" ||
+            !path.isAbsolute(allocation.receiptPath) ||
+            path.basename(allocation.receiptPath) !== allocation.id + ".receipt" ||
             typeof allocation.model !== "string" ||
             !allocation.model.trim() ||
             (allocation.reasoningEffort !== null && typeof allocation.reasoningEffort !== "string")
         ) {
             throw new Error("Invalid Router specialized allocation response.");
         }
-        const { id, model, reasoningEffort } = allocation;
+        const { id, model, reasoningEffort, receiptPath, provider } = allocation;
         return {
             model,
             reasoningEffort,
             signal: client.disconnectSignal,
+            recovery: {
+                receiptPath,
+                provider,
+                async authorizeSupervisor(pid) {
+                    const reply = await client.call("authorize_specialized_turn", { id, pid });
+                    if (!isRecord(reply) || reply.ok !== true) throw new Error("Router refused specialized supervisor registration.");
+                }
+            },
             async release() {
                 try {
-                    await client.call("release_managed_turn", { id });
+                    const reply = await client.call("release_managed_turn", { id });
+                    if (!isRecord(reply) || reply.ok !== true) throw new Error("Specialized turn settlement is unverified; reservation retained.");
                 } finally {
                     client.close();
                 }
@@ -882,13 +985,17 @@ export async function runProviderAgent(
     const allocation = await (dependencies.allocate ?? allocateSpecializedRole)(options.role, sourceCodexHome);
     try {
         allocation.signal.throwIfAborted();
+        if (!dependencies.runCodex && !allocation.recovery) throw new Error("Specialized execution requires durable Router recovery registration.");
         const arguments_ = providerCodexArguments(options, settings, runtimeEnvironment.analystDispatch, runtimeEnvironment.execution, allocation);
-        return await execute(options.codexBinary, arguments_, providerEnvironment, false, allocation.signal);
+        return await execute(options.codexBinary, arguments_, providerEnvironment, false, allocation.signal, allocation.recovery);
     } finally {
         try {
             await allocation.release();
         } catch {
-            writeErrorLine("Specialized Router allocation release failed.");
+            // Preserve the original execution outcome. Ingress retains the
+            // durable reservation and independently reconciles its receipt.
+            // A lost release acknowledgement must not invite a replay.
+            writeErrorLine("Specialized Router allocation release failed; settlement may remain unverified.");
         }
     }
 }

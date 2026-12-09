@@ -1,5 +1,3 @@
-#!/usr/bin/env node
-
 /**
 Codex's native file tools, refused where Codex runs them.
 
@@ -111,11 +109,15 @@ export function runFileSurfaceHook(
     return 0;
 }
 
+function setExitCode(exitCode: number): void {
+    process.exitCode = exitCode;
+}
+
 if (isEntryPoint(import.meta.url)) {
     try {
-        process.exitCode = runFileSurfaceHook();
+        setExitCode(runFileSurfaceHook());
     } catch (error) {
         writeErrorLine(`The file-surface hook could not run: ${errorMessage(error)}`);
-        process.exitCode = 0;
+        setExitCode(0);
     }
 }

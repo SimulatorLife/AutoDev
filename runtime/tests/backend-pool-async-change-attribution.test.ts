@@ -253,7 +253,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
                 }
             },
             {
-                gatewayEnv: {},
+                gatewayEnv: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: temporary.path },
                 codexHome,
                 idleTimeoutMs: 500,
                 toolCallTimeoutMs: 5000,
@@ -436,6 +436,7 @@ test("async task-backed git_commit captures authenticated object-proven commit o
             },
             201
         );
+        assert.ok(createCommit.body.result, JSON.stringify(createCommit.body));
         const commitTask = CreateTaskResultSchema.parse(createCommit.body.result).task;
         assert.equal(commitTask.status, "working");
         assert.equal(readLedgerRecords(f.codexHome).length, 0);

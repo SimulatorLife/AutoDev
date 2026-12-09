@@ -18,7 +18,11 @@ function recoveryStatus(report: RecoveryDiagnosticsReportContract | null): {
     readonly label: string;
 } {
     if (report === null) return { status: NOT_OBSERVED_STATUS, label: NOT_OBSERVED_LABEL };
-    const blockers = report.summary.blockedCoordinators + report.summary.blockedCommandLeases;
+    const specializedBlockers = report.specializedTurns.reservations.filter((entry) => entry.state === "unverified").length;
+    const blockers = report.summary.blockedCoordinators + report.summary.blockedCommandLeases + specializedBlockers;
+    if (blockers === 0 && report.specializedTurns.status !== "observed") {
+        return { status: NOT_OBSERVED_STATUS, label: "Turn recovery not observed" };
+    }
     if (blockers === 0) return { status: "ready", label: "No recovery blockers" };
     return {
         status: "error",
@@ -66,6 +70,37 @@ function renderLeaseBlockers(report: RecoveryDiagnosticsReportContract): React.J
     );
 }
 
+function renderSpecializedTurns(report: RecoveryDiagnosticsReportContract): React.JSX.Element {
+    const { status, reservations } = report.specializedTurns;
+    const details =
+        status === "observed"
+            ? `${String(reservations.length)} retained reservations`
+            : status === "not_initialized"
+              ? "Turn recovery has not been initialized."
+              : "Turn recovery evidence could not be read.";
+    return React.createElement(
+        "div",
+        { className: FLEX_COLUMN_GAP_2_CLASS },
+        React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Execution turn recovery"),
+        React.createElement("p", { className: MUTED_BODY_CLASS }, details),
+        reservations.length === 0
+            ? null
+            : React.createElement(
+                  "ul",
+                  { className: FLEX_COLUMN_GAP_2_CLASS, "aria-label": "Retained execution turns" },
+                  ...reservations
+                      .slice(0, 12)
+                      .map((entry) =>
+                          React.createElement(
+                              "li",
+                              { key: entry.id, className: MUTED_META_CLASS },
+                              `${entry.id} — ${entry.provider}/${entry.model}; state: ${entry.state}; supervisor: ${String(entry.supervisorPid ?? "none")}; action: ${entry.recommendedAction}`
+                          )
+                      )
+              )
+    );
+}
+
 function renderRecoveryDetails(report: RecoveryDiagnosticsReportContract): React.JSX.Element {
     const coordinatorCounts = `${String(report.summary.blockedCoordinators)} / ${String(report.summary.totalCoordinators)}`;
     const leaseCounts = `${String(report.summary.blockedCommandLeases)} / ${String(report.summary.totalCommandLeases)}`;
@@ -79,7 +114,8 @@ function renderRecoveryDetails(report: RecoveryDiagnosticsReportContract): React
             React.createElement(DetailValue, { label: "Blocked command leases" }, leaseCounts)
         ),
         renderCoordinatorBlockers(report),
-        renderLeaseBlockers(report)
+        renderLeaseBlockers(report),
+        renderSpecializedTurns(report)
     );
 }
 

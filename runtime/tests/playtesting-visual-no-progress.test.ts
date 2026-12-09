@@ -16,15 +16,15 @@ import test from "node:test";
 
 import { ACT_DECISION, runVisualEpisode, visibleStateOf } from "./support/playtesting-visual-episode.ts";
 
-/**
-The stop reason and the progress reading a recorded trace step carries.
-*/
-type TraceOutcome = {
-    readonly stopReason: string;
-    readonly progress: { readonly unchangedSteps: number };
-};
-
 test("an episode ends and says so when the game stops advancing", async () => {
+    /**
+    The stop reason and the progress reading a recorded trace step carries.
+    */
+    type TraceOutcome = {
+        readonly stopReason: string;
+        readonly progress: { readonly unchangedSteps: number };
+    };
+
     const run = await runVisualEpisode({
         // The game shows the player exactly the same screen every time.
         script: [null, null, null, null],

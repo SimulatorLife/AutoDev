@@ -546,8 +546,8 @@ test("ingress rejects invalid retirement deadlines", () => {
     }
 });
 
-async function ingressRequest(port: number, path: string, headers: IncomingHttpHeaders): Promise<IncomingMessage> {
-    const request = httpRequest({ host: "127.0.0.1", port, path, headers });
+async function ingressRequest(port: number, requestPath: string, headers: IncomingHttpHeaders): Promise<IncomingMessage> {
+    const request = httpRequest({ host: "127.0.0.1", port, path: requestPath, headers });
     const response = new Promise<IncomingMessage>((resolve, reject) => {
         request.once("response", resolve);
         request.once("error", reject);

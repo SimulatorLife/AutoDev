@@ -1,5 +1,3 @@
-#!/usr/bin/env node
-
 /**
 The read-only tier of a role's sandbox, enforced where the tools run.
 
@@ -173,9 +171,13 @@ export function runRoleSandboxHook(
     return 2;
 }
 
+function setExitCode(exitCode: number): void {
+    process.exitCode = exitCode;
+}
+
 if (isEntryPoint(import.meta.url)) {
     try {
-        process.exitCode = runRoleSandboxHook();
+        setExitCode(runRoleSandboxHook());
     } catch (error) {
         // A hook that cannot run must not take the turn down with it: the
         // session's own sandbox is still the boundary, and a failed hook is
@@ -185,6 +187,6 @@ if (isEntryPoint(import.meta.url)) {
         // cannot enforce a role's sandbox and the operator has to know that the
         // tier is not being enforced rather than believe it is.
         writeErrorLine(`The role sandbox hook could not run: ${errorMessage(error)}`);
-        process.exitCode = 0;
+        setExitCode(0);
     }
 }

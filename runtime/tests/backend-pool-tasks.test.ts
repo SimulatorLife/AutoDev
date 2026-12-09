@@ -17,15 +17,19 @@ const TTL_MS = 500;
 const IDLE_MS = 80;
 const ADMISSION_SECRET = "fixture-admission-secret";
 
-async function fixture(
+async function fixture({
     isConversationScoped = false,
-    observations?: GatewayCallObservations,
-    options: {
-        backendProtocol?: string;
-        taskListing?: "missing" | "not-advertised";
-        admitted?: boolean;
-    } = {}
-) {
+    observations,
+    backendProtocol,
+    taskListing,
+    admitted
+}: {
+    isConversationScoped?: boolean;
+    observations?: GatewayCallObservations;
+    backendProtocol?: string;
+    taskListing?: "missing" | "not-advertised";
+    admitted?: boolean;
+} = {}) {
     const temporary = mkdtempDisposableSync(path.join(tmpdir(), "autodev-pool-task-"));
     try {
         const script = path.join(temporary.path, "backend.mjs");
@@ -43,8 +47,8 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       send({ id: request.id, error: { code: -32602, message: "Pool must offer the latest SDK protocol" } });
       return;
     }
-    reply({ protocolVersion: ${JSON.stringify(options.backendProtocol ?? null)} ?? request.params.protocolVersion,
-      capabilities: { tools: {}, tasks: ${JSON.stringify(options.taskListing === "not-advertised" ? {} : { list: {} })} },
+    reply({ protocolVersion: ${JSON.stringify(backendProtocol ?? null)} ?? request.params.protocolVersion,
+      capabilities: { tools: {}, tasks: ${JSON.stringify(taskListing === "not-advertised" ? {} : { list: {} })} },
       serverInfo: { name: "task-fixture", version: "1" } });
   } else if (request.method === "tools/call") {
     if (request.params.arguments?.loseReply) return;
@@ -144,7 +148,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       "io.modelcontextprotocol/related-task": { taskId: request.params.taskId }
     } });
   } else if (request.method === "tasks/list") {
-    if (${JSON.stringify(options.taskListing === "missing")}) {
+    if (${JSON.stringify(taskListing === "missing")}) {
       send({ id: request.id, error: { code: -32601, message: "Method not found" } });
       return;
     }
@@ -177,7 +181,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
             {
                 version: 1,
                 servers: {
-                    fixture: options.admitted
+                    fixture: admitted
                         ? {
                               kind: "admitted",
                               role: "explorer",
@@ -203,7 +207,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
                 idleTimeoutMs: IDLE_MS,
                 toolCallTimeoutMs: 800,
                 maxConversations: 1,
-                ...(options.admitted && {
+                ...(admitted && {
                     admission: {
                         secret: ADMISSION_SECRET,
                         catalogueWorkspace: temporary.path,
@@ -296,7 +300,7 @@ test("protocol negotiation follows the pinned SDK on both MCP boundaries", async
 });
 
 test("unsupported backend protocol fails initialization without publishing capabilities", async () => {
-    const f = await fixture(false, undefined, {
+    const f = await fixture({
         backendProtocol: "unsupported-fixture"
     });
     try {
@@ -318,7 +322,7 @@ test("read-only task listing detects capability and routing gaps", async () => {
         ["not-advertised", "not-advertised"],
         ["missing", "listing-failed"]
     ] as const) {
-        const f = await fixture(false, undefined, {
+        const f = await fixture({
             ...(taskListing && { taskListing })
         });
         try {
@@ -381,7 +385,7 @@ test(
 );
 
 test("native Task attribution uses the original verified session grant, not request metadata", { timeout: 15_000 }, async () => {
-    const f = await fixture(false, undefined, { admitted: true });
+    const f = await fixture({ admitted: true });
     try {
         const session = await f.open();
         const grant = (id: string, isRuntimeSession: boolean) =>
@@ -450,7 +454,7 @@ test("native Task attribution uses the original verified session grant, not requ
 });
 
 test("native Task evidence comes from owned pins, not pending RPCs or result retention", { timeout: 15_000 }, async (t) => {
-    const f = await fixture(true);
+    const f = await fixture({ isConversationScoped: true });
     try {
         const session = await f.open();
         const meta = { "openai/session": "task-observation" };
@@ -528,7 +532,7 @@ test(
         timeout: 15_000
     },
     async (t) => {
-        const f = await fixture(true);
+        const f = await fixture({ isConversationScoped: true });
         try {
             const session = await f.open();
             const call = (conversation: string, isTask = false) =>
@@ -687,7 +691,7 @@ test(
 
 test("native task receipts cannot disclose a foreign or malformed task", { timeout: 15_000 }, async () => {
     const observations = new GatewayCallObservations();
-    const f = await fixture(false, observations);
+    const f = await fixture({ observations });
     try {
         const owner = await f.open();
         const other = await f.open();
@@ -814,7 +818,7 @@ test("the gateway publishes pending admitted RPCs and removes them on settlement
             if (observations.snapshot().inFlight?.scopes.length) pending.resolve();
         }
     });
-    const f = await fixture(false, observations);
+    const f = await fixture({ observations });
     try {
         const session = await f.open();
         assert.deepEqual(observations.snapshot().inFlight, {
@@ -866,7 +870,7 @@ test("the gateway publishes pending admitted RPCs and removes them on settlement
 
 test("the gateway's ledger records each tool call it served, including a lost reply", { timeout: 15_000 }, async () => {
     const observations = new GatewayCallObservations();
-    const f = await fixture(false, observations);
+    const f = await fixture({ observations });
     try {
         const session = await f.open();
         await f.request(session, "tools/call", { name: "echo", arguments: {} });

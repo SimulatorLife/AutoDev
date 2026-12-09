@@ -263,6 +263,25 @@ export type OpencliExecutionLookupResult =
     | { readonly status: "not_found"; readonly durable: boolean }
     | { readonly status: "unavailable"; readonly message: string };
 
+/**
+Only durable terminal evidence for the original admitted execution permits recovery.
+*/
+export function verifiedOpencliSettlement(
+    result: OpencliExecutionLookupResult | null,
+    expected: { readonly executionId: string; readonly provider?: string; readonly model?: string }
+): OpencliExecutionRecord | null {
+    if (result?.status !== "found" || !result.durable) return null;
+    const { execution } = result;
+    return execution.executionId === expected.executionId &&
+        (expected.provider === undefined || execution.provider === expected.provider) &&
+        (expected.model === undefined || execution.model === expected.model) &&
+        execution.settled &&
+        execution.settledAt &&
+        ["completed", "failed", "cancelled"].includes(execution.state)
+        ? execution
+        : null;
+}
+
 function resolveOpencliServiceEndpoint(environment: NodeJS.ProcessEnv = process.env): { readonly baseUrl: string; readonly token: string } {
     const token = environment[OPENCLI_ROUTER_AUTH_VARIABLE]?.trim();
     if (!token) {

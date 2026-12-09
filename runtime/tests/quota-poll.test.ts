@@ -70,10 +70,10 @@ function planAt(poll: QuotaPoll, at: number): QuotaPollPlan | null {
 /**
 A poll that has made one full read of `providers` at `at`.
 */
-function pollAfterRead(providers: readonly QuotaProvider[], at = NOW, intervals?: Readonly<Record<string, number>>): QuotaPoll {
+function pollAfterRead(providers: readonly QuotaProvider[], intervals?: Readonly<Record<string, number>>): QuotaPoll {
     const poll = fixturePoll(intervals);
-    assert.deepEqual(planAt(poll, at), FULL_READ);
-    poll.beginRead(at)!.accept(report(providers), at);
+    assert.deepEqual(planAt(poll, NOW), FULL_READ);
+    poll.beginRead(NOW)!.accept(report(providers), NOW);
     return poll;
 }
 
@@ -203,7 +203,7 @@ test("a report that is not quota-axi's own is refused and the last report is kep
     // The poll publishes quota-axi's report, not something shaped like it. A
     // read that produced anything else leaves the poll with the report it
     // already had rather than with a half-parsed one.
-    const poll = pollAfterRead([provider("claude")], NOW, {});
+    const poll = pollAfterRead([provider("claude")], {});
     assert.throws(
         () => poll.beginRead(NOW + MINUTE)!.accept({ generatedAt: "not a time", providers: [] } as never, NOW + MINUTE),
         /Invalid quota-axi report/u
@@ -299,7 +299,7 @@ test("omitted lanes remain scheduled across selective reads, restart and generat
     const entry = exhaustedProvider("agy", "gemini", "gemini_weekly");
     const candidate = { provider: "antigravity-gemini", model: "gemini-3-pro-high" };
     const intervals = { agy: 2 * MINUTE, claude: CLAUDE_INTERVAL };
-    const poll = pollAfterRead([entry, RATE_LIMITED_CLAUDE, provider("codex")], NOW, intervals);
+    const poll = pollAfterRead([entry, RATE_LIMITED_CLAUDE, provider("codex")], intervals);
     const original = poll.persistenceSnapshot();
     assert.ok(poll.exclusion(candidate, NOW));
 
@@ -314,7 +314,8 @@ test("omitted lanes remain scheduled across selective reads, restart and generat
     );
 
     const restarted = fixturePoll(intervals);
-    assert.ok(restarted.restore(mergeQuotaPollPersistence(original, poll.persistenceSnapshot())));
+    const restored = mergeQuotaPollPersistence(original, poll.persistenceSnapshot());
+    assert.ok(restarted.restore(restored));
     assert.equal(restarted.exclusion(candidate, omittedAt), null);
     const waitingAt = omittedAt + MINUTE;
     const waiting = restarted.beginRead(waitingAt)!;
@@ -435,7 +436,7 @@ test("model scope, ambiguous accounts and untrusted windows cannot exclude unrel
 
 test("an older generation cannot overwrite newer per-provider quota evidence", () => {
     const stale = pollAfterRead([provider("claude"), provider("codex")]);
-    const current = pollAfterRead([provider("claude"), provider("codex")], NOW, {});
+    const current = pollAfterRead([provider("claude"), provider("codex")], {});
     const newAt = NOW + MINUTE;
     current.beginRead(newAt)!.accept(report([exhaustedProvider("claude"), provider("codex")], new Date(newAt).toISOString()), newAt);
     const laterAt = NOW + 2 * MINUTE;
@@ -604,21 +605,21 @@ test("native Codex credential generation changes on file rotation and refuses al
     const environment = { CODEX_HOME: root };
     try {
         assert.equal(readCodexQuotaCredential(environment), null);
-        const writeCredential = (accessToken: string, accountId: string) =>
+        const writeCredential = (accessToken: string) =>
             writeFileSync(
                 file,
                 JSON.stringify({
-                    tokens: { access_token: accessToken, account_id: accountId }
+                    tokens: { access_token: accessToken, account_id: "fixture-account" }
                 }),
                 { mode: 0o600 }
             );
-        writeCredential("fixture-token-a", "fixture-account");
+        writeCredential("fixture-token-a");
         const first = readCodexQuotaCredential(environment);
         assert.ok(first);
         assert.equal(first.accountId, "fixture-account");
         assert.match(first.generation, /^[a-f0-9]{64}$/u);
         assert.deepEqual(readCodexQuotaCredential(environment), first);
-        writeCredential("fixture-token-b", "fixture-account");
+        writeCredential("fixture-token-b");
         const rotated = readCodexQuotaCredential(environment);
         assert.ok(rotated);
         assert.notEqual(rotated.generation, first.generation);

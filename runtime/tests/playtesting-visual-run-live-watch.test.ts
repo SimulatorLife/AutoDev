@@ -103,14 +103,11 @@ interface FixtureRequestSignal {
 }
 
 function createRequestSignal(): FixtureRequestSignal {
-    let release: (() => void) | null = null;
-    const requested = new Promise<void>((resolve) => {
-        release = resolve;
-    });
+    const { promise: requested, resolve: release } = Promise.withResolvers<void>();
     return {
         requested,
         release: () => {
-            release?.();
+            release();
         }
     };
 }
@@ -118,13 +115,13 @@ function createRequestSignal(): FixtureRequestSignal {
 /**
 Wait for the expected request with a deadline that ends when the wait settles.
 */
-async function withTimeout<T>(requested: Promise<T>, message: string, timeoutMs: number): Promise<T> {
+async function withTimeout<T>(requested: Promise<T>, message: string): Promise<T> {
     let timer: NodeJS.Timeout | undefined;
     try {
         return await Promise.race([
             requested,
             new Promise<never>((_resolve, reject) => {
-                timer = setTimeout(() => reject(new Error(message)), timeoutMs);
+                timer = setTimeout(() => reject(new Error(message)), 20_000);
             })
         ]);
     } finally {
@@ -247,8 +244,8 @@ test("[host] visual reports persist checkpoints and cold-owner recovery preserve
     const thirdPolicySignal = createRequestSignal();
     const { runDecision, held: heldDecisions } = createFixtureDecisions((index) => {
         if (index === 1) policySignal.release();
-        if (index === 2) secondPolicySignal.release();
-        if (index === 3) thirdPolicySignal.release();
+        else if (index === 2) secondPolicySignal.release();
+        else if (index === 3) thirdPolicySignal.release();
     });
 
     const temporaryRoot = mkdtempSync(path.join(tmpdir(), "visual-run-live-watch-"));
@@ -271,12 +268,12 @@ test("[host] visual reports persist checkpoints and cold-owner recovery preserve
             episodeRows.set(episode.episodeId, episode);
         },
         listBatches: async () => ({
-            rows: [...batchRows.values()],
+            rows: batchRows.values().toArray(),
             total: batchRows.size,
             nextCursor: null
         }),
         listEpisodes: async () => ({
-            rows: [...episodeRows.values()],
+            rows: episodeRows.values().toArray(),
             total: episodeRows.size,
             nextCursor: null
         })
@@ -329,7 +326,7 @@ test("[host] visual reports persist checkpoints and cold-owner recovery preserve
         assert.equal(started.status, "running");
         assert.ok(started.batchId);
 
-        await withTimeout(policySignal.requested, "Smart-direct was not called.", 20_000);
+        await withTimeout(policySignal.requested, "Smart-direct was not called.");
         const episodeId =
             "ep-" +
             started.batchId.replace(/^batch-/u, "").slice(0, 16) +
@@ -383,7 +380,7 @@ test("[host] visual reports persist checkpoints and cold-owner recovery preserve
             { inputTokens: 100, outputTokens: 20 }
         );
 
-        await withTimeout(secondPolicySignal.requested, "The second Smart-direct decision was not called.", 20_000);
+        await withTimeout(secondPolicySignal.requested, "The second Smart-direct decision was not called.");
         const checkpointEpisode = await waitForEpisode(episodeRows, episodeId, (episode) => episode.playerDebrief.status === "partial");
         assert.equal(checkpointEpisode?.playerDebrief.status, "partial");
         if (checkpointEpisode?.playerDebrief.status !== "partial") return;
@@ -485,7 +482,7 @@ test("[host] visual reports persist checkpoints and cold-owner recovery preserve
             areasOfFocus: "Inspect the race setup screen.",
             limits: target.limits
         });
-        await withTimeout(thirdPolicySignal.requested, "The failure-injection Smart request was not called.", 20_000);
+        await withTimeout(thirdPolicySignal.requested, "The failure-injection Smart request was not called.");
         const failedDecision = heldDecisions[2];
         assert.ok(failedDecision);
         failedDecision.fail("failed");
@@ -555,16 +552,20 @@ test("[host] visual reports persist checkpoints and cold-owner recovery preserve
         const recoveryRepository: PlaytestingRepositoryOps = {
             ...repository,
             listBatches: async (filter) => {
-                const rows = [...batchRows.values()].filter(
-                    (batch) => batch.workspaceId === filter.workspaceId && (filter.status === undefined || batch.status === filter.status)
-                );
+                const rows = batchRows.values()
+                    .filter(
+                        (batch) => batch.workspaceId === filter.workspaceId && (filter.status === undefined || batch.status === filter.status)
+                    )
+                    .toArray();
                 return { rows, total: rows.length, nextCursor: null };
             },
             listEpisodes: async (filter) => {
-                const rows = [...episodeRows.values()].filter(
-                    (episode) =>
-                        episode.identity.workspaceId === filter.workspaceId && (filter.batchId === undefined || episode.batchId === filter.batchId)
-                );
+                const rows = episodeRows.values()
+                    .filter(
+                        (episode) =>
+                            episode.identity.workspaceId === filter.workspaceId && (filter.batchId === undefined || episode.batchId === filter.batchId)
+                    )
+                    .toArray();
                 return { rows, total: rows.length, nextCursor: null };
             }
         };

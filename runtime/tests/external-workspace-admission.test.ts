@@ -44,13 +44,13 @@ A tiny stdio MCP server that reports its own `process.cwd()`, role,
 coordinator session, and supports native Tasks (`tools/call` with `task`,
 `tasks/list`, `tasks/get`, `tasks/result`).
 */
-const MOCK_MCP_SERVER_SCRIPT = `
+const MOCK_MCP_SERVER_SCRIPT = String.raw`
 const readline = require("node:readline");
 const tasks = new Map();
 let seq = 0;
 const rl = readline.createInterface({ input: process.stdin });
 function send(msg) {
-  process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...msg }) + "\\n");
+  process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...msg }) + "\n");
 }
 rl.on("line", (line) => {
   const req = JSON.parse(line);

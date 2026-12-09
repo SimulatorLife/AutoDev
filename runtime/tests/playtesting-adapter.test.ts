@@ -90,7 +90,7 @@ function respondCapabilities(adapter: FakeAdapter, overrides: Record<string, unk
     send(adapter, { jsonrpc: "2.0", id, result: capabilitiesResult(overrides) });
 }
 
-async function resetFixtureEpisode(adapter: FakeAdapter, client: PlaytestAdapterClient, episodeId = "fixture-episode-1"): Promise<void> {
+async function resetFixtureEpisode(adapter: FakeAdapter, client: PlaytestAdapterClient): Promise<void> {
     const resetPromise = client.call("game.reset", {
         seed: "fixture-seed",
         scenarioId: "tutorial",
@@ -102,7 +102,7 @@ async function resetFixtureEpisode(adapter: FakeAdapter, client: PlaytestAdapter
         jsonrpc: "2.0",
         id: String(sent.id),
         result: {
-            episodeId,
+            episodeId: "fixture-episode-1",
             revision: 0,
             rngProvenance: {
                 algorithm: "pcg",
@@ -703,26 +703,26 @@ test("notification ordering: an out-of-order event sequence fails the transport 
         received.push(event);
     });
 
-    const event = (eventSequence: number) => ({
+    const event = () => ({
         jsonrpc: "2.0",
         method: "game.event",
         params: {
             episodeId: "fixture-episode-1",
-            revision: eventSequence,
-            eventSequence,
+            revision: 1,
+            eventSequence: 1,
             event: {
-                eventId: "evt-" + String(eventSequence),
+                eventId: "evt-1",
                 type: "step-applied",
                 phaseId: "race",
-                step: eventSequence,
-                revision: eventSequence,
+                step: 1,
+                revision: 1,
                 actor: "player",
                 fields: {}
             }
         }
     });
-    send(adapter, event(1));
-    send(adapter, event(1));
+    send(adapter, event());
+    send(adapter, event());
     await wait(10);
 
     assert.equal(received.length, 1);

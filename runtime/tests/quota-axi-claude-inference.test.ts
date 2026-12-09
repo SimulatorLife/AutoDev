@@ -81,14 +81,19 @@ async function readClaude(arguments_: readonly string[]) {
             NODE_OPTIONS: `--import=${preload}`,
             CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-test-inference-only"
         };
-        const { stdout } = await execFileAsync(quotaAxi, ["--json", "--no-credential-refresh", "--provider=claude", ...arguments_], {
-            env: environment,
-            encoding: "utf8"
-        }).catch((error: { code?: number; stdout?: string }) => {
+        let stdout: string;
+        try {
+            const reported = await execFileAsync(quotaAxi, ["--json", "--no-credential-refresh", "--provider=claude", ...arguments_], {
+                env: environment,
+                encoding: "utf8"
+            });
+            stdout = reported.stdout;
+        } catch (error) {
             // quota-axi exits 1 when every provider failed, still printing its report.
-            if (error.code !== 1 || error.stdout === undefined) throw error;
-            return { stdout: error.stdout };
-        });
+            const failure = error as { code?: number; stdout?: string };
+            if (failure.code !== 1 || failure.stdout === undefined) throw error;
+            stdout = failure.stdout;
+        }
         const report = JSON.parse(stdout) as QuotaAxiResponse;
         const claude = report.providers.find((entry) => entry.provider === "claude");
         assert.ok(claude, "quota-axi reports Claude");

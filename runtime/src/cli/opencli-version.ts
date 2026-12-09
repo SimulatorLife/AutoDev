@@ -1,5 +1,3 @@
-#!/usr/bin/env node
-
 /**
 The opencli version this repository pins, the files that have to carry it,
 and the command that keeps them in step.

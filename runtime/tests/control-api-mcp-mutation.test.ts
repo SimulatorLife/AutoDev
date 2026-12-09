@@ -88,12 +88,14 @@ async function withControlApiCredential<T>(run: () => Promise<T>): Promise<T> {
     const previousOperators = process.env.AUTODEV_CONTROL_OPERATORS;
     process.env.AUTODEV_CONTROL_API_TOKEN = SERVICE_TOKEN;
     process.env.AUTODEV_CONTROL_OPERATORS = OPERATOR_ACTOR;
-    return run().finally(() => {
+    try {
+        return await run();
+    } finally {
         if (previousToken === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;
         else process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;
         if (previousOperators === undefined) delete process.env.AUTODEV_CONTROL_OPERATORS;
         else process.env.AUTODEV_CONTROL_OPERATORS = previousOperators;
-    });
+    }
 }
 
 async function call(

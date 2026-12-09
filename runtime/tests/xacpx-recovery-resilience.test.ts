@@ -69,7 +69,7 @@ interface RpcReply {
 }
 
 async function sendIpc(socketPath: string, method: string, parameters: Record<string, unknown>): Promise<RpcReply> {
-    return await new Promise<RpcReply>((resolve, reject) => {
+    return new Promise<RpcReply>((resolve, reject) => {
         const socket = connectUnixSocket(socketPath);
         socket.setEncoding("utf8");
         let buffer = "";
@@ -455,7 +455,7 @@ test("[host] OpenCLI durable execution store handles lost responses, idempotency
                 });
             }
             if (nextMode === "hang") {
-                return await new Promise((_resolve, reject) => {
+                return new Promise((_resolve, reject) => {
                     signal.addEventListener("abort", () => {
                         reject(
                             new OpencliCommandError("turn cancelled", "CANCELLED", null, {
@@ -564,8 +564,23 @@ test("[host] OpenCLI durable execution store handles lost responses, idempotency
     // 4. Cancellation endpoint settles an in-flight turn cleanly.
     const exec3 = randomUUID();
     nextMode = "hang";
-    const inFlight = runOpencliRoleTurn({ ...task1, executionId: exec3 }).catch((error: unknown) => error);
-    while (!blockTurn) await new Promise((r) => setTimeout(r, 10));
+    const inFlight = (async () => {
+        try {
+            return await runOpencliRoleTurn({ ...task1, executionId: exec3 });
+        } catch (error) {
+            return error;
+        }
+    })();
+    await new Promise<void>((resolve) => {
+        const waitForBlock = (): void => {
+            if (blockTurn) {
+                resolve();
+                return;
+            }
+            setTimeout(waitForBlock, 10);
+        };
+        waitForBlock();
+    });
     const cancelled = await cancelOpencliRoleTurn(exec3);
     assert.equal(cancelled.status, "found");
     assert.equal(cancelled.execution.settled, true);
@@ -813,9 +828,18 @@ test("startup unleased journal reconciliation clears settled journals and preser
                 transport: "opencli"
             }
         );
-        const { closeSync, writeSync } = await import("node:fs");
         closeSync(t1.receipt);
         if (t1.diagnostics !== undefined) closeSync(t1.diagnostics);
+        // A live journal must not even reach a potentially mutating
+        // authority call. After owner loss the sweep can reconcile it.
+        let queries = 0;
+        await reconcileUnleasedCoordinatorJournals(journalDirectory, {
+            reconcileOpencli: async () => {
+                queries += 1;
+                return { settled: true };
+            }
+        });
+        assert.equal(queries, 0);
         index1.close();
 
         // Journal 2: ACP ticket with failed=termination_failed (must stay dirty!).
@@ -849,7 +873,11 @@ test("startup unleased journal reconciliation clears settled journals and preser
         index2.close();
 
         const result = await reconcileUnleasedCoordinatorJournals(journalDirectory, {
-            reconcileOpencli: async (executionId) => (executionId === ticketOpencli ? { settled: true, reason: "service_shutdown_settled" } : null)
+            reconcileOpencli: async (executionId) => {
+                assert.equal(executionId, ticketOpencli);
+                assert.throws(() => openXacpxCoordinatorJournal(journalDirectory, "coord-opencli-settled", ws), /lease|owned/u);
+                return { settled: true, reason: "service_shutdown_settled" };
+            }
         });
         assert.deepEqual(result.reconciled, ["coord-opencli-settled"]);
         assert.deepEqual(result.remainingDirty, ["coord-acp-failed"]);
@@ -860,6 +888,92 @@ test("startup unleased journal reconciliation clears settled journals and preser
         assert.equal(opencliSummary?.recoveryState, "none");
         assert.equal(failedSummary?.recoveryState, "genuinely_unresolved");
     } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
+});
+
+test("offline recovery periodically reconciles a late durable browser settlement without another caller", { timeout: 20_000 }, async () => {
+    const root = makeTemporaryRoot("autodev-unleased-late-");
+    const journalDirectory = path.join(root, "journal");
+    const ws = path.join(root, "ws");
+    mkdirSync(ws);
+    const journal = openXacpxCoordinatorJournal(journalDirectory, "coord-late", ws);
+    let executionId = "";
+    const ticket = journal.createAttributedTicket(
+        (id) => {
+            executionId = id;
+            journal.save({
+                version: 1,
+                coordinatorSession: "coord-late",
+                workspaceRoot: ws,
+                createdAt: new Date().toISOString(),
+                mayHaveExecuted: true,
+                recoveryTickets: [id],
+                tasks: [],
+                groups: [],
+                peers: []
+            });
+        },
+        {
+            workerSession: "child-late",
+            taskId: "task-late",
+            role: "explorer",
+            provider: "opencli-chatgpt",
+            model: "opencli-chatgpt-balanced",
+            transport: "opencli"
+        }
+    );
+    closeSync(ticket.receipt);
+    if (ticket.diagnostics !== undefined) closeSync(ticket.diagnostics);
+    journal.close();
+    let isDurable = false;
+    const first = Promise.withResolvers<void>();
+    const manager = new XacpxSessionManager({
+        opencliReconciler: async (id) => {
+            assert.equal(id, executionId);
+            const date = new Date().toISOString();
+            first.resolve();
+            return {
+                status: "found",
+                durable: isDurable,
+                execution: {
+                    executionId: id,
+                    role: "explorer",
+                    provider: "opencli-chatgpt",
+                    model: "opencli-chatgpt-balanced",
+                    conversationId: null,
+                    state: "cancelled",
+                    settled: true,
+                    settlementReason: "cancelled",
+                    result: null,
+                    error: null,
+                    createdAt: date,
+                    updatedAt: date,
+                    settledAt: date
+                }
+            };
+        }
+    });
+    const ipc = await startXacpxOrchestrationIpcServer({
+        socketPath: path.join(root, "ipc.sock"),
+        manager,
+        authorizedWorkspaceRoot: root,
+        coordinatorJournalDirectory: journalDirectory,
+        repositoryRoot: REPO_ROOT
+    });
+    try {
+        await first.promise;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        assert.equal(listCoordinatorJournals(journalDirectory).find((entry) => entry.coordinatorSession === "coord-late")?.mayHaveExecuted, true);
+        isDurable = true;
+        const deadline = Date.now() + 12_000;
+        while (listCoordinatorJournals(journalDirectory).find((entry) => entry.coordinatorSession === "coord-late")?.mayHaveExecuted !== false) {
+            assert.ok(Date.now() < deadline, "late settlement never reconciled");
+            await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+    } finally {
+        await ipc.close();
+        await manager.closeAllSessions();
         rmSync(root, { recursive: true, force: true });
     }
 });
@@ -991,11 +1105,11 @@ test("ChatGPT backend pool recycles stale xacpx frontend once on ORCHESTRATION_S
     const fakeXacpx = path.join(root, "fake-xacpx.mjs");
     writeFileSync(
         fakeXacpx,
-        `import { appendFileSync, readFileSync } from "node:fs";
+        String.raw`import { appendFileSync, readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 const counterFile = ${JSON.stringify(counterFile)};
-appendFileSync(counterFile, "1\\n");
-const spawnNumber = readFileSync(counterFile, "utf8").trim().split("\\n").length;
+appendFileSync(counterFile, "1\n");
+const spawnNumber = readFileSync(counterFile, "utf8").trim().split("\n").length;
 const rl = createInterface({ input: process.stdin });
 rl.on("line", (line) => {
   const msg = JSON.parse(line);
@@ -1008,7 +1122,7 @@ rl.on("line", (line) => {
         capabilities: { tools: {} },
         serverInfo: { name: "fake-xacpx", version: "1.0.0" }
       }
-    }) + "\\n");
+    }) + "\n");
   } else if (msg.method === "tools/list") {
     process.stdout.write(JSON.stringify({
       jsonrpc: "2.0",
@@ -1016,7 +1130,7 @@ rl.on("line", (line) => {
       result: {
         tools: [{ name: "task_list", description: "list", inputSchema: { type: "object" } }]
       }
-    }) + "\\n");
+    }) + "\n");
   } else if (msg.method === "tools/call") {
     if (spawnNumber === 1) {
       process.stdout.write(JSON.stringify({
@@ -1026,7 +1140,7 @@ rl.on("line", (line) => {
           isError: true,
           content: [{ type: "text", text: "ORCHESTRATION_SESSION_GENERATION_LOST: The Router worker that owned this XACPX coordinator is gone." }]
         }
-      }) + "\\n");
+      }) + "\n");
     } else {
       process.stdout.write(JSON.stringify({
         jsonrpc: "2.0",
@@ -1034,7 +1148,7 @@ rl.on("line", (line) => {
         result: {
           content: [{ type: "text", text: "RECOVERED_ON_SPAWN_" + spawnNumber }]
         }
-      }) + "\\n");
+      }) + "\n");
     }
   }
 });
@@ -1141,7 +1255,6 @@ test("Control API /control/diagnostics/recovery and CLI xacpx list expose action
             transport: "acp"
         }
     );
-    const { closeSync, writeSync } = await import("node:fs");
     writeSync(ticket.receipt, "failed=observation_failed\n");
     closeSync(ticket.receipt);
     if (ticket.diagnostics !== undefined) closeSync(ticket.diagnostics);
@@ -1447,7 +1560,7 @@ test("offline XACPX read-only fallback serves retained journal evidence when liv
     const fakeXacpx = path.join(root, "fake-xacpx-unavailable.mjs");
     writeFileSync(
         fakeXacpx,
-        `import readline from "node:readline";
+        String.raw`import readline from "node:readline";
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
 rl.on("line", (line) => {
   if (!line.trim()) return;
@@ -1457,7 +1570,7 @@ rl.on("line", (line) => {
       jsonrpc: "2.0",
       id: msg.id,
       result: { protocolVersion: "2025-03-26", capabilities: { tools: {} }, serverInfo: { name: "xacpx", version: "1.0.0" } }
-    }) + "\\n");
+    }) + "\n");
   } else if (msg.method === "tools/list") {
     process.stdout.write(JSON.stringify({
       jsonrpc: "2.0",
@@ -1468,7 +1581,7 @@ rl.on("line", (line) => {
           { name: "task_get", description: "get", inputSchema: { type: "object" } }
         ]
       }
-    }) + "\\n");
+    }) + "\n");
   } else if (msg.method === "tools/call") {
     process.stdout.write(JSON.stringify({
       jsonrpc: "2.0",
@@ -1477,7 +1590,7 @@ rl.on("line", (line) => {
         isError: true,
         content: [{ type: "text", text: "ORCHESTRATION_UNAVAILABLE: Router has no live XACPX worker generation." }]
       }
-    }) + "\\n");
+    }) + "\n");
   }
 });
 `,
@@ -1531,7 +1644,7 @@ rl.on("line", (line) => {
     const mcpSession = init.headers.get("mcp-session-id")!;
 
     // task_list returns authoritative retained checkpoint data with liveWorkerUnavailable & liveStatusUnverified.
-    const listRes = await fetch(`http://127.0.0.1:${pool.port}/mcp/xacpx`, {
+    const listResponse = await fetch(`http://127.0.0.1:${pool.port}/mcp/xacpx`, {
         method: "POST",
         headers: { ...headers, "mcp-session-id": mcpSession },
         body: JSON.stringify({
@@ -1541,7 +1654,7 @@ rl.on("line", (line) => {
             params: { name: "task_list", arguments: {} }
         })
     });
-    const listBody = (await listRes.json()) as {
+    const listBody = (await listResponse.json()) as {
         result?: {
             isError?: boolean;
             structuredContent?: {
@@ -1559,7 +1672,7 @@ rl.on("line", (line) => {
     assert.equal(listData.tasks.find((task) => task.taskId === "task-running-2")?.liveStatusUnverified, true);
 
     // task_list with activityOnly: true must remain fail-closed when no live worker exists.
-    const activeRes = await fetch(`http://127.0.0.1:${pool.port}/mcp/xacpx`, {
+    const activeResponse = await fetch(`http://127.0.0.1:${pool.port}/mcp/xacpx`, {
         method: "POST",
         headers: { ...headers, "mcp-session-id": mcpSession },
         body: JSON.stringify({
@@ -1569,22 +1682,22 @@ rl.on("line", (line) => {
             params: { name: "task_list", arguments: { activityOnly: true } }
         })
     });
-    const activeBody = (await activeRes.json()) as { result?: { isError?: boolean; content?: Array<{ text?: string }> } };
+    const activeBody = (await activeResponse.json()) as { result?: { isError?: boolean; content?: Array<{ text?: string }> } };
     assert.equal(activeBody.result?.isError, true);
     assert.match(activeBody.result?.content?.[0]?.text ?? "", /ORCHESTRATION_UNAVAILABLE/u);
 });
 
 test("missing ACP executable settles its pre-spawn recovery ticket without blocking the coordinator", async () => {
     const root = makeTemporaryRoot("autodev-missing-acp-bin-");
-    const emptyBinDir = path.join(root, "empty-bin");
-    mkdirSync(emptyBinDir, { recursive: true });
+    const emptyBinDirectory = path.join(root, "empty-bin");
+    mkdirSync(emptyBinDirectory, { recursive: true });
     const journalDirectory = path.join(root, "journal");
     const socketPath = path.join(root, "ipc.sock");
     const policy = makeSubagentPolicy(["copilot"]);
     COOLDOWNS.clear("copilot");
     const previousPath = process.env.PATH;
     const previousCopilotBin = process.env.AUTODEV_COPILOT_BIN;
-    process.env.PATH = emptyBinDir;
+    process.env.PATH = emptyBinDirectory;
     delete process.env.AUTODEV_COPILOT_BIN;
     const manager = new XacpxSessionManager({ policy });
     const ipc = await startXacpxOrchestrationIpcServer({

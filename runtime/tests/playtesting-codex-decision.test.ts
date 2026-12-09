@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
 import { CodexDecisionError, type CodexDecisionRequest, parseCodexDecisionEvents, runCodexDecision } from "../src/playtesting/codex-decision.ts";
+import { ACP_EXECUTOR_SETTLED } from "../src/xacpx/executor-supervisor.ts";
 
 const NAME_ORDER = new Intl.Collator("en");
 
@@ -261,3 +263,75 @@ test("the event stream yields the final answer and usage, ignoring noise", () =>
         { text: null, usage: null }
     );
 });
+
+test("managed decision supervisor never launches before durable registration succeeds", async () => {
+    const f = fixture();
+    try {
+        process.env.CODEX_BIN = fakeCodex(f.root, "answer");
+        const id = randomUUID();
+        const receiptPath = path.join(f.root, id + ".receipt");
+        writeFileSync(receiptPath, "", { mode: 0o600 });
+        let registrations = 0;
+        await assert.rejects(
+            runCodexDecision(
+                request(f, {
+                    binding: {
+                        id,
+                        receiptPath,
+                        async registerSupervisor() {
+                            registrations += 1;
+                            throw new Error("registration refused");
+                        }
+                    }
+                })
+            ),
+            (error: unknown) => error instanceof CodexDecisionError && error.failure === "unavailable" && error.settled
+        );
+        assert.equal(registrations, 1);
+        assert.equal(existsSync(path.join(f.root, "record.json")), false);
+        assert.equal(readFileSync(receiptPath, "utf8"), ACP_EXECUTOR_SETTLED);
+    } finally {
+        f.restore();
+    }
+});
+
+test(
+    "[host] supervised decision preserves bounded output, exit status, cancellation and private settlement receipts",
+    { timeout: 120_000 },
+    async () => {
+        for (const mode of ["answer", "turn-failed", "exit-1", "flood", "hang"] as const) {
+            const f = fixture();
+            try {
+                process.env.CODEX_BIN = fakeCodex(f.root, mode);
+                const id = randomUUID();
+                const receiptPath = path.join(f.root, id + ".receipt");
+                writeFileSync(receiptPath, "", { mode: 0o600 });
+                let supervisorPid: number | undefined;
+                const input = request(f, {
+                    maxOutputBytes: mode === "flood" ? 1024 : 65_536,
+                    signal: AbortSignal.timeout(mode === "hang" ? 3000 : 30_000),
+                    binding: {
+                        id,
+                        receiptPath,
+                        async registerSupervisor(pid) {
+                            supervisorPid = pid;
+                        }
+                    }
+                });
+                if (mode === "answer") {
+                    assert.deepEqual(await runCodexDecision(input), { text: '{"ok":true}', usage: { inputTokens: 1200, outputTokens: 80 } });
+                } else {
+                    const failure = mode === "hang" ? "aborted" : mode === "flood" ? "too-large" : "failed";
+                    await assert.rejects(
+                        runCodexDecision(input),
+                        (error: unknown) => error instanceof CodexDecisionError && error.failure === failure && error.settled
+                    );
+                }
+                assert.ok(supervisorPid);
+                assert.equal(readFileSync(receiptPath, "utf8"), ACP_EXECUTOR_SETTLED);
+            } finally {
+                f.restore();
+            }
+        }
+    }
+);

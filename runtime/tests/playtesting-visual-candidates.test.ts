@@ -38,7 +38,7 @@ test.after(() => {
     rmSync(IMAGE_ROOT, { recursive: true, force: true });
 });
 
-function target(overrides: Partial<WorkspaceVisualPlaytestTargetApproval> = {}): WorkspaceVisualPlaytestTargetApproval {
+function target(): WorkspaceVisualPlaytestTargetApproval {
     return {
         schema: "autodev-workspace-visual-playtest-target-v1",
         workspaceId: WORKSPACE_ID,
@@ -66,8 +66,7 @@ function target(overrides: Partial<WorkspaceVisualPlaytestTargetApproval> = {}):
         approvedBy: "operator-1",
         revokedAt: null,
         revokedBy: null,
-        revocationReason: null,
-        ...overrides
+        revocationReason: null
     };
 }
 

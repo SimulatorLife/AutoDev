@@ -83,7 +83,7 @@ The progress reading a decision request carries.
 A request that says the game advanced is the ordinary one; the tests that
 care about the reading pass their own.
 */
-function progressReading(overrides: Partial<PlaytestVisualDecisionProgress> = {}): PlaytestVisualDecisionProgress {
+function progressReading(): PlaytestVisualDecisionProgress {
     return {
         version: PLAYTESTS_VISUAL_PROGRESS_VERSION,
         stuckPolicyVersion: PLAYTESTS_VISUAL_STUCK_POLICY_VERSION,
@@ -91,8 +91,7 @@ function progressReading(overrides: Partial<PlaytestVisualDecisionProgress> = {}
         loading: false,
         unchangedSteps: 0,
         unchangedMs: 0,
-        policy: { maxUnchangedDecisions: 5, maxUnchangedMs: 60_000 },
-        ...overrides
+        policy: { maxUnchangedDecisions: 5, maxUnchangedMs: 60_000 }
     };
 }
 
@@ -698,7 +697,7 @@ test("Smart-direct reports each way its Codex turn can fail under its own code",
     for (const [failure, code] of cases) {
         const policy = createPolicy({
             runDecision: async () => {
-                throw new CodexDecisionError(failure, failure);
+                throw new CodexDecisionError(failure, failure, true);
             }
         });
         await assert.rejects(
@@ -897,16 +896,25 @@ test("Smart-direct consumes canonical allocation, quota/cooldown, and capacity d
         try {
             await denied(makePolicy(), /agent_limit_across_sessions/u);
         } finally {
-            await release();
+            await release.release(true);
         }
         const decision = await makePolicy().decide(input);
         assert.equal(decision.modelId, "gpt-6-sol");
         assert.equal(requests.length, 1);
         assert.equal(requests[0]?.reasoningEffort, "high");
         // A completed tool-less decision releases the same provider slot.
-        await (
-            await routingPolicy.reserveManagedTurn({ provider: "codex", model: "gpt-6-sol" }, "next-turn", "another-episode")
-        )();
+        await (await routingPolicy.reserveManagedTurn({ provider: "codex", model: "gpt-6-sol" }, "next-turn", "another-episode")).release(true);
+
+        const uncertain = new SmartDirectVisualPolicy(target(), {
+            routingPolicy,
+            workspacePath: POLICY_WORKSPACE,
+            runDecision: async () => {
+                throw new CodexDecisionError("aborted", "cleanup not observed");
+            }
+        });
+        await assert.rejects(uncertain.decide(input), /deadline/u);
+        await assert.rejects(makePolicy().decide(input), /session_turn_in_progress|agent_limit_across_sessions/u);
+        assert.equal(requests.length, 1);
     } finally {
         COOLDOWNS.clear("codex");
     }

@@ -264,10 +264,7 @@ test("a stale target inventory cannot replace a concurrently recovered slot", as
 
 test("leases distinct ChatGPT targets concurrently and isolates the Gemini pool", async () => {
     await fixture(async ({ browser }) => {
-        let release!: () => void;
-        const blocked = new Promise<void>((resolve) => {
-            release = resolve;
-        });
+        const { promise: blocked, resolve: release } = Promise.withResolvers<void>();
         const first = browser.run("chatgpt", AbortSignal.timeout(1000), async (url) => {
             await blocked;
             return url;
@@ -285,14 +282,8 @@ test("leases distinct ChatGPT targets concurrently and isolates the Gemini pool"
 
 test("foreground lease activates the exact target and excludes competing native turns", async () => {
     await fixture(async ({ browser, activatedTargets }) => {
-        let release!: () => void;
-        let entered!: () => void;
-        const started = new Promise<void>((resolve) => {
-            entered = resolve;
-        });
-        const hold = new Promise<void>((resolve) => {
-            release = resolve;
-        });
+        const { promise: started, resolve: entered } = Promise.withResolvers<void>();
+        const { promise: hold, resolve: release } = Promise.withResolvers<void>();
         const first = browser.run(
             "chatgpt",
             AbortSignal.timeout(2000),
@@ -335,10 +326,7 @@ test("replaces a closed target before the next command", async () => {
 
 test("cancels while waiting for a leased site tab", async () => {
     await fixture(async ({ browser }) => {
-        let release!: () => void;
-        const blocker = new Promise<void>((resolve) => {
-            release = resolve;
-        });
+        const { promise: blocker, resolve: release } = Promise.withResolvers<void>();
         const first = browser.run("gemini", AbortSignal.timeout(1000), async () => blocker);
         await delay(5);
         const controller = new AbortController();
@@ -702,20 +690,15 @@ test("opens CDP tabs in the existing window and restores minimized windows befor
 
 test("releasing foreground after submission allows concurrent visible turns across sites", async () => {
     await fixture(async ({ browser }) => {
-        let finishFirst!: () => void;
-        let firstSubmitted!: () => void;
-        const submitted = new Promise<void>((resolve) => {
-            firstSubmitted = resolve;
-        });
+        const { promise: submitted, resolve: firstSubmitted } = Promise.withResolvers<void>();
+        const { promise: firstFinished, resolve: finishFirst } = Promise.withResolvers<void>();
         const first = browser.run(
             "chatgpt",
             AbortSignal.timeout(1000),
             async (endpoint, releaseForeground) => {
                 releaseForeground();
                 firstSubmitted();
-                await new Promise<void>((resolve) => {
-                    finishFirst = resolve;
-                });
+                await firstFinished;
                 return endpoint;
             },
             { requiresVisiblePage: true }
@@ -731,19 +714,14 @@ test("releasing foreground after submission allows concurrent visible turns acro
 
 test("unexpected Chromium exit clears stale leases and recovers on the next run", async () => {
     await fixture(async ({ browser, children }) => {
-        let releaseFirst!: () => void;
-        let enteredFirst!: () => void;
-        const inFirst = new Promise<void>((resolve) => {
-            enteredFirst = resolve;
-        });
+        const { promise: inFirst, resolve: enteredFirst } = Promise.withResolvers<void>();
+        const { promise: firstReleased, resolve: releaseFirst } = Promise.withResolvers<void>();
         const first = browser.run(
             "chatgpt",
             AbortSignal.timeout(1000),
             async () => {
                 enteredFirst();
-                await new Promise<void>((resolve) => {
-                    releaseFirst = resolve;
-                });
+                await firstReleased;
                 return "stale";
             },
             { requiresVisiblePage: true }

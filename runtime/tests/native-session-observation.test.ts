@@ -130,7 +130,7 @@ test("external ChatGPT tool activity is correlated across overlapping calls, iso
     assert.equal(first.sessionId, "native:chatgpt:" + key);
     assert.equal(second.sessionId, first.sessionId);
     assert.notEqual(other.sessionId, first.sessionId);
-    const row = usage.listLiveSessions(now)?.identitiesObserved.find((row) => row.sessionId === first.sessionId);
+    const row = usage.listLiveSessions(now)?.identitiesObserved.find((candidate) => candidate.sessionId === first.sessionId);
     assert.equal(row?.provider, "opencli-chatgpt");
     assert.equal(row?.clientSurface, "chatgpt");
     assert.equal(row?.state, "active");

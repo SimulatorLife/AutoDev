@@ -81,50 +81,37 @@ function readPrivateLedgerFile(
     }
 }
 
-export function readChangeAttributionLedger(codexHome: string): LedgerReadResult {
-    const runDir = path.join(codexHome, "run");
-    const rotated = readPrivateLedgerFile(path.join(runDir, LEDGER_ROTATED_FILENAME), Math.floor(MAX_LEDGER_READ_BYTES / 2));
-    const current = readPrivateLedgerFile(path.join(runDir, LEDGER_FILENAME), MAX_LEDGER_READ_BYTES);
+function unavailableLedger(gap: string): LedgerReadResult {
+    return {
+        status: "unavailable",
+        records: [],
+        truncated: false,
+        extraGaps: [gap]
+    };
+}
 
-    if (current.status === "unreadable" || rotated.status === "unreadable") {
-        return {
-            status: "unavailable",
-            records: [],
-            truncated: false,
-            extraGaps: ["change_attribution_ledger_unreadable"]
-        };
-    }
+interface ParsedLedger {
+    readonly records: ChangeAttributionLedgerRecord[];
+    readonly truncated: boolean;
+    readonly malformedLines: number;
+}
 
-    if (current.status === "missing" && rotated.status === "missing") {
-        return {
-            status: "unavailable",
-            records: [],
-            truncated: false,
-            extraGaps: ["change_attribution_ledger_missing"]
-        };
-    }
-
-    const combinedText = [rotated.text, current.text].filter((part) => part.length > 0).join("\n");
-    if (combinedText.length === 0) {
-        return {
-            status: "observed",
-            records: [],
-            truncated: false,
-            extraGaps: []
-        };
-    }
-
+/**
+Parse the ledger text into validated records, dropping retries, replays and
+malformed lines.
+*/
+function parseLedgerRecords(combinedText: string, isRotatedTruncated: boolean, isCurrentTruncated: boolean): ParsedLedger {
     const seenEventIds = new Set<string>();
     const seenCommits = new Set<string>();
     const records: ChangeAttributionLedgerRecord[] = [];
-    let truncated = rotated.truncated || current.truncated;
+    let isTruncated = isRotatedTruncated || isCurrentTruncated;
     let malformedLines = 0;
 
     for (const line of combinedText.split("\n")) {
         const trimmed = line.trim();
         if (trimmed.length === 0) continue;
         if (records.length >= MAX_PARSED_RECORDS) {
-            truncated = true;
+            isTruncated = true;
             break;
         }
         let parsedJson: unknown;
@@ -149,6 +136,34 @@ export function readChangeAttributionLedger(codexHome: string): LedgerReadResult
         seenEventIds.add(record.eventId);
         records.push(record);
     }
+
+    return { records, truncated: isTruncated, malformedLines };
+}
+
+export function readChangeAttributionLedger(codexHome: string): LedgerReadResult {
+    const runDirectory = path.join(codexHome, "run");
+    const rotated = readPrivateLedgerFile(path.join(runDirectory, LEDGER_ROTATED_FILENAME), Math.floor(MAX_LEDGER_READ_BYTES / 2));
+    const current = readPrivateLedgerFile(path.join(runDirectory, LEDGER_FILENAME), MAX_LEDGER_READ_BYTES);
+
+    if (current.status === "unreadable" || rotated.status === "unreadable") {
+        return unavailableLedger("change_attribution_ledger_unreadable");
+    }
+
+    if (current.status === "missing" && rotated.status === "missing") {
+        return unavailableLedger("change_attribution_ledger_missing");
+    }
+
+    const combinedText = [rotated.text, current.text].filter((part) => part.length > 0).join("\n");
+    if (combinedText.length === 0) {
+        return {
+            status: "observed",
+            records: [],
+            truncated: false,
+            extraGaps: []
+        };
+    }
+
+    const { records, truncated, malformedLines } = parseLedgerRecords(combinedText, rotated.truncated, current.truncated);
 
     const extraGaps: string[] = [];
     if (truncated) extraGaps.push("truncated_ledger_window");
@@ -215,7 +230,7 @@ function isTimestampWithin(timestamp: string, sinceMs: number | null, untilMs: n
     return true;
 }
 
-function matchesCommonFilters(
+function hasMatchingCommonFilters(
     record: ChangeAttributionLedgerRecord,
     filters: {
         readonly workspace: ReadonlySet<string> | null;
@@ -241,45 +256,79 @@ function matchesCommonFilters(
     return !(filters.model && (!record.model || !filters.model.has(record.model)));
 }
 
+/**
+Resolve the relation of a record to a task window: the worker session's own
+records are direct, its descendants' records are delegated, and anything else
+is out of scope.
+*/
+function resolveTaskWindowRelation(
+    record: ChangeAttributionLedgerRecord,
+    taskWindow: ChangeAttributionTaskWindow
+): ChangeAttributionScopeRelation | null {
+    const startMs = parseFiniteTimestamp(taskWindow.startedAt);
+    const endMs = parseFiniteTimestamp(taskWindow.endedAt);
+    const descendantSessions = new Set(taskWindow.descendantSessionIds);
+    const descendantTasks = new Set(taskWindow.descendantTaskIds);
+
+    if (record.taskId) {
+        if (record.taskId === taskWindow.taskId) return "direct";
+        if (descendantTasks.has(record.taskId)) return "delegated";
+        return null;
+    }
+    if (record.sessionId && record.sessionId === taskWindow.workerSession && isTimestampWithin(record.timestamp, startMs, endMs)) {
+        return "direct";
+    }
+    if (record.sessionId && descendantSessions.has(record.sessionId)) return "delegated";
+    return null;
+}
+
+/**
+Resolve the relation of a record to a goal: a goal's own records are direct,
+and a record from another session inside the goal is delegated.
+*/
+function resolveGoalRelation(
+    record: ChangeAttributionLedgerRecord,
+    query: ChangeAttributionQuery
+): ChangeAttributionScopeRelation | null {
+    if (record.goalId !== query.goalId) return null;
+    // If a sessionId is also provided, distinguish direct vs delegated; otherwise direct.
+    if (query.sessionId && record.sessionId && record.sessionId !== query.sessionId) return "delegated";
+    return "direct";
+}
+
+/**
+Resolve the relation of a record to a session scope: the named session and
+its direct session ids are direct, the delegated session and task ids are
+delegated, and anything else is out of scope.
+*/
+function resolveSessionRelation(
+    record: ChangeAttributionLedgerRecord,
+    query: ChangeAttributionQuery
+): ChangeAttributionScopeRelation | null {
+    const directSessions = new Set<string>(query.directSessionIds);
+    if (query.sessionId) directSessions.add(query.sessionId);
+    const delegatedSessions = new Set<string>(query.delegatedSessionIds);
+    const delegatedTasks = new Set<string>(query.delegatedTaskIds);
+    for (const direct of directSessions) delegatedSessions.delete(direct);
+
+    if (record.sessionId && directSessions.has(record.sessionId)) return "direct";
+    if ((record.sessionId && delegatedSessions.has(record.sessionId)) || (record.taskId && delegatedTasks.has(record.taskId))) {
+        return "delegated";
+    }
+    return null;
+}
+
 function resolveScopeRelation(record: ChangeAttributionLedgerRecord, query: ChangeAttributionQuery): ChangeAttributionScopeRelation | null {
     if (query.taskWindow) {
-        const win = query.taskWindow;
-        const startMs = parseFiniteTimestamp(win.startedAt);
-        const endMs = parseFiniteTimestamp(win.endedAt);
-        const descendantSessions = new Set(win.descendantSessionIds);
-        const descendantTasks = new Set(win.descendantTaskIds);
-
-        if (record.taskId) {
-            if (record.taskId === win.taskId) return "direct";
-            if (descendantTasks.has(record.taskId)) return "delegated";
-            return null;
-        }
-        if (record.sessionId && record.sessionId === win.workerSession && isTimestampWithin(record.timestamp, startMs, endMs)) {
-            return "direct";
-        }
-        if (record.sessionId && descendantSessions.has(record.sessionId)) return "delegated";
-        return null;
+        return resolveTaskWindowRelation(record, query.taskWindow);
     }
 
     if (query.goalId) {
-        if (record.goalId !== query.goalId) return null;
-        // If a sessionId is also provided, distinguish direct vs delegated; otherwise direct.
-        if (query.sessionId && record.sessionId && record.sessionId !== query.sessionId) return "delegated";
-        return "direct";
+        return resolveGoalRelation(record, query);
     }
 
     if (query.sessionId || (query.directSessionIds && query.directSessionIds.length > 0)) {
-        const directSessions = new Set<string>(query.directSessionIds);
-        if (query.sessionId) directSessions.add(query.sessionId);
-        const delegatedSessions = new Set<string>(query.delegatedSessionIds);
-        const delegatedTasks = new Set<string>(query.delegatedTaskIds);
-        for (const direct of directSessions) delegatedSessions.delete(direct);
-
-        if (record.sessionId && directSessions.has(record.sessionId)) return "direct";
-        if ((record.sessionId && delegatedSessions.has(record.sessionId)) || (record.taskId && delegatedTasks.has(record.taskId))) {
-            return "delegated";
-        }
-        return null;
+        return resolveSessionRelation(record, query);
     }
 
     // Fleet/workspace/agent query (no single session/task scope).
@@ -293,8 +342,8 @@ renaming `a.ts -> b.ts` keeps both paths as one distinct file identity.
 class RepositoryFileIdentityTracker {
     readonly #parent = new Map<string, string>();
 
-    private key(repositoryDigest: string, relPath: string): string {
-        return `${repositoryDigest}:${relPath}`;
+    private key(repositoryDigest: string, relativePath: string): string {
+        return `${repositoryDigest}:${relativePath}`;
     }
 
     private find(node: string): string {
@@ -311,8 +360,8 @@ class RepositoryFileIdentityTracker {
         return current;
     }
 
-    register(repositoryDigest: string, relPath: string, previousPath: string | null): string {
-        const targetKey = this.key(repositoryDigest, relPath);
+    register(repositoryDigest: string, relativePath: string, previousPath: string | null): string {
+        const targetKey = this.key(repositoryDigest, relativePath);
         if (!this.#parent.has(targetKey)) this.#parent.set(targetKey, targetKey);
         if (previousPath) {
             const previousKey = this.key(repositoryDigest, previousPath);
@@ -326,8 +375,8 @@ class RepositoryFileIdentityTracker {
         return this.find(targetKey);
     }
 
-    canonical(repositoryDigest: string, relPath: string): string {
-        const targetKey = this.key(repositoryDigest, relPath);
+    canonical(repositoryDigest: string, relativePath: string): string {
+        const targetKey = this.key(repositoryDigest, relativePath);
         if (!this.#parent.has(targetKey)) this.#parent.set(targetKey, targetKey);
         return this.find(targetKey);
     }
@@ -372,23 +421,147 @@ function finalizeLines(accumulator: LineAccumulator): {
     };
 }
 
-function aggregateRecords(records: readonly ChangeAttributionLedgerRecord[]): ChangeAttributionScopeCounts {
-    if (records.length === 0) return emptyChangeAttributionScopeCounts();
+/**
+The four file-status buckets the aggregate counts. A commit file status and a
+file mutation operation both land in exactly one of them.
+*/
+type FileStatusBucket = "added" | "modified" | "deleted" | "renamed";
 
-    const tracker = new RepositoryFileIdentityTracker();
-    // Pass 1: register all renames so canonical file IDs are consistent regardless of order.
+interface WorkspaceBucket {
+    readonly commits: Set<string>;
+    readonly files: Set<string>;
+    mutationEvents: number;
+    readonly lines: LineAccumulator;
+}
+
+interface ActorBucket {
+    readonly role: string | null;
+    readonly provider: string | null;
+    readonly model: string | null;
+    readonly commits: Set<string>;
+    readonly files: Set<string>;
+    mutationEvents: number;
+    readonly lines: LineAccumulator;
+}
+
+/**
+The whole aggregate's mutable state, so the helpers that fold one record at a
+time share one owner instead of threading a dozen containers through calls.
+*/
+interface ScopeAggregation {
+    readonly tracker: RepositoryFileIdentityTracker;
+    readonly distinctTouched: Set<string>;
+    readonly filesAdded: Set<string>;
+    readonly filesModified: Set<string>;
+    readonly filesDeleted: Set<string>;
+    readonly filesRenamed: Set<string>;
+    readonly latestMutationAt: Map<string, number>;
+    readonly latestCommitAt: Map<string, number>;
+    readonly committedFiles: Set<string>;
+    readonly lines: LineAccumulator;
+    readonly workspaceBuckets: Map<string, WorkspaceBucket>;
+    readonly actorBuckets: Map<string, ActorBucket>;
+}
+
+function createScopeAggregation(): ScopeAggregation {
+    return {
+        tracker: new RepositoryFileIdentityTracker(),
+        distinctTouched: new Set<string>(),
+        filesAdded: new Set<string>(),
+        filesModified: new Set<string>(),
+        filesDeleted: new Set<string>(),
+        filesRenamed: new Set<string>(),
+        latestMutationAt: new Map<string, number>(),
+        latestCommitAt: new Map<string, number>(),
+        committedFiles: new Set<string>(),
+        lines: { added: 0, removed: 0, measuredCount: 0, unmeasuredCount: 0 },
+        workspaceBuckets: new Map<string, WorkspaceBucket>(),
+        actorBuckets: new Map<string, ActorBucket>()
+    };
+}
+
+function getWorkspaceBucket(buckets: Map<string, WorkspaceBucket>, workspaceKey: string | null): WorkspaceBucket {
+    const key = workspaceKey ?? "unattributed";
+    let bucket = buckets.get(key);
+    if (!bucket) {
+        bucket = {
+            commits: new Set<string>(),
+            files: new Set<string>(),
+            mutationEvents: 0,
+            lines: { added: 0, removed: 0, measuredCount: 0, unmeasuredCount: 0 }
+        };
+        buckets.set(key, bucket);
+    }
+    return bucket;
+}
+
+function getActorBucket(
+    buckets: Map<string, ActorBucket>,
+    role: string | null,
+    provider: string | null,
+    model: string | null
+): ActorBucket {
+    const key = JSON.stringify([role, provider, model]);
+    let bucket = buckets.get(key);
+    if (!bucket) {
+        bucket = {
+            role,
+            provider,
+            model,
+            commits: new Set<string>(),
+            files: new Set<string>(),
+            mutationEvents: 0,
+            lines: { added: 0, removed: 0, measuredCount: 0, unmeasuredCount: 0 }
+        };
+        buckets.set(key, bucket);
+    }
+    return bucket;
+}
+
+/**
+The status bucket a file mutation operation belongs to. A directory creation
+touches no file, so it belongs to none.
+*/
+function mutationFileStatus(operation: FileMutationAttributionRecord["operation"]): FileStatusBucket | null {
+    if (operation === "created" || operation === "copied") return "added";
+    if (operation === "modified") return "modified";
+    if (operation === "deleted") return "deleted";
+    if (operation === "renamed") return "renamed";
+    return null;
+}
+
+function recordFileStatus(aggregation: ScopeAggregation, canonical: string, status: FileStatusBucket): void {
+    if (status === "added") aggregation.filesAdded.add(canonical);
+    else if (status === "modified") aggregation.filesModified.add(canonical);
+    else if (status === "deleted") aggregation.filesDeleted.add(canonical);
+    else aggregation.filesRenamed.add(canonical);
+}
+
+/**
+Register every path identity before counting, so a rename collapses both of
+its paths into one file identity regardless of the order the records arrived
+in.
+*/
+function registerFileIdentities(records: readonly ChangeAttributionLedgerRecord[], tracker: RepositoryFileIdentityTracker): void {
     for (const record of records) {
         if (record.kind === "file_mutation") {
-            if (record.operation !== "directory_created") {
-                tracker.register(record.repositoryRootDigest, record.path, record.operation === "renamed" ? record.previousPath : null);
-            }
+            if (record.operation === "directory_created") continue;
+            tracker.register(record.repositoryRootDigest, record.path, record.operation === "renamed" ? record.previousPath : null);
         } else {
             for (const file of record.files) {
                 tracker.register(record.repositoryRootDigest, file.path, file.status === "renamed" ? file.previousPath : null);
             }
         }
     }
+}
 
+/**
+Split the ledger into the unique commits and the file mutations.
+*/
+function partitionRecords(records: readonly ChangeAttributionLedgerRecord[]): {
+    readonly commitsByKey: Map<string, CommitAttributionRecord>;
+    readonly mutations: FileMutationAttributionRecord[];
+} {
     const commitsByKey = new Map<string, CommitAttributionRecord>();
     const mutations: FileMutationAttributionRecord[] = [];
     for (const record of records) {
@@ -399,156 +572,116 @@ function aggregateRecords(records: readonly ChangeAttributionLedgerRecord[]): Ch
             mutations.push(record);
         }
     }
+    return { commitsByKey, mutations };
+}
 
-    const distinctTouched = new Set<string>();
-    const filesAdded = new Set<string>();
-    const filesModified = new Set<string>();
-    const filesDeleted = new Set<string>();
-    const filesRenamed = new Set<string>();
-    const latestMutationAt = new Map<string, number>();
-    const latestCommitAt = new Map<string, number>();
-    const committedFiles = new Set<string>();
-
-    const lines: LineAccumulator = { added: 0, removed: 0, measuredCount: 0, unmeasuredCount: 0 };
-
-    const workspaceBuckets = new Map<
-        string,
-        {
-            commits: Set<string>;
-            files: Set<string>;
-            mutationEvents: number;
-            lines: LineAccumulator;
-        }
-    >();
-    const actorBuckets = new Map<
-        string,
-        {
-            role: string | null;
-            provider: string | null;
-            model: string | null;
-            commits: Set<string>;
-            files: Set<string>;
-            mutationEvents: number;
-            lines: LineAccumulator;
-        }
-    >();
-
-    const getWorkspaceBucket = (workspaceKey: string | null) => {
-        const key = workspaceKey ?? "unattributed";
-        let bucket = workspaceBuckets.get(key);
-        if (!bucket) {
-            bucket = {
-                commits: new Set(),
-                files: new Set(),
-                mutationEvents: 0,
-                lines: { added: 0, removed: 0, measuredCount: 0, unmeasuredCount: 0 }
-            };
-            workspaceBuckets.set(key, bucket);
-        }
-        return bucket;
-    };
-
-    const getActorBucket = (role: string | null, provider: string | null, model: string | null) => {
-        const key = JSON.stringify([role, provider, model]);
-        let bucket = actorBuckets.get(key);
-        if (!bucket) {
-            bucket = {
-                role,
-                provider,
-                model,
-                commits: new Set(),
-                files: new Set(),
-                mutationEvents: 0,
-                lines: { added: 0, removed: 0, measuredCount: 0, unmeasuredCount: 0 }
-            };
-            actorBuckets.set(key, bucket);
-        }
-        return bucket;
-    };
-
+function aggregateMutations(
+    aggregation: ScopeAggregation,
+    mutations: readonly FileMutationAttributionRecord[]
+): void {
     for (const mutation of mutations) {
-        const wsBucket = getWorkspaceBucket(mutation.workspaceKey);
-        const actorBucket = getActorBucket(mutation.role, mutation.provider, mutation.model);
-        wsBucket.mutationEvents += 1;
+        const workspaceBucket = getWorkspaceBucket(aggregation.workspaceBuckets, mutation.workspaceKey);
+        const actorBucket = getActorBucket(aggregation.actorBuckets, mutation.role, mutation.provider, mutation.model);
+        workspaceBucket.mutationEvents += 1;
         actorBucket.mutationEvents += 1;
 
-        if (mutation.operation !== "directory_created") {
-            const canonical = tracker.canonical(mutation.repositoryRootDigest, mutation.path);
-            distinctTouched.add(canonical);
-            wsBucket.files.add(canonical);
-            actorBucket.files.add(canonical);
+        const status = mutationFileStatus(mutation.operation);
+        if (status === null) continue;
 
-            const ts = Date.parse(mutation.timestamp);
-            if (Number.isFinite(ts)) {
-                const previous = latestMutationAt.get(canonical);
-                if (previous === undefined || ts > previous) latestMutationAt.set(canonical, ts);
-            }
+        const canonical = aggregation.tracker.canonical(mutation.repositoryRootDigest, mutation.path);
+        aggregation.distinctTouched.add(canonical);
+        workspaceBucket.files.add(canonical);
+        actorBucket.files.add(canonical);
 
-            if (mutation.operation === "created" || mutation.operation === "copied") filesAdded.add(canonical);
-            else if (mutation.operation === "modified") filesModified.add(canonical);
-            else if (mutation.operation === "deleted") filesDeleted.add(canonical);
-            else if (mutation.operation === "renamed") filesRenamed.add(canonical);
-
-            const isMeasured = mutation.lineStatus === "measured";
-            recordLineMeasurement(lines, mutation.linesAdded, mutation.linesRemoved, isMeasured);
-            recordLineMeasurement(wsBucket.lines, mutation.linesAdded, mutation.linesRemoved, isMeasured);
-            recordLineMeasurement(actorBucket.lines, mutation.linesAdded, mutation.linesRemoved, isMeasured);
+        const timestamp = Date.parse(mutation.timestamp);
+        if (Number.isFinite(timestamp)) {
+            const previous = aggregation.latestMutationAt.get(canonical);
+            if (previous === undefined || timestamp > previous) aggregation.latestMutationAt.set(canonical, timestamp);
         }
-    }
 
+        recordFileStatus(aggregation, canonical, status);
+
+        const isMeasured = mutation.lineStatus === "measured";
+        recordLineMeasurement(aggregation.lines, mutation.linesAdded, mutation.linesRemoved, isMeasured);
+        recordLineMeasurement(workspaceBucket.lines, mutation.linesAdded, mutation.linesRemoved, isMeasured);
+        recordLineMeasurement(actorBucket.lines, mutation.linesAdded, mutation.linesRemoved, isMeasured);
+    }
+}
+
+/**
+Fold one commit's line totals into the aggregate line counters.
+*/
+function foldCommitLines(
+    aggregation: ScopeAggregation,
+    workspaceBucket: WorkspaceBucket,
+    actorBucket: ActorBucket,
+    commit: CommitAttributionRecord
+): void {
+    const isComplete = !commit.partial;
+    recordLineMeasurement(aggregation.lines, commit.linesAdded, commit.linesRemoved, isComplete);
+    recordLineMeasurement(workspaceBucket.lines, commit.linesAdded, commit.linesRemoved, isComplete);
+    recordLineMeasurement(actorBucket.lines, commit.linesAdded, commit.linesRemoved, isComplete);
+}
+
+function aggregateCommits(
+    aggregation: ScopeAggregation,
+    commitsByKey: ReadonlyMap<string, CommitAttributionRecord>,
+    mutationCount: number
+): number {
     let partialCommits = 0;
     for (const commit of commitsByKey.values()) {
         if (commit.partial) partialCommits += 1;
         const commitKey = `${commit.repositoryRootDigest}:${commit.commitSha}`;
-        const wsBucket = getWorkspaceBucket(commit.workspaceKey);
+        const workspaceBucket = getWorkspaceBucket(aggregation.workspaceBuckets, commit.workspaceKey);
         const actorRole = commit.commitActorRole ?? commit.role;
         const actorProvider = commit.commitActorProvider ?? commit.provider;
-        const actorBucket = getActorBucket(actorRole, actorProvider, commit.model);
-        wsBucket.commits.add(commitKey);
+        const actorBucket = getActorBucket(aggregation.actorBuckets, actorRole, actorProvider, commit.model);
+        workspaceBucket.commits.add(commitKey);
         actorBucket.commits.add(commitKey);
 
-        const ts = Date.parse(commit.timestamp);
+        const timestamp = Date.parse(commit.timestamp);
         for (const file of commit.files) {
-            const canonical = tracker.canonical(commit.repositoryRootDigest, file.path);
-            committedFiles.add(canonical);
-            distinctTouched.add(canonical);
-            wsBucket.files.add(canonical);
+            const canonical = aggregation.tracker.canonical(commit.repositoryRootDigest, file.path);
+            aggregation.committedFiles.add(canonical);
+            aggregation.distinctTouched.add(canonical);
+            workspaceBucket.files.add(canonical);
             actorBucket.files.add(canonical);
 
-            if (Number.isFinite(ts)) {
-                const previous = latestCommitAt.get(canonical);
-                if (previous === undefined || ts > previous) latestCommitAt.set(canonical, ts);
+            if (Number.isFinite(timestamp)) {
+                const previous = aggregation.latestCommitAt.get(canonical);
+                if (previous === undefined || timestamp > previous) aggregation.latestCommitAt.set(canonical, timestamp);
             }
 
-            if (file.status === "added") filesAdded.add(canonical);
-            else if (file.status === "modified") filesModified.add(canonical);
-            else if (file.status === "deleted") filesDeleted.add(canonical);
-            else if (file.status === "renamed") filesRenamed.add(canonical);
+            recordFileStatus(aggregation, canonical, file.status);
         }
 
         // Only fold commit line totals into the aggregate line accumulator when
         // no file mutations were recorded for this scope, OR when the commit itself
         // is partial (which makes total lines partial/unavailable). Avoids
         // double-counting lines from both a file edit AND its subsequent commit.
-        if (mutations.length === 0 || commit.partial) {
-            const isComplete = !commit.partial;
-            recordLineMeasurement(lines, commit.linesAdded, commit.linesRemoved, isComplete);
-            recordLineMeasurement(wsBucket.lines, commit.linesAdded, commit.linesRemoved, isComplete);
-            recordLineMeasurement(actorBucket.lines, commit.linesAdded, commit.linesRemoved, isComplete);
+        if (mutationCount === 0 || commit.partial) {
+            foldCommitLines(aggregation, workspaceBucket, actorBucket, commit);
         }
     }
+    return partialCommits;
+}
 
+/**
+The number of touched files whose newest change is not yet in a commit.
+*/
+function countUncommittedFilesTouched(aggregation: ScopeAggregation): number {
     let uncommittedFilesTouched = 0;
-    for (const [canonical, mutatedAt] of latestMutationAt) {
-        const committedAt = latestCommitAt.get(canonical);
+    for (const [canonical, mutatedAt] of aggregation.latestMutationAt) {
+        const committedAt = aggregation.latestCommitAt.get(canonical);
         if (committedAt === undefined || mutatedAt > committedAt) {
             uncommittedFilesTouched += 1;
         }
     }
+    return uncommittedFilesTouched;
+}
 
-    const totalLines = finalizeLines(lines);
-
-    const byWorkspace: ChangeAttributionWorkspaceBreakdown[] = Array.from(workspaceBuckets, ([workspaceKey, bucket]) => {
+function buildWorkspaceBreakdown(aggregation: ScopeAggregation): ChangeAttributionWorkspaceBreakdown[] {
+    return Array.from(aggregation.workspaceBuckets, ([workspaceKey, bucket]) => {
             const bucketLines = finalizeLines(bucket.lines);
             return {
                 workspaceKey,
@@ -562,8 +695,10 @@ function aggregateRecords(records: readonly ChangeAttributionLedgerRecord[]): Ch
         })
         .sort((a, b) => b.distinctFilesTouched - a.distinctFilesTouched || b.commits - a.commits || compareStrings(a.workspaceKey, b.workspaceKey))
         .slice(0, MAX_BREAKDOWN_ROWS);
+}
 
-    const byActor: ChangeAttributionActorBreakdown[] = Array.from(actorBuckets.values(), (bucket) => {
+function buildActorBreakdown(aggregation: ScopeAggregation): ChangeAttributionActorBreakdown[] {
+    return Array.from(aggregation.actorBuckets.values(), (bucket) => {
             const bucketLines = finalizeLines(bucket.lines);
             return {
                 role: bucket.role,
@@ -579,23 +714,36 @@ function aggregateRecords(records: readonly ChangeAttributionLedgerRecord[]): Ch
         })
         .sort((a, b) => b.distinctFilesTouched - a.distinctFilesTouched || b.commits - a.commits || compareStrings(a.role ?? "", b.role ?? ""))
         .slice(0, MAX_BREAKDOWN_ROWS);
+}
+
+function aggregateRecords(records: readonly ChangeAttributionLedgerRecord[]): ChangeAttributionScopeCounts {
+    if (records.length === 0) return emptyChangeAttributionScopeCounts();
+
+    const aggregation = createScopeAggregation();
+    registerFileIdentities(records, aggregation.tracker);
+    const { commitsByKey, mutations } = partitionRecords(records);
+
+    aggregateMutations(aggregation, mutations);
+    const partialCommits = aggregateCommits(aggregation, commitsByKey, mutations.length);
+
+    const totalLines = finalizeLines(aggregation.lines);
 
     return {
         commits: commitsByKey.size,
         partialCommits,
-        distinctFilesTouched: distinctTouched.size,
+        distinctFilesTouched: aggregation.distinctTouched.size,
         mutationEvents: mutations.length,
-        filesAdded: filesAdded.size,
-        filesModified: filesModified.size,
-        filesDeleted: filesDeleted.size,
-        filesRenamed: filesRenamed.size,
+        filesAdded: aggregation.filesAdded.size,
+        filesModified: aggregation.filesModified.size,
+        filesDeleted: aggregation.filesDeleted.size,
+        filesRenamed: aggregation.filesRenamed.size,
         linesAdded: totalLines.linesAdded,
         linesRemoved: totalLines.linesRemoved,
         lineMeasurementStatus: totalLines.lineMeasurementStatus,
-        committedFilesChanged: committedFiles.size,
-        uncommittedFilesTouched,
-        byWorkspace,
-        byActor
+        committedFilesChanged: aggregation.committedFiles.size,
+        uncommittedFilesTouched: countUncommittedFilesTouched(aggregation),
+        byWorkspace: buildWorkspaceBreakdown(aggregation),
+        byActor: buildActorBreakdown(aggregation)
     };
 }
 
@@ -710,7 +858,7 @@ export function queryChangeAttribution(query: ChangeAttributionQuery): SessionCh
     const inclusiveRecords: ChangeAttributionLedgerRecord[] = [];
 
     for (const record of ledger.records) {
-        if (!matchesCommonFilters(record, commonFilters)) continue;
+        if (!hasMatchingCommonFilters(record, commonFilters)) continue;
         const relation = resolveScopeRelation(record, query);
         if (!relation) continue;
         matched.push({ record, relation });

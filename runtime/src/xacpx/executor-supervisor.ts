@@ -1,10 +1,12 @@
 /**
-Detached ACP relay: retains process-tree ownership after Router death.
+Detached executor supervisor: retains process-tree ownership after broker death.
+ACP relays protocol streams; specialized CLI execution preserves native output.
 */
 import { type ChildProcess, spawn } from "node:child_process";
 import { once } from "node:events";
 import { accessSync, constants } from "node:fs";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 
 import {
     CommandProcessTree,
@@ -17,21 +19,7 @@ import {
 } from "../mcp/command-process-tree.ts";
 import { recordLeaseTransition } from "../mcp/command-recovery-record.ts";
 import { isEntryPoint } from "../shared/entry-point.ts";
-
-export interface ExecutorLaunch {
-    readonly program: string;
-    readonly programArgs: readonly string[];
-    readonly args: readonly string[];
-    readonly env: Readonly<Record<string, string>>;
-    readonly cwd: string;
-    readonly command: string;
-    readonly provider: string;
-    /**
-  The AutoDev routing provider the turn was allocated to. The executor
-  identity is `provider`; this names the provider an operator reads.
-  */
-    readonly routingProvider: string;
-}
+import type { ExecutorLaunch } from "../shared/executor-launch.ts";
 
 /** Optional diagnostic descriptor is separate from the settlement receipt.
 Old workers continue to read the unchanged settlement proof format. */
@@ -127,7 +115,7 @@ export class ExecutorCleanupFailure extends Error {
     }
 }
 
-async function startedExecutor(launch: ExecutorLaunch): Promise<ChildProcess> {
+async function startedExecutor(launch: ExecutorLaunch, isOutputInherited: boolean, isInputInherited: boolean): Promise<ChildProcess> {
     if (!path.isAbsolute(launch.program)) {
         throw new ExecutorStartFailure(`ACP executor '${launch.command}' for provider '${launch.routingProvider}' is not installed.`);
     }
@@ -153,7 +141,9 @@ async function startedExecutor(launch: ExecutorLaunch): Promise<ChildProcess> {
         cwd: launch.cwd,
         env: gate.env,
         detached: true,
-        stdio: ["pipe", "pipe", "pipe", "pipe", "ignore", "ignore", "ignore"]
+        stdio: isOutputInherited
+            ? [isInputInherited ? "inherit" : "ignore", "inherit", "inherit", "pipe", "ignore", "ignore", "ignore"]
+            : ["pipe", "pipe", "pipe", "pipe", "ignore", "ignore", "ignore"]
     });
     try {
         await once(child, "spawn");
@@ -176,11 +166,13 @@ async function startedExecutor(launch: ExecutorLaunch): Promise<ChildProcess> {
 interface ExecutorStartOptions {
     readonly diagnostics?: number | undefined;
     readonly signal?: AbortSignal;
+    readonly inheritOutput?: boolean;
+    readonly inheritInput?: boolean;
 }
 
 export async function startExecutor(
     launch: ExecutorLaunch,
-    { diagnostics, signal }: ExecutorStartOptions = {}
+    { diagnostics, signal, inheritOutput = false, inheritInput = false }: ExecutorStartOptions = {}
 ): Promise<{
     child: ChildProcess;
     close: () => Promise<void>;
@@ -205,8 +197,8 @@ export async function startExecutor(
             cause: error
         });
     }
-    const child = await startedExecutor(launch);
-    if (!child.stdin || !child.stdout) {
+    const child = await startedExecutor(launch, inheritOutput, inheritInput);
+    if (!inheritOutput && (!child.stdin || !child.stdout)) {
         child.kill("SIGTERM");
         throw new Error(`ACP transport '${launch.command}' failed to open stdio pipes.`);
     }
@@ -273,6 +265,7 @@ export async function startExecutor(
         return cleanup;
     };
     let isGateReleased = false;
+    let startupStage: "process_observation" | "launch_release" = "process_observation";
     const onExit = () => {
         isRootExited = true;
         tree.markRootExited();
@@ -291,6 +284,7 @@ export async function startExecutor(
     // termination verification failures remain fail-closed.
     try {
         await observeExecutorGate(tree, () => !signal?.aborted && !isRootExited);
+        startupStage = "launch_release";
         signal?.throwIfAborted();
         recordIdentity();
         if (
@@ -333,9 +327,12 @@ export async function startExecutor(
         }
     } catch (error) {
         await abortExecutorStartup(child, isGateReleased, isRootExited, close);
-        throw new ExecutorStartFailure("ACP executor did not complete startup.", {
-            cause: error
-        });
+        throw new ExecutorStartFailure(
+            inheritOutput ? `Specialized executor did not complete startup (${startupStage}).` : "ACP executor did not complete startup.",
+            {
+                cause: error
+            }
+        );
     }
     return {
         child,
@@ -370,9 +367,32 @@ async function abortExecutorStartup(child: ChildProcess, isGateReleased: boolean
     child.stderr?.destroy();
 }
 
+function recordSupervisorSettlement(descriptors: readonly number[], failure?: ExecutorFailureReason): ExecutorFailureReason | undefined {
+    const evidence = failure ? `failed=${failure}\n` : ACP_EXECUTOR_SETTLED;
+    // Each owner has an independent receipt. A journal write failure cannot
+    // turn verified process-tree settlement into false evidence.
+    let outcome = failure;
+    for (const fd of descriptors) {
+        try {
+            recordLeaseTransition(fd, evidence);
+        } catch {
+            outcome = "receipt_write_failed";
+        }
+    }
+    return outcome;
+}
+
+function supervisorSettlementMessage(failure: ExecutorFailureReason | undefined, decision?: { status: number | null; notStarted: boolean }) {
+    if (failure) return { type: "cleanup_failed", reason: failure };
+    return decision ? { type: "decision_settled", ...decision } : undefined;
+}
+
 function supervise(): void {
     const hasReceipt = process.argv[2] === "--receipt";
+    const hasManagedReceipt = process.argv[4] === "--managed-receipt";
     const diagnostics = process.argv[3] === "--diagnostics" ? 6 : undefined;
+    const isSpecialized = process.argv[3] === "--specialized";
+    const isDecision = process.argv[3] === "--decision";
     appendExecutorDiagnostic(diagnostics, {
         event: "supervisor_started",
         at: new Date().toISOString(),
@@ -380,6 +400,7 @@ function supervise(): void {
     });
     let isStarted = false;
     let isStopping = false;
+    let specializedSignal: "SIGTERM" | "SIGINT" | "SIGHUP" | null = null;
     const startupCancellation = new AbortController();
     let executor: Awaited<ReturnType<typeof startExecutor>> | undefined;
     let settlement: Promise<void> | undefined;
@@ -387,29 +408,35 @@ function supervise(): void {
     const finish = (failure?: ExecutorFailureReason): void => {
         if (isFinished) return;
         isFinished = true;
-        if (hasReceipt) {
-            try {
-                recordLeaseTransition(4, failure ? `failed=${failure}\n` : ACP_EXECUTOR_SETTLED);
-            } catch {
-                failure = "receipt_write_failed";
-            }
-        }
+        failure = recordSupervisorSettlement([...(hasReceipt ? [4] : []), ...(hasManagedReceipt ? [7] : [])], failure);
         appendExecutorDiagnostic(diagnostics, {
             event: "settlement",
             at: new Date().toISOString(),
             outcome: failure ? "failed" : "settled",
             ...(failure && { reason: failure })
         });
-        process.exitCode = failure ? 2 : 0;
+        const specializedExitCode =
+            specializedSignal === "SIGINT"
+                ? 130
+                : specializedSignal === "SIGHUP"
+                  ? 129
+                  : specializedSignal === "SIGTERM"
+                    ? 143
+                    : (executor?.child.exitCode ?? 1);
+        process.exitCode = failure ? 2 : isSpecialized ? specializedExitCode : 0;
         const disconnect = () => {
             if (process.connected) process.disconnect?.();
             process.stdin.destroy();
         };
         // A disconnected Router still gets the durable diagnostic on its
         // original receipt inode. A live Router also receives a fixed reason.
-        if (failure && process.connected && process.send) {
+        const outcome = supervisorSettlementMessage(
+            failure,
+            isDecision ? { status: executor?.child.exitCode ?? null, notStarted: !executor } : undefined
+        );
+        if (outcome && process.connected && process.send) {
             try {
-                process.send({ type: "cleanup_failed", reason: failure }, disconnect);
+                process.send(outcome, disconnect);
             } catch {
                 disconnect();
             }
@@ -425,6 +452,12 @@ function supervise(): void {
         } else if (executor) {
             settlement ??= (async () => {
                 try {
+                    // A native CLI may flush its output on termination. Retain
+                    // ownership during this bounded grace, then reap descendants.
+                    if (isSpecialized && specializedSignal && executor.isAlive()) {
+                        executor.child.kill(specializedSignal);
+                        await Promise.race([executor.exited, delay(3000, undefined, { ref: false })]);
+                    }
                     await executor.close();
                     finish();
                 } catch (error) {
@@ -437,20 +470,25 @@ function supervise(): void {
             })();
         }
     };
+    const interrupt = (signal: "SIGTERM" | "SIGINT" | "SIGHUP"): void => {
+        if (isSpecialized) specializedSignal ??= signal;
+        stop();
+    };
     const startup = setTimeout(stop, 10_000);
-    process.on("disconnect", stop);
+    process.on("disconnect", () => interrupt("SIGTERM"));
     process.on("error", stop);
-    process.on("SIGTERM", stop);
-    process.on("SIGINT", stop);
+    process.on("SIGTERM", () => interrupt("SIGTERM"));
+    process.on("SIGINT", () => interrupt("SIGINT"));
+    if (isSpecialized) process.on("SIGHUP", () => interrupt("SIGHUP"));
     process.stdin.on("error", stop);
     process.stdout.on("error", stop);
     if (!process.connected) {
         stop();
         return;
     }
-    process.on("message", (message: { type: string; launch?: ExecutorLaunch }) => {
+    process.on("message", (message: { type: string; launch?: ExecutorLaunch; signal?: string }) => {
         if (message?.type === "close") {
-            stop();
+            interrupt(message.signal === "SIGINT" || message.signal === "SIGHUP" ? message.signal : "SIGTERM");
             return;
         }
         if (isStarted || isStopping || !process.connected || message?.type !== "start" || !message.launch) return;
@@ -460,17 +498,21 @@ function supervise(): void {
             try {
                 executor = await startExecutor(message.launch!, {
                     diagnostics,
-                    signal: startupCancellation.signal
+                    signal: startupCancellation.signal,
+                    inheritOutput: isSpecialized || isDecision,
+                    inheritInput: isDecision
                 });
                 if (!isStopping) {
                     if (process.connected)
                         process.send?.({ type: "started" }, (error) => {
                             if (error) stop();
                         });
-                    process.stdin.pipe(executor.child.stdin!);
-                    executor.child.stdout!.pipe(process.stdout, { end: false });
-                    executor.child.stdin!.on("error", stop);
-                    executor.child.stdout!.on("error", stop);
+                    if (!isSpecialized && !isDecision) {
+                        process.stdin.pipe(executor.child.stdin!);
+                        executor.child.stdout!.pipe(process.stdout, { end: false });
+                        executor.child.stdin!.on("error", stop);
+                        executor.child.stdout!.on("error", stop);
+                    }
                 }
                 if (isStopping) stop();
                 await executor.exited;
