@@ -424,7 +424,7 @@ export function ToolsView({ tools, coverage, validity, executionContractObserved
                         ? React.createElement(
                               "p",
                               {
-                                  className: "mt-0.5 line-clamp-2 break-words text-xs text-fg-muted"
+                                  className: "mt-0.5 wrap-anywhere text-xs text-fg-muted"
                               },
                               tool.description
                           )

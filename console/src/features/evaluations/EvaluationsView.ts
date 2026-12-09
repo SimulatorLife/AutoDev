@@ -219,7 +219,6 @@ forbids inferring. Wrapping keeps all three.
 function metricChip(metric: EvaluationMetric): React.JSX.Element {
     const verdict = metricVerdict(metric);
     return React.createElement(Tag, {
-        wrap: true,
         className: `font-mono ${verdict.tone}`,
         children: `${metric.name}: ${metric.value} · ${verdict.label}`,
         dataAttributes: { "data-evaluation-metric": metric.name }

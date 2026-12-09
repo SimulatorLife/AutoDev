@@ -638,7 +638,7 @@ function reviewOverviewRow(review: ControlApiPlaytestingReview, scope: Playtesti
             NavigationLink,
             {
                 href: playtestingReviewHref(scope, review.reviewId),
-                className: `line-clamp-2 font-medium ${ACTION_LINK_CLASS}`,
+                className: `wrap-anywhere font-medium ${ACTION_LINK_CLASS}`,
                 dataAttributes: {
                     "data-overview-conclusion": review.reviewId
                 }
@@ -825,10 +825,8 @@ function overview(data: PlaytestingOverviewData, scope: PlaytestingScope, curren
 /**
 The detail of one analyst review.
 
-The list clamps the headline so a column of them stays scannable, which is
-right for scanning and wrong for reading: the analyst's conclusion is the
-reason an operator comes to this view. The drawer is where the whole
-conclusion is readable, and it is address state, so one review can be
+The list shows the full headline; the drawer provides the supporting
+review evidence and is address state, so one review can be
 linked to and a Back returns to it still open.
 
 The title is the conclusion and the review id is the subtitle. The id is a
@@ -1060,11 +1058,6 @@ function analystHypotheses(reviews: readonly ControlApiPlaytestingReview[], revi
         {
             id: "hypothesis",
             header: "Analyst hypothesis",
-            // The clamp belongs to the conclusion alone. The table's own clamp
-            // wraps the whole cell, so a conclusion that filled its three lines
-            // took the count line under it with it -- and the count line is how a
-            // reader tells one hypothesis from six. The conclusion is clamped
-            // here instead, where it can be clamped without taking anything else.
             cell: ({ row: { original: review } }) => {
                 const reviewHref = playtestingReviewHref(scope, review.reviewId);
                 return React.createElement(
@@ -1083,11 +1076,7 @@ function analystHypotheses(reviews: readonly ControlApiPlaytestingReview[], revi
                             // line boxes, and the middle of that union can be a gap
                             // between two lines where the click lands on the row instead
                             // of the link.
-                            //
-                            // The clamp is on the link rather than around it: a clamp is an
-                            // `overflow: hidden` box, and it would clip the focus ring of
-                            // the link inside it.
-                            className: "line-clamp-3 block font-medium text-fg hover:underline",
+                            className: "wrap-anywhere block font-medium text-fg hover:underline",
                             dataAttributes: { "data-review-open": review.reviewId }
                         },
                         reviewHeadlineText(review)
@@ -1222,8 +1211,7 @@ function findingsTable(
                 ),
             meta: {
                 weight: 260,
-                align: "prose",
-                clampLines: 2
+                align: "prose"
             }
         },
         {

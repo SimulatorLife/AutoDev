@@ -1914,6 +1914,7 @@ export class XacpxSessionManager {
                 let ticket: ExecutorTicket | undefined;
                 let isRunnerInvoked = false;
                 let isTicketSettled = false;
+                let releaseProvisionalPin = false;
                 isExecutorStarted = true;
                 recordLaunch("started", plan.session);
                 try {
@@ -1953,7 +1954,6 @@ export class XacpxSessionManager {
                         isExecutorStarted = false;
                         // The refusal settles the outcome, so the session is not pinned to
                         // this provider: another candidate may serve the request.
-                        if (isProvisional) this.clearPinnedSession(request.sessionId);
                         try {
                             this.settleRecoveryTicket(
                                 ticket,
@@ -1963,6 +1963,7 @@ export class XacpxSessionManager {
                                     : "rejected_before_start"
                             );
                             isTicketSettled = true;
+                            releaseProvisionalPin = isProvisional;
                         } catch (settlementError) {
                             opencli.uncertain = true;
                             opencli.cleanupUncertain = true;
@@ -1974,11 +1975,9 @@ export class XacpxSessionManager {
                         // executor cleanup and does not quarantine the coordinator.
                         const failureLimit = classifyCliLimit(error.message);
                         const opencliFailureClass = turnFailureClass("upstream_error", failureLimit);
-                        if (isProvisional && opencli.conversationId === null && isSafeRejectionFailureClass(opencliFailureClass)) {
-                            this.clearPinnedSession(request.sessionId);
-                        } else {
-                            opencli.uncertain = true;
-                        }
+                        const canReleasePin =
+                            isProvisional && opencli.conversationId === null && isSafeRejectionFailureClass(opencliFailureClass);
+                        if (!canReleasePin) opencli.uncertain = true;
                         try {
                             this.settleRecoveryTicket(
                                 ticket,
@@ -1986,6 +1985,7 @@ export class XacpxSessionManager {
                                 error.settlementReason ?? (isOpencliCancelled ? "cancelled" : "provider_failed")
                             );
                             isTicketSettled = true;
+                            releaseProvisionalPin = canReleasePin;
                         } catch (settlementError) {
                             opencli.uncertain = true;
                             opencli.cleanupUncertain = true;
@@ -2000,6 +2000,9 @@ export class XacpxSessionManager {
                     this.closeRecoveryTicket(ticket);
                     signal?.removeEventListener("abort", abort);
                     opencli.active = null;
+                    // A provisional pin is removable only after this attempt's
+                    // verified settlement and active handle release.
+                    if (releaseProvisionalPin) this.clearPinnedSession(request.sessionId);
                     settle();
                 }
                 COOLDOWNS.clearAfterSuccess(plan.session.provider, plan.session.model);

@@ -115,7 +115,7 @@ export function HierarchicalSelect({
                     "aria-disabled": "true",
                     "aria-label": `${label}: ${summary}`,
                     title: `${summary} — ${disabledReason}`,
-                    className: `${SELECT_CONTROL_CLASS} block aria-disabled:cursor-not-allowed truncate opacity-60`
+                    className: `${SELECT_CONTROL_CLASS} block aria-disabled:cursor-not-allowed wrap-anywhere opacity-60`
                 },
                 summary
             ),
@@ -154,7 +154,7 @@ export function HierarchicalSelect({
             React.createElement(
                 "span",
                 {
-                    className: "ml-auto min-w-0 truncate " + MUTED_META_CLASS,
+                    className: "ml-auto min-w-0 wrap-anywhere " + MUTED_META_CLASS,
                     title: level.current
                 },
                 level.current
@@ -195,7 +195,7 @@ export function HierarchicalSelect({
                 {
                     id,
                     title: summary,
-                    className: `${SELECT_CONTROL_CLASS} block truncate`
+                    className: `${SELECT_CONTROL_CLASS} block wrap-anywhere`
                 },
                 summary
             ),

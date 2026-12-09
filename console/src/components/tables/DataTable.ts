@@ -19,7 +19,7 @@ import { EmptyState } from "../status/EmptyState.ts";
 /**
 How a cell lays out its content inside the column.
 
-- `truncate` (default): one line, ellipsis when it does not fit. A truncating
+- `truncate` (explicit opt-in): one line, ellipsis when it does not fit. A truncating
   cell always keeps the whole value on its `title`, so the ellipsis never
   becomes the only copy -- see `truncatingCellTitle` for why that has to be
   derived from the node rather than assumed of the caller's markup.
@@ -29,7 +29,7 @@ How a cell lays out its content inside the column.
   opportunity of its own -- a model id, a repository path -- breaks onto a
   second line rather than being cut short, because these columns exist to
   keep identifiers readable.
-- `prose`: flowing sentences that wrap on word boundaries.
+- `prose` (default): flowing text that wraps rather than hiding values.
 - `path`: a filesystem or repository path, which wraps between its segments
   and never inside one. It is a fourth align rather than a special case of
   `tokens` because the two disagree about what a break is: `tokens` splits a
@@ -200,7 +200,7 @@ function tableMinWidthPx<T extends RowData>(columns: readonly Column<DataTableFe
 }
 
 function cellClassName(meta: LayoutMeta): string {
-    const align = meta?.align ?? "truncate";
+    const align = meta?.align ?? "prose";
     // `tokens` and `prose` both wrap; they differ in what they are for, not in
     // how they wrap.
     //
@@ -258,7 +258,7 @@ cell's own layout where it was, because the padding would otherwise push
 the clamped text in and the row taller.
 */
 function proseClampClass(meta: LayoutMeta): string | null {
-    if ((meta?.align ?? "truncate") !== "prose" || meta?.clampLines === undefined) return null;
+    if ((meta?.align ?? "prose") !== "prose" || meta?.clampLines === undefined) return null;
     return LINE_CLAMP_CLASSES[Math.trunc(meta.clampLines)] ?? null;
 }
 
@@ -267,7 +267,7 @@ Effective width share for a column.
 */
 function columnWeight(meta: LayoutMeta): number {
     if (meta?.weight !== undefined && meta.weight > 0) return meta.weight;
-    return (meta?.align ?? "truncate") === "tokens" ? TOKENS_COLUMN_WEIGHT : DEFAULT_COLUMN_WEIGHT;
+    return (meta?.align ?? "prose") === "tokens" ? TOKENS_COLUMN_WEIGHT : DEFAULT_COLUMN_WEIGHT;
 }
 
 /**
@@ -297,7 +297,7 @@ function truncatingCellTitle(meta: LayoutMeta, content: React.ReactNode): string
     // false about a value that is fully visible. An empty cell needs no title
     // either: `title=""` is a tooltip with nothing in it. Both collapse to the
     // same "no title" answer.
-    const isTruncates = (meta?.align ?? "truncate") === "truncate";
+    const isTruncates = (meta?.align ?? "prose") === "truncate";
     const text = isTruncates ? nodeText(content).replaceAll(/\s+/g, " ").trim() : "";
     return text === "" ? undefined : text;
 }

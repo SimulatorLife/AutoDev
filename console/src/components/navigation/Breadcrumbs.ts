@@ -41,13 +41,10 @@ export interface BreadcrumbsProperties {
 }
 
 /**
-Both item shapes truncate. A breadcrumb label is a canonical identifier and
-can be one long unbreakable token, so the trail has to ellipsize inside its
-container rather than push the page sideways; `title` keeps the full label
-reachable on hover and the text stays selectable for copy.
+Breadcrumb identifiers wrap within the available trail width; the complete label stays visible and selectable.
 */
-const ITEM_LINK_CLASS = `min-w-0 truncate rounded-sm ${ACTION_LINK_CLASS}`;
-const ITEM_PLAIN_CLASS = "min-w-0 truncate rounded-sm text-fg font-medium";
+const ITEM_LINK_CLASS = `min-w-0 wrap-anywhere rounded-sm ${ACTION_LINK_CLASS}`;
+const ITEM_PLAIN_CLASS = "min-w-0 wrap-anywhere rounded-sm text-fg font-medium";
 const SEPARATOR_CLASS = "mx-2 select-none text-fg-muted";
 
 /**
@@ -93,13 +90,7 @@ export function Breadcrumbs({ items, ariaLabel, pageHeading = false }: Breadcrum
                         ? React.createElement(
                               "h1",
                               {
-                                  // The heading truncates, so it clips what it
-                                  // contains -- and the ring the link inside it
-                                  // draws sits outside that link. The heading
-                                  // leaves the ring its room at the top, the way
-                                  // the scrolling regions do, so the ring is
-                                  // drawn whole.
-                                  className: "min-w-0 truncate pt-1 text-base sm:text-lg font-bold",
+                                  className: "min-w-0 wrap-anywhere pt-1 text-base sm:text-lg font-bold",
                                   title: item.label,
                                   tabIndex: -1
                               },

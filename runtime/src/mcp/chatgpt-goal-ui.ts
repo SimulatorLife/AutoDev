@@ -34,9 +34,9 @@ export function hasGoalContinuationWidget(tools: ReadonlySet<string>): boolean {
 }
 
 export function hasGoalUiResource(tools: ReadonlySet<string>): boolean {
-    return tools.has(GOAL_UI_TOOL) || hasGoalContinuationWidget(tools);
+    return tools.has("set_goal") || tools.has(GOAL_UI_TOOL) || hasGoalContinuationWidget(tools);
 }
-const GOAL_UI_VERSION = "4.3.10";
+const GOAL_UI_VERSION = "4.5.0";
 export const GOAL_UI_URI = `ui://autodev/goal-probe-v${GOAL_UI_VERSION.replaceAll(".", "-")}.html`;
 export const GOAL_UI_MIME = "text/html;profile=mcp-app";
 export const GOAL_UI_NAME = "AutoDev goal transport probe";
@@ -503,13 +503,117 @@ export const GOAL_UI_HTML = `<!doctype html>
     send("AutoDev MCP Apps no-click transport probe. Reply exactly AUTODEV_GOAL_AUTO_PROBE_OK:" +
       probeId + ". Do not call tools or change any files.");
   };
+  let enrollmentProof = null;
+  let proofTimer;
+  let proofRefreshTimer;
+  let proofRefreshId = 100;
+  let pendingEnrollment = null;
+  const clearEnrollmentProof = () => {
+    clearTimeout(proofTimer);
+    clearTimeout(proofRefreshTimer);
+    proofTimer = undefined;
+    proofRefreshTimer = undefined;
+    enrollmentProof = null;
+    pendingEnrollment = null;
+  };
+  const scheduleProofRefresh = (enrollment) => {
+    if (closed || interrupted || !ready || !serverTools ||
+        enrollment?.state !== "awaiting_identity" ||
+        typeof enrollment.enrollmentId !== "string" ||
+        !Number.isFinite(Date.parse(enrollment.expiresAt)) ||
+        Date.parse(enrollment.expiresAt) <= Date.now()) return;
+    clearTimeout(proofRefreshTimer);
+    pendingEnrollment = enrollment;
+    proofRefreshTimer = setTimeout(() => {
+      if (closed || interrupted || enrollmentProof || pendingEnrollment !== enrollment ||
+          Date.parse(enrollment.expiresAt) <= Date.now()) return;
+      post({
+        id: ++proofRefreshId,
+        method: "tools/call",
+        params: { name: "get_goal", arguments: { enrollmentProofFor: enrollment.enrollmentId } }
+      });
+      // Bounded, non-mutating retrieval of the same request. Late replies
+      // from a prior attempt cannot replace the current enrollment identity.
+      scheduleProofRefresh(enrollment);
+    }, 10000);
+  };
+  const deliverEnrollmentProof = () => {
+    clearTimeout(proofTimer);
+    const proof = enrollmentProof;
+    if (!proof || Date.parse(proof.expiresAt) <= Date.now() || interrupted || closed) return;
+    const schedule = () => {
+      if (enrollmentProof === proof) proofTimer = setTimeout(deliverEnrollmentProof, 5000);
+    };
+    // Use Chrome's native externally_connectable messaging. The extension
+    // receives browser-attested sender tab/frame/document identity; neither
+    // the widget nor the model supplies a conversation URL.
+    const runtime = window.chrome?.runtime;
+    if (typeof runtime?.sendMessage !== "function") {
+      status.textContent = "Browser identity bridge unavailable.";
+      schedule();
+      return;
+    }
+    try {
+      schedule();
+      runtime.sendMessage(proof.extensionId, {
+        type: "autodev-enrollment-proof-v1",
+        token: proof.token,
+        expiresAt: proof.expiresAt
+      }, (receipt) => {
+        if (enrollmentProof !== proof) return;
+        const error = runtime.lastError;
+        status.textContent = !error && receipt?.accepted === true
+          ? "Browser identity proof submitted; waiting for verification."
+          : "Browser identity bridge unavailable; waiting for reconnection.";
+        // The already scheduled retry is non-mutating; the bridge deduplicates it.
+      });
+    } catch {
+      status.textContent = "Browser identity bridge unavailable.";
+    }
+  };
+  const publishEnrollmentProof = (result, metadata) => {
+    if (closed || interrupted || result?.status !== "enrollment_pending") return false;
+    const enrollment = result.enrollment;
+    const proof = metadata?.autodevEnrollmentProof;
+    if (
+      enrollment?.state !== "awaiting_identity" ||
+      proof?.enrollmentId !== enrollment.enrollmentId ||
+      proof?.expiresAt !== enrollment.expiresAt ||
+      typeof proof?.token !== "string" ||
+      !/^[0-9a-f]{64}$/.test(proof.token) ||
+      typeof proof.extensionId !== "string" ||
+      !/^[a-p]{32}$/.test(proof.extensionId) ||
+      !Number.isFinite(Date.parse(proof.expiresAt)) ||
+      Date.parse(proof.expiresAt) <= Date.now()
+    ) return false;
+    heading.textContent = "AutoDev goal enrollment";
+    summary.textContent = "The request is retained while the browser identity is verified.";
+    button.hidden = true;
+    status.textContent = "Waiting for authenticated browser identity.";
+    if (enrollmentProof?.token !== proof.token || enrollmentProof?.extensionId !== proof.extensionId) {
+      clearEnrollmentProof();
+      enrollmentProof = proof;
+      deliverEnrollmentProof();
+    }
+    return true;
+  };
+  const readHostEnrollmentProof = () => {
+    const host = window.openai;
+    const envelope = host?.toolResponseMetadata;
+    const meta = envelope?.mcp_tool_result?._meta ?? envelope?.call_tool_result?._meta ?? envelope?._meta ?? envelope;
+    return publishEnrollmentProof(host?.toolOutput, meta);
+  };
+  window.addEventListener("openai:set_globals", readHostEnrollmentProof);
+  window.addEventListener("pagehide", clearEnrollmentProof);
   window.addEventListener("message", (event) => {
     if (event.source !== parent || event.data?.jsonrpc !== "2.0") return;
     const data = event.data;
     if (data.method === "ui/resource-teardown") {
+      clearEnrollmentProof();
       interrupt("resource_teardown");
       post({ id: data.id, result: {} });
     } else if (data.method === "ui/notifications/tool-cancelled") {
+      clearEnrollmentProof();
       interrupt("tool_cancelled");
     } else if (data.method === "ping" && data.id !== undefined) {
       post({ id: data.id, result: {} });
@@ -522,6 +626,13 @@ export const GOAL_UI_HTML = `<!doctype html>
         ? receipt?.probeOutcomeRecorded === true
         : receipt?.settled === true && receipt.outcome === settlementReport.params.arguments.outcome);
       if (recorded || data.id === settlementReport.ids.at(-1)) finishSettlementReport(recorded);
+    } else if (!interrupted && !closed && pendingEnrollment &&
+      data.method === undefined && data.id === proofRefreshId) {
+      const result = data.result?.structuredContent;
+      if (result?.enrollment?.enrollmentId === pendingEnrollment.enrollmentId &&
+          result.enrollment.expiresAt === pendingEnrollment.expiresAt) {
+        publishEnrollmentProof({ ...result, status: "enrollment_pending" }, data.result?._meta);
+      }
     } else if (closed) {
       return;
     } else if (data.id === 1 && data.method === undefined && !ready) {
@@ -533,9 +644,27 @@ export const GOAL_UI_HTML = `<!doctype html>
       ready = true;
       serverTools = !!data.result.hostCapabilities?.serverTools;
       post({ method: "ui/notifications/initialized" });
-      refresh();
+      if (!readHostEnrollmentProof()) refresh();
     } else if (ready && data.method === "ui/notifications/tool-result") {
       const result = data.params?.structuredContent;
+      if (result?.status === "enrollment_pending") {
+        if (!publishEnrollmentProof(result, data.params?._meta) && !readHostEnrollmentProof()) {
+          heading.textContent = "AutoDev goal enrollment";
+          button.hidden = true;
+          summary.textContent = "The request is retained without browser mutation.";
+          status.textContent = "Host identity proof is not available; waiting for the bridge.";
+          scheduleProofRefresh(result.enrollment);
+        }
+        return;
+      }
+      clearEnrollmentProof();
+      if (result?.status === "set" || result?.status === "updated") {
+        heading.textContent = "AutoDev goal";
+        summary.textContent = "Goal registered.";
+        button.hidden = true;
+        status.textContent = "";
+        return;
+      }
       if (
         !data.params?.isError &&
         result?.continuationReady === true &&

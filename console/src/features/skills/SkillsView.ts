@@ -333,7 +333,7 @@ export function SkillsView({
                         NavigationLink,
                         {
                             href: `/skills/${encodeURIComponent(skill.name)}`,
-                            className: `${ACTION_LINK_CLASS} block truncate font-mono font-semibold`,
+                            className: `${ACTION_LINK_CLASS} block wrap-anywhere font-mono font-semibold`,
                             title: skill.name
                         },
                         skill.name
@@ -341,7 +341,7 @@ export function SkillsView({
                     React.createElement(
                         "p",
                         {
-                            className: `mt-0.5 line-clamp-2 ${MUTED_META_CLASS}`,
+                            className: `mt-0.5 wrap-anywhere ${MUTED_META_CLASS}`,
                             title: skill.description
                         },
                         skill.description

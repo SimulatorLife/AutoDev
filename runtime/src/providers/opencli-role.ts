@@ -557,24 +557,26 @@ export async function runOpencliRoleTurn(task: OpencliRoleTaskSpec, signal?: Abo
     const recoverFromAuthority = async (fallbackError: OpencliCommandError): Promise<OpencliRunResult> => {
         if (!body.executionId) throw fallbackError;
         const lookup = signal?.aborted ? await cancelOpencliRoleTurn(body.executionId) : await queryOpencliRoleTurn(body.executionId);
-        if (lookup.status !== "found") throw fallbackError;
-        const record = lookup.execution;
-        if (record.settled && record.state === "completed" && record.result && !signal?.aborted) {
+        const record = verifiedOpencliSettlement(lookup, {
+            executionId: body.executionId,
+            provider: body.provider,
+            model: body.model
+        });
+        if (!record) throw fallbackError;
+        if (record.state === "completed" && record.result && !signal?.aborted) {
             return record.result;
         }
-        if (record.settled) {
-            throw new OpencliCommandError(
-                record.error?.message ?? fallbackError.message,
-                record.error?.code ?? fallbackError.code,
-                record.error?.exitCode ?? fallbackError.exitCode,
-                {
-                    settled: true,
-                    settlementReason: record.settlementReason ?? undefined,
-                    executionId: record.executionId
-                }
-            );
-        }
-        throw fallbackError;
+        const ErrorType = record.settlementReason === "rejected_before_start" ? OpencliRoleTurnRejected : OpencliCommandError;
+        throw new ErrorType(
+            record.error?.message ?? fallbackError.message,
+            record.error?.code ?? fallbackError.code,
+            record.error?.exitCode ?? fallbackError.exitCode,
+            {
+                settled: true,
+                settlementReason: record.settlementReason ?? undefined,
+                executionId: record.executionId
+            }
+        );
     };
 
     let response: Response;
@@ -619,7 +621,12 @@ export async function runOpencliRoleTurn(task: OpencliRoleTaskSpec, signal?: Abo
         // The authenticated role endpoint emits these statuses only before
         // executing the site command. A 502 or lost response may follow a
         // submitted turn and must never be classified as non-start.
-        if ([400, 401, 403].includes(response.status)) {
+        if (
+            [400, 401, 403].includes(response.status) ||
+            (parsed.data.settled === true &&
+                parsed.data.settlementReason === "rejected_before_start" &&
+                (!body.executionId || parsed.data.executionId === body.executionId))
+        ) {
             throw new OpencliRoleTurnRejected(error.message, error.code, error.exitCode, {
                 settled: true,
                 settlementReason: parsed.data.settlementReason ?? "rejected_before_start",

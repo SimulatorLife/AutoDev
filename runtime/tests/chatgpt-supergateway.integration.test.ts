@@ -4187,7 +4187,7 @@ test("gateway supervisor retains signal handlers through asynchronous cleanup", 
 });
 
 test(
-    "combined gateway preserves command deadlines and routes native tasks to their scoped owner",
+    "combined gateway preserves profile-only command deadlines and routes native tasks to their scoped owner",
     {
         skip: process.env.AUTODEV_TEST_SUPERGATEWAY !== "1" || process.platform !== "darwin",
         timeout: 120_000
@@ -4392,7 +4392,10 @@ test(
                 assert.equal(meta?.status, "working", JSON.stringify(receipt));
                 // Bounded progress: the backend's scheduling phase and the
                 // approved deadline that bounds how long the run may continue.
-                assert.equal(typeof meta?.deadlineMs, "number", JSON.stringify(receipt));
+                // This fixture's test command is supplied by the Node profile,
+                // not the base catalogue. The gateway must use that exact
+                // approved deadline, not its generic request timeout.
+                assert.equal(meta?.deadlineMs, 600_000, JSON.stringify(receipt));
                 assert.match(
                     meta?.phase ?? "",
                     /^(?:Command executing(?:\.| \([\s\S]+)|Waiting for command admission\.|Verifying command workspace inputs\.)$/u,

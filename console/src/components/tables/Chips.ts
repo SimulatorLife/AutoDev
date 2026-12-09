@@ -43,10 +43,7 @@ export interface ChipProperties {
   */
     readonly href?: string | undefined;
     /**
-  Overrides the hover text. A chip truncates, so when the content is a plain
-  string the chip titles itself with that string -- otherwise the ellipsis
-  is the only thing the operator can see and the real identifier is gone
-  from the page.
+  Overrides the hover text. Plain text chips default to their visible label.
   */
     readonly label?: string | undefined;
     readonly className?: string | undefined;
@@ -54,9 +51,7 @@ export interface ChipProperties {
 
 export function Chip({ children, href, label, className }: ChipProperties): React.JSX.Element {
     const classes = `${CHIP_CLASS}${className === undefined ? "" : ` ${className}`}`;
-    // `title` is the hover affordance for a truncated chip, so it falls back to
-    // the visible text. Only a string child qualifies: richer content has no
-    // single text to offer and a wrong `title` is worse than none.
+    // Only a plain string provides an unambiguous default title.
     const text = typeof children === "string" ? children : undefined;
     const title = label ?? text;
     if (href !== undefined) {
@@ -102,9 +97,7 @@ export interface StatusChipProperties {
   */
     readonly label: string;
     /**
-  The full hover text. A chip carrying two facts truncates, and its children
-  are no longer a plain string, so `Chip` cannot title it from its own text —
-  `codexcli: enabled` is what the reader needs back, not `codexcli`.
+  Optional hover text describing both the identifier and its status.
   */
     readonly title?: string | undefined;
     readonly href?: string | undefined;
@@ -202,8 +195,7 @@ export function chipList<TItem = string>({
                     // to its content and the chip's limit is measured against a
                     // container that was never smaller. A single long identifier then
                     // runs out of the panel and the region has to be scrolled sideways
-                    // to read. With the cap, `truncate` on the chip has a real width to
-                    // truncate to.
+                    // to read. The cap lets the chip wrap within the available width.
                     className: "flex min-w-0 max-w-full items-center"
                 },
                 renderItem === undefined

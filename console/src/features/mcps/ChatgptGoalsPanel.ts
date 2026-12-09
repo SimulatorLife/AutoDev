@@ -656,11 +656,13 @@ function browserTabCard(tab: ChatgptGoalBrowserTabView): React.ReactElement {
     return React.createElement(
         "li",
         { className: "rounded border border-border p-3", key: tab.enrollmentId },
-        React.createElement(
-            "a",
-            { className: MONO_META_CLASS, href: `https://chatgpt.com/c/${tab.browserConversationId}`, rel: "noreferrer", target: "_blank" },
-            `chatgpt.com/c/${tab.browserConversationId}`
-        ),
+        tab.browserConversationId
+            ? React.createElement(
+                  "a",
+                  { className: MONO_META_CLASS, href: `https://chatgpt.com/c/${tab.browserConversationId}`, rel: "noreferrer", target: "_blank" },
+                  `chatgpt.com/c/${tab.browserConversationId}`
+              )
+            : React.createElement("span", { className: MONO_META_CLASS }, `Awaiting browser identity · ${tab.enrollmentId}`),
         details
     );
 }

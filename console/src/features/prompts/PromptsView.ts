@@ -215,11 +215,6 @@ export function PromptsView({
             },
             meta: {
                 align: "prose",
-                clampLines: 2,
-                // Takes the remainder, because it is the one column on this page whose
-                // content is already bounded: a clamped description discards its tail by
-                // design, so widening it costs height the operator chose and narrowing it
-                // costs rows. Every other column here has to clear a measured width.
                 weight: 290
             }
         },

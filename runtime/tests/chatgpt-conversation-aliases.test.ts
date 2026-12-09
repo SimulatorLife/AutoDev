@@ -19,7 +19,7 @@ import {
     diagnosticsVerificationPrompt,
     resolveChatgptConversationAlias,
     syncVerifiedEnrollmentsToAliases,
-    verifyFocusedChatgptConversation
+    verifyChatgptConversation
 } from "../src/mcp/chatgpt-conversation-aliases.ts";
 import { createChatgptGoalStore } from "../src/mcp/chatgpt-goals.ts";
 import { admitExternalWorkspaceLocked, readExternalWorkspaceState, revokeExternalWorkspaceLocked } from "../src/mcp/external-workspace-state.ts";
@@ -189,7 +189,7 @@ test("diagnostics-only verification via workspace__get_goal records alias withou
     }
 });
 
-test("verifyFocusedChatgptConversation submits single-use prompt and immediately unbinds the tab", async () => {
+test("explicit diagnostics verification submits single-use prompt and immediately unbinds the selected tab", async () => {
     using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-chatgpt-verify-focused-"));
     const aliases = createChatgptConversationAliasStore(root.path);
     const uuid = uuidForIndex(303);
@@ -197,8 +197,11 @@ test("verifyFocusedChatgptConversation submits single-use prompt and immediately
     let unboundCount = 0;
 
     const driver: ChatgptBrowserTabDriver = {
-        async bindFocusedTab() {
-            return { url: `https://chatgpt.com/c/${uuid}`, pageId: "cdp-page-303" };
+        async rebindConversation(session, expectedUuid) {
+            assert.equal(expectedUuid, uuid);
+            const state = await this.observe({ openCliSession: session, contextId: "test-profile", pageId: "cdp-page-303" });
+            assert.ok("conversationId" in state);
+            return { url: `https://chatgpt.com/c/${uuid}`, pageId: "cdp-page-303", contextId: "test-profile", state };
         },
         async observe() {
             return {
@@ -238,7 +241,7 @@ test("verifyFocusedChatgptConversation submits single-use prompt and immediately
         }
     };
 
-    const result = await verifyFocusedChatgptConversation({ aliases, driver, expectedUuid: uuid });
+    const result = await verifyChatgptConversation({ aliases, driver, expectedUuid: uuid });
     assert.equal(result.submitted, true);
     assert.equal(result.browserConversationId, uuid);
     assert.equal(sent.length, 1);

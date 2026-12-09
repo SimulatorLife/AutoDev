@@ -320,14 +320,13 @@ export function diagnosticsVerificationPrompt(challenge: string): string {
 }
 
 /**
-Verify the operator's currently focused Chrome ChatGPT tab for diagnostics
-identity only, then immediately release the browser bridge binding so AutoDev
-retains no browser control permission or `/goal` enrollment.
+Verify an explicitly selected saved ChatGPT conversation for diagnostics only.
+Release its borrowed page lease after submission; no goal authority is granted.
 */
-export async function verifyFocusedChatgptConversation(options: {
+export async function verifyChatgptConversation(options: {
     readonly aliases: ChatgptConversationAliasStore;
     readonly driver: ChatgptBrowserTabDriver;
-    readonly expectedUuid?: string | undefined;
+    readonly expectedUuid: string;
     readonly now?: () => number;
 }): Promise<{
     readonly verificationId: string;
@@ -336,45 +335,31 @@ export async function verifyFocusedChatgptConversation(options: {
     readonly submitted: boolean;
 }> {
     const now = options.now ?? Date.now;
+    const uuid = canonicalUuid(options.expectedUuid);
     const openCliSession = `autodev-verify-${randomBytes(6).toString("hex")}`;
-    const bound = await options.driver.bindFocusedTab(openCliSession);
-    const target = { openCliSession, contextId: null, pageId: bound.pageId };
+    const bound = await options.driver.rebindConversation?.(openCliSession, uuid);
+    if (!bound) throw new Error("No unique ordinary browser page matches the requested conversation UUID.");
+    const target = { openCliSession, contextId: bound.contextId ?? null, pageId: bound.pageId };
     try {
-        const reference = parseChatgptConversationReference(bound.url);
-        if (reference?.kind !== "conversation" || reference.source !== "url") {
-            throw new Error("The focused tab is not a saved ChatGPT conversation (https://chatgpt.com/c/<uuid>).");
-        }
-        if (options.expectedUuid !== undefined && reference.uuid !== canonicalUuid(options.expectedUuid)) {
-            throw new Error("The focused ChatGPT tab does not match the requested conversation UUID.");
-        }
         const state = await options.driver.observe(target);
-        if (isChatgptTabGone(state)) {
-            throw new Error("The focused ChatGPT tab closed before verification could run.");
-        }
-        if (isChatgptTabUnavailable(state)) {
-            throw new Error(state.reason);
-        }
-        if (state.host !== "chatgpt.com" || state.conversationId?.toLowerCase() !== reference.uuid) {
-            throw new Error("The focused tab is not showing its saved ChatGPT conversation.");
+        if (isChatgptTabGone(state)) throw new Error("The selected ChatGPT page closed before verification.");
+        if (isChatgptTabUnavailable(state)) throw new Error(state.reason);
+        if (state.host !== "chatgpt.com" || state.conversationId?.toLowerCase() !== uuid) {
+            throw new Error("The selected page no longer shows the requested conversation.");
         }
         if (!state.composerReady || state.generating || state.journal.generating || state.composerHasDraft) {
-            throw new Error("Leave the ChatGPT conversation idle with an empty composer before verifying its identity.");
+            throw new Error("Leave the requested conversation idle with an empty composer before verifying its identity.");
         }
-        const verification = options.aliases.beginVerification(reference.uuid, now());
-        const sendResult = await options.driver.send(target, diagnosticsVerificationPrompt(verification.challenge));
-        const isSubmitted = sendResult === true;
+        const verification = options.aliases.beginVerification(uuid, now());
+        const sendResult = await options.driver.send(target, diagnosticsVerificationPrompt(verification.challenge), uuid);
         return {
             verificationId: verification.verificationId,
             browserConversationId: verification.browserConversationId,
             expiresAt: verification.expiresAt,
-            submitted: isSubmitted
+            submitted: sendResult === true
         };
     } finally {
-        try {
-            await options.driver.unbind(target);
-        } catch {
-            // Best-effort cleanup so verification never leaves a dangling tab binding.
-        }
+        await options.driver.unbind(target).catch(() => {});
     }
 }
 

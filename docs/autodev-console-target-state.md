@@ -108,6 +108,8 @@ Responsive navigation must keep content usable at 390px and wider, without obscu
 
 **Tables:** PatternFly owns table rendering, styling and responsive layout. Retain TanStack's headless models only where they provide necessary generic behavior; use server/URL-owned filtering, sorting and pagination where appropriate. Keep headers and identifiers legible, full values accessible and overflow confined to the table region. Do not require the old custom relative-width algorithm or duplicate table engines.
 
+**Text readability:** Across every console view, allocate available horizontal space to labels and values before wrapping. Avoid arbitrary fixed-width caps, default ellipses, and visual or string truncation of identifiers, statuses, and chart labels; wrap when space is genuinely constrained. Use shared layout primitives so chart labels, bars and numeric values align and occupy available space. Only deliberately bounded previews or native controls may shorten text, with a keyboard- and touch-accessible way to inspect the complete permitted value. Preserve security redaction, semantic summaries, and table-local scrolling. Verify actual rendered text bounds at phone, tablet, desktop and wide desktop widths, not just DOM text or hover titles.
+
 ### One canonical owner and read-only configuration views
 
 Every domain concept has one canonical owner. Only explicitly mutable operational resources have a Console edit surface; repository-owned Skills, Hooks, Prompts/Commands and Permissions are read-only throughout the Console and its Control API. Other pages may show a compact read-only summary and link to the owning view.

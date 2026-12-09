@@ -2,11 +2,11 @@
 Lifecycle observation and same-conversation submission for an explicitly
 enrolled, operator-opened ChatGPT Chat tab.
 
-A tab is bound to an OpenCLI Browser Bridge session only through the bridge's
-own focused-tab bind (`opencli browser bind` semantics): by the operator's
-recovery command, or by an explicit `/goal` request while its conversation is
-mid-turn, after which a challenge proves the identity. Nothing here opens,
-navigates or selects tabs, and the managed provider browser is never involved. Observation reuses
+A tab is bound through the bridge's explicit conversation-binding action.
+The gateway establishes authenticated identity before requesting a binding;
+operator diagnostics/recovery require an explicit native conversation target.
+Nothing here opens, navigates or focuses tabs, and the managed provider
+browser is never involved. Observation reuses
 OpenCLI's single ChatGPT generation detector and its in-page turn journal
 (`getChatGPTTurnState`), which report content-free metadata only: no message
 text is read, stored or exported. Submission reuses OpenCLI's composer path
@@ -21,6 +21,7 @@ import { z } from "zod";
 
 import { checkOpencliBrowserBridgeReadiness, type OpencliBrowserBridgeReadiness } from "../shared/opencli-bridge-readiness.ts";
 import { privateRead, privateWrite } from "../shared/private-service-files.ts";
+import type { BrowserEnrollmentProofTarget } from "./chatgpt-browser-enrollments.ts";
 import { withGoalStoreWriteLock } from "./chatgpt-goals.ts";
 
 /**
@@ -276,21 +277,35 @@ export interface ChatgptBrowserTabDriver {
   Type and submit `text`. `true` means the send control was activated (an
   acknowledgment, not observed delivery); `false` means nothing was submitted.
   */
-    send(target: ChatgptBrowserTabTarget, text: string): Promise<boolean | ChatgptTabGoneResult | ChatgptTabUnavailableResult>;
+    send(
+        target: ChatgptBrowserTabTarget,
+        text: string,
+        expectedConversationId: string,
+        isSubmissionCurrent?: () => boolean
+    ): Promise<boolean | ChatgptTabGoneResult | ChatgptTabUnavailableResult>;
+
     /**
-  Bind the operator's focused Chrome tab to a new session and report its URL
-  and page identity.
-  */
-    bindFocusedTab(openCliSession: string): Promise<{ readonly url: string; readonly pageId: string }>;
-    /**
-  Optional safe recovery probe: bind the focused tab only if it is showing the
-  exact `expectedBrowserConversationId`, otherwise unbind immediately and
-  return null. Never submits to or retains another conversation.
+  Bind a unique ordinary page by its explicit native conversation identity.
+  An already verified profile is mandatory when known. An unavailable or
+  ambiguous target returns null; never uses a focused-tab fallback.
   */
     rebindConversation?(
         openCliSession: string,
-        expectedBrowserConversationId: string
-    ): Promise<{ readonly url: string; readonly pageId: string; readonly state: ChatgptTurnState } | null>;
+        expectedBrowserConversationId: string,
+        expectedContextId?: string | null
+    ): Promise<{ readonly url: string; readonly pageId: string; readonly contextId?: string; readonly state: ChatgptTurnState } | null>;
+    /**
+    Non-mutating capability discovery; never selects a browser tab.
+    */
+    enrollmentProofTarget?(): Promise<BrowserEnrollmentProofTarget | null>;
+    /**
+    Bind exactly the ordinary page proved by the private widget receipt.
+    */
+    bindEnrollmentProof?(
+        openCliSession: string,
+        proofDigest: string,
+        proofTarget: BrowserEnrollmentProofTarget
+    ): Promise<(ChatgptBrowserTabTarget & { readonly browserConversationId: string }) | null>;
     unbind(target: ChatgptBrowserTabTarget): Promise<void>;
 }
 
@@ -323,14 +338,41 @@ async function sessionTabs(page: { tabs(): Promise<unknown> }) {
     return sessionTabsSchema.parse(await page.tabs());
 }
 
-function oneShotPage<T extends object>(page: T): T {
+/**
+Pin every evaluated composer operation to the expected native conversation in
+the same execution that can mutate the page. A separate readiness read does
+not fence navigation between bridge calls. Ordinary interactive tabs must
+not use the adapter's native click/type path, which requires visibility.
+*/
+const EXTENSION_ID = /^[a-p]{32}$/u;
+const PROOF_DIGEST = /^[a-f0-9]{64}$/u;
+
+export function conversationScopedBrowserEvaluation(code: string, expectedConversationId: string): string {
+    return String.raw`(() => {
+        const match = location.pathname.match(/^\/(?:g\/g-p-[^/]+\/)?c\/([A-Za-z0-9_-]{8,})$/);
+        if (location.origin !== "https://chatgpt.com" || match?.[1] !== ${JSON.stringify(expectedConversationId)}) {
+            throw new Error("The browser page no longer shows the authorized ChatGPT conversation.");
+        }
+        return (${code});
+    })()`;
+}
+
+export function oneShotPage<T extends object>(page: T, expectedConversationId: string, isSubmissionCurrent?: () => boolean): T {
     return new Proxy(page, {
-        get(target, property, receiver) {
+        get(target, property, receiver): unknown {
+            let value: unknown;
             if (property === "evaluate") {
                 const evaluateOnce = Reflect.get(target, "evaluateOnce", target);
-                return typeof evaluateOnce === "function" ? evaluateOnce.bind(target) : undefined;
+                if (typeof evaluateOnce === "function") {
+                    value = (code: string) => {
+                        if (isSubmissionCurrent && !isSubmissionCurrent()) throw new Error("Browser submission authorization changed.");
+                        return evaluateOnce.call(target, conversationScopedBrowserEvaluation(code, expectedConversationId));
+                    };
+                }
+            } else if (property !== "nativeClick" && property !== "nativeType") {
+                value = Reflect.get(target, property, receiver);
             }
-            return Reflect.get(target, property, receiver);
+            return value;
         }
     });
 }
@@ -369,9 +411,29 @@ async function readOpenCliDaemonHealth(daemon: OpenCliDaemon): Promise<OpenCliDa
 Machine-level readiness for automatic `/goal` enrollment and continuation:
 the patched OpenCLI ChatGPT module agrees with AutoDev's stability window, and
 the Browser Bridge extension in the operator's Chrome is connected, unique and
-new enough to journal commands (so a retried command is never replayed). Reads
-health only; never binds, observes or types into a tab.
+new enough to journal commands (so a retried command is never replayed).
+Checks health and the non-mutating explicit-binding capability; never binds,
+observes or types into a tab.
 */
+const explicitBindingCapabilitySchema = z.object({
+    version: z.literal(2),
+    exactPage: z.literal(true),
+    background: z.literal(true),
+    privateEnrollmentProof: z.literal(true),
+    extensionId: z.string().regex(EXTENSION_ID)
+});
+
+async function readExplicitBindingCapability(daemon: OpenCliDaemon, contextId: string) {
+    return explicitBindingCapabilitySchema.parse(
+        await daemon.sendCommand("bind-conversation", {
+            op: "list",
+            surface: "browser",
+            session: "autodev-goal-readiness",
+            contextId
+        })
+    );
+}
+
 export async function checkChatgptBrowserBridgeReadiness(): Promise<OpencliBrowserBridgeReadiness> {
     let daemon: Awaited<ReturnType<typeof loadOpenCliChatgpt>>["daemon"];
     try {
@@ -379,7 +441,17 @@ export async function checkChatgptBrowserBridgeReadiness(): Promise<OpencliBrows
     } catch (error) {
         return { state: "incompatible", detail: error instanceof Error ? error.message : "The OpenCLI ChatGPT module could not be loaded." };
     }
-    return checkOpencliBrowserBridgeReadiness(daemon);
+    const readiness = await checkOpencliBrowserBridgeReadiness(daemon);
+    if (readiness.state !== "ready") return readiness;
+    try {
+        await readExplicitBindingCapability(daemon, readiness.contextId);
+    } catch {
+        return {
+            state: "incompatible",
+            detail: "Browser Bridge lacks explicit conversation binding and private enrollment proof; install the qualified extension."
+        };
+    }
+    return readiness;
 }
 
 export function createOpenCliChatgptTabDriver(): ChatgptBrowserTabDriver {
@@ -431,15 +503,7 @@ export function createOpenCliChatgptTabDriver(): ChatgptBrowserTabDriver {
         }
         return { page, chatgpt };
     };
-    const bindFocusedTab = async (openCliSession: string) => {
-        const { Page, daemon } = await loaded();
-        const page = new Page(openCliSession, undefined, undefined);
-        const bound = z.object({ url: z.string() }).parse(await daemon.bindTab(openCliSession));
-        const tabs = await sessionTabs(page);
-        const [tab, ...others] = tabs;
-        if (!tab || others.length > 0) throw new Error("The browser bridge did not bind exactly one tab.");
-        return { url: bound.url, pageId: tab.page };
-    };
+
     const unbind = async ({ openCliSession, contextId }: ChatgptBrowserTabTarget) => {
         const { daemon } = await loaded();
         await daemon.sendCommand("close-window", {
@@ -453,6 +517,52 @@ export function createOpenCliChatgptTabDriver(): ChatgptBrowserTabDriver {
             await unbind(target);
         } catch {
             // The tab is already gone or the bridge is unreachable; there is nothing left to unbind.
+        }
+    };
+    const bindConversation = async (
+        openCliSession: string,
+        request: { readonly url: string; readonly expectedId: string } | { readonly proofDigest: string; readonly extensionId: string },
+        contextId: string
+    ) => {
+        const { daemon } = await loaded();
+        const capability = await readExplicitBindingCapability(daemon, contextId);
+        if ("extensionId" in request && capability.extensionId !== request.extensionId) return null;
+        const parameters = {
+            session: openCliSession,
+            surface: "browser" as const,
+            contextId,
+            ...("url" in request ? { url: request.url } : { proofDigest: request.proofDigest })
+        };
+        const bound = await daemon.sendCommandFull("bind-conversation", parameters);
+        const pageId = z.string().min(1).max(128).parse(bound.page);
+        const target = { openCliSession, contextId, pageId };
+        try {
+            const parsed = z
+                .object({
+                    url: z.string().url(),
+                    conversationId: z.string().uuid(),
+                    extensionId: z.string().regex(EXTENSION_ID)
+                })
+                .parse(bound.data);
+            const expectedId = "expectedId" in request ? request.expectedId : parsed.conversationId;
+            if (parsed.extensionId !== capability.extensionId || parsed.conversationId !== expectedId) {
+                await unbindQuietly(target);
+                return null;
+            }
+            const result = await pageFor(target);
+            if (isChatgptTabGone(result) || isChatgptTabUnavailable(result)) {
+                await unbindQuietly(target);
+                return null;
+            }
+            const state = chatgptTurnStateSchema.parse(await result.chatgpt.getChatGPTTurnState(result.page));
+            if (state.host !== CHATGPT_HOST || state.conversationId !== expectedId) {
+                await unbindQuietly(target);
+                return null;
+            }
+            return { url: parsed.url, pageId, contextId, state };
+        } catch {
+            await unbindQuietly(target);
+            return null;
         }
     };
     return {
@@ -479,18 +589,30 @@ export function createOpenCliChatgptTabDriver(): ChatgptBrowserTabDriver {
                 throw error;
             }
         },
-        async send(target, text) {
+        async send(target, text, expectedConversationId, isSubmissionCurrent) {
             try {
                 const result = await pageFor(target);
                 if (isChatgptTabGone(result) || isChatgptTabUnavailable(result)) return result;
                 const { page, chatgpt } = result;
-                const oncePage = oneShotPage(page);
+                const state = chatgptTurnStateSchema.parse(await chatgpt.getChatGPTTurnState(page));
+                if (
+                    state.host !== CHATGPT_HOST ||
+                    state.conversationId !== expectedConversationId ||
+                    !state.composerReady ||
+                    state.generating ||
+                    state.journal.generating ||
+                    chatgptHumanActivity(state)
+                )
+                    return false;
+                if (isSubmissionCurrent && !isSubmissionCurrent()) return false;
+                const oncePage = oneShotPage(page, expectedConversationId, isSubmissionCurrent);
                 if (!(await chatgpt.setChatGPTAutomatedInput(oncePage, true))) return false;
                 try {
+                    if (isSubmissionCurrent && !isSubmissionCurrent()) return false;
                     return await chatgpt.sendChatGPTMessage(oncePage, text);
                 } finally {
                     try {
-                        await chatgpt.setChatGPTAutomatedInput(oncePage, false);
+                        await chatgpt.setChatGPTAutomatedInput(oneShotPage(page, expectedConversationId), false);
                     } catch {
                         // A closed tab has no journal left to mark.
                     }
@@ -508,29 +630,38 @@ export function createOpenCliChatgptTabDriver(): ChatgptBrowserTabDriver {
                 throw error;
             }
         },
-        bindFocusedTab,
-        async rebindConversation(openCliSession, expectedBrowserConversationId) {
-            const bound = await bindFocusedTab(openCliSession);
-            const target: ChatgptBrowserTabTarget = { openCliSession, contextId: null, pageId: bound.pageId };
+        async enrollmentProofTarget() {
             try {
-                const parsed = new URL(bound.url);
-                if (parsed.hostname !== CHATGPT_HOST) {
-                    await unbindQuietly(target);
-                    return null;
-                }
-                const { Page, chatgpt } = await loaded();
-                const page = new Page(openCliSession, undefined, undefined);
-                page.setActivePage(bound.pageId);
-                const state = chatgptTurnStateSchema.parse(await chatgpt.getChatGPTTurnState(page));
-                if (state.host !== CHATGPT_HOST || state.conversationId !== expectedBrowserConversationId) {
-                    await unbindQuietly(target);
-                    return null;
-                }
-                return { url: bound.url, pageId: bound.pageId, state };
+                const { daemon } = await loaded();
+                const readiness = await checkOpencliBrowserBridgeReadiness(daemon);
+                if (readiness.state !== "ready") return null;
+                const capability = await readExplicitBindingCapability(daemon, readiness.contextId);
+                return { contextId: readiness.contextId, extensionId: capability.extensionId };
             } catch {
-                await unbindQuietly(target);
                 return null;
             }
+        },
+        async bindEnrollmentProof(openCliSession, proofDigest, proofTarget) {
+            if (!PROOF_DIGEST.test(proofDigest)) return null;
+            const { daemon } = await loaded();
+            const readiness = await checkOpencliBrowserBridgeReadiness(daemon, proofTarget.contextId);
+            if (readiness.state !== "ready" || readiness.contextId !== proofTarget.contextId) return null;
+            const bound = await bindConversation(openCliSession, { proofDigest, extensionId: proofTarget.extensionId }, readiness.contextId);
+            if (!bound?.state.conversationId) return null;
+            return { openCliSession, contextId: bound.contextId, pageId: bound.pageId, browserConversationId: bound.state.conversationId };
+        },
+        async rebindConversation(openCliSession, expectedBrowserConversationId, expectedContextId) {
+            const { daemon } = await loaded();
+            const readiness = await checkOpencliBrowserBridgeReadiness(daemon, expectedContextId ?? undefined);
+            if (readiness.state !== "ready") return null;
+            return bindConversation(
+                openCliSession,
+                {
+                    url: `https://chatgpt.com/c/${encodeURIComponent(expectedBrowserConversationId)}`,
+                    expectedId: expectedBrowserConversationId
+                },
+                readiness.contextId
+            );
         },
         unbind
     };

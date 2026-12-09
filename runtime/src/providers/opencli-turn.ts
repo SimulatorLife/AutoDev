@@ -39,7 +39,10 @@ export function answeredIn(site: string, expected: string | null, reply: Opencli
 }
 
 const SITE_AUTH_REQUIRED = "AUTH_REQUIRED";
-const CHATGPT_COMPOSER_REQUIRED = /^ChatGPT (?:model|tool|app) selection requires a logged-in ChatGPT session with a visible composer\.(?:$|\s)/u;
+const PRE_SUBMIT_REJECTED = "PRE_SUBMIT_REJECTED";
+const PRE_SUBMIT_AUTH_REQUIRED = "PRE_SUBMIT_AUTH_REQUIRED";
+const CHATGPT_COMPOSER_REQUIRED =
+    /^ChatGPT (?:ask|(?:model|tool|app) selection) requires a logged-in ChatGPT session with a visible composer\.(?:$|\s)/u;
 const SITE_VERIFICATION_REQUIRED =
     /\b(?:human verification required|verify (?:that )?you are human|complete (?:the )?(?:human verification|security challenge|CAPTCHA))\b/iu;
 
@@ -195,12 +198,18 @@ export function parseOpencliOutput(stdout: string, exitCode: number | null): Jso
         const error = isRecord(envelope.error) ? envelope.error : {};
         const message = stringField(error, "message") ?? "opencli command failed";
         const hint = stringField(error, "hint");
-        const code = stringField(error, "code") ?? "COMMAND_EXEC";
+        const reportedCode = stringField(error, "code") ?? "COMMAND_EXEC";
+        const isPreSubmitRejection = reportedCode === PRE_SUBMIT_REJECTED || reportedCode === PRE_SUBMIT_AUTH_REQUIRED;
+        const code = reportedCode === PRE_SUBMIT_AUTH_REQUIRED ? SITE_AUTH_REQUIRED : reportedCode;
         const status = typeof error.exitCode === "number" ? error.exitCode : exitCode;
         const action = opencliOperatorAction(new OpencliCommandError(message, code, status));
         const detail = [hint, action].filter(Boolean).join(" ");
         throw new OpencliCommandError(detail ? `${message} (${detail})` : message, code, status, {
-            ...(error.outcome === "unknown" && { settled: false, settlementReason: "cleanup_unverified" })
+            ...(error.outcome === "unknown"
+                ? { settled: false, settlementReason: "cleanup_unverified" }
+                : isPreSubmitRejection
+                  ? { settled: true, settlementReason: "rejected_before_start" }
+                  : {})
         });
     }
     const data = Array.isArray(envelope.data) ? envelope.data : [envelope.data];

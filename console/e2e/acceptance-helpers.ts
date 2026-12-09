@@ -517,7 +517,6 @@ export function clippedContent(page: Page): Promise<readonly ClippedContent[]> {
             if (
                 style.overflowX === "auto" ||
                 style.overflowX === "scroll" ||
-                style.textOverflow === "ellipsis" ||
                 element.clientWidth === 0 ||
                 element.tagName === "INPUT" ||
                 !element.checkVisibility()

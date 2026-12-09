@@ -338,7 +338,7 @@ function ProviderQuotaReadStateLine({
             React.createElement(
                 "span",
                 {
-                    className: "max-w-full truncate text-fg-secondary",
+                    className: "max-w-full wrap-anywhere text-fg-secondary",
                     title: state.title
                 },
                 state.label
@@ -387,7 +387,7 @@ export function ProviderQuotaCell({
                     React.createElement(
                         "span",
                         {
-                            className: `max-w-full truncate ${textColorClass}`,
+                            className: `max-w-full wrap-anywhere ${textColorClass}`,
                             title: summaryText
                         },
                         summaryText
@@ -400,7 +400,7 @@ export function ProviderQuotaCell({
                         : React.createElement(
                               "span",
                               {
-                                  className: "max-w-full truncate text-fg-muted",
+                                  className: "max-w-full wrap-anywhere text-fg-muted",
                                   title: window.resetText
                               },
                               window.resetText

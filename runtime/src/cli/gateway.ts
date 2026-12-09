@@ -13,14 +13,14 @@ import {
 } from "@simulatorlife/autodev-runtime/platform";
 import { writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 
-import { enrollFocusedChatgptTab } from "../mcp/chatgpt-browser-continuation.ts";
+import { enrollChatgptConversation } from "../mcp/chatgpt-browser-continuation.ts";
 import { type BrowserTabEnrollmentView, createBrowserEnrollmentStore, toBrowserTabEnrollmentView } from "../mcp/chatgpt-browser-enrollments.ts";
 import { createOpenCliChatgptTabDriver } from "../mcp/chatgpt-browser-turns.ts";
 import {
     createChatgptConversationAliasStore,
     diagnosticsVerificationPrompt,
     type VerifiedChatgptConversationAlias,
-    verifyFocusedChatgptConversation
+    verifyChatgptConversation
 } from "../mcp/chatgpt-conversation-aliases.ts";
 import {
     applyGatewayOperatorGoalAction,
@@ -46,14 +46,14 @@ export const CONVERSATIONS_SUBCOMMANDS = ["list", "verify"] as const;
 
 export const CONVERSATIONS_SUBCOMMAND_USAGE: Readonly<Record<(typeof CONVERSATIONS_SUBCOMMANDS)[number], string>> = {
     list: "conversations list",
-    verify: "conversations verify [--conversation <uuid>]   (read-only diagnostics identity; does not enable /goal continuation)"
+    verify: "conversations verify --conversation <uuid> [--submit true]   (read-only diagnostics identity; does not enable /goal continuation)"
 };
 
 export const GOAL_TABS_SUBCOMMANDS = ["list", "enroll", "revoke"] as const;
 
 export const GOAL_TABS_SUBCOMMAND_USAGE: Readonly<Record<(typeof GOAL_TABS_SUBCOMMANDS)[number], string>> = {
     list: "goal-tabs list",
-    enroll: "goal-tabs enroll   (diagnostics/recovery only: /goal enrolls automatically; focus the conversation tab first)",
+    enroll: "goal-tabs enroll --conversation <uuid-or-url>   (explicit operator diagnostics/recovery)",
     revoke: "goal-tabs revoke --enrollment <uuid> [--reason <text>]"
 };
 
@@ -114,10 +114,10 @@ export interface GatewayCommandBackend {
     goalProbes?(): readonly ChatgptGoalProbeEvidence[];
     goalLastClear?(recordKey: string): ChatgptGoalOperatorClearReceipt | null;
     goalTabsList?(): readonly BrowserTabEnrollmentView[];
-    goalTabsEnroll?(): Promise<{ readonly enrollment: BrowserTabEnrollmentView; readonly submitted: boolean }>;
+    goalTabsEnroll?(conversationId: string): Promise<{ readonly enrollment: BrowserTabEnrollmentView; readonly submitted: boolean }>;
     goalTabsRevoke?(enrollmentId: string, reason: string): BrowserTabEnrollmentView | null;
     conversationsList?(): readonly (VerifiedChatgptConversationAlias & { readonly sessionId: string | null })[];
-    conversationsVerify?(options: { readonly conversationId?: string | undefined }): Promise<
+    conversationsVerify?(options: { readonly conversationId: string; readonly submit?: boolean }): Promise<
         | {
               readonly mode: "manual";
               readonly verificationId: string;
@@ -127,7 +127,7 @@ export interface GatewayCommandBackend {
               readonly prompt: string;
           }
         | {
-              readonly mode: "focused_tab";
+              readonly mode: "explicit_tab";
               readonly verificationId: string;
               readonly browserConversationId: string;
               readonly expiresAt: string;
@@ -187,15 +187,17 @@ const defaultGatewayBackend: GatewayCommandBackend = {
     goalProbes: () => listGatewayOperatorGoalProbes(runtimeHome()),
     goalLastClear: (recordKey) => openGoalStore().getLastOperatorClear(recordKey),
     goalsAction: (action) => applyGatewayOperatorGoalAction(runtimeHome(), action),
-    goalTabsList: () => openBrowserTabs().list().map(toBrowserTabEnrollmentView),
-    goalTabsEnroll: async () => {
+    goalTabsList: () => openBrowserTabs().listViews(),
+    goalTabsEnroll: async (conversationId) => {
         const enrollments = openBrowserTabs();
         const driver = createOpenCliChatgptTabDriver();
-        const { enrollment, submitted } = await enrollFocusedChatgptTab({ enrollments, driver });
+        const { enrollment, submitted } = await enrollChatgptConversation({ enrollments, driver, conversationId });
         return { enrollment: toBrowserTabEnrollmentView(enrollment), submitted };
     },
     goalTabsRevoke: (enrollmentId, reason) => {
         const enrollments = openBrowserTabs();
+        const pending = enrollments.revokePendingIdentity(enrollmentId, reason);
+        if (pending) return pending;
         const revoked = enrollments.revoke(enrollmentId, reason);
         if (revoked?.pageId) {
             void createOpenCliChatgptTabDriver()
@@ -211,9 +213,9 @@ const defaultGatewayBackend: GatewayCommandBackend = {
                 ...entry,
                 sessionId: nativeSessionIdentity({ client: "chatgpt", sessionId: entry.conversationKey })
             })),
-    conversationsVerify: async ({ conversationId }) => {
+    conversationsVerify: async ({ conversationId, submit }) => {
         const aliases = createChatgptConversationAliasStore(mcpGatewayDirectory(runtimeHome()));
-        if (conversationId !== undefined) {
+        if (!submit) {
             const verification = aliases.beginVerification(conversationId);
             return {
                 mode: "manual" as const,
@@ -222,9 +224,9 @@ const defaultGatewayBackend: GatewayCommandBackend = {
             };
         }
         const driver = createOpenCliChatgptTabDriver();
-        const result = await verifyFocusedChatgptConversation({ aliases, driver });
+        const result = await verifyChatgptConversation({ aliases, driver, expectedUuid: conversationId });
         return {
-            mode: "focused_tab" as const,
+            mode: "explicit_tab" as const,
             ...result
         };
     }
@@ -242,14 +244,15 @@ async function dispatchConversationsCommand(arguments_: readonly string[], backe
         return 0;
     }
     let conversationId: string | undefined;
+    let shouldSubmit = false;
     for (let index = 0; index < rest.length; index += 2) {
         const [flag, value] = [rest[index], rest[index + 1]];
-        if (flag !== "--conversation" || value === undefined) {
-            throw new ConfigError(`Unsupported or incomplete flag for gateway conversations verify: ${flag ?? ""}`);
-        }
-        conversationId = value;
+        if (flag === "--conversation" && value && !conversationId) conversationId = value;
+        else if (flag === "--submit" && value === "true" && !shouldSubmit) shouldSubmit = true;
+        else throw new ConfigError(`Unsupported or incomplete flag for gateway conversations verify: ${flag ?? ""}`);
     }
-    const result = await (backend.conversationsVerify ?? defaultGatewayBackend.conversationsVerify!)({ conversationId });
+    if (!conversationId) throw new ConfigError("gateway conversations verify requires --conversation <uuid>");
+    const result = await (backend.conversationsVerify ?? defaultGatewayBackend.conversationsVerify!)({ conversationId, submit: shouldSubmit });
     if (result.mode === "manual") {
         writeLine(
             JSON.stringify(
@@ -285,22 +288,25 @@ async function dispatchGoalTabsCommand(arguments_: readonly string[], backend: G
     if (!subcommand || !isChoice(subcommand, GOAL_TABS_SUBCOMMANDS)) {
         throw unsupportedChoice("gateway goal-tabs subcommand", subcommand ?? "", GOAL_TABS_SUBCOMMANDS);
     }
-    if (subcommand === "list" || subcommand === "enroll") {
-        if (rest.length > 0) throw new ConfigError(`gateway goal-tabs ${subcommand} does not accept arguments`);
-        if (subcommand === "list") {
-            const tabs = (backend.goalTabsList ?? defaultGatewayBackend.goalTabsList!)();
-            writeLine(JSON.stringify({ ok: true, tabs }, null, 2));
-            return 0;
+    if (subcommand === "list") {
+        if (rest.length > 0) throw new ConfigError("gateway goal-tabs list does not accept arguments");
+        const tabs = (backend.goalTabsList ?? defaultGatewayBackend.goalTabsList!)();
+        writeLine(JSON.stringify({ ok: true, tabs }, null, 2));
+        return 0;
+    }
+    if (subcommand === "enroll") {
+        if (rest.length !== 2 || rest[0] !== "--conversation" || !rest[1]) {
+            throw new ConfigError("gateway goal-tabs enroll requires --conversation <uuid-or-url>");
         }
-        const result = await (backend.goalTabsEnroll ?? defaultGatewayBackend.goalTabsEnroll!)();
+        const result = await (backend.goalTabsEnroll ?? defaultGatewayBackend.goalTabsEnroll!)(rest[1]);
         writeLine(
             JSON.stringify(
                 {
                     ok: result.submitted,
                     ...result,
                     next: result.submitted
-                        ? "The challenge was submitted in the focused tab; the enrollment is verified when that conversation calls workspace__get_goal with it (see goal-tabs list)."
-                        : "The challenge could not be submitted; the enrollment was revoked."
+                        ? "The challenge was submitted in the explicitly selected conversation; enrollment is verified when it calls workspace__get_goal (see goal-tabs list)."
+                        : "Submission was not confirmed. Inspect goal-tabs list before attempting any recovery; an uncertain challenge is never replayed."
                 },
                 null,
                 2

@@ -89,7 +89,7 @@ export const NUMERIC_VALUE_CLASS = "text-xs text-fg-secondary tabular-nums";
 The row's identifier as the link that opens it.
 
 `MONO_ID_CLASS` plus the two things that make it a link rather than a label:
-it occupies its own block so `truncate` applies, and it changes colour on
+it occupies its own block so long identifiers can wrap, and it changes colour on
 hover so it reads as clickable. The list views for tools and MCP servers
 carried the whole eight-token string spelled out, which meant the definition
 of "the thing you click to open a row" lived in whichever file was edited
@@ -130,7 +130,7 @@ export const MONO_ID_LINK_CLASS =
     // border each side -- against a 24px minimum, with adjacent rows close enough
     // that the spacing exception did not cover it. The row is already far taller
     // than 24px, so nothing on the page moves.
-    `${MONO_ID_CLASS} block min-h-6 truncate ${ENTITY_LINK_CLASS}`;
+    `${MONO_ID_CLASS} block min-h-6 whitespace-normal wrap-anywhere ${ENTITY_LINK_CLASS}`;
 
 /**
 The Console's link treatment for an action — a way out of the current view or

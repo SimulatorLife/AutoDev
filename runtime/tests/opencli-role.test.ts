@@ -15,7 +15,7 @@ import {
     OpencliRoleTurnRejected,
     runOpencliRoleTurn
 } from "../src/providers/opencli-role.ts";
-import { OpencliCommandError } from "../src/providers/opencli-turn.ts";
+import { OpencliCommandError, parseOpencliOutput } from "../src/providers/opencli-turn.ts";
 import type { OpencliBrowserBridgeReadiness } from "../src/shared/opencli-bridge-readiness.ts";
 
 /**
@@ -148,10 +148,54 @@ test("delegation uses the authenticated browser owner with native role argv and 
             cause.exitCode === 1 &&
             cause.message === error?.message
     );
+    error = new OpencliCommandError("ChatGPT reasoning effort did not switch to Fast.", "COMMAND_EXEC", 1, {
+        settled: true,
+        settlementReason: "rejected_before_start"
+    });
+    await assert.rejects(
+        runOpencliRoleTurn(task),
+        (cause: unknown) =>
+            cause instanceof OpencliRoleTurnRejected &&
+            cause.settled === true &&
+            cause.settlementReason === "rejected_before_start"
+    );
+    error = new OpencliCommandError("ChatGPT composer unavailable after submission.", "COMMAND_EXEC", 1, {
+        settled: false,
+        settlementReason: "cleanup_unverified"
+    });
+    await assert.rejects(
+        runOpencliRoleTurn(task),
+        (cause: unknown) => cause instanceof OpencliCommandError && !(cause instanceof OpencliRoleTurnRejected) && cause.settled === false
+    );
     error = new OpencliCommandError("OpenCLI could not start process: ENOENT", "COMMAND_EXEC", null);
     await assert.rejects(
         runOpencliRoleTurn(task),
         (cause: unknown) => cause instanceof OpencliCommandError && cause.exitCode === null && /ENOENT/u.test(cause.message)
+    );
+});
+
+test("pre-submit adapter errors retain rejection evidence, but unknown outcomes do not", () => {
+    const message = "ChatGPT reasoning effort did not switch to Fast.";
+    const parse = (code: string, outcome?: string) =>
+        parseOpencliOutput(JSON.stringify({ ok: false, error: { code, message, ...(outcome && { outcome }) } }), 1);
+    assert.throws(
+        () => parse("PRE_SUBMIT_REJECTED"),
+        (error: unknown) =>
+            error instanceof OpencliCommandError && error.settled === true && error.settlementReason === "rejected_before_start"
+    );
+    assert.throws(
+        () => parse("PRE_SUBMIT_AUTH_REQUIRED"),
+        (error: unknown) =>
+            error instanceof OpencliCommandError && error.code === "AUTH_REQUIRED" && error.settlementReason === "rejected_before_start"
+    );
+    assert.throws(
+        () => parse("PRE_SUBMIT_REJECTED", "unknown"),
+        (error: unknown) =>
+            error instanceof OpencliCommandError && error.settled === false && error.settlementReason === "cleanup_unverified"
+    );
+    assert.throws(
+        () => parse("COMMAND_EXEC"),
+        (error: unknown) => error instanceof OpencliCommandError && error.settlementReason === null
     );
 });
 

@@ -654,6 +654,7 @@ export const chatgptGoalMutationInputSchema = z.strictObject({
 export type ChatgptGoalMutationInput = z.infer<typeof chatgptGoalMutationInputSchema>;
 
 export const chatgptGoalClearToolInputSchema = chatgptGoalMutationInputSchema.extend({
+    enrollmentId: z.string().uuid().optional(),
     rawCommand: rawGoalCommandSchema.refine((command) => parseChatgptGoalCommand(command).kind === "clear", "Expected the exact /goal clear command.")
 });
 
@@ -731,7 +732,14 @@ One-time browser tab enrollment challenge (see chatgpt-browser-enrollments.ts).
 export const BROWSER_ENROLLMENT_CHALLENGE_PATTERN = /^[A-Za-z0-9_-]{32}$/u;
 export const chatgptGoalLookupInputSchema = z.strictObject({
     dispatchId: z.string().uuid().optional(),
-    enrollmentChallenge: z.string().regex(BROWSER_ENROLLMENT_CHALLENGE_PATTERN).optional()
+    enrollmentChallenge: z.string().regex(BROWSER_ENROLLMENT_CHALLENGE_PATTERN).optional(),
+    enrollmentProofFor: z.string().uuid().optional()
+});
+const pendingEnrollmentOutputSchema = z.strictObject({
+    enrollmentId: z.string().uuid(),
+    state: z.enum(CHATGPT_GOAL_ENROLLMENT_ACTIVATION_STATES),
+    expiresAt: z.iso.datetime(),
+    nextStep: z.string().min(1).max(500)
 });
 export const chatgptGoalLookupOutputSchema = z.strictObject({
     status: z.enum(["unbound", "empty", "set"]),
@@ -748,6 +756,7 @@ export const chatgptGoalLookupOutputSchema = z.strictObject({
     continuationTransport: z.enum(["unqualified", "enrolled_browser_tab"]),
     userConfirmedContinuation: z.enum(["configured", "unavailable"]),
     identityVerified: z.boolean().optional(),
+    enrollment: pendingEnrollmentOutputSchema.optional(),
     /**
   The conversation's `/goal` request held for browser tab verification, or
   the activation outcome when this call presented the enrollment challenge.
@@ -755,6 +764,8 @@ export const chatgptGoalLookupOutputSchema = z.strictObject({
     goalEnrollment: z
         .strictObject({
             state: z.enum(CHATGPT_GOAL_ENROLLMENT_ACTIVATION_STATES),
+            enrollmentId: z.string().uuid().optional(),
+            expectedRevision: revisionSchema.optional(),
             message: z.string().min(1).max(500)
         })
         .optional()
@@ -784,14 +795,7 @@ holds the validated request while its browser tab is verified.
 */
 export const chatgptGoalStartOutputSchema = chatgptGoalMutationOutputSchema.extend({
     status: z.enum(["set", "updated", "cleared", "already_clear", "enrollment_pending"]),
-    enrollment: z
-        .strictObject({
-            enrollmentId: z.string().uuid(),
-            state: z.enum(CHATGPT_GOAL_ENROLLMENT_ACTIVATION_STATES),
-            expiresAt: z.iso.datetime(),
-            nextStep: z.string().min(1).max(500)
-        })
-        .optional()
+    enrollment: pendingEnrollmentOutputSchema.optional()
 });
 
 const receiptV1Schema = z.strictObject({

@@ -329,7 +329,7 @@ export function CommandPaletteDialog({
                 result.title,
                 result.section === activeSection ? React.createElement("span", { className: MUTED_META_CLASS }, " · on this page") : null
             ),
-            React.createElement("span", { className: "line-clamp-2 text-xs " + MUTED_META_CLASS }, result.detail)
+            React.createElement("span", { className: "wrap-anywhere text-xs " + MUTED_META_CLASS }, result.detail)
         )
     );
 

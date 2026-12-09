@@ -142,6 +142,42 @@ test("the breakdown chart draws the measured breakdown, and agrees with the coun
     expect(total).toBe(Number(LOGICAL_REQUESTS));
 });
 
+for (const width of [390, 768, 2048]) {
+    test(`chart labels remain readable and bars aligned at ${width}px`, async ({ page }) => {
+        await page.setViewportSize({ width, height: 800 });
+        await page.goto("/usage");
+
+        const chart = page.getByRole("list", { name: "Provider hops by the provider pair the agent moved between" });
+        await expect(chart.getByText("claude → antigravity-gemini", { exact: true })).toBeVisible();
+        const rows = await chart.locator("li").evaluateAll((items) =>
+            items.map((item) => {
+                const label = item.children[0]!;
+                const bar = item.children[1]!;
+                const value = item.children[2]!;
+                const range = document.createRange();
+                range.selectNodeContents(label);
+                const rect = label.getBoundingClientRect();
+                return {
+                    textFits: Array.from(range.getClientRects()).every((line) => line.right <= rect.right + 1 && line.bottom <= rect.bottom + 1),
+                    lines: range.getClientRects().length,
+                    barLeft: bar.getBoundingClientRect().left,
+                    barWidth: bar.getBoundingClientRect().width,
+                    unusedWidth: item.getBoundingClientRect().right - value.getBoundingClientRect().right
+                };
+            })
+        );
+        expect(rows.length).toBeGreaterThan(1);
+        for (const row of rows) {
+            expect(row.textFits).toBe(true);
+            expect(row.barLeft).toBeCloseTo(rows[0]!.barLeft, 0);
+            expect(row.barWidth).toBeCloseTo(rows[0]!.barWidth, 0);
+            expect(row.barWidth).toBeGreaterThan(0);
+            expect(row.unusedWidth).toBeLessThanOrEqual(1);
+            if (width === 2048) expect(row.lines).toBe(1);
+        }
+    });
+}
+
 test("the provider hop evidence names both providers, the reason and the place", async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto("/usage");

@@ -3,13 +3,14 @@ import { mkdtempDisposableSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { runInNewContext } from "node:vm";
 
 import {
     BROWSER_DELIVERY_WINDOW_MS,
     BROWSER_TAB_CLOSED_REASON,
     browserEnrollmentPrompt,
     createBrowserContinuationCoordinator,
-    enrollFocusedChatgptTab
+    enrollChatgptConversation
 } from "../src/mcp/chatgpt-browser-continuation.ts";
 import {
     BROWSER_ENROLLMENT_CHALLENGE_TTL_MS,
@@ -25,7 +26,9 @@ import {
     chatgptHumanActivity,
     type ChatgptTurnState,
     classifyChatgptPendingTurnResume,
-    classifyChatgptTurn
+    classifyChatgptTurn,
+    conversationScopedBrowserEvaluation,
+    oneShotPage
 } from "../src/mcp/chatgpt-browser-turns.ts";
 import { type ChatgptGoalScope, chatgptGoalSetInputSchema, createChatgptGoalStore, withGoalStoreWriteLock } from "../src/mcp/chatgpt-goals.ts";
 import type { WorkspaceScopeActivity } from "../src/mcp/workspace-control.ts";
@@ -83,6 +86,39 @@ function turnState(
         }
     };
 }
+
+test("each browser evaluation rechecks submission authority and never retries a revoked claim", () => {
+    let authorized = true;
+    const evaluations: string[] = [];
+    const page = {
+        evaluate(_code: string): unknown { assert.fail("retrying evaluate must not be used"); },
+        evaluateOnce(code: string): unknown { evaluations.push(code); return true; },
+        nativeClick() { assert.fail("native click must not be used"); }
+    };
+    const scoped = oneShotPage(page, BROWSER_A, () => authorized);
+    assert.equal(scoped.evaluate("true"), true);
+    authorized = false;
+    assert.throws(() => scoped.evaluate("true"), /authorization changed/u);
+    assert.equal(evaluations.length, 1);
+    assert.equal(scoped.nativeClick, undefined);
+});
+
+test("composer evaluation fences a navigation to a different conversation before any mutation", () => {
+    const code = conversationScopedBrowserEvaluation("(() => { mutations.push('send'); return true; })()", BROWSER_A);
+    const mutations: string[] = [];
+    for (const url of [
+        `https://chatgpt.com/c/${BROWSER_B}`,
+        `https://example.com/c/${BROWSER_A}`,
+        "https://chatgpt.com/",
+        `https://chatgpt.com/c/${BROWSER_A}/other`
+    ]) {
+        assert.throws(() => runInNewContext(code, { location: new URL(url), mutations }), /no longer shows the authorized/);
+    }
+    assert.deepEqual(mutations, []);
+    assert.equal(runInNewContext(code, { location: new URL(`https://chatgpt.com/c/${BROWSER_A}`), mutations }), true);
+    assert.equal(runInNewContext(code, { location: new URL(`https://chatgpt.com/g/g-p-project/c/${BROWSER_A}`), mutations }), true);
+    assert.deepEqual(mutations, ["send", "send"]);
+});
 
 test("only an observed, final, settled turn in the enrolled conversation is complete", () => {
     const expectations: Array<[ChatgptTurnState, string]> = [
@@ -320,11 +356,7 @@ function fakeDriver(tabs: Map<string, FakeTab>): ChatgptBrowserTabDriver {
             entry.afterSend?.(text);
             return true;
         },
-        async bindFocusedTab(openCliSession) {
-            const entry = tabs.values().next().value!;
-            tabs.set(openCliSession, entry);
-            return { url: `https://chatgpt.com/c/${entry.state.conversationId ?? ""}`, pageId: `PAGE-${openCliSession}` };
-        },
+
         async rebindConversation(openCliSession, expectedBrowserConversationId) {
             const source = tabs.values().find((entry) => entry.reboundTab?.tab.state.conversationId === expectedBrowserConversationId);
             if (source?.reboundTab) {
@@ -1046,7 +1078,14 @@ test("enrollment submits the challenge only into a saved, idle conversation", as
     const enrollments = createBrowserEnrollmentStore(root.path);
     const tab: FakeTab = { state: turnState(), sent: [], sendResult: true, observeFails: false, closed: false };
     const tabs = new Map([["focused", tab]]);
-    const { enrollment, submitted } = await enrollFocusedChatgptTab({ enrollments, driver: fakeDriver(tabs) });
+    const driver = fakeDriver(tabs);
+    driver.rebindConversation = async (session, uuid) => {
+        const entry = tabs.get("focused");
+        if (!entry || entry.state.conversationId !== uuid) return null;
+        tabs.set(session, entry);
+        return { url: `https://chatgpt.com/c/${uuid}`, pageId: `PAGE-${session}`, contextId: "test-profile", state: entry.state };
+    };
+    const { enrollment, submitted } = await enrollChatgptConversation({ enrollments, driver, conversationId: BROWSER_A });
     assert.equal(submitted, true);
     assert.equal(enrollment.status, "challenging");
     assert.equal(enrollment.pageId, "PAGE-autodev-goal-" + enrollment.openCliSession.slice(-12));
@@ -1058,7 +1097,7 @@ test("enrollment submits the challenge only into a saved, idle conversation", as
     for (const state of [turnState({ conversationId: null }), turnState({ generating: true }), turnState({ composerHasDraft: true })]) {
         tabs.clear();
         tabs.set("focused", { ...tab, state, sent: [] });
-        await assert.rejects(enrollFocusedChatgptTab({ enrollments, driver: fakeDriver(tabs) }));
+        await assert.rejects(enrollChatgptConversation({ enrollments, driver, conversationId: BROWSER_A }));
     }
 });
 
@@ -1177,6 +1216,7 @@ test("transient bridge disconnect and stale tab handle recover automatically via
     const challenging = h.enrollments.list().find((candidate) => candidate.id === enrollment.id);
     assert.equal(challenging?.status, "challenging");
     assert.equal(challenging?.recovery?.state, "re_verifying");
+    assert.equal(challenging?.openCliSession, enrollment.openCliSession, "recovery must retain its own borrowed lease");
     assert.equal(reopenedTab.sent.length, 1);
     const challenge = /"enrollmentChallenge":"([A-Za-z0-9_-]{32})"/u.exec(reopenedTab.sent[0] ?? "")?.[1];
     assert.ok(challenge);

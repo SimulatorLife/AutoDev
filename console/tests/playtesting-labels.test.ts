@@ -384,12 +384,11 @@ test("a conclusion that fills its lines does not take the counts with it", () =>
             }
         })
     );
-    // The clamp is on the conclusion alone.
-    assert.match(html, /line-clamp-3/u);
-    const clampStart = html.indexOf("line-clamp-3");
-    const clampEnd = html.indexOf("</a>", clampStart);
+    assert.match(html, /wrap-anywhere block font-medium/u);
+    const headlineStart = html.indexOf("wrap-anywhere block font-medium");
+    const headlineEnd = html.indexOf("</a>", headlineStart);
     const counts = html.indexOf("Discovery review · 2 hypotheses · 4 observations");
-    assert.ok(counts > clampEnd, "the counts are written outside the clamp");
+    assert.ok(counts > headlineEnd, "the counts follow the complete headline link");
     // The way into the review is stated, not implied by a paragraph of body
     // text that only happens to be a link.
     assert.match(html, /data-review-read="review-1"/u);

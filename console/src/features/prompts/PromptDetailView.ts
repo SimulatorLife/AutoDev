@@ -436,7 +436,7 @@ export function PromptDetailView({
         React.createElement(
             "span",
             {
-                className: `truncate ${MONO_META_CLASS}`,
+                className: `wrap-anywhere ${MONO_META_CLASS}`,
                 // The path is what an operator copies to open the file, so an
                 // ellipsized version of it is the one truncation that costs real
                 // work rather than a glance.

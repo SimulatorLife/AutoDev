@@ -81,7 +81,7 @@ export function AppShell({ activeSection, title, counts, children, actions, desc
             ? React.createElement(
                   "h1",
                   {
-                      className: "text-base sm:text-lg font-bold text-fg truncate",
+                      className: "min-w-0 text-base sm:text-lg font-bold text-fg wrap-anywhere",
                       title: heading,
                       tabIndex: -1
                   },
@@ -95,13 +95,13 @@ export function AppShell({ activeSection, title, counts, children, actions, desc
             : React.createElement(
                   "p",
                   {
-                      className: "line-clamp-2 text-xs leading-snug text-fg-muted break-words",
+                      className: "text-xs leading-snug text-fg-muted wrap-anywhere",
                       title: description,
                       "data-page-purpose": activeSection ?? ""
                   },
                   description
               );
-    const titleBlock = React.createElement("div", { className: "flex min-w-0 flex-col gap-0.5" }, titleRow, purpose);
+    const titleBlock = React.createElement("div", { className: "flex min-w-0 max-w-full flex-[1_1_16rem] flex-col gap-0.5" }, titleRow, purpose);
     const actionBlock =
         actions === undefined
             ? null

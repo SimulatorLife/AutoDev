@@ -31,9 +31,7 @@ export interface StatusBadgeProperties {
   live verdict -- drawn inside the badge after the word, so the action reads
   as part of the verdict it acts on.
   
-  The control keeps its own size when the badge's word is cut short: the
-  word truncates, the control does not, so a badge that cannot show its
-  whole label still offers its action in full.
+  The control keeps its own size while the badge's label wraps if necessary.
   */
     readonly action?: React.ReactNode;
 }
@@ -245,31 +243,16 @@ export function StatusBadge({ status, label, title, action }: StatusBadgePropert
     return React.createElement(
         "span",
         {
-            // A badge is an atomic status word: it never wraps. A column that cannot
-            // fit a badge is a column-width problem, and the word should stay legible
-            // rather than becoming "Not-observed…".
-            //
-            // It cannot always, though, and this is why the truncation lives here
-            // rather than at each call site's `weight`. A weight is a share of the
-            // table, and the table's width is whatever the container gives it, so one
-            // number cannot be right for a box whose pixel width is fixed: three
-            // columns here had been widened by hand, each with a comment recording
-            // that the badge had been cut, and each still cut it at 390px because
-            // the next narrower viewport moved the ground.
-            className: `inline-flex w-fit max-w-full items-center whitespace-nowrap px-2.5 py-0.5 rounded-full text-xs font-medium border ${style}`,
+            // Keep the full status visible, including in narrow columns.
+            className: `inline-flex w-fit max-w-full items-center whitespace-normal px-2.5 py-0.5 rounded-full text-xs font-medium border ${style}`,
             "data-status": status,
-            // A caller may pass a longer explanation than the word; otherwise the
-            // word itself is what the reader needs back when it is cut.
+            // A caller may pass a longer explanation than the visible label.
             title: title ?? displayLabel
         },
         React.createElement("span", {
             className: "w-1.5 h-1.5 shrink-0 rounded-full bg-current mr-1.5 opacity-80"
         }),
-        // The ellipsis has to live on the label rather than on the badge. The badge
-        // is a flex container, and `text-overflow` does not apply to one — which is
-        // why the cut was invisible: the box simply ran out. `min-w-0` is what lets
-        // this item shrink below its `white-space: nowrap` min-content at all.
-        React.createElement("span", { className: "min-w-0 truncate" }, displayLabel),
+        React.createElement("span", { className: "min-w-0 wrap-anywhere" }, displayLabel),
         ...(action === undefined ? [] : [action])
     );
 }

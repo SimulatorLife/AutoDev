@@ -2,22 +2,14 @@
 Durable, verified bindings between an operator-enrolled ChatGPT browser tab and
 the authenticated MCP conversation it hosts.
 
-A browser conversation UUID and the anonymized `openai/session` identity the
-plugin receives are never assumed equal. Enrollment proves the mapping with a
-one-time challenge: the operator binds their focused tab, AutoDev submits a
-message carrying a random challenge into exactly that tab, and the binding is
-verified only when an authenticated `workspace__get_goal` call presents the
-challenge. Only the conversation that received the message can know it.
-
-An enrollment starts in one of two ways. The operator's recovery command
-binds their focused tab and submits the challenge at once (`origin:
-operator`). An explicit `/goal` request from an unenrolled conversation binds
-the focused tab only as a candidate and stores the validated goal request
-with it (`activation`); the coordinator issues and submits the challenge once
-the candidate's `/goal` turn has finished. Only the requesting conversation
-may present that challenge: any other conversation proves the candidate was
-the wrong tab, so the candidate is revoked and the request fails closed. The
-goal is registered from the stored request only after verification.
+The browser conversation UUID and anonymized `openai/session` identity
+are never assumed equal. An explicit operator enrollment selects a saved
+conversation before issuing its one-time challenge. Automatic `/goal`
+admission persists the request before browser discovery; an identity resolver
+must prove its page before a challenge can be sent. Only the requesting
+authenticated conversation may confirm that challenge. A verified operator
+enrollment can also satisfy an outstanding request for the same exact identity.
+Read-only diagnostics aliases and revoked bindings do not authorize mutation.
 
 Records live in the gateway's private goal directory and share its write
 lease. They also carry the in-flight automatic dispatch (including its
@@ -56,6 +48,7 @@ receive the challenge and present it. Past this the request fails closed.
 export const GOAL_ENROLLMENT_ACTIVATION_TTL_MS = 15 * 60_000;
 const MAX_ENROLLMENTS = 64;
 const MAX_PENDING_ACTIVATIONS = 8;
+const FAILED_REQUEST_RETENTION_MS = 24 * 60 * 60_000;
 const MAX_ACTIVATION_BYTES = 192 * 1024;
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
 const FILE_NAME = "browser-tabs.json";
@@ -128,6 +121,76 @@ const activationSchema = z.strictObject({
 });
 type GoalEnrollmentActivation = z.infer<typeof activationSchema>;
 
+const proofTargetSchema = z.strictObject({
+    contextId: z.string().min(1).max(128),
+    extensionId: z.string().regex(/^[a-p]{32}$/u)
+});
+export type BrowserEnrollmentProofTarget = z.infer<typeof proofTargetSchema>;
+
+const pendingIdentitySchema = z.strictObject({
+    id: z.string().uuid(),
+    // Private, per-request proof delivered only to the host-rendered component.
+    // The browser bridge receives its digest, never the secret itself.
+    proofToken: z
+        .string()
+        .regex(/^[0-9a-f]{64}$/u)
+        .nullable()
+        .default(null),
+    proofTarget: proofTargetSchema.nullable().default(null),
+    activation: activationSchema.refine(
+        (activation) => activation.state === "awaiting_identity" || activation.state === "failed",
+        "An unbound activation cannot be challenged or activated."
+    )
+});
+type PendingIdentity = z.infer<typeof pendingIdentitySchema>;
+export type HeldGoalEnrollment = Pick<BrowserTabEnrollment, "id" | "activation">;
+export interface HeldGoalEnrollmentResult {
+    readonly enrollment: HeldGoalEnrollment;
+    readonly reused: boolean;
+    readonly proofToken?: string;
+    readonly proofTarget?: BrowserEnrollmentProofTarget;
+}
+
+export function browserEnrollmentProofDigest(token: string): string {
+    return createHash("sha256").update(token, "utf8").digest("hex");
+}
+
+function isRetainedFailure(activation: GoalEnrollmentActivation | null, now: number): boolean {
+    return activation?.state === "failed" && activation.settledAt !== null && Date.parse(activation.settledAt) + FAILED_REQUEST_RETENTION_MS > now;
+}
+
+function assertNotFailedRequest(
+    entries: readonly HeldGoalEnrollment[],
+    conversationKey: string,
+    role: string,
+    idempotencyKey: string,
+    now: number
+): void {
+    if (
+        entries.some(
+            ({ activation }) =>
+                isRetainedFailure(activation, now) &&
+                activation?.conversationKey === conversationKey &&
+                activation.role === role &&
+                activation.input.idempotencyKey === idempotencyKey
+        )
+    ) {
+        throw new Error(
+            "This /goal enrollment request was already cancelled or failed; an explicit new request with a new idempotency key is required."
+        );
+    }
+}
+
+function isSameActivationRequest(existing: GoalEnrollmentActivation | null, request: GoalEnrollmentActivation): boolean {
+    return (
+        existing !== null &&
+        existing.conversationKey === request.conversationKey &&
+        existing.role === request.role &&
+        existing.conversationIdentity === request.conversationIdentity &&
+        JSON.stringify(existing.input) === JSON.stringify(request.input)
+    );
+}
+
 /**
 A request held before goals dropped their fixed verification plan names its
 checks in `requiredChecks`; they become acceptance criteria, as they do for
@@ -182,6 +245,8 @@ const enrollmentFields = {
     inFlight: inFlightSchema.nullable(),
     observation: observationSchema.nullable(),
     activation: activationSchema.nullable().default(null),
+    // A candidate's browser identity must be established before sending a challenge.
+    identityProven: z.boolean().default(false),
     recovery: recoverySchema.nullable().default(null),
     recoveryTurn: recoveryTurnSchema.nullable().optional(),
     recoveryPreviousBinding: z
@@ -211,7 +276,8 @@ type LiveBrowserTabEnrollment = z.infer<typeof liveEnrollmentSchema>;
 
 const fileSchema = z.strictObject({
     version: z.literal(2),
-    enrollments: z.array(enrollmentSchema).max(MAX_ENROLLMENTS)
+    enrollments: z.array(enrollmentSchema).max(MAX_ENROLLMENTS),
+    pendingIdentity: z.array(pendingIdentitySchema).max(MAX_ENROLLMENTS).default([])
 });
 const versionOneEnrollmentSchema = z.strictObject({
     ...enrollmentFields,
@@ -263,22 +329,20 @@ function revokedEnrollment(entry: BrowserTabEnrollment, reason: string, nowIso: 
 }
 
 /**
-The challenge was presented by a conversation other than the one whose
-`/goal` request bound the candidate tab: the focused tab was the wrong one.
-The candidate is already revoked and the request failed when this is thrown.
+A foreign authenticated conversation presented the challenge. The candidate
+must never authorize the original goal request or the foreign conversation.
 */
 export class BrowserEnrollmentIdentityMismatchError extends Error {
     constructor() {
         super(
             "This conversation is not the one that requested the AutoDev goal enrollment; the challenge reached the wrong tab. " +
-                "Do not start or change any work here. The original /goal request failed closed; resubmit it with that conversation's tab focused."
+                "Do not start or change any work here. The original /goal request failed closed; authenticated browser identity is required."
         );
         this.name = "BrowserEnrollmentIdentityMismatchError";
     }
 }
 
-export const IDENTITY_MISMATCH_REASON =
-    "The challenge was presented by a different conversation than the /goal request; the focused tab was not the requesting conversation.";
+export const IDENTITY_MISMATCH_REASON = "The challenge was presented by a different authenticated conversation than the /goal request.";
 
 /**
 Settle an automatic dispatch only from its exact authenticated conversation
@@ -344,6 +408,24 @@ function recoveryChallengePromptId(target: BrowserTabEnrollment, state: ChatgptT
 
 export interface BrowserEnrollmentStore {
     list(): readonly BrowserTabEnrollment[];
+    listViews(): readonly BrowserTabEnrollmentView[];
+    assertRequestNotFailed(conversationKey: string, role: string, idempotencyKey: string, now?: number): void;
+    cancelPendingActivation(
+        conversationKey: string,
+        role: string,
+        conversationIdentity: string,
+        enrollmentId: string,
+        expectedRevision: number,
+        now?: number
+    ): "cleared" | "already_clear";
+    readPendingProof(
+        conversationKey: string,
+        role: string,
+        conversationIdentity: string,
+        enrollmentId: string,
+        now?: number
+    ): HeldGoalEnrollmentResult | null;
+    revokePendingIdentity(id: string, reason: string, now?: number): BrowserTabEnrollmentView | null;
     begin(input: {
         readonly browserConversationId: string;
         readonly openCliSession: string;
@@ -368,12 +450,13 @@ export interface BrowserEnrollmentStore {
     ): BrowserTabEnrollment | null;
     verifiedFor(conversationKey: string, role: string): BrowserTabEnrollment | null;
     /**
-  Record a `/goal` request's focused-tab candidate. Reuses the conversation's
+  Bind an identity-proven page for a pending `/goal` request. Reuses the conversation's
   pending request when the same request is retried; refuses a conflicting
   request, a candidate already proven or pending for another conversation, or
   too many pending requests. No challenge exists until `issueChallenge`.
   */
     beginForGoal(input: {
+        readonly heldId?: string;
         readonly browserConversationId: string;
         readonly openCliSession: string;
         readonly contextId: string | null;
@@ -384,7 +467,14 @@ export interface BrowserEnrollmentStore {
     /**
   The live enrollment carrying this conversation's unsettled `/goal` request.
   */
-    pendingActivationFor(conversationKey: string, role: string): BrowserTabEnrollment | null;
+    pendingActivationFor(conversationKey: string, role: string): HeldGoalEnrollment | null;
+    /**
+  Hold a validated goal without assigning any browser page or issuing a challenge.
+  */
+    holdForGoal(activation: GoalEnrollmentRequest, now?: number): HeldGoalEnrollmentResult;
+    pinProofTarget(id: string, proofToken: string, target: BrowserEnrollmentProofTarget, now?: number): BrowserEnrollmentProofTarget | null;
+    expireIdentityActivations(now?: number): void;
+    listPendingIdentity(): readonly PendingIdentity[];
     /**
   Issue the single-use challenge for a candidate awaiting its turn end. The
   state is persisted before the caller types the challenge, so a restart never
@@ -470,9 +560,9 @@ export function createBrowserEnrollmentStore(directory: string, options: Browser
     const root = path.resolve(directory);
     const file = path.join(root, FILE_NAME);
 
-    function readLocked(): BrowserTabEnrollment[] {
+    function readStateLocked(): z.infer<typeof fileSchema> {
         const stat = lstatSync(file, { throwIfNoEntry: false });
-        if (!stat) return [];
+        if (!stat) return { version: 2, enrollments: [], pendingIdentity: [] };
         if (stat.size > MAX_FILE_BYTES) throw invalidStore("exceeds its size limit");
         let raw: string;
         try {
@@ -499,24 +589,34 @@ export function createBrowserEnrollmentStore(directory: string, options: Browser
         if (version === 2) {
             const current = fileSchema.safeParse(migrateHeldGoalRequests(parsed as Record<string, unknown>));
             if (!current.success) throw invalidStore("has an invalid version 2 record", current.error);
-            return current.data.enrollments;
+            return current.data;
         }
         if (version === 1) {
             const legacy = versionOneFileSchema.safeParse(parsed);
             if (!legacy.success) throw invalidStore("has an invalid version 1 record", legacy.error);
             const migrated = legacy.data.enrollments.map(migrateVersionOne);
-            return write(migrated);
+            return { version: 2, enrollments: write(migrated, []), pendingIdentity: [] };
         }
         throw invalidStore("has an unsupported schema version");
     }
 
-    function write(enrollments: readonly BrowserTabEnrollment[]): BrowserTabEnrollment[] {
+    function readLocked(): BrowserTabEnrollment[] {
+        return readStateLocked().enrollments;
+    }
+
+    function write(
+        enrollments: readonly BrowserTabEnrollment[],
+        pendingIdentity: readonly PendingIdentity[] = readStateLocked().pendingIdentity
+    ): BrowserTabEnrollment[] {
         // Revoked history is kept for diagnostics but bounded; live records win.
         const live = enrollments.filter((entry) => entry.status !== "revoked");
         const revoked = enrollments.filter((entry) => entry.status === "revoked");
-        const kept = [...revoked.slice(Math.max(0, revoked.length - (MAX_ENROLLMENTS - live.length))), ...live];
-        if (live.length > MAX_ENROLLMENTS) throw new Error("Too many enrolled browser tabs.");
-        const encoded = JSON.stringify(fileSchema.parse({ version: 2, enrollments: kept }));
+        const retained = revoked.filter((entry) => isRetainedFailure(entry.activation, Date.now()));
+        const optional = revoked.filter((entry) => !retained.includes(entry));
+        const capacity = MAX_ENROLLMENTS - live.length - retained.length;
+        if (capacity < 0) throw new Error("Browser enrollment history is full; retained failed requests cannot be evicted.");
+        const kept = [...optional.slice(Math.max(0, optional.length - capacity)), ...retained, ...live];
+        const encoded = JSON.stringify(fileSchema.parse({ version: 2, enrollments: kept, pendingIdentity }));
         if (Buffer.byteLength(encoded, "utf8") > MAX_FILE_BYTES) {
             throw new Error("The browser tab enrollment record is full.");
         }
@@ -526,6 +626,94 @@ export function createBrowserEnrollmentStore(directory: string, options: Browser
 
     return {
         list: () => withGoalStoreWriteLock(root, () => readLocked()),
+        assertRequestNotFailed(conversationKey, role, idempotencyKey, now = Date.now()) {
+            withGoalStoreWriteLock(root, () => {
+                const state = readStateLocked();
+                assertNotFailedRequest([...state.enrollments, ...state.pendingIdentity], conversationKey, role, idempotencyKey, now);
+            });
+        },
+        cancelPendingActivation(conversationKey, role, conversationIdentity, enrollmentId, expectedRevision, now = Date.now()) {
+            return withGoalStoreWriteLock(root, () => {
+                const state = readStateLocked();
+                const bound = state.enrollments.find((entry) => entry.id === enrollmentId);
+                const pending = state.pendingIdentity.find((entry) => entry.id === enrollmentId);
+                const activation = (bound ?? pending)?.activation;
+                if (
+                    !activation ||
+                    activation.conversationKey !== conversationKey ||
+                    activation.role !== role ||
+                    activation.conversationIdentity !== conversationIdentity ||
+                    activation.input.expectedRevision !== expectedRevision
+                ) {
+                    throw new Error("The pending enrollment identity or expected revision changed.");
+                }
+                if (activation.state === "failed") return "already_clear";
+                if (activation.state === "activated" || bound?.status === "verified") {
+                    throw new Error("The verified activation must reconcile before clearing its goal.");
+                }
+                const reason = "Cancelled by the requesting conversation.";
+                if (bound) {
+                    write(
+                        state.enrollments.map((entry) =>
+                            entry.id === bound.id ? revokedEnrollment(entry, reason, new Date(now).toISOString()) : entry
+                        )
+                    );
+                } else if (pending) {
+                    write(
+                        state.enrollments,
+                        state.pendingIdentity.map((entry) => (entry.id === pending.id ? failPendingIdentity(entry, reason, now) : entry))
+                    );
+                }
+                return "cleared";
+            });
+        },
+        listViews: () =>
+            withGoalStoreWriteLock(root, () => {
+                const state = readStateLocked();
+                return [...state.enrollments.map(toBrowserTabEnrollmentView), ...state.pendingIdentity.map(toPendingIdentityView)];
+            }),
+        readPendingProof(conversationKey, role, conversationIdentity, enrollmentId, now = Date.now()) {
+            return withGoalStoreWriteLock(root, () => {
+                const state = readStateLocked();
+                const pending = state.pendingIdentity.find(
+                    (entry) =>
+                        entry.id === enrollmentId &&
+                        entry.activation.conversationKey === conversationKey &&
+                        entry.activation.role === role &&
+                        entry.activation.conversationIdentity === conversationIdentity &&
+                        entry.activation.state === "awaiting_identity" &&
+                        Date.parse(entry.activation.expiresAt) > now
+                );
+                if (!pending) return null;
+                const proofToken = pending.proofToken ?? randomBytes(32).toString("hex");
+                if (!pending.proofToken) {
+                    write(
+                        state.enrollments,
+                        state.pendingIdentity.map((entry) => (entry.id === pending.id ? { ...entry, proofToken } : entry))
+                    );
+                }
+                return {
+                    enrollment: { id: pending.id, activation: pending.activation },
+                    reused: true,
+                    proofToken,
+                    ...(pending.proofTarget && { proofTarget: pending.proofTarget })
+                };
+            });
+        },
+        revokePendingIdentity(id, reason, now = Date.now()) {
+            return withGoalStoreWriteLock(root, () => {
+                const state = readStateLocked();
+                const entry = state.pendingIdentity.find((candidate) => candidate.id === id);
+                if (!entry) return null;
+                if (entry.activation.state === "failed") return toPendingIdentityView(entry);
+                const revoked = failPendingIdentity(entry, reason, now);
+                write(
+                    state.enrollments,
+                    state.pendingIdentity.map((candidate) => (candidate.id === id ? revoked : candidate))
+                );
+                return toPendingIdentityView(revoked);
+            });
+        },
 
         begin({ browserConversationId, openCliSession, contextId, pageId, now = Date.now() }) {
             const nowIso = new Date(now).toISOString();
@@ -552,7 +740,11 @@ export function createBrowserEnrollmentStore(directory: string, options: Browser
             });
             withGoalStoreWriteLock(root, () => {
                 const current = readLocked();
-                const blocking = current.find((entry) => entry.browserConversationId === browserConversationId && entry.inFlight !== null);
+                const blocking = current.find(
+                    (entry) =>
+                        entry.browserConversationId === browserConversationId &&
+                        (entry.inFlight !== null || (entry.status === "verified" && isActivationPending(entry.activation)))
+                );
                 if (blocking) {
                     throw new Error("This conversation's enrolled tab has an unsettled continuation; reconcile it first.");
                 }
@@ -574,7 +766,8 @@ export function createBrowserEnrollmentStore(directory: string, options: Browser
             if (!BROWSER_ENROLLMENT_CHALLENGE_PATTERN.test(challenge)) return null;
             const nowIso = new Date(now).toISOString();
             return withGoalStoreWriteLock(root, () => {
-                const current = readLocked();
+                const state = readStateLocked();
+                const current = state.enrollments;
                 const target = current.find(
                     (entry) => entry.status === "challenging" && entry.challengeDigest !== null && isDigestMatch(entry.challengeDigest, challenge)
                 );
@@ -602,7 +795,14 @@ export function createBrowserEnrollmentStore(directory: string, options: Browser
                 const { activation } = target;
                 const expectedKey = activation?.conversationKey ?? target.conversationKey;
                 const expectedRole = activation?.role ?? target.role;
-                if (expectedKey !== null && expectedRole !== null && (expectedKey !== conversationKey || expectedRole !== role)) {
+                const expectedIdentity = activation?.conversationIdentity ?? target.conversationIdentity;
+                if (
+                    expectedKey !== null &&
+                    expectedRole !== null &&
+                    (expectedKey !== conversationKey ||
+                        expectedRole !== role ||
+                        (expectedIdentity !== null && expectedIdentity !== conversationIdentity))
+                ) {
                     if (!isRecovery) {
                         write(current.map((entry) => (entry.id === target.id ? revokedEnrollment(entry, IDENTITY_MISMATCH_REASON, nowIso) : entry)));
                     }
@@ -612,11 +812,30 @@ export function createBrowserEnrollmentStore(directory: string, options: Browser
                     (entry) =>
                         entry.id !== target.id && entry.status === "verified" && entry.conversationKey === conversationKey && entry.role === role
                 );
-                if (replacement?.inFlight) {
+                if (replacement?.inFlight || (replacement && isActivationPending(replacement.activation))) {
                     throw new Error("This conversation's previously enrolled tab has an unsettled continuation.");
                 }
+                const held =
+                    isRecovery || target.activation
+                        ? undefined
+                        : state.pendingIdentity.find(
+                              (entry) =>
+                                  entry.activation.state === "awaiting_identity" &&
+                                  Date.parse(entry.activation.expiresAt) > now &&
+                                  entry.activation.conversationKey === conversationKey &&
+                                  entry.activation.role === role &&
+                                  entry.activation.conversationIdentity === conversationIdentity
+                          );
                 const verified: BrowserTabEnrollment = {
                     ...target,
+                    identityProven: true,
+                    ...(held && {
+                        activation: {
+                            ...held.activation,
+                            state: "challenge_submitted" as const,
+                            challengeSubmittedAt: target.createdAt
+                        }
+                    }),
                     status: "verified",
                     challengeDigest: null,
                     challengeExpiresAt: null,
@@ -639,7 +858,8 @@ export function createBrowserEnrollmentStore(directory: string, options: Browser
                         return entry.id === replacement?.id
                             ? revokedEnrollment(entry, "Replaced by a newly verified tab for this conversation.", nowIso)
                             : entry;
-                    })
+                    }),
+                    state.pendingIdentity.filter((entry) => entry.id !== held?.id)
                 );
                 try {
                     options.onVerified?.({
@@ -663,7 +883,7 @@ export function createBrowserEnrollmentStore(directory: string, options: Browser
             );
         },
 
-        beginForGoal({ browserConversationId, openCliSession, contextId, pageId, activation, now = Date.now() }) {
+        beginForGoal({ heldId, browserConversationId, openCliSession, contextId, pageId, activation, now = Date.now() }) {
             const nowIso = new Date(now).toISOString();
             const request = activationSchema.parse({
                 ...activation,
@@ -678,7 +898,8 @@ export function createBrowserEnrollmentStore(directory: string, options: Browser
                 throw new Error("The /goal request is too large to hold while its browser tab is enrolled.");
             }
             return withGoalStoreWriteLock(root, () => {
-                const current = readLocked();
+                const state = readStateLocked();
+                const current = state.enrollments;
                 const live = current.filter((entry) => entry.status !== "revoked");
                 const sameRequest = live.find(
                     (entry) =>
@@ -687,36 +908,64 @@ export function createBrowserEnrollmentStore(directory: string, options: Browser
                         entry.activation.role === request.role
                 );
                 if (sameRequest) {
-                    if (sameRequest.activation?.input.idempotencyKey !== request.input.idempotencyKey) {
+                    if (!isSameActivationRequest(sameRequest.activation, request)) {
                         throw new Error("A different /goal request from this conversation is already waiting for its browser tab enrollment.");
                     }
                     return { enrollment: sameRequest, reused: true };
                 }
+                const held = state.pendingIdentity.find((entry) => entry.id === heldId);
+                if (
+                    heldId !== undefined &&
+                    (!held ||
+                        held.activation.state !== "awaiting_identity" ||
+                        Date.parse(held.activation.expiresAt) <= now ||
+                        !isSameActivationRequest(held.activation, request) ||
+                        (held.proofTarget !== null && held.proofTarget.contextId !== contextId))
+                ) {
+                    throw new Error("The authenticated pending /goal request is no longer eligible for browser binding.");
+                }
+                assertNotFailedRequest(
+                    [...current, ...state.pendingIdentity],
+                    request.conversationKey,
+                    request.role,
+                    request.input.idempotencyKey,
+                    now
+                );
+                if (
+                    !held &&
+                    state.pendingIdentity.some(
+                        (entry) =>
+                            entry.activation.state === "awaiting_identity" &&
+                            entry.activation.conversationKey === request.conversationKey &&
+                            entry.activation.role === request.role
+                    )
+                ) {
+                    throw new Error("A pending /goal request must be bound using its exact identity.");
+                }
                 for (const entry of live) {
                     if (entry.browserConversationId !== browserConversationId) continue;
-                    if (entry.inFlight) throw new Error("The focused tab's conversation has an unsettled continuation; reconcile it first.");
+                    if (entry.inFlight) throw new Error("The browser conversation has an unsettled continuation; reconcile it first.");
                     if (entry.status === "verified" && (entry.conversationKey !== request.conversationKey || entry.role !== request.role)) {
                         throw new Error(
-                            "The focused Chrome tab is verified as a different ChatGPT conversation, so it cannot be this /goal request's tab. Focus the requesting conversation's tab and resubmit the /goal."
+                            "The browser conversation is verified as a different ChatGPT conversation, so it cannot be this /goal request's page."
                         );
                     }
                     if (isActivationPending(entry.activation)) {
-                        throw new Error(
-                            "The focused Chrome tab is already waiting to confirm another conversation's /goal. Wait for that enrollment to settle, then resubmit with this conversation's tab focused."
-                        );
+                        throw new Error("The browser conversation is already waiting to confirm another conversation's /goal.");
                     }
                 }
                 if (live.filter((entry) => isActivationPending(entry.activation)).length >= MAX_PENDING_ACTIVATIONS) {
                     throw new Error("Too many /goal requests are waiting for browser tab enrollment; retry after they settle.");
                 }
                 const enrollment = enrollmentSchema.parse({
-                    id: randomUUID(),
+                    id: held?.id ?? randomUUID(),
                     browserConversationId,
                     openCliSession,
                     contextId,
                     pageId,
                     status: "challenging",
-                    createdAt: nowIso,
+                    createdAt: held?.activation.requestedAt ?? nowIso,
+                    identityProven: true,
                     challengeDigest: null,
                     challengeExpiresAt: null,
                     conversationKey: null,
@@ -728,31 +977,166 @@ export function createBrowserEnrollmentStore(directory: string, options: Browser
                     lastContinuedTurnKey: null,
                     inFlight: null,
                     observation: null,
-                    activation: request
+                    activation: held ? { ...held.activation, state: "awaiting_turn_end" } : request
                 });
-                // An unverified operator challenge for the same conversation is superseded.
-                write([
-                    ...current.map((entry) =>
-                        entry.browserConversationId === browserConversationId && entry.status === "challenging"
-                            ? revokedEnrollment(entry, "Replaced by a /goal enrollment of this conversation.", nowIso)
-                            : entry
-                    ),
-                    enrollment
-                ]);
+                // Consume the exact held request atomically with the proven page binding.
+                write(
+                    [
+                        ...current.map((entry) =>
+                            entry.browserConversationId === browserConversationId && entry.status === "challenging"
+                                ? revokedEnrollment(entry, "Replaced by a /goal enrollment of this conversation.", nowIso)
+                                : entry
+                        ),
+                        enrollment
+                    ],
+                    state.pendingIdentity.filter((entry) => entry.id !== heldId)
+                );
                 return { enrollment, reused: false };
             });
         },
 
-        pendingActivationFor(conversationKey, role) {
-            return (
-                withGoalStoreWriteLock(root, () => readLocked()).find(
-                    (entry) =>
-                        entry.status !== "revoked" &&
-                        isActivationPending(entry.activation) &&
-                        entry.activation.conversationKey === conversationKey &&
-                        entry.activation.role === role
-                ) ?? null
+        holdForGoal(activation, now = Date.now()) {
+            const requestedAt = new Date(now).toISOString();
+            const request = activationSchema.parse({
+                ...activation,
+                requestedAt,
+                expiresAt: new Date(now + GOAL_ENROLLMENT_ACTIVATION_TTL_MS).toISOString(),
+                state: "awaiting_identity",
+                challengeSubmittedAt: null,
+                settledAt: null,
+                outcome: null
+            });
+            if (Buffer.byteLength(JSON.stringify(request), "utf8") > MAX_ACTIVATION_BYTES) {
+                throw new Error("The /goal request is too large to hold while awaiting browser identity.");
+            }
+            return withGoalStoreWriteLock(root, () => {
+                const current = readStateLocked();
+                const pendingHistory = current.pendingIdentity.map((entry) =>
+                    entry.activation.state === "awaiting_identity" && Date.parse(entry.activation.expiresAt) <= now
+                        ? failPendingIdentity(entry, "Authenticated browser identity could not be established before the enrollment deadline.", now)
+                        : entry
+                );
+                assertNotFailedRequest(
+                    [...current.enrollments, ...pendingHistory],
+                    request.conversationKey,
+                    request.role,
+                    request.input.idempotencyKey,
+                    now
+                );
+                const isSameScope = (entry: HeldGoalEnrollment) =>
+                    entry.activation?.conversationKey === request.conversationKey && entry.activation.role === request.role;
+                const bound = current.enrollments.find(
+                    (entry) => entry.status !== "revoked" && isActivationPending(entry.activation) && isSameScope(entry)
+                );
+                const pending = current.pendingIdentity.find(
+                    (entry) => isSameScope(entry) && entry.activation.state === "awaiting_identity" && Date.parse(entry.activation.expiresAt) > now
+                );
+                const existing = bound ?? pending;
+                if (existing) {
+                    if (!isSameActivationRequest(existing.activation, request)) {
+                        throw new Error("A different /goal request is already pending for this conversation.");
+                    }
+                    if (pending && !bound) {
+                        const proofToken = pending.proofToken ?? randomBytes(32).toString("hex");
+                        if (!pending.proofToken) {
+                            write(
+                                current.enrollments,
+                                current.pendingIdentity.map((entry) => (entry.id === pending.id ? { ...entry, proofToken } : entry))
+                            );
+                        }
+                        return {
+                            enrollment: { id: pending.id, activation: pending.activation },
+                            reused: true,
+                            proofToken,
+                            ...(pending.proofTarget && { proofTarget: pending.proofTarget })
+                        };
+                    }
+                    return { enrollment: existing, reused: true };
+                }
+                const active = current.pendingIdentity.filter(
+                    (entry) => entry.activation.state === "awaiting_identity" && Date.parse(entry.activation.expiresAt) > now
+                );
+                if (
+                    active.length +
+                        current.enrollments.filter((entry) => entry.status !== "revoked" && isActivationPending(entry.activation)).length >=
+                    MAX_PENDING_ACTIVATIONS
+                ) {
+                    throw new Error("Too many /goal requests are waiting for browser identity.");
+                }
+                const proofToken = randomBytes(32).toString("hex");
+                const enrollment: PendingIdentity = { id: randomUUID(), activation: request, proofToken, proofTarget: null };
+                const retained = pendingHistory.filter((entry) => isRetainedFailure(entry.activation, now));
+                const capacity = MAX_ENROLLMENTS - active.length - retained.length - 1;
+                if (capacity < 0) throw new Error("Browser enrollment history is full; retained failed requests cannot be evicted.");
+                const optional = pendingHistory.filter((entry) => entry.activation.state === "failed" && !retained.includes(entry));
+                write(current.enrollments, [...optional.slice(Math.max(0, optional.length - capacity)), ...retained, ...active, enrollment]);
+                return { enrollment: { id: enrollment.id, activation: request }, reused: false, proofToken };
+            });
+        },
+
+        listPendingIdentity() {
+            return withGoalStoreWriteLock(root, () =>
+                readStateLocked().pendingIdentity.filter((entry) => entry.activation.state === "awaiting_identity")
             );
+        },
+
+        pinProofTarget(id, proofToken, target, now = Date.now()) {
+            const parsed = proofTargetSchema.parse(target);
+            return withGoalStoreWriteLock(root, () => {
+                const state = readStateLocked();
+                const pending = state.pendingIdentity.find((entry) => entry.id === id);
+                if (
+                    !pending ||
+                    pending.activation.state !== "awaiting_identity" ||
+                    Date.parse(pending.activation.expiresAt) <= now ||
+                    pending.proofToken !== proofToken
+                )
+                    return null;
+                if (pending.proofTarget) {
+                    return pending.proofTarget.contextId === parsed.contextId && pending.proofTarget.extensionId === parsed.extensionId
+                        ? pending.proofTarget
+                        : null;
+                }
+                write(
+                    state.enrollments,
+                    state.pendingIdentity.map((entry) => (entry.id === id ? { ...entry, proofTarget: parsed } : entry))
+                );
+                return parsed;
+            });
+        },
+
+        expireIdentityActivations(now = Date.now()) {
+            withGoalStoreWriteLock(root, () => {
+                const current = readStateLocked();
+                const pendingIdentity = current.pendingIdentity.map((entry): PendingIdentity => {
+                    if (entry.activation.state !== "awaiting_identity" || Date.parse(entry.activation.expiresAt) > now) return entry;
+                    return failPendingIdentity(entry, "Authenticated browser identity could not be established before the enrollment deadline.", now);
+                });
+                if (pendingIdentity.some((entry, index) => entry !== current.pendingIdentity[index])) {
+                    write(current.enrollments, pendingIdentity);
+                }
+            });
+        },
+
+        pendingActivationFor(conversationKey, role) {
+            return withGoalStoreWriteLock(root, () => {
+                const current = readStateLocked();
+                return (
+                    current.enrollments.find(
+                        (entry) =>
+                            entry.status !== "revoked" &&
+                            isActivationPending(entry.activation) &&
+                            entry.activation.conversationKey === conversationKey &&
+                            entry.activation.role === role
+                    ) ??
+                    (() => {
+                        const entry = current.pendingIdentity.findLast(
+                            (candidate) => candidate.activation.conversationKey === conversationKey && candidate.activation.role === role
+                        );
+                        return entry ? { id: entry.id, activation: entry.activation } : null;
+                    })()
+                );
+            });
         },
 
         issueChallenge(id, now = Date.now()) {
@@ -760,7 +1144,13 @@ export function createBrowserEnrollmentStore(directory: string, options: Browser
             return withGoalStoreWriteLock(root, () => {
                 const current = readLocked();
                 const entry = current.find((candidate) => candidate.id === id);
-                if (entry?.status !== "challenging" || entry.activation?.state !== "awaiting_turn_end") return null;
+                if (
+                    entry?.status !== "challenging" ||
+                    entry.activation?.state !== "awaiting_turn_end" ||
+                    !entry.identityProven ||
+                    Date.parse(entry.activation.expiresAt) <= now
+                )
+                    return null;
                 const challenge = randomBytes(24).toString("base64url");
                 const issued: LiveBrowserTabEnrollment = {
                     ...entry,
@@ -878,8 +1268,8 @@ export function createBrowserEnrollmentStore(directory: string, options: Browser
                 const current = readLocked();
                 const entry = current.find((candidate) => candidate.id === id);
                 if (!entry) return null;
-                if (entry.inFlight) {
-                    throw new Error("The enrolled tab has an unsettled continuation; reconcile the goal before revoking it.");
+                if (entry.inFlight || (entry.status === "verified" && isActivationPending(entry.activation))) {
+                    throw new Error("The enrolled tab has an unsettled continuation or verified activation; reconcile the goal before revoking it.");
                 }
                 const updated = revokedEnrollment(entry, reason, nowIso);
                 write(current.map((candidate) => (candidate.id === id ? updated : candidate)));
@@ -894,6 +1284,41 @@ The operator view of an enrollment: no raw conversation identity, challenge
 digest or settlement token ever leaves the gateway's private directory.
 */
 export type BrowserTabEnrollmentView = ChatgptGoalBrowserTabView;
+
+function failPendingIdentity(entry: PendingIdentity, reason: string, now: number): PendingIdentity {
+    return {
+        ...entry,
+        proofToken: null,
+        proofTarget: null,
+        activation: { ...entry.activation, state: "failed", settledAt: new Date(now).toISOString(), outcome: reason.slice(0, 240) }
+    };
+}
+
+function toPendingIdentityView(entry: PendingIdentity): BrowserTabEnrollmentView {
+    const activation = entry.activation;
+    return {
+        enrollmentId: entry.id,
+        status: activation.state === "failed" ? "revoked" : "pending_identity",
+        browserConversationId: null,
+        conversationKey: activation.conversationKey,
+        role: activation.role,
+        createdAt: activation.requestedAt,
+        verifiedAt: null,
+        revokedAt: activation.settledAt,
+        revokedReason: activation.outcome,
+        inFlightDispatchId: null,
+        lastDecision: null,
+        origin: "goal_request",
+        activation: {
+            state: activation.state,
+            requestedAt: activation.requestedAt,
+            expiresAt: activation.expiresAt,
+            settledAt: activation.settledAt,
+            outcome: activation.outcome
+        },
+        recovery: null
+    };
+}
 
 export function toBrowserTabEnrollmentView(entry: BrowserTabEnrollment): BrowserTabEnrollmentView {
     return {

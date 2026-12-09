@@ -838,7 +838,7 @@ test("only the conversation that received an enrollment challenge verifies its b
                 return recoveryObservation ?? assert.fail("unexpected browser observation");
             },
             send: async () => assert.fail("unexpected submission"),
-            bindFocusedTab: async () => assert.fail("unexpected bind"),
+
             unbind: async () => assert.fail("unexpected unbind")
         },
         tools: ["get_goal", "set_goal", "request_goal_continuation"],

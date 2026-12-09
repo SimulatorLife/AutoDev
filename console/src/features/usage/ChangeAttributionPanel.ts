@@ -199,7 +199,7 @@ function buildEvidenceColumns(
                             href: lineageHref(range, customRange, "taskId", item.taskId),
                             className: ACTION_LINK_CLASS
                         },
-                        `Task ${item.taskId.slice(0, 10)}`
+                        `Task ${item.taskId}`
                     );
                 }
                 if (item.sessionId) {
@@ -209,7 +209,7 @@ function buildEvidenceColumns(
                             href: lineageHref(range, customRange, "sessionId", item.sessionId),
                             className: ACTION_LINK_CLASS
                         },
-                        item.sessionId.length > 18 ? `${item.sessionId.slice(0, 18)}…` : item.sessionId
+                        item.sessionId
                     );
                 }
                 return React.createElement("span", { className: MUTED_META_CLASS }, NOT_OBSERVED_LABEL);

@@ -23,6 +23,7 @@ function createHostFixture() {
     const script = /<script>([\s\S]*?)<\/script>/u.exec(GOAL_UI_HTML)?.[1];
     assert.ok(script);
     const messages: Message[] = [];
+    const extensionMessages: Array<{ extensionId: string; message: Message }> = [];
     const elementText = (id: string) => new RegExp(`id="${id}"[^>]*>([^<]*)<`, "u").exec(GOAL_UI_HTML)?.[1] ?? "";
     const heading = { textContent: elementText("heading") };
     const summary = { textContent: elementText("summary") };
@@ -31,6 +32,7 @@ function createHostFixture() {
     let messageHandler: ((event: { source: unknown; data: Message }) => void) | undefined;
     const button = {
         disabled: true,
+        hidden: false,
         textContent: elementText("send"),
         addEventListener(name: string, handler: (event: { isTrusted: boolean }) => void) {
             assert.equal(name, "click");
@@ -44,15 +46,23 @@ function createHostFixture() {
         }
     };
     const window = {
+        chrome: {
+            runtime: {
+                sendMessage(extensionId: string, message: Message, callback: (receipt: Message) => void) {
+                    extensionMessages.push({ extensionId, message: structuredClone(message) });
+                    callback({ accepted: true });
+                }
+            }
+        },
         addEventListener(name: string, handler: (event: { source: unknown; data: Message }) => void) {
-            assert.equal(name, "message");
-            messageHandler = handler;
+            if (name === "message") messageHandler = handler;
+            else assert.ok(["openai:set_globals", "pagehide"].includes(name));
         }
     };
     runInNewContext(script, {
         parent,
         window,
-        Date: { now: () => now },
+        Date: { now: () => now, parse: Date.parse },
         setTimeout(callback: () => void, delay: number) {
             const id = ++timerId;
             timers.set(id, { at: now + delay, callback });
@@ -76,6 +86,7 @@ function createHostFixture() {
         button,
         status,
         messages,
+        extensionMessages,
         advance(ms: number, shouldRunTimers = true) {
             now += ms;
             if (!shouldRunTimers) return;
@@ -101,6 +112,66 @@ const renderReady = {
     method: "ui/notifications/tool-result",
     params: { structuredContent: { probeReady: true } }
 };
+
+test("pending goal sends only its private matching proof to the pinned browser extension; teardown stops retries", () => {
+    const host = createHostFixture();
+    host.receive(initialized);
+    const expiresAt = new Date(60_000).toISOString();
+    const enrollmentId = "a1c355b2-e13b-4f35-9de0-ac7c521a12ac";
+    const token = "f".repeat(64);
+    const extensionId = "a".repeat(32);
+    const structuredContent = { status: "enrollment_pending", enrollment: { state: "awaiting_identity", enrollmentId, expiresAt } };
+    const proof = { enrollmentId, token, extensionId, expiresAt };
+    const notify = (meta: unknown, source?: unknown) =>
+        host.receive(
+            {
+                method: "ui/notifications/tool-result",
+                params: { structuredContent, _meta: meta }
+            },
+            source
+        );
+    notify({ autodevEnrollmentProof: proof }, {});
+    notify({ autodevEnrollmentProof: { ...proof, enrollmentId: "other" } });
+    assert.equal(host.extensionMessages.length, 0);
+    notify({ autodevEnrollmentProof: proof });
+    assert.deepEqual(host.extensionMessages, [{ extensionId, message: { type: "autodev-enrollment-proof-v1", token, expiresAt } }]);
+    assert.equal(host.button.hidden, true);
+    host.click();
+    host.advance(5000);
+    assert.equal(host.extensionMessages.length, 2);
+    assert.equal(host.messages.filter((message) => message.method === "ui/message" || message.method === "tools/call").length, 0);
+    assert.equal(JSON.stringify(host.messages).includes(token), false);
+    host.receive({ method: "ui/resource-teardown", id: 42 });
+    host.advance(60_000);
+    notify({ autodevEnrollmentProof: proof });
+    assert.equal(host.extensionMessages.length, 2);
+});
+
+test("pending enrollment widget recovers private proof after the bridge reconnects without another goal request", () => {
+    const host = createHostFixture();
+    host.receive({ id: 1, result: { protocolVersion: "2026-01-26", hostCapabilities: { serverTools: {} } } });
+    const enrollmentId = "a1c355b2-e13b-4f35-9de0-ac7c521a12ac";
+    const expiresAt = new Date(60_000).toISOString();
+    const enrollment = { state: "awaiting_identity", enrollmentId, expiresAt };
+    const proof = { enrollmentId, expiresAt, token: "e".repeat(64), extensionId: "a".repeat(32) };
+    host.receive({ method: "ui/notifications/tool-result", params: { structuredContent: { status: "enrollment_pending", enrollment } } });
+    assert.equal(host.extensionMessages.length, 0);
+    host.advance(10_000);
+    assert.deepEqual(host.messages.at(-1)?.params, { name: "get_goal", arguments: { enrollmentProofFor: enrollmentId } });
+    const id = host.messages.at(-1)?.id;
+    const reply = { id, result: { structuredContent: { status: "unbound", enrollment }, _meta: { autodevEnrollmentProof: proof } } };
+    host.receive({ ...reply, id: 99 });
+    assert.equal(host.extensionMessages.length, 0);
+    host.receive(reply);
+    assert.equal(host.extensionMessages.length, 1);
+    assert.equal(
+        host.messages.some((message) => message.method === "ui/message"),
+        false
+    );
+    host.receive({ method: "ui/resource-teardown", id: 42 });
+    host.advance(60_000);
+    assert.equal(host.extensionMessages.length, 1);
+});
 
 test("goal probe sends exactly one harmless host request after a trusted click", () => {
     const host = createHostFixture();

@@ -12,6 +12,7 @@ import { browserEnrollmentPrompt, createBrowserContinuationCoordinator, requestG
 import {
     BROWSER_ENROLLMENT_CHALLENGE_TTL_MS,
     BrowserEnrollmentIdentityMismatchError,
+    browserEnrollmentProofDigest,
     type BrowserEnrollmentStore,
     createBrowserEnrollmentStore,
     GOAL_ENROLLMENT_ACTIVATION_TTL_MS,
@@ -26,7 +27,7 @@ import {
     type ChatgptTurnState,
     isChatgptTurnInProgress
 } from "../src/mcp/chatgpt-browser-turns.ts";
-import { CONTINUATION_PROMPT_PREFIX } from "../src/mcp/chatgpt-goals.ts";
+import { chatgptGoalSetInputSchema, CONTINUATION_PROMPT_PREFIX } from "../src/mcp/chatgpt-goals.ts";
 import { createGatewayAdmission, ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
 import { activateEnrolledGoal, createWorkspaceControlServer, type WorkspaceControl } from "../src/mcp/workspace-control.ts";
 
@@ -100,7 +101,28 @@ function fakeBrowser() {
         if (!tab) throw new Error("No such bound tab");
         return tab;
     };
-    const driver: ChatgptBrowserTabDriver = {
+    const proofs = new Map<string, string>();
+    const proofTarget = { contextId: "fixture-profile", extensionId: "a".repeat(32) };
+    const driver: ChatgptBrowserTabDriver & {
+        receiveProof(token: string, conversationId: string): void;
+    } = {
+        receiveProof(token, conversationId) {
+            proofs.set(browserEnrollmentProofDigest(token), conversationId);
+        },
+        async enrollmentProofTarget() {
+            return proofTarget;
+        },
+        async bindEnrollmentProof(openCliSession, digest, target) {
+            if (target.contextId !== proofTarget.contextId || target.extensionId !== proofTarget.extensionId) return null;
+            // Represents a browser-attested proof receipt, not a focus heuristic.
+            const id = proofs.get(digest);
+            const candidates = [...tabs].filter(([, tab]) => !tab.closed && tab.state.conversationId === id);
+            if (!id || candidates.length !== 1) return null;
+            const [name] = candidates[0]!;
+            sessions.set(openCliSession, name);
+            browser.binds += 1;
+            return { browserConversationId: id, openCliSession, contextId: proofTarget.contextId, pageId: `PAGE-${name}` };
+        },
         async observe(target) {
             const tab = tabFor(target.openCliSession);
             return tab.closed ? CHATGPT_TAB_GONE : tab.state;
@@ -113,13 +135,7 @@ function fakeBrowser() {
             tab.sent.push(text);
             return true;
         },
-        async bindFocusedTab(openCliSession) {
-            browser.binds += 1;
-            const tab = tabs.get(browser.focused);
-            if (!tab) throw new Error("No debuggable tab found in the current window");
-            sessions.set(openCliSession, browser.focused);
-            return { url: `https://chatgpt.com/c/${tab.state.conversationId ?? ""}`, pageId: `PAGE-${browser.focused}` };
-        },
+
         async unbind({ openCliSession }) {
             browser.unbinds += 1;
             sessions.delete(openCliSession);
@@ -222,7 +238,7 @@ test("a /goal enrollment holds its request until the requesting conversation pre
     assert.equal(store.verifiedFor(B, ROLE), null);
 
     // The requesting conversation verifies; the activation settles exactly once.
-    const second = beginCandidate(store, BROWSER_A, A, T0 + 3000);
+    const second = beginCandidate(store, BROWSER_A, A, T0 + 3000, "explicit-new-request");
     const challenge = store.issueChallenge(second.enrollment.id, T0 + 3000)!.challenge;
     const verified = store.confirm(challenge, { conversationKey: A, role: ROLE, conversationIdentity: `raw-${A}`, now: T0 + 4000 });
     assert.equal(verified?.status, "verified");
@@ -236,6 +252,35 @@ test("a /goal enrollment holds its request until the requesting conversation pre
 
     // A tab already proven to be A can never become B's candidate.
     assert.throws(() => beginCandidate(store, BROWSER_A, B, T0 + 6000), /verified as a different ChatGPT conversation/u);
+});
+
+test("explicitly verified enrollment atomically adopts only the exact pending authenticated request", () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-enroll-adopt-"));
+    const store = createBrowserEnrollmentStore(root.path);
+    store.holdForGoal(activationFor(A), T0);
+    store.holdForGoal(activationFor(B), T0);
+    const { challenge } = store.begin({
+        browserConversationId: BROWSER_A,
+        openCliSession: "autodev-goal-0000000000aa",
+        contextId: "profile-a",
+        pageId: "PAGE-A",
+        now: T0 + 100
+    });
+    const verified = store.confirm(challenge, {
+        conversationKey: A,
+        role: ROLE,
+        conversationIdentity: `raw-${A}`,
+        now: T0 + 200
+    });
+    assert.equal(verified?.activation?.state, "challenge_submitted");
+    assert.deepEqual(verified?.activation?.input, chatgptGoalSetInputSchema.parse(goalInput(A)));
+    assert.equal(verified?.activation?.expiresAt, new Date(T0 + GOAL_ENROLLMENT_ACTIVATION_TTL_MS).toISOString());
+    assert.deepEqual(
+        store.listPendingIdentity().map((entry) => entry.activation.conversationKey),
+        [B]
+    );
+    assert.equal(store.confirm(challenge, { conversationKey: A, role: ROLE, conversationIdentity: `raw-${A}`, now: T0 + 300 }), null);
+    assert.equal(createBrowserEnrollmentStore(root.path).verifiedFor(A, ROLE)?.activation?.input.idempotencyKey, goalInput(A).idempotencyKey);
 });
 
 test("expired, withdrawn and revoked goal challenges fail closed", () => {
@@ -289,6 +334,108 @@ test("existing version-two enrollments without goal requests are preserved", () 
     assert.equal(toBrowserTabEnrollmentView(verified!).origin, "operator");
 });
 
+test("private proof is durable, profile-pinned, replay-safe, and removed at expiry", () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-proof-pin-"));
+    const store = createBrowserEnrollmentStore(root.path);
+    const { enrollment, proofToken } = store.holdForGoal(activationFor(A), T0);
+    assert.ok(proofToken);
+    const target = { contextId: "profile-a", extensionId: "a".repeat(32) };
+    assert.equal(store.pinProofTarget(enrollment.id, "0".repeat(64), target, T0 + 1), null);
+    assert.deepEqual(store.pinProofTarget(enrollment.id, proofToken, target, T0 + 2), target);
+    const reopened = createBrowserEnrollmentStore(root.path);
+    const replay = reopened.holdForGoal(activationFor(A), T0 + 3);
+    assert.equal(replay.proofToken, proofToken);
+    assert.deepEqual(replay.proofTarget, target);
+    assert.equal(replay.enrollment.activation?.expiresAt, enrollment.activation?.expiresAt);
+    assert.equal(reopened.pinProofTarget(enrollment.id, proofToken, { ...target, contextId: "foreign-profile" }, T0 + 4), null);
+    assert.throws(
+        () => reopened.holdForGoal({ ...activationFor(A), input: { ...goalInput(A), title: "changed" } }, T0 + 5),
+        /different \/goal request/u
+    );
+    assert.throws(
+        () =>
+            reopened.beginForGoal({
+                heldId: enrollment.id,
+                activation: activationFor(A),
+                browserConversationId: BROWSER_A,
+                openCliSession: "autodev-goal-0000000000aa",
+                contextId: "foreign-profile",
+                pageId: "P",
+                now: T0 + 6
+            }),
+        /no longer eligible/u
+    );
+    reopened.expireIdentityActivations(T0 + GOAL_ENROLLMENT_ACTIVATION_TTL_MS);
+    assert.equal(reopened.pinProofTarget(enrollment.id, proofToken, target, T0 + GOAL_ENROLLMENT_ACTIVATION_TTL_MS), null);
+    assert.equal(reopened.pendingActivationFor(A, ROLE)?.activation?.state, "failed");
+    assert.equal(readFileSync(path.join(root.path, "browser-tabs.json"), "utf8").includes(proofToken), false);
+});
+
+test("pending enrollment operator view and revocation never expose private proof or invent browser identity", () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-proof-revoke-"));
+    const store = createBrowserEnrollmentStore(root.path);
+    const held = store.holdForGoal(activationFor(A), T0);
+    const token = held.proofToken!;
+    const target = { contextId: "profile-a", extensionId: "a".repeat(32) };
+    assert.equal(store.readPendingProof(B, ROLE, `raw-${B}`, held.enrollment.id, T0 + 1), null);
+    assert.equal(store.readPendingProof(A, ROLE, "foreign-identity", held.enrollment.id, T0 + 1), null);
+    assert.equal(store.readPendingProof(A, ROLE, `raw-${A}`, held.enrollment.id, T0 + 1)?.proofToken, token);
+    assert.equal(store.listViews()[0]?.status, "pending_identity");
+    assert.equal(store.listViews()[0]?.browserConversationId, null);
+    assert.equal(JSON.stringify(store.listViews()).includes(token), false);
+    assert.equal(JSON.stringify(store.pendingActivationFor(A, ROLE)).includes(token), false);
+    assert.equal(store.revokePendingIdentity(held.enrollment.id, "Operator cancelled pending enrollment", T0 + 2)?.status, "revoked");
+    const reopened = createBrowserEnrollmentStore(root.path);
+    assert.equal(reopened.readPendingProof(A, ROLE, `raw-${A}`, held.enrollment.id, T0 + 3), null);
+    assert.equal(reopened.pinProofTarget(held.enrollment.id, token, target, T0 + 4), null);
+    assert.throws(
+        () =>
+            reopened.beginForGoal({
+                heldId: held.enrollment.id,
+                activation: activationFor(A),
+                browserConversationId: BROWSER_A,
+                openCliSession: "autodev-goal-0000000000aa",
+                contextId: target.contextId,
+                pageId: "PAGE-A",
+                now: T0 + 5
+            }),
+        /no longer eligible/u
+    );
+    assert.equal(reopened.listViews()[0]?.activation?.state, "failed");
+    assert.equal(readFileSync(path.join(root.path, "browser-tabs.json"), "utf8").includes(token), false);
+});
+
+test("cancelled pending request cannot replay after restart or after a newer explicit request", () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-replay-"));
+    const store = createBrowserEnrollmentStore(root.path);
+    const held = store.holdForGoal(activationFor(A), T0);
+    store.revokePendingIdentity(held.enrollment.id, "Operator cancelled", T0 + 1);
+    const reopened = createBrowserEnrollmentStore(root.path);
+    assert.throws(() => reopened.holdForGoal(activationFor(A), T0 + 2), /already cancelled or failed/u);
+    const newer = reopened.holdForGoal(activationFor(A, "new-request"), T0 + 3);
+    assert.notEqual(newer.enrollment.id, held.enrollment.id);
+    assert.equal(reopened.pendingActivationFor(A, ROLE)?.id, newer.enrollment.id);
+    assert.throws(() => reopened.assertRequestNotFailed(A, ROLE, goalInput(A).idempotencyKey, T0 + 4), /already cancelled or failed/u);
+    assert.throws(() => reopened.holdForGoal(activationFor(A), T0 + 4), /already cancelled or failed/u);
+});
+
+test("revoked bound activation rejects replay and verified unsettled activation cannot be revoked", () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-bound-fence-"));
+    const store = createBrowserEnrollmentStore(root.path);
+    const { enrollment } = beginCandidate(store, BROWSER_A, A);
+    const issued = store.issueChallenge(enrollment.id, T0 + 1)!;
+    store.revoke(enrollment.id, "Operator cancelled", T0 + 2);
+    assert.equal(store.confirm(issued.challenge, { conversationKey: A, role: ROLE, conversationIdentity: `raw-${A}`, now: T0 + 3 }), null);
+    assert.throws(() => store.holdForGoal(activationFor(A), T0 + 4), /already cancelled or failed/u);
+    const next = beginCandidate(store, BROWSER_A, A, T0 + 5, "new-request");
+    const challenge = store.issueChallenge(next.enrollment.id, T0 + 6)!;
+    const verified = store.confirm(challenge.challenge, { conversationKey: A, role: ROLE, conversationIdentity: `raw-${A}`, now: T0 + 7 });
+    assert.ok(verified);
+    assert.throws(() => store.revoke(verified.id, "Operator cancelled", T0 + 8), /verified activation/u);
+    store.settleActivation(verified.id, { state: "activated", reason: "Registered", now: T0 + 9 });
+    assert.equal(store.revoke(verified.id, "Operator cancelled", T0 + 10)?.status, "revoked");
+});
+
 test("a held /goal request that named required checks migrates them into acceptance criteria", () => {
     using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-enroll-migrate-"));
     const store = createBrowserEnrollmentStore(root.path);
@@ -306,45 +453,21 @@ test("a held /goal request that named required checks migrates them into accepta
     assert.equal(Object.hasOwn(held?.activation?.input ?? {}, "requiredChecks"), false);
 });
 
-test("the /goal candidate is the focused tab only while it is running a turn", async () => {
+test("unresolved authenticated requests persist without binding or messaging the foreground tab", async () => {
     using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-enroll-candidate-"));
     const enrollments = createBrowserEnrollmentStore(root.path);
-    const { browser, driver, addTab } = fakeBrowser();
-    const sleep = async () => {};
-
-    addTab("idle", turnState());
-    browser.focused = "idle";
-    await assert.rejects(requestGoalTabEnrollment({ enrollments, driver, sleep }, activationFor(A)), /not a ChatGPT conversation that is running/u);
-    assert.equal(browser.unbinds, 1, "a refused candidate is unbound");
-    assert.equal(enrollments.list().length, 0);
-
-    addTab("elsewhere", { ...midTurn(BROWSER_A), host: "example.com" });
-    browser.focused = "elsewhere";
-    await assert.rejects(requestGoalTabEnrollment({ enrollments, driver, sleep }, activationFor(A)));
-
-    // A brand-new conversation receives its saved URL shortly after the prompt.
-    const fresh = addTab("new", midTurn(null));
-    browser.focused = "new";
-    let polls = 0;
-    const held = await requestGoalTabEnrollment(
-        {
-            enrollments,
-            driver,
-            sleep: async () => {
-                polls += 1;
-                if (polls === 2) fresh.state = midTurn(BROWSER_A);
-            }
-        },
-        activationFor(A)
-    );
+    const { browser, addTab } = fakeBrowser();
+    const foreign = addTab("foreign", midTurn(BROWSER_B));
+    browser.focused = "foreign";
+    const held = await requestGoalTabEnrollment({ enrollments }, activationFor(A));
     assert.equal(held.reused, false);
-    assert.equal(held.enrollment.browserConversationId, BROWSER_A);
-    assert.equal(held.enrollment.pageId, "PAGE-new");
-
-    // Retrying the same request does not bind again.
-    const binds = browser.binds;
-    assert.equal((await requestGoalTabEnrollment({ enrollments, driver, sleep }, activationFor(A))).reused, true);
-    assert.equal(browser.binds, binds);
+    assert.equal(held.enrollment.activation?.state, "awaiting_identity");
+    assert.equal(browser.binds, 0);
+    assert.equal(enrollments.list().length, 0);
+    const reopened = createBrowserEnrollmentStore(root.path);
+    assert.equal(reopened.pendingActivationFor(A, ROLE)?.id, held.enrollment.id);
+    assert.equal((await requestGoalTabEnrollment({ enrollments: reopened }, activationFor(A))).reused, true);
+    assert.deepEqual(foreign.sent, []);
 });
 
 function gatewayFixture(directory: string) {
@@ -366,18 +489,23 @@ function gatewayFixture(directory: string) {
     return { control: control as WorkspaceControl & { browserTabs: BrowserEnrollmentStore }, projectA, projectB };
 }
 
-async function gatewayHarness(control: WorkspaceControl & { browserTabs: BrowserEnrollmentStore }, driver: ChatgptBrowserTabDriver) {
+async function gatewayHarness(
+    control: WorkspaceControl & { browserTabs: BrowserEnrollmentStore },
+    driver: ReturnType<typeof fakeBrowser>["driver"],
+    shouldAutoProof = true
+) {
     // The store's own confirmations use the wall clock.
     const clock = { now: Date.now() };
     let conversation = A;
     const server = createWorkspaceControlServer({
         role: ROLE,
         control,
-        tools: ["get_goal", "set_goal", "request_goal_continuation"],
+        tools: ["get_goal", "set_goal", "clear_goal", "request_goal_continuation"],
         conversationKey: () => conversation,
         conversationIdentity: () => `raw-${conversation}`,
+        browserDriver: driver,
         changeWorkspace: async () => assert.fail("unexpected switch"),
-        requestGoalEnrollment: (request) => requestGoalTabEnrollment({ enrollments: control.browserTabs, driver, sleep: async () => {} }, request)
+        requestGoalEnrollment: (request) => requestGoalTabEnrollment({ enrollments: control.browserTabs, driver }, request)
     });
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
     const client = new Client({ name: "goal-enrollment-test", version: "1" });
@@ -389,6 +517,7 @@ async function gatewayHarness(control: WorkspaceControl & { browserTabs: Browser
             goals: control.goals,
             enrollments: control.browserTabs,
             driver,
+
             resolveScope: (key, role) => {
                 const binding = control.get(key, role);
                 return binding && { conversationKey: key, role, ...binding };
@@ -405,7 +534,15 @@ async function gatewayHarness(control: WorkspaceControl & { browserTabs: Browser
         });
     const call = async (as: string, name: string, arguments_: Record<string, unknown>) => {
         conversation = as;
-        return client.callTool({ name, arguments: arguments_ });
+        const result = await client.callTool({ name, arguments: arguments_ });
+        if (shouldAutoProof && name === "set_goal" && isRecord(result._meta)) {
+            const proof = result._meta.autodevEnrollmentProof;
+            if (isRecord(proof) && typeof proof.token === "string") {
+                const id = as === A ? BROWSER_A : as === B ? BROWSER_B : null;
+                if (id) driver.receiveProof(proof.token, id);
+            }
+        }
+        return result;
     };
     return {
         clock,
@@ -442,6 +579,101 @@ function answered(tab: FakeTab, observedAt: number, promptId: string) {
     });
 }
 
+test("authenticated proof refresh recovers a bridge outage without re-registering or extending the request", async () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-proof-refresh-"));
+    const { control } = gatewayFixture(root.path);
+    const { driver } = fakeBrowser();
+    const discover = driver.enrollmentProofTarget!;
+    driver.enrollmentProofTarget = async () => null;
+    const h = await gatewayHarness(control, driver, false);
+    try {
+        const first = await h.call(A, "set_goal", goalInput(A, "AutoDev"));
+        assert.equal(first.isError, undefined);
+        assert.ok(isRecord(first.structuredContent) && isRecord(first.structuredContent.enrollment));
+        const enrollment = first.structuredContent.enrollment;
+        assert.equal(first._meta?.autodevEnrollmentProof, undefined);
+        driver.enrollmentProofTarget = discover;
+        const foreign = await h.call(B, "get_goal", { enrollmentProofFor: enrollment.enrollmentId });
+        assert.equal(foreign.isError, true);
+        assert.equal(foreign._meta?.autodevEnrollmentProof, undefined);
+        const restored = await h.call(A, "get_goal", { enrollmentProofFor: enrollment.enrollmentId });
+        assert.ok(!restored.isError && isRecord(restored._meta?.autodevEnrollmentProof));
+        const proof = restored._meta.autodevEnrollmentProof;
+        assert.equal(proof.enrollmentId, enrollment.enrollmentId);
+        assert.equal(proof.expiresAt, enrollment.expiresAt);
+        assert.equal(JSON.stringify(restored.structuredContent).includes(String(proof.token)), false);
+        assert.equal(control.browserTabs.listPendingIdentity().length, 1);
+        assert.equal(control.get(A, ROLE), null);
+        control.browserTabs.revokePendingIdentity(String(enrollment.enrollmentId), "Operator cancelled");
+        assert.equal((await h.call(A, "get_goal", { enrollmentProofFor: enrollment.enrollmentId })).isError, true);
+        assert.equal(control.browserTabs.listPendingIdentity().length, 0);
+    } finally {
+        await h.close();
+    }
+});
+
+test("explicit clear cancels only the authenticated pending enrollment and never assigns a workspace", async () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-clear-pending-"));
+    const { control } = gatewayFixture(root.path);
+    const { driver } = fakeBrowser();
+    const h = await gatewayHarness(control, driver, false);
+    try {
+        await h.call(A, "set_goal", goalInput(A, "AutoDev"));
+        const lookup = await h.structured(A, "get_goal", {});
+        assert.ok(isRecord(lookup.goalEnrollment));
+        const enrollmentId = lookup.goalEnrollment.enrollmentId;
+        const clear = { rawCommand: "/goal clear", enrollmentId, expectedRevision: 0, idempotencyKey: "clear-pending-request-1" };
+        assert.equal((await h.call(B, "clear_goal", clear)).isError, true);
+        assert.equal((await h.call(A, "clear_goal", { ...clear, expectedRevision: 1 })).isError, true);
+        assert.equal((await h.structured(A, "clear_goal", clear)).status, "cleared");
+        assert.equal(control.get(A, ROLE), null);
+        assert.equal((await h.call(A, "set_goal", goalInput(A, "AutoDev"))).isError, true);
+        await h.call(A, "set_goal", { ...goalInput(A, "AutoDev"), idempotencyKey: "new-pending-request-1" });
+        assert.equal((await h.structured(A, "clear_goal", clear)).status, "already_clear");
+        assert.equal(control.browserTabs.listPendingIdentity().length, 1);
+        assert.equal(control.get(A, ROLE), null);
+    } finally {
+        await h.close();
+    }
+});
+
+test("production coordinator holds a request until its private receipt resolves the exact page", async () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-proof-route-"));
+    const { control } = gatewayFixture(root.path);
+    const { browser, driver, addTab } = fakeBrowser();
+    const tabA = addTab("a", turnState({ conversationId: BROWSER_A }));
+    const tabB = addTab("b", turnState({ conversationId: BROWSER_B }));
+    browser.focused = "b";
+    const h = await gatewayHarness(control, driver, false);
+    try {
+        const result = await h.call(A, "set_goal", goalInput(A, "AutoDev"));
+        assert.notEqual(result.isError, true);
+        assert.ok(isRecord(result._meta) && isRecord(result._meta.autodevEnrollmentProof));
+        const proof = result._meta.autodevEnrollmentProof;
+        assert.equal(typeof proof.token, "string");
+        const token = String(proof.token);
+        assert.equal(JSON.stringify(result.structuredContent).includes(token), false);
+        assert.equal(JSON.stringify(result.content).includes(token), false);
+        await h.coordinator().tick();
+        assert.equal(browser.binds, 0);
+        assert.deepEqual(tabA.sent, []);
+        assert.deepEqual(tabB.sent, []);
+        driver.receiveProof(token, BROWSER_A);
+        h.clock.now += 30_000;
+        tabA.state = turnState({ observedAt: h.clock.now, conversationId: BROWSER_A });
+        await h.coordinator().tick();
+        const enrollment = control.browserTabs.list().find((entry) => entry.activation?.conversationKey === A);
+        assert.equal(enrollment?.openCliSession, `autodev-goal-${String(proof.enrollmentId).replaceAll("-", "").slice(0, 12)}`);
+        assert.equal(enrollment?.contextId, "fixture-profile");
+        assert.equal(tabA.sent.length, 1);
+        assert.deepEqual(tabB.sent, []);
+        await h.coordinator().tick();
+        assert.equal(tabA.sent.length, 1);
+    } finally {
+        await h.close();
+    }
+});
+
 test("submitting only /goal enrolls the tab, registers the exact request and continues automatically", async () => {
     using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-enroll-e2e-"));
     const { control, projectA } = gatewayFixture(root.path);
@@ -465,10 +697,10 @@ test("submitting only /goal enrolls the tab, registers the exact request and con
         assert.equal(control.get(A, ROLE), null);
         const retried = await h.structured(A, "set_goal", goalInput(A, "AutoDev"));
         assert.deepEqual(retried.enrollment, pending.enrollment);
-        assert.equal(browser.binds, 1);
+        assert.equal(browser.binds, 0);
         assert.partialDeepStrictEqual(await h.structured(A, "get_goal", {}), {
             status: "unbound",
-            goalEnrollment: { state: "awaiting_turn_end" }
+            goalEnrollment: { state: "awaiting_identity" }
         });
 
         const coordinator = h.coordinator();
@@ -510,11 +742,10 @@ test("submitting only /goal enrolls the tab, registers the exact request and con
     }
 });
 
-test("a challenge that reaches the wrong conversation fails the request closed", async () => {
+test("a foreign foreground conversation never receives a speculative enrollment challenge", async () => {
     using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-enroll-wrong-"));
     const { control } = gatewayFixture(root.path);
     const { browser, driver, addTab } = fakeBrowser();
-    // B submitted /goal, but the focused tab is A's conversation, also mid-turn.
     const tabA = addTab("a", midTurn(BROWSER_A));
     browser.focused = "a";
     const h = await gatewayHarness(control, driver);
@@ -524,22 +755,15 @@ test("a challenge that reaches the wrong conversation fails the request closed",
         h.clock.now += 30_000;
         tabA.state = turnState({ observedAt: h.clock.now });
         await coordinator.tick();
-        const challenge = challengeOf(tabA.sent[0]);
-        assert.ok(challenge);
-
-        const refused = await h.call(A, "get_goal", { enrollmentChallenge: challenge });
-        assert.equal(refused.isError, true);
-        assert.match(JSON.stringify(refused.content), /not the one that requested the AutoDev goal enrollment/u);
-        assert.equal(control.browserTabs.verifiedFor(A, ROLE), null);
-        assert.equal(control.browserTabs.verifiedFor(B, ROLE), null);
-        assert.equal(control.get(B, ROLE), null, "no workspace was assigned to the requester");
+        assert.deepEqual(tabA.sent, []);
+        assert.equal(browser.binds, 0);
+        assert.equal(control.get(B, ROLE), null);
         assert.equal(control.get(A, ROLE), null);
-        const [record] = control.browserTabs.list();
-        assert.equal(record?.activation?.state, "failed");
-        // The requester's standalone /goal no longer reports a pending request.
-        assert.equal((await h.structured(B, "get_goal", {})).goalEnrollment, undefined);
+        assert.equal(control.browserTabs.pendingActivationFor(B, ROLE)?.activation?.state, "awaiting_identity");
+        h.clock.now += GOAL_ENROLLMENT_ACTIVATION_TTL_MS;
         await coordinator.tick();
-        assert.equal(tabA.sent.length, 1, "no further challenge or continuation");
+        assert.equal(control.browserTabs.pendingActivationFor(B, ROLE)?.activation?.state, "failed");
+        assert.deepEqual(tabA.sent, []);
     } finally {
         await h.close();
     }
@@ -553,9 +777,9 @@ test("concurrent /goal requests in separate tabs enroll and continue independent
     const tabB = addTab("b", midTurn(BROWSER_B));
     const h = await gatewayHarness(control, driver);
     try {
-        browser.focused = "a";
-        await h.structured(A, "set_goal", goalInput(A, "AutoDev"));
         browser.focused = "b";
+        await h.structured(A, "set_goal", goalInput(A, "AutoDev"));
+        browser.focused = "a";
         await h.structured(B, "set_goal", goalInput(B, "RacingGame"));
         const coordinator = h.coordinator();
         h.clock.now += 30_000;
@@ -645,6 +869,7 @@ test("closed tabs, expiry and composer refusals never leave a goal half-enrolled
         h.clock.now = Date.now();
         tab.state = midTurn(BROWSER_A, h.clock.now);
         await h.structured(A, "set_goal", { ...goalInput(A, "AutoDev"), idempotencyKey: "goal-enrollment-retry" });
+        await coordinator.tick();
         tab.closed = true;
         await coordinator.tick();
         const closed = control.browserTabs.list().at(-1);

@@ -280,7 +280,7 @@ function renderNavItem(
                   size: 16,
                   className: isActive ? undefined : "opacity-70"
               });
-    const labelClassName = expandedOnlyClass(isCollapsed) + " flex-1 truncate";
+    const labelClassName = expandedOnlyClass(isCollapsed) + " flex-1 min-w-0 wrap-anywhere";
     const labelElement = React.createElement(
         "span",
         {

@@ -66,7 +66,13 @@ an explicit `/goal` request from the conversation itself.
 */
 export const CHATGPT_GOAL_BROWSER_ORIGINS = ["operator", "goal_request"] as const;
 
-export const CHATGPT_GOAL_ENROLLMENT_ACTIVATION_STATES = ["awaiting_turn_end", "challenge_submitted", "activated", "failed"] as const;
+export const CHATGPT_GOAL_ENROLLMENT_ACTIVATION_STATES = [
+    "awaiting_identity",
+    "awaiting_turn_end",
+    "challenge_submitted",
+    "activated",
+    "failed"
+] as const;
 
 export const CHATGPT_GOAL_PROBE_BRIDGE_OUTCOMES = ["acknowledged", "denied", "ambiguous", "not_sent"] as const;
 
@@ -799,8 +805,11 @@ const chatgptGoalBrowserRecoveryViewSchema = z
 const chatgptGoalBrowserTabViewSchema = z
     .strictObject({
         enrollmentId: z.string().uuid(),
-        status: z.enum(["challenging", "verified", "revoked"]),
-        browserConversationId: z.string().regex(/^[A-Za-z0-9_-]{8,128}$/u),
+        status: z.enum(["pending_identity", "challenging", "verified", "revoked"]),
+        browserConversationId: z
+            .string()
+            .regex(/^[A-Za-z0-9_-]{8,128}$/u)
+            .nullable(),
         conversationKey: externalConversationDigestSchema.nullable(),
         role: externalRoleSchema.nullable(),
         createdAt: z.iso.datetime(),

@@ -35,7 +35,7 @@ so it emitted no rule at all and the chip carried no fill of its own -- the
 value looked like the placeholder beside it. The type treatment is the shared
 mono-value one rather than a hand-written copy of it.
 */
-const ROLE_EFFORT_CHIP_CLASS = `min-w-0 w-28 truncate rounded border border-border bg-input px-2 py-1 text-center ${MONO_VALUE_CLASS}`;
+const ROLE_EFFORT_CHIP_CLASS = `min-w-0 w-28 whitespace-normal wrap-anywhere rounded border border-border bg-input px-2 py-1 text-center ${MONO_VALUE_CLASS}`;
 
 /**
 The Roles column: the fixed roles, each with its priority and its model.
@@ -572,7 +572,7 @@ function AgentModelRow({
                 title: `The ${entry.role} agent's model. Auto runs its tier's model; priority and reasoning effort follow the Subagent role.`,
                 "data-agent-model-label": entry.role
             },
-            React.createElement("span", { className: "truncate" }, entry.role)
+            React.createElement("span", { className: "wrap-anywhere" }, entry.role)
         ),
         React.createElement(AutoSubmitSelectField, {
             id: `select-agent-model-${provider}-${entry.role}`,

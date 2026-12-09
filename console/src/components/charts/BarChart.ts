@@ -112,25 +112,14 @@ export function BarChart({ data, label, notObservedMessage, emptyMessage, barCla
             "li",
             {
                 key: item.label,
-                // The bar column is capped rather than allowed to fill its panel. A bar
-                // length only means something against a fixed scale, and these widgets
-                // sit in panels of different widths; without a cap the same value
-                // draws a longer bar in the wider panel, and a single-entry chart
-                // stretches one bar across the whole page. The value column is
-                // `max-content` rather than `auto` because an `auto` track absorbs the
-                // panel's free space, which strands the number far from its own bar.
-                className: "grid grid-cols-[minmax(0,7rem)_minmax(0,22rem)_max-content] items-center gap-3 text-xs"
+                // Share the chart's tracks so labels and bar scales stay aligned.
+                className: "col-span-3 grid grid-cols-subgrid items-center text-xs"
             },
             React.createElement(
                 "span",
                 {
-                    // Reserve 4px inside the overflow-hidden truncation box so an
-                    // interactive InstantDisplay focus ring (2px width + 2px offset)
-                    // is never clipped by the label track edge.
-                    className: "truncate p-1 -m-1 font-mono text-fg",
-                    // The label column is deliberately narrow so the bars keep their
-                    // length; the untruncated value stays reachable on hover.
-                    title: item.displayLabel === undefined ? item.label : undefined
+                    // Wrap only when the available label track cannot fit the value.
+                    className: "min-w-0 wrap-anywhere font-mono text-fg"
                 },
                 item.displayLabel ?? item.label
             ),
@@ -154,5 +143,11 @@ export function BarChart({ data, label, notObservedMessage, emptyMessage, barCla
             )
         );
     });
-    return React.createElement("ul", { className: "flex flex-col gap-1.5", "aria-label": label }, ...bars);
+    // Size labels to their content, reserving room for bars and values even
+    // in narrow panels. A shared flexible bar track uses the remaining width.
+    return React.createElement(
+        "ul",
+        { className: "grid grid-cols-[fit-content(55%)_minmax(0,1fr)_max-content] gap-x-3 gap-y-1.5", "aria-label": label },
+        ...bars
+    );
 }

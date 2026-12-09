@@ -11,7 +11,7 @@ import { taskGoalAttribution } from "../shared/execution-context.ts";
 import { mcpGatewayDirectory } from "../shared/local-admission.ts";
 import { type XacpxCoordinatorCheckpoint, xacpxCoordinatorJournalDirectory } from "../xacpx/coordinator-journal.ts";
 import { TERMINAL_XACPX_PEER_STATES, TERMINAL_XACPX_TASK_STATES } from "../xacpx/orchestration-contracts.ts";
-import { type BrowserTabEnrollmentView, createBrowserEnrollmentStore, toBrowserTabEnrollmentView } from "./chatgpt-browser-enrollments.ts";
+import { type BrowserTabEnrollmentView, createBrowserEnrollmentStore } from "./chatgpt-browser-enrollments.ts";
 import {
     type ChatgptGoalOperatorAction,
     type ChatgptGoalOperatorRecord,
@@ -151,9 +151,7 @@ export function applyGatewayOperatorGoalAction(codexHome: string, action: Chatgp
 }
 
 export function listGatewayBrowserTabs(codexHome: string): BrowserTabEnrollmentView[] {
-    return createBrowserEnrollmentStore(path.join(mcpGatewayDirectory(codexHome), "goals"))
-        .list()
-        .map(toBrowserTabEnrollmentView);
+    return [...createBrowserEnrollmentStore(path.join(mcpGatewayDirectory(codexHome), "goals")).listViews()];
 }
 
 export function listGatewayOperatorGoalProbes(codexHome: string) {

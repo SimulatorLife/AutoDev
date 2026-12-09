@@ -11,7 +11,7 @@ middle one matters as much as the ends: it is the width at which the
 navigation is still a rail but the page has room for two columns, and the
 layouts that break are usually the ones that break there.
 */
-const WIDTHS: readonly number[] = [390, 768, 1280];
+const WIDTHS: readonly number[] = [390, 768, 1280, 2048];
 
 /**
 Every surface the sweep measures.

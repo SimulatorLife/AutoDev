@@ -1,0 +1,315 @@
+# Upstream commit: 9bc5f5ca132ec4d4e48d7ee517d4303bf159e8e8
+# OpenCLI v2.0.3 source, not the npm distribution.
+diff --git a/extension/src/background.ts b/extension/src/background.ts
+--- a/extension/src/background.ts
++++ b/extension/src/background.ts
+@@ -14,6 +14,7 @@
+ import * as executor from './cdp';
+ import * as identity from './identity';
+ import { executeWithJournal } from './journal';
++import { createEnrollmentProofReceiver, conversationUuid } from './enrollment-proof';
+ 
+ let ws: WebSocket | null = null;
+ let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+@@ -1285,6 +1286,16 @@
+ 
+ // ─── Popup status API ───────────────────────────────────────────────
+ 
++const enrollmentProofs = createEnrollmentProofReceiver(() => workerReady);
++chrome.runtime.onMessageExternal.addListener((msg, sender, sendResponse) => {
++  if (msg?.type !== 'autodev-enrollment-proof-v1') return false;
++  void enrollmentProofs.receive(msg, sender).then(
++    accepted => sendResponse({ accepted }),
++    () => sendResponse({ accepted: false }),
++  );
++  return true;
++});
++
+ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+   if (msg?.type === 'getStatus') {
+     void (async () => {
+@@ -1384,6 +1395,8 @@
+         return await handleInsertText(cmd, leaseKey);
+       case 'bind':
+         return await handleBind(cmd, leaseKey);
++      case 'bind-conversation':
++        return await handleBindConversation(cmd, leaseKey);
+       case 'network-capture-start':
+         return await handleNetworkCaptureStart(cmd, leaseKey);
+       case 'network-capture-read':
+@@ -2338,6 +2351,78 @@
+   await persistRuntimeState();
+ }
+ 
++/**
++ * Bind a unique ordinary ChatGPT page by explicit native conversation identity.
++ * Never falls back to focused/recent tabs; a caller must establish the authority
++ * to request this conversation separately. A supplied CDP target is an additional
++ * constraint, not a substitute for the expected conversation UUID.
++ */
++async function handleBindConversation(cmd: Command, leaseKey: string): Promise<Result> {
++  if (cmd.op === 'list') {
++    return { id: cmd.id, ok: true, data: {
++      version: 2, exactPage: true, background: true, privateEnrollmentProof: true,
++      extensionId: chrome.runtime.id,
++    } };
++  }
++  if (getSurfaceFromKey(leaseKey) !== 'browser' || (!!cmd.url === !!cmd.proofDigest)) {
++    throw new CommandFailure('invalid_args', 'Exactly one explicit conversation URL or private proof digest is required.');
++  }
++  return withLeaseMutation(async () => {
++    const receipt = cmd.proofDigest ? await enrollmentProofs.lookup(cmd.proofDigest) : null;
++    if (cmd.proofDigest && !receipt) throw new CommandFailure('bound_tab_not_found', 'No current unambiguous enrollment proof.');
++    const expected = receipt?.conversationId ?? conversationUuid(cmd.url);
++    if (!expected) throw new CommandFailure('invalid_args', 'A saved ChatGPT conversation UUID is required.');
++    const current = automationSessions.get(leaseKey);
++    if (current?.owned) throw new CommandFailure('managed_resource_conflict', 'Cannot replace an owned session with a borrowed page.');
++    const targetTabId = receipt?.tabId ?? (cmd.page ? await identity.resolveTabId(cmd.page) : undefined);
++    const protectedTab = (tab: chrome.tabs.Tab) =>
++      tab.windowId === ownedContainers.automation.windowId ||
++      interactiveGroupLedger.has(tab.groupId ?? -1) ||
++      Object.values(ownedContainers).some(container => container.groupId !== null && tab.groupId === container.groupId) ||
++      [...automationSessions.entries()].some(([key, lease]) => key !== leaseKey && lease.preferredTabId === tab.id);
++    const eligible = (tab: chrome.tabs.Tab) =>
++      tab.id !== undefined && !tab.incognito && !protectedTab(tab) &&
++      conversationUuid(tab.url) === expected &&
++      (targetTabId === undefined || tab.id === targetTabId);
++    const matches = (await chrome.tabs.query({ url: 'https://chatgpt.com/*' })).filter(eligible);
++    if (matches.length !== 1 || (cmd.page && targetTabId === undefined)) {
++      throw new CommandFailure('bound_tab_not_found', 'No unique ordinary page matches the explicit ChatGPT conversation identity.');
++    }
++    const selected = matches[0]!;
++    const tabId = selected.id!;
++    if (current && current.preferredTabId !== tabId) {
++      // Recover only this same borrowed lease; never transfer another lease
++      // or assume a failed get() proves the original tab closed.
++      const prior = (await chrome.tabs.query({})).find(tab => tab.id === current.preferredTabId);
++      if (cmd.proofDigest || (prior && (!prior.url || prior.pendingUrl ||
++          conversationUuid(prior.url) === expected))) {
++        throw new CommandFailure('session_busy', 'The prior borrowed page is still live or its identity is uncertain.');
++      }
++    }
++    const page = await identity.resolveTargetId(tabId);
++    const fresh = await chrome.tabs.get(tabId);
++    const rechecked = cmd.proofDigest ? await enrollmentProofs.lookup(cmd.proofDigest) : null;
++    if (!eligible(fresh) || (cmd.page && page !== cmd.page) ||
++        (receipt && (!rechecked || rechecked.tabId !== receipt.tabId ||
++          rechecked.documentId !== receipt.documentId || rechecked.conversationId !== expected))) {
++      throw new CommandFailure('bound_tab_mismatch', 'The selected page changed during identity resolution.');
++    }
++    setLeaseSession(leaseKey, {
++      session: getSessionFromKey(leaseKey),
++      surface: 'browser',
++      kind: 'bound',
++      windowId: fresh.windowId,
++      owned: false,
++      preferredTabId: tabId,
++    });
++    resetWindowIdleTimer(leaseKey);
++    return { id: cmd.id, ok: true, page, data: {
++      url: fresh.url, session: getSessionFromKey(leaseKey),
++      conversationId: expected, extensionId: chrome.runtime.id,
++    } };
++  });
++}
++
+ async function handleBind(cmd: Command, leaseKey: string): Promise<Result> {
+   const existing = automationSessions.get(leaseKey);
+   if (existing?.owned) {
+diff --git a/extension/src/protocol.ts b/extension/src/protocol.ts
+--- a/extension/src/protocol.ts
++++ b/extension/src/protocol.ts
+@@ -18,6 +18,7 @@
+   | 'set-file-input'
+   | 'insert-text'
+   | 'bind'
++  | 'bind-conversation'
+   | 'network-capture-start'
+   | 'network-capture-read'
+   | 'wait-download'
+@@ -43,6 +44,8 @@
+   surface?: 'browser' | 'adapter';
+   /** Adapter site session lifecycle. Persistent site sessions do not idle-expire. */
+   siteSession?: 'ephemeral' | 'persistent';
++  /** Digest of an expiring private enrollment capability; never a caller URL. */
++  proofDigest?: string;
+   /** URL to navigate to (navigate action) */
+   url?: string;
+   /** Sub-operation for tabs: list, new, close, select */
+diff --git a/extension/manifest.json b/extension/manifest.json
+--- a/extension/manifest.json
++++ b/extension/manifest.json
+@@ -11,11 +11,15 @@
+     "alarms",
+     "storage",
+     "tabGroups",
++    "webNavigation",
+     "downloads"
+   ],
+   "host_permissions": [
+     "<all_urls>"
+   ],
++  "externally_connectable": {
++    "matches": ["https://*.web-sandbox.oaiusercontent.com/*"]
++  },
+   "background": {
+     "service_worker": "dist/background.js",
+     "type": "module"
+diff --git a/extension/src/enrollment-proof.ts b/extension/src/enrollment-proof.ts
+new file mode 100644
+--- /dev/null
++++ b/extension/src/enrollment-proof.ts
+@@ -0,0 +1,153 @@
++/**
++ * Private enrollment capability delivered to the app widget, then attested by
++ * Chrome's external message sender. No content inspection or injected script.
++ * The token is never accepted as a URL or returned in a daemon command.
++ */
++const RECEIPT_KEY = 'autodev_enrollment_proofs_v1';
++const MAX_RECEIPTS = 64;
++const MAX_TTL_MS = 15 * 60_000;
++const DIGEST = /^[a-f0-9]{64}$/;
++type Receipt = {
++  digest: string;
++  expiresAt: number;
++  tabId: number;
++  documentId: string;
++  conversationId: string;
++  conflict: boolean;
++};
++
++export function conversationUuid(url?: string): string | undefined {
++  try {
++    const parsed = new URL(url ?? '');
++    if (parsed.origin !== 'https://chatgpt.com') return undefined;
++    return /^\/(?:g\/g-p-[^/]+\/)?c\/([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$/i.exec(parsed.pathname)?.[1]?.toLowerCase();
++  } catch {
++    return undefined;
++  }
++}
++
++function widgetOrigin(url?: string): string | null {
++  try {
++    const parsed = new URL(url ?? '');
++    if (parsed.protocol !== 'https:' || parsed.port ||
++        !/^[a-z0-9-]+\.web-sandbox\.oaiusercontent\.com$/.test(parsed.hostname)) return null;
++    return parsed.origin;
++  } catch {
++    return null;
++  }
++}
++
++export function createEnrollmentProofReceiver(ready: () => Promise<void>) {
++  let tail: Promise<unknown> = Promise.resolve();
++  const serialized = <T>(operation: () => Promise<T>): Promise<T> => {
++    const result = tail.then(operation, operation);
++    tail = result.catch(() => {});
++    return result;
++  };
++  const read = async (): Promise<Receipt[]> => {
++    const raw = (await chrome.storage.session.get(RECEIPT_KEY))[RECEIPT_KEY];
++    if (raw === undefined) return [];
++    if (!Array.isArray(raw) || raw.length > MAX_RECEIPTS ||
++        !raw.every(r => r && typeof r.digest === 'string' && DIGEST.test(r.digest) &&
++          Number.isSafeInteger(r.expiresAt) && Number.isSafeInteger(r.tabId) &&
++          typeof r.documentId === 'string' && typeof r.conversationId === 'string' &&
++          conversationUuid('https://chatgpt.com/c/' + r.conversationId) === r.conversationId &&
++          typeof r.conflict === 'boolean') ||
++        new Set(raw.map(r => r.digest)).size !== raw.length) {
++      throw new Error('Enrollment proof registry is invalid.');
++    }
++    return (raw as Receipt[]).filter(r => r.expiresAt > Date.now());
++  };
++  const write = (receipts: Receipt[]) => chrome.storage.session.set({ [RECEIPT_KEY]: receipts });
++  const root = async (tabId: number) => {
++    const tab = await chrome.tabs.get(tabId);
++    const frame = await chrome.webNavigation.getFrame({ tabId, frameId: 0 });
++    const conversationId = conversationUuid(tab.url);
++    if (tab.incognito || !conversationId || !frame ||
++        frame.documentLifecycle !== 'active' || !frame.documentId ||
++        conversationUuid(frame.url) !== conversationId) return null;
++    return { tabId, documentId: frame.documentId, conversationId };
++  };
++  const current = async (receipt: Receipt) => {
++    try {
++      const page = await root(receipt.tabId);
++      return page ? page.documentId === receipt.documentId && page.conversationId === receipt.conversationId : null;
++    } catch {
++      // A transient API failure is not proof the old page disappeared.
++      try {
++        const tabs = await chrome.tabs.query({});
++        return tabs.some(tab => tab.id === receipt.tabId) ? null : false;
++      } catch {
++        return null;
++      }
++    }
++  };
++
++  return {
++    async receive(message: unknown, sender: chrome.runtime.MessageSender): Promise<boolean> {
++      await ready();
++      return serialized(async () => {
++        if (!message || typeof message !== 'object') return false;
++        const msg = message as { token?: unknown; expiresAt?: unknown };
++        const expiresAt = typeof msg.expiresAt === 'string' ? Date.parse(msg.expiresAt) : NaN;
++        const now = Date.now();
++        const origin = widgetOrigin(sender.url);
++        const tabId = sender.tab?.id;
++        if (typeof msg.token !== 'string' || !DIGEST.test(msg.token) ||
++            !Number.isFinite(expiresAt) || expiresAt <= now || expiresAt > now + MAX_TTL_MS ||
++            !origin || sender.origin !== origin || sender.id !== undefined ||
++            tabId === undefined || sender.tab?.incognito ||
++            !sender.frameId || !sender.documentId || sender.documentLifecycle !== 'active') return false;
++
++        // Browser-owned frame/document IDs attest ancestry; a widget cannot
++        // supply a tab ID, top-level URL or document ID in its payload.
++        const frame = await chrome.webNavigation.getFrame({ tabId, frameId: sender.frameId, documentId: sender.documentId });
++        if (!frame || frame.documentId !== sender.documentId ||
++            frame.documentLifecycle !== 'active' || widgetOrigin(frame.url) !== origin) return false;
++        let parentId = frame.parentFrameId;
++        let parentDocumentId = frame.parentDocumentId;
++        for (let depth = 0; parentId !== 0 && depth < 16; depth += 1) {
++          if (parentId < 0 || !parentDocumentId) return false;
++          const parent = await chrome.webNavigation.getFrame({ tabId, frameId: parentId, documentId: parentDocumentId });
++          if (!parent || parent.documentLifecycle !== 'active' || widgetOrigin(parent.url) !== origin) return false;
++          parentId = parent.parentFrameId;
++          parentDocumentId = parent.parentDocumentId;
++        }
++        if (parentId !== 0 || !parentDocumentId) return false;
++        const page = await root(tabId);
++        if (!page || page.documentId !== parentDocumentId ||
++            conversationUuid(sender.tab?.url) !== page.conversationId) return false;
++        const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(msg.token))),
++          byte => byte.toString(16).padStart(2, '0')).join('');
++        const receipts = await read();
++        const prior = receipts.find(r => r.digest === digest);
++        if (prior) {
++          if (prior.conflict || prior.expiresAt !== expiresAt) return false;
++          // Retain conflicting proof tombstones for the entire original deadline.
++          // A re-render may restore the same conversation only once its prior
++          // page is gone. Never reassign a capability to a different UUID.
++          if (prior.conversationId !== page.conversationId ||
++              ((prior.tabId !== page.tabId || prior.documentId !== page.documentId) && await current(prior) !== false)) {
++            prior.conflict = true;
++            await write(receipts);
++            return false;
++          }
++          Object.assign(prior, page);
++        } else {
++          if (receipts.length >= MAX_RECEIPTS) return false;
++          receipts.push({ ...page, digest, expiresAt, conflict: false });
++        }
++        await write(receipts);
++        return true;
++      });
++    },
++    async lookup(digest: string): Promise<Receipt | null> {
++      await ready();
++      if (!DIGEST.test(digest)) return null;
++      return serialized(async () => {
++        const receipt = (await read()).find(r => r.digest === digest);
++        return receipt && !receipt.conflict && await current(receipt) === true ? receipt : null;
++      });
++    },
++  };
++}

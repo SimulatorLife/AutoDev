@@ -1270,7 +1270,7 @@ function spectatorTelemetryStrip(episode: PlaytestEpisode, executedAction: strin
     const actionContent = React.createElement(
         "p",
         {
-            className: "mt-1 truncate font-mono text-xs font-medium text-accent",
+            className: "mt-1 wrap-anywhere font-mono text-xs font-medium text-accent",
             title: executedAction ?? NOT_RECORDED_LABEL
         },
         executedAction ?? NOT_RECORDED_LABEL
@@ -1278,7 +1278,7 @@ function spectatorTelemetryStrip(episode: PlaytestEpisode, executedAction: strin
     const policyContent = React.createElement(
         "p",
         {
-            className: "mt-1 truncate font-mono text-xs font-medium text-fg",
+            className: "mt-1 wrap-anywhere font-mono text-xs font-medium text-fg",
             title: policyText
         },
         policyText
@@ -1286,7 +1286,7 @@ function spectatorTelemetryStrip(episode: PlaytestEpisode, executedAction: strin
     const phaseContent = React.createElement(
         "p",
         {
-            className: "mt-1 truncate text-xs font-medium text-fg",
+            className: "mt-1 wrap-anywhere text-xs font-medium text-fg",
             title: phaseText ?? NOT_RECORDED_LABEL
         },
         phaseText ?? NOT_RECORDED_LABEL

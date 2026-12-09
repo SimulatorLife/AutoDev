@@ -578,7 +578,7 @@ meaning, so the assertion is about the word rather than about the badge's
 markup as a whole.
 */
 function badgeLabel(markup: string): string {
-    const match = /class="min-w-0 truncate">([^<]*)<\/span>/u.exec(markup);
+    const match = /class="min-w-0 wrap-anywhere">([^<]*)<\/span>/u.exec(markup);
     assert.ok(match, `the badge must render a label, got: ${markup}`);
     return (match[1] ?? "").trim();
 }
@@ -1402,8 +1402,8 @@ test('Breadcrumbs renders ancestor items without an href as non-link elements an
     // optional group nested inside another quantifier is a pattern lint is right
     // to refuse.
     assert.ok(
-        navMarkup.includes('class="min-w-0 truncate rounded-sm text-fg font-medium" title="Workspace hub">Workspace hub</span>'),
-        `href-less ancestor should be a truncating plain span, got: ${navMarkup}`
+        navMarkup.includes('class="min-w-0 wrap-anywhere rounded-sm text-fg font-medium" title="Workspace hub">Workspace hub</span>'),
+        `href-less ancestor should be a wrapping plain span, got: ${navMarkup}`
     );
     assert.equal(navMarkup.includes("Workspace hub</a>"), false);
     assert.doesNotMatch(navMarkup, /<span[^>]*Workspace hub[^>]*aria-current/);
@@ -1536,23 +1536,19 @@ test("the shrink chain holds: a long unbreakable identifier cannot widen its con
     assert.ok(trail.includes(`title="${UNBREAKABLE}"`), `an ellipsized breadcrumb must keep the full label reachable, got: ${trail}`);
 });
 
-test("a truncating chip keeps its full text reachable instead of only its ellipsis", () => {
-    // Truncation removes information. The operator sees an ellipsis and, if
-    // nothing else carries the value, cannot recover the identifier at all --
-    // so a chip that truncates has to keep the whole string reachable. The
-    // default chip list is the case that mattered: it renders the item as the
-    // chip's own text and passed no `label`, so the chip truncated and offered
-    // no way to read what it had cut off.
+test("a chip wraps long identifiers instead of hiding their text", () => {
+    // Long identifiers must remain visible without relying on hover.
     const name = "s".repeat(70);
 
     const chips = renderToStaticMarkup(chipList({ items: [name], emptyLabel: "" }));
-    assert.match(chips, /truncate/, `chip must truncate a long identifier`);
-    assert.ok(chips.includes(`title="${name}"`), `a truncating chip must title itself with the full text, got: ${chips}`);
+    assert.match(chips, /wrap-anywhere/, `chip must wrap a long identifier`);
+    assert.doesNotMatch(chips, /\btruncate\b/u);
+    assert.ok(chips.includes(`title="${name}"`), `a chip must retain its full text, got: ${chips}`);
 
     // A link chip titles itself too, but must not replace its own accessible
     // name with a redundant `aria-label` when the caller gave none.
     const link = renderToStaticMarkup(React.createElement(Chip, { href: "/skills/x" }, name));
-    assert.ok(link.includes(`title="${name}"`), `a truncating chip link must keep the full text reachable, got: ${link}`);
+    assert.ok(link.includes(`title="${name}"`), `a chip link must keep the full text reachable, got: ${link}`);
     assert.doesNotMatch(link, /aria-label/, `a link whose text is already the label must not have its name replaced`);
 
     // Non-string content has no single text to offer, and a wrong `title` is
@@ -1710,11 +1706,7 @@ test("StatusBadge gives back a status word it has to cut", () => {
         })
     );
     assert.ok(cut.includes('title="Role prompt"'), `a badge that can be cut must give its label back on hover, got: ${cut}`);
-    // On the label, not on the badge, and with `min-w-0` beside it: a flex item's
-    // automatic minimum size is its min-content, and `white-space: nowrap` makes
-    // that the whole word, so without it the item never shrinks and the ellipsis
-    // never appears.
-    assert.match(cut, /<span class="min-w-0 truncate">Role prompt<\/span>/, `the ellipsis must live on the label span, got: ${cut}`);
+    assert.match(cut, /<span class="min-w-0 wrap-anywhere">Role prompt<\/span>/, `the label must wrap rather than truncate, got: ${cut}`);
 
     // An explicit title is an explanation longer than the word and still wins.
     const explained = renderToStaticMarkup(
@@ -2364,7 +2356,7 @@ test("DataTable renders table with columns and data", () => {
     assert.ok(markup.includes("Alpha"));
     assert.ok(markup.includes("Beta"));
     assert.ok(markup.includes("<table"));
-    assert.match(markup, /<td[^>]*class="[^"]*truncate[^"]*"[^>]*>1<\/td>/);
+    assert.match(markup, /<td[^>]*class="[^"]*whitespace-normal break-words[^"]*"[^>]*>1<\/td>/);
     // A `tokens` column wraps between items, and claims a larger share of the
     // width than a plain label so the browser cannot collapse it to one chip per
     // line. It breaks a token only when the token cannot fit on a line at all:
@@ -2974,10 +2966,7 @@ test("DataTable clamps prose cells on an inner box, not the table cell", () => {
 });
 
 test("DataTable keeps a truncated cell's full value reachable, whatever it is built from", () => {
-    // The target state requires it directly: "single-value cells truncate with
-    // the full value reachable on hover". DataTable owns the `truncate` default,
-    // so it owns the recovery -- a view cannot be trusted to remember it per
-    // column, and fourteen views would each get it wrong differently.
+    // Wrapping is the default; explicit truncation still preserves the value.
     const value = "workspace/SimulatorLife/AutoDev/scope/that/never/ends";
     const cell = (align?: "truncate" | "tokens" | "prose", text: string = value) =>
         React.createElement<DataTableProperties<{ v: string }>>(DataTable, {
@@ -2994,8 +2983,10 @@ test("DataTable keeps a truncated cell's full value reachable, whatever it is bu
             emptyMessage: "No rows."
         });
 
-    // The default align truncates, so the cell carries the whole value.
-    const truncated = renderToStaticMarkup(cell());
+    const defaultCell = renderToStaticMarkup(cell());
+    assert.match(defaultCell, /<td[^>]*class="[^"]*whitespace-normal break-words[^"]*"/u);
+    assert.doesNotMatch(defaultCell, /<td[^>]*class="[^"]*\btruncate\b/u);
+    const truncated = renderToStaticMarkup(cell("truncate"));
     assert.match(
         truncated,
         /<td[^>]*class="[^"]*truncate[^"]*"[^>]*title="[^"]*"[^>]*>/,
@@ -3031,7 +3022,8 @@ test("DataTable keeps a truncated cell's full value reachable, whatever it is bu
                 {
                     id: "c",
                     header: "Scope",
-                    cell: ({ row: { original: r } }) => React.createElement("span", { className: "truncate", title: r.v }, r.v)
+                    cell: ({ row: { original: r } }) => React.createElement("span", { className: "truncate", title: r.v }, r.v),
+                    meta: { align: "truncate" }
                 }
             ],
             keyExtractor: (r: { v: string }) => r.v,
@@ -3067,7 +3059,8 @@ test("DataTable keeps a truncated cell's full value reachable, whatever it is bu
                     {
                         id: "c",
                         header: "Scope",
-                        cell: ({ row: { original: r } }) => build(r)
+                        cell: ({ row: { original: r } }) => build(r),
+                        meta: { align: "truncate" }
                     }
                 ],
                 keyExtractor: (r: { v: string }) => r.v,
@@ -14280,11 +14273,10 @@ test("a drawer title row can lose space to its badges, never the other way round
         `the drawer title row must stay shrinkable as a whole, got: ${DETAIL_DRAWER_TITLE_ROW_CLASS}`
     );
 
-    // The badge pills must keep `whitespace-nowrap`: a chip that breaks mid-word
-    // to avoid this problem trades one defect for another. The fix is the wrap,
-    // not making badges squish.
+    // Chips can wrap if a single label exceeds even a full row.
     const chip = renderToStaticMarkup(React.createElement(Chip, { label: "Filter" }, "Role: orchestrator"));
-    assert.match(chip, /whitespace-nowrap/, `a badge must not be made to shrink; the row wraps instead, got: ${chip}`);
+    assert.match(chip, /whitespace-normal wrap-anywhere/, `a long badge must wrap without losing its label, got: ${chip}`);
+    assert.doesNotMatch(chip, /\btruncate\b/u);
 });
 test("a catalog row missing the fields its view reads fails closed instead of throwing", async () => {
     // The failure shell is only reachable when a fetcher reports `ok`. A guard

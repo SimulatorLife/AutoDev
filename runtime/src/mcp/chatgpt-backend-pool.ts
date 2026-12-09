@@ -1901,12 +1901,16 @@ class PooledBackendController {
 
         const childEnvironment = await this.buildLocalChildEnv();
         if (this.spec.server === MCP_SERVER_COMMANDS && this.commandsScheduler) {
-            const { resolveCommandsScope, startCommandsServer } = await import("./commands-main.ts");
+            const [{ resolveCommandsScope, startCommandsServer }, { effectiveCommands }] = await Promise.all([
+                import("./commands-main.ts"),
+                import("./commands-server.ts")
+            ]);
             const resolved = resolveCommandsScope({
                 moduleDirectory: import.meta.dirname,
                 env: childEnvironment,
                 args: this.spec.args
             });
+            const effective = effectiveCommands(resolved);
             const [client, server] = InMemoryTransport.createLinkedPair();
             const goals = this.workspaceControl?.goals;
             const running = await startCommandsServer(resolved, server, {
@@ -1916,10 +1920,11 @@ class PooledBackendController {
                     beginWorkspaceCommand: goals.beginWorkspaceCommand,
                     allowGoalObservation(commandId) {
                         try {
-                            const definition = resolved.catalogue.commands[commandId];
+                            const definition = effective.get(commandId);
                             if (definition?.coalescing === "verified_inputs") return true;
                             return (
-                                definition?.executionClass !== "dependency_install" &&
+                                definition !== undefined &&
+                                definition.executionClass !== "dependency_install" &&
                                 isGoalEvidenceCommand(commandId) &&
                                 goals.hasActiveGoalForWorkspace(resolved.workspace)
                             );
@@ -1929,12 +1934,11 @@ class PooledBackendController {
                     }
                 })
             });
-            const registered = new Set(running.server.commandIds);
             return this.inMemoryBackend(
                 client,
                 () => running.close(),
                 "Commands transport closed",
-                (tool) => (registered.has(tool) ? resolved.catalogue.commands[tool]?.timeoutMs : undefined),
+                (tool) => effective.get(tool)?.timeoutMs,
                 running.server.hostedRecovery
             );
         }
