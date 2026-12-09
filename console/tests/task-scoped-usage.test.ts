@@ -71,6 +71,13 @@ function evidence(spans: readonly UsageSessionSpanSummary[], total: number | nul
     return { total, limit: 200, offset: 0, hasMore: false, partial: false, estimatedCostUsd: 0.03, spans };
 }
 
+/**
+How many times a fragment appears in a rendered page.
+*/
+function countOccurrences(markup: string, fragment: string): number {
+    return markup.split(fragment).length - 1;
+}
+
 test("a task's spans are the worker session's spans inside the task's window", () => {
     const window = { start: "2026-12-03T12:00:10.000Z", end: "2026-12-03T12:00:50.000Z" };
     const scoped = windowedSpanEvidence(
@@ -180,4 +187,41 @@ test("a shared worker session is stated rather than left to the reader", () => {
         })
     );
     assert.match(markup, /also carried another delegated task/u);
+});
+
+test("the task's scope, id and lineage are stated once, in the task's own record", () => {
+    const state: SessionDiagnosticsViewState = {
+        scope: taskDetailScope(TASK_ID, WORKER_SESSION),
+        sessionId: WORKER_SESSION,
+        range: "24H",
+        tab: "overview",
+        spanOffset: 0,
+        spanLimit: 50,
+        spanSort: "desc",
+        eventsOffset: 0,
+        eventsLimit: 50,
+        itemsOffset: 0,
+        itemsLimit: 50,
+        threadId: undefined,
+        failureCategory: undefined
+    };
+    const markup = renderToStaticMarkup(
+        SessionDiagnosticsView({
+            state,
+            report: sessionDiagnosticsReport() as never,
+            diagnosticsFailure: null,
+            spans: null,
+            spansFailure: null,
+            childUsage: null,
+            task: TASK,
+            spanHrefFor: () => "/usage"
+        })
+    );
+    // The task's own record owns the task's facts: each is stated once.
+    assert.equal(countOccurrences(markup, ">Task ID</dt>"), 1);
+    assert.equal(countOccurrences(markup, ">Parent session</dt>"), 1);
+    assert.equal(countOccurrences(markup, ">Worker session</dt>"), 1);
+    // The scope header that repeated them is gone.
+    assert.doesNotMatch(markup, />Scope</u);
+    assert.doesNotMatch(markup, />Task window</u);
 });

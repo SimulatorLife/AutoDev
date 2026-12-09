@@ -12,7 +12,6 @@ import {
     classifyToolFailure,
     compareStrings,
     extractCoordinatorThreadId,
-    isSameSessionIdentity,
     type NativeObservedTurn,
     nativeSessionHostId,
     SESSION_DIAGNOSTICS_SCHEMA,
@@ -589,7 +588,6 @@ function resolveNativeContext(input: {
 }
 
 function resolveRootIdentity(input: {
-    readonly requestedId: string;
     readonly native: ResolvedNativeContext["native"];
     readonly hasNativeChatgptEvidence: boolean;
     readonly resolvedNativeParentId: string | null;
@@ -598,7 +596,6 @@ function resolveRootIdentity(input: {
     readonly chatgptBindings: readonly ChatgptWorkspaceBindingEvidence[];
 }): {
     readonly rootSessionId: string | null;
-    readonly isMatchedByThreadId: boolean;
     readonly clientSurface: SessionDiagnosticsReport["clientSurface"];
 } {
     const confirmedNativeParentId = input.hasNativeChatgptEvidence ? input.resolvedNativeParentId : null;
@@ -621,9 +618,8 @@ function resolveRootIdentity(input: {
         input.threads.find((thread) => thread.parentId === null);
     const rootSessionId =
         input.native?.id ?? confirmedNativeParentId ?? rootThread?.sessionId ?? rootThread?.id ?? input.threads[0]?.sessionId ?? pinRootId;
-    const isMatchedByThreadId = rootSessionId !== null && !isSameSessionIdentity(input.requestedId, rootSessionId);
     const clientSurface = input.native?.clientSurface ?? (input.hasNativeChatgptEvidence ? "chatgpt" : (rootThread?.clientSurface ?? null));
-    return { rootSessionId, isMatchedByThreadId, clientSurface };
+    return { rootSessionId, clientSurface };
 }
 
 function serializeNativeSession(native: ResolvedNativeContext["native"]): SessionDiagnosticsReport["nativeSession"] | null {
@@ -878,8 +874,7 @@ export async function buildSessionDiagnosticsReport(options: SessionDiagnosticsO
         acpPins,
         xacpxEvidence
     });
-    const { rootSessionId, isMatchedByThreadId, clientSurface } = resolveRootIdentity({
-        requestedId: options.id,
+    const { rootSessionId, clientSurface } = resolveRootIdentity({
         native,
         hasNativeChatgptEvidence,
         resolvedNativeParentId,
@@ -925,7 +920,6 @@ export async function buildSessionDiagnosticsReport(options: SessionDiagnosticsO
             hasChangeAttribution,
         requestedId: options.id,
         rootSessionId,
-        matchedByThreadId: isMatchedByThreadId,
         clientSurface,
         scope: resolveReportScope(options, taskScope),
         ...(nativeSession && { nativeSession }),

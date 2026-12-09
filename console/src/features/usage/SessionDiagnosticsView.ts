@@ -344,6 +344,12 @@ function panel(title: string, children: React.ReactNode): React.JSX.Element {
 */
 /*
 The session context header.
+
+The header names the session the page is about: its identity, its
+workspace, its threads and its lifecycle. It does not report how the
+operator's id reached that session -- the search field still holds the id
+that was typed, and a page that names what it found has nothing to add by
+explaining what it matched.
 */
 /*
 ------------------------------------------------------------------
@@ -395,12 +401,6 @@ function renderContextHeader(report: SessionDiagnosticsReport): React.JSX.Elemen
                     : { children: openThread === true ? "Open turn" : "Not running" }
             )
         ),
-        React.createElement(
-            DetailValue,
-            { label: "Matched by" },
-            report.matchedByThreadId ? "A child thread id; the whole session is shown." : "The session root."
-        ),
-        React.createElement(DetailValue, { label: "Resolved from" }, report.requestedId),
         ...(pin
             ? [
                   React.createElement(DetailValue, { key: "pin-session", label: "Worker session" }, pin.sessionId),
@@ -419,6 +419,10 @@ A task's record is the coordinator's own: the delegation's lineage, the
 lifecycle the coordinator observed, and the parent session the task was
 delegated from. The parent session is a link, because a task is only
 readable against the session that asked for it.
+
+This panel is the task's only owner on the page. The task's scope, its id,
+its lineage and its window are stated here and nowhere else, so a reader
+is never shown the same fact twice under two labels.
 */
 function renderTaskScopePanel(task: DelegatedTaskEvidence, state: SessionDiagnosticsViewState): React.JSX.Element {
     const sessionHrefFor = (sessionId: string): string => usageScopeHref({ kind: "session", sessionId }, state, { tab: "overview" });
@@ -474,33 +478,6 @@ function renderTaskScopePanel(task: DelegatedTaskEvidence, state: SessionDiagnos
         ),
         sharedNotice
     );
-}
-
-/**
-The scope of the page, as the header names it.
-*/
-function renderScopeHeader(state: SessionDiagnosticsViewState, report: SessionDiagnosticsReport | null): React.JSX.Element[] {
-    if (state.scope.kind !== "task") return [];
-    const task = report?.scope?.kind === "task" ? report.scope : null;
-    if (task === null) return [];
-    const windowValue = React.createElement("span", null, `${task.startedAt ?? NOT_OBSERVED_LABEL} → ${task.endedAt ?? "still open"}`);
-    return [
-        React.createElement(
-            "div",
-            { className: PANEL_CONTENT_STACK_CLASS },
-            React.createElement(
-                DetailGrid,
-                {
-                    columns: 3
-                },
-                React.createElement(DetailValue, { label: "Scope" }, "Delegated task"),
-                React.createElement(DetailValue, { label: "Task ID" }, task.id),
-                React.createElement(DetailValue, { label: "Parent session" }, task.parentSessionId),
-                React.createElement(DetailValue, { label: "Worker session" }, task.workerSession),
-                React.createElement(DetailValue, { label: "Task window" }, windowValue)
-            )
-        )
-    ];
 }
 
 function renderAlerts(report: SessionDiagnosticsReport): React.JSX.Element[] {
@@ -2371,13 +2348,7 @@ export function SessionDiagnosticsView({
         task === null || task === undefined ? null : renderTaskScopePanel(task, state),
         report === null
             ? React.createElement("div")
-            : React.createElement(
-                  "div",
-                  { className: PANEL_CONTENT_STACK_CLASS },
-                  ...renderScopeHeader(state, report),
-                  renderContextHeader(report),
-                  ...renderAlerts(report)
-              ),
+            : React.createElement("div", { className: PANEL_CONTENT_STACK_CLASS }, renderContextHeader(report), ...renderAlerts(report)),
         React.createElement(TabNav, {
             navLabel: "Session diagnostics",
             basePath: "/usage",

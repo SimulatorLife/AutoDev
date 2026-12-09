@@ -698,6 +698,36 @@ test("Usage cost and unavailable evidence remain honest", () => {
     assert.match(migration, /Full trace search\/exploration beyond the bounded recent-attempt list remains/u);
 });
 
+test("a page states its subject once and never narrates the search that reached it", () => {
+    const target = readFileSync(targetStatePath, "utf8");
+
+    // The general policy, in the UI contract that owns density and page
+    // structure.
+    assert.match(
+        target,
+        /\*\*A page states its subject once\.\*\*[\s\S]*?A surface shows the evidence it is about, not a receipt of the search that led to it\./u,
+        "the target state must state that a surface shows the evidence it is about, not a receipt of the search that led to it"
+    );
+    assert.match(
+        target,
+        /The control that carried the search keeps what was typed; the page keeps what was found\./u,
+        "the policy must say that the search control keeps the typed id while the page keeps what was found"
+    );
+
+    // Its consequence for the session diagnostics page and its contract.
+    const diagnostics = /### Session diagnostics and session-scoped Usage\n([\s\S]*?)(?=\n### )/u.exec(target)?.[1] ?? "";
+    assert.ok(diagnostics.length > 0, "the session diagnostics target section exists");
+    assert.match(diagnostics, /\*\*A session's page does not narrate the lookup that reached it\.\*\*/u);
+    assert.match(diagnostics, /autodev-session-diagnostics-v3/u);
+
+    // And the Console does not render the receipt it removed.
+    for (const file of consoleSourceFiles()) {
+        const source = readFileSync(file, "utf8");
+        assert.doesNotMatch(source, /Matched by/u, `${file} must not narrate how a looked-up id was resolved`);
+        assert.doesNotMatch(source, /Resolved from/u, `${file} must not repeat the id the operator typed`);
+    }
+});
+
 test("the repository-owned resources expose no write path at all", () => {
     const target = readFileSync(targetStatePath, "utf8");
     const controlApi = /## 11\. Control API and authorization\n([\s\S]*?)(?=\n### )/u.exec(target)?.[1] ?? "";

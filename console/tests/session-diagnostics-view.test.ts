@@ -238,6 +238,17 @@ test("each thread lists the skills it read and the session lists which threads u
     assert.match(detail, /\/repo\/\.agents\/skills: 2/);
 });
 
+test("the session page names the session instead of narrating the lookup that reached it", () => {
+    const markup = render("overview");
+    // The subject is named.
+    assert.match(markup, />Session<\/dt><dd[^>]*>/u);
+    // The lookup is not narrated: neither the mechanism that resolved the id
+    // nor the id the operator typed, which the search field still holds.
+    assert.doesNotMatch(markup, /Matched by/u);
+    assert.doesNotMatch(markup, /The session root\./u);
+    assert.doesNotMatch(markup, /Resolved from/u);
+});
+
 test("SessionDiagnosticsView renders the observed client surface and falls back to Not observed", () => {
     const observed = render("overview");
     assert.match(observed, />CLI version<\/dt><dd[^>]*>0\.169\.0</);

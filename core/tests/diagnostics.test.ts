@@ -85,7 +85,6 @@ function report(): SessionDiagnosticsReport {
         found: true,
         requestedId: SESSION_ID,
         rootSessionId: SESSION_ID,
-        matchedByThreadId: false,
         clientSurface: "codex_desktop",
         threads: [
             {
@@ -366,7 +365,8 @@ test("the diagnostics report validator accepts a report and rejects a broken one
     assert.equal(isSessionDiagnosticsReport(null), false);
     assert.equal(isSessionDiagnosticsReport("not an object"), false);
 
-    const wrongSchema = { ...report(), schema: "autodev-session-diagnostics-v3" };
+    // A report on a superseded contract is not this contract's report.
+    const wrongSchema = { ...report(), schema: "autodev-session-diagnostics-v2" };
     assert.equal(isSessionDiagnosticsReport(wrongSchema), false);
 
     const brokenAggregate = {

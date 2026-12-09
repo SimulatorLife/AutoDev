@@ -97,11 +97,10 @@ One session's diagnostics, in the shape the Console validates.
 */
 export function sessionDiagnosticsReport(): Record<string, unknown> {
     return {
-        schema: "autodev-session-diagnostics-v2",
+        schema: "autodev-session-diagnostics-v3",
         found: true,
         requestedId: DIAGNOSTICS_SESSION_ID,
         rootSessionId: DIAGNOSTICS_SESSION_ID,
-        matchedByThreadId: false,
         clientSurface: "codex_desktop",
         threads: [
             {

@@ -30,8 +30,16 @@ carried the machine's bridge failures as if they were the session's own. The
 router's event log already records a session's provider failures against that
 session, so the report's failure evidence is `router`; the bridge log tails
 are gone with the field.
+
+Version 3 dropped the `matchedByThreadId` field. The field reported how the
+requested id had been resolved, which is a receipt of the lookup rather than
+evidence about the session: a report names the session it is about, and the
+resolution that reached it is the reader's own business. The report still
+carries `requestedId` (the id the read was asked for) and `rootSessionId`
+(the session the report is about); what the id matched is left to the
+consumer that asked.
 */
-export const SESSION_DIAGNOSTICS_SCHEMA = "autodev-session-diagnostics-v2";
+export const SESSION_DIAGNOSTICS_SCHEMA = "autodev-session-diagnostics-v3";
 
 /**
 The schema of the recent-sessions listing.
@@ -633,10 +641,6 @@ export interface SessionDiagnosticsReport {
   The session the id resolved to, when it resolved to one.
   */
     readonly rootSessionId: string | null;
-    /**
-  True when the id named a child thread rather than the session root.
-  */
-    readonly matchedByThreadId: boolean;
     /**
   The client surface observed on the session's root thread, if any.
   */
@@ -1267,7 +1271,6 @@ export const sessionDiagnosticsReportSchema = z.object({
     found: z.boolean(),
     requestedId: z.string(),
     rootSessionId: nullableStringSchema,
-    matchedByThreadId: z.boolean(),
     clientSurface: nullableClientSurfaceSchema,
     scope: sessionDiagnosticsScopeSchema.optional(),
     nativeSession: nativeSessionEvidenceSchema.optional(),

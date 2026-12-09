@@ -8,7 +8,6 @@ import {
     formatClientSurface,
     isChatgptObservedSessionId,
     isClientSurface,
-    isSameSessionIdentity,
     nativeSessionClientFromMarker,
     nativeSessionHostId,
     parseNativeSessionIdentity
@@ -87,20 +86,4 @@ test("recognises a gateway-observed ChatGPT session by its namespaced digest", (
     assert.equal(isChatgptObservedSessionId("native:chatgpt:not-a-digest"), false);
     assert.equal(isChatgptObservedSessionId("native:minimax_code:0123456789abcdef01234567"), false);
     assert.equal(isChatgptObservedSessionId("0123456789abcdef01234567"), false);
-});
-
-test("a host's own session id and its namespaced identity are one session", () => {
-    assert.equal(isSameSessionIdentity("mvs_ccc0f15d0dcd4c649d6bbe15b7a82511", "native:minimax_code:mvs_ccc0f15d0dcd4c649d6bbe15b7a82511"), true);
-    assert.equal(
-        isSameSessionIdentity("native:minimax_code:mvs_ccc0f15d0dcd4c649d6bbe15b7a82511", "native:minimax_code:mvs_ccc0f15d0dcd4c649d6bbe15b7a82511"),
-        true
-    );
-    // Two clients that agree on a host id are two different sessions.
-    assert.equal(
-        isSameSessionIdentity("native:minimax_code:mvs_ccc0f15d0dcd4c649d6bbe15b7a82511", "native:claude_code:mvs_ccc0f15d0dcd4c649d6bbe15b7a82511"),
-        false
-    );
-    assert.equal(isSameSessionIdentity("child-explorer-4ce742ca", "native:minimax_code:mvs_ccc0f15d0dcd4c649d6bbe15b7a82511"), false);
-    assert.equal(isSameSessionIdentity("child-explorer-4ce742ca", "child-explorer-4ce742ca"), true);
-    assert.equal(isSameSessionIdentity("child-explorer-4ce742ca", "child-explorer-35a34545"), false);
 });

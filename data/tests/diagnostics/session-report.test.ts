@@ -44,10 +44,9 @@ test("a session's report names the session, its threads and its router state", a
     const { home, routerLog, cleanup } = fixture();
     try {
         const result = await report(home, routerLog);
-        assert.equal(result.schema, "autodev-session-diagnostics-v2");
+        assert.equal(result.schema, "autodev-session-diagnostics-v3");
         assert.equal(result.found, true);
         assert.equal(result.rootSessionId, ROOT);
-        assert.equal(result.matchedByThreadId, false);
         assert.equal(result.threads.length, 2);
         assert.equal(result.router.length, 2);
         assert.equal(isSessionDiagnosticsReport(result), true);
@@ -56,13 +55,15 @@ test("a session's report names the session, its threads and its router state", a
     }
 });
 
-test("an id that names a child thread says it matched by thread id", async () => {
+test("an id that names a child thread reports the session it belongs to, not how it matched", async () => {
     const { home, routerLog, cleanup } = fixture();
     try {
         const result = await report(home, routerLog, { id: CHILD });
         assert.equal(result.found, true);
         assert.equal(result.rootSessionId, ROOT);
-        assert.equal(result.matchedByThreadId, true);
+        // The report names the session it is about. How the id was resolved is
+        // a receipt of the lookup, and the contract carries no such field.
+        assert.equal(Object.hasOwn(result, "matchedByThreadId"), false);
     } finally {
         cleanup();
     }

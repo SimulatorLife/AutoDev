@@ -227,7 +227,6 @@ test("ChatGPT native session joins verified external workspace bindings and dele
     });
     assert.equal(childReport.found, true);
     assert.equal(childReport.rootSessionId, nativeId);
-    assert.equal(childReport.matchedByThreadId, true);
     assert.equal(childReport.clientSurface, "chatgpt");
 });
 
@@ -638,8 +637,6 @@ test("a host's own session id reaches the session its namespaced identity names"
 
     assert.equal(report.found, true);
     assert.equal(report.rootSessionId, id);
-    // The operator named the session itself, not a thread inside it.
-    assert.equal(report.matchedByThreadId, false);
     assert.equal(report.clientSurface, "minimax_code");
     assert.equal(report.nativeSession?.lastObservedAt, "2026-12-09T03:51:36.058Z");
     assert.equal(report.nativeSession?.model, "MiniMax-M3.1-Flash");

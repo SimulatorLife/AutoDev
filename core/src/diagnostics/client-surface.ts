@@ -98,27 +98,6 @@ export function nativeSessionHostId(value: string): string | null {
     return parseNativeSessionIdentity(value)?.hostSessionId ?? null;
 }
 
-/**
-Whether two ids name the same session.
-
-A host-native session's host id and its namespaced internal identity are
-two names for one session, so an id that names either names the other too.
-Two namespaced identities are the same session only when the client and the
-host id both agree, because two clients that share a host id own two
-different sessions.
-*/
-export function isSameSessionIdentity(left: string, right: string): boolean {
-    if (left === right) return true;
-    const leftIdentity = parseNativeSessionIdentity(left);
-    const rightIdentity = parseNativeSessionIdentity(right);
-    if (leftIdentity !== null && rightIdentity !== null) {
-        return leftIdentity.client === rightIdentity.client && leftIdentity.hostSessionId === rightIdentity.hostSessionId;
-    }
-    if (leftIdentity !== null) return leftIdentity.hostSessionId === right;
-    if (rightIdentity !== null) return rightIdentity.hostSessionId === left;
-    return false;
-}
-
 const CHATGPT_CONVERSATION_DIGEST_RE = /^[a-f0-9]{24}$/u;
 
 /**

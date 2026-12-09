@@ -253,14 +253,14 @@ test("the wrapper asks the Control API for the session report", async () => {
 });
 
 test("the wrapper asks for JSON when it is told to", async () => {
-    const api = await fakeControlApi(JSON.stringify({ schema: "autodev-session-diagnostics-v2" }));
+    const api = await fakeControlApi(JSON.stringify({ schema: "autodev-session-diagnostics-v3" }));
     try {
         const run = runWrapper([ROOT, "--json"], {
             AUTODEV_CONTROL_API_TOKEN: SERVICE_TOKEN,
             AUTODEV_CONTROL_API_BASE_URL: api.url
         });
         assert.equal(run.status, 0, run.stderr);
-        assert.equal(JSON.parse(run.stdout).schema, "autodev-session-diagnostics-v2");
+        assert.equal(JSON.parse(run.stdout).schema, "autodev-session-diagnostics-v3");
         assert.match(api.requests()[0]!.url, /format=json/u);
     } finally {
         api.close();
@@ -368,7 +368,7 @@ test("an offline run reads the machine directly, through the same engine", () =>
         });
         assert.equal(run.status, 0, run.stderr);
         const report = JSON.parse(run.stdout);
-        assert.equal(report.schema, "autodev-session-diagnostics-v2");
+        assert.equal(report.schema, "autodev-session-diagnostics-v3");
         assert.equal(report.found, true);
         assert.equal(report.threads.length, 2);
         assert.equal(report.live, null);
@@ -389,7 +389,7 @@ test("a run against a Control API that is not there falls back to the engine", (
         });
         assert.equal(run.status, 0, run.stderr);
         const report = JSON.parse(run.stdout);
-        assert.equal(report.schema, "autodev-session-diagnostics-v2");
+        assert.equal(report.schema, "autodev-session-diagnostics-v3");
         assert.equal(report.found, true);
         assert.equal(report.threads.length, 2);
     } finally {
