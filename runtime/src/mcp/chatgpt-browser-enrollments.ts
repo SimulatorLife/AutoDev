@@ -748,8 +748,23 @@ export function createBrowserEnrollmentStore(directory: string, options: Browser
                 if (blocking) {
                     throw new Error("This conversation's enrolled tab has an unsettled continuation; reconcile it first.");
                 }
-                // One live enrollment per browser conversation: a re-enrolment (for
-                // example from another tab) replaces the stale one.
+                // Explicit re-enrollment may replace a stale page/profile but
+                // must retain the previous authenticated owner until it proves
+                // the new binding. Never silently transfer conversation authority.
+                const prior = current.findLast(
+                    (entry) =>
+                        entry.browserConversationId === browserConversationId &&
+                        entry.verifiedAt !== null &&
+                        entry.conversationKey !== null &&
+                        entry.role !== null &&
+                        entry.conversationIdentity !== null
+                );
+                if (prior) {
+                    enrollment.conversationKey = prior.conversationKey;
+                    enrollment.role = prior.role;
+                    enrollment.conversationIdentity = prior.conversationIdentity;
+                }
+                // One live enrollment per browser conversation.
                 write([
                     ...current.map((entry) =>
                         entry.browserConversationId === browserConversationId

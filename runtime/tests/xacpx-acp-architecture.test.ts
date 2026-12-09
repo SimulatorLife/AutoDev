@@ -2722,6 +2722,79 @@ test("confirmAcpSessionAllocation decomposes Antigravity compound models and map
     }
 });
 
+test("Lattice ACP confirms the custom provider before submitting a prompt", async () => {
+    for (const advertised of [true, false]) {
+        const policy = seedTestDiscoveredModels(
+            new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: { LATTICE_API_KEY: "fixture" } })
+        );
+        for (const provider of policy.providerIds()) {
+            policy.setProviderAssignment(provider, "subagent", { priority: provider === "lattice" ? 1 : "disabled", model: null });
+        }
+        COOLDOWNS.clear("lattice");
+        const model = policy.selectSessionCandidate("smart").model;
+        const wrong = `m:minimax:${model}:u`;
+        const correct = `m:custom_provider%3Alattice:${model}:u`;
+        let selected = wrong;
+        let promptCount = 0;
+        const configOptions = () => [
+            {
+                id: "model",
+                name: "Model",
+                category: "model",
+                type: "select" as const,
+                currentValue: selected,
+                options: [{ value: wrong, name: model }, ...(advertised ? [{ value: correct, name: model }] : [])]
+            }
+        ];
+        const manager = new XacpxSessionManager({
+            policy,
+            acpTransportFactory: (launch) => {
+                assert.equal(launch.provider, "mcode");
+                assert.equal(launch.routingProvider, "lattice");
+                return {
+                    target: new AgentApp({ name: "lattice-provider-fixture" })
+                        .onRequest(AGENT_METHODS.initialize, async () => ({ protocolVersion: PROTOCOL_VERSION }))
+                        .onRequest(AGENT_METHODS.session_new, async () => ({ sessionId: "lattice-provider-session", configOptions: configOptions() }))
+                        .onRequest(AGENT_METHODS.session_set_config_option, async ({ params }) => {
+                            selected = String(params.value);
+                            return { configOptions: configOptions() };
+                        })
+                        .onRequest(AGENT_METHODS.session_prompt, async ({ params, client }) => {
+                            promptCount += 1;
+                            await client.notify("session/update", {
+                                sessionId: params.sessionId,
+                                update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "PONG" } }
+                            });
+                            return { stopReason: "end_turn" as const };
+                        }),
+                    close: async () => {}
+                };
+            }
+        });
+        try {
+            const turn = manager.executeTurn({
+                sessionId: "lattice-provider-child",
+                role: "smart",
+                cwd: REPO_ROOT,
+                systemPrompt: "Smart",
+                promptOrTask: "PONG"
+            });
+            if (advertised) {
+                assert.equal((await turn).outputText, "PONG");
+                assert.equal(selected, correct);
+                assert.equal(promptCount, 1);
+            } else {
+                await assert.rejects(turn);
+                assert.equal(promptCount, 0);
+                assert.equal(selected, wrong);
+            }
+        } finally {
+            await manager.closeAllSessions();
+            COOLDOWNS.clear("lattice");
+        }
+    }
+});
+
 test("XACPX ACP turns update providerTelemetry, reset failure streaks, and preserve standing auth failures", async () => {
     const targetProvider = "claude";
     const savedState = { ...providerState(targetProvider) };

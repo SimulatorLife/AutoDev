@@ -489,8 +489,14 @@ export function createOpenCliChatgptTabDriver(): ChatgptBrowserTabDriver {
         return { kind: "tab_missing", reason: fallbackReason };
     };
     const pageFor = async ({ openCliSession, contextId, pageId }: ChatgptBrowserTabTarget) => {
+        if (!contextId) {
+            return {
+                kind: "observation_error",
+                reason: "Legacy enrollment has no verified browser profile; explicitly re-enroll the saved conversation after reconciling outstanding delivery."
+            } satisfies ChatgptTabUnavailableResult;
+        }
         const { Page, chatgpt, daemon } = await loaded();
-        const page = new Page(openCliSession, undefined, contextId ?? undefined);
+        const page = new Page(openCliSession, undefined, contextId);
         page.setActivePage(pageId);
         const tabs = await sessionTabs(page);
         if (tabs.every((tab) => tab.page !== pageId)) {
@@ -505,11 +511,12 @@ export function createOpenCliChatgptTabDriver(): ChatgptBrowserTabDriver {
     };
 
     const unbind = async ({ openCliSession, contextId }: ChatgptBrowserTabTarget) => {
+        if (!contextId) throw new Error("Cannot release a legacy browser lease without its verified profile.");
         const { daemon } = await loaded();
         await daemon.sendCommand("close-window", {
             session: openCliSession,
             surface: "browser",
-            ...(contextId && { contextId })
+            contextId
         });
     };
     const unbindQuietly = async (target: ChatgptBrowserTabTarget): Promise<void> => {

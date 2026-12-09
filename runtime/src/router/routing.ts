@@ -598,12 +598,19 @@ export class RoutingPolicy {
     }
 
     /**
-  Whether the provider's current exhaustive listing omits this model, so its
-  executor is known to refuse it before any work is submitted.
+  A listing may prove an allocated model absent. Lattice additionally needs a
+  current observation because discovery reconciles the executor's custom
+  provider registration; a stale preference cannot prove that registration.
   */
-    private isModelNotOffered(provider: string, model: string): boolean {
+    private modelListingBlocker(provider: string, model: string): string | null {
         const key = this.providerKey(provider);
-        return this.exhaustiveModelListings.has(key) && this.discoveredProviderModels.get(key)?.has(model) !== true;
+        if (key === "lattice" && this.providerDiscoveryStatus(key) !== "observed") {
+            return "Lattice model discovery and executor registration are not currently confirmed";
+        }
+        if ((key === "lattice" || this.exhaustiveModelListings.has(key)) && this.discoveredProviderModels.get(key)?.has(model) !== true) {
+            return `the provider's current model listing does not offer '${model}'`;
+        }
+        return null;
     }
 
     private evaluateAllocationCandidate(
@@ -635,10 +642,11 @@ export class RoutingPolicy {
                 blocker: `cannot reach the MCP surface of role '${role}'`,
                 reason: "role_mcp_unavailable"
             };
-        if (this.isModelNotOffered(candidate.provider, candidate.model))
+        const listingBlocker = this.modelListingBlocker(candidate.provider, candidate.model);
+        if (listingBlocker)
             return {
                 eligible: false,
-                blocker: `does not offer model '${candidate.model}' in its current model listing`,
+                blocker: listingBlocker,
                 reason: "candidate_unavailable"
             };
         const exclusion = excluded.get(providerModelKey(candidate.provider, candidate.model));
@@ -710,11 +718,10 @@ export class RoutingPolicy {
             recordExcluded("role_mcp_unavailable");
             throw new Error(`Pinned provider '${provider}' is no longer eligible for session ${sessionId} (${role}).`);
         }
-        if (this.isModelNotOffered(provider, model)) {
+        const listingBlocker = this.modelListingBlocker(provider, model);
+        if (listingBlocker) {
             recordExcluded("candidate_unavailable");
-            throw new AllocationUnavailableError(
-                `Pinned model '${model}' is no longer offered in '${provider}' current exhaustive model listing for session ${sessionId}.`
-            );
+            throw new AllocationUnavailableError(`Pinned model '${model}' on '${provider}' is unavailable for session ${sessionId}: ${listingBlocker}.`);
         }
         const blocked = this.allocationBlocker({ provider, model });
         if (blocked) {
@@ -1828,10 +1835,7 @@ export class RoutingPolicy {
         if (routeability.status !== "supported") return routeability.reason;
         if (!this.isProviderEnabled(candidate.provider)) return "the provider is disabled";
         if (!this.isModelEnabled(candidate.provider, trimmedModel)) return "the model is disabled";
-        if (this.isModelNotOffered(route.provider, trimmedModel)) {
-            return `the provider's current model listing does not offer '${trimmedModel}'`;
-        }
-        return null;
+        return this.modelListingBlocker(route.provider, trimmedModel);
     }
 
     /**

@@ -239,7 +239,12 @@ export class SharedRouterStateServer {
                         routeability: policy.modelRouteability(provider, model.id)
                     });
                 }
-                policy.setDiscoveredProviderModels(provider, discovered);
+                policy.setDiscoveredProviderModels(provider, discovered, {
+                    ...(provider === "lattice" && {
+                        exhaustive: true,
+                        status: typeof entry.reason === "string" ? "stale" : "observed"
+                    })
+                });
             }
         }
         policy.restoreRuntimeState(this.persistedSections, { fromSync: true });

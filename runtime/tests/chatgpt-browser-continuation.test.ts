@@ -28,6 +28,7 @@ import {
     classifyChatgptPendingTurnResume,
     classifyChatgptTurn,
     conversationScopedBrowserEvaluation,
+    createOpenCliChatgptTabDriver,
     oneShotPage
 } from "../src/mcp/chatgpt-browser-turns.ts";
 import { type ChatgptGoalScope, chatgptGoalSetInputSchema, createChatgptGoalStore, withGoalStoreWriteLock } from "../src/mcp/chatgpt-goals.ts";
@@ -91,9 +92,16 @@ test("each browser evaluation rechecks submission authority and never retries a 
     let authorized = true;
     const evaluations: string[] = [];
     const page = {
-        evaluate(_code: string): unknown { assert.fail("retrying evaluate must not be used"); },
-        evaluateOnce(code: string): unknown { evaluations.push(code); return true; },
-        nativeClick() { assert.fail("native click must not be used"); }
+        evaluate(_code: string): unknown {
+            assert.fail("retrying evaluate must not be used");
+        },
+        evaluateOnce(code: string): unknown {
+            evaluations.push(code);
+            return true;
+        },
+        nativeClick() {
+            assert.fail("native click must not be used");
+        }
     };
     const scoped = oneShotPage(page, BROWSER_A, () => authorized);
     assert.equal(scoped.evaluate("true"), true);
@@ -101,6 +109,16 @@ test("each browser evaluation rechecks submission authority and never retries a 
     assert.throws(() => scoped.evaluate("true"), /authorization changed/u);
     assert.equal(evaluations.length, 1);
     assert.equal(scoped.nativeClick, undefined);
+});
+
+test("legacy unpinned browser lease cannot be observed, submitted to or released through a default profile", async () => {
+    const driver = createOpenCliChatgptTabDriver();
+    const target = { openCliSession: "autodev-goal-000000000001", contextId: null, pageId: "PAGE-A" };
+    const result = await driver.observe(target);
+    assert.ok("kind" in result && result.kind === "observation_error");
+    assert.match(result.reason, /no verified browser profile/u);
+    assert.deepEqual(await driver.send(target, "test", BROWSER_A), result);
+    await assert.rejects(driver.unbind(target), /without its verified profile/u);
 });
 
 test("composer evaluation fences a navigation to a different conversation before any mutation", () => {
@@ -300,7 +318,24 @@ test("an enrollment is verified only by its own unexpired challenge, once", () =
     });
     assert.equal(store.list().find((entry) => entry.id === first.enrollment.id)?.status, "revoked");
     assert.equal(store.verifiedFor(SCOPE_A.conversationKey, "orchestrator"), null);
-    assert.equal(store.confirm(again.challenge, { ...identity, now: T0 })?.openCliSession, "autodev-goal-000000000003");
+    assert.throws(
+        () =>
+            store.confirm(again.challenge, {
+                ...identity,
+                conversationKey: SCOPE_B.conversationKey,
+                conversationIdentity: "foreign",
+                now: T0
+            }),
+        /not the one that requested/u
+    );
+    const migrated = store.begin({
+        browserConversationId: BROWSER_A,
+        openCliSession: "autodev-goal-000000000004",
+        contextId: "new-profile",
+        pageId: "PAGE-MIGRATED",
+        now: T0
+    });
+    assert.equal(store.confirm(migrated.challenge, { ...identity, now: T0 })?.contextId, "new-profile");
 
     // Raw identity and secrets never reach the operator view.
     const serialized = JSON.stringify(store.list().map((entry) => ({ ...entry, conversationIdentity: undefined, challengeDigest: undefined })));
@@ -388,7 +423,7 @@ function setGoal(goals: ReturnType<typeof createChatgptGoalStore>, scope: Chatgp
 }
 
 function verify(store: BrowserEnrollmentStore, browserConversationId: string, scope: ChatgptGoalScope, session: string) {
-    const { challenge } = store.begin({ browserConversationId, openCliSession: session, contextId: null, pageId: `PAGE-${session}` });
+    const { challenge } = store.begin({ browserConversationId, openCliSession: session, contextId: "test-profile", pageId: `PAGE-${session}` });
     const verified = store.confirm(challenge, {
         conversationKey: scope.conversationKey,
         role: scope.role,

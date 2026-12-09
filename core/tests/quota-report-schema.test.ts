@@ -70,6 +70,16 @@ test("the quota report schema accepts a report quota-axi publishes", () => {
     assert.equal(parsed.success, true);
 });
 
+test("quota-axi 0.1.72 can report an active plan without usage windows without excluding a candidate", () => {
+    const entry = agyProvider({
+        provider: "muse",
+        windows: [],
+        state: { status: "fresh", stale: false, reason: "usage_not_yet_reported" }
+    });
+    assert.equal(isQuotaAxiReport({ ...report([entry]), schemaVersion: 6 }), true);
+    assert.equal(candidateQuotaExclusion(entry, { provider: "muse", model: "model" }, Date.now(), Date.now(), 10 * 60_000), null);
+});
+
 test("the quota report schema refuses a report whose read state is missing", () => {
     // A provider row without a state is not a reading: it says nothing about
     // whether the vendor answered, so it cannot support a routing decision.

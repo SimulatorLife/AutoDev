@@ -1221,9 +1221,9 @@ allocates, and a model it offers without a variant as `m:<vendor>:<model id>:u`.
 The value for an allocated model is the one already selected when it names that
 model, otherwise its thinking variant, then any variant of it.
 */
-function mcodeModelValue(candidate: SessionConfigOption | undefined, model: string): string | undefined {
+function mcodeModelValue(candidate: SessionConfigOption | undefined, model: string, routingProvider: string): string | undefined {
     const current = candidate?.type === "select" ? candidate.currentValue : undefined;
-    return selectMcodeModelValue(acpOptionValues(candidate), current, model);
+    return selectMcodeModelValue(acpOptionValues(candidate), current, model, routingProvider);
 }
 
 function isAcpOptionValueSelected(candidate: SessionConfigOption | undefined, value: string): boolean {
@@ -1240,15 +1240,21 @@ async function confirmAcpSessionAllocation(
     // Older transports may omit config options; the documented launch
     // override remains the model input in that case, and no model is
     // confirmed by the provider.
-    if (!options) return null;
+    if (!options && launch.routingProvider !== "lattice") return null;
 
-    const isRequireModelOption = launch.provider === "codex";
+    const isRequireModelOption = launch.provider === "codex" || launch.routingProvider === "lattice";
     const initialModelOption = findAcpModelOption(options);
     const initialEffortOption = findAcpEffortOption(options);
 
     let desiredModel = launch.model;
     let desiredEffort = launch.reasoningEffort;
-    if (initialModelOption?.type === "select" && !hasAcpOptionValue(initialModelOption, desiredModel)) {
+    if (launch.provider === "mcode" && (initialModelOption?.type === "select" || isRequireModelOption)) {
+        const encodedModel = mcodeModelValue(initialModelOption, desiredModel, launch.routingProvider);
+        if (encodedModel === undefined) {
+            throw new AcpConfigRejected(`${launch.routingProvider} ACP cannot select allocated provider-qualified model '${desiredModel}'.`, "model_not_offered");
+        }
+        desiredModel = encodedModel;
+    } else if (initialModelOption?.type === "select" && !hasAcpOptionValue(initialModelOption, desiredModel)) {
         // Some ACP adapters (e.g. Antigravity) separate compound Router model ids
         // like `gemini-4-hydrogen-medium` into a base `model` option plus a
         // `thought_level` option.
@@ -1265,7 +1271,6 @@ async function confirmAcpSessionAllocation(
                 desiredEffort = effortSuffix;
             }
         }
-        if (launch.provider === "mcode") desiredModel = mcodeModelValue(initialModelOption, desiredModel) ?? desiredModel;
         // Claude ACP exposes family aliases (`opus`, `sonnet`, `haiku`) rather than
         // full versioned model ids in its `model` select option.
         if (launch.provider === "claude" && !hasAcpOptionValue(initialModelOption, desiredModel)) {

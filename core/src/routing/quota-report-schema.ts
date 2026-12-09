@@ -120,7 +120,7 @@ export const quotaAxiProviderStateSchema = z
         error: z.string().optional(),
         retryAfter: z.string().optional(),
         authStatus: z.enum(["usable", "expired_refreshable", "unusable"]).optional(),
-        reason: z.enum(["keychain_access_required", "credentials_expired", "inference_opt_in_required"]).optional(),
+        reason: z.enum(["keychain_access_required", "credentials_expired", "inference_opt_in_required", "usage_not_yet_reported"]).optional(),
         remedyCommand: z.string().optional(),
         untrustedWindowIds: z.array(z.string()).readonly().optional()
     })

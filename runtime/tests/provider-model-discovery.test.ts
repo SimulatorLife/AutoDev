@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+
+import { parse } from "yaml";
 
 import {
     createAntigravityModelDiscoveryAdapters,
@@ -11,6 +13,7 @@ import {
     discoverCodexModels,
     discoverLatticeModels,
     discoverMiniMaxModels,
+    latticeModelAdapter,
     opencliModelSource,
     parseAntigravityModelList,
     parseCodexModelList,
@@ -212,6 +215,53 @@ test("Lattice model discovery reads the account's listing from the configured en
             authorization: "Bearer lattice-fixture-token"
         }
     ]);
+});
+
+test("Lattice discovery reconciles the actual executor model list before publishing it", async (t) => {
+    const home = mkdtempSync(join(tmpdir(), "autodev-lattice-discovery-"));
+    t.after(() => rmSync(home, { recursive: true, force: true }));
+    const autodevHome = join(home, ".autodev");
+    const profile = join(home, ".minimax");
+    const managedProfile = join(autodevHome, "providers", "mcode");
+    mkdirSync(profile, { recursive: true });
+    mkdirSync(managedProfile, { recursive: true });
+    const config = join(profile, "config.yaml");
+    writeFileSync(config, "# preserve operator settings\ndefaultModel: minimax/MiniMax-M3\n");
+    const env = { HOME: home, AUTODEV_HOME: autodevHome, LATTICE_API_KEY: "fixture-secret" };
+    let ids = ["new-chat-model", "pylon-embeddinggemma-test"];
+    const adapter = latticeModelAdapter(env, async () => Response.json({ data: ids.map((id) => ({ id })) }));
+    const signal = new AbortController().signal;
+    assert.equal(adapter.exhaustive, true);
+    assert.deepEqual(await adapter.discover(signal), ids.map((id) => ({ id, displayName: null })));
+    const modelIds = () => Object.keys(parse(readFileSync(join(managedProfile, "config.yaml"), "utf8")).custom_provider.lattice.models);
+    assert.deepEqual(modelIds(), ["new-chat-model"]);
+    const first = readFileSync(config, "utf8");
+    assert.match(first, /preserve operator settings/u);
+    assert.match(first, /defaultModel: minimax\/MiniMax-M3/u);
+    assert.ok(first.includes("${LATTICE_API_KEY}"));
+    assert.ok(!first.includes("fixture-secret"));
+    await adapter.discover(signal);
+    assert.equal(readFileSync(config, "utf8"), first);
+    ids = ["next-chat-model"];
+    await adapter.discover(signal);
+    assert.deepEqual(modelIds(), ["next-chat-model"]);
+    ids = [];
+    await adapter.discover(signal);
+    assert.deepEqual(modelIds(), []);
+
+    // A user-owned edit must never be overwritten by a subsequent discovery.
+    const changed = readFileSync(config, "utf8").replace("name: Lattice", "name: Operator Lattice");
+    writeFileSync(config, changed);
+    ids = ["another-chat-model"];
+    await assert.rejects(adapter.discover(signal), /outside AutoDev/u);
+    assert.equal(readFileSync(config, "utf8"), changed);
+});
+
+test("Lattice authentication refusal is a typed discovery failure", async () => {
+    await assert.rejects(
+        discoverLatticeModels({ LATTICE_API_KEY: "fixture" }, async () => new Response(null, { status: 401 })),
+        { name: "ProviderSignInRequiredError", message: /HTTP 401/u }
+    );
 });
 
 test("Lattice model discovery refuses a missing credential before network access", async () => {
@@ -911,4 +961,27 @@ test("allocation refuses a model a fresh exhaustive listing omits, before any la
     assert.throws(() => policy.selectSessionCandidate("smart"), /all eligible provider candidates|no eligible provider candidate/iu);
     policy.setDiscoveredProviderModels(provider, [listed(model)], { exhaustive: true });
     assert.equal(policy.selectSessionCandidate("smart").model, model);
+});
+
+test("Lattice explicit assignments require confirmed executor registration", () => {
+    const provider = "lattice";
+    const model = "lattice-auto";
+    const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: { LATTICE_API_KEY: "fixture" } });
+    for (const candidate of policy.providerIds()) {
+        policy.setProviderAssignment(candidate, "subagent", {
+            priority: candidate === provider ? 1 : "disabled",
+            model: candidate === provider ? model : null
+        });
+    }
+    const candidate = { provider, model };
+    const listed = [{ id: model, displayName: null, routeability: { status: "supported" as const } }];
+    assert.match(policy.admissionBlocker(candidate) ?? "", /not currently confirmed/u);
+    policy.setDiscoveredProviderModels(provider, listed, { status: "stale" });
+    assert.match(policy.admissionBlocker(candidate) ?? "", /not currently confirmed/u);
+    assert.throws(() => policy.selectSessionCandidate("smart"));
+    policy.setDiscoveredProviderModels(provider, listed, { status: "observed", exhaustive: true });
+    assert.equal(policy.admissionBlocker(candidate), null);
+    assert.equal(policy.selectSessionCandidate("smart").model, model);
+    policy.setDiscoveredProviderModels(provider, [], { status: "observed", exhaustive: true });
+    assert.match(policy.admissionBlocker(candidate) ?? "", /does not offer/u);
 });

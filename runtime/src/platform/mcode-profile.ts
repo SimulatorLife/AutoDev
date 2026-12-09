@@ -1011,12 +1011,17 @@ function mergeOperatorLatticeProvider(
         conflicts.push(`${configPath} is not valid YAML; the Lattice provider was not enrolled`);
         return { text: null, recorded: previous };
     }
-    const customProviders = document.get("custom_provider");
+    if (document.errors.length > 0 || (document.contents !== null && !isRecord(document.toJS()))) {
+        conflicts.push(`${configPath} is not a valid YAML mapping; the Lattice provider was not enrolled`);
+        return { text: null, recorded: previous };
+    }
+    const config: unknown = document.toJS();
+    const customProviders = isRecord(config) ? config.custom_provider : undefined;
     if (customProviders !== undefined && customProviders !== null && !isRecord(customProviders)) {
         conflicts.push(`${configPath} has a non-object "custom_provider" field; the Lattice provider was not enrolled`);
         return { text: null, recorded: previous };
     }
-    const existing = document.getIn(["custom_provider", providerId]);
+    const existing = isRecord(customProviders) ? customProviders[providerId] : undefined;
     const canonicalBlock = canonical === null ? null : customProviderBlock(canonical);
 
     if (canonicalBlock === null) {
@@ -1272,7 +1277,12 @@ export function enrollMcodeOperatorProfile(options: {
     }
 
     const configPath = path.join(profileDirectory, PROFILE_CONFIG_FILE);
-    const mergedLattice = mergeOperatorLatticeProvider(configPath, readOptionalText(configPath), artifacts.latticeProvider, record, conflicts);
+    // A runtime-confirmed model set must survive subsequent installer runs.
+    // The catalogue is only a bootstrap/metadata source, not account availability.
+    const latticeProvider = artifacts.latticeProvider;
+    const registeredModels = recordedLatticeModels(record);
+    const canonicalLattice = latticeProvider && registeredModels !== null ? { ...latticeProvider, models: registeredModels } : latticeProvider;
+    const mergedLattice = mergeOperatorLatticeProvider(configPath, readOptionalText(configPath), canonicalLattice, record, conflicts);
     if (mergedLattice.text !== null) files.push([configPath, mergedLattice.text]);
     const otherProviders: Record<string, string> = Object.fromEntries(
         Object.entries(recordedProviders).filter(([providerId]) => providerId !== LATTICE_PROVIDER_ID)
@@ -1295,6 +1305,64 @@ export function enrollMcodeOperatorProfile(options: {
         drifted: [...written.drifted, ...recordFiles.drifted],
         conflicts
     };
+}
+
+/**
+Reconcile only the owned Lattice contribution after a successful account model
+listing. The executor and standalone profile share this model configuration;
+never overwrite an operator-owned provider or touch its credentials.
+*/
+export function reconcileMcodeLatticeModels(options: {
+    readonly autodevHome: string;
+    readonly home: string;
+    readonly baseUrl: string;
+    readonly apiKeyEnvironment: string;
+    readonly models: readonly { readonly id: string; readonly displayName: string | null }[];
+}): void {
+    const profile = operatorMcodeProfileDirectory(options.home);
+    const managed = path.join(options.autodevHome, "providers", "mcode");
+    const recordPath = path.join(options.autodevHome, OPERATOR_ENROLLMENT_RECORD);
+    assertProfilesDisjoint(managed, profile);
+    if (!existsSync(profile) || !lstatSync(profile).isDirectory()) {
+        throw new Error("Lattice executor configuration is unavailable: initialize the MiniMax Code profile and run the AutoDev installer.");
+    }
+    if (!existsSync(managed) || !lstatSync(managed).isDirectory()) {
+        throw new Error("Lattice managed executor profile is unavailable: run the AutoDev installer.");
+    }
+    const record = readEnrollmentRecord(recordPath);
+    const metadata = recordedLatticeModels(record);
+    const canonical: McodeLatticeProvider = {
+        providerId: LATTICE_PROVIDER_ID,
+        name: "Lattice",
+        api: "openai-completions",
+        baseUrl: options.baseUrl,
+        apiKeyEnvironment: options.apiKeyEnvironment,
+        models: options.models.map(({ id, displayName }) => ({
+            id,
+            displayName: displayName ?? metadata?.find((model) => model.id === id)?.displayName ?? id,
+            reasoning: metadata?.find((model) => model.id === id)?.reasoning ?? false
+        }))
+    };
+    const configPath = path.join(profile, PROFILE_CONFIG_FILE);
+    const conflicts: string[] = [];
+    const merged = mergeOperatorLatticeProvider(configPath, readOptionalText(configPath), canonical, record, conflicts);
+    if (conflicts.length > 0) throw new Error(conflicts.join("; "));
+    if (merged.recorded === null) throw new Error("Lattice executor registration was not confirmed.");
+    if (merged.text !== null) writeProfileFiles([[configPath, merged.text]], {});
+    writeProfileFiles([[recordPath, formatJson({ ...record, providers: { ...record.providers, [LATTICE_PROVIDER_ID]: merged.recorded } })]], {});
+    reconcileProfileLinks([[path.join(managed, PROFILE_CONFIG_FILE), configPath]], {});
+}
+
+function recordedLatticeModels(record: OperatorEnrollmentRecord): McodeLatticeModel[] | null {
+    const raw = record.providers[LATTICE_PROVIDER_ID];
+    if (raw === undefined) return null;
+    const block: unknown = JSON.parse(raw);
+    if (!isRecord(block) || !isRecord(block.models)) return null;
+    return Object.entries(block.models).flatMap(([id, metadata]) =>
+        isRecord(metadata) && typeof metadata.name === "string" && typeof metadata.reasoning === "boolean"
+            ? [{ id, displayName: metadata.name, reasoning: metadata.reasoning }]
+            : []
+    );
 }
 
 export interface McodeProfilesResult {
@@ -1321,17 +1389,17 @@ export function reconcileMcodeProfiles(options: {
         repositoryRoot: options.repositoryRoot,
         home
     });
-    const managed = materializeMcodeProfile({
-        repositoryRoot: options.repositoryRoot,
-        profileDirectory: managedProfileDirectory,
-        home,
-        check: options.check === true,
-        artifacts
-    });
     const operator = enrollMcodeOperatorProfile({
         repositoryRoot: options.repositoryRoot,
         managedProfileDirectory,
         enrollmentRecord: path.join(options.autodevHome, OPERATOR_ENROLLMENT_RECORD),
+        home,
+        check: options.check === true,
+        artifacts
+    });
+    const managed = materializeMcodeProfile({
+        repositoryRoot: options.repositoryRoot,
+        profileDirectory: managedProfileDirectory,
         home,
         check: options.check === true,
         artifacts

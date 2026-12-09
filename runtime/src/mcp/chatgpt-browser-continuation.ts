@@ -336,7 +336,7 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
     settled or advanced.
     */
     async function didRebindOrAdvance(enrollment: BrowserTabEnrollment, scope: ChatgptGoalScope | null, nowMs: number): Promise<boolean> {
-        if (!dependencies.driver.rebindConversation) return false;
+        if (!dependencies.driver.rebindConversation || !enrollment.contextId) return false;
         // Reuse the durable borrowed lease rather than competing with our
         // own still-bound page after a transient gateway/bridge failure.
         const freshSession = enrollment.openCliSession;

@@ -9,6 +9,9 @@ import {
     type ControlApiProviderModelsResponse,
     isRecord
 } from "@simulatorlife/autodev-core";
+import { homedir } from "node:os";
+
+import { autodevHome } from "@simulatorlife/autodev-runtime/shared/autodev-home";
 import { resolveAgyBinary } from "@simulatorlife/autodev-runtime/shared/executables";
 import { providerSignInRequiredMessage } from "@simulatorlife/autodev-runtime/shared/provider-http";
 import {
@@ -16,11 +19,13 @@ import {
     COPILOT_DECLARED_MODEL_IDS,
     COPILOT_MODEL_DECLARATION_SOURCE,
     OPENCLI_PROVIDERS,
+    providerModelRouteability,
     type OpencliProvider
 } from "@simulatorlife/autodev-runtime/shared/provider-model-ids";
 import { resolveManagedSecret } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
 import { execa } from "execa";
 
+import { reconcileMcodeLatticeModels } from "../platform/mcode-profile.ts";
 import { ROUTES, ROUTING_POLICY } from "../router/routing-state.ts";
 import { readClaudeOAuthToken } from "./claude-credential.ts";
 import { loadCodexAuth } from "./codex-auth.ts";
@@ -462,14 +467,13 @@ export async function discoverLatticeModels(
     fetchImpl: typeof fetch = fetch,
     parentSignal?: AbortSignal
 ): Promise<readonly ProviderModelDiscoveryItem[]> {
-    const apiKey = resolveManagedSecret("LATTICE_API_KEY", environment);
+    const route = ROUTES.find((candidate) => candidate.provider === "lattice");
+    if (!route?.envKey) throw new Error("Lattice has no configured route or credential reference for model discovery.");
+    const apiKey = resolveManagedSecret(route.envKey, environment);
     if (!apiKey) {
-        throw new Error("LATTICE_API_KEY is not configured for model discovery.");
+        throw new Error(`${route.envKey} is not configured for model discovery.`);
     }
-    const baseUrl = latticeRouteBaseUrl();
-    if (baseUrl === null) {
-        throw new Error("Lattice has no configured route for model discovery.");
-    }
+    const baseUrl = route.baseUrl;
     const timeout = AbortSignal.timeout(PROVIDER_API_DISCOVERY_TIMEOUT_MS);
     const signal = parentSignal === undefined ? timeout : AbortSignal.any([parentSignal, timeout]);
     const response = await fetchImpl(`${baseUrl.replace(TRAILING_SLASH_PATTERN, "")}/models`, {
@@ -477,6 +481,9 @@ export async function discoverLatticeModels(
         headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" },
         signal
     });
+    if (response.status === 401 || response.status === 403) {
+        throw new ProviderSignInRequiredError(`Lattice model-list API rejected the configured credential (HTTP ${response.status}).`);
+    }
     if (!response.ok) {
         throw new Error(`Lattice model-list API returned HTTP ${response.status}.`);
     }
@@ -500,10 +507,25 @@ export function latticeRouteBaseUrl(): string | null {
     return route ? route.baseUrl : null;
 }
 
-function latticeModelAdapter(environment: NodeJS.ProcessEnv = process.env, fetchImpl: typeof fetch = fetch): ProviderModelDiscoveryAdapter {
+export function latticeModelAdapter(environment: NodeJS.ProcessEnv = process.env, fetchImpl: typeof fetch = fetch): ProviderModelDiscoveryAdapter {
     return {
-        source: "Lattice GET /models",
-        discover: (signal) => discoverLatticeModels(environment, fetchImpl, signal)
+        source: "Lattice GET /models and MiniMax Code registration",
+        exhaustive: true,
+        discover: async (signal) => {
+            const models = await discoverLatticeModels(environment, fetchImpl, signal);
+            signal.throwIfAborted();
+            const route = ROUTES.find((candidate) => candidate.provider === "lattice");
+            if (!route?.envKey) throw new Error("Lattice has no configured credential reference.");
+            const home = environment.HOME?.trim() || homedir();
+            reconcileMcodeLatticeModels({
+                home,
+                autodevHome: autodevHome(environment, home),
+                baseUrl: route.baseUrl,
+                apiKeyEnvironment: route.envKey,
+                models: models.filter((model) => providerModelRouteability("lattice", model.id).status === "supported")
+            });
+            return models;
+        }
     };
 }
 

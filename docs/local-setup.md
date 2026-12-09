@@ -688,6 +688,10 @@ runtime/src/platform/install-state.ts keychain set LATTICE_API_KEY` reading
   key is the `${LATTICE_API_KEY}` reference MiniMax Code resolves from its own
   environment. The managed ACP profile links that file, so it sees the
   registration; the executor is handed the key itself only for a Lattice turn.
+  Successful Runtime model discovery reconciles the AutoDev-owned registration
+  with the actual account listing before enabling allocation. Newly discovered
+  chat models are registered automatically; retired models are removed. A
+  conflicting operator-owned registration is reported, not overwritten.
 - **Enabling:** Lattice follows the same runtime eligibility and operator
   preference rules as other providers. Its discovered models appear in the
   Console's Providers view; the operator can set preferences or disable it there.

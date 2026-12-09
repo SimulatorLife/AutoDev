@@ -51,10 +51,12 @@ export function parseMcodeModelValue(value: string): McodeModelValue | null {
 }
 
 /**
-Whether an encoded value names the given model id.
+Whether an encoded value names the allocated provider and model id.
 */
-export function isMcodeModelValueForModel(value: string, model: string): boolean {
-    return parseMcodeModelValue(value)?.model === model;
+export function isMcodeModelValueForModel(value: string, model: string, routingProvider: string): boolean {
+    const parsed = parseMcodeModelValue(value);
+    const vendor = routingProvider === "minimax" || routingProvider === "mcode" ? "minimax" : `custom_provider:${routingProvider}`;
+    return parsed?.provider === vendor && parsed.model === model;
 }
 
 /**
@@ -64,8 +66,13 @@ The value already selected wins, because it is the one the launch override
 chose. Otherwise the model's thinking variant is preferred, and any variant of
 the model is used before the model is refused.
 */
-export function selectMcodeModelValue(values: readonly string[], currentValue: string | undefined, model: string): string | undefined {
-    const matches = values.filter((value) => isMcodeModelValueForModel(value, model));
+export function selectMcodeModelValue(
+    values: readonly string[],
+    currentValue: string | undefined,
+    model: string,
+    routingProvider: string
+): string | undefined {
+    const matches = values.filter((value) => isMcodeModelValueForModel(value, model, routingProvider));
     const selected = matches.find((value) => value === currentValue);
     if (selected !== undefined) return selected;
     const thinking = matches.find((value) => parseMcodeModelValue(value)?.variant === "thinking");
