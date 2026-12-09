@@ -67,7 +67,7 @@ a span whose absence is the source's own answer rather than a broken read.
 const UNOBSERVED_SPAN_ID = "ffffffffffffffff";
 
 /**
-The widget set the v5 contract requires, in the contract's own order.
+The widget set the v6 contract requires, in the contract's own order.
 */
 const USAGE_WIDGET_IDS = [
     "logical-requests",

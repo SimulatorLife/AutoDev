@@ -12,7 +12,7 @@ Readiness alone is not freshness: a healthy container may still be running
 an older image or a stale bind-mounted configuration. The canonical runner
 (`scripts/openlit/up.sh`) reuses an unchanged image, lets Compose recreate
 only the services whose image or configuration fingerprint changed,
-preserves the durable volumes, and verifies the deployed Usage v5 response
+preserves the durable volumes, and verifies the deployed Usage v6 response
 contract before it exits. A runner failure is therefore a failure of the
 stack, not of the caller that invoked it.
 */
@@ -219,7 +219,7 @@ Bring the Usage stack up and prove it is serving.
 
 The runner owns the whole lifecycle -- the image, the secrets, the Compose
 reconciliation, the readiness wait, the Collector's schema, and the
-deployed Usage v5 response contract -- so this is one call to it and a
+deployed Usage v6 response contract -- so this is one call to it and a
 readiness wait. A failure names the stack, because the caller that
 invoked it cannot know more than the runner reported.
 */
@@ -257,5 +257,5 @@ export async function ensureUsageStack(options: UsageStackOptions, overrides: Pa
         throw new Error("OpenLIT or ClickHouse did not become ready within 120 seconds; check the Docker Compose logs and rerun this command.");
     }
 
-    dependencies.writeLine(`[${options.label}] ✔ OpenLIT Usage v5 and ClickHouse are ready (ports ${OPENLIT_PORT}, ${CLICKHOUSE_HTTP_PORT}).`);
+    dependencies.writeLine(`[${options.label}] ✔ OpenLIT Usage v6 and ClickHouse are ready (ports ${OPENLIT_PORT}, ${CLICKHOUSE_HTTP_PORT}).`);
 }

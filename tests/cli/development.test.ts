@@ -601,7 +601,7 @@ test("already-ready services still reconcile the current image and config", asyn
     assert.equal(commands[1]?.options.env?.AUTODEV_OPENLIT_USAGE_URL, "http://127.0.0.1:3000");
     assert.equal(commands[1]?.options.env?.AUTODEV_OPENLIT_USAGE_TOKEN, "test-usage-token");
     assert.ok(loggedMessages.some((message) => message.includes("Reconciling the OpenLIT")));
-    assert.ok(loggedMessages.some((message) => message.includes("OpenLIT Usage v5 and ClickHouse are ready")));
+    assert.ok(loggedMessages.some((message) => message.includes("OpenLIT Usage v6 and ClickHouse are ready")));
 });
 
 test("macOS opens Docker when daemon is absent and then starts OpenLIT", async () => {

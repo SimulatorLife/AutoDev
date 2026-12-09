@@ -24,12 +24,12 @@ const outcome = await verifyUsageContract();
 
 switch (outcome.kind) {
     case "ok": {
-        writeLine("[openlit] Usage v5 response contract verified.");
+        writeLine("[openlit] Usage v6 response contract verified.");
         break;
     }
     case "invalid-response": {
         writeErrorLine(
-            "[openlit] Usage API returned a response that does not match the required v5 contract. Rebuild/reconcile the patched OpenLIT image."
+            "[openlit] Usage API returned a response that does not match the required v6 contract. Rebuild/reconcile the patched OpenLIT image."
         );
         process.exitCode = 1;
         break;

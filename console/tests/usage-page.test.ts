@@ -246,7 +246,7 @@ test("UsagePage fails closed on a stale response schema while retaining its filt
         const payload = await readDashboard(parameters);
         assert.equal(payload.status, "error");
         assert.equal(payload.status === "error" && payload.failureTitle, "Usage telemetry response was invalid");
-        assert.match(JSON.stringify(payload), /required AutoDev Usage v5 contract/u);
+        assert.match(JSON.stringify(payload), /required AutoDev Usage v6 contract/u);
         assert.match(JSON.stringify(payload), /restart the managed Console/u);
 
         // A failure is not cached, so the next navigation is pending again
