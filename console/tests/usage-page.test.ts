@@ -1181,10 +1181,12 @@ test("typed and explicit delegated task lookups show the task in the shared sess
         assert.equal(taskLookups.length, 2);
         assert.deepEqual(
             sessionReads,
-            Array.from({
-                length: 2
-            }, () =>
-                `http://control.test/control/diagnostics/sessions/${encodeURIComponent(workerSession)}?includeEfficiency=1&includeFailures=1&includeEvents=1&includeItems=1&eventsLimit=50&eventsOffset=0&itemsLimit=50&itemsOffset=0&changesOffset=0&taskScope=${taskId}`
+            Array.from(
+                {
+                    length: 2
+                },
+                () =>
+                    `http://control.test/control/diagnostics/sessions/${encodeURIComponent(workerSession)}?includeEfficiency=1&includeFailures=1&includeEvents=1&includeItems=1&eventsLimit=50&eventsOffset=0&itemsLimit=50&itemsOffset=0&changesOffset=0&taskScope=${taskId}`
             )
         );
         assert.equal(requests.filter((url) => url.includes("/control/runtime") || url.includes("/usage/metrics")).length, 0);

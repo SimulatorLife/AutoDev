@@ -11,7 +11,8 @@ import {
     isSameSessionIdentity,
     nativeSessionClientFromMarker,
     nativeSessionHostId,
-    parseNativeSessionIdentity} from "../src/diagnostics/index.ts";
+    parseNativeSessionIdentity
+} from "../src/diagnostics/index.ts";
 
 test("maps every known Codex originator onto its client surface", () => {
     assert.equal(clientSurfaceFromOriginator("Codex Desktop"), "codex_desktop");

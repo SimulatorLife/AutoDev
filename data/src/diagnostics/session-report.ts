@@ -26,7 +26,8 @@ import {
     type SessionThreadEfficiency,
     type SessionThreadItem,
     type SessionThreadPromptOverhead,
-    type SessionThreadTrace} from "@simulatorlife/autodev-core";
+    type SessionThreadTrace
+} from "@simulatorlife/autodev-core";
 
 import { linkedAcpPinsForSession, matchThreadAcpPin, readAcpPinLedger } from "./acp-pins.ts";
 import { queryChangeAttribution } from "./change-attribution.ts";
@@ -501,10 +502,7 @@ The alias resolves only against observed evidence, and only when it is
 unambiguous: two clients that report the same host id name two different
 sessions, and neither of them may be guessed.
 */
-function findNativeSessionByHostId(
-    sessions: readonly ObservedNativeSession[],
-    requestedId: string
-): ObservedNativeSession | undefined {
+function findNativeSessionByHostId(sessions: readonly ObservedNativeSession[], requestedId: string): ObservedNativeSession | undefined {
     const matches = sessions.filter((session) => nativeSessionHostId(session.id) === requestedId);
     return matches.length === 1 ? matches[0] : undefined;
 }
@@ -682,11 +680,10 @@ function resolveSessionThreads(input: {
         const coordinatorId = extractCoordinatorThreadId(pin.parentSessionId);
         return [pin.sessionId, ...(pin.acpSessionId ? [pin.acpSessionId] : []), ...(coordinatorId ? [coordinatorId] : [])];
     });
-    const rollouts = findSessionRollouts(
-        rolloutRoots(input.options.codexHome),
-        input.options.id,
-        [...pinExtraIds, ...input.discoveredChildSessionIds]
-    );
+    const rollouts = findSessionRollouts(rolloutRoots(input.options.codexHome), input.options.id, [
+        ...pinExtraIds,
+        ...input.discoveredChildSessionIds
+    ]);
     const window = input.taskScope === undefined ? undefined : { start: input.taskScope.startedAt, end: input.taskScope.endedAt };
     const threads = rollouts
         .map((file) => traceThread(file, { items: input.options.includeItems, window }))

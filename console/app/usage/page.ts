@@ -1157,10 +1157,9 @@ is a session that was never observed. A page of zeroed metrics beside a
 warning the operator may miss reads as "nothing happened", so the session
 page says plainly that there is no matching usage and shows no metrics.
 */
-function sessionUsageEvidence(scope: {
-    readonly report: SessionDiagnosticsReport | null;
-    readonly spansEvidence: UsageSessionEvidence | null;
-}): { readonly hasUsage: boolean } {
+function sessionUsageEvidence(scope: { readonly report: SessionDiagnosticsReport | null; readonly spansEvidence: UsageSessionEvidence | null }): {
+    readonly hasUsage: boolean;
+} {
     const spanCount = scope.spansEvidence ? (scope.spansEvidence.total ?? scope.spansEvidence.spans.length) : 0;
     return { hasUsage: (scope.report?.found ?? false) || spanCount > 0 };
 }
@@ -1180,11 +1179,7 @@ async function renderSessionScopedPage(
         return React.createElement(UsageView, {
             selection: resolvedState.selection,
             sessionScope,
-            sessionView: React.createElement(
-                "p",
-                { className: MUTED_BODY_CLASS, role: "status" },
-                "No matching usage found."
-            )
+            sessionView: React.createElement("p", { className: MUTED_BODY_CLASS, role: "status" }, "No matching usage found.")
         });
     }
 

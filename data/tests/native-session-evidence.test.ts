@@ -663,13 +663,7 @@ test("a host id two clients claim resolves to neither of them", async () => {
             model: "fixture-model",
             workspace: "project"
         });
-    writeFileSync(
-        log,
-        [
-            event("2026-12-09T03:02:34.390Z", "minimax_code"),
-            event("2026-12-09T03:03:34.390Z", "claude_code")
-        ].join("\n") + "\n"
-    );
+    writeFileSync(log, [event("2026-12-09T03:02:34.390Z", "minimax_code"), event("2026-12-09T03:03:34.390Z", "claude_code")].join("\n") + "\n");
 
     const report = await buildSessionDiagnosticsReport({
         id: hostSessionId,
