@@ -26,7 +26,8 @@ export const KEYCHAIN_SECRET_NAMES = [
     "LATTICE_API_KEY",
     "CONTEXT7_API_KEY",
     "GOOGLE_DEVELOPER_KNOWLEDGE_API_KEY",
-    "AUTODEV_CHATGPT_TUNNEL_API_KEY"
+    "AUTODEV_CHATGPT_TUNNEL_API_KEY",
+    "AUTODEV_GITHUB_TOKEN"
 ] as const;
 
 export type KeychainSecretName = (typeof KEYCHAIN_SECRET_NAMES)[number];
@@ -274,4 +275,23 @@ export function readRuntimeSecret(name: string, environment: NodeJS.ProcessEnv =
     } catch {
         return null;
     }
+}
+
+/**
+The one runtime secret resolution order: the process environment, then the
+macOS Keychain for a secret AutoDev manages there, then the owner-only
+secret file.
+
+Every consumer of a runtime secret resolves it this way, so a credential
+AutoDev keeps in the Keychain reaches the same child process as one written
+to the secret file, and neither is copied into a model process environment
+or a command-line argument. A secret AutoDev does not manage in the
+Keychain is never looked up there.
+*/
+export function resolveRuntimeSecret(
+    name: string,
+    environment: NodeJS.ProcessEnv,
+    options: { readonly deps?: KeychainDependencies } = {}
+): string | null {
+    return resolveManagedSecret(name, environment, options.deps ?? {}) ?? readRuntimeSecret(name, environment);
 }

@@ -628,6 +628,28 @@ test("the GitHub MCP server gets the runtime token as its only credential and no
     }
 });
 
+test("the GitHub MCP server takes its token from the macOS Keychain item AutoDev manages it in", () => {
+    const directory = createIsolatedTemporaryDirectory("autodev-github-mcp-keychain-");
+    try {
+        const dependencies = {
+            platform: "darwin" as const,
+            runSecurity: () => "keychain-token\n"
+        };
+        const child = githubMcpEnvironment(
+            {
+                HOME: directory,
+                AUTODEV_DISABLE_KEYCHAIN: "0",
+                AUTODEV_OPENLIT_SECRET_FILE: join(directory, "absent.env")
+            },
+            dependencies
+        );
+        assert.equal(child.GITHUB_PERSONAL_ACCESS_TOKEN, "keychain-token");
+        assert.equal(child.AUTODEV_GITHUB_TOKEN, undefined);
+    } finally {
+        rmSync(directory, { recursive: true, force: true });
+    }
+});
+
 test("runMcp starts the GitHub MCP server with the granted toolsets and the runtime token", () => {
     const directory = createIsolatedTemporaryDirectory("autodev-github-mcp-run-");
     try {

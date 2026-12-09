@@ -6,7 +6,7 @@ import { validateHeaderName, validateHeaderValue } from "node:http";
 
 import { isRecord } from "@simulatorlife/autodev-core";
 
-import { readRuntimeSecret, resolveManagedSecret } from "./runtime-secrets.ts";
+import { resolveRuntimeSecret } from "./runtime-secrets.ts";
 
 const ENVIRONMENT_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/u;
 const ENVIRONMENT_REFERENCE = /^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$/u;
@@ -99,7 +99,7 @@ export function resolveRemoteMcpHeaders(spec: RemoteBackendSpec, server: string,
         }
         let value: string | null;
         try {
-            value = resolveManagedSecret(name, environment) ?? readRuntimeSecret(name, environment);
+            value = resolveRuntimeSecret(name, environment);
         } catch {
             throw new Error("Remote MCP credential resolution failed.");
         }

@@ -10,6 +10,7 @@ import {
     readKeychainSecret,
     readRuntimeSecret,
     resolveManagedSecret,
+    resolveRuntimeSecret,
     secureDeleteFile,
     writeKeychainSecret
 } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
@@ -89,6 +90,48 @@ test("resolveManagedSecret prefers explicit environment overrides over Keychain"
 
     assert.equal(resolveManagedSecret("UNMANAGED_SECRET", environment, dependencies), null);
     assert.equal(calls.length, 1);
+});
+
+test("resolveRuntimeSecret resolves the process environment, then the Keychain, then the secret file", () => {
+    const f = fixture();
+    try {
+        writeFileSync(path.join(f.codexHome, "openlit-secrets.env"), "AUTODEV_GITHUB_TOKEN=file-token\n", { mode: 0o600 });
+        const calls: string[][] = [];
+        const dependencies = {
+            platform: "darwin" as const,
+            runSecurity: (arguments_: readonly string[]) => {
+                calls.push([...arguments_]);
+                return "keychain-token\n";
+            }
+        };
+        const environment = { USER: "tester", HOME: f.root, AUTODEV_DISABLE_KEYCHAIN: "0" };
+
+        // The process environment wins over every other home, and no Keychain read happens.
+        assert.equal(
+            resolveRuntimeSecret("AUTODEV_GITHUB_TOKEN", { ...environment, AUTODEV_GITHUB_TOKEN: "process-token" }, { deps: dependencies }),
+            "process-token"
+        );
+        assert.equal(calls.length, 0);
+
+        // A secret AutoDev manages in the Keychain resolves there before the secret file.
+        assert.equal(resolveRuntimeSecret("AUTODEV_GITHUB_TOKEN", environment, { deps: dependencies }), "keychain-token");
+        assert.equal(calls.length, 1);
+
+        // A secret AutoDev does not manage is never looked up in the Keychain.
+        assert.equal(resolveRuntimeSecret("AUTODEV_CONTROL_API_TOKEN", environment, { deps: dependencies }), null);
+        assert.equal(calls.length, 1);
+
+        // A managed secret the Keychain does not hold falls back to the secret file.
+        const absent = {
+            platform: "darwin" as const,
+            runSecurity: () => {
+                throw new Error("not found");
+            }
+        };
+        assert.equal(resolveRuntimeSecret("AUTODEV_GITHUB_TOKEN", environment, { deps: absent }), "file-token");
+    } finally {
+        rmSync(f.root, { recursive: true, force: true });
+    }
 });
 
 test("writeKeychainSecret passes secret via stdin to security -i and trusts /usr/bin/security", () => {
