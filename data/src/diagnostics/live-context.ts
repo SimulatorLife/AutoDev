@@ -17,14 +17,7 @@ import { execFileSync } from "node:child_process";
 import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
 import path from "node:path";
 
-import {
-    compareStrings,
-    isRecord,
-    type SessionBridgeLogAlert,
-    type SessionEfficiencySummary,
-    type SessionLiveReport,
-    type SessionLogFileSummary
-} from "@simulatorlife/autodev-core";
+import { isRecord, type SessionEfficiencySummary, type SessionLiveReport, type SessionLogFileSummary } from "@simulatorlife/autodev-core";
 
 import type { Mutable } from "./mutable-session-types.ts";
 import { readHeadMeta, rolloutFiles } from "./rollout-discovery.ts";
@@ -48,9 +41,6 @@ const COLLATOR = new Intl.Collator();
 const ACTIVE_PROCESS_REGEX = /\/claude -p|\bagy\b.* -p|\bcopilot\b.* -p|codex-tools-shim|lsp-mcp-server|typescript-language-server/u;
 const WHITESPACE_SPLIT_REGEX = /\s+/u;
 const SERVICE_PROCESS_REGEX = /^\s*(\d+)\s+(\w{3}\s+\w{3}\s+\d+\s+[\d:]+\s+\d{4})\s+\S*node\S*\s+(\S*(?:router\/server|providers\/\w+)\.ts)/u;
-const BRIDGE_LOG_ALERT_REGEX =
-    /spawn rejected|missing session header|invalid model selection|Delegation is unavailable|ERR_PACKAGE_PATH_NOT_EXPORTED|earlier message\(s\) left out/u;
-const BRIDGE_LOG_TAIL_BYTES = 64 * 1024;
 const WRITING_WINDOW_MS = 10 * 60 * 1000;
 const OPEN_THREAD_SCAN_LIMIT = 200;
 
@@ -216,28 +206,6 @@ export function readLogSummaries(codexHome: string): SessionLogFileSummary[] {
             return { file, modified: stat.mtime.toISOString(), bytes: stat.size };
         })
         .sort((a, b) => COLLATOR.compare(b.modified, a.modified));
-}
-
-/**
-The bridge-log lines that report a problem worth surfacing.
-*/
-export function readBridgeLogAlerts(codexHome: string): SessionBridgeLogAlert[] {
-    const hooksDirectory = path.join(codexHome, "hooks");
-    if (!existsSync(hooksDirectory)) return [];
-    const alerts: SessionBridgeLogAlert[] = [];
-    for (const name of readdirSync(hooksDirectory).sort(compareStrings)) {
-        if (!name.endsWith(".launchd.log")) continue;
-        const { text } = readTailText(path.join(hooksDirectory, name), BRIDGE_LOG_TAIL_BYTES);
-        const matched = text.split("\n").filter((line) => BRIDGE_LOG_ALERT_REGEX.test(line));
-        if (matched.length > 0) {
-            alerts.push({
-                file: name,
-                count: matched.length,
-                samples: matched.slice(-3).map((line) => line.replaceAll(/\s+/gu, " ").trim().slice(0, 160))
-            });
-        }
-    }
-    return alerts;
 }
 
 function readRouterStateFields(codexHome: string): {

@@ -70,8 +70,7 @@ const PERCENT = "%";
 const THREAD_HEADING = "== thread ";
 const LIVE_HEADING = "== live now";
 const EFFICIENCY_HEADING = "== efficiency & persisted router state";
-const LOG_HEADING = "== log freshness (bridge logs carry no timestamps; correlate by order and mtime)";
-const BRIDGE_HEADING = "== bridge log alerts (tail 64 KB)";
+const LOG_HEADING = "== log freshness (the log files the diagnostics read, newest first)";
 
 /**
 The last path segment of a path, without the filesystem.
@@ -356,15 +355,6 @@ function renderAcpPinsSection(pins: NonNullable<SessionDiagnosticsReport["acpPin
     return lines;
 }
 
-function renderBridgeAlertsSection(alerts: SessionDiagnosticsReport["bridgeAlerts"]): string[] {
-    const lines = [BRIDGE_HEADING];
-    for (const alert of alerts) {
-        lines.push(`${INDENT}${alert.file}: ${alert.count} matching line(s)`);
-        for (const sample of alert.samples) lines.push(`${INDENT}  ${sample}`);
-    }
-    return lines;
-}
-
 /**
 Render one session's diagnostics as text.
 
@@ -485,9 +475,6 @@ export function renderSessionDiagnosticsReport(report: SessionDiagnosticsReport,
     if (report.efficiency) out.push(...renderEfficiencySection(report.efficiency));
     out.push(LOG_HEADING);
     for (const log of report.logs.slice(0, 8)) out.push(`${INDENT}${log.modified} ${String(log.bytes).padStart(10)} ${log.file}`);
-    if (report.bridgeAlerts.length > 0) {
-        out.push(...renderBridgeAlertsSection(report.bridgeAlerts));
-    }
     return out.join("\n");
 }
 

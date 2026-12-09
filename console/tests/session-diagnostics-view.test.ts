@@ -321,6 +321,21 @@ test("SessionDiagnosticsView renders ACP pin provider/model attribution directly
     assert.match(requests, />acp-pin</u);
 });
 
+test("a session page carries no machine-wide bridge log warning", () => {
+    // The bridge log tails are the machine's, not the session's: every session
+    // used to be told that the machine's bridge logs reported problems. The
+    // session's own provider failures are the router failures.
+    const base = sessionDiagnosticsReport();
+    assert.ok(isSessionDiagnosticsReport(base));
+    for (const tab of ["overview", "failures"]) {
+        const markup = render(tab, undefined, base);
+        assert.doesNotMatch(markup, /bridge log/iu);
+        assert.doesNotMatch(markup, /reported problems in the observed tail/iu);
+    }
+    const failures = render("failures", undefined, base);
+    assert.match(failures, />Router failures</u);
+});
+
 test("a session with no recorded observation says so quietly instead of raising a warning", () => {
     const base = sessionDiagnosticsReport();
     assert.ok(isSessionDiagnosticsReport(base));

@@ -2,9 +2,9 @@
 The session report composer.
 
 This is where the pieces of one session's evidence are joined: the rollouts
-of every thread, the router's events for those threads, the bridge logs, the
-live runtime state, and the persisted router state. The result is the single
-report the Console, the CLI and the skill wrapper all read.
+of every thread, the router's events for those threads, the live runtime
+state, and the persisted router state. The result is the single report the
+Console, the CLI and the skill wrapper all read.
 */
 
 import {
@@ -41,7 +41,7 @@ import {
     workspaceHistoryForNativeChatgpt,
     workspaceLabelForNativeChatgpt
 } from "./chatgpt-bindings.ts";
-import { buildEfficiencySummary, collectLiveDiagnostics, readBridgeLogAlerts, readLogSummaries } from "./live-context.ts";
+import { buildEfficiencySummary, collectLiveDiagnostics, readLogSummaries } from "./live-context.ts";
 import { type ObservedNativeSession, readNativeSessionEvidence } from "./native-session-evidence.ts";
 import { findSessionRollouts, rolloutRoots } from "./rollout-discovery.ts";
 import { readRouterEvents, routerEventsForPin, routerEventsForThread, shift, summarizeRouter, summarizeRouterForPin } from "./router-events.ts";
@@ -741,7 +741,7 @@ function resolveRouterRange(
 }
 
 /**
-The bridge alerts, the live runtime state and the efficiency summary.
+The live runtime state and the efficiency summary.
 
 They are facts about the machine rather than about one task, so a task's
 report does not carry them.
@@ -750,14 +750,12 @@ async function resolveMachineContext(
     options: SessionDiagnosticsOptions,
     taskScope: SessionDiagnosticsOptions["taskScope"]
 ): Promise<{
-    readonly bridgeAlerts: SessionDiagnosticsReport["bridgeAlerts"];
     readonly liveResult: Awaited<ReturnType<typeof collectLiveDiagnostics>>;
     readonly efficiency: SessionDiagnosticsReport["efficiency"];
 }> {
     if (taskScope !== undefined) {
-        return { bridgeAlerts: [], liveResult: { live: null, status: null }, efficiency: null };
+        return { liveResult: { live: null, status: null }, efficiency: null };
     }
-    const bridgeAlerts = readBridgeLogAlerts(options.codexHome);
     const liveResult = await collectLiveDiagnostics({
         codexHome: options.codexHome,
         offline: options.offline,
@@ -767,7 +765,7 @@ async function resolveMachineContext(
         })
     });
     const efficiency = options.includeEfficiency ? buildEfficiencySummary(options.codexHome, liveResult.status) : null;
-    return { bridgeAlerts, liveResult, efficiency };
+    return { liveResult, efficiency };
 }
 
 /**
@@ -869,7 +867,7 @@ export async function buildSessionDiagnosticsReport(options: SessionDiagnosticsO
         ...threads.map((thread) => summarizeRouter(thread, rows, options.includeEvents, matchThreadAcpPin(thread, acpPins))),
         ...standalonePins.map((pin) => summarizeRouterForPin(pin, rows, options.includeEvents))
     ];
-    const { bridgeAlerts, liveResult, efficiency } = await resolveMachineContext(options, taskScope);
+    const { liveResult, efficiency } = await resolveMachineContext(options, taskScope);
     const { native, linkedGoals, hasNativeChatgptEvidence } = resolveNativeContext({
         codexHome: options.codexHome,
         routerLog: options.routerLog,
@@ -939,7 +937,6 @@ export async function buildSessionDiagnosticsReport(options: SessionDiagnosticsO
         threads,
         router,
         logs: taskScope === undefined ? readLogSummaries(options.codexHome) : [],
-        bridgeAlerts,
         live: liveResult.live,
         efficiency,
         aggregates: computeAggregates(threads, router),

@@ -20,6 +20,7 @@ import {
     SESSION_RECENT_LIST_SCHEMA,
     type SessionDiagnosticsAggregates,
     type SessionDiagnosticsReport,
+    sessionDiagnosticsReportSchema,
     type SessionFleetScanResponse,
     type SessionHookDenialsResponse,
     type SessionRecentListResponse,
@@ -157,7 +158,6 @@ function report(): SessionDiagnosticsReport {
                 bytes: 128
             }
         ],
-        bridgeAlerts: [],
         live: null,
         efficiency: null,
         aggregates: aggregates(),
@@ -205,10 +205,12 @@ function threadEfficiency(): SessionThreadEfficiency {
 /**
 A report whose one thread carries efficiency evidence.
 */
-function measuredReport(options: {
-    readonly prompt?: Partial<SessionThreadEfficiency["prompt"]>;
-    readonly aggregateOverrides?: Partial<SessionDiagnosticsAggregates>;
-} = {}): SessionDiagnosticsReport {
+function measuredReport(
+    options: {
+        readonly prompt?: Partial<SessionThreadEfficiency["prompt"]>;
+        readonly aggregateOverrides?: Partial<SessionDiagnosticsAggregates>;
+    } = {}
+): SessionDiagnosticsReport {
     const base = report();
     const efficiency = threadEfficiency();
     const prompt = options.prompt ?? {};
@@ -364,7 +366,7 @@ test("the diagnostics report validator accepts a report and rejects a broken one
     assert.equal(isSessionDiagnosticsReport(null), false);
     assert.equal(isSessionDiagnosticsReport("not an object"), false);
 
-    const wrongSchema = { ...report(), schema: "autodev-session-diagnostics-v2" };
+    const wrongSchema = { ...report(), schema: "autodev-session-diagnostics-v3" };
     assert.equal(isSessionDiagnosticsReport(wrongSchema), false);
 
     const brokenAggregate = {
@@ -391,10 +393,25 @@ test("the diagnostics report validator accepts a report and rejects a broken one
     assert.equal(isSessionDiagnosticsReport(brokenInvestigation), true, "an unobserved token count is null, not a missing measurement");
 });
 
+test("the diagnostics report carries no bridge-log alert field", () => {
+    // The bridge log tails are machine-wide, so a report that carried their
+    // failures made every session's page claim the machine's problems. The
+    // contract no longer has the field, and a payload that still carries it
+    // is parsed without it rather than accepted as session evidence.
+    const parsed = sessionDiagnosticsReportSchema.parse({
+        ...report(),
+        bridgeAlerts: [{ file: "/repo/hooks/claude-bridge.launchd.log", count: 3, samples: ["spawn rejected"] }]
+    });
+    assert.equal("bridgeAlerts" in parsed, false);
+    assert.equal(isSessionDiagnosticsReport(report()), true);
+});
+
 test("the prompt measurements validate characters, tokens and skill read counts", () => {
     assert.equal(isSessionDiagnosticsReport(measuredReport()), true);
     assert.equal(
-        isSessionDiagnosticsReport(measuredReport({ prompt: { initialDeveloperTokens: 512 }, aggregateOverrides: { maxInitialDeveloperTokens: 512 } })),
+        isSessionDiagnosticsReport(
+            measuredReport({ prompt: { initialDeveloperTokens: 512 }, aggregateOverrides: { maxInitialDeveloperTokens: 512 } })
+        ),
         true,
         "a token count is accepted when a tokenizer measured it"
     );
@@ -441,12 +458,15 @@ test("the efficiency text shows prompt characters, unknown tokens and repeated s
     assert.match(text, /prompt dev=2\.0 KB\/2000 chars\/\? tokens /u);
     assert.match(text, /read=2 \[bug-fix×3, kiss\]/u);
 
-    const tokenized = renderSessionDiagnosticsReport(measuredReport({ prompt: { initialDeveloperTokens: 512 }, aggregateOverrides: { maxInitialDeveloperTokens: 512 } }), {
-        failures: false,
-        efficiency: true,
-        items: false,
-        events: false
-    });
+    const tokenized = renderSessionDiagnosticsReport(
+        measuredReport({ prompt: { initialDeveloperTokens: 512 }, aggregateOverrides: { maxInitialDeveloperTokens: 512 } }),
+        {
+            failures: false,
+            efficiency: true,
+            items: false,
+            events: false
+        }
+    );
     assert.match(tokenized, /\/2000 chars\/512 tokens /u);
 });
 

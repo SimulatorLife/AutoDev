@@ -44,7 +44,7 @@ test("a session's report names the session, its threads and its router state", a
     const { home, routerLog, cleanup } = fixture();
     try {
         const result = await report(home, routerLog);
-        assert.equal(result.schema, "autodev-session-diagnostics-v1");
+        assert.equal(result.schema, "autodev-session-diagnostics-v2");
         assert.equal(result.found, true);
         assert.equal(result.rootSessionId, ROOT);
         assert.equal(result.matchedByThreadId, false);

@@ -2,11 +2,11 @@
 The unified session diagnostics contract.
 
 One session's evidence is read from several authoritative places -- the
-Codex rollouts, the router's rotated logs, the bridge logs, the hook log,
-and the live router -- and three consumers read it: the Console's `/usage`
-page, the `autodev-session-diagnostics` skill, and `pnpm autodev --
-diagnostics`. Those three used to have three different shapes, so a fact
-could be true in one surface and missing from another.
+Codex rollouts, the router's rotated logs, the hook log, and the live router
+-- and three consumers read it: the Console's `/usage` page, the
+`autodev-session-diagnostics` skill, and `pnpm autodev -- diagnostics`. Those
+three used to have three different shapes, so a fact could be true in one
+surface and missing from another.
 
 This module is the single shape they all speak. It is pure: no filesystem,
 no network, no clock. The engine that fills it lives in
@@ -23,8 +23,15 @@ import { CLIENT_SURFACES, type ClientSurface } from "./client-surface.ts";
 
 /**
 The schema of one session's full diagnostics report.
+
+Version 2 dropped the `bridgeAlerts` field. The field counted the problems
+in the tail of every bridge log on the machine, so every session's report
+carried the machine's bridge failures as if they were the session's own. The
+router's event log already records a session's provider failures against that
+session, so the report's failure evidence is `router`; the bridge log tails
+are gone with the field.
 */
-export const SESSION_DIAGNOSTICS_SCHEMA = "autodev-session-diagnostics-v1";
+export const SESSION_DIAGNOSTICS_SCHEMA = "autodev-session-diagnostics-v2";
 
 /**
 The schema of the recent-sessions listing.
@@ -365,15 +372,6 @@ export interface SessionRouterSummary {
 }
 
 /**
-Matching lines from one bridge log.
-*/
-export interface SessionBridgeLogAlert {
-    readonly file: string;
-    readonly count: number;
-    readonly samples: readonly string[];
-}
-
-/**
 One log file the diagnostics read, with how fresh it is.
 */
 export interface SessionLogFileSummary {
@@ -657,7 +655,6 @@ export interface SessionDiagnosticsReport {
     readonly threads: readonly SessionThreadTrace[];
     readonly router: readonly SessionRouterSummary[];
     readonly logs: readonly SessionLogFileSummary[];
-    readonly bridgeAlerts: readonly SessionBridgeLogAlert[];
     readonly live: SessionLiveReport | null;
     readonly efficiency: SessionEfficiencySummary | null;
     readonly aggregates: SessionDiagnosticsAggregates;
@@ -1183,12 +1180,6 @@ const sessionLogFileSummarySchema = z.object({
     bytes: finiteNumberSchema
 });
 
-const sessionBridgeLogAlertSchema = z.object({
-    file: z.string(),
-    count: finiteNumberSchema,
-    samples: stringListSchema
-});
-
 const nativeObservedTurnSchema = z.object({
     turnKey: z.string(),
     startedAt: z.string(),
@@ -1288,7 +1279,6 @@ export const sessionDiagnosticsReportSchema = z.object({
     threads: z.array(sessionThreadTraceSchema),
     router: z.array(sessionRouterSummarySchema),
     logs: z.array(sessionLogFileSummarySchema),
-    bridgeAlerts: z.array(sessionBridgeLogAlertSchema),
     live: sessionLiveReportSchema.nullable(),
     efficiency: sessionEfficiencySummarySchema.nullable(),
     aggregates: sessionDiagnosticsAggregatesSchema,

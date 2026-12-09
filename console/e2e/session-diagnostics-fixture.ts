@@ -97,7 +97,7 @@ One session's diagnostics, in the shape the Console validates.
 */
 export function sessionDiagnosticsReport(): Record<string, unknown> {
     return {
-        schema: "autodev-session-diagnostics-v1",
+        schema: "autodev-session-diagnostics-v2",
         found: true,
         requestedId: DIAGNOSTICS_SESSION_ID,
         rootSessionId: DIAGNOSTICS_SESSION_ID,
@@ -289,13 +289,6 @@ export function sessionDiagnosticsReport(): Record<string, unknown> {
                 file: "/repo/run/codex-model-router.launchd.err.log",
                 modified: SESSION_END,
                 bytes: 4096
-            }
-        ],
-        bridgeAlerts: [
-            {
-                file: "/repo/hooks/claude-bridge.launchd.log",
-                count: 1,
-                samples: ["earlier message(s) left out to fit the site's limit"]
             }
         ],
         live: null,

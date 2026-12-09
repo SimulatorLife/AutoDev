@@ -146,7 +146,7 @@ test("the session route publishes one session's diagnostics", async () => {
         const response = await withToken(() => call(`/control/diagnostics/sessions/${SESSION_ID}?offline=1`, codexHome));
         assert.equal(response.statusCode, 200);
         const body = responseBody(response);
-        assert.equal(body?.schema, "autodev-session-diagnostics-v1");
+        assert.equal(body?.schema, "autodev-session-diagnostics-v2");
         assert.equal(body?.found, true);
         assert.equal(body?.rootSessionId, SESSION_ID);
         assert.equal(body?.matchedByThreadId, false);

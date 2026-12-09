@@ -3,7 +3,7 @@ The unified session diagnostics engine.
 
 `@simulatorlife/autodev-core` owns the contract and the text rendering;
 this module owns the reading of the evidence: the Codex rollouts, the
-router's rotated logs, the bridge logs, the hook log and the live runtime.
+router's rotated logs, the hook log and the live runtime.
 Readers use Core's `isRecord` to recognize keyed objects and validate the
 fields they consume locally.
 

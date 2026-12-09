@@ -1676,8 +1676,8 @@ export async function fetchEvaluations(
 
 /**
 The diagnostics routes are read-only and read the whole machine's session
-evidence: a session's rollouts, the router's rotated logs, the bridge logs,
-the hook log and the live runtime. They are slower than a configuration read
+evidence: a session's rollouts, the router's rotated logs, the hook log and the
+live runtime. They are slower than a configuration read
 and they are read on every scoped page view, so they carry their own budget
 rather than the generic five seconds.
 */

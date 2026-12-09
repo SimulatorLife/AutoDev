@@ -275,7 +275,6 @@ test("a task's report carries no fleet-wide runtime state", async () => {
         assert.equal(result.live, null);
         assert.equal(result.efficiency, null);
         assert.deepEqual(result.logs, []);
-        assert.deepEqual(result.bridgeAlerts, []);
     } finally {
         fixture.cleanup();
     }

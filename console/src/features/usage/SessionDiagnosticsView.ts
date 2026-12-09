@@ -517,15 +517,6 @@ function renderAlerts(report: SessionDiagnosticsReport): React.JSX.Element[] {
             )
         );
     }
-    if (report.bridgeAlerts.length > 0) {
-        alerts.push(
-            React.createElement(
-                "p",
-                { className: CALLOUT_WARNING_CLASS, role: "status" },
-                `${report.bridgeAlerts.length} bridge log(s) reported problems in the observed tail.`
-            )
-        );
-    }
     const drift = report.live?.drift ?? null;
     if (drift && drift.differing.length > 0) {
         alerts.push(
@@ -1808,26 +1799,6 @@ function routerFailureColumns(): readonly ColumnDef<DataTableFeatures, RouterFai
     ];
 }
 
-function bridgeAlertElement(alert: SessionDiagnosticsReport["bridgeAlerts"][number]): React.JSX.Element {
-    const samples = alert.samples.map((sample, index) =>
-        React.createElement("p", { key: `${alert.file}:${index}`, className: MUTED_BODY_CLASS }, sample)
-    );
-    return React.createElement(
-        "div",
-        { key: alert.file, className: "flex flex-col gap-1" },
-        React.createElement("p", { className: MUTED_META_CLASS }, `${alert.file}: ${alert.count} matching line(s)`),
-        ...samples
-    );
-}
-
-function bridgeAlertsPanel(bridgeAlerts: SessionDiagnosticsReport["bridgeAlerts"]): React.JSX.Element {
-    const content =
-        bridgeAlerts.length === 0
-            ? React.createElement("p", { className: MUTED_BODY_CLASS }, "No bridge log line reported a problem in the observed tail.")
-            : React.createElement("div", { className: PANEL_CONTENT_STACK_CLASS }, ...bridgeAlerts.map(bridgeAlertElement));
-    return panel("Bridge log alerts", content);
-}
-
 function renderFailures(report: SessionDiagnosticsReport, spans: UsageSessionEvidence | null, state: SessionDiagnosticsViewState): React.JSX.Element {
     const allRows = failureRows(report);
     const rows = state.failureCategory ? allRows.filter((row) => row.category === state.failureCategory) : allRows;
@@ -1883,7 +1854,6 @@ function renderFailures(report: SessionDiagnosticsReport, spans: UsageSessionEvi
         emptyMessage: "No router request failed for this session.",
         label: "Router failures"
     });
-    const bridgeAlerts = bridgeAlertsPanel(report.bridgeAlerts);
 
     return React.createElement(
         "div",
@@ -1979,8 +1949,7 @@ function renderFailures(report: SessionDiagnosticsReport, spans: UsageSessionEvi
               )
             : null,
         panel("Tool failures", toolFailureTable),
-        panel("Router failures", routerFailureTable),
-        bridgeAlerts
+        panel("Router failures", routerFailureTable)
     );
 }
 
