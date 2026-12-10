@@ -194,9 +194,7 @@
       "~/.copilot/logs",
       "~/.github-copilot-cli/logs",
       "~/.copilot/session-state",
-      "~/.playwright-mcp",
-      "~/.xacpx",
-      "~/.agents"
+      "~/.agents/skills"
     ]
   },
   "codexcli": {

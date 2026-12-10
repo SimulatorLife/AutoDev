@@ -8,8 +8,9 @@ import { AGENT_METHODS, AgentApp, PROTOCOL_VERSION } from "@agentclientprotocol/
 import { ACP_PIN_LEDGER_SCHEMA, extractCoordinatorThreadId, parseAcpPinLedger } from "@simulatorlife/autodev-core";
 
 import { ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
-import { resolveGatewayClient } from "../src/mcp/gateway-client.ts";
-import { verifySessionGrant } from "../src/mcp/session-grant.ts";
+import { resolveGatewayClient, withGrant } from "../src/mcp/gateway-client.ts";
+import { HOST_SKILL_READS_META_KEY, SESSION_GRANT_META_KEY, verifySessionGrant } from "../src/mcp/session-grant.ts";
+import { CODEX_MCP_CLIENT, CODEX_MCP_CLIENT_ENV } from "../src/shared/codex-host-argument.ts";
 import { localAdmissionPaths, readLocalAdmission } from "../src/shared/local-admission.ts";
 import { XacpxSessionManager } from "../src/xacpx/manager.ts";
 import { AcpPinLedgerPublisher, acpPinsFile } from "../src/xacpx/pin-ledger.ts";
@@ -106,6 +107,31 @@ test("resolveGatewayClient carries CODEX_THREAD_ID in launch grants without clai
         assert.equal(claims.session, rootThreadId);
         assert.equal(claims.runtimeSession, undefined);
         assert.equal(extractCoordinatorThreadId(`local:${claims.role}:AutoDev:${claims.session}`), rootThreadId);
+    } finally {
+        rmSync(home, { recursive: true, force: true });
+    }
+});
+
+test("a Codex filesystem launcher marks its tool calls as host-observed for skill reads, beside an unchanged grant", () => {
+    const home = mkdtempSync(path.join(tmpdir(), "autodev-gateway-host-reads-"));
+    try {
+        ensureLocalAdmission(home);
+        const gatewayFile = path.join(path.dirname(localAdmissionPaths(home).keyFile), "gateway.json");
+        writeFileSync(gatewayFile, JSON.stringify({ mcpPort: 4101 }), { mode: 0o600 });
+        chmodSync(gatewayFile, 0o600);
+        const admission = readLocalAdmission(home);
+        assert.ok(admission);
+        const metaFor = (environment: NodeJS.ProcessEnv, method = "tools/call") => {
+            const client = resolveGatewayClient({ server: "filesystem", cwd: REPO_ROOT, env: { ...process.env, CODEX_HOME: home, ...environment } });
+            const sent = withGrant({ jsonrpc: "2.0", id: 1, method, params: {} }, client.grant(), client.hostObservesSkillReads);
+            return (sent as { params: { _meta: Record<string, unknown> } }).params._meta;
+        };
+        const codex = metaFor({ [CODEX_MCP_CLIENT_ENV]: CODEX_MCP_CLIENT });
+        assert.equal(codex[HOST_SKILL_READS_META_KEY], true);
+        // The hint rides beside the grant, so a gateway that predates it still admits the call.
+        assert.ok(verifySessionGrant(admission.secret, codex[SESSION_GRANT_META_KEY]));
+        assert.equal(metaFor({ [CODEX_MCP_CLIENT_ENV]: CODEX_MCP_CLIENT }, "tasks/get")[HOST_SKILL_READS_META_KEY], undefined);
+        assert.equal(metaFor({ [CODEX_MCP_CLIENT_ENV]: undefined })[HOST_SKILL_READS_META_KEY], undefined);
     } finally {
         rmSync(home, { recursive: true, force: true });
     }

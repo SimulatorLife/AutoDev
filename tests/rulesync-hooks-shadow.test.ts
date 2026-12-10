@@ -260,7 +260,8 @@ test("install projects Codex hooks once, at user level only", () => {
         const installedCommands = groupedCommands(installedHooks);
         const marked = (projected: readonly string[]) => new Set(projected.map((command) => `${command} ${CODEX_HOST_ARGUMENT}`));
         assert.deepEqual(new Set(installedCommands), marked(sourceCommands));
-        assert.equal(new Set(installedCommands).size, installedCommands.length);
+        // Projected once: one installed handler per canonical declaration.
+        assert.equal(installedCommands.length, sourceCommands.length);
         const projectedCodexHooks = asObject(document("codexcli").hooks);
         assert.deepEqual(new Set(installedCommands), marked(groupedCommands(projectedCodexHooks)));
     } finally {
@@ -301,7 +302,7 @@ test("Copilot and Antigravity retain their documented parity limits", () => {
     );
     assert.deepEqual(
         groupedCommands(asObject(antigravity.rulesync)),
-        canonicalPreToolUse.map((group) => group.command)
+        [...canonicalPreToolUse, ...(canonicalHooks.postToolUse ?? [])].map((group) => group.command)
     );
     assert.deepEqual(asObject(antigravity.rulesync).SessionStart, [
         {

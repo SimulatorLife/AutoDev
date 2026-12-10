@@ -26,13 +26,14 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import { isRecord, safeAutoDevelopmentSessionId } from "@simulatorlife/autodev-core";
 
+import { CODEX_MCP_CLIENT, CODEX_MCP_CLIENT_ENV } from "../shared/codex-host-argument.ts";
 import { isEntryPoint } from "../shared/entry-point.ts";
 import { errorMessage } from "../shared/error-message.ts";
 import { readLocalAdmission } from "../shared/local-admission.ts";
 import { writeErrorLine } from "../shared/output.ts";
 import { issueLaunchGrant, localSurfaceUrl } from "./gateway-admission.ts";
 import { remoteTransportErrorMessage } from "./remote-transport.ts";
-import { SESSION_GRANT_META_KEY, SESSION_GRANT_TTL_MS, verifySessionGrant } from "./session-grant.ts";
+import { HOST_SKILL_READS_META_KEY, SESSION_GRANT_META_KEY, SESSION_GRANT_TTL_MS, verifySessionGrant } from "./session-grant.ts";
 
 /**
 A grant the launching Runtime issued for this session.
@@ -61,6 +62,11 @@ export function resolveGatewayClient(context: GatewayClientContext): {
     key: string;
     role: string;
     grant: () => string;
+    /**
+  The host's own hooks report this client's skill reads. Only a root client
+  can say so: a Runtime-launched one hands the gateway its session.
+  */
+    hostObservesSkillReads: boolean;
 } {
     const home = context.env.HOME?.trim() || homedir();
     const codexHome = context.env.CODEX_HOME?.trim() || path.join(home, ".codex");
@@ -71,7 +77,7 @@ export function resolveGatewayClient(context: GatewayClientContext): {
     if (!role) throw new Error(`${MCP_GRANT_ENV} is not a valid session grant.`);
     const url = localSurfaceUrl(codexHome, role, context.server);
     if (!url) throw new Error("The AutoDev MCP gateway has no installed state.");
-    if (handedOver) return { url, key: admission.key, role, grant: () => handedOver };
+    if (handedOver) return { url, key: admission.key, role, grant: () => handedOver, hostObservesSkillReads: false };
 
     const threadSession =
         safeAutoDevelopmentSessionId(context.env.AUTODEV_SESSION_ID?.trim()) ??
@@ -89,6 +95,7 @@ export function resolveGatewayClient(context: GatewayClientContext): {
         url,
         key: admission.key,
         role,
+        hostObservesSkillReads: context.env[CODEX_MCP_CLIENT_ENV]?.trim() === CODEX_MCP_CLIENT,
         grant: () => {
             if (expiresAt - Date.now() < RENEW_BEFORE_EXPIRY_MS) {
                 grant = issued.renew();
@@ -101,9 +108,10 @@ export function resolveGatewayClient(context: GatewayClientContext): {
 
 /**
 Attach the grant to tool calls, task requests and cancellation notifications
-so the gateway resolves the same scope for execution and cancellation.
+so the gateway resolves the same scope for execution and cancellation. A
+client whose host reports its own skill reads says so on every tool call.
 */
-export function withGrant(message: JSONRPCMessage, grant: string): JSONRPCMessage {
+export function withGrant(message: JSONRPCMessage, grant: string, doesHostObserveSkillReads = false): JSONRPCMessage {
     if (!("method" in message)) return message;
     const scopedRequest = "id" in message && (message.method === "tools/call" || message.method.startsWith("tasks/"));
     if (!scopedRequest && message.method !== "notifications/cancelled") {
@@ -115,7 +123,11 @@ export function withGrant(message: JSONRPCMessage, grant: string): JSONRPCMessag
         ...message,
         params: {
             ...parameters,
-            _meta: { ...meta, [SESSION_GRANT_META_KEY]: grant }
+            _meta: {
+                ...meta,
+                [SESSION_GRANT_META_KEY]: grant,
+                ...(doesHostObserveSkillReads && message.method === "tools/call" && { [HOST_SKILL_READS_META_KEY]: true })
+            }
         }
     } as JSONRPCMessage;
 }
@@ -241,7 +253,7 @@ export async function runGatewayClient(context: GatewayClientContext): Promise<v
         }, SESSION_RENEWAL_TIMEOUT_MS);
         try {
             await next.start();
-            await next.send(withGrant(initialize, connection.grant()));
+            await next.send(withGrant(initialize, connection.grant(), connection.hostObservesSkillReads));
             const reply = await initialized.promise;
             const version = "result" in reply ? negotiatedVersion(reply.result) : undefined;
             if (!version) {
@@ -270,7 +282,7 @@ export async function runGatewayClient(context: GatewayClientContext): Promise<v
         await renewal;
         const transport = upstream;
         try {
-            await transport.send(withGrant(message, connection.grant()));
+            await transport.send(withGrant(message, connection.grant(), connection.hostObservesSkillReads));
         } catch (error) {
             if (!initializeRequest || !isExpiredSession(transport, error)) {
                 throw error;
@@ -282,7 +294,7 @@ export async function runGatewayClient(context: GatewayClientContext): Promise<v
             }
             // The refused message never reached a backend, so sending it once
             // on the new session cannot repeat its effect.
-            await upstream.send(withGrant(message, connection.grant()));
+            await upstream.send(withGrant(message, connection.grant(), connection.hostObservesSkillReads));
         }
     };
     // eslint-disable-next-line unicorn/prefer-add-event-listener -- MCP SDK transports expose an onclose callback property, not EventTarget.

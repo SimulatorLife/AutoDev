@@ -47,7 +47,7 @@ function fixture(): DiagnosticsFixture {
     };
 }
 
-function sessionQuery(sessionId = SESSION_ID): AutoDevelopmentDiagnosticsQuery {
+function sessionQuery(sessionId = SESSION_ID): Extract<AutoDevelopmentDiagnosticsQuery, { readonly kind: "session" }> {
     return {
         kind: "session",
         sessionId,

@@ -206,7 +206,7 @@ test("Codex projection matches the Codex declaration without mutating the portab
     assert.deepEqual(Object.keys(generated).sort(compareStrings), Object.keys(expected).sort(compareStrings));
     for (const [name, server] of Object.entries(expected)) {
         const projected: JsonObject = {};
-        for (const key of ["command", "args", "url", "bearer_token_env_var", "default_tools_approval_mode", "cwd", "enabled_tools"])
+        for (const key of ["command", "args", "env", "url", "bearer_token_env_var", "default_tools_approval_mode", "cwd", "enabled_tools"])
             if (Object.hasOwn(server, key)) projected[key] = server[key];
         // RuleSync translates a canonical `headers` entry whose whole value is a
         // `${VAR}` reference into Codex's native `env_http_headers` table, leaving

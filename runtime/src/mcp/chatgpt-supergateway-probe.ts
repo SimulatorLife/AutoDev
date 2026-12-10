@@ -81,7 +81,29 @@ async function allocateLoopbackPort(): Promise<number> {
 type InventoryClient = Pick<Client, "getServerCapabilities" | "listTools" | "listResources" | "listResourceTemplates" | "readResource">;
 
 // Only locally constructed validation errors are safe to expose.
-class ApprovedMcpInventoryError extends Error {}
+type ApprovedMcpInventoryDiagnosticCode =
+    | "goal_input_schema_mismatch"
+    | "goal_output_schema_mismatch"
+    | "goal_ui_tool_metadata_mismatch"
+    | "goal_probe_claim_metadata_mismatch"
+    | "goal_probe_status_contract_mismatch"
+    | "unreviewed_non_tool_capability"
+    | "unreviewed_resource_capability"
+    | "resource_capability_shape_mismatch"
+    | "tool_inventory_mismatch"
+    | "resource_catalogue_mismatch"
+    | "resource_content_mismatch"
+    | "live_inventory_failure";
+
+class ApprovedMcpInventoryError extends Error {
+    constructor(
+        readonly diagnosticCode: ApprovedMcpInventoryDiagnosticCode,
+        message: string
+    ) {
+        super(message);
+        this.name = "ApprovedMcpInventoryError";
+    }
+}
 
 /**
 Validate the actual negotiated surface, not just its tool names. The sole
@@ -92,13 +114,15 @@ workspace-control route. Local and all other surfaces remain tools-only
 export async function verifyApprovedMcpInventory(
     client: InventoryClient,
     expectedTools: readonly string[],
-    approvedWorkspacePrefix?: string
+    approvedWorkspacePrefix?: string,
+    reportPhase?: (phase: string) => void
 ): Promise<void> {
     const tools: Tool[] = [];
+    reportPhase?.("tools/list");
     await listPaginatedMcpTools(client, (tool) => {
         tools.push(tool);
     });
-    await verifyListedMcpInventory(client, tools, expectedTools, approvedWorkspacePrefix);
+    await verifyListedMcpInventory(client, tools, expectedTools, approvedWorkspacePrefix, reportPhase);
 }
 
 /**
@@ -138,10 +162,10 @@ function verifyGoalToolSchemas(tool: Tool, shortName: string): void {
     const schemas = goalToolSchemas.get(shortName);
     if (!schemas) return;
     if (!isDeepStrictEqual(tool.inputSchema, schemas.input)) {
-        throw new ApprovedMcpInventoryError(`Approved goal input schema is missing or invalid for ${tool.name}`);
+        throw new ApprovedMcpInventoryError("goal_input_schema_mismatch", `Approved goal input schema is missing or invalid for ${tool.name}`);
     }
     if (!isDeepStrictEqual(tool.outputSchema, schemas.output)) {
-        throw new ApprovedMcpInventoryError(`Approved goal output schema is missing or invalid for ${tool.name}`);
+        throw new ApprovedMcpInventoryError("goal_output_schema_mismatch", `Approved goal output schema is missing or invalid for ${tool.name}`);
     }
 }
 
@@ -152,19 +176,19 @@ function verifyGoalToolMetadata(tool: Tool, prefix: string, hasContinuationWidge
     const isContinuation = shortName === GOAL_CONTINUE_TOOL;
     const expectedUi = hasContinuationWidget || isDiagnostic ? { resourceUri: GOAL_UI_URI } : undefined;
     if ((isDiagnostic || isContinuation) && !isDeepStrictEqual(tool._meta?.ui, expectedUi)) {
-        throw new ApprovedMcpInventoryError("Approved goal UI tool metadata is missing or invalid");
+        throw new ApprovedMcpInventoryError("goal_ui_tool_metadata_mismatch", "Approved goal UI tool metadata is missing or invalid");
     }
     if (
         (shortName === GOAL_UI_CLAIM_TOOL || shortName === GOAL_CONTINUE_BRIDGE_TOOL) &&
         !isDeepStrictEqual(tool._meta?.ui, { visibility: ["app"] })
     ) {
-        throw new ApprovedMcpInventoryError("Approved goal probe claim metadata is missing or invalid");
+        throw new ApprovedMcpInventoryError("goal_probe_claim_metadata_mismatch", "Approved goal probe claim metadata is missing or invalid");
     }
     if (
         shortName === GOAL_UI_STATUS_TOOL &&
         (!isDeepStrictEqual(tool._meta?.ui, { visibility: ["model"] }) || tool.annotations?.readOnlyHint !== true)
     ) {
-        throw new ApprovedMcpInventoryError("Approved goal probe status contract is missing or invalid");
+        throw new ApprovedMcpInventoryError("goal_probe_status_contract_mismatch", "Approved goal probe status contract is missing or invalid");
     }
     verifyGoalToolSchemas(tool, shortName);
 }
@@ -173,8 +197,10 @@ async function verifyListedMcpInventory(
     client: Omit<InventoryClient, "listTools">,
     tools: readonly Tool[],
     expectedTools: readonly string[],
-    approvedWorkspacePrefix?: string
+    approvedWorkspacePrefix?: string,
+    reportPhase?: (phase: string) => void
 ): Promise<void> {
+    reportPhase?.("capability metadata and inventory validation");
     const isApprovedWorkspace = approvedWorkspacePrefix !== undefined;
     const prefix = approvedWorkspacePrefix ?? "";
     const workspaceTools = new Set(
@@ -184,13 +210,13 @@ async function verifyListedMcpInventory(
     const continuationWidget = hasGoalContinuationWidget(workspaceTools);
     const capabilities = client.getServerCapabilities();
     if (capabilities?.prompts || capabilities?.logging || capabilities?.completions) {
-        throw new ApprovedMcpInventoryError("Unreviewed non-tool MCP capability is exposed");
+        throw new ApprovedMcpInventoryError("unreviewed_non_tool_capability", "Unreviewed non-tool MCP capability is exposed");
     }
     const resources = capabilities?.resources;
     if (!approvedResource) {
-        if (resources !== undefined) throw new ApprovedMcpInventoryError("Unreviewed MCP resource capability is exposed");
+        if (resources !== undefined) throw new ApprovedMcpInventoryError("unreviewed_resource_capability", "Unreviewed MCP resource capability is exposed");
     } else if (!isDeepStrictEqual(resources, {})) {
-        throw new ApprovedMcpInventoryError("Expected only the approved static MCP resource capability");
+        throw new ApprovedMcpInventoryError("resource_capability_shape_mismatch", "Expected only the approved static MCP resource capability");
     }
 
     if (isApprovedWorkspace) {
@@ -199,10 +225,11 @@ async function verifyListedMcpInventory(
     const toolNames = tools.map((tool) => tool.name).sort(compareStrings);
     if (!isDeepStrictEqual(toolNames, [...expectedTools].sort(compareStrings))) {
         const missing = expectedTools.filter((tool) => !toolNames.includes(tool));
-        throw new ApprovedMcpInventoryError(`Discovered MCP tools do not match reviewed grants (missing: ${missing.join(", ") || "none"})`);
+        throw new ApprovedMcpInventoryError("tool_inventory_mismatch", `Discovered MCP tools do not match reviewed grants (missing: ${missing.join(", ") || "none"})`);
     }
 
     if (!approvedResource) return;
+    reportPhase?.("approved goal UI resource validation");
     const [listing, templates, resource] = await Promise.all([
         client.listResources({}, { timeout: 20_000 }),
         client.listResourceTemplates({}, { timeout: 20_000 }),
@@ -218,7 +245,7 @@ async function verifyListedMcpInventory(
         templates.nextCursor !== undefined ||
         templates.resourceTemplates.length > 0
     ) {
-        throw new ApprovedMcpInventoryError("MCP resource catalogue does not match the approved static UI");
+        throw new ApprovedMcpInventoryError("resource_catalogue_mismatch", "MCP resource catalogue does not match the approved static UI");
     }
     const [content] = resource.contents;
     if (
@@ -232,7 +259,7 @@ async function verifyListedMcpInventory(
             csp: { connectDomains: [], resourceDomains: [] }
         })
     ) {
-        throw new ApprovedMcpInventoryError("MCP resource content does not match the approved static UI");
+        throw new ApprovedMcpInventoryError("resource_content_mismatch", "MCP resource content does not match the approved static UI");
     }
 }
 
@@ -297,7 +324,7 @@ export async function verifyLiveMcpInventory(
     approvedWorkspacePrefix?: string
 ): Promise<void> {
     const report = await inspectLiveMcpInventory(endpoint, key, expectedTools, approvedWorkspacePrefix);
-    if (report.status !== "ok") throw new ApprovedMcpInventoryError(report.reason);
+    if (report.status !== "ok") throw new ApprovedMcpInventoryError("live_inventory_failure", report.reason);
 }
 
 function requiredEnvironment(environment: Record<string, string>, name: string): string {
@@ -350,8 +377,7 @@ async function probeLocalSurface(
             }),
             { timeout: 20_000 }
         );
-        reportPhase("local endpoint tools/list and capability validation");
-        await verifyApprovedMcpInventory(client, expected);
+        await verifyApprovedMcpInventory(client, expected, undefined, reportPhase);
     } finally {
         try {
             await client.close();
@@ -516,10 +542,10 @@ async function probeConfiguredSupergateway(
                     throw new Error("Supergateway failed to isolate Streamable HTTP session IDs");
                 }
 
-                reportPhase(`external role ${label}: tools/list and capability validation`);
+                const reportInventoryPhase = (step: string) => reportPhase(`external role ${label}: ${step}`);
                 await Promise.all([
-                    verifyApprovedMcpInventory(primary, expected, approvedWorkspacePrefix),
-                    verifyApprovedMcpInventory(secondary, expected, approvedWorkspacePrefix)
+                    verifyApprovedMcpInventory(primary, expected, approvedWorkspacePrefix, reportInventoryPhase),
+                    verifyApprovedMcpInventory(secondary, expected, approvedWorkspacePrefix, reportInventoryPhase)
                 ]);
             } finally {
                 await Promise.allSettled([primary.close(), secondary.close()]);
@@ -591,10 +617,119 @@ const SAFE_PREFLIGHT_ERROR_CODES = new Set([
     "ERR_UNSUPPORTED_ESM_URL_SCHEME"
 ]);
 
+const SAFE_PREFLIGHT_DIAGNOSTIC_CODES = new Set<ApprovedMcpInventoryDiagnosticCode>([
+    "goal_input_schema_mismatch",
+    "goal_output_schema_mismatch",
+    "goal_ui_tool_metadata_mismatch",
+    "goal_probe_claim_metadata_mismatch",
+    "goal_probe_status_contract_mismatch",
+    "unreviewed_non_tool_capability",
+    "unreviewed_resource_capability",
+    "resource_capability_shape_mismatch",
+    "tool_inventory_mismatch",
+    "resource_catalogue_mismatch",
+    "resource_content_mismatch",
+    "live_inventory_failure"
+]);
+
+const SAFE_ZOD_ISSUE_CODES = new Set([
+    "custom",
+    "invalid_element",
+    "invalid_format",
+    "invalid_key",
+    "invalid_type",
+    "invalid_union",
+    "invalid_value",
+    "not_multiple_of",
+    "too_big",
+    "too_small",
+    "unrecognized_keys"
+]);
+const SAFE_ZOD_PATH_FIELDS = new Set([
+    "args",
+    "apiKeyFile",
+    "bin",
+    "command",
+    "cwd",
+    "discovery",
+    "enrollments",
+    "env",
+    "headers",
+    "kind",
+    "mcpServers",
+    "path",
+    "port",
+    "role",
+    "roots",
+    "server",
+    "servers",
+    "streamableHttpPath",
+    "tools",
+    "type",
+    "url",
+    "version",
+    "workspace"
+]);
+const SAFE_PREFLIGHT_SOURCE_FILES = new Set([
+    "chatgpt-backend-pool.ts",
+    "chatgpt-browser-enrollments.ts",
+    "chatgpt-conversation-aliases.ts",
+    "chatgpt-filesystem-sandbox.ts",
+    "chatgpt-goals.ts",
+    "chatgpt-supergateway-probe.ts",
+    "consumer-config.ts",
+    "external-project-policy.ts",
+    "gateway-admission.ts",
+    "workspace-control.ts"
+]);
+
+function safePreflightSourceLocation(error: Error): string {
+    if (typeof error.stack !== "string") return "";
+    for (const frame of error.stack.split("\n").slice(1)) {
+        const match = /(?:^|[^A-Za-z0-9_.-])([A-Za-z0-9_-]+\.ts):([1-9]\d*):\d+\)?\s*$/u.exec(frame.trim());
+        if (match && SAFE_PREFLIGHT_SOURCE_FILES.has(match[1]!)) return `${match[1]}:${match[2]}`;
+    }
+    return "";
+}
+
+function safeZodIssueSummary(error: Error): string {
+    const issues = (error as Error & { issues?: unknown }).issues;
+    if (!Array.isArray(issues)) return "";
+    return issues.slice(0, 4).map((entry: unknown) => {
+        if (!entry || typeof entry !== "object") return "validation";
+        const issue = entry as { code?: unknown; path?: unknown };
+        const code = typeof issue.code === "string" && SAFE_ZOD_ISSUE_CODES.has(issue.code) ? issue.code : "validation";
+        const path = Array.isArray(issue.path)
+            ? issue.path.slice(0, 6).reduce<string>((result, segment: unknown) => {
+                  const part =
+                      typeof segment === "number" && Number.isSafeInteger(segment) && segment >= 0
+                          ? `[${segment}]`
+                          : typeof segment === "string" && SAFE_ZOD_PATH_FIELDS.has(segment)
+                            ? segment
+                            : "<key>";
+                  return result ? (part.startsWith("[") ? `${result}${part}` : `${result}.${part}`) : part;
+              }, "")
+            : "";
+        return path ? `${code}@${path}` : code;
+    }).join(",");
+}
+
 export function preflightFailureKind(error: unknown): string {
     const name = error instanceof Error && /^[A-Za-z][A-Za-z0-9]*$/u.test(error.name) ? error.name : "UnknownError";
+    const source = error instanceof Error ? safePreflightSourceLocation(error) : "";
+    if (name === "ZodError" && error instanceof Error) {
+        const issues = safeZodIssueSummary(error);
+        const detail = [issues, source && `at ${source}`].filter(Boolean).join(" ");
+        if (detail) return `${name} ${detail}`;
+    }
     const code = error instanceof Error ? (error as NodeJS.ErrnoException).code : undefined;
-    return `${name}${typeof code === "string" && SAFE_PREFLIGHT_ERROR_CODES.has(code) ? ` ${code}` : ""}`;
+    const diagnosticCode = error instanceof Error ? (error as Error & { diagnosticCode?: unknown }).diagnosticCode : undefined;
+    const details = [
+        typeof diagnosticCode === "string" && SAFE_PREFLIGHT_DIAGNOSTIC_CODES.has(diagnosticCode) ? diagnosticCode : "",
+        typeof code === "string" && SAFE_PREFLIGHT_ERROR_CODES.has(code) ? code : "",
+        source && `at ${source}`
+    ].filter(Boolean);
+    return details.length > 0 ? `${name} ${details.join(" ")}` : name;
 }
 
 const runSupergatewayProbeEntry = async (executable: string, configFile: string): Promise<void> => {

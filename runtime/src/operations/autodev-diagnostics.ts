@@ -119,7 +119,7 @@ export async function readAutoDevelopmentDiagnostics(
                 itemsOffset: query.itemsOffset,
                 changesLimit: query.changesLimit,
                 changesOffset: query.changesOffset,
-                ...(threadId !== undefined && { threadId }),
+                ...(typeof threadId === "string" && { threadId }),
                 ...(environment.AUTODEV_INTERNAL_REPO_ROOT?.trim() && { repoRoot: environment.AUTODEV_INTERNAL_REPO_ROOT.trim() }),
                 ...(taskScope !== undefined && { taskScope }),
                 ...(routerStatus !== null && { routerStatus })

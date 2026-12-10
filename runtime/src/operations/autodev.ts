@@ -566,10 +566,17 @@ export function createAutoDevelopmentCli({
             mcp: { title: "Compare session investigation metrics", annotations: READ_ONLY_MCP_ANNOTATIONS },
             run: ({ options, error }) =>
                 execute({ error }, async () => {
-                    resolveAutoDevelopmentMcpScope(environment);
+                    const beforeOptions = sessionDiagnosticsOptionsSchema.parse({
+                        sessionId: options.beforeSessionId,
+                        includeEfficiency: true
+                    });
+                    const afterOptions = sessionDiagnosticsOptionsSchema.parse({
+                        sessionId: options.afterSessionId,
+                        includeEfficiency: true
+                    });
                     const [before, after] = await Promise.all([
-                        diagnostics({ kind: "session", sessionId: options.beforeSessionId, includeEfficiency: true }, { environment }),
-                        diagnostics({ kind: "session", sessionId: options.afterSessionId, includeEfficiency: true }, { environment })
+                        readDiagnostics({ kind: "session", ...beforeOptions }, sessionDiagnosticsReportSchema),
+                        readDiagnostics({ kind: "session", ...afterOptions }, sessionDiagnosticsReportSchema)
                     ]);
                     const beforeReport = sessionDiagnosticsReportSchema.safeParse(before);
                     const afterReport = sessionDiagnosticsReportSchema.safeParse(after);

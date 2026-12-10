@@ -13,8 +13,8 @@ Use this skill when the orchestrator needs to choose or change the provider, mod
 
 ## Ownership
 
-- `autodev.list_model_providers` reports current Router settings and eligibility for a concrete role.
-- `autodev.update_provider_routing` changes the canonical Router policy. Its changes are shared and persist beyond one delegation unless restored.
+- `autodev.list-model-providers` reports current Router settings and eligibility for a concrete role.
+- `autodev.update-provider-routing` changes the canonical Router policy. Its changes are shared and persist beyond one delegation unless restored.
 - XACPX is the only surface for creating and managing delegated work. After inspecting or changing routing settings, create and manage the child through the normal XACPX task tools. The AutoDev MCP has no spawn or child-lifecycle tool.
 
 For architecture and current constraints, see [the routing target](../../../docs/autodev-console-target-state.md#role-oriented-execution-and-provider-routing) and [the XACPX delegation contract](../../../docs/xacpx-subagent-delegation.md).

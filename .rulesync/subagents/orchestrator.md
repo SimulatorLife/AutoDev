@@ -33,8 +33,8 @@ autodev:
     autodev:
       approval: approve
       tools:
-        - list_model_providers
-        - update_provider_routing
+        - list-model-providers
+        - update-provider-routing
     commands:
       approval: approve
       tools:

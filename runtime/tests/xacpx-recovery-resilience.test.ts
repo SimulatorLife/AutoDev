@@ -26,7 +26,8 @@ import { fileURLToPath } from "node:url";
 import { AGENT_METHODS, AgentApp, CLIENT_METHODS, PROTOCOL_VERSION } from "@agentclientprotocol/sdk";
 
 import { dispatchXacpxRecoveryCommand } from "../src/cli/xacpx-recovery.ts";
-import { CONTROL_API_DIAGNOSTICS_PATH, didHandleControlApiDiagnosticsRequest } from "../src/control-api/diagnostics.ts";
+import { CONTROL_API_OPERATIONS_PATH } from "../src/control-api/operations.ts";
+import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { startChatgptBackendPool } from "../src/mcp/chatgpt-backend-pool.ts";
 import { CommandProcessTree, type ProcessRecord, readProcessStartIdentitySync, startProcessTreeObserver } from "../src/mcp/command-process-tree.ts";
 import { CommandScheduler } from "../src/mcp/command-scheduler.ts";
@@ -54,6 +55,7 @@ import {
 import { ACP_EXECUTOR_SETTLED, ExecutorCleanupFailure } from "../src/xacpx/executor-supervisor.ts";
 import { XacpxSessionManager } from "../src/xacpx/manager.ts";
 import { startXacpxOrchestrationIpcServer } from "../src/xacpx/orchestration-ipc.ts";
+import { makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
 import { issueTestDelegationContext } from "./support/xacpx-ipc.ts";
 
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
@@ -1221,7 +1223,7 @@ rl.on("line", (line) => {
     assert.equal(payload.result?.content?.[0]?.text, "RECOVERED_ON_SPAWN_2");
 });
 
-test("Control API /control/diagnostics/recovery and CLI xacpx list expose actionable recovery status", async (t) => {
+test("the Incur recovery operation and CLI xacpx list expose actionable recovery status", async (t) => {
     const root = makeTemporaryRoot("autodev-diag-rec-");
     t.after(() => rmSync(root, { recursive: true, force: true }));
     const codexHome = path.join(root, "codex");
@@ -1264,40 +1266,41 @@ test("Control API /control/diagnostics/recovery and CLI xacpx list expose action
     // CLI list command
     assert.equal(dispatchXacpxRecoveryCommand("list", ["--dirty"], journalDirectory), 0);
 
-    // Control API diagnostics endpoint
-    const server = createServer((request, response) => {
-        const pathname = new URL(request.url ?? "/", "http://127.0.0.1").pathname;
-        void didHandleControlApiDiagnosticsRequest(request, response, pathname, {
-            codexHome
+    // Authenticated Control API request through the canonical Incur route
+    const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
+    const previousOperators = process.env.AUTODEV_CONTROL_OPERATORS;
+    const token = "r".repeat(64);
+    process.env.AUTODEV_CONTROL_API_TOKEN = token;
+    process.env.AUTODEV_CONTROL_OPERATORS = "recovery-test";
+    try {
+        const route = `${CONTROL_API_OPERATIONS_PATH}/get-recovery-diagnostics`;
+        const request = makeRequest("GET", `${route}?dirtyOnly=true`);
+        Object.assign(request.headers, {
+            host: "127.0.0.1",
+            authorization: `Bearer ${token}`,
+            "x-autodev-actor": "recovery-test"
         });
-    });
-    server.listen(0, "127.0.0.1");
-    await once(server, "listening");
-    t.after(() => {
-        server.closeAllConnections();
-        server.close();
-    });
-    const port = (server.address() as AddressInfo).port;
-    const jsonResponse = await fetch(`http://127.0.0.1:${port}${CONTROL_API_DIAGNOSTICS_PATH}/recovery?dirtyOnly=1`);
-    assert.equal(jsonResponse.status, 200);
-    const body = (await jsonResponse.json()) as {
-        summary: { blockedCoordinators: number };
-        xacpxCoordinators: Array<{
-            coordinatorSession: string;
-            recoveryState: string;
-            blockingScopes: Array<{ failureReason?: string }>;
-        }>;
-    };
-    assert.equal(body.summary.blockedCoordinators, 1);
-    assert.equal(body.xacpxCoordinators[0]?.coordinatorSession, "diag-coord");
-    assert.equal(body.xacpxCoordinators[0]?.recoveryState, "failed_process_observation");
-    assert.equal(body.xacpxCoordinators[0]?.blockingScopes[0]?.failureReason, "observation_failed");
-
-    const textResponse = await fetch(`http://127.0.0.1:${port}${CONTROL_API_DIAGNOSTICS_PATH}/recovery?format=text`);
-    assert.equal(textResponse.status, 200);
-    const text = await textResponse.text();
-    assert.match(text, /failed_process_observation/u);
-    assert.match(text, /diag-coord/u);
+        const response = responseRecorder();
+        await didHandleControlApiRequest(request, response, route, { codexHome });
+        assert.equal(response.statusCode, 200);
+        const body = responseBody(response)?.data as {
+            summary: { blockedCoordinators: number };
+            xacpxCoordinators: Array<{
+                coordinatorSession: string;
+                recoveryState: string;
+                blockingScopes: Array<{ failureReason?: string }>;
+            }>;
+        };
+        assert.equal(body.summary.blockedCoordinators, 1);
+        assert.equal(body.xacpxCoordinators[0]?.coordinatorSession, "diag-coord");
+        assert.equal(body.xacpxCoordinators[0]?.recoveryState, "failed_process_observation");
+        assert.equal(body.xacpxCoordinators[0]?.blockingScopes[0]?.failureReason, "observation_failed");
+    } finally {
+        if (previousToken === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;
+        else process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;
+        if (previousOperators === undefined) delete process.env.AUTODEV_CONTROL_OPERATORS;
+        else process.env.AUTODEV_CONTROL_OPERATORS = previousOperators;
+    }
 });
 
 test("XACPX OpenCLI settled failures do not quarantine and unsettled OpenCLI turns auto-reconcile via authority", async () => {

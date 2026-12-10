@@ -1,0 +1,56 @@
+diff --git a/src/Cli.ts b/src/Cli.ts
+--- a/src/Cli.ts
++++ b/src/Cli.ts
+@@ -2494,4 +2494,10 @@
+-  let inputOptions: Record<string, unknown> = {}
+-  if (req.method === 'GET') for (const [key, value] of url.searchParams) inputOptions[key] = value
+-  else {
++  let inputOptions: Record<string, unknown> = Object.create(null)
++  if (req.method === 'GET') {
++    for (const [key, value] of url.searchParams) {
++      const previous = inputOptions[key]
++      if (previous === undefined) inputOptions[key] = value
++      else if (Array.isArray(previous)) inputOptions[key] = [...previous, value]
++      else inputOptions[key] = [previous, value]
++    }
++  } else {
+     try {
+diff --git a/src/Openapi.ts b/src/Openapi.ts
+--- a/src/Openapi.ts
++++ b/src/Openapi.ts
+@@ -210,2 +210,2 @@
+-  const argsSchema = command.args ? Schema.toJsonSchema(command.args) : undefined
+-  const optionsSchema = options ? Schema.toJsonSchema(options) : undefined
++  const argsSchema = command.args ? Schema.toJsonSchema(command.args, { io: 'input' }) : undefined
++  const optionsSchema = options ? Schema.toJsonSchema(options, { io: 'input' }) : undefined
+diff --git a/dist/Cli.js b/dist/Cli.js
+--- a/dist/Cli.js
++++ b/dist/Cli.js
+@@ -1778,6 +1778,13 @@
+-    let inputOptions = {};
+-    if (req.method === 'GET')
+-        for (const [key, value] of url.searchParams)
+-            inputOptions[key] = value;
+-    else {
++    let inputOptions = Object.create(null);
++    if (req.method === 'GET') {
++        for (const [key, value] of url.searchParams) {
++            const previous = inputOptions[key];
++            if (previous === undefined)
++                inputOptions[key] = value;
++            else if (Array.isArray(previous))
++                inputOptions[key] = [...previous, value];
++            else
++                inputOptions[key] = [previous, value];
++        }
++    }
++    else {
+         try {
+diff --git a/dist/Openapi.js b/dist/Openapi.js
+--- a/dist/Openapi.js
++++ b/dist/Openapi.js
+@@ -53,2 +53,2 @@
+-    const argsSchema = command.args ? Schema.toJsonSchema(command.args) : undefined;
+-    const optionsSchema = options ? Schema.toJsonSchema(options) : undefined;
++    const argsSchema = command.args ? Schema.toJsonSchema(command.args, { io: 'input' }) : undefined;
++    const optionsSchema = options ? Schema.toJsonSchema(options, { io: 'input' }) : undefined;

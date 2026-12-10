@@ -51,6 +51,23 @@ async function runIncurCli(cli: ReturnType<typeof createAutoDevelopmentCli>, arg
     return chunks.join("");
 }
 
+async function runIncurCliWithExit(
+    cli: ReturnType<typeof createAutoDevelopmentCli>,
+    argv: string[]
+): Promise<{ readonly output: string; readonly exitCode: number | null }> {
+    const chunks: string[] = [];
+    let exitCode: number | null = null;
+    await cli.serve(argv, {
+        exit: (code) => {
+            exitCode = code;
+        },
+        stdout: (chunk) => {
+            chunks.push(chunk);
+        }
+    });
+    return { output: chunks.join(""), exitCode };
+}
+
 function objectResult(result: unknown): Record<string, unknown> {
     assert.ok(typeof result === "object" && result !== null);
     const structuredContent = (result as { structuredContent?: unknown }).structuredContent;
@@ -469,8 +486,9 @@ test("canonical diagnostics operations have CLI, MCP, and HTTP execution and val
 
     const invalidMcp = await mcpToolCall(client, "get-delegated-task-lookup", { taskId: "not-a-task" });
     assert.equal(invalidMcp?.isError, true, "MCP rejects invalid task IDs");
-    const invalidCli = await runIncurCli(cli, ["get-delegated-task-lookup", "--task-id", "not-a-task", "--json"]);
-    assert.match(invalidCli, /VALIDATION_ERROR/u, "CLI reports the same canonical validation failure");
+    const invalidCli = await runIncurCliWithExit(cli, ["get-delegated-task-lookup", "--task-id", "not-a-task", "--json"]);
+    assert.equal(invalidCli.exitCode, 1, "CLI returns a failure exit code for invalid canonical input");
+    assert.match(invalidCli.output, /VALIDATION_ERROR/u, "CLI reports the same canonical validation failure");
     const invalidHttp = await cli.fetch(new Request("http://autodev.test/get-delegated-task-lookup?taskId=not-a-task"));
     assert.equal(invalidHttp.status, 400, "HTTP rejects invalid task IDs with a client error");
 });

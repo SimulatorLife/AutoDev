@@ -176,27 +176,24 @@ function directReadPaths(arguments_: Record<string, unknown>): string[] {
 const FILESYSTEM_TOOL_PREFIX = /^(?:mcp__)?filesystem(?:__|[-/.])/u;
 
 /**
-Whether a host-reported tool name is the `filesystem` MCP server's.
-
-Every provider reaches `filesystem` through the shared MCP gateway, and the
-gateway owns the observation of its calls -- skill reads included. A native
-hook that sees the same call under its MCP name leaves it to the gateway, so
-one read is never counted at two boundaries.
+The bare `filesystem` tool a host-reported name calls, or `null` for any
+other tool.
 */
-export function isFilesystemMcpToolName(toolName: unknown): boolean {
-    return FILESYSTEM_TOOL_PREFIX.test(
-        String(toolName ?? "")
-            .trim()
-            .toLowerCase()
-    );
+export function filesystemMcpBareToolName(toolName: unknown): string | null {
+    const name = String(toolName ?? "")
+        .trim()
+        .toLowerCase();
+    const prefix = FILESYSTEM_TOOL_PREFIX.exec(name);
+    return prefix ? name.slice(prefix[0].length) : null;
 }
 
 /**
 Every distinct skill a `filesystem` read call asks for, in argument order.
 
 The gateway calls this with the bare tool name of an admitted `filesystem`
-call. A multi-file read that names several skills' `SKILL.md` is a read of
-each of them; one that names the same skill twice is one read.
+call, and an enrolled root's hook with the one its host reported. A
+multi-file read that names several skills' `SKILL.md` is a read of each of
+them; one that names the same skill twice is one read.
 */
 export function identifyFilesystemSkillReads(
     toolName: string,
@@ -227,7 +224,7 @@ export function identifySkillRead(
 ): { skill: string; root: string } | null {
     // A `filesystem` MCP call is the gateway's observation
     // (`identifyFilesystemSkillReads`); this reads native tools only.
-    if (isFilesystemMcpToolName(toolName)) return null;
+    if (filesystemMcpBareToolName(toolName) !== null) return null;
     const name = String(toolName ?? "")
         .trim()
         .toLowerCase();

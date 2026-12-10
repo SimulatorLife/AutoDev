@@ -6,22 +6,15 @@ import test from "node:test";
 
 import { delegatedTaskLookupSchema } from "@simulatorlife/autodev-core";
 
-import { didHandleControlApiDiagnosticsRequest } from "../src/control-api/diagnostics.ts";
-import { didHandleControlApiRequest, setControlApiDiagnosticsHandler } from "../src/control-api/request-handler.ts";
+import { CONTROL_API_OPERATIONS_PATH } from "../src/control-api/operations.ts";
+import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { lookupCoordinatorTask, openXacpxCoordinatorJournal, xacpxCoordinatorJournalDirectory } from "../src/xacpx/coordinator-journal.ts";
 import { makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
-
-setControlApiDiagnosticsHandler((incoming, response, pathname, codexHome, repositoryRoot) =>
-    didHandleControlApiDiagnosticsRequest(incoming, response, pathname, {
-        ...(codexHome !== undefined && { codexHome }),
-        ...(repositoryRoot !== undefined && { repositoryRoot })
-    })
-);
 
 const collator = new Intl.Collator("en");
 const TOKEN = "s".repeat(64);
 const TASK = "task-fc1d24ba-803";
-const LOOKUP = "/control/diagnostics/tasks/lookup";
+const LOOKUP = `${CONTROL_API_OPERATIONS_PATH}/get-delegated-task-lookup`;
 
 interface Fixture {
     readonly codexHome: string;
@@ -237,7 +230,7 @@ test("task lookup route validates the identifier shape and method", async () => 
             assert.equal((await route(f.codexHome, query)).statusCode, 400, query);
         }
         assert.equal((await route(f.codexHome, `taskId=${TASK}`, "POST")).statusCode, 405);
-        assert.deepEqual(responseBody(await route(f.codexHome, `taskId=${TASK}`)), { status: "unresolved" });
+        assert.deepEqual(responseBody(await route(f.codexHome, `taskId=${TASK}`))?.data, { status: "unresolved" });
     } finally {
         f.cleanup();
     }

@@ -192,11 +192,16 @@ with the closed verdict vocabulary `passed`, `failed`, `blocked`,
 and never runs a check itself. It reports the generation the run belongs to
 beside the one currently installed, so evidence from a replaced generation
 is visible as evidence and marked stale rather than presented as current.
+v51: the dedicated `/control/diagnostics/*` routes described in v35 are
+removed. Recovery, delegated-task lookup, verified ChatGPT conversation
+lookup, change attribution, and session diagnostics are exposed through
+Incur-generated first-party operations, whose CLI, MCP, HTTP routes and
+schemas come from their canonical operation definitions.
 */
 export const CONTROL_API_CONTRACT = {
     path: "/control/contracts",
     schema: "autodev-control-api-contract-v1",
-    version: 50
+    version: 51
 } as const;
 
 export const controlApiContractResponseSchema = z

@@ -47,8 +47,10 @@ LaunchAgent and its backends likewise use one physical generation, and the
 generation check loads the CLI and its policy-review dependency from the
 published tree. The Runtime inventory also carries `mcp/launcher.ts` explicitly,
 because confined backends resolve it by filesystem path. A failed Supergateway
-preflight reports its phase and sanitized error class/code without exposing
-messages, paths or credentials.
+preflight reports its phase and sanitized error class/code plus a recognized
+source module basename and line. Zod failures also report allowlisted issue
+codes and schema fields. It omits messages, arbitrary record keys, runtime
+paths, input values and credentials.
 
 The canonical declaration `.rulesync/mcp.jsonc` states this twice, on purpose:
 

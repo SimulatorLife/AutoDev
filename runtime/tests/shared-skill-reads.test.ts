@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 
 import { extractHookToolCall } from "../src/hooks/hook-payload.ts";
 import { skillReadEventId } from "../src/hooks/skill-read-telemetry.ts";
-import { identifyFilesystemSkillReads, identifySkillRead, isFilesystemMcpToolName, resolveSkillRoots } from "../src/shared/skill-reads.ts";
+import { filesystemMcpBareToolName, identifyFilesystemSkillReads, identifySkillRead, resolveSkillRoots } from "../src/shared/skill-reads.ts";
 
 const REPO_ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const SKILL_ROOT = path.join(REPO_ROOT, ".rulesync", "skills");
@@ -125,10 +125,10 @@ test("identifySkillRead recognizes native file reads and leaves filesystem MCP c
         assert.equal(identifySkillRead(tool, { path: CANONICAL_SKILL }, { roots }), null);
     }
     for (const tool of ["mcp__filesystem__read_text_file", "filesystem__read_text_file", "filesystem-read_text_file", "filesystem/read_text_file"]) {
-        assert.equal(isFilesystemMcpToolName(tool), true, tool);
+        assert.equal(filesystemMcpBareToolName(tool), "read_text_file", tool);
         assert.equal(identifySkillRead(tool, { path: CANONICAL_SKILL }, { roots }), null, tool);
     }
-    assert.equal(isFilesystemMcpToolName("read_text_file"), false);
+    assert.equal(filesystemMcpBareToolName("read_text_file"), null);
 });
 
 test("identifyFilesystemSkillReads reports every distinct skill a gateway filesystem read names", () => {

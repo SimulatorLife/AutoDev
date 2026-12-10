@@ -6733,6 +6733,38 @@ async function isGithubMutationRoute(
     return false;
 }
 
+type CachedAutoDevelopmentCli = {
+    readonly configuration: string;
+    readonly cli: ReturnType<typeof createAutoDevelopmentCli>;
+};
+
+const autoDevelopmentCliByCoordinator = new Map<string, CachedAutoDevelopmentCli>();
+
+function controlApiOperationsCli(environment: NodeJS.ProcessEnv): ReturnType<typeof createAutoDevelopmentCli> {
+    const coordinatorSession = environment.AUTODEV_XACPX_COORDINATOR_SESSION;
+    if (!coordinatorSession) return createAutoDevelopmentCli({ environment });
+
+    const configuration = createHash("sha256")
+        .update(
+            JSON.stringify([
+                environment.AUTODEV_AGENT_ROLE ?? "",
+                environment.AUTODEV_MCP_WORKSPACE ?? "",
+                environment.AUTODEV_INTERNAL_REPO_ROOT ?? "",
+                environment.CODEX_HOME ?? "",
+                environment.HOME ?? "",
+                environment.XACPX_ORCHESTRATION_SOCKET ?? "",
+                environment.AUTODEV_XACPX_ORCHESTRATION_SOCKET ?? ""
+            ])
+        )
+        .digest("hex");
+    const cached = autoDevelopmentCliByCoordinator.get(coordinatorSession);
+    if (cached?.configuration === configuration) return cached.cli;
+
+    const cli = createAutoDevelopmentCli({ environment });
+    autoDevelopmentCliByCoordinator.set(coordinatorSession, { configuration, cli });
+    return cli;
+}
+
 export async function didHandleControlApiRequest(
     request: IncomingMessage,
     response: ServerResponse,
@@ -6754,7 +6786,7 @@ export async function didHandleControlApiRequest(
             AUTODEV_INTERNAL_REPO_ROOT: repositoryRoot,
             AUTODEV_XACPX_COORDINATOR_SESSION: coordinatorSession
         };
-        const operations = createAutoDevelopmentCli({ environment });
+        const operations = controlApiOperationsCli(environment);
         return didHandleAutoDevelopmentOperationsRequest(request, response, pathname, actor, {
             cli: operations,
             fetch: (forwardedRequest) => operations.fetch(forwardedRequest),

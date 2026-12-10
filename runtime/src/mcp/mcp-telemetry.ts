@@ -291,7 +291,9 @@ function createMcpMetricInstruments(meter: Meter): McpMetricInstruments {
 }
 
 function createOtlpMetricReader(): MetricReader | null {
-    const endpoint = externalTelemetryState.value?.endpoint ? resolveOtlpSignalEndpoint(externalTelemetryState.value.endpoint, "metrics") : readOtlpMetricEndpoint();
+    const endpoint = externalTelemetryState.value?.endpoint
+        ? resolveOtlpSignalEndpoint(externalTelemetryState.value.endpoint, "metrics")
+        : readOtlpMetricEndpoint();
     if (!endpoint) return null;
     try {
         return new PeriodicExportingMetricReader({
@@ -350,10 +352,14 @@ function buildResource(producer: McpTelemetryProducer): Resource {
     // OTEL_SERVICE_NAME=autodev-router cannot mislabel these spans.
     merged[ATTR_SERVICE_NAME] = producer.serviceName;
     merged[ATTR_SERVICE_VERSION] = INSTRUMENTATION_VERSION;
-    const workspace = safeAutoDevWorkspaceKey(commandExecutionContextState.value ? commandExecutionContextState.value.workspace : merged[ATTR_AUTODEV_WORKSPACE]);
+    const workspace = safeAutoDevWorkspaceKey(
+        commandExecutionContextState.value ? commandExecutionContextState.value.workspace : merged[ATTR_AUTODEV_WORKSPACE]
+    );
     if (workspace) merged[ATTR_AUTODEV_WORKSPACE] = workspace;
     else delete merged[ATTR_AUTODEV_WORKSPACE];
-    const role = safeAutoDevelopmentAgentRole(commandExecutionContextState.value ? commandExecutionContextState.value.role : merged[ATTR_AUTODEV_AGENT_ROLE]);
+    const role = safeAutoDevelopmentAgentRole(
+        commandExecutionContextState.value ? commandExecutionContextState.value.role : merged[ATTR_AUTODEV_AGENT_ROLE]
+    );
     if (role) merged[ATTR_AUTODEV_AGENT_ROLE] = role;
     else delete merged[ATTR_AUTODEV_AGENT_ROLE];
     return resourceFromAttributes(merged);
@@ -617,6 +623,11 @@ export interface McpToolCallCorrelation {
     Verified goal incarnation at admission; trace context only.
     */
     readonly goalId?: string | null;
+    /**
+    The client's host reports this call's skill reads itself, so the gateway
+    does not (see `CODEX_MCP_CLIENT_ENV`).
+    */
+    readonly hostObservesSkillReads?: boolean;
 }
 
 function correlationAttributes(correlation: McpToolCallCorrelation | undefined): Record<string, string> {

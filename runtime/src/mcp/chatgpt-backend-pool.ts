@@ -143,7 +143,7 @@ import {
 import type * as McpTelemetry from "./mcp-telemetry.ts";
 import type { McpToolCallCorrelation, ToolCallOutcome } from "./mcp-telemetry.ts";
 import { createRemoteMcpTransport, publicRemoteMcpMessage, remoteTransportErrorMessage } from "./remote-transport.ts";
-import { SESSION_GRANT_META_KEY, type SessionGrantClaims, verifySessionGrant } from "./session-grant.ts";
+import { HOST_SKILL_READS_META_KEY, SESSION_GRANT_META_KEY, type SessionGrantClaims, verifySessionGrant } from "./session-grant.ts";
 import {
     activateEnrolledGoal,
     continuationBridgeOutputSchema,
@@ -3242,9 +3242,9 @@ class PooledBackendController {
                     return errorResponse(id, error instanceof Error ? error.message : "External MCP call failed");
                 }
                 // The gateway serves every `filesystem` call on every provider, so it
-                // is the one boundary that observes a SKILL.md read -- delivered or
-                // failed.
-                if (callResult && invocation.server === MCP_SERVER_FILESYSTEM) {
+                // observes a SKILL.md read -- delivered or failed -- unless the
+                // client's host reports it with the session the gateway cannot see.
+                if (callResult && invocation.server === MCP_SERVER_FILESYSTEM && !correlation?.hostObservesSkillReads) {
                     const hasReadFailed = Boolean(callResult.error) || (isRecord(callResult.result) && callResult.result.isError === true);
                     void reportGatewaySkillReads(toolName, parameters?.arguments, invocation, hasReadFailed);
                 }
@@ -4521,7 +4521,12 @@ function admitted(
             // external route is forwarded to the backend.
             // Nor is a caller-supplied execution context: only the gateway
             // issues one, below, for an admitted delegation.
-            const { [SESSION_GRANT_META_KEY]: _grant, [EXECUTION_CONTEXT_META_KEY]: _context, ...forwardedMeta } = meta;
+            const {
+                [SESSION_GRANT_META_KEY]: _grant,
+                [EXECUTION_CONTEXT_META_KEY]: _context,
+                [HOST_SKILL_READS_META_KEY]: hostSkillReads,
+                ...forwardedMeta
+            } = meta;
             const { workspace, session, role, runtimeSession } = claims;
             // A backend that holds mutable state of its own -- a browser, an
             // agent coordinator -- is provisioned per session, so one session
@@ -4546,7 +4551,8 @@ function admitted(
                     role,
                     // A bounded label, never the workspace path.
                     workspace: path.basename(workspace) || "workspace",
-                    sessionId: !isExternal && runtimeSession ? session : null
+                    sessionId: !isExternal && runtimeSession ? session : null,
+                    ...(!isExternal && hostSkillReads === true && { hostObservesSkillReads: true })
                 },
                 ...(isExternal &&
                     isAdmittedToolCall &&

@@ -221,8 +221,8 @@
           "get_repository_stats"
         ],
         "autodev": [
-          "list_model_providers",
-          "update_provider_routing"
+          "list-model-providers",
+          "update-provider-routing"
         ],
         "commands": [
           "install_dependencies",
