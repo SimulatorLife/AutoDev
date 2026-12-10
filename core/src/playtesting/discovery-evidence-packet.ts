@@ -54,10 +54,9 @@ import {
 } from "./evidence-trace-selection.ts";
 import { assertPlaytestVisualEpisode } from "./execution-provenance.ts";
 import { assertPlaytestPlayerDebrief, type PlaytestPlayerDebriefV1 } from "./player-debrief.ts";
-import { assertPlaytestEvidenceLocator } from "./protocol.ts";
+import { assertPlaytestEvidenceLocator, type PlaytestEvidenceLocator } from "./protocol.ts";
 import { sha256Hex } from "./sha256.ts";
 import {
-    type PlaytestEvidenceLocator,
     type PlaytestMissingReason,
     PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_SCHEMA,
     PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_SCHEMA_V2,

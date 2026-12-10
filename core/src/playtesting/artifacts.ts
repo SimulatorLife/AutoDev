@@ -2,6 +2,7 @@ import { isRecord } from "../shared/object-guards.ts";
 import { SHA256_PATTERN } from "../shared/sha256.ts";
 import type { PlaytestExecutionProvenance } from "./execution-provenance.ts";
 import type { PlaytestPlayerDebriefV1 } from "./player-debrief.ts";
+import type { PlaytestEvidenceLocator } from "./protocol.ts";
 import type { GameRngCheckpoint, PlaytestArtifactReference, PlaytestCheckpointDigest, PlaytestJsonValue } from "./protocol-types.ts";
 import {
     type PlaytestAdapterAssignmentManifest,
@@ -15,7 +16,6 @@ import {
     type PlaytestDimensionRubric,
     type PlaytestEpisodeState,
     type PlaytestEpisodeTerminationReason,
-    type PlaytestEvidenceLocator,
     type PlaytestExperimentState,
     type PlaytestFinding,
     type PlaytestMiniPxiItem,

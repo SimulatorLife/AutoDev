@@ -34,13 +34,16 @@ import {
     assertPlaytestJsonRpcResponse,
     isRecord,
     type PlaytestAdapterErrorCode,
+    playtestAdapterErrorDataSchema,
     type PlaytestAdapterMethod,
     type PlaytestAdapterNotification,
     type PlaytestAdapterQuotas,
     type PlaytestCapabilityAdvertisement,
+    type PlaytestJsonRpcError,
     type PlaytestJsonRpcNotification,
     type PlaytestJsonRpcRequest,
     type PlaytestJsonRpcResponse,
+    type PlaytestJsonRpcSuccess,
     PLAYTESTS_ADAPTER_APPLICATION_ERROR_CODES,
     PLAYTESTS_ADAPTER_DEFAULT_QUOTAS,
     PLAYTESTS_ADAPTER_METHODS,
@@ -1000,7 +1003,7 @@ export class PlaytestAdapterClient {
         this.failClosed("Unexpected or duplicate response id.", STANDARD_INVALID_REQUEST);
     }
 
-    private settleErrorResponse(inflight: InflightRequest, response: Extract<PlaytestJsonRpcResponse, { readonly error: unknown }>): void {
+    private settleErrorResponse(inflight: InflightRequest, response: PlaytestJsonRpcError): void {
         inflight.settled = true;
         this.inflight.delete(inflight.id);
         this.progressByRequest.delete(inflight.id);
@@ -1008,8 +1011,8 @@ export class PlaytestAdapterClient {
         const isAppError = Object.values(PLAYTESTS_ADAPTER_APPLICATION_ERROR_CODES).includes(
             response.error.code as (typeof PLAYTESTS_ADAPTER_APPLICATION_ERROR_CODES)[keyof typeof PLAYTESTS_ADAPTER_APPLICATION_ERROR_CODES]
         );
-        const dataDisposition =
-            isRecord(data) && ["unchanged", "aborted", "unknown"].includes(data.episodeDisposition) ? data.episodeDisposition : "unknown";
+        const declared = playtestAdapterErrorDataSchema.safeParse(data);
+        const dataDisposition = declared.success ? declared.data.episodeDisposition : "unknown";
         const disposition: PlaytestAdapterDisposition = isAppError ? dataDisposition : "unchanged";
         inflight.listener({
             ok: false,
@@ -1021,7 +1024,7 @@ export class PlaytestAdapterClient {
         });
     }
 
-    private settleSuccessResponse(inflight: InflightRequest, response: Extract<PlaytestJsonRpcResponse, { readonly result: unknown }>): void {
+    private settleSuccessResponse(inflight: InflightRequest, response: PlaytestJsonRpcSuccess): void {
         try {
             assertPlaytestAdapterResult(inflight.method, inflight.params, response.result);
         } catch (error) {

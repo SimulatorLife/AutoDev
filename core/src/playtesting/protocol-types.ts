@@ -1,4 +1,5 @@
-import type { PlaytestAdapterQuotas, PlaytestMissingReason } from "./types.ts";
+import type { PlaytestAdapterQuotas } from "./protocol.ts";
+import type { PlaytestMissingReason } from "./types.ts";
 
 /**
 JSON-compatible game state; Runtime validates it against the negotiated schema.

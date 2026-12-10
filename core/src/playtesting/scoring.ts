@@ -9,7 +9,8 @@ rubric's declared minimums. No universal composite score is computed:
 scoring resolves one dimension at a time against its own score bands.
 */
 
-import type { PlaytestDimensionAnchor, PlaytestDimensionRubric, PlaytestEvidenceLocator, PlaytestScoreBand } from "./types.ts";
+import type { PlaytestEvidenceLocator } from "./protocol.ts";
+import type { PlaytestDimensionAnchor, PlaytestDimensionRubric, PlaytestScoreBand } from "./types.ts";
 
 function doesBandMatch(band: PlaytestScoreBand, ratio: number): boolean {
     const matches: boolean[] = [];

@@ -2260,6 +2260,58 @@ test("capability negotiation requires v1 build, hashes, modes, optional operatio
             }),
         /SHA-256/u
     );
+    assert.throws(
+        () =>
+            assertPlaytestCapabilityAdvertisement({
+                ...capabilities,
+                schemaHashAlgorithm: "sha1"
+            }),
+        /schemaHashAlgorithm must be sha256-canonical-json-v1/u
+    );
+    const { schemaHashAlgorithm: _algorithm, ...withoutAlgorithm } = capabilities;
+    assert.throws(() => assertPlaytestCapabilityAdvertisement(withoutAlgorithm), /schemaHashAlgorithm/u);
+    assert.throws(
+        () =>
+            assertPlaytestCapabilityAdvertisement({
+                ...capabilities,
+                scenarioIds: ["default", "default"]
+            }),
+        /scenarioIds must not contain duplicates/u
+    );
+    assert.throws(
+        () =>
+            assertPlaytestCapabilityAdvertisement({
+                ...capabilities,
+                deterministic: { ...capabilities.deterministic, rngVersion: null }
+            }),
+        /must name the RNG version/u
+    );
+});
+
+test("JSON-RPC success envelopes must carry a result and application errors validate their declared data", () => {
+    assert.throws(() => assertPlaytestJsonRpcSuccess({ jsonrpc: "2.0", id: "1" }), /must include a `result` field/u);
+    assert.throws(() => assertPlaytestJsonRpcSuccess({ jsonrpc: "2.0", id: "1", result: null, extra: true }), /only jsonrpc, id, and result/u);
+    assert.throws(
+        () =>
+            assertPlaytestJsonRpcError({
+                jsonrpc: "2.0",
+                id: "step-1",
+                error: {
+                    code: -32_002,
+                    message: "stale revision",
+                    data: { category: "stale_revision", retryable: false, episodeDisposition: "rewound" }
+                }
+            }),
+        /episodeDisposition is invalid/u
+    );
+    // Standard JSON-RPC codes keep the spec's free-form `data`.
+    assert.doesNotThrow(() =>
+        assertPlaytestJsonRpcError({
+            jsonrpc: "2.0",
+            id: "1",
+            error: { code: -32_603, message: "internal", data: "stack trace" }
+        })
+    );
 });
 
 test("assertPlaytestObservationContract enforces player-visible field and UI mapping contracts", () => {

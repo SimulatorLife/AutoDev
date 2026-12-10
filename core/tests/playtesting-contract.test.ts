@@ -290,6 +290,37 @@ test("playtesting capabilities, analysis, review, page, episode detail, and huma
         true
     );
 
+    const reviewWithEvidence = (evidenceReferences: readonly unknown[]) =>
+        controlApiPlaytestingReviewsResponseSchema.safeParse({
+            schema: CONTROL_API_PLAYTESTING_REVIEWS_SCHEMA_ID,
+            workspaceId: "owner/game",
+            total: 1,
+            rows: [
+                {
+                    reviewId: "review-1",
+                    episodeId: "episode-1",
+                    workspaceId: "owner/game",
+                    kind: "discovery",
+                    status: "complete",
+                    createdAt: "2026-12-09T00:00:00.000Z",
+                    observationCount: 0,
+                    interpretationCount: 0,
+                    findingCount: 0,
+                    headline: "",
+                    summary: "",
+                    hypotheses: [],
+                    findings: [],
+                    evidenceRefs: evidenceReferences
+                }
+            ],
+            nextCursor: null
+        }).success;
+    assert.equal(reviewWithEvidence([{ kind: "episode", id: "episode-1", step: 2 }]), true);
+    // Review evidence references are validated by the same locator schema the Core evidence validators use.
+    assert.equal(reviewWithEvidence([{ kind: "not-a-kind", id: "episode-1" }]), false);
+    assert.equal(reviewWithEvidence([{ kind: "episode", id: "" }]), false);
+    assert.equal(reviewWithEvidence([{ kind: "event", id: "event-1", step: -1 }]), false);
+
     assert.equal(
         controlApiPlaytestingComparisonDecisionRequestSchema.safeParse({
             workspaceId: "owner/game",

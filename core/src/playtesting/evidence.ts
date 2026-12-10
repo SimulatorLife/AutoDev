@@ -11,10 +11,9 @@ real, relevant data.
 */
 
 import type { PlaytestEvidencePacket, PlaytestSessionReview } from "./artifacts.ts";
-import { assertPlaytestEvidenceLocator } from "./protocol.ts";
+import { assertPlaytestEvidenceLocator, type PlaytestEvidenceLocator } from "./protocol.ts";
 import {
     PLAYTEST_REVIEW_SECTION_NOT_RECORDED,
-    type PlaytestEvidenceLocator,
     type PlaytestEvidenceVerdict,
     type PlaytestFinding,
     type PlaytestReviewCompleteness

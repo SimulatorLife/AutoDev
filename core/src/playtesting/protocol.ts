@@ -1,5 +1,5 @@
 /**
-JSON-RPC v1 envelope validators for the Core-owned game-adapter contract.
+JSON-RPC v1 envelope schemas for the Core-owned game-adapter contract.
 
 The protocol is intentionally stricter than JSON-RPC 2.0: a fresh
 `expectedRevision` must accompany every `submit_step`, the adapter may only
@@ -7,25 +7,18 @@ answer with the closed `error.code` vocabulary below, and a missing
 `advertise_capabilities` call is treated as protocol violation rather than
 as a successful but unspecified session.
 
-Validators throw `TypeError` with a single-line reason so the Runtime can
-log them verbatim; they never return a permissive `{ valid: false }` that
-a downstream caller could silently drop.
+Each wire shape is one zod schema, and its TypeScript type is inferred from
+that schema, so the type a caller narrows to cannot drift from the shape
+that is enforced. The `assert*` validators throw `TypeError` with a
+single-line reason -- the message of the first rejected field -- so the
+Runtime can log them verbatim; they never return a permissive
+`{ valid: false }` that a downstream caller could silently drop.
 */
 
-import { isRecord } from "../shared/object-guards.ts";
+import { z } from "zod";
+
 import { SHA256_PATTERN } from "../shared/sha256.ts";
 import {
-    type PlaytestAdapterErrorCode,
-    type PlaytestAdapterMethod,
-    type PlaytestCapabilityAdvertisement,
-    type PlaytestEvidenceLocator,
-    type PlaytestJsonRpcError,
-    type PlaytestJsonRpcNotification,
-    type PlaytestJsonRpcRequest,
-    type PlaytestJsonRpcResponse,
-    type PlaytestJsonRpcSuccess,
-    type PlaytestLocatorKind,
-    type PlaytestMiniPxiItem,
     PLAYTESTS_ADAPTER_APPLICATION_ERROR_CODES,
     PLAYTESTS_ADAPTER_DEFAULT_QUOTAS,
     PLAYTESTS_ADAPTER_ERROR_CODES,
@@ -35,332 +28,347 @@ import {
     PLAYTESTS_LOCATOR_KINDS,
     PLAYTESTS_MINIPXI_ENJ_MAX,
     PLAYTESTS_MINIPXI_ENJ_MIN,
-    PLAYTESTS_MINIPXI_ITEMS,
     PLAYTESTS_OPTIONAL_ADAPTER_METHODS,
     PLAYTESTS_PROTOCOL_VERSION
 } from "./types.ts";
 
-/**
-Is `value` one of the documented JSON-RPC error codes?
-*/
-export function isPlaytestAdapterErrorCode(value: unknown): value is PlaytestAdapterErrorCode {
-    return typeof value === "number" && Number.isSafeInteger(value) && (PLAYTESTS_ADAPTER_ERROR_CODES as readonly number[]).includes(value);
-}
-
-/**
-Is `value` one of the documented JSON-RPC methods?
-*/
-export function isPlaytestAdapterMethod(value: unknown): value is PlaytestAdapterMethod {
-    return typeof value === "string" && (PLAYTESTS_ADAPTER_METHODS as readonly string[]).includes(value);
-}
-
-/**
-Is `value` one of the documented wire modes?
-*/
-function isPlaytestGameMode(value: unknown): boolean {
-    return typeof value === "string" && (PLAYTESTS_GAME_MODES as readonly string[]).includes(value);
-}
-
-function isOptionalAdapterMethod(value: unknown): value is (typeof PLAYTESTS_OPTIONAL_ADAPTER_METHODS)[number] {
-    return typeof value === "string" && (PLAYTESTS_OPTIONAL_ADAPTER_METHODS as readonly string[]).includes(value);
-}
-
-/**
-Is `value` one of the documented evidence locator kinds?
-*/
-export function isPlaytestLocatorKind(value: unknown): value is PlaytestLocatorKind {
-    return typeof value === "string" && (PLAYTESTS_LOCATOR_KINDS as readonly string[]).includes(value);
-}
-
-/**
-Is `value` one of the documented miniPXI items?
-*/
-export function isPlaytestMiniPxiItem(value: unknown): value is PlaytestMiniPxiItem {
-    return typeof value === "string" && (PLAYTESTS_MINIPXI_ITEMS as readonly string[]).includes(value);
-}
-
-function isNonEmptyString(value: unknown): value is string {
-    return typeof value === "string" && value.length > 0;
-}
-
-function isNonNegativeInteger(value: unknown): value is number {
-    return typeof value === "number" && Number.isFinite(value) && Number.isSafeInteger(value) && value >= 0;
-}
-
 const REQUEST_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
 
-function isRequestId(value: unknown): value is string {
-    return typeof value === "string" && REQUEST_ID_PATTERN.test(value);
+const APPLICATION_ERROR_CODES = new Set<number>(Object.values(PLAYTESTS_ADAPTER_APPLICATION_ERROR_CODES));
+
+const EPISODE_DISPOSITIONS = ["unchanged", "aborted", "unknown"] as const;
+
+/**
+Throw the first rejected field's message as the validator's single-line `TypeError`.
+*/
+function assertSchema(schema: z.ZodType, value: unknown): void {
+    const parsed = schema.safeParse(value);
+    if (!parsed.success) throw new TypeError(parsed.error.issues[0]?.message ?? "Value does not match the game-adapter protocol.");
 }
 
-function hasOnlyKeys(value: Readonly<Record<string, unknown>>, allowed: readonly string[]): boolean {
-    const keys = new Set(allowed);
-    return Object.keys(value).every((key) => keys.has(key));
+function objectError(notObject: string, unknownField: string): (issue: { readonly code?: string }) => string {
+    return (issue) => (issue.code === "unrecognized_keys" ? unknownField : notObject);
 }
 
-const APPLICATION_ERROR_CODE_SET = new Set<number>(Object.values(PLAYTESTS_ADAPTER_APPLICATION_ERROR_CODES));
-
-function isAppErrorCode(value: number): boolean {
-    return APPLICATION_ERROR_CODE_SET.has(value);
+function jsonRpcVersionSchema(envelope: string) {
+    return z.literal("2.0", { error: `${envelope} must carry jsonrpc === "2.0".` });
 }
+
+function requestIdSchema(message: string) {
+    return z.string({ error: message }).regex(REQUEST_ID_PATTERN, { error: message });
+}
+
+function nonEmptyStringSchema(message: string) {
+    return z.string({ error: message }).min(1, { error: message });
+}
+
+function nonNegativeIntegerSchema(message: string) {
+    return z.int({ error: message }).nonnegative({ error: message });
+}
+
+function plainObjectSchema(message: string) {
+    return z.record(z.string(), z.unknown(), { error: message }).readonly();
+}
+
+function hasUniqueEntries(entries: readonly unknown[]): boolean {
+    return new Set(entries).size === entries.length;
+}
+
+/**
+A strict, single JSON-RPC v1 request envelope (never a batch); protocol request IDs are unique strings.
+*/
+export const playtestJsonRpcRequestSchema = z
+    .strictObject(
+        {
+            jsonrpc: jsonRpcVersionSchema("JSON-RPC request"),
+            id: requestIdSchema("JSON-RPC request id must be a bounded non-empty string."),
+            method: z.enum(PLAYTESTS_ADAPTER_METHODS, {
+                error: (issue) => `JSON-RPC method must be one of ${PLAYTESTS_ADAPTER_METHODS.join(", ")}; received ${String(issue.input)}.`
+            }),
+            params: plainObjectSchema("JSON-RPC params must be a plain object.")
+        },
+        {
+            error: objectError(
+                "JSON-RPC request must be a plain object; batch arrays are unsupported.",
+                "JSON-RPC request contains an unsupported envelope field."
+            )
+        }
+    )
+    .readonly();
+
+export type PlaytestJsonRpcRequest = z.infer<typeof playtestJsonRpcRequestSchema>;
+
+/**
+A JSON-RPC notification; no `id` means no response may be emitted.
+*/
+export const playtestJsonRpcNotificationSchema = z
+    .strictObject(
+        {
+            jsonrpc: jsonRpcVersionSchema("JSON-RPC notification"),
+            method: z.enum(PLAYTESTS_ADAPTER_NOTIFICATIONS, { error: "JSON-RPC notification method must be game.event or game.progress." }),
+            params: plainObjectSchema("JSON-RPC notification params must be a plain object.")
+        },
+        {
+            error: objectError("JSON-RPC notification must be a plain object.", "JSON-RPC notification must not carry an id or unknown field.")
+        }
+    )
+    .readonly();
+
+export type PlaytestJsonRpcNotification = z.infer<typeof playtestJsonRpcNotificationSchema>;
+
+const SUCCESS_SHAPE_MESSAGE = "JSON-RPC success must contain only jsonrpc, id, and result.";
+
+/**
+A JSON-RPC v1 success response envelope.
+*/
+export const playtestJsonRpcSuccessSchema = z
+    .strictObject(
+        {
+            jsonrpc: jsonRpcVersionSchema("JSON-RPC success"),
+            id: requestIdSchema("JSON-RPC success id must be a bounded non-empty string."),
+            result: z.unknown().optional()
+        },
+        { error: SUCCESS_SHAPE_MESSAGE }
+    )
+    .refine((value) => "result" in value, { error: "JSON-RPC success must include a `result` field." })
+    .readonly();
+
+export type PlaytestJsonRpcSuccess = z.infer<typeof playtestJsonRpcSuccessSchema>;
+
+/**
+The disposition an application error declares for the episode it interrupted.
+*/
+export const playtestAdapterErrorDataSchema = z
+    .strictObject(
+        {
+            category: nonEmptyStringSchema("Application error category and retryable fields are invalid."),
+            retryable: z.boolean({ error: "Application error category and retryable fields are invalid." }),
+            episodeDisposition: z.enum(EPISODE_DISPOSITIONS, { error: "Application error episodeDisposition is invalid." })
+        },
+        { error: "Application error data must declare category, retryable, and episodeDisposition." }
+    )
+    .readonly();
+
+export type PlaytestAdapterErrorData = z.infer<typeof playtestAdapterErrorDataSchema>;
+
+const ERROR_SHAPE_MESSAGE = "JSON-RPC error must contain only jsonrpc, id, and error.";
+
+const ERROR_CODE_MESSAGE = `JSON-RPC error code must be one of ${PLAYTESTS_ADAPTER_ERROR_CODES.join(", ")}.`;
+
+const playtestJsonRpcErrorBodySchema = z
+    .strictObject(
+        {
+            code: z.literal(PLAYTESTS_ADAPTER_ERROR_CODES, { error: ERROR_CODE_MESSAGE }),
+            message: nonEmptyStringSchema("JSON-RPC error message must be a non-empty string."),
+            data: z.unknown().optional()
+        },
+        { error: "JSON-RPC error envelope must contain code, message, and optional data." }
+    )
+    .readonly();
+
+/**
+A JSON-RPC v1 error response envelope. Standard JSON-RPC codes may carry any
+`data`; the game-adapter application codes must keep their request id and
+declare their disposition through `PlaytestAdapterErrorData`.
+*/
+export const playtestJsonRpcErrorSchema = z
+    .strictObject(
+        {
+            jsonrpc: jsonRpcVersionSchema("JSON-RPC error"),
+            id: requestIdSchema("JSON-RPC error id must be a bounded string or null.").nullable(),
+            error: playtestJsonRpcErrorBodySchema
+        },
+        { error: ERROR_SHAPE_MESSAGE }
+    )
+    .superRefine((value, context) => {
+        if (!APPLICATION_ERROR_CODES.has(value.error.code)) return;
+        if (value.id === null) {
+            context.addIssue({ code: "custom", message: "Game-adapter application errors must retain their request id.", path: ["id"] });
+            return;
+        }
+        const [issue] = playtestAdapterErrorDataSchema.safeParse(value.error.data).error?.issues ?? [];
+        if (issue) context.addIssue({ code: "custom", message: issue.message, path: ["error", "data", ...issue.path] });
+    })
+    .readonly();
+
+export type PlaytestJsonRpcError = z.infer<typeof playtestJsonRpcErrorSchema>;
+
+export type PlaytestJsonRpcResponse = PlaytestJsonRpcSuccess | PlaytestJsonRpcError;
 
 /**
 Validate a strict, single JSON-RPC v1 request envelope (never a batch).
 */
 export function assertPlaytestJsonRpcRequest(value: unknown): asserts value is PlaytestJsonRpcRequest {
-    if (!isRecord(value)) {
-        throw new TypeError("JSON-RPC request must be a plain object; batch arrays are unsupported.");
-    }
-    if (!hasOnlyKeys(value, ["jsonrpc", "id", "method", "params"])) {
-        throw new TypeError("JSON-RPC request contains an unsupported envelope field.");
-    }
-    if (value.jsonrpc !== "2.0") {
-        throw new TypeError('JSON-RPC request must carry jsonrpc === "2.0".');
-    }
-    if (!isRequestId(value.id)) {
-        throw new TypeError("JSON-RPC request id must be a bounded non-empty string.");
-    }
-    if (!isPlaytestAdapterMethod(value.method)) {
-        throw new TypeError(`JSON-RPC method must be one of ${PLAYTESTS_ADAPTER_METHODS.join(", ")}; received ${String(value.method)}.`);
-    }
-    if (!isRecord(value.params)) {
-        throw new TypeError("JSON-RPC params must be a plain object.");
-    }
+    assertSchema(playtestJsonRpcRequestSchema, value);
 }
 
 /**
 Validate a JSON-RPC notification with no id and no response.
 */
 export function assertPlaytestJsonRpcNotification(value: unknown): asserts value is PlaytestJsonRpcNotification {
-    if (!isRecord(value)) {
-        throw new TypeError("JSON-RPC notification must be a plain object.");
-    }
-    if (!hasOnlyKeys(value, ["jsonrpc", "method", "params"])) {
-        throw new TypeError("JSON-RPC notification must not carry an id or unknown field.");
-    }
-    if (value.jsonrpc !== "2.0") {
-        throw new TypeError('JSON-RPC notification must carry jsonrpc === "2.0".');
-    }
-    if (typeof value.method !== "string" || !(PLAYTESTS_ADAPTER_NOTIFICATIONS as readonly string[]).includes(value.method)) {
-        throw new TypeError("JSON-RPC notification method must be game.event or game.progress.");
-    }
-    if (!isRecord(value.params)) {
-        throw new TypeError("JSON-RPC notification params must be a plain object.");
-    }
+    assertSchema(playtestJsonRpcNotificationSchema, value);
 }
 
 /**
 Validate a JSON-RPC v1 success response envelope.
 */
 export function assertPlaytestJsonRpcSuccess(value: unknown): asserts value is PlaytestJsonRpcSuccess {
-    if (!isRecord(value) || !hasOnlyKeys(value, ["jsonrpc", "id", "result"])) {
-        throw new TypeError("JSON-RPC success must contain only jsonrpc, id, and result.");
-    }
-    if (value.jsonrpc !== "2.0") {
-        throw new TypeError('JSON-RPC success must carry jsonrpc === "2.0".');
-    }
-    if (!isRequestId(value.id)) {
-        throw new TypeError("JSON-RPC success id must be a bounded non-empty string.");
-    }
-    if (!("result" in value)) {
-        throw new TypeError("JSON-RPC success must include a `result` field.");
-    }
+    assertSchema(playtestJsonRpcSuccessSchema, value);
 }
 
 /**
 Validate a JSON-RPC v1 error response envelope and application disposition.
 */
 export function assertPlaytestJsonRpcError(value: unknown): asserts value is PlaytestJsonRpcError {
-    if (!isRecord(value) || !hasOnlyKeys(value, ["jsonrpc", "id", "error"])) {
-        throw new TypeError("JSON-RPC error must contain only jsonrpc, id, and error.");
-    }
-    if (value.jsonrpc !== "2.0") {
-        throw new TypeError('JSON-RPC error must carry jsonrpc === "2.0".');
-    }
-    if (value.id !== null && !isRequestId(value.id)) {
-        throw new TypeError("JSON-RPC error id must be a bounded string or null.");
-    }
-    const error = value.error;
-    if (!isRecord(error) || !hasOnlyKeys(error, ["code", "message", "data"])) {
-        throw new TypeError("JSON-RPC error envelope must contain code, message, and optional data.");
-    }
-    if (
-        typeof error.code !== "number" ||
-        !Number.isSafeInteger(error.code) ||
-        !(PLAYTESTS_ADAPTER_ERROR_CODES as readonly number[]).includes(error.code)
-    ) {
-        throw new TypeError(`JSON-RPC error code must be one of ${PLAYTESTS_ADAPTER_ERROR_CODES.join(", ")}.`);
-    }
-    if (!isNonEmptyString(error.message)) {
-        throw new TypeError("JSON-RPC error message must be a non-empty string.");
-    }
-    if (!isAppErrorCode(error.code)) {
-        return;
-    }
-    if (value.id === null) {
-        throw new TypeError("Game-adapter application errors must retain their request id.");
-    }
-    const data = error.data;
-    if (!isRecord(data) || !hasOnlyKeys(data, ["category", "retryable", "episodeDisposition"])) {
-        throw new TypeError("Application error data must declare category, retryable, and episodeDisposition.");
-    }
-    if (!isNonEmptyString(data.category) || typeof data.retryable !== "boolean") {
-        throw new TypeError("Application error category and retryable fields are invalid.");
-    }
-    if (typeof data.episodeDisposition !== "string" || !["unchanged", "aborted", "unknown"].includes(data.episodeDisposition)) {
-        throw new TypeError("Application error episodeDisposition is invalid.");
-    }
+    assertSchema(playtestJsonRpcErrorSchema, value);
 }
 
 /**
 Validate exactly one JSON-RPC v1 result or error response.
 */
 export function assertPlaytestJsonRpcResponse(value: unknown): asserts value is PlaytestJsonRpcResponse {
-    if (!isRecord(value)) {
+    if (typeof value !== "object" || value === null || Array.isArray(value)) {
         throw new TypeError("JSON-RPC response must be a plain object.");
     }
     if ("result" in value && "error" in value) {
         throw new TypeError("JSON-RPC response must not contain both result and error.");
     }
-    if ("error" in value) {
-        assertPlaytestJsonRpcError(value);
-        return;
-    }
-    assertPlaytestJsonRpcSuccess(value);
+    assertSchema("error" in value ? playtestJsonRpcErrorSchema : playtestJsonRpcSuccessSchema, value);
 }
 
-function assertUniqueStringArray(value: unknown, field: string, isValidEntry: (entry: unknown) => boolean): asserts value is readonly string[] {
-    if (!Array.isArray(value) || value.length === 0 || !value.every(isValidEntry)) {
-        throw new TypeError(`Capability advertisement ${field} must be a non-empty valid array.`);
-    }
-    if (new Set(value).size !== value.length) {
-        throw new TypeError(`Capability advertisement ${field} must not contain duplicates.`);
-    }
+function uniqueCapabilityListSchema<Entry extends z.ZodType>(field: string, entry: (invalid: string) => Entry) {
+    const invalid = `Capability advertisement ${field} must be a non-empty valid array.`;
+    return z
+        .array(entry(invalid), { error: invalid })
+        .min(1, { error: invalid })
+        .refine(hasUniqueEntries, { error: `Capability advertisement ${field} must not contain duplicates.` })
+        .readonly();
 }
 
-function assertSchemaHash(value: unknown, field: string): void {
-    if (typeof value !== "string" || !SHA256_PATTERN.test(value)) {
-        throw new TypeError(`Capability advertisement ${field} must be a SHA-256 hex digest.`);
-    }
+function schemaHashSchema(field: string) {
+    const message = `Capability advertisement ${field} must be a SHA-256 hex digest.`;
+    return z.string({ error: message }).regex(SHA256_PATTERN, { error: message });
 }
+
+function jsonSchemaObjectSchema(field: string) {
+    return plainObjectSchema(`Capability advertisement ${field} must be a JSON Schema object.`);
+}
+
+function quotaSchema(key: Exclude<keyof typeof PLAYTESTS_ADAPTER_DEFAULT_QUOTAS, "cancelGraceMs">) {
+    const maximum = PLAYTESTS_ADAPTER_DEFAULT_QUOTAS[key];
+    const message = `Capability advertisement quota ${key} must be between 1 and ${String(maximum)}.`;
+    return z.int({ error: message }).min(1, { error: message }).max(maximum, { error: message });
+}
+
+/**
+Adapter quotas are negotiated before reset and may not exceed v1 defaults.
+*/
+const playtestAdapterQuotasSchema = z
+    .strictObject(
+        {
+            maxMessageBytes: quotaSchema("maxMessageBytes"),
+            maxQueuedRequests: quotaSchema("maxQueuedRequests"),
+            ordinaryCallTimeoutMs: quotaSchema("ordinaryCallTimeoutMs"),
+            resetReplayTimeoutMs: quotaSchema("resetReplayTimeoutMs")
+        },
+        { error: "Capability advertisement quotas must match the v1 quota schema." }
+    )
+    .readonly();
+
+export type PlaytestAdapterQuotas = z.infer<typeof playtestAdapterQuotasSchema>;
+
+const DETERMINISTIC_VALUES_MESSAGE = "Capability advertisement deterministic guarantee values are invalid.";
+
+/**
+The complete, exact v1 capability advertisement returned by the first `game.capabilities` call.
+*/
+export const playtestCapabilityAdvertisementSchema = z
+    .strictObject(
+        {
+            protocolVersion: z.literal(PLAYTESTS_PROTOCOL_VERSION, { error: "Capability advertisement protocolVersion must be exactly 1." }),
+            schemaHashAlgorithm: z.literal("sha256-canonical-json-v1", {
+                error: "Capability advertisement schemaHashAlgorithm must be sha256-canonical-json-v1."
+            }),
+            engineBuild: nonEmptyStringSchema("Capability advertisement engineBuild must be non-empty."),
+            modes: uniqueCapabilityListSchema("modes", (invalid) => z.enum(PLAYTESTS_GAME_MODES, { error: invalid })),
+            scenarioIds: uniqueCapabilityListSchema("scenarioIds", nonEmptyStringSchema),
+            observationSchema: jsonSchemaObjectSchema("observationSchema"),
+            actionSchema: jsonSchemaObjectSchema("actionSchema"),
+            eventSchema: jsonSchemaObjectSchema("eventSchema"),
+            observationSchemaHash: schemaHashSchema("observationSchemaHash"),
+            actionSchemaHash: schemaHashSchema("actionSchemaHash"),
+            eventSchemaHash: schemaHashSchema("eventSchemaHash"),
+            optionalOperations: z
+                .array(z.enum(PLAYTESTS_OPTIONAL_ADAPTER_METHODS, { error: "Capability advertisement lists an unknown optional operation." }), {
+                    error: "Capability advertisement optionalOperations must be an array."
+                })
+                .refine(hasUniqueEntries, { error: "Capability advertisement optionalOperations must not contain duplicates." })
+                .readonly(),
+            quotas: playtestAdapterQuotasSchema,
+            deterministic: z
+                .strictObject(
+                    {
+                        seededRuns: z.boolean({ error: DETERMINISTIC_VALUES_MESSAGE }),
+                        rngVersion: nonEmptyStringSchema(DETERMINISTIC_VALUES_MESSAGE).nullable(),
+                        traceReplayable: z.boolean({ error: DETERMINISTIC_VALUES_MESSAGE })
+                    },
+                    { error: "Capability advertisement deterministic guarantees are invalid." }
+                )
+                .refine((guarantees) => !guarantees.seededRuns || guarantees.rngVersion !== null, {
+                    error: "Seeded deterministic runs must name the RNG version."
+                })
+                .readonly()
+        },
+        { error: "Capability advertisement must match the complete v1 schema." }
+    )
+    .readonly();
+
+export type PlaytestCapabilityAdvertisement = z.infer<typeof playtestCapabilityAdvertisementSchema>;
+
+/**
+A JSON Schema document an adapter advertises for its observations, actions or events.
+*/
+export type PlaytestJsonSchema = PlaytestCapabilityAdvertisement["observationSchema"];
 
 /**
 Validate the complete, exact v1 capability negotiation payload.
 */
 export function assertPlaytestCapabilityAdvertisement(value: unknown): asserts value is PlaytestCapabilityAdvertisement {
-    const allowedKeys = [
-        "protocolVersion",
-        "schemaHashAlgorithm",
-        "engineBuild",
-        "modes",
-        "scenarioIds",
-        "observationSchema",
-        "actionSchema",
-        "eventSchema",
-        "observationSchemaHash",
-        "actionSchemaHash",
-        "eventSchemaHash",
-        "optionalOperations",
-        "quotas",
-        "deterministic"
-    ];
-    if (!isRecord(value) || !hasOnlyKeys(value, allowedKeys)) {
-        throw new TypeError("Capability advertisement must match the complete v1 schema.");
-    }
-    if (value.protocolVersion !== PLAYTESTS_PROTOCOL_VERSION) {
-        throw new TypeError("Capability advertisement protocolVersion must be exactly 1.");
-    }
-    if (!isNonEmptyString(value.engineBuild)) {
-        throw new TypeError("Capability advertisement engineBuild must be non-empty.");
-    }
-    assertUniqueStringArray(value.modes, "modes", isPlaytestGameMode);
-    assertUniqueStringArray(value.scenarioIds, "scenarioIds", isNonEmptyString);
-    for (const schemaField of ["observationSchema", "actionSchema", "eventSchema"] as const) {
-        if (!isRecord(value[schemaField])) {
-            throw new TypeError(`Capability advertisement ${schemaField} must be a JSON Schema object.`);
-        }
-    }
-    assertSchemaHash(value.observationSchemaHash, "observationSchemaHash");
-    assertSchemaHash(value.actionSchemaHash, "actionSchemaHash");
-    assertSchemaHash(value.eventSchemaHash, "eventSchemaHash");
-    if (!Array.isArray(value.optionalOperations)) {
-        throw new TypeError("Capability advertisement optionalOperations must be an array.");
-    }
-    if (!value.optionalOperations.every(isOptionalAdapterMethod)) {
-        throw new TypeError("Capability advertisement lists an unknown optional operation.");
-    }
-    if (new Set(value.optionalOperations).size !== value.optionalOperations.length) {
-        throw new TypeError("Capability advertisement optionalOperations must not contain duplicates.");
-    }
-    if (
-        !isRecord(value.quotas) ||
-        !hasOnlyKeys(value.quotas, ["maxMessageBytes", "maxQueuedRequests", "ordinaryCallTimeoutMs", "resetReplayTimeoutMs"])
-    ) {
-        throw new TypeError("Capability advertisement quotas must match the v1 quota schema.");
-    }
-    const quotaBounds = {
-        maxMessageBytes: PLAYTESTS_ADAPTER_DEFAULT_QUOTAS.maxMessageBytes,
-        maxQueuedRequests: PLAYTESTS_ADAPTER_DEFAULT_QUOTAS.maxQueuedRequests,
-        ordinaryCallTimeoutMs: PLAYTESTS_ADAPTER_DEFAULT_QUOTAS.ordinaryCallTimeoutMs,
-        resetReplayTimeoutMs: PLAYTESTS_ADAPTER_DEFAULT_QUOTAS.resetReplayTimeoutMs
-    } as const;
-    for (const [key, maximum] of Object.entries(quotaBounds)) {
-        const quota = value.quotas[key];
-        if (!isNonNegativeInteger(quota) || quota < 1 || quota > maximum) {
-            throw new TypeError(`Capability advertisement quota ${key} must be between 1 and ${String(maximum)}.`);
-        }
-    }
-    if (!isRecord(value.deterministic) || !hasOnlyKeys(value.deterministic, ["seededRuns", "rngVersion", "traceReplayable"])) {
-        throw new TypeError("Capability advertisement deterministic guarantees are invalid.");
-    }
-    if (
-        typeof value.deterministic.seededRuns !== "boolean" ||
-        typeof value.deterministic.traceReplayable !== "boolean" ||
-        (value.deterministic.rngVersion !== null && !isNonEmptyString(value.deterministic.rngVersion))
-    ) {
-        throw new TypeError("Capability advertisement deterministic guarantee values are invalid.");
-    }
-    if (value.deterministic.seededRuns && value.deterministic.rngVersion === null) {
-        throw new TypeError("Seeded deterministic runs must name the RNG version.");
-    }
+    assertSchema(playtestCapabilityAdvertisementSchema, value);
 }
+
+/**
+A single structured evidence locator: the only way a review, finding or
+comparison can refer to evidence. The schema rejects any locator whose
+`kind` is outside the closed vocabulary, whose `id` is empty, or whose
+numeric sub-fields are not non-negative integers; this is the first line of
+defence against nonexistent/irrelevant locators becoming "verified".
+Episode and event locators carry the optional sub-range fields.
+*/
+export const playtestEvidenceLocatorSchema = z
+    .object(
+        {
+            kind: z.enum(PLAYTESTS_LOCATOR_KINDS, {
+                error: (issue) => `Evidence locator kind must be one of ${PLAYTESTS_LOCATOR_KINDS.join(", ")}; received ${String(issue.input)}.`
+            }),
+            id: nonEmptyStringSchema("Evidence locator id must be a non-empty string."),
+            step: nonNegativeIntegerSchema("Evidence locator step must be a non-negative integer.").exactOptional(),
+            revision: nonNegativeIntegerSchema("Evidence locator revision must be a non-negative integer.").exactOptional(),
+            frameIndex: nonNegativeIntegerSchema("Evidence locator frameIndex must be a non-negative integer.").exactOptional(),
+            phaseId: nonEmptyStringSchema("Evidence locator phaseId must be a non-empty string when present.").exactOptional()
+        },
+        { error: "Evidence locator must be a plain object." }
+    )
+    .readonly();
+
+export type PlaytestEvidenceLocator = z.infer<typeof playtestEvidenceLocatorSchema>;
 
 /**
 Validate a structured evidence locator.
-
-Locators are the only way a review, finding or comparison can refer to
-evidence. The validator rejects any locator whose `kind` is outside the
-closed vocabulary, whose `id` is empty, or whose numeric sub-fields are
-not finite integers; this is the first line of defence against
-nonexistent/irrelevant locators becoming "verified".
 */
 export function assertPlaytestEvidenceLocator(value: unknown): asserts value is PlaytestEvidenceLocator {
-    if (!isRecord(value)) {
-        throw new TypeError("Evidence locator must be a plain object.");
-    }
-    if (!isPlaytestLocatorKind(value.kind)) {
-        throw new TypeError(`Evidence locator kind must be one of ${PLAYTESTS_LOCATOR_KINDS.join(", ")}; received ${String(value.kind)}.`);
-    }
-    if (!isNonEmptyString(value.id)) {
-        throw new TypeError("Evidence locator id must be a non-empty string.");
-    }
-    if (value.step !== undefined && !isNonNegativeInteger(value.step)) {
-        throw new TypeError("Evidence locator step must be a non-negative integer.");
-    }
-    if (value.revision !== undefined && !isNonNegativeInteger(value.revision)) {
-        throw new TypeError("Evidence locator revision must be a non-negative integer.");
-    }
-    if (value.frameIndex !== undefined && !isNonNegativeInteger(value.frameIndex)) {
-        throw new TypeError("Evidence locator frameIndex must be a non-negative integer.");
-    }
-    if (value.phaseId !== undefined && !isNonEmptyString(value.phaseId)) {
-        throw new TypeError("Evidence locator phaseId must be a non-empty string when present.");
-    }
+    assertSchema(playtestEvidenceLocatorSchema, value);
 }
-
-/**
-Stable schema version for diagnostic output.
-*/
 
 /**
 Normalise a candidate native miniPXI Likert value. Returns the value when
@@ -380,4 +388,7 @@ export function normaliseMiniPxiEnjValue(value: unknown): {
     return { value, missingReason: null };
 }
 
+/**
+Stable schema version for diagnostic output.
+*/
 export { PLAYTESTS_SCHEMA_VERSION as PLAYTESTS_CURRENT_PROTOCOL_VERSION } from "./types.ts";

@@ -17,6 +17,7 @@ its own files and is consumed through `./index.ts`.
 import type { AgentRole } from "../agents/types.ts";
 import type { WorkspaceVisualPlaytestLimits } from "../workspaces/visual-playtesting.ts";
 import type { PlaytestFindingIdentity } from "./finding-identity.ts";
+import type { PlaytestEvidenceLocator } from "./protocol.ts";
 import type { PlaytestArtifactReference, PlaytestCheckpointDigest } from "./protocol-types.ts";
 import type { PlaytestVisualPolicyId } from "./visual-decision.ts";
 
@@ -500,21 +501,6 @@ export interface PlaytestProvenance {
     readonly measurementVersion: string;
     readonly instrumentVersion?: string;
     readonly generatedAt: string;
-}
-
-/**
-A single evidence locator; the only way a finding/review can point at data.
-*/
-export interface PlaytestEvidenceLocator {
-    readonly kind: PlaytestLocatorKind;
-    readonly id: string;
-    /**
-  Optional sub-range; episode and event locators include these.
-  */
-    readonly step?: number;
-    readonly revision?: number;
-    readonly frameIndex?: number;
-    readonly phaseId?: string;
 }
 
 /**
@@ -1106,91 +1092,6 @@ export interface PlaytestFinding {
     readonly issueRefs: readonly string[];
     readonly lastVerifiedBuild: string | null;
     readonly nextReviewAt: string | null;
-}
-
-/**
-JSON-RPC v1 request envelope; protocol request IDs are unique strings.
-*/
-export interface PlaytestJsonRpcRequest {
-    readonly jsonrpc: "2.0";
-    readonly id: string;
-    readonly method: PlaytestAdapterMethod;
-    readonly params: Readonly<Record<string, unknown>>;
-}
-
-/**
-JSON-RPC notification; no `id` means no response may be emitted.
-*/
-export interface PlaytestJsonRpcNotification {
-    readonly jsonrpc: "2.0";
-    readonly method: PlaytestAdapterNotification;
-    readonly params: Readonly<Record<string, unknown>>;
-}
-
-/**
-JSON-RPC v1 success response envelope.
-*/
-export interface PlaytestJsonRpcSuccess {
-    readonly jsonrpc: "2.0";
-    readonly id: string;
-    readonly result: unknown;
-}
-
-export interface PlaytestAdapterErrorData {
-    readonly category: string;
-    readonly retryable: boolean;
-    readonly episodeDisposition: "unchanged" | "aborted" | "unknown";
-}
-
-/**
-JSON-RPC v1 error response envelope.
-*/
-export interface PlaytestJsonRpcError {
-    readonly jsonrpc: "2.0";
-    readonly id: string | null;
-    readonly error: {
-        readonly code: PlaytestAdapterErrorCode;
-        readonly message: string;
-        readonly data?: PlaytestAdapterErrorData;
-    };
-}
-
-export type PlaytestJsonRpcResponse = PlaytestJsonRpcSuccess | PlaytestJsonRpcError;
-
-/**
-Adapter quotas are negotiated before reset and may not exceed v1 defaults.
-*/
-export interface PlaytestAdapterQuotas {
-    readonly maxMessageBytes: number;
-    readonly maxQueuedRequests: number;
-    readonly ordinaryCallTimeoutMs: number;
-    readonly resetReplayTimeoutMs: number;
-}
-
-/**
-Capability advertisement returned by the first `game.capabilities` call.
-*/
-export type PlaytestJsonSchema = Readonly<Record<string, unknown>>;
-
-export interface PlaytestCapabilityAdvertisement {
-    readonly protocolVersion: typeof PLAYTESTS_PROTOCOL_VERSION;
-    readonly schemaHashAlgorithm: "sha256-canonical-json-v1";
-    readonly engineBuild: string;
-    readonly modes: readonly PlaytestGameMode[];
-    readonly scenarioIds: readonly string[];
-    readonly observationSchema: PlaytestJsonSchema;
-    readonly actionSchema: PlaytestJsonSchema;
-    readonly eventSchema: PlaytestJsonSchema;
-    readonly observationSchemaHash: string;
-    readonly actionSchemaHash: string;
-    readonly eventSchemaHash: string;
-    readonly optionalOperations: readonly (typeof PLAYTESTS_OPTIONAL_ADAPTER_METHODS)[number][];
-    readonly quotas: PlaytestAdapterQuotas;
-    readonly deterministic: {
-        readonly seededRuns: boolean;
-        readonly rngVersion: string | null;
-        readonly traceReplayable: boolean;
-    };
 }
 
 /**

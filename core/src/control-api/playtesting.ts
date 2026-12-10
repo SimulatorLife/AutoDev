@@ -25,10 +25,10 @@ import { assertPlaytestDiscoverySessionReview } from "../playtesting/discovery-e
 import { assertPlaytestExecutionProvenance } from "../playtesting/execution-provenance.ts";
 import type { PlaytestHumanPreferenceCounts, PlaytestPreferenceSensitivityDecision } from "../playtesting/human-preference.ts";
 import { assertPlaytestNumericResults } from "../playtesting/metric-evaluation.ts";
+import { playtestEvidenceLocatorSchema } from "../playtesting/protocol.ts";
 import type { PlaytestArtifactReference, PlaytestJsonValue } from "../playtesting/protocol-types.ts";
 import {
     type PlaytestComparison,
-    type PlaytestEvidenceLocator,
     type PlaytestFinding,
     type PlaytestNumericInterval,
     PLAYTESTS_BATCH_SCHEMA,
@@ -688,7 +688,7 @@ export const controlApiPlaytestingReviewSchema = z
         summary: z.string(),
         hypotheses: z.array(controlApiPlaytestingReviewClaimSchema).readonly(),
         findings: z.array(controlApiPlaytestingReviewFindingSchema).readonly(),
-        evidenceRefs: z.array(z.custom<PlaytestEvidenceLocator>(isRecord)).readonly()
+        evidenceRefs: z.array(playtestEvidenceLocatorSchema).readonly()
     })
     .readonly();
 
