@@ -11,9 +11,8 @@ import {
     isProviderRequestModel
 } from "@simulatorlife/autodev-runtime/shared/provider-model-ids";
 
-const ROUTING_CONFIG: RoutingConfig = validateRoutingConfig(
-    parseJsoncObject(readFileSync(new URL("../config/providers.jsonc", import.meta.url), "utf8"), "config/providers.jsonc")
-);
+const ROUTING_CONFIG_SOURCE = readFileSync(new URL("../config/providers.jsonc", import.meta.url), "utf8");
+const ROUTING_CONFIG: RoutingConfig = validateRoutingConfig(parseJsoncObject(ROUTING_CONFIG_SOURCE, "config/providers.jsonc"));
 
 const AGY_CLAUDE_IDS = [
     "claude-opus-5-5-low",
