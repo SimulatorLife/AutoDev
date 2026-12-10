@@ -19,6 +19,7 @@ import {
     compareStrings,
     type DelegatedTaskEvidence,
     formatClientSurface,
+    isNativeToolCallInFlight,
     type NativeObservedTurn,
     type SessionDelegatedTaskEvidence,
     type SessionDiagnosticsReport,
@@ -32,8 +33,11 @@ import {
     TOOL_FAILURE_CATEGORIES,
     type ToolFailureCategory,
     type UsageCustomRange,
+    type UsageSessionBreakdown,
     type UsageSessionEvidence,
-    type UsageSessionSpanSummary
+    type UsageSessionSkillReadRow,
+    type UsageSessionSpanSummary,
+    type UsageSessionToolCallRow
 } from "@simulatorlife/autodev-core";
 import { type ColumnDef } from "@tanstack/react-table";
 import React from "react";
@@ -297,6 +301,13 @@ function tokens(value: number | null): string {
     return value === null ? NOT_OBSERVED_LABEL : TOKEN_FORMATTER.format(value);
 }
 
+/**
+A part of a whole, as a whole-number percentage.
+*/
+function percentOf(part: number, whole: number): string {
+    return `${Math.round((part / whole) * 100)}%`;
+}
+
 function percent(value: number | null): string {
     return value === null ? NOT_OBSERVED_LABEL : `${value}%`;
 }
@@ -360,10 +371,49 @@ function scopedSessionPin(report: SessionDiagnosticsReport): AcpPinRecord | unde
     return report.acpPins?.find((pin) => pin.sessionId === id || pin.acpSessionId === id);
 }
 
-function renderContextHeader(report: SessionDiagnosticsReport): React.JSX.Element {
+const NOT_APPLICABLE_LABEL = "Not applicable";
+
+/**
+A lifecycle instant in the header, or the nearest one the source did observe,
+labelled as what it is.
+
+A ChatGPT conversation reports no start or end of its own: the gateway sees
+only its tool calls. Its first and last observed activity are real
+observations, so they are shown -- named as observations, never as a start
+or an end the host did not report.
+*/
+function lifecycleInstant(
+    label: string,
+    value: string | undefined,
+    fallback: { readonly value: string | null | undefined; readonly note: string }
+): React.ReactNode {
+    if (value !== undefined || !fallback.value) return React.createElement(InstantDisplay, { value, label });
+    return React.createElement(
+        "span",
+        { className: "flex flex-col gap-0.5" },
+        React.createElement(InstantDisplay, { value: fallback.value, label: fallback.note }),
+        React.createElement("span", { className: MUTED_META_CLASS }, fallback.note)
+    );
+}
+
+/**
+What is running in the session now, from the evidence each kind of session
+has: an open rollout turn, or a native session's last observed event.
+*/
+function liveState(report: SessionDiagnosticsReport, rootId: string | undefined, now: number): string {
+    const native = report.nativeSession;
+    if (!native) return report.live?.openThreads.some((thread) => thread.id === rootId) === true ? "Open turn" : "Not running";
+    if (native.endedAt) return "End observed";
+    if (isNativeToolCallInFlight(native.lastEvent, native.lastObservedAt, now)) return "Tool call in flight";
+    if (native.lastEvent === "tool_start" || native.lastEvent === "tool_stop") return "No tool call in flight";
+    return NOT_OBSERVED_LABEL;
+}
+
+function renderContextHeader(report: SessionDiagnosticsReport, now: number): React.JSX.Element {
     const pin = scopedSessionPin(report);
     const native = report.nativeSession;
     const root = report.threads.find((thread) => thread.parentId === null);
+    const live = liveState(report, root?.id, now);
     const workspace = root?.cwd ?? native?.workspace ?? null;
     const started = native
         ? (native.startedAt ?? undefined)
@@ -378,29 +428,35 @@ function renderContextHeader(report: SessionDiagnosticsReport): React.JSX.Elemen
               .filter((value): value is string => typeof value === "string")
               .sort(compareStrings)
               .at(-1);
-    const openThread = report.live?.openThreads.some((thread) => thread.id === root?.id);
+    // A native host has no rollout threads and, for ChatGPT, no CLI: those
+    // fields do not apply rather than being unobserved.
+    const isNativeWithoutThreads = native !== undefined && report.threads.length === 0;
+    const isHostWithoutCli = report.clientSurface === "chatgpt";
     return React.createElement(
         DetailGrid,
         { columns: 3 },
         React.createElement(DetailValue, { label: "Session" }, report.rootSessionId ?? report.requestedId),
         React.createElement(DetailValue, { label: "Workspace" }, workspace ?? NOT_OBSERVED_LABEL),
-        React.createElement(DetailValue, { label: "Threads" }, native ? NOT_OBSERVED_LABEL : String(report.aggregates.threadCount)),
-        React.createElement(DetailValue, { label: "Started" }, React.createElement(InstantDisplay, { value: started, label: "Started" })),
-        React.createElement(DetailValue, { label: "Ended" }, React.createElement(InstantDisplay, { value: ended, label: "Ended" })),
-        React.createElement(DetailValue, { label: "CLI version" }, root?.cliVersion ?? NOT_OBSERVED_LABEL),
-        React.createElement(DetailValue, { label: "Client" }, formatClientSurface(report.clientSurface)),
+        React.createElement(DetailValue, { label: "Threads" }, isNativeWithoutThreads ? NOT_APPLICABLE_LABEL : String(report.aggregates.threadCount)),
         React.createElement(
             DetailValue,
-            { label: "Live" },
-            React.createElement(
-                Tag,
-                native
-                    ? {
-                          children: native.endedAt ? "End observed" : NOT_OBSERVED_LABEL
-                      }
-                    : { children: openThread === true ? "Open turn" : "Not running" }
-            )
+            { label: "Started" },
+            lifecycleInstant("Started", started, { value: native?.firstObservedAt, note: "First observed activity" })
         ),
+        React.createElement(
+            DetailValue,
+            { label: "Ended" },
+            native && !native.endedAt
+                ? lifecycleInstant("Ended", undefined, { value: native.lastObservedAt, note: "Last observed activity; no end reported" })
+                : React.createElement(InstantDisplay, { value: ended, label: "Ended" })
+        ),
+        React.createElement(
+            DetailValue,
+            { label: "CLI version" },
+            root?.cliVersion ?? (isHostWithoutCli ? NOT_APPLICABLE_LABEL : NOT_OBSERVED_LABEL)
+        ),
+        React.createElement(DetailValue, { label: "Client" }, formatClientSurface(report.clientSurface)),
+        React.createElement(DetailValue, { label: "Live" }, React.createElement(Tag, { children: live })),
         ...(pin
             ? [
                   React.createElement(DetailValue, { key: "pin-session", label: "Worker session" }, pin.sessionId),
@@ -469,7 +525,9 @@ function renderTaskScopePanel(task: DelegatedTaskEvidence, state: SessionDiagnos
             React.createElement(DetailValue, { label: "Role" }, task.role),
             React.createElement(DetailValue, { label: "Agent" }, task.agent),
             React.createElement(DetailValue, { label: "Workspace" }, task.workspace ?? NOT_OBSERVED_LABEL),
-            React.createElement(DetailValue, { label: "Group" }, task.groupId ?? NOT_OBSERVED_LABEL),
+            // The coordinator's task record names a group only for a batch
+            // delegation; a single delegated task records no group.
+            React.createElement(DetailValue, { label: "Group" }, task.groupId ?? "None (single task)"),
             React.createElement(DetailValue, { label: "Goal" }, goalValue),
             React.createElement(DetailValue, { label: "Parent session" }, parentValue),
             React.createElement(DetailValue, { label: "Worker session" }, workerValue),
@@ -759,58 +817,186 @@ function renderNativeSummaryGrid(native: NonNullable<SessionDiagnosticsReport["n
     );
 }
 
-function renderDirectMcpActivityPanel(spans: UsageSessionEvidence | null, spansFailure: SessionDiagnosticsFailure | null): React.JSX.Element | null {
+const MCP_ACTIVITY_TITLE = "MCP tool activity";
+
+function sumOf<Row>(rows: readonly Row[], read: (row: Row) => number): number {
+    let total = 0;
+    for (const row of rows) total += read(row);
+    return total;
+}
+
+/**
+The value of a count read from a session-wide breakdown.
+
+A breakdown the source did not answer is unobserved, never zero; a truncated
+one is a lower bound and says so.
+*/
+function breakdownCount<Row>(breakdown: UsageSessionBreakdown<Row>, read: (rows: readonly Row[]) => number): string {
+    if (breakdown.status === "unavailable") return NOT_OBSERVED_LABEL;
+    const value = count(read(breakdown.rows));
+    return breakdown.partial ? `≥ ${value}` : value;
+}
+
+function mcpServerLabel(server: string | null): string {
+    return server ?? "Unattributed server";
+}
+
+function toolCallColumns(): readonly ColumnDef<DataTableFeatures, UsageSessionToolCallRow, unknown>[] {
+    return [
+        {
+            id: "server",
+            header: "MCP server",
+            cell: ({ row: { original: row } }) => mcpServerLabel(row.server),
+            meta: { weight: 160, align: "tokens" }
+        },
+        {
+            id: "tool",
+            header: "Tool",
+            cell: ({ row: { original: row } }) => row.tool,
+            meta: { weight: 240, align: "tokens" }
+        },
+        {
+            id: "calls",
+            header: "Calls",
+            cell: ({ row: { original: row } }) => count(row.calls),
+            meta: { weight: 90, align: "tokens" }
+        },
+        {
+            id: "errors",
+            header: "Errors",
+            cell: ({ row: { original: row } }) => count(row.errors),
+            meta: { weight: 90, align: "tokens" }
+        }
+    ];
+}
+
+function skillReadColumns(): readonly ColumnDef<DataTableFeatures, UsageSessionSkillReadRow, unknown>[] {
+    return [
+        {
+            id: "skill",
+            header: "Skill",
+            cell: ({ row: { original: row } }) => row.skill,
+            meta: { weight: 260, align: "tokens" }
+        },
+        {
+            id: "reads",
+            header: "SKILL.md reads",
+            cell: ({ row: { original: row } }) => count(row.reads),
+            meta: { weight: 120, align: "tokens" }
+        },
+        {
+            id: "errors",
+            header: "Failed reads",
+            cell: ({ row: { original: row } }) => count(row.errors),
+            meta: { weight: 110, align: "tokens" }
+        }
+    ];
+}
+
+/**
+The MCP tool calls and skill reads of the scoped session.
+
+Both are session-wide breakdowns the telemetry store answers over every
+matching span, so the counts are the session's, not the loaded span page's:
+a page of model spans can no longer read as a session with zero tools. A
+task's breakdowns are its worker session's, and the panel says so, because a
+reused worker session also carries its other tasks' calls.
+*/
+function renderMcpActivityPanel(
+    spans: UsageSessionEvidence | null,
+    spansFailure: SessionDiagnosticsFailure | null,
+    scope: UsageDetailScope
+): React.JSX.Element | null {
     if (spansFailure !== null) {
-        return panel(
-            "Direct AutoDev MCP activity",
-            React.createElement("p", { className: CALLOUT_WARNING_CLASS, role: "status" }, spansFailure.message)
-        );
+        return panel(MCP_ACTIVITY_TITLE, React.createElement("p", { className: CALLOUT_WARNING_CLASS, role: "status" }, spansFailure.message));
     }
     if (spans === null) return null;
-    const mcpSpans = spans.spans.filter((span) => span.operationName === "execute_tool");
-    if (mcpSpans.length === 0 && (spans.total ?? 0) === 0) {
-        return panel(
-            "Direct AutoDev MCP activity",
-            React.createElement("p", { className: MUTED_BODY_CLASS }, "No direct MCP tool call was recorded in the selected date range.")
-        );
+    const { toolCalls, skillReads } = spans;
+    const toolRows = toolCalls.status === "observed" ? toolCalls.rows : [];
+    const skillRows = skillReads.status === "observed" ? skillReads.rows : [];
+    const failedSkillReads = sumOf(skillRows, (row) => row.errors);
+    const callsByServer: Record<string, number> = {};
+    for (const row of toolRows) {
+        const server = mcpServerLabel(row.server);
+        callsByServer[server] = (callsByServer[server] ?? 0) + row.calls;
     }
-    const countsByTool: Record<string, number> = {};
-    let errorCount = 0;
-    for (const span of mcpSpans) {
-        const name = span.toolName ?? span.operationName;
-        countsByTool[name] = (countsByTool[name] ?? 0) + 1;
-        if (span.statusCode === "ERROR") errorCount += 1;
-    }
-    const totalCalls = spans.total ?? mcpSpans.length;
-    const isSampled = spans.partial || spans.hasMore || mcpSpans.length < totalCalls;
-    const topTools = chartData(countsByTool).slice(0, 10);
-    const callsCard = React.createElement(StatCard, {
-        title: "MCP tool calls",
-        value: count(totalCalls),
-        subtitle: isSampled ? `Top tools from ${count(mcpSpans.length)} loaded span(s)` : "In selected date range"
-    });
-    const errorsCard = React.createElement(StatCard, {
-        title: "MCP call errors",
-        value: count(errorCount),
-        subtitle: isSampled ? "In loaded span page" : "Failed or denied calls"
-    });
-    const distinctCard = React.createElement(StatCard, {
-        title: "Distinct tools",
-        value: count(Object.keys(countsByTool).length),
-        subtitle: "Observed MCP tools"
-    });
-    const statsGrid = React.createElement(StatGrid, { columns: 3 }, callsCard, errorsCard, distinctCard);
-    const toolsChart =
-        topTools.length > 0
+    const serverCount = Object.keys(callsByServer).length;
+    const totalCalls = sumOf(toolRows, (row) => row.calls);
+    const totalErrors = sumOf(toolRows, (row) => row.errors);
+    const isToolsObserved = toolCalls.status === "observed";
+    const statsGrid = React.createElement(
+        StatGrid,
+        { columns: 4 },
+        React.createElement(StatCard, {
+            title: "MCP tool calls",
+            value: breakdownCount(toolCalls, (rows) => sumOf(rows, (row) => row.calls)),
+            subtitle: isToolsObserved
+                ? toolCalls.partial
+                    ? "Lower bound: the breakdown was truncated"
+                    : "Every call in the selected date range"
+                : "The tool-call breakdown was not answered"
+        }),
+        React.createElement(StatCard, {
+            title: "MCP call errors",
+            value: breakdownCount(toolCalls, (rows) => sumOf(rows, (row) => row.errors)),
+            subtitle:
+                isToolsObserved && totalCalls > 0 ? `${percentOf(totalErrors, totalCalls)} of calls failed or were denied` : "Failed or denied calls"
+        }),
+        React.createElement(StatCard, {
+            title: "Distinct tools",
+            value: breakdownCount(toolCalls, (rows) => rows.length),
+            subtitle: isToolsObserved ? `Across ${count(serverCount)} MCP server(s)` : NOT_OBSERVED_LABEL
+        }),
+        React.createElement(StatCard, {
+            title: "Skill reads",
+            value: breakdownCount(skillReads, (rows) => sumOf(rows, (row) => row.reads)),
+            subtitle:
+                skillReads.status === "observed"
+                    ? `${count(skillRows.length)} distinct skill(s), ${count(failedSkillReads)} failed read(s)`
+                    : "The skill-read breakdown was not answered"
+        })
+    );
+    const serverChart =
+        serverCount > 0
             ? React.createElement(BarChart, {
-                  data: topTools,
-                  label: "Direct MCP tools",
-                  notObservedMessage: "No direct MCP tool call was observed.",
-                  emptyMessage: "No direct MCP tool call was observed.",
+                  data: chartData(callsByServer),
+                  label: "MCP tool calls by server",
+                  notObservedMessage: "No MCP tool call was observed.",
+                  emptyMessage: "No MCP tool call was observed.",
                   barClass: CHART_PALETTE.series3.bar
               })
             : null;
-    return panel("Direct AutoDev MCP activity", React.createElement("div", { className: PANEL_CONTENT_STACK_CLASS }, statsGrid, toolsChart));
+    const toolTable = isToolsObserved
+        ? React.createElement<DataTableProperties<UsageSessionToolCallRow>>(DataTable, {
+              data: toolRows,
+              columns: toolCallColumns(),
+              keyExtractor: (row) => `${row.server ?? ""}\0${row.tool}`,
+              emptyMessage: "No MCP tool call was recorded for this session in the selected date range.",
+              label: "MCP tool calls by tool"
+          })
+        : null;
+    const skillTable =
+        skillReads.status === "observed"
+            ? React.createElement<DataTableProperties<UsageSessionSkillReadRow>>(DataTable, {
+                  data: skillRows,
+                  columns: skillReadColumns(),
+                  keyExtractor: (row) => row.skill,
+                  emptyMessage: "No skill read was recorded for this session in the selected date range.",
+                  label: "Skill reads"
+              })
+            : null;
+    const scopeNote =
+        scope.kind === "task"
+            ? React.createElement(
+                  "p",
+                  { className: MUTED_META_CLASS },
+                  `Counted across worker session ${scope.sessionId}: a reused worker session also carries its other tasks' calls.`
+              )
+            : null;
+    return panel(
+        MCP_ACTIVITY_TITLE,
+        React.createElement("div", { className: PANEL_CONTENT_STACK_CLASS }, statsGrid, scopeNote, serverChart, toolTable, skillTable)
+    );
 }
 
 function renderChildUsagePanel(childUsage: SessionChildUsageSummary | null | undefined): React.JSX.Element | null {
@@ -891,7 +1077,7 @@ function renderOverview(
                   React.createElement(
                       "p",
                       { className: MUTED_BODY_CLASS },
-                      "Native session transcript, host model usage and turn completion are not observed. Direct AutoDev MCP calls and linked delegated child sessions are reported separately below."
+                      "Native session transcript, host model usage and turn completion are not observed. The session's MCP tool calls and linked delegated child sessions are reported separately below."
                   )
               )
           )
@@ -1111,7 +1297,7 @@ function renderOverview(
             "div",
             { className: PAGE_SECTION_STACK_CLASS },
             nativeSessionPanel,
-            report.nativeSession ? renderDirectMcpActivityPanel(spans, spansFailure) : null,
+            renderMcpActivityPanel(spans, spansFailure, state.scope),
             renderChildUsagePanel(childUsage),
             delegatedTasksPanel,
             peerRequestsPanel,
@@ -2276,6 +2462,9 @@ export function SessionDiagnosticsView({
     spanHrefFor,
     task
 }: SessionDiagnosticsViewProperties): React.JSX.Element {
+    // The page is rendered per request, so its live state is read against the
+    // instant it is rendered.
+    const renderedAt = Date.now();
     const body = ((): React.JSX.Element => {
         if (diagnosticsFailure !== null) {
             return React.createElement("p", { className: CALLOUT_ERROR_CLASS, role: "status" }, diagnosticsFailure.message);
@@ -2350,7 +2539,7 @@ export function SessionDiagnosticsView({
         task === null || task === undefined ? null : renderTaskScopePanel(task, state),
         report === null
             ? React.createElement("div")
-            : React.createElement("div", { className: PANEL_CONTENT_STACK_CLASS }, renderContextHeader(report), ...renderAlerts(report)),
+            : React.createElement("div", { className: PANEL_CONTENT_STACK_CLASS }, renderContextHeader(report, renderedAt), ...renderAlerts(report)),
         React.createElement(TabNav, {
             navLabel: "Session diagnostics",
             basePath: "/usage",

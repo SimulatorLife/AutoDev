@@ -3673,7 +3673,6 @@ test("Skills fetcher validates the v2 catalog contract and rejects stale respons
                 scope: "user",
                 scopeLocation: "/home/operator/.agents/skills/audit",
                 workspace: null,
-                observedExposure: null,
                 observedUse: null,
                 observedError: null
             }
@@ -3925,10 +3924,14 @@ test("Usage role and provider breakdowns use distinct semantic chart series", ()
     assert.ok(markup.includes(">5</span>"));
 });
 
-test("UsageView with no metrics renders explicit 'Not observed' values", () => {
+test("UsageView before its telemetry read returns reads as loading, not as unobserved", () => {
     const markup = renderToStaticMarkup(React.createElement(UsageView, {}));
-    assert.match(markup, /Not observed/);
     assert.match(markup, /data-usage-observed="false"/);
+    // No read has returned yet, so nothing is claimed unobserved: the filters
+    // say their options are still loading.
+    assert.equal((markup.match(/data-filter-options-observed="pending"/g) ?? []).length, 5);
+    assert.doesNotMatch(markup, /data-filter-options-observed="false"/);
+    assert.match(markup, /telemetry read is still loading/);
     // Filters must NOT seed hardcoded providers/workspaces/models/roles.
     assert.equal(markup.includes("SimulatorLife/AutoDev"), false, "UsageView must not seed workspaces with fixture values");
     assert.equal(markup.includes("gpt-5.6-terra"), false, "UsageView must not seed models with fixture values");
@@ -4522,9 +4525,11 @@ test("McpsView reports the runtime's connection per server rather than for the p
     assert.match(markup, /data-mcp-connection-observed="true"/);
     assert.match(markup, /data-mcp-runtime-health="ready"/);
     assert.match(markup, /Runtime health: ready/);
-    // The server it has never seen stays unobserved, and the two claims are not
+    // The server a live gateway ledger does not list has not been called (and
+    // so not connected) since the gateway started; the two claims are not
     // merged into one for the page.
     assert.match(markup, /data-mcp-connection-observed="false"/);
+    assert.match(markup, /Not called since gateway start/);
     assert.equal(markup.includes("Connected"), false);
 });
 
@@ -4551,6 +4556,8 @@ test("McpsView reports an unavailable observation read as unavailable, not as an
     assert.match(markup, /Observed Servers/);
     assert.match(markup, /Runtime observation unavailable/);
     assert.match(markup, /data-mcp-connection-observed="false"/);
+    // Without a ledger, nothing can be said about the server's connection.
+    assert.doesNotMatch(markup, /Not called since gateway start/);
 });
 
 test("McpsView reports an observation of nothing as nothing, not as an unavailable read", () => {
@@ -11176,7 +11183,6 @@ test("View adapters translate Control API responses without inventing data", () 
                 scope: null,
                 scopeLocation: null,
                 workspace: null,
-                observedExposure: 3,
                 observedUse: 1,
                 observedError: 0
             },
@@ -11188,7 +11194,6 @@ test("View adapters translate Control API responses without inventing data", () 
                 scope: "repo",
                 scopeLocation: "/repo/.agents/skills/audit",
                 workspace: "SimulatorLife/AutoDev",
-                observedExposure: null,
                 observedUse: null,
                 observedError: null
             }
@@ -13040,7 +13045,10 @@ test("ProviderDetailView offers the Agent CLI choice only for a model-API provid
     assert.match(markup, /<option value="mcode">MiniMax Code<\/option>/u);
     assert.match(markup, /Turns run in MiniMax Code over openai-chat\./u);
 
-    const uninstalled = render({ ...lattice, modelApi: { ...lattice.modelApi, chosenHost: "mcode", hosts: [{ id: "mcode", label: "MiniMax Code", installed: false }] } });
+    const uninstalled = render({
+        ...lattice,
+        modelApi: { ...lattice.modelApi, chosenHost: "mcode", hosts: [{ id: "mcode", label: "MiniMax Code", installed: false }] }
+    });
     assert.match(uninstalled, /<option value="mcode" selected="">MiniMax Code \(not installed\)<\/option>/u);
     assert.match(uninstalled, /MiniMax Code is not installed; this provider cannot run agents until it is\./u);
 });
@@ -14769,6 +14777,11 @@ test("a catalog row missing the fields its view reads fails closed instead of th
     assert.match(evaluationsMarkup, /data-evaluation-pass-rate-observed="false"/);
     assert.match(evaluationsMarkup, /Not observed/);
     assert.doesNotMatch(evaluationsMarkup, /Pass Rate<\/span>[\s\S]{0,200}?>100%/, "an unobserved verdict must not be reported as a percentage");
+});
+
+test("Evaluations Pass Rate over an empty history is a measured empty, not an unobserved rate", () => {
+    const markup = renderEvaluations({ evaluations: [] });
+    assert.match(markup, /Pass Rate<\/dt>[\s\S]{0,200}?>No results</);
 });
 
 test("BarChart keeps unobserved, empty and observed data three distinct things", () => {

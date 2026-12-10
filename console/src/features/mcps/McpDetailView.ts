@@ -22,7 +22,9 @@ import { MONO_META_CLASS, MUTED_BODY_CLASS, MUTED_META_CLASS } from "../../compo
 import { McpAppliedConfig } from "./applied-config.ts";
 import { McpDeclarationEditor } from "./declaration-editor.ts";
 import {
+    isMcpGatewayLedgerLive,
     McpConnectionBadge,
+    mcpDefaultState,
     McpObservedTools,
     McpPendingActivity,
     McpPendingCalls,
@@ -220,11 +222,8 @@ export interface McpDetailViewProperties {
     readonly activeTab?: string | undefined;
 }
 
-function DesiredState({ enabled }: { readonly enabled: boolean | null }): React.JSX.Element {
-    return React.createElement(StatusBadge, {
-        status: enabled === null ? NOT_OBSERVED_STATUS : CONFIGURED_STATUS,
-        label: enabled === null ? NOT_OBSERVED_LABEL : enabled ? "Enabled by default" : "Disabled by default"
-    });
+function DesiredState({ server }: { readonly server: McpServerResource }): React.JSX.Element {
+    return React.createElement(StatusBadge, mcpDefaultState(server, "Enabled by default", "Disabled by default"));
 }
 
 /**
@@ -536,6 +535,7 @@ export function McpDetailView({
     // never seen has no observation, and the page says so rather than showing an
     // empty verdict.
     const observation = runtime?.servers.find((entry) => entry.name === server.name) ?? null;
+    const isLedgerLive = isMcpGatewayLedgerLive(runtime);
     const isObservationAvailable = runtime?.observedServers != null;
 
     const targetOverrides =
@@ -602,14 +602,14 @@ export function McpDetailView({
                 "div",
                 { className: NESTED_PANEL_CLASS },
                 React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Desired state"),
-                React.createElement(DesiredState, { enabled: server.enabled }),
+                React.createElement(DesiredState, { server }),
                 React.createElement("p", { className: `mt-2 ${MUTED_META_CLASS}` }, transportLabel)
             ),
             React.createElement(
                 "div",
                 { className: NESTED_PANEL_CLASS },
                 React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Runtime connection"),
-                React.createElement(McpConnectionBadge, { evidence: observation }),
+                React.createElement(McpConnectionBadge, { evidence: observation, isLedgerLive }),
                 pendingCallsLine,
                 nativeTasksLine,
                 React.createElement(

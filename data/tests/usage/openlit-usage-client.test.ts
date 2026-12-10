@@ -144,7 +144,12 @@ const partialPayload = {
         makeWidget("mcp-errors"),
         makeWidget("mcp-by-tool", {
             observed: true,
-            rows: [],
+            rows: [
+                { tool: "orchestrator.xacpx__task_list", calls: "5" },
+                { tool: "worker.xacpx__task_list", calls: "2" },
+                { tool: "xacpx__task_list", calls: "1" },
+                { tool: "orchestrator.filesystem__read_text_file", calls: "9" }
+            ],
             xAxis: "tool",
             yAxis: "calls"
         }),
@@ -448,6 +453,11 @@ test("OpenLITUsageClient sends typed URL filter state with server credentials", 
         { server: "lsp", role: null, count: 1 }
     ]);
     assert.equal(result.data.metrics.mcpCallsByServerPartial, false);
+    // One tool called under several admitted scopes is one row.
+    assert.deepEqual(result.data.metrics.callsByTool, [
+        { tool: "filesystem__read_text_file", count: 9 },
+        { tool: "xacpx__task_list", count: 8 }
+    ]);
     assert.deepEqual(result.data.metrics.skillEventsByEvent, [{ event: "used", count: 4 }]);
     assert.equal(result.data.metrics.estimatedCostUsd, 0.0081);
     assert.deepEqual(result.data.metrics.gitChanges, {
@@ -1289,7 +1299,9 @@ test("OpenLITUsageClient reads a bounded exact-session span view without metric 
             requestUrl = String(input);
             requestInit = init;
             return response({
-                schema: "autodev-openlit-session-usage-v4",
+                schema: "autodev-openlit-session-usage-v5",
+                toolCalls: { status: "observed", partial: false, rows: [] },
+                skillReads: { status: "observed", partial: false, rows: [] },
                 status: "observed",
                 partial: false,
                 total: 438,
@@ -1369,7 +1381,9 @@ test("OpenLIT session evidence keeps unknown conversation identity distinct", as
         serviceToken: "session-secret",
         fetchImpl: async () =>
             response({
-                schema: "autodev-openlit-session-usage-v4",
+                schema: "autodev-openlit-session-usage-v5",
+                toolCalls: { status: "observed", partial: false, rows: [] },
+                skillReads: { status: "observed", partial: false, rows: [] },
                 status: "observed",
                 partial: false,
                 total: 1,
@@ -1401,7 +1415,9 @@ test("OpenLITUsageClient asks for the requested page of a session's spans", asyn
         fetchImpl: async (_input, init) => {
             requestInit = init;
             return response({
-                schema: "autodev-openlit-session-usage-v4",
+                schema: "autodev-openlit-session-usage-v5",
+                toolCalls: { status: "observed", partial: false, rows: [] },
+                skillReads: { status: "observed", partial: false, rows: [] },
                 status: "observed",
                 partial: false,
                 total: 250,
@@ -1435,10 +1451,12 @@ test("OpenLITUsageClient asks for the requested page of a session's spans", asyn
     assert.equal(result.data.spans.at(-1)?.spanId, sessionSpan(249).spanId);
 });
 
-test("OpenLITUsageClient rejects malformed or contradictory v3 session pages", async () => {
+test("OpenLITUsageClient rejects malformed or contradictory v5 session pages", async () => {
     const sessionId = "01a0ba14-d54c-78f2-9367-3f80e9a8f75f";
     const valid = {
-        schema: "autodev-openlit-session-usage-v4",
+        schema: "autodev-openlit-session-usage-v5",
+        toolCalls: { status: "observed", partial: false, rows: [] },
+        skillReads: { status: "observed", partial: false, rows: [] },
         status: "observed",
         partial: false,
         total: 1,
@@ -1472,7 +1490,25 @@ test("OpenLITUsageClient rejects malformed or contradictory v3 session pages", a
         { ...valid, spans: [{ ...sessionSpan(0), goalId: "private objective" }] },
         { ...valid, spans: [{ ...sessionSpan(0), toolName: "private arguments" }] },
         { ...valid, status: "unavailable" },
-        { ...valid, status: "unavailable", total: null, spans: [] }
+        { ...valid, status: "unavailable", total: null, spans: [] },
+        { ...valid, toolCalls: undefined },
+        {
+            ...valid,
+            toolCalls: { status: "observed", partial: false, rows: [{ server: "filesystem", tool: "read_text_file", calls: 2, errors: 3 }] }
+        },
+        {
+            ...valid,
+            toolCalls: { status: "observed", partial: false, rows: [{ server: "filesystem", tool: "private arguments", calls: 1, errors: 0 }] }
+        },
+        {
+            ...valid,
+            toolCalls: { status: "observed", partial: false, rows: [{ server: "filesystem", tool: "read_text_file", calls: 0, errors: 0 }] }
+        },
+        { ...valid, toolCalls: { status: "unavailable", rows: [] } },
+        { ...valid, skillReads: { status: "observed", partial: false, rows: [{ skill: "../private/SKILL.md", reads: 1, errors: 0 }] } },
+        { ...valid, skillReads: { status: "observed", rows: [] } },
+        { ...valid, skillReads: { status: "observed", partial: false, rows: [{ skill: "bug-fix", reads: 1 }] } },
+        { ...valid, skillReads: { status: "observed", partial: false, rows: [{ skill: "bug-fix", reads: 0, errors: 0 }] } }
     ];
     for (const body of malformed) {
         const client = new OpenLITUsageClient({
@@ -1482,6 +1518,39 @@ test("OpenLITUsageClient rejects malformed or contradictory v3 session pages", a
         });
         assert.deepEqual(await client.querySession(sessionId, { range: "24H" }), { kind: "invalid-response" }, JSON.stringify(body).slice(0, 150));
     }
+});
+
+test("OpenLITUsageClient reads the session-wide tool-call and skill-read breakdowns", async () => {
+    const body = {
+        schema: "autodev-openlit-session-usage-v5",
+        status: "observed",
+        partial: false,
+        total: 1,
+        limit: 50,
+        offset: 0,
+        hasMore: false,
+        estimatedCostUsd: null,
+        spans: [sessionSpan(0)],
+        toolCalls: {
+            status: "observed",
+            partial: true,
+            rows: [
+                { server: "filesystem", tool: "read_text_file", calls: 9, errors: 2 },
+                { server: null, tool: "echo", calls: 1, errors: 0 }
+            ]
+        },
+        skillReads: { status: "observed", partial: false, rows: [{ skill: "bug-fix", reads: 2, errors: 1 }] }
+    };
+    const client = new OpenLITUsageClient({
+        baseUrl: "http://openlit.local",
+        serviceToken: "session-secret",
+        fetchImpl: async () => response(body)
+    });
+    const result = await client.querySession("01a0ba14-d54c-78f2-9367-3f80e9a8f75f", { range: "24H" });
+    assert.equal(result.kind, "ok");
+    if (result.kind !== "ok") return;
+    assert.deepEqual(result.data.toolCalls, body.toolCalls);
+    assert.deepEqual(result.data.skillReads, body.skillReads);
 });
 
 test("the session page is bounded, so an oversized page is clamped to the endpoint's own bound", () => {
@@ -1532,7 +1601,9 @@ test("OpenLITUsageClient distinguishes an observed empty session from an unavail
         serviceToken: "session-secret",
         fetchImpl: async () =>
             response({
-                schema: "autodev-openlit-session-usage-v4",
+                schema: "autodev-openlit-session-usage-v5",
+                toolCalls: { status: "observed", partial: false, rows: [] },
+                skillReads: { status: "observed", partial: false, rows: [] },
                 status: "observed",
                 partial: false,
                 total: 0,
@@ -1557,7 +1628,9 @@ test("OpenLITUsageClient distinguishes an observed empty session from an unavail
         fetchImpl: async () =>
             response(
                 {
-                    schema: "autodev-openlit-session-usage-v4",
+                    schema: "autodev-openlit-session-usage-v5",
+                    toolCalls: { status: "observed", partial: false, rows: [] },
+                    skillReads: { status: "observed", partial: false, rows: [] },
                     status: "unavailable",
                     partial: false,
                     total: null,

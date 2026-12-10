@@ -8,7 +8,7 @@ and it never happened". The two are different facts, so they stay apart: a
 page that turns "no evidence" into "zero" claims to know something it does
 not.
 */
-export type SkillObservation = Pick<ControlApiSkillsResponse["skills"][number], "observedExposure" | "observedUse" | "observedError">;
+export type SkillObservation = Pick<ControlApiSkillsResponse["skills"][number], "observedUse" | "observedError">;
 
 /**
 The Runtime's skill telemetry.

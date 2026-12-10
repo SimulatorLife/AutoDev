@@ -4195,7 +4195,8 @@ async function didHandleGithubMutations(request: IncomingMessage, response: Serv
         return true;
     }
     return didHandleGithubJobMutation(request, response, url);
-}function didHandleGithubRead(request: IncomingMessage, response: ServerResponse, url: URL): boolean {
+}
+function didHandleGithubRead(request: IncomingMessage, response: ServerResponse, url: URL): boolean {
     if (url.pathname === "/fixture/github/state") {
         if (request.method !== "POST") {
             response.writeHead(405).end();
@@ -4753,7 +4754,6 @@ function didHandleAgentAndSkillCatalogRead(url: URL, response: ServerResponse): 
                     workspace: WORKSPACE_ID,
                     // Nothing has been observed for this skill, and that is not the
                     // same as observing that it was never exposed or used.
-                    observedExposure: null,
                     observedUse: null,
                     observedError: null
                 },
@@ -4769,7 +4769,6 @@ function didHandleAgentAndSkillCatalogRead(url: URL, response: ServerResponse): 
                     scope: null,
                     scopeLocation: null,
                     workspace: null,
-                    observedExposure: null,
                     observedUse: null,
                     observedError: null
                 }

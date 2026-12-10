@@ -1,0 +1,428 @@
+diff --git a/src/client/src/__tests__/app/api/autodev/usage/session/route.test.ts b/src/client/src/__tests__/app/api/autodev/usage/session/route.test.ts
+index e57bd29..455ece5 100644
+--- a/src/client/src/__tests__/app/api/autodev/usage/session/route.test.ts
++++ b/src/client/src/__tests__/app/api/autodev/usage/session/route.test.ts
+@@ -82,10 +82,11 @@ beforeEach(() => {
+ 	mockListSpans.mockReset();
+ 	mockListSpans.mockResolvedValue({ rows: [span()], meta: { truncated: false } });
+ 	mockAggregateSpans.mockReset();
+-	mockAggregateSpans.mockResolvedValue({
+-		rows: [{ total: "1", cost: "0.00042" }],
+-		meta: { truncated: false },
+-	});
++	mockAggregateSpans.mockImplementation(async (query: { groupBy?: string[] }) =>
++		query.groupBy
++			? { rows: [], meta: { truncated: false } }
++			: { rows: [{ total: "1", cost: "0.00042" }], meta: { truncated: false } },
++	);
+ });
+ 
+ afterAll(() => {
+@@ -133,7 +134,7 @@ describe("paginated AutoDev historical session Usage endpoint", () => {
+ 
+ 		expect(response.status).toBe(200);
+ 		expect(body).toEqual({
+-			schema: "autodev-openlit-session-usage-v4",
++			schema: "autodev-openlit-session-usage-v5",
+ 			status: "observed",
+ 			partial: false,
+ 			total: 1,
+@@ -166,6 +167,8 @@ describe("paginated AutoDev historical session Usage endpoint", () => {
+ 					hopReason: "fallback",
+ 				},
+ 			],
++			toolCalls: { status: "observed", partial: false, rows: [] },
++			skillReads: { status: "observed", partial: false, rows: [] },
+ 		});
+ 		const serialized = JSON.stringify(body);
+ 		for (const privateValue of [
+@@ -181,6 +184,7 @@ describe("paginated AutoDev historical session Usage endpoint", () => {
+ 		expect(Object.keys(body.spans[0]).sort()).toEqual([
+ 			"cacheReadInputTokens",
+ 			"compactionProvider",
++			"conversationId",
+ 			"costUsd",
+ 			"durationNs",
+ 			"hopFrom",
+@@ -257,6 +261,79 @@ describe("paginated AutoDev historical session Usage endpoint", () => {
+ 		});
+ 	});
+ 
++	it("reports the session's gateway tool calls by server and tool, and its skill reads, whatever service the page reads", async () => {
++		mockAggregateSpans.mockImplementation(async (query: { groupBy?: string[] }) => {
++			if (query.groupBy?.[0] === "span:autodev.mcp.server") {
++				return {
++					rows: [
++						{ g0: "filesystem", g1: "worker.filesystem__read_text_file", g2: "STATUS_CODE_OK", calls: "7" },
++						{ g0: "filesystem", g1: "worker.filesystem__read_text_file", g2: "STATUS_CODE_ERROR", calls: "2" },
++						{ g0: "commands", g1: "worker.commands__test", g2: "STATUS_CODE_UNSET", calls: "3" },
++						{ g0: "commands", g1: "private tool name with spaces", g2: "STATUS_CODE_OK", calls: "1" },
++					],
++					meta: { truncated: false },
++				};
++			}
++			if (query.groupBy?.[0] === "span:autodev.skill.name") {
++				return {
++					rows: [
++						{ g0: "bug-fix", g1: "used", reads: "1" },
++						{ g0: "opentelemetry", g1: "used", reads: "4" },
++						{ g0: "opentelemetry", g1: "error", reads: "1" },
++					],
++					meta: { truncated: false },
++				};
++			}
++			return { rows: [{ total: "1", cost: "0" }], meta: { truncated: false } };
++		});
++		const response = await POST(request({ sessionId: SESSION_ID, range: "24H" }));
++		const body = await response.json();
++		expect(response.status).toBe(200);
++		expect(body.toolCalls).toEqual({
++			status: "observed",
++			partial: true,
++			rows: [
++				{ server: "filesystem", tool: "read_text_file", calls: 9, errors: 2 },
++				{ server: "commands", tool: "test", calls: 3, errors: 0 },
++			],
++		});
++		expect(body.skillReads).toEqual({
++			status: "observed",
++			partial: false,
++			rows: [
++				{ skill: "opentelemetry", reads: 4, errors: 1 },
++				{ skill: "bug-fix", reads: 1, errors: 0 },
++			],
++		});
++		const toolQuery = mockAggregateSpans.mock.calls.find(([query]) => query.groupBy?.[0] === "span:autodev.mcp.server")?.[0];
++		expect(toolQuery.filters).toEqual([
++			expect.objectContaining({ key: "service.name", value: "autodev-chatgpt-mcp" }),
++			expect.objectContaining({ key: "autodev.session.id", value: SESSION_ID }),
++			expect.objectContaining({ key: "gen_ai.operation.name", value: "execute_tool" }),
++		]);
++		const skillQuery = mockAggregateSpans.mock.calls.find(([query]) => query.groupBy?.[0] === "span:autodev.skill.name")?.[0];
++		expect(skillQuery.filters).toEqual([
++			expect.objectContaining({ key: "service.name", value: "autodev-router" }),
++			{ target: "spanName", op: "eq", value: "autodev.skill" },
++			expect.objectContaining({ key: "autodev.session.id", value: SESSION_ID }),
++		]);
++		expect(JSON.stringify(body)).not.toContain("private tool name");
++	});
++
++	it("reports a breakdown the source cannot answer as unavailable while still serving the page", async () => {
++		mockAggregateSpans.mockImplementation(async (query: { groupBy?: string[] }) => {
++			if (query.groupBy) throw new Error("private breakdown failure");
++			return { rows: [{ total: "1", cost: "0" }], meta: { truncated: false } };
++		});
++		const response = await POST(request({ sessionId: SESSION_ID, range: "24H" }));
++		const body = await response.json();
++		expect(response.status).toBe(200);
++		expect(body.spans).toHaveLength(1);
++		expect(body.toolCalls).toEqual({ status: "unavailable" });
++		expect(body.skillReads).toEqual({ status: "unavailable" });
++		expect(JSON.stringify(body)).not.toContain("private breakdown failure");
++	});
++
+ 	it("slices the requested page and reports the exact total and the session cost", async () => {
+ 		mockAggregateSpans.mockResolvedValueOnce({
+ 			rows: [{ total: "250", cost: "1.25" }],
+@@ -316,7 +393,7 @@ describe("paginated AutoDev historical session Usage endpoint", () => {
+ 		const empty = await POST(request({ sessionId: SESSION_ID, range: "24H" }));
+ 		expect(empty.status).toBe(200);
+ 		expect(await empty.json()).toEqual({
+-			schema: "autodev-openlit-session-usage-v4",
++			schema: "autodev-openlit-session-usage-v5",
+ 			status: "observed",
+ 			partial: false,
+ 			total: 0,
+@@ -325,6 +402,8 @@ describe("paginated AutoDev historical session Usage endpoint", () => {
+ 			hasMore: false,
+ 			estimatedCostUsd: 0,
+ 			spans: [],
++			toolCalls: { status: "observed", partial: false, rows: [] },
++			skillReads: { status: "observed", partial: false, rows: [] },
+ 		});
+ 
+ 		mockListSpans.mockRejectedValueOnce(new Error("private source failure"));
+@@ -332,7 +411,7 @@ describe("paginated AutoDev historical session Usage endpoint", () => {
+ 		const failedBody = await failed.json();
+ 		expect(failed.status).toBe(503);
+ 		expect(failedBody).toEqual({
+-			schema: "autodev-openlit-session-usage-v4",
++			schema: "autodev-openlit-session-usage-v5",
+ 			status: "unavailable",
+ 			partial: false,
+ 			total: null,
+@@ -341,6 +420,8 @@ describe("paginated AutoDev historical session Usage endpoint", () => {
+ 			hasMore: false,
+ 			estimatedCostUsd: null,
+ 			spans: [],
++			toolCalls: { status: "unavailable" },
++			skillReads: { status: "unavailable" },
+ 		});
+ 		const failedText = JSON.stringify(failedBody);
+ 		expect(failedText).not.toContain(SESSION_ID);
+diff --git a/src/client/src/app/api/autodev/usage/session/route.ts b/src/client/src/app/api/autodev/usage/session/route.ts
+index 2201d26..3e25a64 100644
+--- a/src/client/src/app/api/autodev/usage/session/route.ts
++++ b/src/client/src/app/api/autodev/usage/session/route.ts
+@@ -15,7 +15,7 @@ import { runUsageQuery } from "@/lib/autodev/usage-query-scheduler";
+ export const runtime = "nodejs";
+ 
+ const SERVICE_TOKEN = process.env.AUTODEV_OPENLIT_USAGE_TOKEN ?? "";
+-const SESSION_USAGE_SCHEMA = "autodev-openlit-session-usage-v4" as const;
++const SESSION_USAGE_SCHEMA = "autodev-openlit-session-usage-v5" as const;
+ const MAX_SESSION_SPAN_LIMIT = 200;
+ const DEFAULT_SESSION_SPAN_LIMIT = 50;
+ const MAX_SESSION_SPAN_OFFSET = 100_000;
+@@ -66,6 +66,33 @@ interface SessionSpanSummary {
+ 	readonly hopReason: string | null;
+ }
+ 
++/** One MCP tool's calls in the session, as the gateway served them. */
++interface SessionToolCallRow {
++	/** The server that served the call (`autodev.mcp.server`). */
++	readonly server: string | null;
++	/** The tool's own name, without the gateway's scope prefix. */
++	readonly tool: string;
++	readonly calls: number;
++	readonly errors: number;
++}
++
++/** One skill's observed reads in the session: delivered, and failed. */
++interface SessionSkillReadRow {
++	readonly skill: string;
++	readonly reads: number;
++	readonly errors: number;
++}
++
++/**
++ * A session-wide breakdown, read over every matching span rather than the
++ * page. `unavailable` is a breakdown the source could not answer; `partial`
++ * is one whose grouping hit the row bound or carried rows it could not read,
++ * so its counts are lower bounds.
++ */
++type SessionBreakdown<Row> =
++	| { readonly status: "unavailable" }
++	| { readonly status: "observed"; readonly partial: boolean; readonly rows: readonly Row[] };
++
+ interface SessionUsageResponse {
+ 	readonly schema: typeof SESSION_USAGE_SCHEMA;
+ 	readonly status: "observed" | "unavailable";
+@@ -78,8 +105,23 @@ interface SessionUsageResponse {
+ 	/** The whole session's cost estimate, not this page's. */
+ 	readonly estimatedCostUsd: number | null;
+ 	readonly spans: readonly SessionSpanSummary[];
++	/**
++	 * Every MCP tool call the shared gateway served for the session, whatever
++	 * producer the span page reads: a Router session's own tool calls are
++	 * gateway spans, not Router spans.
++	 */
++	readonly toolCalls: SessionBreakdown<SessionToolCallRow>;
++	/** Every skill read the Runtime recorded for the session. */
++	readonly skillReads: SessionBreakdown<SessionSkillReadRow>;
+ }
+ 
++const UNAVAILABLE_BREAKDOWN = { status: "unavailable" } as const;
++const MAX_BREAKDOWN_ROWS = 500;
++const MCP_GATEWAY_SERVICE = "autodev-chatgpt-mcp";
++const ROUTER_SERVICE = "autodev-router";
++const TOOL_NAME_PATTERN = /^[A-Za-z0-9_.:-]{1,64}$/u;
++const SKILL_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u;
++
+ function response(
+ 	status: number,
+ 	body: SessionUsageResponse | { readonly error: { readonly code: string } },
+@@ -101,6 +143,8 @@ function unavailable(limit: number, offset: number): Response {
+ 		hasMore: false,
+ 		estimatedCostUsd: null,
+ 		spans: [],
++		toolCalls: UNAVAILABLE_BREAKDOWN,
++		skillReads: UNAVAILABLE_BREAKDOWN,
+ 	});
+ }
+ 
+@@ -184,6 +228,128 @@ function aggregateCount(value: unknown): number | null {
+ 		: null;
+ }
+ 
++/**
++ * The tool's own name. The gateway records a call as
++ * `<scope>.<server>__<tool>`, so the server is its own attribute and the tool
++ * is what follows the first `__`.
++ */
++function bareToolName(recorded: string): string {
++	const separator = recorded.indexOf("__");
++	return separator >= 0 && separator + 2 < recorded.length ? recorded.slice(separator + 2) : recorded;
++}
++
++function isErrorStatus(value: unknown): boolean {
++	return typeof value === "string" && value.toUpperCase().replace(/^STATUS_CODE_/u, "") === "ERROR";
++}
++
++type TelemetryAdapter = Awaited<ReturnType<typeof getTelemetryAdapter>>;
++
++/**
++ * The session's MCP tool calls, grouped by the server that served them, the
++ * tool, and the outcome, then folded into one row per server and tool.
++ */
++async function sessionToolCalls(
++	adapter: TelemetryAdapter,
++	timeRange: ReturnType<typeof usageTimeRange>,
++	sessionId: string,
++): Promise<SessionBreakdown<SessionToolCallRow>> {
++	try {
++		const frame = await runUsageQuery(() =>
++			adapter.aggregateSpans({
++				signal: "traces",
++				timeRange,
++				filters: [
++					{ target: "attribute", scope: "resource", key: "service.name", op: "eq", value: MCP_GATEWAY_SERVICE },
++					{ target: "attribute", scope: "span", key: "autodev.session.id", op: "eq", value: sessionId },
++					{ target: "attribute", scope: "span", key: "gen_ai.operation.name", op: "eq", value: "execute_tool" },
++				],
++				groupBy: ["span:autodev.mcp.server", "span:gen_ai.tool.name", "StatusCode"],
++				aggregations: [{ fn: "count", as: "calls" }],
++				limit: MAX_BREAKDOWN_ROWS + 1,
++				aiSelector: false,
++			}),
++		);
++		if (!Array.isArray(frame.rows)) return UNAVAILABLE_BREAKDOWN;
++		let partial = Boolean(frame.meta?.truncated) || frame.rows.length > MAX_BREAKDOWN_ROWS;
++		const rows = new Map<string, { server: string | null; tool: string; calls: number; errors: number }>();
++		for (const row of frame.rows.slice(0, MAX_BREAKDOWN_ROWS)) {
++			const recorded = isRecord(row) ? row.g1 : undefined;
++			const calls = isRecord(row) ? aggregateCount(row.calls) : null;
++			if (typeof recorded !== "string" || !TOOL_NAME_PATTERN.test(recorded) || calls === null || !isRecord(row)) {
++				partial = true;
++				continue;
++			}
++			const server = safeLabel(row.g0);
++			const tool = bareToolName(recorded);
++			const key = JSON.stringify([server, tool]);
++			const entry = rows.get(key) ?? { server, tool, calls: 0, errors: 0 };
++			entry.calls += calls;
++			if (isErrorStatus(row.g2)) entry.errors += calls;
++			rows.set(key, entry);
++		}
++		return {
++			status: "observed",
++			partial,
++			rows: Array.from(rows.values()).sort(
++				(a, b) => b.calls - a.calls || (a.server ?? "").localeCompare(b.server ?? "") || a.tool.localeCompare(b.tool),
++			),
++		};
++	} catch {
++		return UNAVAILABLE_BREAKDOWN;
++	}
++}
++
++/**
++ * The session's recorded skill reads, one row per skill: the Runtime records a
++ * delivered read as event `used` and a failed one as event `error`.
++ */
++async function sessionSkillReads(
++	adapter: TelemetryAdapter,
++	timeRange: ReturnType<typeof usageTimeRange>,
++	sessionId: string,
++): Promise<SessionBreakdown<SessionSkillReadRow>> {
++	try {
++		const frame = await runUsageQuery(() =>
++			adapter.aggregateSpans({
++				signal: "traces",
++				timeRange,
++				filters: [
++					{ target: "attribute", scope: "resource", key: "service.name", op: "eq", value: ROUTER_SERVICE },
++					{ target: "spanName", op: "eq", value: "autodev.skill" },
++					{ target: "attribute", scope: "span", key: "autodev.session.id", op: "eq", value: sessionId },
++				],
++				groupBy: ["span:autodev.skill.name", "span:autodev.skill.event"],
++				aggregations: [{ fn: "count", as: "reads" }],
++				limit: MAX_BREAKDOWN_ROWS + 1,
++				aiSelector: false,
++			}),
++		);
++		if (!Array.isArray(frame.rows)) return UNAVAILABLE_BREAKDOWN;
++		let partial = Boolean(frame.meta?.truncated) || frame.rows.length > MAX_BREAKDOWN_ROWS;
++		const rows = new Map<string, { skill: string; reads: number; errors: number }>();
++		for (const row of frame.rows.slice(0, MAX_BREAKDOWN_ROWS)) {
++			const skill = isRecord(row) ? row.g0 : undefined;
++			const event = isRecord(row) ? row.g1 : undefined;
++			const count = isRecord(row) ? aggregateCount(row.reads) : null;
++			if (typeof skill !== "string" || !SKILL_NAME_PATTERN.test(skill) || (event !== "used" && event !== "error") || count === null) {
++				partial = true;
++				continue;
++			}
++			const entry = rows.get(skill) ?? { skill, reads: 0, errors: 0 };
++			if (event === "used") entry.reads += count;
++			else entry.errors += count;
++			rows.set(skill, entry);
++		}
++		return {
++			status: "observed",
++			partial,
++			rows: Array.from(rows.values()).sort((a, b) => b.reads - a.reads || b.errors - a.errors || a.skill.localeCompare(b.skill)),
++		};
++	} catch {
++		return UNAVAILABLE_BREAKDOWN;
++	}
++}
++
+ function spanSummary(
+ 	span: NormalizedSpan,
+ 	sessionId: string,
+@@ -322,19 +488,27 @@ export async function POST(request: Request): Promise<Response> {
+ 		// the page: it reports an unobserved total rather than no evidence.
+ 		let total: number | null = null;
+ 		let estimatedCostUsd: number | null = null;
++		const totals = runUsageQuery(() =>
++			adapter.aggregateSpans({
++				signal: "traces",
++				timeRange,
++				filters: [...filters],
++				aggregations: [
++					{ fn: "count", as: "total" },
++					{ fn: "sum", field: "gen_ai.usage.cost", as: "cost" },
++				],
++				aiSelector: false,
++			}),
++		);
++		// The breakdowns are independent of the page, the totals and each
++		// other, so they are queued beside the totals rather than after them.
++		// Neither rejects: a breakdown the source cannot answer is unavailable.
++		const breakdowns = Promise.all([
++			sessionToolCalls(adapter, timeRange, sessionId),
++			sessionSkillReads(adapter, timeRange, sessionId),
++		]);
+ 		try {
+-			const aggregateFrame = await runUsageQuery(() =>
+-				adapter.aggregateSpans({
+-					signal: "traces",
+-					timeRange,
+-					filters: [...filters],
+-					aggregations: [
+-						{ fn: "count", as: "total" },
+-						{ fn: "sum", field: "gen_ai.usage.cost", as: "cost" },
+-					],
+-					aiSelector: false,
+-				}),
+-			);
++			const aggregateFrame = await totals;
+ 			const aggregateRow = Array.isArray(aggregateFrame.rows)
+ 				? aggregateFrame.rows[0]
+ 				: undefined;
+@@ -361,6 +535,7 @@ export async function POST(request: Request): Promise<Response> {
+ 				aiSelector: false,
+ 			}),
+ 		);
++		const [toolCalls, skillReads] = await breakdowns;
+ 		if (!Array.isArray(frame.rows)) return unavailable(limit, offset);
+ 		const rawRows = frame.rows;
+ 		const pageRows = rawRows.slice(0, limit);
+@@ -397,6 +572,8 @@ export async function POST(request: Request): Promise<Response> {
+ 			hasMore,
+ 			estimatedCostUsd,
+ 			spans,
++			toolCalls,
++			skillReads,
+ 		});
+ 	} catch {
+ 		return unavailable(limit, offset);

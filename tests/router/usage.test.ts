@@ -462,6 +462,7 @@ test("a skill read counts once under its workspace, and a read with none is unat
     const read = {
         eventId: `read:${"b".repeat(64)}`,
         skill: "orchestration",
+        outcome: "read" as const,
         workspace: "AutoDev"
     };
     assert.equal(tracker.recordSkillRead(read), true);
@@ -471,6 +472,7 @@ test("a skill read counts once under its workspace, and a read with none is unat
         tracker.recordSkillRead({
             eventId: `read:${"c".repeat(64)}`,
             skill: "orchestration",
+            outcome: "read",
             workspace: null
         }),
         true
@@ -487,4 +489,16 @@ test("a skill read counts once under its workspace, and a read with none is unat
     // A reset forgets the identities with the counts they produced.
     tracker.resetUsageTelemetry();
     assert.equal(tracker.recordSkillRead(read), true);
+});
+
+test("a failed skill read is a skill error, not a use", () => {
+    const tracker = new UsageTracker();
+    assert.equal(
+        tracker.recordSkillRead({ eventId: `read:${"d".repeat(64)}`, skill: "orchestration", outcome: "error", workspace: "AutoDev" }),
+        true
+    );
+    const bucket = tracker.usageTelemetry.byWorkspace.AutoDev;
+    assert.equal(bucket?.skillUses, 0);
+    assert.equal(bucket?.skills.get("orchestration")?.uses, 0);
+    assert.equal(bucket?.skills.get("orchestration")?.errors, 1);
 });

@@ -39,6 +39,23 @@ export interface AgentsViewProperties {
     readonly controlRefusal?: ControlFailureNoticeProperties["refusal"];
 }
 
+/**
+An Agent's convergence is measured once an enablement change is applied and
+observed. Before that the Runtime has nothing to reconcile.
+*/
+const NO_APPLIED_CHANGE_LABEL = "No applied change";
+
+function agentConvergenceValue(agentCount: number, converged: number, reconciled: number): string | number {
+    if (agentCount === 0) return NOT_OBSERVED_LABEL;
+    return reconciled === agentCount ? converged : `${String(converged)} of ${String(reconciled)}`;
+}
+
+function agentConvergenceSubtitle(agentCount: number, reconciled: number): string {
+    if (agentCount === 0) return "No reconciliation observation";
+    if (reconciled === agentCount) return "Desired vs actual";
+    return `${String(agentCount - reconciled)} with ${NO_APPLIED_CHANGE_LABEL.toLowerCase()}`;
+}
+
 export function AgentsView({
     agents,
     providers,
@@ -48,9 +65,11 @@ export function AgentsView({
     controlRefusal
 }: AgentsViewProperties): React.JSX.Element {
     const readinessObserved = agents.length > 0 && agents.every((agent) => agent.status === "ready" || agent.status === "unavailable");
-    const convergenceObserved = agents.length > 0 && agents.every((agent) => agent.convergence !== NOT_OBSERVED_STATUS);
     const readyAgents = agents.filter((agent) => agent.status === "ready").length;
     const convergedAgents = agents.filter((agent) => agent.convergence === "converged").length;
+    const reconciledAgents = agents.filter((agent) => agent.convergence !== NOT_OBSERVED_STATUS).length;
+    const convergenceValue = agentConvergenceValue(agents.length, convergedAgents, reconciledAgents);
+    const convergenceSubtitle = agentConvergenceSubtitle(agents.length, reconciledAgents);
 
     const inFlightCount = runtime === undefined ? NOT_OBSERVED_LABEL : runtime.inFlightRequestCount;
     const emptyMessage = agentEmptyMessage(executionContractObserved);
@@ -180,7 +199,14 @@ export function AgentsView({
         {
             id: "convergence",
             header: "Convergence",
-            cell: ({ row: { original: agent } }) => React.createElement(StatusBadge, { status: agent.convergence }),
+            // The Runtime reports an Agent's convergence only once an enablement
+            // change has been applied and observed; until then there is nothing
+            // to reconcile, which is what the badge says.
+            cell: ({ row: { original: agent } }) =>
+                React.createElement(StatusBadge, {
+                    status: agent.convergence,
+                    ...(agent.convergence === NOT_OBSERVED_STATUS && { label: NO_APPLIED_CHANGE_LABEL })
+                }),
             meta: {
                 // "Not observed" measures 128px as a badge, and its 101px header is the
                 // longest on the page, so this column is bounded by its header at the floor
@@ -285,8 +311,8 @@ export function AgentsView({
             }),
             React.createElement(StatCard, {
                 title: "Converged Agents",
-                value: convergenceObserved ? convergedAgents : NOT_OBSERVED_LABEL,
-                subtitle: convergenceObserved ? "Desired vs actual" : "No reconciliation observation"
+                value: convergenceValue,
+                subtitle: convergenceSubtitle
             }),
             React.createElement(StatCard, {
                 title: "In-Flight Requests",

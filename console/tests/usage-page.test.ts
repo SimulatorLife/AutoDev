@@ -289,7 +289,9 @@ const diagnosticsReport = {
 };
 
 const sessionUsageResponse = {
-    schema: "autodev-openlit-session-usage-v4",
+    schema: "autodev-openlit-session-usage-v5",
+    toolCalls: { status: "observed", partial: false, rows: [] },
+    skillReads: { status: "observed", partial: false, rows: [] },
     status: "observed",
     partial: false,
     total: 1,
@@ -888,7 +890,9 @@ test("native ChatGPT session renders direct MCP activity, measured child usage, 
             const parsedBody = init?.body ? (JSON.parse(String(init.body)) as { sessionId?: string }) : {};
             if (parsedBody.sessionId === "child-worker-e5403b0b") {
                 return Response.json({
-                    schema: "autodev-openlit-session-usage-v4",
+                    schema: "autodev-openlit-session-usage-v5",
+                    toolCalls: { status: "observed", partial: false, rows: [] },
+                    skillReads: { status: "observed", partial: false, rows: [] },
                     status: "observed",
                     partial: false,
                     total: 1,
@@ -910,7 +914,17 @@ test("native ChatGPT session renders direct MCP activity, measured child usage, 
                 });
             }
             return Response.json({
-                schema: "autodev-openlit-session-usage-v4",
+                schema: "autodev-openlit-session-usage-v5",
+                toolCalls: {
+                    status: "observed",
+                    partial: false,
+                    rows: [
+                        { server: "commands", tool: "test", calls: 12, errors: 1 },
+                        { server: "filesystem", tool: "read_text_file", calls: 30, errors: 0 },
+                        { server: "filesystem", tool: "list_directory", calls: 5, errors: 0 }
+                    ]
+                },
+                skillReads: { status: "observed", partial: false, rows: [{ skill: "bug-fix", reads: 2, errors: 0 }] },
                 status: "observed",
                 partial: false,
                 total: 1,
@@ -945,8 +959,16 @@ test("native ChatGPT session renders direct MCP activity, measured child usage, 
                 })
             })
         );
-        assert.match(overviewMarkup, /Direct AutoDev MCP activity/u);
-        assert.match(overviewMarkup, /orchestrator\.commands__test/u);
+        // The session's MCP activity is its whole breakdown, not the one
+        // loaded span: 47 calls over three tools on two servers.
+        assert.match(overviewMarkup, /MCP tool activity/u);
+        assert.match(overviewMarkup, /MCP tool calls<\/[^>]+>(?:<[^>]+>)*47</u);
+        assert.match(overviewMarkup, /Distinct tools<\/[^>]+>(?:<[^>]+>)*3</u);
+        assert.match(overviewMarkup, /Across 2 MCP server\(s\)/u);
+        assert.match(overviewMarkup, /read_text_file/u);
+        assert.match(overviewMarkup, /list_directory/u);
+        assert.match(overviewMarkup, /Skill reads/u);
+        assert.match(overviewMarkup, /bug-fix/u);
         assert.match(overviewMarkup, /Delegated child model usage/u);
         assert.match(overviewMarkup, /\$0\.12/u);
         assert.match(overviewMarkup, /Delegated tasks/u);

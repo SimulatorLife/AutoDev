@@ -97,6 +97,7 @@ import {
     providerHealthReadiness,
     type ProviderRole,
     type ProviderRoleAssignment,
+    QUALIFICATION_CONTROL_PATH,
     type QuotaAxiReport,
     type ReconciliationDiff,
     type ReconciliationEvidence,
@@ -170,6 +171,7 @@ import { NO_EXCLUDED_CANDIDATES, providerModelKey } from "@simulatorlife/autodev
 import { ROUTES, ROUTING_POLICY } from "@simulatorlife/autodev-runtime/router/routing-state";
 import { getDefaultUsageTracker } from "@simulatorlife/autodev-runtime/router/usage";
 import { findAcpExecutor } from "@simulatorlife/autodev-runtime/shared/acp-executors";
+import { codexProjectedHookCommand } from "@simulatorlife/autodev-runtime/shared/codex-host-argument";
 import { modelApiHostsFor } from "@simulatorlife/autodev-runtime/shared/model-api-providers";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { readRuntimeSecret } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
@@ -209,6 +211,7 @@ import { readControlApiJsonObject } from "./json-request-body.ts";
 import { didHandlePlaytestingControlApiRequest, type PlaytestingControlRepository } from "./playtesting.ts";
 import { didHandlePlaytestingHumanStudyControlApiRequest, type PlaytestingHumanStudyRepository } from "./playtesting-human-studies.ts";
 import { didHandlePlaytestingRunControlRequest, isPlaytestingRunControlPath } from "./playtesting-run-control.ts";
+import { QualificationRunUnavailableError, qualificationView } from "./qualification.ts";
 import { didHandleWorkspacePlaytestingApprovalRequest } from "./workspace-playtesting.ts";
 import { didHandleWorkspaceVisualPlaytestTargetRequest } from "./workspace-visual-playtesting.ts";
 
@@ -285,7 +288,8 @@ export const CONTROL_API_PATHS = {
     playtestingReadiness: "/control/playtesting/readiness",
     playtestingInitialization: "/control/playtesting/initialize",
     concurrency: "/control/runtime/concurrency",
-    diagnostics: "/control/diagnostics"
+    diagnostics: "/control/diagnostics",
+    qualification: QUALIFICATION_CONTROL_PATH
 } as const;
 
 const PLAYTESTING_CAPABILITIES_PATH = `${CONTROL_API_PATHS.playtesting}/capabilities`;
@@ -1799,8 +1803,8 @@ function deriveCoverage(
     return "partial";
 }
 
-function toolsView(): ControlApiToolsResponse {
-    const adapter = new ToolCatalogAdapter();
+function toolsView(repositoryRoot: string = DEFAULT_REPO_ROOT): ControlApiToolsResponse {
+    const adapter = new ToolCatalogAdapter({ repositoryRoot });
     const rulesyncCatalog = adapter.load();
     const catalog = new Map<string, ToolCatalogSource>();
     const executionContract = getDefaultExecutionContract();
@@ -1916,35 +1920,32 @@ function assignedSkillRoles(skill: string, workspace: string | null): string[] {
 }
 
 /**
-The skill exposure and use the Runtime has observed.
+The skill uses and read errors the Runtime has observed.
 
-The Runtime's usage telemetry already counts both: an injected skill is an
-exposure, and a skill that was used is a use. The telemetry keeps the counts
-per workspace, because that is the dimension it attributes by, and the
-Console asks for a total across the workspaces it is showing.
+The Runtime's usage telemetry counts both per workspace, because that is the
+dimension it attributes by, and the Console asks for a total across the
+workspaces it is showing. Exposure is not reported: providers discover the
+skills they are granted natively, so no AutoDev boundary observes a skill
+being put in front of an agent.
 
 A skill the Runtime has never seen is absent from the map, which is not the
-same as a skill it saw and never injected: `null` means "not observed", and
-a number means "observed, and this is how often".
+same as a skill it saw and never read: `null` means "not observed", and a
+number means "observed, and this is how often".
 */
 function observedSkillUsage(): {
     readonly observed: boolean;
-    readonly bySkill: ReadonlyMap<string, { exposure: number | null; use: number; error: number | null }>;
+    readonly bySkill: ReadonlyMap<string, { use: number; error: number }>;
 } {
-    const bySkill = new Map<string, { exposure: number | null; use: number; error: number | null }>();
+    const bySkill = new Map<string, { use: number; error: number }>();
     const telemetry = getDefaultUsageTracker().usageTelemetry;
     for (const bucket of Object.values(telemetry.byWorkspace)) {
-        // Hook-observed skill reads (`recordSkillRead`) are the sole Runtime
-        // producer after the bridge-era exposure pipeline was removed. Exposure
-        // and read-error counts have no producer, so they stay `null` (Not
-        // observed) rather than being fabricated as zero alongside a use count.
+        // Observed skill reads (`recordSkillRead`, from native hooks and the
+        // shared MCP gateway) are the Runtime's producer: a delivered read is a
+        // use, a failed one an error.
         for (const skill of bucket.skills.values()) {
-            const entry = bySkill.get(skill.skill) ?? {
-                exposure: null,
-                use: 0,
-                error: null
-            };
+            const entry = bySkill.get(skill.skill) ?? { use: 0, error: 0 };
             entry.use += skill.uses;
+            entry.error += skill.errors;
             bySkill.set(skill.skill, entry);
         }
     }
@@ -2001,14 +2002,16 @@ function skillsView(repositoryRoot: string = DEFAULT_REPO_ROOT): Record<string, 
             // Only a repo-scoped skill belongs to a workspace; every other scope
             // belongs to the machine and is assigned globally.
             const workspace = facts?.scope === "repo" ? facts.workspace : null;
-            const observed = usage.bySkill.get(skill.name);
+            // While skill-read telemetry is observed, a skill it holds no
+            // entry for was read zero times in that window: a measured zero.
+            // Only an unobserved tracker leaves the counts unknown.
+            const observed = usage.observed ? (usage.bySkill.get(skill.name) ?? { use: 0, error: 0 }) : undefined;
             return {
                 ...skill,
                 scope: facts?.scope ?? null,
                 scopeLocation: facts?.location ?? null,
                 workspace,
                 roles: workspace === null ? (rolesBySkill.get(skill.name) ?? []) : assignedSkillRoles(skill.name, workspace),
-                observedExposure: observed?.exposure ?? null,
                 observedUse: observed?.use ?? null,
                 observedError: observed?.error ?? null
             };
@@ -2995,16 +2998,28 @@ function hooksAppliedState(
         origin: event.origin,
         actions: event.actions
     }));
-    const desiredGeneration = declaration.valid === true && declaredEvents.length > 0 ? hookGeneration(declaredEvents) : null;
+    // The applied projection runs each declared command with the Codex host
+    // argument appended, so the desired generation is taken over the commands
+    // as projected; comparing the bare declaration would report drift forever.
+    const desiredGeneration =
+        declaration.valid === true && declaredEvents.length > 0
+            ? hookGeneration(
+                  declaredEvents.map((event) => ({
+                      ...event,
+                      actions: event.actions.map((action) => ({ ...action, command: codexProjectedHookCommand(action.command) }))
+                  }))
+              )
+            : null;
     const observedGeneration = applied.available && applied.events.length > 0 ? hookGeneration(applied.events) : null;
     const evidence: ReconciliationEvidence = {
         desiredGeneration,
         observedGeneration,
-        // No Control API operation applies a hook configuration on its own, so
-        // there is no apply to date. The observation is the projection's own
-        // moment.
-        lastApplyAt: null,
-        lastObservationAt: applied.observedAt,
+        // The installer applies the hook configuration by writing the
+        // projection, and rewrites it only when its content changes, so the
+        // projection's modification time is the last apply. The observation is
+        // this read of it.
+        lastApplyAt: applied.observedAt,
+        lastObservationAt: applied.available ? new Date().toISOString() : null,
         lastError: applied.error
     };
     return {
@@ -4628,7 +4643,12 @@ async function patchProviderHost(request: IncomingMessage, response: ServerRespo
     const body = parsed.ok ? controlApiProviderHostPatchRequestSchema.safeParse(parsed.body) : null;
     if (!parsed.ok || !body?.success) {
         audit("error", null, "invalid_body");
-        sendControlError(response, 400, "autodev_control_api_bad_body", "Provider host body must carry host: a registered host id, or null for the default host.");
+        sendControlError(
+            response,
+            400,
+            "autodev_control_api_bad_body",
+            "Provider host body must carry host: a registered host id, or null for the default host."
+        );
         return;
     }
     const host = body.data.host;
@@ -5018,7 +5038,7 @@ const READ_ONLY_COLLECTIONS: ReadonlyMap<string, ReadOnlyCollectionRenderer> = n
     [CONTROL_API_PATHS.mcps, (_actor, root, codexHome) => mcpsView(root, codexHome)],
     [CONTROL_API_PATHS.mcpRuntime, (_actor, _root, codexHome) => mcpRuntimeView(codexHome ?? defaultCodexHomeForReconciliation())],
     [CONTROL_API_PATHS.mcpApplied, (_actor, root, codexHome) => mcpAppliedView(root, codexHome)],
-    [CONTROL_API_PATHS.tools, () => toolsView()],
+    [CONTROL_API_PATHS.tools, (_actor, root) => toolsView(root)],
     [CONTROL_API_PATHS.skills, (_actor, root) => skillsView(root)],
     [CONTROL_API_PATHS.hooks, (_actor, root) => hooksView(root)],
     [CONTROL_API_PATHS.hooksApplied, (_actor, root, codexHome) => hooksAppliedView(root, codexHome)],
@@ -5028,6 +5048,7 @@ const READ_ONLY_COLLECTIONS: ReadonlyMap<string, ReadOnlyCollectionRenderer> = n
     [CONTROL_API_PATHS.routing, () => routingView(Date.now())],
     [CONTROL_API_PATHS.runtime, () => runtimeView(Date.now())],
     [CONTROL_API_PATHS.evaluations, () => evaluationsView()],
+    [CONTROL_API_PATHS.qualification, (_actor, _root, codexHome) => qualificationView(codexHome ?? defaultCodexHomeForReconciliation())],
     [CONTROL_API_PATHS.github, (actor, root) => githubWorkflowsView(root, { actorRole: actor.role })]
 ]);
 
@@ -5059,9 +5080,15 @@ async function isReadOnlyCollection(
     try {
         body = await renderCollection(actor, options.repositoryRoot, options.codexHome);
     } catch (error) {
-        if (!(error instanceof EvaluationSourceUnavailableError)) throw error;
-        sendControlError(response, 503, "autodev_control_evaluations_unavailable", "Evaluation history is unavailable from the telemetry store.");
-        return true;
+        if (error instanceof EvaluationSourceUnavailableError) {
+            sendControlError(response, 503, "autodev_control_evaluations_unavailable", "Evaluation history is unavailable from the telemetry store.");
+            return true;
+        }
+        if (error instanceof QualificationRunUnavailableError) {
+            sendControlError(response, 503, "autodev_control_qualification_unavailable", "The recorded qualification run is unreadable.");
+            return true;
+        }
+        throw error;
     }
     sendJson(response, 200, body, {
         "cache-control": "no-store",

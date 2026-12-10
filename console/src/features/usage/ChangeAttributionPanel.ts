@@ -77,8 +77,10 @@ function formatLineTotals(counts: ChangeAttributionScopeCounts): { readonly valu
             detail: "Binary or unmeasurable changes only"
         };
     }
+    // `none`: the attribution was read and holds no mutation to measure, so
+    // zero lines changed is the measurement, not a missing one.
     return {
-        value: NOT_OBSERVED_LABEL,
+        value: "None",
         detail: "No line-changing mutations observed"
     };
 }

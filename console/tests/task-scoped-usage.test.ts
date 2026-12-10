@@ -68,7 +68,17 @@ function span(timestamp: string): UsageSessionSpanSummary {
 }
 
 function evidence(spans: readonly UsageSessionSpanSummary[], total: number | null = spans.length): UsageSessionEvidence {
-    return { total, limit: 200, offset: 0, hasMore: false, partial: false, estimatedCostUsd: 0.03, spans };
+    return {
+        total,
+        limit: 200,
+        offset: 0,
+        hasMore: false,
+        partial: false,
+        estimatedCostUsd: 0.03,
+        spans,
+        toolCalls: { status: "observed", partial: false, rows: [{ server: "filesystem", tool: "read_text_file", calls: 3, errors: 1 }] },
+        skillReads: { status: "observed", partial: false, rows: [{ skill: "bug-fix", reads: 2, errors: 0 }] }
+    };
 }
 
 /**
@@ -187,6 +197,8 @@ test("a shared worker session is stated rather than left to the reader", () => {
         })
     );
     assert.match(markup, /also carried another delegated task/u);
+    // A single delegated task records no group; that is the record, not a gap.
+    assert.match(markup, /None \(single task\)/u);
 });
 
 test("the task's scope, id and lineage are stated once, in the task's own record", () => {

@@ -392,34 +392,31 @@ const USAGE_TRACE_DETAIL_FEATURE = "usage-trace-detail";
 const USAGE_TRACE_DETAIL_HEADING_ID = "usage-trace-detail-heading";
 const USAGE_TRACE_DETAIL_TITLE = "Trace detail";
 
-const UNKNOWN_FILTER_OPTIONS: UsageFilterOptions = {
-    workspace: null,
-    provider: null,
-    model: null,
-    agent: null,
-    skill: null
-};
-
 function renderFilterSelect(
     name: "workspace" | "provider" | "model" | "agent" | "skill",
     label: string,
-    options: readonly string[] | null,
+    // `undefined` while the telemetry read is still in flight; `null` once the
+    // read returned without reporting this dimension.
+    options: readonly string[] | null | undefined,
     selected: readonly string[]
 ): React.JSX.Element {
-    if (options === null) {
+    if (options === null || options === undefined) {
+        const isPending = options === undefined;
         return React.createElement(
             "div",
             { className: FIELD_GROUP_CLASS },
             React.createElement(SelectField, {
                 name: `${name}-unobserved`,
                 label: `${label}:`,
-                options: [{ value: "", label: NOT_OBSERVED_LABEL }],
+                options: [{ value: "", label: isPending ? "Loading" : NOT_OBSERVED_LABEL }],
                 disabled: true,
-                // The control is not broken and never will be usable until a telemetry
-                // source reports on it, so it says which of the two it is: the filter
-                // has no options because the dimension was not observed.
-                disabledReason: `No ${label.toLowerCase()} options were observed, so this filter cannot narrow the results. The telemetry source has not reported this dimension.`,
-                dataAttributes: { "data-filter-options-observed": "false" }
+                // The control is not broken, so it says why it is unusable: either
+                // the telemetry read has not returned yet, or it returned without
+                // reporting this dimension.
+                disabledReason: isPending
+                    ? `The telemetry read is still loading, so ${label.toLowerCase()} options are not available yet.`
+                    : `No ${label.toLowerCase()} options were observed, so this filter cannot narrow the results. The telemetry source has not reported this dimension.`,
+                dataAttributes: { "data-filter-options-observed": isPending ? "pending" : "false" }
             }),
             ...selected.map((value) =>
                 React.createElement("input", {
@@ -510,7 +507,7 @@ cognitive complexity.
 */
 function renderFilterControls(
     isActiveSessions: boolean,
-    filterOptions: UsageFilterOptions,
+    filterOptions: UsageFilterOptions | undefined,
     selectedValues: UsageFilterSelection["values"]
 ): React.JSX.Element {
     if (isActiveSessions) {
@@ -527,11 +524,11 @@ function renderFilterControls(
     return React.createElement(
         "div",
         { className: "contents" },
-        renderFilterSelect("workspace", "Workspace", filterOptions.workspace, selectedValues.workspace ?? []),
-        renderFilterSelect("provider", "Provider", filterOptions.provider, selectedValues.provider ?? []),
-        renderFilterSelect("model", "Requested model", filterOptions.model, selectedValues.model ?? []),
-        renderFilterSelect("agent", "Agent / role", filterOptions.agent, selectedValues.agent ?? []),
-        renderFilterSelect("skill", "Skill", filterOptions.skill, selectedValues.skill ?? [])
+        renderFilterSelect("workspace", "Workspace", filterOptions?.workspace, selectedValues.workspace ?? []),
+        renderFilterSelect("provider", "Provider", filterOptions?.provider, selectedValues.provider ?? []),
+        renderFilterSelect("model", "Requested model", filterOptions?.model, selectedValues.model ?? []),
+        renderFilterSelect("agent", "Agent / role", filterOptions?.agent, selectedValues.agent ?? []),
+        renderFilterSelect("skill", "Skill", filterOptions?.skill, selectedValues.skill ?? [])
     );
 }
 
@@ -917,7 +914,16 @@ function renderLaunchSummaryCards(summary: UsageAgentLaunchSummary, isPreSelecti
         }),
         React.createElement(StatCard, {
             title: "Launch Success Rate",
-            value: launchSummaryCardValue(isPreSelectionApplicable, summary.launchSuccessRatePercent, formatCacheRate),
+            // A rate over zero resolved launches has no value: the counters
+            // were read and nothing launched, which is not an unread rate.
+            value:
+                isPreSelectionApplicable &&
+                summary.launchSuccessRatePercent === null &&
+                summary.started === 0 &&
+                summary.rejected === 0 &&
+                summary.failedBeforeStart === 0
+                    ? "No launches"
+                    : launchSummaryCardValue(isPreSelectionApplicable, summary.launchSuccessRatePercent, formatCacheRate),
             subtitle: "Started / (started + rejected + failed before start)"
         }),
         React.createElement(StatCard, {
@@ -1547,6 +1553,16 @@ function durableCallsFor(evidence: UsageMcpDurableEvidence, server: string): { r
 }
 
 /**
+The roles seen calling a server, as a reading. An empty list is an observed
+"none" whenever the durable telemetry answered for the range; only a durable
+read that did not answer (or answered partially and saw nothing) leaves the
+roles unobserved.
+*/
+function rolesWhenRead(durableEvidence: { readonly calls: number | null }, roles: readonly string[]): readonly string[] | null {
+    return roles.length === 0 && durableEvidence.calls === null ? null : roles;
+}
+
+/**
 The row of a server the live gateway ledger never reported on.
 
 The ledger only covers the calls served since the gateway process
@@ -1561,7 +1577,7 @@ function unobservedMcpRow(
         name: server.name,
         configured: true,
         roles: server.roles,
-        usedByRoles: durableEvidence.roles.length > 0 ? durableEvidence.roles : null,
+        usedByRoles: rolesWhenRead(durableEvidence, durableEvidence.roles),
         enabled: server.enabled,
         usageState: MCP_USAGE_NOT_OBSERVED,
         rangeToolCalls: durableEvidence.calls,
@@ -1614,7 +1630,7 @@ function buildUsageMcpRows(
             name: server.name,
             configured: true,
             roles: server.roles,
-            usedByRoles: usedByRoles.length > 0 ? usedByRoles : null,
+            usedByRoles: rolesWhenRead(durableEvidence, usedByRoles),
             enabled: server.enabled,
             usageState: mcpUsageState(server, observation, durableEvidence),
             rangeToolCalls: durableEvidence.calls,
@@ -1626,14 +1642,15 @@ function buildUsageMcpRows(
     if (isRuntimeObserved) {
         for (const observed of runtime.servers) {
             if (configuredNames.has(observed.name)) continue;
+            const durableEvidence = durableCallsFor(durable, observed.name);
             rows.push({
                 name: observed.name,
                 configured: false,
                 roles: [],
-                usedByRoles: observedRoles(observed),
+                usedByRoles: [...new Set([...durableEvidence.roles, ...observedRoles(observed)])],
                 enabled: null,
                 usageState: observed.health === "stale" ? "stale" : "observed-unconfigured",
-                rangeToolCalls: null,
+                rangeToolCalls: durableEvidence.calls,
                 toolCalls: observed.toolCalls,
                 failures: observed.failures
             });
@@ -1757,7 +1774,9 @@ function renderMcpServersPanel(mcpInventory: UsageMcpInventory | undefined, dura
                     ? NOT_OBSERVED_LABEL
                     : chipList({
                           items: server.usedByRoles,
-                          emptyLabel: NOT_OBSERVED_LABEL,
+                          // The sources answered and no role's call was among
+                          // them: an observed "none", not a missing reading.
+                          emptyLabel: "None",
                           testId: "usage-mcp-used-by-roles"
                       }),
             meta: { align: "tokens", weight: 140 }
@@ -2311,7 +2330,7 @@ type UsageBodyProperties = Omit<
 
 function renderUsageFilterBar(
     selection: UsageFilterSelection,
-    filterOptions: UsageFilterOptions,
+    filterOptions: UsageFilterOptions | undefined,
     selectedValues: UsageFilterSelection["values"],
     isActiveSessions: boolean,
     isDetailScoped: boolean,
@@ -2432,7 +2451,7 @@ function renderUsageBody({
 
 export function UsageView({
     metrics,
-    filterOptions = UNKNOWN_FILTER_OPTIONS,
+    filterOptions,
     traceList,
     traceLookup,
     selection = DEFAULT_SELECTION,

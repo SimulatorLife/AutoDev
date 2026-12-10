@@ -1,4 +1,9 @@
-import type { UsageMetricsData } from "@simulatorlife/autodev-core";
+import {
+    type ControlApiQualificationResponse,
+    QUALIFICATION_AREAS,
+    QUALIFICATION_STATUSES,
+    type UsageMetricsData
+} from "@simulatorlife/autodev-core";
 import React from "react";
 
 import { SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
@@ -193,6 +198,58 @@ function telemetryBody(metrics: UsageMetricsData): React.JSX.Element {
     );
 }
 
+function qualificationBody(data: ControlApiQualificationResponse): React.JSX.Element {
+    const { run, generation, stale } = data;
+    if (run === null) {
+        return h("p", { className: MUTED_META_CLASS }, "No qualification run recorded. Run ", h("code", null, "pnpm autodev qualify"), ".");
+    }
+    const isCurrent = !stale && generation !== null && generation === run.generation;
+    const omittedAreas = QUALIFICATION_AREAS.filter((area) => !run.areas.includes(area));
+    const omittedAreaLabels = omittedAreas.join(", ");
+    const completed =
+        run.completedAt === null
+            ? " · Incomplete run"
+            : h(React.Fragment, null, " · Completed ", h(InstantDisplay, { value: run.completedAt, label: "Completed" }));
+    return h(
+        React.Fragment,
+        null,
+        h(
+            "p",
+            { className: isCurrent ? MUTED_META_CLASS : WARNING_CLASS, "data-qualification-current": isCurrent },
+            isCurrent ? "Current installed generation" : "Historical evidence — current installation is not qualified by this report."
+        ),
+        h("dl", { className: FACT_GRID_CLASS }, [
+            fact("Recorded verdict", run.status),
+            fact("Run", run.runId),
+            fact("Recorded generation", run.generation),
+            fact("Installed generation", generation ?? NOT_OBSERVED_LABEL)
+        ]),
+        h("p", { className: MUTED_META_CLASS }, "Started ", h(InstantDisplay, { value: run.startedAt, label: "Started" }), completed),
+        omittedAreas.length > 0 ? h("p", { className: WARNING_CLASS }, "Partial qualification. Areas not selected: ", omittedAreaLabels, ".") : null,
+        facts(QUALIFICATION_STATUSES.map((status) => fact(status, count(run.counts[status])))),
+        h(
+            "ul",
+            { role: "list", className: "m-0 flex list-none flex-col gap-2 p-0", "aria-label": "Qualification checks" },
+            run.checks.map((check) =>
+                h(
+                    "li",
+                    { key: check.id, className: `${NESTED_PANEL_CLASS} min-w-0 break-words`, "data-qualification-status": check.status },
+                    h(
+                        "div",
+                        { className: "flex flex-wrap gap-x-3 gap-y-1 text-sm" },
+                        h("strong", null, check.title),
+                        h("span", { className: MUTED_META_CLASS }, check.area),
+                        h("span", { className: NUMERIC_VALUE_CLASS }, check.status),
+                        h(InstantDisplay, { value: check.observedAt, label: "Observed" })
+                    ),
+                    check.detail === undefined ? null : h("p", { className: MUTED_META_CLASS }, check.detail),
+                    check.remediation === undefined ? null : h("p", { className: MUTED_META_CLASS }, "Remediation: ", check.remediation)
+                )
+            )
+        )
+    );
+}
+
 function sourceBody<T>(value: OverviewRead<T>, body: (data: T) => React.JSX.Element): React.JSX.Element {
     return value.status === "ok" ? body(value.data) : sourceNotice(value);
 }
@@ -207,6 +264,7 @@ export function OverviewSignals({ data }: { readonly data: OverviewData }): Reac
         section("live", "Active sessions", sourceBody(data.liveActivity, liveActivityBody)),
         section("providers", "Providers", sourceBody(data.providers, providersBody)),
         section("failures", "Recent failures", sourceBody(data.failures, failuresBody)),
-        section("telemetry", "Telemetry, last 24 hours", sourceBody(data.telemetry, telemetryBody))
+        section("telemetry", "Telemetry, last 24 hours", sourceBody(data.telemetry, telemetryBody)),
+        section("qualification", "Installed system qualification", sourceBody(data.qualification, qualificationBody))
     );
 }

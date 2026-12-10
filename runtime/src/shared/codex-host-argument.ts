@@ -11,3 +11,13 @@ shared layer, where both read it from one place and the projection and the
 recognition can never disagree about its spelling.
 */
 export const CODEX_HOST_ARGUMENT = "--client=codex";
+
+/**
+The command a declared hook runs once projected into the user's Codex
+configuration. The installer writes this form, and the Control API compares
+the declaration against the applied projection in this form, so the desired
+and observed hook generations describe the same commands.
+*/
+export function codexProjectedHookCommand(command: string): string {
+    return `${command} ${CODEX_HOST_ARGUMENT}`;
+}

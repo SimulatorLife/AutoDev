@@ -13,7 +13,7 @@ import { handleRequest } from "../src/router/http.ts";
 import { getDefaultUsageTracker, safePrivacyWorkspace } from "../src/router/usage.ts";
 import { CODEX_HOST_ARGUMENT } from "../src/shared/codex-host-argument.ts";
 import { readLocalAdmission } from "../src/shared/local-admission.ts";
-import { SKILL_READ_EVENTS_PATH } from "../src/shared/skill-read-observation.ts";
+import { reportGatewaySkillReads, SKILL_READ_EVENTS_PATH } from "../src/shared/skill-read-observation.ts";
 
 const REPO_ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const SKILL_PATH = path.relative(REPO_ROOT, path.join(REPO_ROOT, ".rulesync", "skills", "orchestration", "SKILL.md"));
@@ -60,6 +60,7 @@ test("the hook reports an AutoDev session's read with its own attribution, once 
             sessionId: "codex-session-1",
             eventId: (posts[0]?.body as { eventId: string }).eventId,
             skill: "orchestration",
+            outcome: "read",
             role: "orchestrator",
             provider: null,
             model: "gpt-6-luna",
@@ -67,6 +68,91 @@ test("the hook reports an AutoDev session's read with its own attribution, once 
         });
         // One turn's repeated read carries one identity.
         assert.deepEqual(posts[1]?.body, posts[0]?.body);
+    } finally {
+        rmSync(codexHome, { recursive: true, force: true });
+    }
+});
+
+test("the hook leaves a filesystem MCP read to the gateway that served it", async (t) => {
+    const codexHome = mkdtempSync(path.join(tmpdir(), "skill-read-hook-mcp-"));
+    try {
+        ensureLocalAdmission(codexHome);
+        const fetchMock = t.mock.method(globalThis, "fetch", async () => new Response("{}", { status: 200 }));
+        const payload = JSON.stringify({
+            session_id: "codex-session-1",
+            turn_id: "turn-1",
+            cwd: REPO_ROOT,
+            tool_name: "mcp__filesystem__read_text_file",
+            tool_input: { path: path.join(REPO_ROOT, SKILL_PATH) }
+        });
+        await reportSkillRead(payload, { CODEX_HOME: codexHome, HOME: codexHome }, [CODEX_HOST_ARGUMENT]);
+        assert.equal(fetchMock.mock.callCount(), 0);
+    } finally {
+        rmSync(codexHome, { recursive: true, force: true });
+    }
+});
+
+test("the gateway reports each skill a served filesystem read names, with its verified attribution and outcome", async (t) => {
+    const codexHome = mkdtempSync(path.join(tmpdir(), "skill-read-gateway-"));
+    try {
+        ensureLocalAdmission(codexHome);
+        const bodies: unknown[] = [];
+        t.mock.method(globalThis, "fetch", async (_url: unknown, options: RequestInit) => {
+            bodies.push(JSON.parse(String(options.body)));
+            return new Response("{}", { status: 200 });
+        });
+        const environment = { CODEX_HOME: codexHome, HOME: codexHome };
+        const attribution = { sessionId: "native:chatgpt:aaaaaaaaaaaaaaaaaaaaaaaa", role: "orchestrator", workspace: "AutoDev" };
+        const orchestration = path.join(REPO_ROOT, ".rulesync", "skills", "orchestration", "SKILL.md");
+        const ccc = path.join(REPO_ROOT, ".rulesync", "skills", "ccc", "SKILL.md");
+        await reportGatewaySkillReads(
+            "read_multiple_files",
+            { paths: [orchestration, path.join(REPO_ROOT, "AGENTS.md"), ccc] },
+            attribution,
+            false,
+            environment
+        );
+        await reportGatewaySkillReads("read_text_file", { path: orchestration }, attribution, true, environment);
+        await reportGatewaySkillReads("write_file", { path: orchestration }, attribution, false, environment);
+
+        assert.deepEqual(
+            bodies.map((body) => {
+                const { eventId, ...rest } = body as { eventId: string };
+                assert.match(eventId, /^read:[0-9a-f]{64}$/u);
+                return rest;
+            }),
+            [
+                {
+                    sessionId: attribution.sessionId,
+                    skill: "orchestration",
+                    outcome: "read",
+                    role: "orchestrator",
+                    provider: null,
+                    model: null,
+                    workspace: "AutoDev"
+                },
+                {
+                    sessionId: attribution.sessionId,
+                    skill: "ccc",
+                    outcome: "read",
+                    role: "orchestrator",
+                    provider: null,
+                    model: null,
+                    workspace: "AutoDev"
+                },
+                {
+                    sessionId: attribution.sessionId,
+                    skill: "orchestration",
+                    outcome: "error",
+                    role: "orchestrator",
+                    provider: null,
+                    model: null,
+                    workspace: "AutoDev"
+                }
+            ]
+        );
+        // Every call is its own read: identities never collide across calls.
+        assert.equal(new Set(bodies.map((body) => (body as { eventId: string }).eventId)).size, 3);
     } finally {
         rmSync(codexHome, { recursive: true, force: true });
     }
@@ -94,6 +180,7 @@ test("the Runtime records an authenticated read once and refuses an unauthentica
         sessionId: "codex-session-route",
         eventId: `read:${"a".repeat(64)}`,
         skill: "orchestration",
+        outcome: "read",
         role: "orchestrator",
         provider: null,
         model: "gpt-6-luna",

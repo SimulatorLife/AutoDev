@@ -35,7 +35,7 @@ import {
 } from "@simulatorlife/autodev-runtime/config";
 import { autodevHome as resolveAutodevHome } from "@simulatorlife/autodev-runtime/shared/autodev-home";
 import { listBundledPlugins } from "@simulatorlife/autodev-runtime/shared/bundled-plugins";
-import { CODEX_HOST_ARGUMENT } from "@simulatorlife/autodev-runtime/shared/codex-host-argument";
+import { codexProjectedHookCommand } from "@simulatorlife/autodev-runtime/shared/codex-host-argument";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { findAgyBinary, findCopilotBinary, resolveCommandOnPath } from "@simulatorlife/autodev-runtime/shared/executables";
@@ -1306,7 +1306,8 @@ export function renderCodexUserHooks(repositoryRoot: string): string {
 }
 
 /**
-Mark every projected Codex hook command with {@link CODEX_HOST_ARGUMENT}.
+Mark every projected Codex hook command with the Codex host argument (see
+{@link codexProjectedHookCommand}).
 
 Codex runs on its own account and model, so nothing in a hook's payload says
 the session is AutoDev's orchestrator root; the argument does, and only this
@@ -1319,7 +1320,7 @@ function withCodexHostArgument(hooksJson: string): string {
     const handlers = Object.values(projection.hooks ?? {})
         .flat()
         .flatMap((group) => group.hooks ?? []);
-    for (const handler of handlers) if (typeof handler.command === "string") handler.command = `${handler.command} ${CODEX_HOST_ARGUMENT}`;
+    for (const handler of handlers) if (typeof handler.command === "string") handler.command = codexProjectedHookCommand(handler.command);
     return `${JSON.stringify(projection, null, 2)}\n`;
 }
 

@@ -73,6 +73,7 @@ function runOperation(name: string, op: Operation): void {
         getDefaultUsageTracker().recordSkillRead({
             eventId: stringValue(op, "eventId"),
             skill: stringValue(op, "skill"),
+            outcome: "read",
             workspace: stringValue(op, "workspace")
         });
         return;

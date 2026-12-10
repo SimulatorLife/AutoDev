@@ -157,26 +157,65 @@ function matchSkillReadTarget(
 }
 
 /**
-The path a direct file-read tool names in its arguments, if it names one.
+Every path a direct file-read tool names in its arguments: the single path
+key it carries, or each entry of a multi-file read.
 */
-function directReadPath(arguments_: Record<string, unknown>): string | null {
+function directReadPaths(arguments_: Record<string, unknown>): string[] {
     for (const key of DIRECT_PATH_KEYS) {
         const value = arguments_[key];
-        if (typeof value === "string" && value.trim()) return value.trim();
+        if (typeof value === "string" && value.trim()) return [value.trim()];
     }
     for (const key of ARRAY_PATH_KEYS) {
         const value = arguments_[key];
         if (!Array.isArray(value)) continue;
-        const first = value.find((entry) => typeof entry === "string" && entry.trim());
-        if (typeof first === "string") return first.trim();
+        return value.filter((entry): entry is string => typeof entry === "string" && entry.trim().length > 0).map((entry) => entry.trim());
     }
-    return null;
+    return [];
 }
 
 const FILESYSTEM_TOOL_PREFIX = /^(?:mcp__)?filesystem(?:__|[-/.])/u;
 
 /**
-Identify a canonical skill read requested through a native, MCP, or shell tool.
+Whether a host-reported tool name is the `filesystem` MCP server's.
+
+Every provider reaches `filesystem` through the shared MCP gateway, and the
+gateway owns the observation of its calls -- skill reads included. A native
+hook that sees the same call under its MCP name leaves it to the gateway, so
+one read is never counted at two boundaries.
+*/
+export function isFilesystemMcpToolName(toolName: unknown): boolean {
+    return FILESYSTEM_TOOL_PREFIX.test(
+        String(toolName ?? "")
+            .trim()
+            .toLowerCase()
+    );
+}
+
+/**
+Every distinct skill a `filesystem` read call asks for, in argument order.
+
+The gateway calls this with the bare tool name of an admitted `filesystem`
+call. A multi-file read that names several skills' `SKILL.md` is a read of
+each of them; one that names the same skill twice is one read.
+*/
+export function identifyFilesystemSkillReads(
+    toolName: string,
+    toolInput: unknown,
+    { cwd = null, roots }: { readonly cwd?: string | null; readonly roots?: readonly string[] } = {}
+): { skill: string; root: string }[] {
+    if (!toolInput || typeof toolInput !== "object" || Array.isArray(toolInput) || !SKILL_READ_TOOL_NAMES.has(toolName.trim().toLowerCase()))
+        return [];
+    const resolvedRoots = roots ?? resolveSkillRoots();
+    const reads = new Map<string, { skill: string; root: string }>();
+    for (const candidate of directReadPaths(toolInput as Record<string, unknown>)) {
+        const match = matchSkillReadTarget(candidate, cwd, resolvedRoots);
+        if (match && !reads.has(match.skill)) reads.set(match.skill, match);
+    }
+    return reads.values().toArray();
+}
+
+/**
+Identify a canonical skill read requested through a native file-read or shell tool.
 Resolve direct file paths against the hook's working directory and use the
 first recognized skill among shell read candidates. The result identifies the
 request for attribution. The caller owns reporting and event identity.
@@ -186,17 +225,16 @@ export function identifySkillRead(
     toolInput: unknown,
     { cwd = null, roots }: { readonly cwd?: string | null; readonly roots?: readonly string[] } = {}
 ): { skill: string; root: string } | null {
-    // A `filesystem` tool arrives under its MCP name (`mcp__filesystem__…` from
-    // Codex, `filesystem__…`, `filesystem-…` or `filesystem/…` from a bridge);
-    // the bare tool name is what says whether it reads.
+    // A `filesystem` MCP call is the gateway's observation
+    // (`identifyFilesystemSkillReads`); this reads native tools only.
+    if (isFilesystemMcpToolName(toolName)) return null;
     const name = String(toolName ?? "")
         .trim()
-        .toLowerCase()
-        .replace(FILESYSTEM_TOOL_PREFIX, "");
+        .toLowerCase();
 
     const arguments_ = toolInput && typeof toolInput === "object" && !Array.isArray(toolInput) ? (toolInput as Record<string, unknown>) : {};
     if (SKILL_READ_TOOL_NAMES.has(name)) {
-        return matchSkillReadTarget(directReadPath(arguments_), cwd, roots);
+        return matchSkillReadTarget(directReadPaths(arguments_)[0] ?? null, cwd, roots);
     }
     if (!SKILL_EXEC_TOOL_NAMES.has(name)) return null;
 

@@ -988,9 +988,15 @@ The denominator is the explicit verdicts and never the row count. A store
 where most runs report no verdict would otherwise score a single pass as 100%,
 which is the score-threshold inference the target state rules out.
 */
+/**
+The share of explicit verdicts that passed. Runs whose verdict was never
+observed leave the rate unobserved; a tally with no runs at all has no rate to
+observe, which is a measured empty rather than a missing reading.
+*/
 function passRate(counts: OutcomeTally): string {
     const observed = observedVerdicts(counts);
-    return observed === 0 ? NOT_OBSERVED_LABEL : `${Math.round((counts.passed / observed) * 100)}%`;
+    if (observed > 0) return `${Math.round((counts.passed / observed) * 100)}%`;
+    return counts.runs === 0 ? "No results" : NOT_OBSERVED_LABEL;
 }
 
 function comparisonColumns(label: string): readonly ColumnDef<DataTableFeatures, readonly [string, OutcomeTally]>[] {

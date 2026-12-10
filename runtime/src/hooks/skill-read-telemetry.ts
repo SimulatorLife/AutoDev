@@ -1,6 +1,7 @@
 // Observe SKILL.md read requests from native PreToolUse hooks and report
 // them to the Runtime with the session's own attribution. A request is not
-// proof that the file read completed.
+// proof that the file read completed. Reads through the `filesystem` MCP
+// server are the shared gateway's observation, not this hook's.
 
 import { createHash } from "node:crypto";
 import process from "node:process";
@@ -9,7 +10,7 @@ import { isEntryPoint } from "../shared/entry-point.ts";
 import { observedLabel, observedWorkspace } from "../shared/native-session-observation.ts";
 import { postRuntimeObservation } from "../shared/runtime-observation.ts";
 import { SKILL_READ_EVENTS_PATH, skillReadObservationSchema } from "../shared/skill-read-observation.ts";
-import { identifySkillRead } from "../shared/skill-reads.ts";
+import { identifySkillRead, isFilesystemMcpToolName } from "../shared/skill-reads.ts";
 import { extractHookContext, extractHookToolCall, parseHookPayload, pickHookString } from "./hook-payload.ts";
 
 /**
@@ -35,8 +36,10 @@ export async function reportSkillRead(
     if (!tool) return;
     const context = extractHookContext(payload, environment, arguments_);
     // An unrelated native chat that only shares the projected hooks is not an
-    // AutoDev session, so its reads are not AutoDev's evidence.
-    if (!context.sessionId || context.origin === "unmanaged") return;
+    // AutoDev session, so its reads are not AutoDev's evidence. The gateway
+    // observes every `filesystem` call it serves; counting the same call here
+    // too would make one read two.
+    if (!context.sessionId || context.origin === "unmanaged" || isFilesystemMcpToolName(tool.toolName)) return;
     const match = identifySkillRead(tool.toolName, tool.toolInput, {
         cwd: context.cwd
     });
@@ -48,6 +51,7 @@ export async function reportSkillRead(
         sessionId: context.sessionId,
         eventId,
         skill: match.skill,
+        outcome: "read",
         role: observedLabel(context.role),
         provider: observedLabel(context.provider),
         model: observedLabel(context.model),

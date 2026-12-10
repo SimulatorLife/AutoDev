@@ -42,7 +42,6 @@ function skillsResponse(overrides: Record<string, unknown> = {}): Record<string,
                 scope: "repo",
                 scopeLocation: "/repo/.agents/skills/dry",
                 workspace: "autodev",
-                observedExposure: 3,
                 observedUse: 1,
                 observedError: 0
             }

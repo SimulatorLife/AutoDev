@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
 import test from "node:test";
+
+import { CODEX_HOST_ARGUMENT } from "@simulatorlife/autodev-runtime/shared/codex-host-argument";
 
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { errorCode, makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
@@ -227,6 +229,32 @@ test("external hook changes update the declared side without generating a projec
     const applied = await call("GET", "/control/hooks-applied", options);
     assert.equal(applied.body?.available, false);
     assert.deepEqual(applied.body?.events, []);
+});
+
+test("an applied projection written by the installer reads as converged with its apply time", async (t) => {
+    const options = fixture();
+    t.after(() => rmSync(options.root, { recursive: true, force: true }));
+    // The installer projects each declared command with the Codex host
+    // argument appended; the reconciliation compares the declaration in that
+    // projected form, so an up-to-date projection is not drift.
+    const appliedPath = path.join(options.codexHome, "hooks.json");
+    writeFileSync(
+        appliedPath,
+        JSON.stringify({
+            hooks: {
+                SessionStart: [{ matcher: ".*", hooks: [{ type: "command", command: `node session-start.ts ${CODEX_HOST_ARGUMENT}` }] }],
+                SessionEnd: [{ hooks: [{ type: "command", command: `node session-end.ts ${CODEX_HOST_ARGUMENT}` }] }]
+            }
+        })
+    );
+    const applied = await call("GET", "/control/hooks-applied", options);
+    assert.equal(applied.statusCode, 200);
+    const status = (applied.body?.reconciliation as { status: Record<string, unknown> }).status;
+    assert.equal(status.desiredGeneration, status.observedGeneration);
+    assert.equal(status.convergence, "converged");
+    // The projection's write is the last apply; the read is the observation.
+    assert.equal(status.lastApplyAt, statSync(appliedPath).mtime.toISOString());
+    assert.equal(typeof status.lastObservationAt, "string");
 });
 
 test("hook reads and retired writes require authentication", async (t) => {

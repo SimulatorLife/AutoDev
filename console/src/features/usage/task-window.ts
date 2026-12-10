@@ -90,6 +90,10 @@ export function windowedSpanEvidence(evidence: UsageSessionEvidence, window: Tas
         hasMore: evidence.hasMore,
         partial: evidence.partial || evidence.hasMore || !isCovered,
         estimatedCostUsd: totals.costUsd,
-        spans
+        spans,
+        // The breakdowns are the worker session's whole, not the window's:
+        // the store answers them per session. The task page says so.
+        toolCalls: evidence.toolCalls,
+        skillReads: evidence.skillReads
     };
 }

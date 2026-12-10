@@ -157,7 +157,6 @@ test("the control API mapping carries the scope facts through", () => {
                 scope: "repo",
                 scopeLocation: "/repo/.agents/skills/opentelemetry",
                 workspace: "SimulatorLife/AutoDev",
-                observedExposure: 3,
                 observedUse: 1,
                 observedError: 2
             },
@@ -169,7 +168,6 @@ test("the control API mapping carries the scope facts through", () => {
                 scope: null,
                 scopeLocation: null,
                 workspace: null,
-                observedExposure: null,
                 observedUse: null,
                 observedError: null
             }
@@ -199,20 +197,21 @@ test("the observed counts are reported, and an unobserved skill is not a zero", 
     const telemetry = {
         observed: true,
         bySkill: new Map([
-            ["opentelemetry", { observedExposure: 3, observedUse: 1, observedError: 2 }],
-            ["code-review", { observedExposure: 0, observedUse: 0, observedError: 0 }],
-            ["playtest-analysis", { observedExposure: null, observedUse: null, observedError: null }]
+            ["opentelemetry", { observedUse: 1, observedError: 2 }],
+            ["code-review", { observedUse: 0, observedError: 0 }],
+            ["playtest-analysis", { observedUse: null, observedError: null }]
         ])
     };
     const markup = renderSkills([REPO_SKILL, USER_SKILL, UNINSTALLED_SKILL], telemetry);
     assert.match(markup, /data-skill-runtime-observed="true"/);
-    // "0 exposed" is an observation; "Not observed" is the absence of one.
-    assert.match(markup, /3 exposed · 1 used · 2 failed/);
-    assert.match(markup, /0 exposed · 0 used · 0 failed/);
+    // "0 used" is an observation; "Not observed" is the absence of one.
+    assert.match(markup, /1 used · 2 failed/);
+    assert.match(markup, /0 used · 0 failed/);
+    assert.doesNotMatch(markup, /exposed ·/u);
     assert.match(markup, /Not observed/);
     // The cards sum what was observed, and they do not count a skill that was
     // never seen as a skill that was seen and never used.
-    assert.match(markup, /Observed Exposure<\/dt>[\s\S]*?>3</u);
+    assert.doesNotMatch(markup, /Observed Exposure/u);
     assert.match(markup, /Usage Evidence<\/dt>[\s\S]*?>1</u);
     // A skill whose reads failed is a fact of its own: it is not folded into
     // the uses, so a broken skill cannot read as an unused one.
@@ -222,21 +221,19 @@ test("the observed counts are reported, and an unobserved skill is not a zero", 
 test("the runtime telemetry is reported as observed only when it was", () => {
     const markup = renderSkills([REPO_SKILL], {
         observed: false,
-        bySkill: new Map([["opentelemetry", { observedExposure: null, observedUse: null, observedError: null }]])
+        bySkill: new Map([["opentelemetry", { observedUse: null, observedError: null }]])
     });
     assert.match(markup, /data-skill-runtime-observed="false"/);
-    assert.match(markup, /Observed Exposure<\/dt>[\s\S]*?>Not observed</u);
     assert.match(markup, /Usage Evidence<\/dt>[\s\S]*?>Not observed</u);
     assert.match(markup, /Observed Failures<\/dt>[\s\S]*?>Not observed</u);
 });
 
-test("hook-observed skill use renders its count while unobserved exposure and failure cards stay Not observed", () => {
+test("observed skill use renders its count while an unobserved failure card stays Not observed", () => {
     const markup = renderSkills([REPO_SKILL], {
         observed: true,
-        bySkill: new Map([["opentelemetry", { observedExposure: null, observedUse: 3, observedError: null }]])
+        bySkill: new Map([["opentelemetry", { observedUse: 3, observedError: null }]])
     });
     assert.match(markup, /data-skill-runtime-observed="true"/);
-    assert.match(markup, /Observed Exposure<\/dt>[\s\S]*?>Not observed</u);
     assert.match(markup, /Usage Evidence<\/dt>[\s\S]*?>3</u);
     assert.match(markup, /Observed Failures<\/dt>[\s\S]*?>Not observed</u);
 });
@@ -260,7 +257,6 @@ test("the telemetry mapping keeps a null apart from a zero", () => {
                 scope: "user",
                 scopeLocation: "/home/operator/.agents/skills/seen-never-used",
                 workspace: null,
-                observedExposure: 4,
                 observedUse: 0,
                 observedError: 0
             },
@@ -272,7 +268,6 @@ test("the telemetry mapping keeps a null apart from a zero", () => {
                 scope: "user",
                 scopeLocation: "/home/operator/.agents/skills/never-seen",
                 workspace: null,
-                observedExposure: null,
                 observedUse: null,
                 observedError: null
             }
@@ -282,12 +277,10 @@ test("the telemetry mapping keeps a null apart from a zero", () => {
     });
     assert.equal(telemetry.observed, true);
     assert.deepEqual(telemetry.bySkill.get("seen-never-used"), {
-        observedExposure: 4,
         observedUse: 0,
         observedError: 0
     });
     assert.deepEqual(telemetry.bySkill.get("never-seen"), {
-        observedExposure: null,
         observedUse: null,
         observedError: null
     });

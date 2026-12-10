@@ -1238,13 +1238,15 @@ async function handleSkillReadObservation(request: IncomingMessage, response: Se
     if (accepted) {
         didRecordSkillReadTelemetry({
             skill: observed.skill,
+            outcome: observed.outcome,
+            sessionId: observed.sessionId,
             role: observed.role,
             workspace: observed.workspace && safePrivacyWorkspace(observed.workspace)
         });
         liveFeedEvents.record({
             category: "skills",
-            type: "skill_used",
-            summary: `skill_used: ${observed.skill}`,
+            type: observed.outcome === "error" ? "skill_read_failed" : "skill_used",
+            summary: `${observed.outcome === "error" ? "skill_read_failed" : "skill_used"}: ${observed.skill}`,
             timestamp: null,
             requestId: null,
             provider: observed.provider,

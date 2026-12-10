@@ -44,8 +44,8 @@ interface SkillRow {
     readonly scope: string | null;
     readonly scopeLocation: string | null;
     readonly workspace: string | null;
-    readonly observedExposure: number | null;
     readonly observedUse: number | null;
+    readonly observedError: number | null;
 }
 
 interface Harness {
@@ -217,32 +217,40 @@ test("the read says where a skill is installed and which workspace it belongs to
     }
 });
 
-test("hook-observed skill reads report use counts without fabricating exposure or error zeros", async () => {
+test("observed skill reads report uses and failed reads as separate counts", async () => {
     const h = harness();
     try {
         const tracker = getDefaultUsageTracker();
         tracker.recordSkillRead({
             eventId: "read:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             skill: "release-checklist",
+            outcome: "read",
             workspace: "ws-skill-scope"
         });
         tracker.recordSkillRead({
             eventId: "read:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
             skill: "release-checklist",
+            outcome: "read",
+            workspace: "ws-skill-scope"
+        });
+        tracker.recordSkillRead({
+            eventId: "read:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            skill: "release-checklist",
+            outcome: "error",
             workspace: "ws-skill-scope"
         });
 
         const response = await h.call("GET", "/control/skills");
         assert.equal(response.body?.telemetryObserved, true);
         const observedRow = skillRow(response.body, "release-checklist");
+        // A failed read delivered no skill: it is a failure, not a use.
         assert.equal(observedRow?.observedUse, 2);
-        // Exposure and read-error counts have no producer after bridge removal,
-        // so they remain null (Not observed) instead of a fabricated zero.
-        assert.equal(observedRow?.observedExposure, null);
-        assert.equal((observedRow as { observedError?: number | null } | undefined)?.observedError, null);
-        // A skill the Runtime has never seen is not observed.
-        assert.equal(skillRow(response.body, "repo-only")?.observedExposure, null);
-        assert.equal(skillRow(response.body, "repo-only")?.observedUse, null);
+        assert.equal(observedRow?.observedError, 1);
+        assert.equal(Object.hasOwn(observedRow ?? {}, "observedExposure"), false);
+        // While skill reads are observed, a skill with no read in the window
+        // was read zero times: a measured zero, not an unobserved count.
+        assert.equal(skillRow(response.body, "repo-only")?.observedUse, 0);
+        assert.equal(skillRow(response.body, "repo-only")?.observedError, 0);
     } finally {
         h.restore();
     }
@@ -253,7 +261,6 @@ test("no skill telemetry at all is reported as not observed", async () => {
     try {
         const response = await h.call("GET", "/control/skills");
         assert.equal(response.body?.telemetryObserved, false);
-        assert.equal(skillRow(response.body, "release-checklist")?.observedExposure, null);
         assert.equal(skillRow(response.body, "release-checklist")?.observedUse, null);
     } finally {
         h.restore();

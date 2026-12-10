@@ -67,7 +67,7 @@ import { errorMessage } from "../shared/error-message.ts";
 import { EXECUTION_CONTEXT_META_KEY, type GoalIncarnation, issueDelegationContext, taskGoalAttribution } from "../shared/execution-context.ts";
 import { chatgptConversationDigest, nativeSessionIdentity } from "../shared/native-session-observation.ts";
 import { KEYCHAIN_SECRET_NAMES } from "../shared/runtime-secrets.ts";
-import { readOtlpHeaders, readOtlpTraceEndpoint } from "../telemetry/otlp-config.ts";
+import { reportGatewaySkillReads } from "../shared/skill-read-observation.ts";
 import {
     MCP_SERVER_COCOINDEX,
     MCP_SERVER_CODEGRAPHCONTEXT,
@@ -90,6 +90,7 @@ import {
     snapshotFilesystemMutation,
     snapshotGitCommitCommand
 } from "../telemetry/change-attribution-ledger.ts";
+import { readOtlpHeaders, readOtlpTraceEndpoint } from "../telemetry/otlp-config.ts";
 import { readXacpxCoordinatorCheckpoint, XACPX_COORDINATOR_JOURNAL_ENV, xacpxCoordinatorJournalDirectory } from "../xacpx/coordinator-journal.ts";
 import {
     TERMINAL_XACPX_PEER_STATES,
@@ -3236,6 +3237,13 @@ class PooledBackendController {
                     );
                 } catch (error) {
                     return errorResponse(id, error instanceof Error ? error.message : "External MCP call failed");
+                }
+                // The gateway serves every `filesystem` call on every provider, so it
+                // is the one boundary that observes a SKILL.md read -- delivered or
+                // failed.
+                if (callResult && invocation.server === MCP_SERVER_FILESYSTEM) {
+                    const hasReadFailed = Boolean(callResult.error) || (isRecord(callResult.result) && callResult.result.isError === true);
+                    void reportGatewaySkillReads(toolName, parameters?.arguments, invocation, hasReadFailed);
                 }
                 // After a workspace assignment/switch succeeds, immediately publish
                 // the newly bound workspace label to the native-session observer.

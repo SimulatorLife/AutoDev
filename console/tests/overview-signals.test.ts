@@ -2,7 +2,15 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import type { ControlApiProviderRecord, ControlApiProvidersResponse, UsageMetricsData } from "@simulatorlife/autodev-core";
+import {
+    CONTROL_API_QUALIFICATION_SCHEMA_ID,
+    type ControlApiProviderRecord,
+    type ControlApiProvidersResponse,
+    type ControlApiQualificationResponse,
+    QUALIFICATION_STATUSES,
+    qualificationCounts,
+    type UsageMetricsData
+} from "@simulatorlife/autodev-core";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
@@ -135,7 +143,7 @@ test("exhausted count is classified by typed verdict, not label", () => {
 
 test("without a Control API credential the control sources are not configured, never empty", async () => {
     const data = await readOverview(null);
-    for (const source of [data.liveActivity, data.providers, data.failures]) {
+    for (const source of [data.liveActivity, data.providers, data.failures, data.qualification]) {
         assert.deepEqual(source, {
             status: "not-configured",
             code: NO_CONFIG_CODE,
@@ -161,6 +169,14 @@ const OK_PROVIDER_VERDICTS: OverviewProviderVerdicts = {
     unavailable: 1,
     needsAttention: 0,
     quotaEvidence: "fresh"
+};
+
+const EMPTY_QUALIFICATION: ControlApiQualificationResponse = {
+    schema: CONTROL_API_QUALIFICATION_SCHEMA_ID,
+    readOnly: true,
+    generation: "gen-1",
+    stale: false,
+    run: null
 };
 
 const OK_DATA: OverviewData = {
@@ -220,7 +236,8 @@ const OK_DATA: OverviewData = {
             ]
         }
     },
-    telemetry: { status: "ok", data: METRICS }
+    telemetry: { status: "ok", data: METRICS },
+    qualification: { status: "ok", data: EMPTY_QUALIFICATION }
 };
 
 test("overview prioritizes unified live sessions and renders linked rows, verdicts, failures and telemetry", () => {
@@ -356,7 +373,7 @@ const CONFIG = { baseUrl: "http://control.test", token: "t" } as never;
 const ok = <T>(data: T) => ({ kind: "ok" as const, data });
 
 function readers() {
-    const calls = { runtime: 0, providers: 0, fleetScan: 0, telemetry: 0 };
+    const calls = { runtime: 0, providers: 0, fleetScan: 0, telemetry: 0, qualification: 0 };
     const started: string[] = [];
     const gate = Promise.withResolvers<void>();
     const slow =
@@ -364,8 +381,8 @@ function readers() {
         async (..._arguments: A): Promise<Awaited<R>> => {
             calls[name] += 1;
             started.push(name);
-            if (started.length === 4) gate.resolve();
-            // Resolves only once all four sources have started: proves parallelism.
+            if (started.length === Object.keys(calls).length) gate.resolve();
+            // Resolves only once all sources have started: proves parallelism.
             await gate.promise;
             return value() as Awaited<R>;
         };
@@ -397,7 +414,8 @@ function readers() {
         telemetry: slow("telemetry", () => ({
             kind: "ok",
             data: { metrics: METRICS }
-        }))
+        })),
+        qualification: slow("qualification", () => ok(EMPTY_QUALIFICATION))
     } as unknown as OverviewReaders;
     return { calls, result };
 }
@@ -409,7 +427,8 @@ test("readOverview reads each source once, in parallel, and projects values", as
         runtime: 1,
         providers: 1,
         fleetScan: 1,
-        telemetry: 1
+        telemetry: 1,
+        qualification: 1
     });
     assert.equal(data.liveActivity.status, "ok");
     if (data.liveActivity.status === "ok") {
@@ -423,6 +442,7 @@ test("readOverview reads each source once, in parallel, and projects values", as
     assert.equal(data.failures.status === "ok" && data.failures.data.failingSessionCount, 1);
     assert.equal(data.failures.status === "ok" && data.failures.data.toolFailures, 2);
     assert.equal(data.telemetry.status === "ok" && data.telemetry.data, METRICS);
+    assert.equal(data.qualification.status === "ok" && data.qualification.data, EMPTY_QUALIFICATION);
 });
 
 test("readOverview keeps failed and thrown sources unavailable, not zero", async () => {
@@ -442,16 +462,61 @@ test("readOverview keeps failed and thrown sources unavailable, not zero", async
         fleetScan: async () => {
             throw new Error("boom");
         },
-        telemetry: async () => ({ kind: "unreachable" })
+        telemetry: async () => ({ kind: "unreachable" }),
+        qualification: async () => ({ kind: "unreachable", message: "qualification down" })
     } as unknown as OverviewReaders);
     assert.equal(data.liveActivity.status, "unavailable");
     assert.equal(data.providers.status, "unavailable");
     assert.equal(data.failures.status, "unavailable");
     assert.equal(data.failures.status === "unavailable" && data.failures.message, "boom");
     assert.equal(data.telemetry.status, "unavailable");
+    assert.equal(data.qualification.status, "unavailable");
 });
 
 test("Overview page mounts LiveCountRefresh for five-second visible polling", () => {
     const pageSource = readFileSync(new URL("../app/overview/page.tsx", import.meta.url), "utf8");
     assert.match(pageSource, /LiveCountRefresh/u);
+});
+
+test("qualification distinguishes all recorded verdicts, stale generations and missing evidence", () => {
+    const timestamp = "2026-11-19T10:30:00.000Z";
+    const run: NonNullable<ControlApiQualificationResponse["run"]> = {
+        runId: "run-1",
+        generation: "gen-1",
+        startedAt: timestamp,
+        completedAt: timestamp,
+        status: "failed",
+        areas: ["runtime"],
+        counts: qualificationCounts(QUALIFICATION_STATUSES),
+        checks: QUALIFICATION_STATUSES.map((status) => ({
+            id: status,
+            area: "runtime",
+            title: `Check ${status}`,
+            status,
+            generation: "gen-1",
+            observedAt: timestamp,
+            remediation: "Inspect evidence"
+        }))
+    };
+    const render = (data: ControlApiQualificationResponse) =>
+        renderToStaticMarkup(React.createElement(OverviewSignals, { data: { ...OK_DATA, qualification: { status: "ok", data } } }));
+    const current = render({ ...EMPTY_QUALIFICATION, run });
+    assert.match(current, /data-qualification-current="true"/u);
+    for (const status of QUALIFICATION_STATUSES) {
+        assert.match(current, new RegExp(`data-qualification-status="${status}"`, "u"));
+    }
+    assert.match(current, /Inspect evidence/u);
+    assert.match(current, /Partial qualification. Areas not selected:/u);
+    const stale = render({ ...EMPTY_QUALIFICATION, generation: "gen-2", stale: true, run });
+    assert.match(stale, /data-qualification-current="false"/u);
+    assert.match(stale, /current installation is not qualified/u);
+    assert.match(render({ ...EMPTY_QUALIFICATION, run: { ...run, completedAt: null } }), /Incomplete run/u);
+    assert.match(render(EMPTY_QUALIFICATION), /No qualification run recorded/u);
+    const unavailable = renderToStaticMarkup(
+        React.createElement(OverviewSignals, {
+            data: { ...OK_DATA, qualification: { status: "unavailable", code: "qualification_unreachable", message: "Service down" } }
+        })
+    );
+    assert.match(unavailable, /qualification_unreachable/u);
+    assert.doesNotMatch(unavailable, /No qualification run recorded/u);
 });

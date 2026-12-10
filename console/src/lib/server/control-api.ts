@@ -37,6 +37,7 @@ import {
     CONTROL_API_GITHUB_WORKFLOW_ENABLEMENT_SCHEMA_ID,
     CONTROL_API_MCP_RUNTIME_SCHEMA_ID,
     CONTROL_API_MODEL_PATCH_SCHEMA_ID,
+    CONTROL_API_QUALIFICATION_SCHEMA_ID,
     CONTROL_API_TOOLS_SCHEMA_ID,
     type ControlApiAgentDetailResponse,
     controlApiAgentDetailResponseSchema,
@@ -108,6 +109,8 @@ import {
     controlApiProvidersResponseSchema,
     type ControlApiProviderVersionsResponse,
     controlApiProviderVersionsResponseSchema,
+    type ControlApiQualificationResponse,
+    controlApiQualificationResponseSchema,
     type ControlApiRuntimeResponse,
     controlApiRuntimeResponseSchema,
     type ControlApiSkillContentResponse,
@@ -138,6 +141,7 @@ import {
     LOCAL_CONTROL_API_ACTOR,
     type ProviderRole,
     type ProviderRolePriority,
+    QUALIFICATION_CONTROL_PATH,
     RECOVERY_DIAGNOSTICS_PATH,
     type RecoveryDiagnosticsReportContract,
     recoveryDiagnosticsReportSchema,
@@ -1975,6 +1979,17 @@ export async function fetchChatgptGoals(config: ControlApiConfig, options?: Fetc
     if (!parsed.success) {
         return invalidResponse("ChatgptGoals", CHATGPT_GOALS_SCHEMA_ID);
     }
+    return { kind: "ok", data: parsed.data };
+}
+
+export async function fetchQualification(
+    config: ControlApiConfig,
+    options?: FetchControlApiOptions
+): Promise<ControlApiResult<ControlApiQualificationResponse>> {
+    const result = await fetchControlApi<unknown>(QUALIFICATION_CONTROL_PATH, config, options);
+    if (result.kind !== "ok") return result;
+    const parsed = controlApiQualificationResponseSchema.safeParse(result.data);
+    if (!parsed.success) return invalidResponse("Qualification", CONTROL_API_QUALIFICATION_SCHEMA_ID);
     return { kind: "ok", data: parsed.data };
 }
 

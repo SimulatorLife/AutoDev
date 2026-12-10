@@ -221,8 +221,10 @@ test("a skill read is one AutoDev span with bounded metric dimensions", { concur
     installExporter();
     const read = {
         skill: "workspace-audit",
+        outcome: "read" as const,
         role: "worker",
-        workspace: "skill-contract-workspace"
+        workspace: "skill-contract-workspace",
+        sessionId: "skill-contract-session"
     };
     assert.equal(didRecordSkillReadTelemetry(read), true);
     // A name that is not a safe skill label is not observed at all.
@@ -235,7 +237,8 @@ test("a skill read is one AutoDev span with bounded metric dimensions", { concur
         "autodev.skill.name": "workspace-audit",
         "autodev.skill.source": "skill_read",
         "autodev.agent.role": read.role,
-        "autodev.workspace": read.workspace
+        "autodev.workspace": read.workspace,
+        "autodev.session.id": read.sessionId
     });
 
     await flushTelemetryMetrics();
@@ -243,6 +246,30 @@ test("a skill read is one AutoDev span with bounded metric dimensions", { concur
     assert.equal(skillPoints.length, 1);
     assert.equal(skillPoints[0]?.value, 1);
     assert.equal(Object.hasOwn(skillPoints[0]?.attributes ?? {}, "autodev.skill.name"), false);
+    assert.equal(Object.hasOwn(skillPoints[0]?.attributes ?? {}, "autodev.session.id"), false);
+});
+
+test("a failed skill read is an error-status skill span counted as a skill error", { concurrency: false }, async () => {
+    installExporter();
+    const failed = {
+        skill: "workspace-audit",
+        outcome: "error" as const,
+        role: "worker",
+        workspace: "skill-error-workspace",
+        sessionId: "skill-error-session"
+    };
+    assert.equal(didRecordSkillReadTelemetry(failed), true);
+
+    const skillSpans = snapshotSpans().filter((span) => span.name === "autodev.skill");
+    assert.equal(skillSpans.length, 1);
+    assert.equal(skillSpans[0]?.attributes["autodev.skill.event"], "error");
+    // OpenTelemetry SpanStatusCode.ERROR.
+    assert.equal(skillSpans[0]?.status.code, 2);
+
+    await flushTelemetryMetrics();
+    const skillPoints = findMetricPoints("autodev.skill.events").filter((point) => point.attributes["autodev.workspace"] === failed.workspace);
+    assert.equal(skillPoints.length, 1);
+    assert.equal(skillPoints[0]?.attributes["autodev.skill.event"], "error");
 });
 
 const telemetryTestExporter = new InMemorySpanExporter();

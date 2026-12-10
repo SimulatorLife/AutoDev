@@ -1,5 +1,3 @@
-import { fileURLToPath } from "node:url";
-
 import type {
     RuleSyncMcpState,
     ToolAvailability,
@@ -40,10 +38,9 @@ const EXECUTION_CONTRACT_AUTHORITY = "execution-contract" as const;
 const CODEX_NATIVE_AUTHORITY = "codex-native" as const;
 const CODEX_NATIVE_TOOLS = new Set(["web_search", "web_fetch", "exec", "request_user_input"]);
 const COLLATOR = new Intl.Collator();
-const DEFAULT_REPO_ROOT = fileURLToPath(new URL("../../..", import.meta.url));
 
 export interface ToolCatalogAdapterConfig {
-    readonly repositoryRoot?: string;
+    readonly repositoryRoot: string;
 }
 
 /**
@@ -67,8 +64,8 @@ export interface ToolCatalogAdapterResult {
 export class ToolCatalogAdapter {
     readonly repositoryRoot: string;
 
-    constructor(config: ToolCatalogAdapterConfig = {}) {
-        this.repositoryRoot = config.repositoryRoot ?? DEFAULT_REPO_ROOT;
+    constructor(config: ToolCatalogAdapterConfig) {
+        this.repositoryRoot = config.repositoryRoot;
     }
 
     load(): ToolCatalogAdapterResult {
@@ -117,7 +114,7 @@ export class ToolCatalogAdapter {
     }
 }
 
-export function toolCatalogAdapter(config: ToolCatalogAdapterConfig = {}): ToolCatalogAdapter {
+export function toolCatalogAdapter(config: ToolCatalogAdapterConfig): ToolCatalogAdapter {
     return new ToolCatalogAdapter(config);
 }
 

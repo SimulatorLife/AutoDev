@@ -25,7 +25,7 @@ Skills resource view.
 
 Configuration vs. runtime evidence are separate concerns. A configured
 skill is only that: configured and possibly eligible. Whether it was
-exposed, selected, or used must come from runtime telemetry.
+read, or failed to read, must come from runtime telemetry.
 
 A skill's reach is a third fact again, and it is not a setting: where the
 skill is installed decides which roles can reach it at all. A skill in the
@@ -128,20 +128,18 @@ function observedCountLabel(count: number | null, noun: string): string {
 /**
 What the Runtime has observed about one skill.
 
-A skill with no observation says so once, rather than three times: "Not
-observed · Not observed · Not observed" reads like three facts where there
-is one.
+A skill with no observation says so once, rather than twice: "Not
+observed · Not observed" reads like two facts where there is one.
 
 The failure count is stated beside the uses because they are different
 facts: a skill whose reads all failed was tried and did not work, which is
 not the same as a skill nobody tried.
 */
 function skillObservationLine(observation: SkillObservation | undefined): string {
-    const exposure = observation?.observedExposure ?? null;
     const use = observation?.observedUse ?? null;
     const error = observation?.observedError ?? null;
-    if (exposure === null && use === null && error === null) return NOT_OBSERVED_LABEL;
-    return `${observedCountLabel(exposure, "exposed")} · ${observedCountLabel(use, "used")} · ${observedCountLabel(error, "failed")}`;
+    if (use === null && error === null) return NOT_OBSERVED_LABEL;
+    return `${observedCountLabel(use, "used")} · ${observedCountLabel(error, "failed")}`;
 }
 
 /**
@@ -230,7 +228,7 @@ function configuredSkillCount(sourceValidity: boolean | null, installedCount: nu
 function sumObserved(
     skills: SkillsViewProperties["skills"],
     telemetry: SkillsViewProperties["telemetry"],
-    field: "observedExposure" | "observedUse" | "observedError"
+    field: "observedUse" | "observedError"
 ): number | null {
     let total = 0;
     let isObservedAny = false;
@@ -253,27 +251,17 @@ declares.
 A total the Runtime has not observed is not a zero: it says the evidence is
 absent, so the card shows the unobserved label until the evidence arrives.
 */
-function observedStatCards(
-    isObserved: boolean,
-    exposure: number | null,
-    use: number | null,
-    failures: number | null
-): readonly React.JSX.Element[] {
+function observedStatCards(isObserved: boolean, use: number | null, failures: number | null): readonly React.JSX.Element[] {
     return [
-        React.createElement(StatCard, {
-            title: "Observed Exposure",
-            value: exposure !== null && isObserved ? exposure : NOT_OBSERVED_LABEL,
-            subtitle: exposure !== null && isObserved ? "times a skill was exposed to an agent" : "Awaiting OTel evidence"
-        }),
         React.createElement(StatCard, {
             title: "Usage Evidence",
             value: use !== null && isObserved ? use : NOT_OBSERVED_LABEL,
-            subtitle: use !== null && isObserved ? "times a skill was used" : "Awaiting OTel evidence"
+            subtitle: use !== null && isObserved ? "SKILL.md reads delivered to an agent" : "Awaiting OTel evidence"
         }),
         React.createElement(StatCard, {
             title: "Observed Failures",
             value: failures !== null && isObserved ? failures : NOT_OBSERVED_LABEL,
-            subtitle: failures !== null && isObserved ? "times a skill operation failed" : "Awaiting OTel evidence"
+            subtitle: failures !== null && isObserved ? "SKILL.md reads that failed" : "Awaiting OTel evidence"
         })
     ];
 }
@@ -304,7 +292,6 @@ export function SkillsView({
     // observed, and a skill with no observation contributes nothing rather than
     // a zero: "no evidence" and "observed and never happened" are different
     // facts, and the cards below say which one they are.
-    const observedExposureTotal = sumObserved(skills, telemetry, "observedExposure");
     const observedUseTotal = sumObserved(skills, telemetry, "observedUse");
     const observedErrorTotal = sumObserved(skills, telemetry, "observedError");
 
@@ -495,7 +482,7 @@ export function SkillsView({
                     subtitle: `of ${skills.length} in the catalog`
                 })
             }),
-            ...observedStatCards(telemetry.observed, observedExposureTotal, observedUseTotal, observedErrorTotal)
+            ...observedStatCards(telemetry.observed, observedUseTotal, observedErrorTotal)
         ),
         unresolvedAssignmentsSection(unresolvedAssignments),
         React.createElement(

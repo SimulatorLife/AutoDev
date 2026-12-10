@@ -14,8 +14,10 @@ import { chipList, StatusChip } from "../../components/tables/Chips.ts";
 import { DataTable, type DataTableFeatures, type DataTableProperties } from "../../components/tables/DataTable.ts";
 import { MONO_ID_LINK_CLASS } from "../../components/ui/text-classes.ts";
 import {
+    isMcpGatewayLedgerLive,
     McpCommandSchedulerEvidence,
     McpConnectionBadge,
+    mcpDefaultState,
     McpNativeTaskEvidence,
     McpObservationTimestamp,
     McpPendingCalls,
@@ -58,6 +60,7 @@ export interface McpsViewProperties {
 
 export function McpsView({ servers, runtime, validationIssues, sourceValidity }: McpsViewProperties): React.JSX.Element {
     const observations = new Map((runtime?.servers ?? []).map((server) => [server.name, server] as const));
+    const isLedgerLive = isMcpGatewayLedgerLive(runtime);
     const columns: ColumnDef<DataTableFeatures, McpServerResource>[] = [
         {
             id: "name",
@@ -133,11 +136,7 @@ export function McpsView({ servers, runtime, validationIssues, sourceValidity }:
         {
             id: "default-state",
             header: "Default State",
-            cell: ({ row: { original: server } }) =>
-                React.createElement(StatusBadge, {
-                    status: server.enabled === null ? NOT_OBSERVED_STATUS : "configured",
-                    label: server.enabled === null ? NOT_OBSERVED_LABEL : server.enabled ? "Enabled" : "Disabled"
-                }),
+            cell: ({ row: { original: server } }) => React.createElement(StatusBadge, mcpDefaultState(server, "Enabled", "Disabled")),
             meta: {
                 // Sized for the badge, not for the header. "Not observed" measures 128px
                 // as a badge -- status dot, gap and padding -- against 59px of header. A
@@ -218,7 +217,8 @@ export function McpsView({ servers, runtime, validationIssues, sourceValidity }:
                         })
                     },
                     React.createElement(McpConnectionBadge, {
-                        evidence: observation ?? null
+                        evidence: observation ?? null,
+                        isLedgerLive
                     }),
                     React.createElement(McpPendingCalls, {
                         runtime,

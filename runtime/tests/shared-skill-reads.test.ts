@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 
 import { extractHookToolCall } from "../src/hooks/hook-payload.ts";
 import { skillReadEventId } from "../src/hooks/skill-read-telemetry.ts";
-import { identifySkillRead, resolveSkillRoots } from "../src/shared/skill-reads.ts";
+import { identifyFilesystemSkillReads, identifySkillRead, isFilesystemMcpToolName, resolveSkillRoots } from "../src/shared/skill-reads.ts";
 
 const REPO_ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const SKILL_ROOT = path.join(REPO_ROOT, ".rulesync", "skills");
@@ -110,34 +110,37 @@ test("identifySkillRead recognizes only canonical and curated skill documents", 
     }
 });
 
-test("identifySkillRead recognizes native and MCP file reads", () => {
+test("identifySkillRead recognizes native file reads and leaves filesystem MCP calls to the gateway", () => {
     for (const [tool, input] of [
         ["read_file", { file_path: CANONICAL_SKILL }],
         ["view_file", { AbsolutePath: CANONICAL_SKILL }],
         ["view", { file: CANONICAL_SKILL }],
         ["cat_file", { targetFile: CANONICAL_SKILL }],
         ["read", { files: [CANONICAL_SKILL] }],
-        ["mcp__filesystem__read_text_file", { path: CANONICAL_SKILL }],
-        ["filesystem__read_text_file", { path: CANONICAL_SKILL }],
-        ["filesystem-read_text_file", { path: CANONICAL_SKILL }],
-        ["read_text_file", { path: CANONICAL_SKILL }],
-        ["mcp__filesystem__read_multiple_files", { paths: ["", CANONICAL_SKILL] }]
+        ["read_text_file", { path: CANONICAL_SKILL }]
     ] as const) {
         assert.deepEqual(identifySkillRead(tool, input, { roots }), EXPECTED_SKILL, tool);
     }
-    for (const tool of ["write_file", "edit_file", "mcp__filesystem__write_file"]) {
+    for (const tool of ["write_file", "edit_file"]) {
         assert.equal(identifySkillRead(tool, { path: CANONICAL_SKILL }, { roots }), null);
     }
-    assert.equal(
-        identifySkillRead(
-            "mcp__filesystem__read_multiple_files",
-            {
-                paths: [NON_SKILL, CANONICAL_SKILL]
-            },
-            { roots }
-        ),
-        null
+    for (const tool of ["mcp__filesystem__read_text_file", "filesystem__read_text_file", "filesystem-read_text_file", "filesystem/read_text_file"]) {
+        assert.equal(isFilesystemMcpToolName(tool), true, tool);
+        assert.equal(identifySkillRead(tool, { path: CANONICAL_SKILL }, { roots }), null, tool);
+    }
+    assert.equal(isFilesystemMcpToolName("read_text_file"), false);
+});
+
+test("identifyFilesystemSkillReads reports every distinct skill a gateway filesystem read names", () => {
+    const secondSkill = path.join(SKILL_ROOT, "ccc", "SKILL.md");
+    assert.deepEqual(identifyFilesystemSkillReads("read_text_file", { path: CANONICAL_SKILL }, { roots }), [EXPECTED_SKILL]);
+    assert.deepEqual(
+        identifyFilesystemSkillReads("read_multiple_files", { paths: ["", NON_SKILL, CANONICAL_SKILL, secondSkill, CANONICAL_SKILL] }, { roots }),
+        [EXPECTED_SKILL, { skill: "ccc", root: SKILL_ROOT }]
     );
+    assert.deepEqual(identifyFilesystemSkillReads("write_file", { path: CANONICAL_SKILL }, { roots }), []);
+    assert.deepEqual(identifyFilesystemSkillReads("read_text_file", { path: NON_SKILL }, { roots }), []);
+    assert.deepEqual(identifyFilesystemSkillReads("read_text_file", null, { roots }), []);
 });
 
 test("identifySkillRead handles shell request shapes and picks the first matching skill", () => {

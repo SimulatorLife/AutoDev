@@ -72,6 +72,23 @@ test("ChatgptGoalsPanel exposes the observed provider wait and retry deadline", 
     assert.match(html, /next check <time dateTime="2026-12-02T20:51:30\.000Z"/u);
 });
 
+test("ChatgptGoalsPanel separates a goal that never continued from unobserved liveness", () => {
+    const base = STATUS.goals[0]!;
+    const never = { ...base, status: "open" as const, liveness: null, observedUsage: { ...base.observedUsage, continuationsDispatched: 0 } };
+    const continued = { ...base, liveness: null, observedUsage: { ...base.observedUsage, continuationsDispatched: 2 } };
+    const neverHtml = renderToStaticMarkup(React.createElement(ChatgptGoalsPanel, { goals: { ...STATUS, goals: [never] } }));
+    assert.match(neverHtml, /Continuation liveness<\/[a-z]+>\s*<[a-z][^>]*>No continuation tracked yet/u);
+    const continuedHtml = renderToStaticMarkup(
+        React.createElement(ChatgptGoalsPanel, { goals: { ...STATUS, goals: [{ ...continued, status: "open" as const }] } })
+    );
+    assert.match(continuedHtml, /Continuation liveness<\/[a-z]+>\s*<[a-z][^>]*>Not observed/u);
+    // A settled goal will not continue again, so liveness does not apply.
+    const settledHtml = renderToStaticMarkup(
+        React.createElement(ChatgptGoalsPanel, { goals: { ...STATUS, goals: [{ ...continued, status: "completed" as const }] } })
+    );
+    assert.match(settledHtml, /Continuation liveness<\/[a-z]+>\s*<[a-z][^>]*>Not applicable \(goal settled\)/u);
+});
+
 test("ChatgptGoalsPanel keeps a closed enrolled tab and its reason visible", () => {
     const html = renderToStaticMarkup(
         React.createElement(ChatgptGoalsPanel, {
@@ -128,7 +145,12 @@ test("ChatgptGoalsPanel keeps a closed enrolled tab and its reason visible", () 
     assert.match(html, /Goal activation.*failed: The focused tab was not the requesting conversation\./u);
     assert.match(html, /Enrollment.*revoked/u);
     assert.match(html, /tab_closed: The enrolled tab was closed\./u);
+    // A closed tab is decided without reading a turn, so its lifecycle is not
+    // applicable rather than a missing observation.
+    assert.match(html, /Turn lifecycle<\/[a-z]+>\s*<[a-z][^>]*>Not applicable/u);
     assert.match(html, /Revoked.*The enrolled tab was closed\./u);
+    // A tab the coordinator has not decided anything for says so.
+    assert.match(html, /Last decision<\/[a-z]+>\s*<[a-z][^>]*>No decision yet/u);
 });
 
 test("ChatgptGoalsPanel counts current bound goals separately from retained records", () => {

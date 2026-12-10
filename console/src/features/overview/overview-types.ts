@@ -1,4 +1,10 @@
-import type { ControlApiLiveAgentCounts, QuotaExhaustionEvidence, UsageActiveSessions, UsageMetricsData } from "@simulatorlife/autodev-core";
+import type {
+    ControlApiLiveAgentCounts,
+    ControlApiQualificationResponse,
+    QuotaExhaustionEvidence,
+    UsageActiveSessions,
+    UsageMetricsData
+} from "@simulatorlife/autodev-core";
 
 /**
 One source's outcome. Only `ok` carries data; the others carry why not.
@@ -62,4 +68,5 @@ export interface OverviewData {
     readonly providers: OverviewRead<OverviewProviderVerdicts>;
     readonly failures: OverviewRead<OverviewFailures>;
     readonly telemetry: OverviewRead<UsageMetricsData>;
+    readonly qualification: OverviewRead<ControlApiQualificationResponse>;
 }

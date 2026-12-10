@@ -2,7 +2,7 @@
 Observe externally initiated ChatGPT work, without claiming native turn
 lifecycle or granting execution authority. One observer per gateway pool.
 */
-import { isChatgptConversationDigest } from "@simulatorlife/autodev-core";
+import { isChatgptConversationDigest, NATIVE_TOOL_HEARTBEAT_MS } from "@simulatorlife/autodev-core";
 
 import { nativeSessionIdentity, type NativeSessionObservation, OBSERVED_WORKSPACE } from "../shared/native-session-observation.ts";
 
@@ -20,7 +20,6 @@ export interface ChatgptSessionObserver {
 }
 
 const MAX_ACTIVE_CONVERSATIONS = 1024;
-const HEARTBEAT_MS = 15_000;
 
 /**
 The observer declines a conversation that is not an admitted ChatGPT
@@ -72,7 +71,7 @@ export function createChatgptSessionObserver(post: PostObservation): ChatgptSess
             entry.count += 1;
             if (entry.count === 1) {
                 enqueue("tool_start");
-                entry.heartbeat = setInterval(() => enqueue("tool_start"), HEARTBEAT_MS);
+                entry.heartbeat = setInterval(() => enqueue("tool_start"), NATIVE_TOOL_HEARTBEAT_MS);
                 entry.heartbeat.unref();
             } else if (isWorkspaceChanged) {
                 // A newly admitted call can enrich an overlapping unbound control

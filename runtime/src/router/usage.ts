@@ -1113,14 +1113,15 @@ export class UsageTracker {
     }
 
     /**
-  Count one hook-observed `SKILL.md` read under its workspace.
+  Count one observed `SKILL.md` read (a hook's or the MCP gateway's) under its
+  workspace: a use, or a skill error when the read failed.
 
-  The read's identity is stable per turn and skill, so a retried post is the
-  same read and is not counted again. A read whose session reported no
+  The read's identity is stable per turn (or call) and skill, so a retried
+  post is the same read and is not counted again. A read whose session reported no
   workspace is counted as an unattributed observation rather than assigned to
   one. Returns whether the read was new.
   */
-    recordSkillRead(read: { eventId: string; skill: string; workspace: string | null }): boolean {
+    recordSkillRead(read: { eventId: string; skill: string; outcome: "read" | "error"; workspace: string | null }): boolean {
         if (this.skillReadIds.has(read.eventId)) return false;
         this.skillReadIds.add(read.eventId);
         if (this.skillReadIds.size > MAX_REMEMBERED_SKILL_READS) {
@@ -1137,8 +1138,13 @@ export class UsageTracker {
         this.recordAttributionDiagnostic({ attributed: true });
         const bucket = this.workspaceBucket(this.usageTelemetry.byWorkspace, safePrivacyWorkspace(read.workspace));
         bucket.skillsCapable = true;
-        bucket.skillUses += 1;
         const skill = workspaceSkillBucket(bucket, safeMetricLabel(read.skill, "unknown"));
+        // A failed read delivered no skill, so it is a skill error, not a use.
+        if (read.outcome === "error") {
+            skill.errors += 1;
+            return true;
+        }
+        bucket.skillUses += 1;
         skill.uses += 1;
         return true;
     }
@@ -1436,7 +1442,6 @@ export class UsageTracker {
         restoreWorkspaceSnapshots(this, savedUsage);
         restoreUsageTotals(this, savedUsage);
     }
-
 }
 
 function isValidUsageSnapshot(saved: Record<string, unknown>): boolean {

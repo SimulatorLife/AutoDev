@@ -877,18 +877,26 @@ export function endLogicalRequestSpan(span: Span, options: EndLogicalRequestSpan
 const SAFE_SKILL_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u;
 
 /**
-Record one hook-observed skill read at the router's semantic boundary.
-The skill name is span-only; metric dimensions are the bounded event,
-workspace, and allowlisted agent role. Never attach paths, request IDs,
-read identities, or skill content.
+Record one observed skill read (from a native hook or the shared MCP
+gateway) at the router's semantic boundary. The skill name and session are
+span-only; metric dimensions are the bounded event, workspace, and
+allowlisted agent role. Never attach paths, request IDs, read identities, or
+skill content.
 */
-export function didRecordSkillReadTelemetry(options: { skill: string; role: string | null; workspace: string | null }): boolean {
+export function didRecordSkillReadTelemetry(options: {
+    skill: string;
+    outcome: "read" | "error";
+    role: string | null;
+    workspace: string | null;
+    sessionId: string | null;
+}): boolean {
     const name = safeTrim(options.skill);
     if (!name || !SAFE_SKILL_NAME_PATTERN.test(name)) return false;
 
     ensureOtelInitialized();
+    const event = options.outcome === "error" ? "error" : "used";
     const attributes: Record<string, string> = {
-        "autodev.skill.event": "used",
+        "autodev.skill.event": event,
         "autodev.skill.name": name,
         "autodev.skill.source": SKILL_READ_SOURCE
     };
@@ -896,17 +904,21 @@ export function didRecordSkillReadTelemetry(options: { skill: string; role: stri
     if (role) attributes[ATTR_AUTODEV_AGENT_ROLE] = role;
     const workspace = safeAutoDevWorkspaceKey(options.workspace);
     if (workspace) attributes[ATTR_AUTODEV_WORKSPACE] = workspace;
+    // Span-only: the session a read belongs to is what lets a session's page
+    // list the skills it read. Never a metric dimension.
+    const sessionId = safeAutoDevelopmentSessionId(options.sessionId);
+    if (sessionId) attributes[ATTR_AUTODEV_SESSION_ID] = sessionId;
 
     try {
         const span = state.tracer.startSpan("autodev.skill", {
             kind: SpanKind.INTERNAL,
             attributes
         });
-        span.setStatus({ code: SpanStatusCode.OK });
+        span.setStatus({ code: event === "error" ? SpanStatusCode.ERROR : SpanStatusCode.OK });
         span.end();
 
         routerInstruments.current?.skillEvents.add(1, {
-            "autodev.skill.event": "used",
+            "autodev.skill.event": event,
             ...(role && METRIC_AGENT_ROLES.has(role) && { [ATTR_AUTODEV_AGENT_ROLE]: role }),
             ...(workspace && { [ATTR_AUTODEV_WORKSPACE]: workspace })
         });

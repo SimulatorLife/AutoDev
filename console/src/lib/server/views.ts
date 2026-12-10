@@ -108,14 +108,14 @@ export function skillsFromControlApi(response: ControlApiSkillsResponse): readon
 }
 
 /**
-The skill exposure, use and failure the Runtime has observed.
+The skill uses and read failures the Runtime has observed.
 
 `null` is kept apart from `0` on the way through: nothing observed for a
 skill is not the same as observed and never used.
 */
 export function skillTelemetryFromControlApi(response: ControlApiSkillsResponse): {
     readonly observed: boolean;
-    readonly bySkill: ReadonlyMap<string, Pick<ControlApiSkillsResponse["skills"][number], "observedExposure" | "observedUse" | "observedError">>;
+    readonly bySkill: ReadonlyMap<string, Pick<ControlApiSkillsResponse["skills"][number], "observedUse" | "observedError">>;
 } {
     return {
         observed: response.telemetryObserved,
@@ -123,7 +123,6 @@ export function skillTelemetryFromControlApi(response: ControlApiSkillsResponse)
             response.skills.map((skill) => [
                 skill.name,
                 {
-                    observedExposure: skill.observedExposure,
                     observedUse: skill.observedUse,
                     observedError: skill.observedError
                 }

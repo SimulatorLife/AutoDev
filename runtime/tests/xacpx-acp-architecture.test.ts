@@ -37,7 +37,7 @@ import { declaredDelegatedRoleNames, roleContract } from "../src/shared/executio
 import { readLocalAdmission } from "../src/shared/local-admission.ts";
 import { findPnpmGlobalBinary } from "../src/shared/managed-toolchain.ts";
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
-import { identifySkillRead } from "../src/shared/skill-reads.ts";
+import { identifySkillRead, isFilesystemMcpToolName } from "../src/shared/skill-reads.ts";
 import { didHandleAcpRoute, XACPX_TURN_OBSERVATION } from "../src/xacpx/http.ts";
 import {
     acpExecutorProgram,
@@ -121,7 +121,9 @@ test("hook payload normalization handles Antigravity toolCall and call_mcp_tool 
     };
     const unwrapped = extractHookToolCall(agyMcp);
     assert.equal(unwrapped?.toolName, "mcp__filesystem__read_text_file");
-    assert.equal(identifySkillRead(unwrapped?.toolName, unwrapped?.toolInput, { roots })?.skill, "lsp-mcp-server");
+    // The unwrapped call is a `filesystem` MCP call: the gateway observes its skill read, not the hook.
+    assert.equal(isFilesystemMcpToolName(unwrapped?.toolName), true);
+    assert.equal(identifySkillRead(unwrapped?.toolName, unwrapped?.toolInput, { roots }), null);
 
     const hookContext = extractHookContext(agyDirect, {
         AUTODEV_SESSION_ID: "runtime-session-1",

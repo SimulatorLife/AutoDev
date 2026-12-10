@@ -611,6 +611,41 @@ export interface UsageSessionSpanPagination {
 /**
 A bounded, privacy-filtered trace view for one exact session, not a metric series.
 */
+/**
+One MCP tool's calls in a session, as the shared gateway served them.
+*/
+export interface UsageSessionToolCallRow {
+    /**
+    The MCP server that served the calls, or null when the call carried no
+    server attribution.
+    */
+    readonly server: string | null;
+    /**
+    The tool's own name, without the gateway's scope prefix.
+    */
+    readonly tool: string;
+    readonly calls: number;
+    readonly errors: number;
+}
+
+/**
+One skill's observed `SKILL.md` reads in a session: delivered, and failed.
+*/
+export interface UsageSessionSkillReadRow {
+    readonly skill: string;
+    readonly reads: number;
+    readonly errors: number;
+}
+
+/**
+A session-wide breakdown, read over every matching span rather than one page.
+
+`unavailable` is a breakdown the source did not answer; an observed breakdown
+with `partial` set carries lower bounds.
+*/
+export type UsageSessionBreakdown<Row> =
+    { readonly status: "unavailable" } | { readonly status: "observed"; readonly partial: boolean; readonly rows: readonly Row[] };
+
 export interface UsageSessionEvidence {
     /**
   The exact number of spans the session has, or null when the source did not report one.
@@ -625,6 +660,15 @@ export interface UsageSessionEvidence {
   */
     readonly estimatedCostUsd: number | null;
     readonly spans: readonly UsageSessionSpanSummary[];
+    /**
+    Every MCP tool call the shared gateway served for the session, by server
+    and tool, whichever producer the span page reads.
+    */
+    readonly toolCalls: UsageSessionBreakdown<UsageSessionToolCallRow>;
+    /**
+    Every skill read the Runtime recorded for the session.
+    */
+    readonly skillReads: UsageSessionBreakdown<UsageSessionSkillReadRow>;
 }
 
 /**

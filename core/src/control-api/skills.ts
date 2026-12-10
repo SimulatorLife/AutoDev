@@ -16,7 +16,6 @@ export const controlApiSkillRowSchema = z
         scope: skillScopeSchema.nullable(),
         scopeLocation: z.string().nullable(),
         workspace: z.string().nullable(),
-        observedExposure: z.number().nullable(),
         observedUse: z.number().nullable(),
         observedError: z.number().nullable()
     })

@@ -399,3 +399,50 @@ test("child session overview identifies the exact worker model instead of the na
     assert.doesNotMatch(header, /other-model/u);
     assert.match(markup, /Parent native session/u);
 });
+
+test("a ChatGPT session's header shows its observed activity instead of an unreported start, end or CLI", () => {
+    const base = sessionDiagnosticsReport();
+    const firstObservedAt = "2026-12-09T17:31:26.000Z";
+    const report = {
+        ...base,
+        threads: [],
+        clientSurface: "chatgpt" as const,
+        nativeSession: {
+            firstObservedAt,
+            startedAt: null,
+            lastObservedAt: "2026-12-09T17:43:39.000Z",
+            endedAt: null,
+            lastEvent: "tool_stop",
+            model: null,
+            workspace: "AutoDev"
+        }
+    };
+    const markup = render("overview", undefined, report);
+    const header = markup.slice(0, markup.indexOf("Native session"));
+    assert.match(header, /First observed activity/u);
+    assert.match(header, /2026-12-09T17:31:26/u);
+    assert.match(header, /Last observed activity; no end reported/u);
+    assert.match(header, /2026-12-09T17:43:39/u);
+    assert.match(header, /Threads<\/[^>]+>(?:<[^>]+>)*Not applicable/u);
+    assert.match(header, /CLI version<\/[^>]+>(?:<[^>]+>)*Not applicable/u);
+    assert.match(header, /No tool call in flight/u);
+});
+
+test("a native session whose last tool_start is still being renewed reads as a tool call in flight", () => {
+    const base = sessionDiagnosticsReport();
+    const report = {
+        ...base,
+        threads: [],
+        clientSurface: "chatgpt" as const,
+        nativeSession: {
+            firstObservedAt: new Date(Date.now() - 60_000).toISOString(),
+            startedAt: null,
+            lastObservedAt: new Date(Date.now() - 5000).toISOString(),
+            endedAt: null,
+            lastEvent: "tool_start",
+            model: null,
+            workspace: "AutoDev"
+        }
+    };
+    assert.match(render("overview", undefined, report), /Tool call in flight/u);
+});

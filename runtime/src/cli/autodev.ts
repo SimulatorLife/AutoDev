@@ -37,6 +37,7 @@ import { dispatchInstallCommand, type InstallCommandBackend } from "./install.ts
 import { dispatchLeaseCommand, LEASE_SUBCOMMANDS, type LeaseCommandBackend } from "./lease.ts";
 import { defaultPlaytestBackend, dispatchPlaytestCommand, type PlaytestCommandBackend, PLAYTESTS_SUBCOMMANDS } from "./playtest.ts";
 import { dispatchProviderCommand, PROVIDER_NAMES, type ProviderCommandBackend } from "./provider.ts";
+import { dispatchQualifyCommand, type QualifyCommandBackend } from "./qualify.ts";
 import { dispatchRepositoryCommand, REPO_SUBCOMMANDS, type RepositoryCommandBackend } from "./repository.ts";
 import { dispatchRouterCommand, ROUTER_COMMANDS, type RouterCommandBackend } from "./router.ts";
 import { dispatchWorkspacesCommand, WORKSPACE_SUBCOMMANDS } from "./workspaces.ts";
@@ -148,6 +149,7 @@ const COMMAND_ROWS: readonly (readonly [string, string])[] = [
     ["hook", HOOK_NAMES.join("|")],
     ["repo", REPO_SUBCOMMANDS.join("|")],
     ["diagnostics", ""],
+    ["qualify", ""],
     ["playtest", PLAYTESTS_SUBCOMMANDS.join("|")],
     ["install", ""],
     ["lease", LEASE_SUBCOMMANDS.join("|")],
@@ -217,6 +219,12 @@ function usage(): void {
             "    remove <owner/repo|local/slug>",
             "    enable <owner/repo|local/slug>",
             "    disable <owner/repo|local/slug>",
+            "",
+            'Qualification arguments (after "qualify"):',
+            "    [--area <area>]... [--json] [--no-resume]",
+            "      --area limits the run to one area; repeat it to cover several.",
+            "      --json prints the recorded run as JSON.",
+            "      --no-resume ignores an interrupted run and re-runs every check.",
             ""
         ].join("\n")
     );
@@ -231,6 +239,7 @@ export interface CliBackends {
     playtest?: PlaytestCommandBackend;
     lease?: LeaseCommandBackend;
     gateway?: GatewayCommandBackend;
+    qualify?: QualifyCommandBackend;
 }
 
 /**
@@ -285,6 +294,12 @@ export function runMain(argv: string[] | undefined, backends: CliBackends = {}):
         // The session id is positional, so it arrives as the subcommand slot.
         const arguments_ = [subcommand, ...rest].filter((value): value is string => value !== undefined);
         return runDiagnosticsCommand(arguments_);
+    }
+    if (command === "qualify") {
+        // The command takes flags only, so every argument arrives in the
+        // subcommand slot and after it.
+        const arguments_ = [subcommand, ...rest].filter((value): value is string => value !== undefined);
+        return dispatchQualifyCommand(arguments_, backends.qualify);
     }
     if (command === "lease") {
         return dispatchLeaseCommand(subcommand ?? "", rest, backends.lease);

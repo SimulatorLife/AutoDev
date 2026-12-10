@@ -23,11 +23,14 @@ import {
     type UsageMcpServerCallCount,
     type UsageMetricsData,
     type UsageProviderHopUnsupportedFilter,
+    type UsageSessionBreakdown,
     type UsageSessionEvidence,
     type UsageSessionQuerySelection,
+    type UsageSessionSkillReadRow,
     type UsageSessionSpanPagination,
     type UsageSessionSpanSortDirection,
     type UsageSessionSpanSummary,
+    type UsageSessionToolCallRow,
     type UsageSnapshot,
     type UsageTimeBucketCount,
     type UsageTraceAttempt,
@@ -46,7 +49,7 @@ const TRAILING_SLASHES = /\/+$/u;
 const USAGE_API_PATH = "/api/autodev/usage";
 const TRACE_DETAIL_API_PATH = "/api/autodev/usage/span";
 const SESSION_USAGE_API_PATH = "/api/autodev/usage/session";
-const SESSION_USAGE_SCHEMA = "autodev-openlit-session-usage-v4";
+const SESSION_USAGE_SCHEMA = "autodev-openlit-session-usage-v5";
 const MAX_SESSION_SPANS = 200;
 const DEFAULT_SESSION_SPAN_LIMIT = 50;
 const MAX_SESSION_SPAN_OFFSET = 100_000;
@@ -599,6 +602,97 @@ function parseOpenLITSessionSpan(candidate: unknown, spanIds: Set<string>): Usag
     };
 }
 
+const MAX_SESSION_BREAKDOWN_ROWS = 500;
+const SESSION_SKILL_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u;
+const UNAVAILABLE_SESSION_BREAKDOWN = { status: "unavailable" } as const;
+
+/**
+Validate one session-wide breakdown: either the source's explicit
+unavailable answer, or a bounded set of rows every one of which reads.
+
+A breakdown with one unreadable row is not trimmed to the rows that read:
+the rest would be a smaller number presented as the whole.
+*/
+function parseSessionBreakdown<Row>(value: unknown, parseRow: (row: unknown) => Row | null): UsageSessionBreakdown<Row> | null {
+    if (!isRecord(value)) return null;
+    if (value.status === "unavailable") return Object.keys(value).length === 1 ? UNAVAILABLE_SESSION_BREAKDOWN : null;
+    if (
+        value.status !== "observed" ||
+        typeof value.partial !== "boolean" ||
+        !Array.isArray(value.rows) ||
+        value.rows.length > MAX_SESSION_BREAKDOWN_ROWS
+    )
+        return null;
+    const rows: Row[] = [];
+    for (const candidate of value.rows) {
+        const row = parseRow(candidate);
+        if (row === null) return null;
+        rows.push(row);
+    }
+    return { status: "observed", partial: value.partial, rows };
+}
+
+function parseSessionToolCallRow(value: unknown): UsageSessionToolCallRow | null {
+    if (!isRecord(value) || Object.keys(value).length !== 4) return null;
+    const server = safeSessionLabel(value.server);
+    const calls = sessionNumber(value.calls, true);
+    const errors = sessionNumber(value.errors, true);
+    if (
+        typeof calls !== "number" ||
+        typeof errors !== "number" ||
+        server === undefined ||
+        typeof value.tool !== "string" ||
+        calls < 1 ||
+        errors > calls ||
+        !SESSION_TOOL_NAME_PATTERN.test(value.tool)
+    )
+        return null;
+    return { server, tool: value.tool, calls, errors };
+}
+
+/**
+The shared gateway names each exposed tool `<scope>.<server>__<tool>`, where
+the scope is the admitted agent scope (`orchestrator`, `worker`, ...), and
+older spans carry the unscoped `<server>__<tool>`. The fleet breakdown is
+about which tools were called, so one tool called under several scopes is one
+row: the scope is folded away and the counts are summed.
+*/
+const TOOL_SCOPE_PATTERN = /^[\w-]+$/u;
+const TOOL_NAME_COLLATOR = new Intl.Collator();
+
+function unscopedToolName(name: string): string {
+    const dot = name.indexOf(".");
+    if (dot <= 0) return name;
+    const rest = name.slice(dot + 1);
+    return TOOL_SCOPE_PATTERN.test(name.slice(0, dot)) && rest.includes("__") ? rest : name;
+}
+
+function foldScopedToolCalls(rows: readonly { readonly name: string; readonly count: number }[]): { tool: string; count: number }[] {
+    const counts = new Map<string, number>();
+    for (const { name, count } of rows) {
+        const tool = unscopedToolName(name);
+        counts.set(tool, (counts.get(tool) ?? 0) + count);
+    }
+    return Array.from(counts, ([tool, count]) => ({ tool, count })).toSorted(
+        (left, right) => right.count - left.count || TOOL_NAME_COLLATOR.compare(left.tool, right.tool)
+    );
+}
+
+function parseSessionSkillReadRow(value: unknown): UsageSessionSkillReadRow | null {
+    if (!isRecord(value) || Object.keys(value).length !== 3) return null;
+    const reads = sessionNumber(value.reads, true);
+    const errors = sessionNumber(value.errors, true);
+    if (
+        typeof reads !== "number" ||
+        typeof errors !== "number" ||
+        typeof value.skill !== "string" ||
+        reads + errors < 1 ||
+        !SESSION_SKILL_NAME_PATTERN.test(value.skill)
+    )
+        return null;
+    return { skill: value.skill, reads, errors };
+}
+
 function parseOpenLITSessionUsage(value: unknown, requestedPage: ReturnType<typeof normalizeSessionSpanPagination>): ParsedSessionUsage | null {
     if (
         !isRecord(value) ||
@@ -631,6 +725,9 @@ function parseOpenLITSessionUsage(value: unknown, requestedPage: ReturnType<type
     const validLimit = limit as number;
     const validOffset = offset as number;
     const validEstimatedCostUsd = estimatedCostUsd as number | null;
+    const toolCalls = parseSessionBreakdown(value.toolCalls, parseSessionToolCallRow);
+    const skillReads = parseSessionBreakdown(value.skillReads, parseSessionSkillReadRow);
+    if (toolCalls === null || skillReads === null) return null;
 
     const spans: UsageSessionSpanSummary[] = [];
     const spanIds = new Set<string>();
@@ -654,7 +751,9 @@ function parseOpenLITSessionUsage(value: unknown, requestedPage: ReturnType<type
             hasMore: value.hasMore,
             partial: value.partial,
             estimatedCostUsd: sanitizedCost,
-            spans
+            spans,
+            toolCalls,
+            skillReads
         }
     };
 }
@@ -1615,7 +1714,7 @@ function toUsageSnapshot(
         attemptsByProvider: attempts === null ? null : attempts.map(({ name, count }) => ({ provider: name, count })),
         attemptsByModel:
             isServedModelObserved && attemptsByModel !== null ? attemptsByModel.map(({ name, count }) => ({ model: name, count })) : null,
-        callsByTool: calls === null ? null : calls.map(({ name, count }) => ({ tool: name, count }))
+        callsByTool: calls === null ? null : foldScopedToolCalls(calls)
     };
     const filterOptions: UsageFilterOptions = {
         workspace: observedFilterOptions(response, "workspace"),

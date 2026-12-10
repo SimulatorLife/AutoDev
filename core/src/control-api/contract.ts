@@ -184,11 +184,19 @@ with a number: the empty aggregate it would report says "none happened"
 where the truth is "nobody looked". The declaration is the authority, and an
 absent declaration says that this Runtime declares nothing about its
 signals, so the signals it does not declare are not counted.
+v50: `GET /control/qualification` (`autodev-control-qualification-v1`)
+publishes the last recorded qualification run: one typed evidence record per
+checked capability, each bound to the runtime generation it was observed in,
+with the closed verdict vocabulary `passed`, `failed`, `blocked`,
+`unsupported` and `untested`. The read is a projection of the recorded run
+and never runs a check itself. It reports the generation the run belongs to
+beside the one currently installed, so evidence from a replaced generation
+is visible as evidence and marked stale rather than presented as current.
 */
 export const CONTROL_API_CONTRACT = {
     path: "/control/contracts",
     schema: "autodev-control-api-contract-v1",
-    version: 49
+    version: 50
 } as const;
 
 export const controlApiContractResponseSchema = z

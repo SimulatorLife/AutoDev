@@ -2177,6 +2177,30 @@ test("Tools catalog stays authoritative when the role projection is empty but th
     }
 });
 
+test("Tools catalog reads the RuleSync MCP source from the request's repository root", async () => {
+    const saved = saveEnvironment();
+    const repositoryRoot = mkdtempSync(join(tmpdir(), "autodev-tools-root-"));
+    try {
+        configure();
+        // The installed Runtime lives outside the repository, so a catalogue read
+        // relative to the module's own location finds no RuleSync source and
+        // reports the whole catalogue as not observed.
+        const absent = await call("GET", CONTROL_API_PATHS.tools, { actor: "viewer-a" }, { repositoryRoot });
+        assert.equal(absent.response.statusCode, 200);
+        assert.equal(absent.body.validity, "not-observed");
+
+        mkdirSync(join(repositoryRoot, ".rulesync"), { recursive: true });
+        cpSync(join(process.cwd(), ".rulesync", "mcp.jsonc"), join(repositoryRoot, ".rulesync", "mcp.jsonc"));
+        const present = await call("GET", CONTROL_API_PATHS.tools, { actor: "viewer-a" }, { repositoryRoot });
+        assert.equal(present.response.statusCode, 200);
+        assert.equal(present.body.validity, "valid");
+        assert.ok(present.body.tools.length > 0);
+    } finally {
+        rmSync(repositoryRoot, { recursive: true, force: true });
+        restoreEnvironment(saved);
+    }
+});
+
 test("the tool catalogue's count is not observed when the execution contract was not read", async () => {
     const saved = saveEnvironment();
     const priorContract = getDefaultExecutionContract();

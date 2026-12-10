@@ -162,6 +162,11 @@ test("agent, provider, and model views render counts from one Runtime projection
         })
     );
     assert.match(agentsMarkup, /Active instances: 2/);
+    // An Agent with no applied enablement change has nothing to reconcile,
+    // which the convergence badge and summary say instead of "Not observed".
+    assert.match(agentsMarkup, /No applied change/);
+    assert.match(agentsMarkup, /0 of 0/);
+    assert.match(agentsMarkup, /1 with no applied change/);
     assert.match(agentsMarkup, /Active Agent Instances/);
     assert.match(agentsMarkup, />3</);
 

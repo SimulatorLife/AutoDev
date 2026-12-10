@@ -150,6 +150,7 @@ const architectureElements = [
     element("runtime-agents", "runtime/src/agents/**"),
     element("runtime-providers", "runtime/src/providers/**"),
     element("runtime-platform", "runtime/src/platform/**"),
+    element("runtime-qualification", "runtime/src/qualification/**"),
     element("runtime-router-concurrency", "runtime/src/router/concurrency/**"),
     element("runtime-router-cooldown", "runtime/src/router/cooldown/**"),
     element("runtime-router-lifecycle", "runtime/src/router/lifecycle/**"),
@@ -187,6 +188,7 @@ const allSourceElements = [
     "runtime-agents",
     "runtime-providers",
     "runtime-platform",
+    "runtime-qualification",
     "runtime-router-concurrency",
     "runtime-router-cooldown",
     "runtime-router-lifecycle",
@@ -220,6 +222,19 @@ const architecturePolicies = [
     allowOnly("runtime-telemetry", ["core", "runtime-shared", "runtime-telemetry-context"]),
     allowOnly("runtime-hooks", ["core", "data", "runtime-agents", "runtime-mcp", "runtime-platform", "runtime-shared", "runtime-telemetry"]),
     allowOnly("runtime-platform", ["data", "runtime-config", "runtime-shared"]),
+    // Qualification observes the installed system across the layers that own
+    // its parts: the platform's services and installers, the router's policy
+    // and recovery evidence, and the MCP layer's Commands and goal records.
+    // It reads them; it never owns them.
+    allowOnly("runtime-qualification", [
+        "core",
+        "data",
+        "runtime-config",
+        "runtime-mcp",
+        "runtime-platform",
+        "runtime-router",
+        "runtime-shared"
+    ]),
     allowOnly("runtime-mcp", ["runtime-shared"]),
     allowOnly("runtime-agents", ["core", "runtime-shared"]),
     allowOnly("runtime-providers", ["data", "runtime-agents", "runtime-shared", "runtime-telemetry", "runtime-telemetry-context"]),
@@ -265,6 +280,7 @@ const architecturePolicies = [
         "data",
         "runtime-platform",
         "runtime-playtesting",
+        "runtime-qualification",
         "runtime-router",
         "runtime-router-concurrency",
         "runtime-router-cooldown",
@@ -275,7 +291,16 @@ const architecturePolicies = [
     ]),
     // CLI commands consume Core-owned schemas when checking or generating
     // manifests; they do not reimplement those contracts.
-    allowOnly("runtime-cli", ["core", "data", "runtime-config", "runtime-platform", "runtime-playtesting", "runtime-router", "runtime-shared"]),
+    allowOnly("runtime-cli", [
+        "core",
+        "data",
+        "runtime-config",
+        "runtime-platform",
+        "runtime-playtesting",
+        "runtime-qualification",
+        "runtime-router",
+        "runtime-shared"
+    ]),
     allowOnlyElementPaths("core", "core/src"),
     allowOnlyElementPaths("data", ["data/src", "core/src"]),
     allowOnly("runtime-router-concurrency", ["runtime-agents", "runtime-shared"]),
@@ -606,6 +631,7 @@ export default defineConfig([
                 "runtime/src/config/**/*",
                 "runtime/src/cli/**/*",
                 "runtime/src/platform/**/*",
+                "runtime/src/qualification/**/*",
                 "runtime/src/shared/**/*",
                 "runtime/src/telemetry/**/*",
                 "console/app/**/*",

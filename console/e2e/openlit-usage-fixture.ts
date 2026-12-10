@@ -633,7 +633,9 @@ function respondSessionUsage(body: string, response: ServerResponse): void {
     const page = ordered.slice(offset, offset + limit);
     response.writeHead(200, { "content-type": "application/json" }).end(
         JSON.stringify({
-            schema: "autodev-openlit-session-usage-v4",
+            schema: "autodev-openlit-session-usage-v5",
+            toolCalls: { status: "observed", partial: false, rows: [] },
+            skillReads: { status: "observed", partial: false, rows: [] },
             status: "observed",
             partial: false,
             total: spanCount,

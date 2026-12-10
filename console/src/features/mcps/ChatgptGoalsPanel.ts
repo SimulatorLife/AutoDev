@@ -267,7 +267,16 @@ const COMMANDS_RECOVERY_LABELS = {
 
 function formatLiveness(goal: ChatgptGoalOperatorView): React.ReactNode {
     const liveness = goal.liveness;
-    if (!liveness) return NOT_OBSERVED_LABEL;
+    // Liveness is kept on the goal record and written once a continuation is
+    // tracked. A goal that never dispatched one has no liveness to report,
+    // which the record states; only a goal that did dispatch and carries none
+    // leaves its liveness unobserved.
+    // A completed or cancelled goal will not be continued again, so it has
+    // no liveness to report; its record may also predate liveness tracking.
+    if (!liveness) {
+        if (goal.status === "completed" || goal.status === "cancelled") return "Not applicable (goal settled)";
+        return goal.observedUsage.continuationsDispatched === 0 ? "No continuation tracked yet" : NOT_OBSERVED_LABEL;
+    }
     const parts: React.ReactNode[] = [];
     if (liveness.waitReason) {
         const label = liveness.waitDetail ? `${liveness.waitReason}: ${liveness.waitDetail}` : liveness.waitReason;
@@ -629,6 +638,26 @@ function recoveryDescription(recovery: ChatgptGoalBrowserRecoveryView): React.Re
     );
 }
 
+/**
+An enrollment record that holds no decision: the coordinator has not yet
+decided anything for the tab, which the read record states.
+*/
+const NO_DECISION_LABEL = "No decision yet";
+
+/**
+The lifecycle of the turn behind a tab's latest decision. Most decisions are
+made from a turn observation and carry its lifecycle; the transport and
+enrollment decisions (a closed tab, a suspended or recovering transport, a
+pending challenge) are made without reading a turn at all, so a lifecycle is
+not applicable to them. Only a failed observation leaves the lifecycle
+genuinely unobserved.
+*/
+function turnLifecycleLabel(decision: ChatgptGoalBrowserTabView["lastDecision"]): string {
+    if (!decision) return NO_DECISION_LABEL;
+    if (decision.lifecycle !== null) return decision.lifecycle;
+    return decision.decision === "observation_failed" ? NOT_OBSERVED_LABEL : "Not applicable";
+}
+
 function browserTabCard(tab: ChatgptGoalBrowserTabView): React.ReactElement {
     const decision = tab.lastDecision;
     const recoveryDetail = tab.recovery ? React.createElement(DetailValue, { label: "Recovery" }, recoveryDescription(tab.recovery)) : null;
@@ -646,8 +675,8 @@ function browserTabCard(tab: ChatgptGoalBrowserTabView): React.ReactElement {
         React.createElement(DetailValue, { label: "Role" }, tab.role ?? PROBE_NOT_RECORDED),
         React.createElement(DetailValue, { label: "Conversation digest" }, tab.conversationKey ?? "Unverified"),
         React.createElement(DetailValue, { label: "Verified" }, probeTimestamp(tab.verifiedAt)),
-        React.createElement(DetailValue, { label: "Turn lifecycle" }, decision?.lifecycle ?? NOT_OBSERVED_LABEL),
-        React.createElement(DetailValue, { label: "Last decision" }, decision ? `${decision.decision}: ${decision.reason}` : NOT_OBSERVED_LABEL),
+        React.createElement(DetailValue, { label: "Turn lifecycle" }, turnLifecycleLabel(decision)),
+        React.createElement(DetailValue, { label: "Last decision" }, decision ? `${decision.decision}: ${decision.reason}` : NO_DECISION_LABEL),
         React.createElement(DetailValue, { label: "Decided" }, probeTimestamp(decision?.observedAt)),
         React.createElement(DetailValue, { label: "In-flight dispatch" }, tab.inFlightDispatchId ?? "None"),
         recoveryDetail,

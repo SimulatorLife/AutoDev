@@ -10,6 +10,7 @@ here derives readiness from raw health values.
 
 import {
     type ControlApiProvidersResponse,
+    type ControlApiQualificationResponse,
     exhaustedQuotaByProvider,
     quotaExhaustionEvidence,
     type UsageFilterSelection,
@@ -30,6 +31,7 @@ import {
     type ControlApiResult,
     fetchFleetSessionScan,
     fetchProviders,
+    fetchQualification,
     fetchRuntime
 } from "../../src/lib/server/control-api.ts";
 import type { ConsoleUsageResult } from "../../src/lib/server/openlit-usage.ts";
@@ -143,27 +145,29 @@ function telemetryRead(result: ConsoleUsageResult): OverviewRead<UsageMetricsDat
 }
 
 /**
-The four source readers; production uses the Console's existing APIs.
+The source readers; production uses the Console's existing APIs.
 */
 export interface OverviewReaders {
     readonly runtime: typeof fetchRuntime;
     readonly providers: typeof fetchProviders;
     readonly fleetScan: typeof fetchFleetSessionScan;
     readonly telemetry: typeof readUsageTelemetry;
+    readonly qualification: typeof fetchQualification;
 }
 
 const DEFAULT_OVERVIEW_READERS: OverviewReaders = {
     runtime: fetchRuntime,
     providers: fetchProviders,
     fleetScan: fetchFleetSessionScan,
-    telemetry: readUsageTelemetry
+    telemetry: readUsageTelemetry,
+    qualification: fetchQualification
 };
 
 /**
 Read every Overview source once, in parallel.
 */
 export async function readOverview(config: ControlApiConfig | null, readers: OverviewReaders = DEFAULT_OVERVIEW_READERS): Promise<OverviewData> {
-    const [liveActivity, providers, failures, telemetry] = await Promise.all([
+    const [liveActivity, providers, failures, telemetry, qualification] = await Promise.all([
         settle<OverviewLiveActivity>(async () => {
             if (config === null) return notConfigured();
             const result = await readers.runtime(config);
@@ -206,7 +210,12 @@ export async function readOverview(config: ControlApiConfig | null, readers: Ove
                 }
             };
         }),
-        settle<UsageMetricsData>(async () => telemetryRead(await readers.telemetry(OVERVIEW_TELEMETRY_SELECTION)))
+        settle<UsageMetricsData>(async () => telemetryRead(await readers.telemetry(OVERVIEW_TELEMETRY_SELECTION))),
+        settle<ControlApiQualificationResponse>(async () => {
+            if (config === null) return notConfigured();
+            const result = await readers.qualification(config);
+            return result.kind === "ok" ? { status: "ok", data: result.data } : controlFailure(result);
+        })
     ]);
-    return { liveActivity, providers, failures, telemetry };
+    return { liveActivity, providers, failures, telemetry, qualification };
 }

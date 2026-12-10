@@ -161,7 +161,8 @@ export function ReconciliationPanel({
                     ["Observed generation", status.observedGeneration],
                     ["Last apply", instantField(status.lastApplyAt, "Last apply")],
                     ["Last observation", instantField(status.lastObservationAt, "Last observation")],
-                    ["Last error", status.lastError]
+                    // An observation that recorded no error is an observed "none".
+                    ["Last error", status.lastError ?? (status.lastObservationAt === null ? null : "None")]
                 ] as const
             ).flatMap(([label, value]) => [
                 React.createElement("dt", { key: `${label}-label`, className: MUTED_TEXT_CLASS }, label),

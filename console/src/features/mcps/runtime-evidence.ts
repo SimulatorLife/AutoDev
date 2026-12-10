@@ -2,6 +2,7 @@ import {
     type ControlApiMcpRuntimeEvidence,
     type ControlApiMcpRuntimeHealth,
     type ControlApiMcpRuntimeResponse,
+    type McpServerResource,
     NATIVE_TASK_STATUSES,
     type NativeTaskScope,
     type NativeTaskStatus
@@ -524,9 +525,54 @@ export function McpObservedTools({ evidence }: { readonly evidence: ControlApiMc
 The one badge the list and the detail page both use for a server's
 connection, so the two surfaces cannot drift into different verdicts.
 */
-export function McpConnectionBadge({ evidence }: { readonly evidence: ControlApiMcpRuntimeEvidence | null }): React.JSX.Element {
-    return React.createElement(StatusBadge, {
-        status: evidence ? runtimeHealthStatus(evidence.health) : NOT_OBSERVED_STATUS,
-        ...(evidence && { label: `Runtime health: ${evidence.health}` })
-    });
+/**
+Whether the gateway's call ledger is live. The Runtime publishes no ledger
+(`observedServers: null`) when no gateway has reported, and marks every
+verdict `stale` once the publishing gateway has stopped; a live ledger with
+no stale verdict is the current gateway's record of what it has served.
+*/
+export function isMcpGatewayLedgerLive(runtime: ControlApiMcpRuntimeResponse | null): boolean {
+    if (runtime === null || runtime.observedServers === null) return false;
+    return runtime.servers.every((server) => server.health !== "stale");
+}
+
+/**
+The gateway connects to a server's backend on the first call it serves for
+it. A server a live ledger does not list has therefore not been connected
+since the gateway started -- an observed fact, not a missing reading. Only an
+absent or stale ledger leaves the connection unobserved.
+*/
+export function McpConnectionBadge({
+    evidence,
+    isLedgerLive
+}: {
+    readonly evidence: ControlApiMcpRuntimeEvidence | null;
+    readonly isLedgerLive: boolean;
+}): React.JSX.Element {
+    if (evidence) {
+        return React.createElement(StatusBadge, { status: runtimeHealthStatus(evidence.health), label: `Runtime health: ${evidence.health}` });
+    }
+    return React.createElement(
+        StatusBadge,
+        isLedgerLive ? { status: "configured", label: "Not called since gateway start" } : { status: NOT_OBSERVED_STATUS }
+    );
+}
+
+/**
+The canonical default of an MCP server. A server declared only inside a
+target's override block has no canonical default -- its state lives on that
+target -- and a role exposure without any declaration has none at all. Both
+are read facts of the declaration, not missing observations.
+*/
+export function mcpDefaultState(
+    server: Pick<McpServerResource, "enabled" | "declared" | "targetOverrides">,
+    enabledLabel: string,
+    disabledLabel: string
+): { readonly status: StatusBadgeVariant; readonly label: string } {
+    if (server.enabled !== null) return { status: "configured", label: server.enabled ? enabledLabel : disabledLabel };
+    if (server.targetOverrides.length > 0) {
+        const targets = server.targetOverrides.map((override) => `${override.target} (${override.enabled ? "enabled" : "disabled"})`);
+        return { status: "configured", label: `Target only: ${targets.join(", ")}` };
+    }
+    return server.declared ? { status: NOT_OBSERVED_STATUS, label: NOT_OBSERVED_LABEL } : { status: "unavailable", label: "Not declared" };
 }

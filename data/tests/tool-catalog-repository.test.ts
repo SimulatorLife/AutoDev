@@ -139,7 +139,7 @@ test("ToolCatalogAdapter preserves declared tools even when no role enumerates t
 });
 
 test("ToolCatalogAdapter handles the not-observed validity without dropping the available data", () => {
-    const adapter = new ToolCatalogAdapter();
+    const adapter = new ToolCatalogAdapter({ repositoryRoot: "/nonexistent-autodev-root" });
     const mcpState: RuleSyncMcpState = {
         source: ".rulesync/mcp.jsonc",
         valid: null,
