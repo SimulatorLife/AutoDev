@@ -66,7 +66,8 @@ import { didVerifyCodeGraphWorkspaceListing, scopedCodeGraphArguments, verifyCod
 import { errorMessage } from "../shared/error-message.ts";
 import { EXECUTION_CONTEXT_META_KEY, type GoalIncarnation, issueDelegationContext, taskGoalAttribution } from "../shared/execution-context.ts";
 import { chatgptConversationDigest, nativeSessionIdentity } from "../shared/native-session-observation.ts";
-import { KEYCHAIN_SECRET_NAMES, readRuntimeSecret } from "../shared/runtime-secrets.ts";
+import { KEYCHAIN_SECRET_NAMES } from "../shared/runtime-secrets.ts";
+import { readOtlpHeaders, readOtlpTraceEndpoint } from "../telemetry/otlp-config.ts";
 import {
     MCP_SERVER_COCOINDEX,
     MCP_SERVER_CODEGRAPHCONTEXT,
@@ -953,9 +954,14 @@ const sharedTelemetryState: { promise: Promise<typeof McpTelemetry> | null } = {
 function loadSharedTelemetry(): Promise<typeof McpTelemetry> {
     sharedTelemetryState.promise ??= (async () => {
         const module_ = await import("./mcp-telemetry.ts");
-        const token = readRuntimeSecret("OPENLIT_OTLP_API_KEY");
+        // The exporter destination is the operator's OTLP configuration, read
+        // by its one owner. A process without a configured endpoint (a test
+        // run, a stripped environment) declares no producer and exports
+        // nothing, rather than writing into whatever collector listens on
+        // the default port.
+        const endpoint = readOtlpTraceEndpoint();
         try {
-            module_.configureExternalMcpTelemetry("pooled", "http://127.0.0.1:4318/v1/traces", token ? { Authorization: `Bearer ${token}` } : {});
+            if (endpoint) module_.configureExternalMcpTelemetry("pooled", endpoint, readOtlpHeaders("traces"));
         } catch {
             /*
         Telemetry may already be initialized in the same process (e.g. tests).
