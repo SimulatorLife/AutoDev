@@ -13,6 +13,7 @@ import { isReadOnlyRole } from "../shared/execution-contract.ts";
 import { resolveSkillRoots } from "../shared/skill-reads.ts";
 import { runCommand, runCommandSync } from "../shared/subprocess.ts";
 import {
+    MCP_SERVER_AUTODEV,
     MCP_SERVER_COCOINDEX,
     MCP_SERVER_CODEGRAPHCONTEXT,
     MCP_SERVER_COMMANDS,
@@ -79,6 +80,7 @@ export interface ExternalMcpBackendOptions {
 }
 
 const SUPPORTED_LOCAL_GATEWAY_SERVERS = new Set<string>([
+    MCP_SERVER_AUTODEV,
     MCP_SERVER_FILESYSTEM,
     MCP_SERVER_LSP,
     MCP_SERVER_COCOINDEX,
@@ -243,6 +245,24 @@ export function externalMcpBackend(
                 binary,
                 launcher,
                 MCP_SERVER_CODEGRAPHCONTEXT
+            ]
+        };
+    }
+    if (server === MCP_SERVER_AUTODEV) {
+        return {
+            command: sandboxExecutable,
+            args: [
+                "-p",
+                workspaceCodeToolSandboxProfile({
+                    workspace: physicalWorkspace,
+                    home: physicalHome,
+                    codexHome: physicalCodexHome,
+                    allowUnixSockets: true,
+                    allowPosixIpc: true
+                }),
+                binary,
+                launcher,
+                MCP_SERVER_AUTODEV
             ]
         };
     }

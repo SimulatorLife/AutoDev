@@ -104,7 +104,8 @@ export const OPENLIT_PATCH_NAMES = [
     "85-autodev-chatgpt-session-usage",
     "86-autodev-usage-context-compaction-span",
     "87-autodev-mcp-server-usage",
-    "88-autodev-session-tool-skill-usage"
+    "88-autodev-session-tool-skill-usage",
+    "89-autodev-ranked-grouped-aggregates"
 ] as const;
 
 /**

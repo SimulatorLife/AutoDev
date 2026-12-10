@@ -7,7 +7,7 @@ description: AutoDev-only. Diagnose session, delegation, routing, tool exposure,
 
 Diagnose what the system actually recorded, not what code or documentation says should happen. Establish the relevant execution architecture, trace the defect to its owner, fix it there, and prove the correction.
 
-Use `autodev-request-capture` for offline wire-request reproduction. For current architecture, consult `docs/autodev-console-target-state.md` and `docs/xacpx-subagent-delegation.md`. For Codex-specific probes and historical rollout/bridge evidence, consult [references/codex-and-legacy-diagnostics.md](references/codex-and-legacy-diagnostics.md) only when applicable.
+Use `autodev-request-capture` for offline wire-request reproduction. For current architecture, consult `docs/autodev-console-target-state.md` and `docs/xacpx-subagent-delegation.md`. Use `autodev-router-mcp` when a diagnosis needs a provider-routing change before an authorized reproduction; that skill owns Router settings and exact-provider routing, while this skill owns evidence gathering and failure diagnosis. For Codex-specific probes and historical rollout/bridge evidence, consult [references/codex-and-legacy-diagnostics.md](references/codex-and-legacy-diagnostics.md) only when applicable.
 
 ## 1. Obtain authoritative evidence
 

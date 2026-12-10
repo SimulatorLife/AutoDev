@@ -531,7 +531,8 @@ test("[host] OpenCLI durable execution store handles lost responses, idempotency
     assert.deepEqual(recovered, {
         outputText: "OPENCLI_OK",
         exitCode: 0,
-        conversationId: "conv-123"
+        conversationId: "conv-123",
+        phases: null
     });
     assert.equal(runInvocations, 1, "lost HTTP response must recover without replaying");
 
@@ -1327,7 +1328,7 @@ test("XACPX OpenCLI settled failures do not quarantine and unsettled OpenCLI tur
                     executionId: task.executionId
                 });
             }
-            return { outputText: "OPENCLI_DELEGATED_OK", exitCode: 0, conversationId: "chat-ok-1" };
+            return { outputText: "OPENCLI_DELEGATED_OK", exitCode: 0, conversationId: "chat-ok-1", phases: null };
         },
         opencliReconciler: async (executionId) => {
             if (!isAuthoritySettled || executionId !== capturedExecutionId) {

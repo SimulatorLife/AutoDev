@@ -119,6 +119,7 @@ export const MCP_SERVER_EXA = "exa" as const;
 export const MCP_SERVER_PLAYTEST = "playtest" as const;
 export const MCP_SERVER_GITHUB = "github" as const;
 export const MCP_SERVER_XACPX = "xacpx" as const;
+export const MCP_SERVER_AUTODEV = "autodev" as const;
 /**
 AutoDev's declarative command surface: operator-approved, fixed executable and
 argument definitions exposed as individually discoverable MCP tools.

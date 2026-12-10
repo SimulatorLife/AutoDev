@@ -54,13 +54,18 @@ export const nativeSessionObservationSchema = z
         sessionId: z.string().refine((id) => safeAutoDevelopmentSessionId(id) === id),
         event: z.enum(NATIVE_SESSION_EVENTS),
         model: z.string().regex(OBSERVED_LABEL).nullable(),
+        /**
+    The provider the host's own record says served the session, or null when
+    it records none. Never inferred from the client or the model.
+    */
+        provider: z.string().regex(OBSERVED_LABEL).nullable(),
         workspace: z.string().regex(OBSERVED_WORKSPACE).nullable()
     })
     .strict()
     .refine((event) => nativeSessionIdentity(event) !== null)
     .refine((event) =>
         event.client === "chatgpt"
-            ? isChatgptConversationDigest(event.sessionId) && (event.event === "tool_start" || event.event === "tool_stop") && event.model === null
+            ? isChatgptConversationDigest(event.sessionId) && (event.event === "tool_start" || event.event === "tool_stop") && event.model === null && event.provider === null
             : event.event !== "tool_start" && event.event !== "tool_stop"
     );
 

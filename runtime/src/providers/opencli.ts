@@ -27,6 +27,7 @@ import {
     type OpencliProvider,
     type OpencliSite
 } from "@simulatorlife/autodev-runtime/shared/provider-model-ids";
+import { providerPhasesField,type ProviderPhaseTiming } from "@simulatorlife/autodev-runtime/telemetry/provider-phases";
 import { z } from "zod";
 
 import { readProcessStartIdentitySync } from "../mcp/command-process-tree.ts";
@@ -534,8 +535,7 @@ export function createOpencliHealthServer(options: OpencliHealthServerOptions): 
     }
 
     function observeSiteModels(site: OpencliSite, value: unknown, at: number): SiteObservation | null {
-        if (!Array.isArray(value) || value.length === 0 || value.length > 512) return null;
-        if (!value.every((model): model is string => typeof model === "string" && SITE_MODEL_ID.test(model))) return null;
+        if (!Array.isArray(value) || value.length === 0 || value.length > 512 || !value.every((model): model is string => typeof model === "string" && SITE_MODEL_ID.test(model))) return null;
         const models = [...new Set(value)];
         if (models.length !== value.length) return null;
         const previous = modelLists.get(site);
@@ -560,7 +560,7 @@ export function createOpencliHealthServer(options: OpencliHealthServerOptions): 
         const refresh = (async () => {
             const at = Date.now();
             try {
-                const models = await specModels((args) => options.run({ args, signal }));
+                const models = await specModels((arguments_) => options.run({ args: arguments_, signal }));
                 const confirmed = observeSiteModels(site, models, at);
                 if (!confirmed) throw new Error("OpenCLI did not confirm a valid model listing.");
                 return confirmed;
@@ -693,6 +693,7 @@ export function createOpencliHealthServer(options: OpencliHealthServerOptions): 
         readonly message: string;
         readonly code: string;
         readonly exitCode?: number | null;
+        readonly phases?: ProviderPhaseTiming | null;
         readonly meta?: {
             readonly executionId?: string;
             readonly state?: string;
@@ -706,9 +707,10 @@ export function createOpencliHealthServer(options: OpencliHealthServerOptions): 
   */
     function sendRoleTurnFailure(response: ServerResponse, failure: OpencliRoleTurnFailure): void {
         if (response.destroyed) return;
-        const { status, message, code, exitCode = null, meta } = failure;
+        const { status, message, code, exitCode = null, meta, phases = null } = failure;
         sendJson(response, status, {
             ok: false,
+            ...(phases && providerPhasesField(phases)),
             ...(meta?.executionId !== undefined && {
                 executionId: meta.executionId
             }),
@@ -856,12 +858,25 @@ export function createOpencliHealthServer(options: OpencliHealthServerOptions): 
         };
         response.once("close", onClose);
         let isChildSpawned = false;
+        // The site adapter reports `submitted` once it holds a tab and has
+        // sent the prompt: the wait before it is the queue for a free tab,
+        // the time after it is the site answering.
+        let runStartedAt: number | null = null;
+        let submittedAt: number | null = null;
+        const turnPhases = (): ProviderPhaseTiming | null =>
+            runStartedAt === null || submittedAt === null ? null : { queuedMs: submittedAt - runStartedAt, onSiteMs: Date.now() - submittedAt };
         const trackedRun: OpencliRunner = async (runRequest) => {
             const at = Date.now();
+            runStartedAt = at;
+            submittedAt = null;
             const site = OPENCLI_PROVIDER_SITES[task.provider];
             try {
                 const rows = await options.run({
                     ...runRequest,
+                    onProgress: (record) => {
+                        if (record.phase === "submitted") submittedAt ??= Date.now();
+                        runRequest.onProgress?.(record);
+                    },
                     onSpawned: (pid, startIdentity) => {
                         isChildSpawned = true;
                         executionStore.markRunning(executionId, pid, startIdentity);
@@ -882,6 +897,7 @@ export function createOpencliHealthServer(options: OpencliHealthServerOptions): 
         try {
             const signal = AbortSignal.any([disconnected.signal, AbortSignal.timeout(task.timeoutSeconds * 1000)]);
             const result = await executeOpencliRoleTurn(task, trackedRun, signal);
+            const phases = turnPhases();
             const terminal = executionStore.markTerminal(executionId, {
                 state: "completed",
                 settled: true,
@@ -900,7 +916,8 @@ export function createOpencliHealthServer(options: OpencliHealthServerOptions): 
                     state: terminal?.state ?? "completed",
                     settled: true,
                     settlementReason: "completed",
-                    result
+                    result,
+                    ...(phases && providerPhasesField(phases))
                 });
             }
         } catch (error) {
@@ -919,6 +936,7 @@ export function createOpencliHealthServer(options: OpencliHealthServerOptions): 
                 message: failure.error.message,
                 code: failure.error.code,
                 exitCode: failure.error.exitCode,
+                phases: turnPhases(),
                 meta: {
                     executionId,
                     state: failure.state,

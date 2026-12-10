@@ -904,6 +904,30 @@ const sampleMcpRuntime: ControlApiMcpRuntimeResponse = {
     ]
 };
 
+test("UsageView states a target-only server's default rather than leaving it unobserved", () => {
+    const mcpInventory: UsageMcpInventory = {
+        kind: "observed",
+        servers: [
+            {
+                name: "codex_app",
+                declared: true,
+                enabled: null,
+                transport: "stdio",
+                targetOverrides: [{ target: "codexcli", enabled: false }],
+                roles: []
+            }
+        ],
+        sourceValidity: true,
+        validationIssues: [],
+        runtime: sampleMcpRuntime,
+        runtimeFailure: null
+    };
+    const markup = renderToStaticMarkup(React.createElement(UsageView, { metrics: observedMetrics, mcpInventory }));
+    assert.match(markup, /Target only: codexcli \(disabled\)/u);
+    // A server only the gateway reported has no declaration to state.
+    assert.match(markup, /Not declared/u);
+});
+
 test("UsageView renders MCP servers with the durable per-server evidence beside the live gateway ledger", () => {
     const mcpInventory: UsageMcpInventory = {
         kind: "observed",

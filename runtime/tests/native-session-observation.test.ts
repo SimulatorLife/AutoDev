@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
+import { mkdtempDisposableSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import test from "node:test";
 import { setImmediate } from "node:timers/promises";
 
 import { createAgentActivityTracker } from "../src/agents/agent-activity.ts";
-import { nativeHookObservation } from "../src/hooks/native-session.ts";
+import { nativeHookObservation, transcriptServing } from "../src/hooks/native-session.ts";
 import { createChatgptSessionObserver } from "../src/mcp/chatgpt-session-observation.ts";
 import { UsageTracker } from "../src/router/usage.ts";
 import { nativeSessionIdentity, nativeSessionObservationSchema } from "../src/shared/native-session-observation.ts";
@@ -23,6 +26,8 @@ test("native lifecycle hook projects only bounded observation fields and exclude
         sessionId: "session-123",
         event: "start",
         model: "fixture-model",
+        // The payload names no transcript, so no provider is reported.
+        provider: null,
         workspace: "project"
     });
     assert.equal(nativeSessionIdentity(claude!), "native:claude_code:session-123");
@@ -68,6 +73,34 @@ test("native lifecycle hook projects only bounded observation fields and exclude
         }).success,
         false
     );
+});
+
+test("a hook reads the host's own transcript for the served model and provider", () => {
+    using directory = mkdtempDisposableSync(path.join(tmpdir(), "autodev-native-transcript-"));
+    const transcript = path.join(directory.path, "session.jsonl");
+    writeFileSync(
+        transcript,
+        [
+            JSON.stringify({ type: "assistant", message: { model: "older-model" } }),
+            JSON.stringify({ type: "api-request-route", provider: "anthropic", credential: "login" }),
+            JSON.stringify({ type: "user", message: { content: "hi" } }),
+            JSON.stringify({ type: "assistant", message: { model: "claude-opus-5-5" } }),
+            "{ truncated"
+        ].join("\n")
+    );
+    assert.deepEqual(transcriptServing(transcript), { model: "claude-opus-5-5", provider: "anthropic" });
+    // The prompt payload names no model, so the transcript supplies it.
+    const observation = nativeHookObservation(
+        JSON.stringify({ session_id: "session-456", cwd: "/tmp/project", transcript_path: transcript }),
+        "prompt",
+        { CLAUDECODE: "1" },
+        []
+    );
+    assert.equal(observation?.model, "claude-opus-5-5");
+    assert.equal(observation?.provider, "anthropic");
+    // A relative path or a missing file is not read and reports nothing.
+    assert.deepEqual(transcriptServing("session.jsonl"), { model: null, provider: null });
+    assert.deepEqual(transcriptServing(path.join(directory.path, "missing.jsonl")), { model: null, provider: null });
 });
 
 test("a host's declared client marker names the client it projects for", () => {
@@ -197,6 +230,7 @@ test("ChatGPT observations accept bounded workspace labels but not native lifecy
         sessionId: "a".repeat(24),
         event: "tool_start",
         model: null,
+        provider: null,
         workspace: null
     };
     assert.equal(nativeSessionObservationSchema.safeParse(observation).success, true);
@@ -211,6 +245,7 @@ test("ChatGPT observations accept bounded workspace labels but not native lifecy
         { event: "prompt" },
         { event: "end" },
         { model: "gpt-6" },
+        { provider: "openai" },
         { workspace: "/private/project" },
         { workspace: "x".repeat(129) },
         { sessionId: "raw" },

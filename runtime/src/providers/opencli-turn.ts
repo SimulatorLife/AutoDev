@@ -7,6 +7,7 @@ only what both the turn and the model discovery share.
 */
 import { isRecord } from "@simulatorlife/autodev-core";
 import { OPENCLI_SITES, type OpencliSite } from "@simulatorlife/autodev-runtime/shared/provider-model-ids";
+import type { ProviderPhaseTiming } from "@simulatorlife/autodev-runtime/telemetry/provider-phases";
 
 type JsonRecord = Record<string, unknown>;
 
@@ -151,6 +152,10 @@ export interface OpencliCommandErrorOptions {
     readonly settled?: boolean | undefined;
     readonly settlementReason?: string | null | undefined;
     readonly executionId?: string | null | undefined;
+    /**
+  Where the failed turn spent its time, when the browser service measured it.
+  */
+    readonly phases?: ProviderPhaseTiming | null | undefined;
 }
 
 export class OpencliCommandError extends Error {
@@ -159,6 +164,7 @@ export class OpencliCommandError extends Error {
     readonly settled: boolean | undefined;
     readonly settlementReason: string | null;
     readonly executionId: string | null;
+    readonly phases: ProviderPhaseTiming | null;
 
     constructor(message: string, code: string, exitCode: number | null, options: OpencliCommandErrorOptions = {}) {
         super(message);
@@ -168,6 +174,7 @@ export class OpencliCommandError extends Error {
         this.settled = options.settled;
         this.settlementReason = options.settlementReason ?? null;
         this.executionId = options.executionId ?? null;
+        this.phases = options.phases ?? null;
     }
 }
 

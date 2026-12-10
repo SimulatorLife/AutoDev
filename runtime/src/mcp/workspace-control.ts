@@ -505,6 +505,16 @@ export function activateEnrolledGoal(
     return settled;
 }
 
+/**
+Whether a registered tool links the goal UI resource, so the server serves it.
+`set_goal` links the UI only when goal enrollment is available: a narrowed
+server without enrollment advertises no resources at all.
+*/
+function isGoalUiLinked(allowed: ReadonlySet<string>, hasGoalEnrollment: boolean): boolean {
+    if (!hasGoalUiResource(allowed)) return false;
+    return hasGoalEnrollment || allowed.has(GOAL_UI_TOOL) || hasGoalContinuationWidget(allowed);
+}
+
 export function createWorkspaceControlServer(options: {
     readonly role: string;
     readonly control: WorkspaceControl;
@@ -664,7 +674,7 @@ export function createWorkspaceControlServer(options: {
 
     const continuationWidget = hasGoalContinuationWidget(allowed);
     const continuationTransport = continuationWidget ? "user_confirmed_only" : "unavailable";
-    if (hasGoalUiResource(allowed)) {
+    if (isGoalUiLinked(allowed, options.requestGoalEnrollment !== undefined)) {
         server.registerResource(GOAL_UI_NAME, GOAL_UI_URI, { mimeType: GOAL_UI_MIME }, () => ({
             contents: [
                 {

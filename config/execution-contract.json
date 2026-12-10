@@ -204,12 +204,14 @@
         "cocoindex-code",
         "codegraphcontext",
         "xacpx",
+        "autodev",
         "commands"
       ],
       "skills": [
         "orchestration",
         "ccc",
-        "lsp-mcp-server"
+        "lsp-mcp-server",
+        "autodev-router-mcp"
       ],
       "mcpTools": {
         "codegraphcontext": [
@@ -217,6 +219,10 @@
           "find_code",
           "analyze_code_relationships",
           "get_repository_stats"
+        ],
+        "autodev": [
+          "list_model_providers",
+          "update_provider_routing"
         ],
         "commands": [
           "install_dependencies",
@@ -247,6 +253,7 @@
         "filesystem": "approve",
         "codegraphcontext": "approve",
         "xacpx": "approve",
+        "autodev": "approve",
         "commands": "approve"
       },
       "mcpEnvVars": {

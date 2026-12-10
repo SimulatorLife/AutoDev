@@ -37,6 +37,7 @@ import { operatorCodexHome } from "../shared/codex-login.ts";
 import { MAX_DELEGATION_OPERATION_TASKS, verifyDelegationContext, type XacpxTaskProvenance } from "../shared/execution-context.ts";
 import { hasRoleContract, roleContract } from "../shared/execution-contract.ts";
 import { readLocalAdmission } from "../shared/local-admission.ts";
+import { providerRoutingUpdateRpcSchema, type ProviderRoutingUpdateSettings } from "../shared/provider-routing-contract.ts";
 import {
     isReadOnlyXacpxRpc,
     isSameXacpxCoordinatorSession,
@@ -181,6 +182,37 @@ function arePathsOverlapping(leftPath: string, rightPath: string): boolean {
 
 function nonEmptyString(value: unknown): string | null {
     return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
+}
+
+interface ProviderRoutingUpdateRequest {
+    readonly provider: string;
+    readonly update: ProviderRoutingUpdateSettings;
+    readonly inventoryRole: string;
+}
+
+function parseProviderRoutingUpdate(parameters: Record<string, unknown>): ProviderRoutingUpdateRequest | null {
+    const parsed = providerRoutingUpdateRpcSchema.safeParse(parameters);
+    if (!parsed.success) return null;
+
+    const { provider, scope, agentRole, enabled, priority, model, reasoningEffort } = parsed.data;
+    const normalizedAgentRole = agentRole?.toLowerCase();
+    if (normalizedAgentRole === "orchestrator") return null;
+    if (normalizedAgentRole && !hasRoleContract(normalizedAgentRole)) return null;
+
+    const normalizedScope = scope ?? (normalizedAgentRole ? "subagent" : undefined);
+    const update = {
+        ...(enabled !== undefined && { enabled }),
+        ...(normalizedScope && { scope: normalizedScope }),
+        ...(normalizedAgentRole && { agentRole: normalizedAgentRole }),
+        ...(priority !== undefined && { priority }),
+        ...(model !== undefined && { model: model as string | null }),
+        ...(reasoningEffort !== undefined && { reasoningEffort: reasoningEffort as string | null })
+    };
+    return {
+        provider,
+        update,
+        inventoryRole: normalizedAgentRole ?? (normalizedScope === "orchestrator" ? "orchestrator" : "default")
+    };
 }
 
 function isTerminal(status: XacpxTaskStatus): boolean {
@@ -1003,7 +1035,8 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
                 "coordinator.unregister_external",
                 "task.list",
                 "task.get",
-                "agent.list"
+                "agent.list",
+                "provider.list"
             ].includes(method) &&
             !DISCOVERY_ALLOWED_PEER_RPC_METHODS.has(method)
         ) {
@@ -1300,6 +1333,28 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
                     coordinatorSession,
                     closed: isExisted
                 };
+            }
+
+            case "provider.list": {
+                if (!coordinatorSession) {
+                    throw new OrchestrationRpcError("ORCHESTRATION_INVALID_REQUEST", "coordinatorSession is required");
+                }
+                const requestedRole = nonEmptyString(parameters.role) ?? "default";
+                if (!hasRoleContract(requestedRole)) {
+                    throw new OrchestrationRpcError("ORCHESTRATION_INVALID_REQUEST", "Unknown agent role.");
+                }
+                return manager.providerInventory(requestedRole);
+            }
+
+            case "provider.update": {
+                if (!coordinatorSession) {
+                    throw new OrchestrationRpcError("ORCHESTRATION_INVALID_REQUEST", "coordinatorSession is required");
+                }
+                const request = parseProviderRoutingUpdate(parameters);
+                if (!request) {
+                    throw new OrchestrationRpcError("ORCHESTRATION_INVALID_REQUEST", "provider.update settings are invalid or incomplete");
+                }
+                return manager.updateProviderRouting(request.provider, request.update, request.inventoryRole);
             }
 
             case "group.new": {

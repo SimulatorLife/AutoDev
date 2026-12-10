@@ -61,6 +61,7 @@ export function createChatgptSessionObserver(post: PostObservation): ChatgptSess
                             sessionId: key,
                             event,
                             model: null,
+                            provider: null,
                             workspace: observedWorkspace
                         });
                     } catch {

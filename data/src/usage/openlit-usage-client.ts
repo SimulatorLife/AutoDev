@@ -652,19 +652,23 @@ function parseSessionToolCallRow(value: unknown): UsageSessionToolCallRow | null
 
 /**
 The shared gateway names each exposed tool `<scope>.<server>__<tool>`, where
-the scope is the admitted agent scope (`orchestrator`, `worker`, ...), and
-older spans carry the unscoped `<server>__<tool>`. The fleet breakdown is
-about which tools were called, so one tool called under several scopes is one
-row: the scope is folded away and the counts are summed.
+the scope is the bridge that admitted the call: the agent scope
+(`orchestrator`, `worker`, ...) for the hosted bridge, and `local.<scope>` for
+a local client's bridge. The fleet breakdown is about which tools were
+called, so one tool called through several bridges is one row: every scope
+segment before the server is folded away and the counts are summed. The tool
+part after `__` may itself contain dots (`playtest__playtest.readEpisode`).
 */
-const TOOL_SCOPE_PATTERN = /^[\w-]+$/u;
+const TOOL_SCOPE_SEGMENT = /^[\w-]+$/u;
 const TOOL_NAME_COLLATOR = new Intl.Collator();
 
 function unscopedToolName(name: string): string {
-    const dot = name.indexOf(".");
+    const separator = name.indexOf("__");
+    if (separator <= 0) return name;
+    const dot = name.lastIndexOf(".", separator);
     if (dot <= 0) return name;
-    const rest = name.slice(dot + 1);
-    return TOOL_SCOPE_PATTERN.test(name.slice(0, dot)) && rest.includes("__") ? rest : name;
+    const scope = name.slice(0, dot).split(".");
+    return scope.every((segment) => TOOL_SCOPE_SEGMENT.test(segment)) ? name.slice(dot + 1) : name;
 }
 
 function foldScopedToolCalls(rows: readonly { readonly name: string; readonly count: number }[]): { tool: string; count: number }[] {

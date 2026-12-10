@@ -80,6 +80,20 @@ test("shared navigation selects available capabilities rather than mandating a p
     assert.match(prompt, /structural analysis/i);
     assert.match(prompt, /language-aware analysis/i);
     assert.match(prompt, /authorized alternative/i);
+    assert.match(prompt, /deterministic filesystem discovery/i);
+    assert.match(prompt, /excludePatterns.*search_files.*directory_tree/u);
+    assert.match(prompt, /Omit an exclusion or search the relevant directory directly/u);
+});
+
+test("shared capability selection is not duplicated in project rules or assigned to leaf roles", () => {
+    const projectRules = read(".rulesync/rules/overview.md");
+    const baseline = read(".rulesync/global/rules/agent-baseline.md");
+    const orchestrator = read(".rulesync/subagents/orchestrator.md");
+    assert.doesNotMatch(projectRules, /^## Capability selection$/mu);
+    assert.doesNotMatch(projectRules, /delegation for independent work|complete static prompt/u);
+    assert.match(baseline, /^## Codebase navigation$/mu);
+    assert.match(baseline, /Do \*not\* spawn child agents/u);
+    assert.match(orchestrator, /delegate bounded independent work/u);
 });
 
 test("orchestration uses the xacpx delegation contract without provider-native spawning", () => {

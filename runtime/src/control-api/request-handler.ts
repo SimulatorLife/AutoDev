@@ -144,6 +144,7 @@ import {
     WorkspacePlaytestApprovalRepository,
     type WorkspaceVisualPlaytestTargetRepository
 } from "@simulatorlife/autodev-data";
+import { parseRuleSyncFrontmatter } from "@simulatorlife/autodev-data/rulesync-parser";
 import { parseRuleSyncSubagent, SUBAGENTS_SOURCE } from "@simulatorlife/autodev-data/rulesync-subagents";
 import {
     chatgptTunnelStatus,
@@ -161,6 +162,7 @@ import {
     readInstalledMcpGatewayConfig,
     readMcpGatewayRuntimeEvidence,
     readMcpGatewayState,
+    RUNTIME_SOURCE_LINK,
     tunnelMutationSchema
 } from "@simulatorlife/autodev-runtime/platform";
 import { getDefaultConcurrencyManager } from "@simulatorlife/autodev-runtime/router/concurrency";
@@ -174,6 +176,7 @@ import { findAcpExecutor } from "@simulatorlife/autodev-runtime/shared/acp-execu
 import { codexProjectedHookCommand } from "@simulatorlife/autodev-runtime/shared/codex-host-argument";
 import { modelApiHostsFor } from "@simulatorlife/autodev-runtime/shared/model-api-providers";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
+import { claudeModelAlias } from "@simulatorlife/autodev-runtime/shared/provider-model-ids";
 import { readRuntimeSecret } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 import { runCommand } from "@simulatorlife/autodev-runtime/shared/subprocess";
@@ -427,6 +430,19 @@ which efforts it supports.
 */
 function providerReasoningLevels(provider: string): Map<string, ModelCatalogReasoningInfo> {
     return catalogReasoningLevels(providerCatalogPath(provider));
+}
+
+/**
+A model's catalog entry. The Claude subscription catalog names a family by
+the alias Claude serves it under (`sonnet`), so a versioned id the operator
+assigned (`claude-sonnet-5-5`) is looked up under its alias when the catalog
+does not name it exactly.
+*/
+function catalogReasoning(catalog: ReadonlyMap<string, ModelCatalogReasoningInfo>, provider: string, model: string): ModelCatalogReasoningInfo | undefined {
+    const exact = catalog.get(model);
+    if (exact !== undefined || provider !== "claude") return exact;
+    const alias = claudeModelAlias(model);
+    return alias === null ? undefined : catalog.get(alias);
 }
 
 /**
@@ -1082,7 +1098,7 @@ function providersView(now: number): Record<string, unknown> {
                 const assignment = assignments[role];
                 const assignedModel = assignment?.model ?? null;
                 const configuredEffort = assignment?.reasoningEffort ?? null;
-                const modelInfo = assignedModel ? reasoningCatalog.get(assignedModel) : undefined;
+                const modelInfo = assignedModel ? catalogReasoning(reasoningCatalog, provider, assignedModel) : undefined;
                 const supportedReasoningLevels = modelInfo?.supportedLevels ?? [];
                 const isAgyFixed = isAntigravityProvider(provider) && Boolean(modelEffort(assignedModel ?? ""));
                 const effectiveReasoningEffort = isAgyFixed
@@ -2624,10 +2640,11 @@ function agentDetailView(role: string, repositoryRoot: string = DEFAULT_REPO_ROO
             systemPrompt: rolePrompt.content,
             reconciliation: promptReconciliationView({
                 name: role,
-                codexHome: defaultCodexHomeForReconciliation(),
+                projectedPath: rolePromptProjection(role, defaultCodexHomeForReconciliation()),
                 // The canonical revision of a prompt nobody could read is not known,
                 // and a digest of nothing is not a revision of anything.
-                expectedRevision: rolePrompt.revision
+                expectedRevision: rolePrompt.revision,
+                canonicalBody: rolePrompt.content
             })
         } satisfies ControlApiAgentDetailResponse
     };
@@ -3259,21 +3276,33 @@ function promptsView(repositoryRoot: string = DEFAULT_REPO_ROOT): Record<string,
 }
 
 /**
-Observe the projected Codex prompt file for a RuleSync command and return
-the sha256 content hash of its bytes. Returns `null` when the file is
-missing, unreadable, or the canonical command is not a RuleSync command;
-either way the observation is "not observed" rather than a synthetic
-success.
+What the runtime was given for a prompt: the body of the file the installer
+wrote for it, and when that file was written. RuleSync rewrites the
+frontmatter of every projection, so the body is the part that has to agree
+with the canonical source. Returns `null` when no projection is there.
 */
-function observePromptProjection(name: string, codexHome: string): string | null {
-    const projectedPath = path.join(codexHome, "prompts", `${name}.md`);
+function observeProjectedBody(projectedPath: string): { readonly body: string | null; readonly writtenAt: string } | null {
     try {
         const content = readFileSync(projectedPath, "utf8");
-        return createHash("sha256").update(content, "utf8").digest("hex");
-    } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+        const writtenAt = statSync(projectedPath).mtime.toISOString();
+        const frontmatter = parseRuleSyncFrontmatter(content);
+        return { body: frontmatter.kind === "valid" ? frontmatter.body.trim() : null, writtenAt };
+    } catch {
         return null;
     }
+}
+
+/**
+Where the runtime reads each kind of prompt from: a RuleSync command is
+projected into Codex's prompt directory, and a role prompt is read from the
+role subagent in the runtime's installed source generation.
+*/
+function commandPromptProjection(name: string, codexHome: string): string {
+    return path.join(codexHome, "prompts", `${name}.md`);
+}
+
+function rolePromptProjection(role: string, codexHome: string): string {
+    return path.join(codexHome, RUNTIME_SOURCE_LINK, SUBAGENTS_SOURCE, `${role}.md`);
 }
 
 function hashString(value: string | null | undefined): string | null {
@@ -3347,33 +3376,39 @@ function promptGeneration(revision: string | null | undefined): string | null {
     return typeof revision === "string" && revision.length > 0 ? revision : null;
 }
 
-function promptReconciliationView(arguments_: { readonly name: string; readonly codexHome: string; readonly expectedRevision: string | null }): {
+function promptReconciliationView(arguments_: {
+    readonly name: string;
+    readonly projectedPath: string;
+    readonly expectedRevision: string | null;
+    readonly canonicalBody: string | null;
+}): {
     readonly status: ReconciliationStatus;
     readonly history: readonly OperationHistoryEntry[];
 } {
     const resource = `${CONTROL_API_PATHS.prompts}/${arguments_.name}`;
     const desiredGeneration = promptGeneration(arguments_.expectedRevision);
     const latest = findLatestAuditFor(resource);
-    // The projection counts as observed only when the last successful apply
-    // projected the *current* canonical revision and that projection still
-    // exists on disk. A stale projection, or one generated from an older
-    // revision, stays pending instead of being reported as converged.
-    const isProjectionPresent = observePromptProjection(arguments_.name, arguments_.codexHome) !== null;
+    // The projection is read now, so the observation is live: the runtime holds
+    // the current canonical prompt when its projection carries the canonical
+    // body, whichever apply wrote it (the installer or the Console). A stale
+    // projection stays pending instead of being reported as converged.
+    const projection = observeProjectedBody(arguments_.projectedPath);
     const observedGeneration =
-        isProjectionPresent && latest !== null && latest.observedGeneration !== null && latest.observedGeneration === desiredGeneration
-            ? latest.observedGeneration
+        projection !== null && projection.body !== null && arguments_.canonicalBody !== null && projection.body === arguments_.canonicalBody.trim()
+            ? desiredGeneration
             : null;
     const evidence: ReconciliationEvidence = {
         desiredGeneration,
         observedGeneration,
-        lastApplyAt: latest?.timestamp ?? null,
-        lastObservationAt: observedGeneration === null ? null : (latest?.timestamp ?? null),
+        // The projection's write is the apply that reached the runtime.
+        lastApplyAt: projection?.writtenAt ?? latest?.timestamp ?? null,
+        lastObservationAt: projection === null ? null : new Date().toISOString(),
         lastError: boundReconciliationError(latest?.reason ?? null)
     };
     return buildReconciliationView({
         evidence,
         history: historyForResource(resource),
-        hasObservation: isProjectionPresent,
+        hasObservation: projection !== null,
         restartRequired: false
     });
 }
@@ -3462,8 +3497,9 @@ function promptDetailView(name: string, repositoryRoot: string = DEFAULT_REPO_RO
     if (command.status === "found") {
         const reconciliation = promptReconciliationView({
             name,
-            codexHome: defaultCodexHomeForReconciliation(),
-            expectedRevision: command.command.revision
+            projectedPath: commandPromptProjection(name, defaultCodexHomeForReconciliation()),
+            expectedRevision: command.command.revision,
+            canonicalBody: command.command.prompt
         });
         return {
             status: "found",
@@ -3504,8 +3540,9 @@ function promptDetailView(name: string, repositoryRoot: string = DEFAULT_REPO_RO
                     }),
                     reconciliation: promptReconciliationView({
                         name,
-                        codexHome: defaultCodexHomeForReconciliation(),
-                        expectedRevision: revision
+                        projectedPath: rolePromptProjection(name, defaultCodexHomeForReconciliation()),
+                        expectedRevision: revision,
+                        canonicalBody: prompt
                     })
                 } satisfies ControlApiPromptDetailResponse
             };
@@ -3907,7 +3944,7 @@ async function patchProviderRole(
 
     const reasoningCatalog = providerReasoningLevels(provider);
     const assignedModel = typeof model === "string" ? model : null;
-    const modelInfo = assignedModel ? reasoningCatalog.get(assignedModel) : undefined;
+    const modelInfo = assignedModel ? catalogReasoning(reasoningCatalog, provider, assignedModel) : undefined;
     const supportedReasoningLevels = modelInfo?.supportedLevels ?? [];
 
     const isPriorityIsValid = isProviderRolePriority(priority);

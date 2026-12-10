@@ -24,7 +24,7 @@ import { taskGoalAttribution } from "../shared/execution-context.ts";
 import { roleContract } from "../shared/execution-contract.ts";
 import { localAdmissionPaths, mcpGatewayDirectory, readLocalAdmission, readLocalAdmissionKey } from "../shared/local-admission.ts";
 import { assertPrivateDirectory, ensurePrivateDirectory, privateRead } from "../shared/private-service-files.ts";
-import { MCP_FILESYSTEM_READ_ONLY_ENV, MCP_SERVER_XACPX } from "../shared/tool-names.ts";
+import { MCP_FILESYSTEM_READ_ONLY_ENV, MCP_SERVER_AUTODEV, MCP_SERVER_XACPX } from "../shared/tool-names.ts";
 import { readXacpxCoordinatorCheckpoint, xacpxCoordinatorJournalDirectory } from "../xacpx/coordinator-journal.ts";
 import type { GatewayAdmission } from "./chatgpt-backend-pool.ts";
 import { createBrowserEnrollmentStore } from "./chatgpt-browser-enrollments.ts";
@@ -287,6 +287,17 @@ export function createGatewayAdmission(context: GatewayAdmissionContext): Gatewa
             });
         },
         provision(server, role, workspace, session, surface = "local") {
+            if (server === MCP_SERVER_AUTODEV) {
+                if (role !== "orchestrator") throw new Error("The AutoDev MCP is restricted to the orchestrator role.");
+                try {
+                    if (realpathSync(workspace) !== realpathSync(context.repositoryRoot)) {
+                        throw new Error("The AutoDev MCP is restricted to the AutoDev repository workspace.");
+                    }
+                } catch (error) {
+                    if (error instanceof Error && error.message.startsWith("The AutoDev MCP")) throw error;
+                    throw new Error("The AutoDev MCP could not verify its repository scope.", { cause: error });
+                }
+            }
             const isReadOnly = roleContract(role).readOnly === true;
             const backend = (context.backend ?? externalMcpBackend)(
                 server,
@@ -349,9 +360,10 @@ export function createGatewayAdmission(context: GatewayAdmissionContext): Gatewa
                     ...(resolvedWorkspaceId && { AUTODEV_MCP_WORKSPACE_ID: resolvedWorkspaceId }),
                     ...(commandProfile && { AUTODEV_MCP_COMMAND_PROFILE: commandProfile }),
                     ...(isReadOnly && { [MCP_FILESYSTEM_READ_ONLY_ENV]: "1" }),
-                    ...(server === MCP_SERVER_XACPX && {
+                    ...((server === MCP_SERVER_XACPX || server === MCP_SERVER_AUTODEV) && {
                         AUTODEV_XACPX_COORDINATOR_SESSION: gatewayXacpxCoordinatorSession(surface, role, workspace, session)
-                    })
+                    }),
+                    ...(server === MCP_SERVER_AUTODEV && { AUTODEV_INTERNAL_REPO_ROOT: context.repositoryRoot })
                 }
             };
         }

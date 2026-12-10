@@ -6,7 +6,7 @@ Private gateway-to-Router retirement RPC; older workers must reject it.
 export const XACPX_WORKSPACE_RETIRE_METHOD = "coordinator.retire_workspace";
 
 const RESET_SUFFIX_PATTERN = /:reset-\d+$/u;
-const READ_ONLY_XACPX_METHODS = new Set(["task.get", "task.list", "task.watch", "agent.list", "peer.list", "peer.get", "peer.watch"]);
+const READ_ONLY_XACPX_METHODS = new Set(["task.get", "task.list", "task.watch", "agent.list", "provider.list", "peer.list", "peer.get", "peer.watch"]);
 
 export function isReadOnlyXacpxRpc(method: string | undefined): boolean {
     return method !== undefined && READ_ONLY_XACPX_METHODS.has(method);
@@ -58,6 +58,8 @@ const COORDINATOR_SESSION_METHODS = new Set([
     "coordinator.register_external",
     "group.new",
     "task.get",
+    "provider.list",
+    "provider.update",
     "task.watch",
     "task.approve",
     "agent.list",

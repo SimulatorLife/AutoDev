@@ -189,6 +189,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
                     sessionId: digest,
                     event,
                     model: null,
+                    provider: null,
                     workspace: null
                 }))
             );

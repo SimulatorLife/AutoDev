@@ -22,6 +22,7 @@ import { runCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess
 import {
     MCP_FILESYSTEM_READ_ONLY_ENV,
     MCP_FILESYSTEM_WORKSPACE_ONLY_ENV,
+    MCP_SERVER_AUTODEV,
     MCP_SERVER_CODEGRAPHCONTEXT,
     MCP_SERVER_COMMANDS,
     MCP_SERVER_FILESYSTEM,
@@ -44,6 +45,7 @@ export type McpName =
     | "lsp"
     | "playwright"
     | "cocoindex-code"
+    | typeof MCP_SERVER_AUTODEV
     | typeof MCP_SERVER_CODEGRAPHCONTEXT
     | typeof MCP_SERVER_COMMANDS
     | typeof MCP_SERVER_FILESYSTEM
@@ -215,6 +217,13 @@ export function resolveMcpCommand(name: string, environment: NodeJS.ProcessEnv =
     }
     if (tool === MCP_SERVER_XACPX) {
         return resolveXacpxMcpCommand(environment, node, nodeBin);
+    }
+    if (tool === MCP_SERVER_AUTODEV) {
+        return {
+            binary: node,
+            args: [path.join(RUNTIME_SOURCE_DIRECTORY, "mcp/autodev-main.ts")],
+            pathPrepend: [nodeBin]
+        };
     }
     if (tool === MCP_SERVER_COMMANDS) {
         // Runtime-owned servers are this launcher's own sibling modules, so the

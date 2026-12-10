@@ -776,7 +776,8 @@ test("an opencli-backed provider serves every role its transport can reach", asy
         opencliRunner: async () => ({
             outputText: "done",
             exitCode: 0,
-            conversationId: "chat-1"
+            conversationId: "chat-1",
+            phases: null
         })
     });
     try {
@@ -860,7 +861,8 @@ test("OpenCLI admission rejection settles its ticket without quarantining the co
             return {
                 outputText: "PONG",
                 exitCode: 0,
-                conversationId: "replacement-chat"
+                conversationId: "replacement-chat",
+                phases: null
             };
         }
     });
@@ -925,7 +927,8 @@ test("OpenCLI sessions resume the verified conversation and never replay an unce
             return {
                 outputText: "done",
                 exitCode: 0,
-                conversationId: calls.length === 3 ? "wrong-chat" : "verified-chat"
+                conversationId: calls.length === 3 ? "wrong-chat" : "verified-chat",
+                phases: null
             };
         }
     });
@@ -1455,7 +1458,8 @@ test("XacpxSessionManager executes live ACP turns, enforces read-only permission
             return {
                 outputText: "github pr #42 opened",
                 exitCode: 0,
-                conversationId: "github-chat-42"
+                conversationId: "github-chat-42",
+                phases: null
             };
         }
     });
@@ -2238,7 +2242,8 @@ test("managed session reservation survives cancellation until the executor settl
                 return {
                     outputText: "PONG",
                     exitCode: 0,
-                    conversationId: "replacement-chat"
+                    conversationId: "replacement-chat",
+                    phases: null
                 };
             signal?.addEventListener("abort", () => cancelled.resolve(), {
                 once: true

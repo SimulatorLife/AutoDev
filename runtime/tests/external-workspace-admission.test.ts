@@ -23,7 +23,13 @@ import {
     resolveExternalWorkspaceGrant
 } from "../src/mcp/external-workspace-state.ts";
 import { createGatewayAdmission, ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
-import { getFinishedSpans, resetTelemetryForTest, setTestExporter, shutdownTelemetryForTest } from "../src/mcp/mcp-telemetry.ts";
+import {
+    configureExternalMcpTelemetry,
+    getFinishedSpans,
+    resetTelemetryForTest,
+    setTestExporter,
+    shutdownTelemetryForTest
+} from "../src/mcp/mcp-telemetry.ts";
 import { issueSessionGrant } from "../src/mcp/session-grant.ts";
 import { probeNativeTaskListing } from "../src/platform/mcp-gateway-task-listing.ts";
 import { readLocalAdmission } from "../src/shared/local-admission.ts";
@@ -163,6 +169,9 @@ async function postPool(
 test.before(async () => {
     await shutdownTelemetryForTest();
     setTestExporter(new InMemorySpanExporter());
+    // The shared gateway is the producer of the tools/call observation; a
+    // process that declares no producer exports nothing.
+    configureExternalMcpTelemetry("pooled", "http://127.0.0.1:4318/v1/traces", {});
 });
 
 test.beforeEach(() => {

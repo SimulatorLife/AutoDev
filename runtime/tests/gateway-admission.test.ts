@@ -11,7 +11,13 @@ import { startChatgptBackendPool } from "../src/mcp/chatgpt-backend-pool.ts";
 import { probeSupergateway } from "../src/mcp/chatgpt-supergateway-probe.ts";
 import { createGatewayAdmission, ensureLocalAdmission, localSurfaceUrl } from "../src/mcp/gateway-admission.ts";
 import { withGrant } from "../src/mcp/gateway-client.ts";
-import { getFinishedSpans, resetTelemetryForTest, setTestExporter, shutdownTelemetryForTest } from "../src/mcp/mcp-telemetry.ts";
+import {
+    configureExternalMcpTelemetry,
+    getFinishedSpans,
+    resetTelemetryForTest,
+    setTestExporter,
+    shutdownTelemetryForTest
+} from "../src/mcp/mcp-telemetry.ts";
 import { admitWorkspace, issueSessionGrant, newGrantSession, SESSION_GRANT_META_KEY, verifySessionGrant } from "../src/mcp/session-grant.ts";
 import { localAdmissionPaths, readLocalAdmission } from "../src/shared/local-admission.ts";
 import { assertJsonRpcError, readJsonRpcReply } from "./support/json-rpc-reply.ts";
@@ -21,6 +27,9 @@ const SECRET = "test-admission-secret";
 test.before(async () => {
     await shutdownTelemetryForTest();
     setTestExporter(new InMemorySpanExporter());
+    // The shared gateway is the producer of the tools/call observation; a
+    // process that declares no producer exports nothing.
+    configureExternalMcpTelemetry("pooled", "http://127.0.0.1:4318/v1/traces", {});
 });
 
 test.beforeEach(() => {

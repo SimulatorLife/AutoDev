@@ -24,6 +24,7 @@ import {
     writableWorkspaceCatalogFilePath
 } from "@simulatorlife/autodev-data";
 import { atomicWriteSync, parseJsoncObject } from "@simulatorlife/autodev-data/files";
+import { parseRuleSyncFrontmatter } from "@simulatorlife/autodev-data/rulesync-parser";
 import { SUBAGENTS_SOURCE } from "@simulatorlife/autodev-data/rulesync-subagents";
 import {
     parseTomlFile,
@@ -1112,14 +1113,33 @@ holds this source, the runtime is running exactly this canonical source,
 and when it does not, the runtime's skill is something else or is not
 installed at all.
 
-The layout of the user's skills directory is this module's to answer, so the
-Control API asks it rather than repeating the path.
+A repository-scoped skill is the exception: RuleSync generates it into the
+repository's own `.agents/skills` as a copy with rewritten frontmatter, so it
+is installed from this source when that copy carries the canonical body.
+
+The layout of the skills directories is this module's to answer, so the
+Control API asks it rather than repeating the paths.
 */
 export function doesInstalledSkillMatch(arguments_: { readonly repositoryRoot: string; readonly home: string; readonly name: string }): boolean {
-    return doesSkillLinkMatch(
-        resolveUserLevelSkillSource(path.join(arguments_.repositoryRoot, ".rulesync", "skills"), arguments_.name),
-        path.join(arguments_.home, ".agents", "skills", arguments_.name)
+    const canonical = resolveUserLevelSkillSource(path.join(arguments_.repositoryRoot, ".rulesync", "skills"), arguments_.name);
+    return (
+        doesSkillLinkMatch(canonical, path.join(arguments_.home, ".agents", "skills", arguments_.name)) ||
+        doesSkillBodyMatch(canonical, path.join(arguments_.repositoryRoot, ".agents", "skills", arguments_.name))
     );
+}
+
+function skillBody(directory: string): string | null {
+    try {
+        const frontmatter = parseRuleSyncFrontmatter(readFileSync(path.join(directory, "SKILL.md"), "utf8"));
+        return frontmatter.kind === "valid" ? frontmatter.body.trim() : null;
+    } catch {
+        return null;
+    }
+}
+
+function doesSkillBodyMatch(canonical: string, projected: string): boolean {
+    const body = skillBody(canonical);
+    return body !== null && body === skillBody(projected);
 }
 
 /**

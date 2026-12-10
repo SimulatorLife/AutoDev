@@ -31,7 +31,6 @@ import { spawn } from "node:child_process";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { once } from "node:events";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { connect as connectUnixSocket } from "node:net";
 import path from "node:path";
 import { createInterface, type Interface } from "node:readline";
 
@@ -70,6 +69,7 @@ import { KEYCHAIN_SECRET_NAMES } from "../shared/runtime-secrets.ts";
 import { reportGatewaySkillReads } from "../shared/skill-read-observation.ts";
 import {
     MCP_SERVER_COCOINDEX,
+    MCP_SERVER_AUTODEV,
     MCP_SERVER_CODEGRAPHCONTEXT,
     MCP_SERVER_COMMANDS,
     MCP_SERVER_FILESYSTEM,
@@ -92,11 +92,11 @@ import {
 } from "../telemetry/change-attribution-ledger.ts";
 import { readOtlpHeaders, readOtlpTraceEndpoint } from "../telemetry/otlp-config.ts";
 import { readXacpxCoordinatorCheckpoint, XACPX_COORDINATOR_JOURNAL_ENV, xacpxCoordinatorJournalDirectory } from "../xacpx/coordinator-journal.ts";
+import { requestXacpxOrchestration } from "../xacpx/orchestration-client.ts";
 import {
     TERMINAL_XACPX_PEER_STATES,
     TERMINAL_XACPX_TASK_STATES,
     type XacpxPeerRequestRecord,
-    xacpxRpcResponseSchema,
     xacpxScopeActivitySchema,
     xacpxScopeProviderReadinessSchema,
     type XacpxTaskRecord,
@@ -523,7 +523,7 @@ The servers whose backend holds mutable state of its own, so it is
 provisioned per session rather than per workspace: a browser's state and an
 agent coordinator's identity. One session must never inherit another's.
 */
-const SESSION_SCOPED_SERVERS = new Set<string>([MCP_SERVER_PLAYWRIGHT, MCP_SERVER_XACPX]);
+const SESSION_SCOPED_SERVERS = new Set<string>([MCP_SERVER_AUTODEV, MCP_SERVER_PLAYWRIGHT, MCP_SERVER_XACPX]);
 const TASK_NOT_FOUND_MESSAGE = "Task not found";
 const EXTERNAL_MCP_REQUEST_CANCELLED_MESSAGE = "External MCP request cancelled";
 const CLIENT_METHODS = new Set([
@@ -3464,7 +3464,6 @@ interface DelegationAdmission {
 // The XACPX calls that admit delegated work (tasks, task-augmented or not, and
 // peer requests); each is signed an execution context at admission.
 const XACPX_DELEGATION_TOOLS = new Set(["delegate_request", "delegate_batch", "peer_delegate"]);
-
 // Successful mutation results own their incarnation (including replays).
 // Other goal controls capture the existing binding before dispatch. Standalone
 // diagnostic probes are intentionally not attributed to a development goal.
@@ -3845,7 +3844,7 @@ function latestGoalTaskSettlement(
     };
 }
 
-async function observeFilesystemMutation(
+async function didObserveFilesystemChange(
     goals: WorkspaceControl["goals"],
     workspace: string,
     {
@@ -3857,10 +3856,10 @@ async function observeFilesystemMutation(
         attempt: GoalToolAttempt;
         signal: AbortSignal | undefined;
     }
-): Promise<void> {
+): Promise<boolean> {
     const before = attempt.mutation?.before;
     const after = before && attempt.mutation ? await observeGoalFilesystemPaths(workspace, attempt.mutation.paths, signal) : null;
-    if (after !== null && before === after) return;
+    if (after !== null && before === after) return false;
     // A tool error can follow a partial write. Only a verified unchanged
     // destination preserves earlier checks.
     goals.recordSharedWorkspaceMutation(workspace);
@@ -3869,6 +3868,10 @@ async function observeFilesystemMutation(
             expectedGoalId: attempt.expectedGoalId
         });
     }
+    // Only a change both bounded sandbox reads compared earns goal progress;
+    // an unobservable destination (absent, redirected or over the per-path
+    // byte bound) only invalidates.
+    return after !== null;
 }
 
 type PendingChangeAttribution = (
@@ -3963,7 +3966,23 @@ function extractToolResultText(resultObject: JsonRecord | null): string | null {
 async function finishChangeAttributionCapture(
     pending: PendingChangeAttribution | null,
     response: JsonRecord | null,
-    { codexHome, goals, mcpTaskId }: { codexHome?: string | undefined; goals?: WorkspaceControl["goals"] | undefined; mcpTaskId?: string } = {}
+    {
+        codexHome,
+        goals,
+        mcpTaskId,
+        isGoalChangeObserved = false
+    }: {
+        codexHome?: string | undefined;
+        goals?: WorkspaceControl["goals"] | undefined;
+        mcpTaskId?: string;
+        /**
+        Whether the gateway's bounded before/after comparison saw this
+        filesystem write change its paths. The ledger's own snapshot reads
+        larger files, so it measures the change but cannot grant goal credit
+        the documented comparison bound withholds.
+        */
+        isGoalChangeObserved?: boolean;
+    } = {}
 ): Promise<void> {
     if (!pending) return;
     const resultObject = isRecord(response?.result) ? response.result : null;
@@ -3974,7 +3993,8 @@ async function finishChangeAttributionCapture(
         if (pending.kind === "filesystem") {
             const resultText = extractToolResultText(resultObject);
             const records = confirmFilesystemMutation(pending.snapshot, baseContext, !isFailed, undefined, resultText ? { resultText } : undefined);
-            for (const record of records) appendGoalMutationReceipt(record, pending.goal, goals, codexHome);
+            const goal = isGoalChangeObserved ? pending.goal : undefined;
+            for (const record of records) appendGoalMutationReceipt(record, goal, goals, codexHome);
             return;
         }
         const structured = isRecord(resultObject?.structuredContent) ? resultObject.structuredContent : null;
@@ -3994,32 +4014,31 @@ async function finishChangeAttributionCapture(
     }
 }
 
-async function observeGoalToolOutcome(
+async function didObserveGoalToolChange(
     workspaceControl: WorkspaceControl | undefined,
     { goalScope, toolWorkspace, server, message }: AdmittedScope,
     response: JsonRecord | null,
     attempt: GoalToolAttempt | null,
     signal?: AbortSignal
-): Promise<void> {
+): Promise<boolean> {
     if (!attempt || !workspaceControl || !server || message.method !== TOOL_CALL_METHOD) {
-        return;
+        return false;
     }
     const parameters = isRecord(message.params) ? message.params : null;
     const toolName = typeof parameters?.name === "string" ? parameters.name : null;
-    if (!toolName) return;
+    if (!toolName) return false;
     const resultObject = isRecord(response?.result) ? response.result : null;
     const structured = isRecord(resultObject?.structuredContent) ? resultObject.structuredContent : null;
     const isFailed = !response || Boolean(response.error) || resultObject?.isError === true;
     try {
         if (toolWorkspace && isGoalWorkspaceMutation(server, toolName)) {
-            await observeFilesystemMutation(workspaceControl.goals, toolWorkspace, {
+            return await didObserveFilesystemChange(workspaceControl.goals, toolWorkspace, {
                 goalScope,
                 attempt,
                 signal
             });
-            return;
         }
-        if (!goalScope || !attempt.expectedGoalId) return;
+        if (!goalScope || !attempt.expectedGoalId) return false;
         if (server === MCP_SERVER_COMMANDS) {
             const call: GoalCommandObservation = {
                 scope: goalScope,
@@ -4028,9 +4047,9 @@ async function observeGoalToolOutcome(
             };
             // Hosted task creation and result collection own the original
             // admission. A rejoin must not assign an older run to a new goal.
-            if (hostedCommandRun(resultObject)) return;
+            if (hostedCommandRun(resultObject)) return false;
             recordGoalCommandResult(workspaceControl.goals, toolName, call, structured, isFailed);
-            return;
+            return false;
         }
         if (!isFailed && structured && server === MCP_SERVER_XACPX) {
             const task = xacpxTaskRecordSchema.safeParse(structured.task ?? structured);
@@ -4041,6 +4060,7 @@ async function observeGoalToolOutcome(
     } catch {
         // Observational evidence updates must never disrupt the primary tool reply.
     }
+    return false;
 }
 
 /**
@@ -4286,8 +4306,9 @@ class ScopedController {
                     goalCommand,
                     changeCapture
                 );
+                let isGoalChangeObserved = false;
                 if (!goalCommand || parameters?.task === undefined) {
-                    await observeGoalToolOutcome(workspaceControl, resolution, response, attempt, signal);
+                    isGoalChangeObserved = await didObserveGoalToolChange(workspaceControl, resolution, response, attempt, signal);
                 } else if (workspaceControl && toolName) {
                     const taskResult = isRecord(response?.result) ? response.result : null;
                     if (response?.error || !isRecord(taskResult?.task)) {
@@ -4310,7 +4331,8 @@ class ScopedController {
                     if (parameters?.task === undefined) {
                         await finishChangeAttributionCapture(pendingCapture, response, {
                             codexHome: this.options.codexHome,
-                            goals: workspaceControl?.goals
+                            goals: workspaceControl?.goals,
+                            isGoalChangeObserved
                         });
                     } else {
                         abortChangeAttributionCapture(pendingCapture);
@@ -4584,44 +4606,10 @@ function requestWorkspaceCoordinator(
     },
     timeoutMs: number
 ): Promise<unknown> {
-    const id = randomUUID();
-    return new Promise<unknown>((resolve) => {
-        const socket = connectUnixSocket(socketPath);
-        let buffer = "";
-        const finish = (result: unknown) => {
-            clearTimeout(deadline);
-            socket.destroy();
-            resolve(result);
-        };
-        const deadline = setTimeout(() => finish(null), timeoutMs);
-        deadline.unref();
-        socket.setEncoding("utf8");
-        socket.once("connect", () =>
-            socket.write(
-                JSON.stringify({
-                    id,
-                    ...request
-                }) + "\n"
-            )
-        );
-        socket.on("data", (chunk: string) => {
-            buffer += chunk;
-            if (Buffer.byteLength(buffer, "utf8") > 16_384) {
-                finish(null);
-                return;
-            }
-            const newline = buffer.indexOf("\n");
-            if (newline === -1) return;
-            try {
-                const reply = xacpxRpcResponseSchema.parse(JSON.parse(buffer.slice(0, newline)));
-                finish(reply.id === id && reply.ok ? reply.result : null);
-            } catch {
-                finish(null);
-            }
-        });
-        socket.once("error", () => finish(null));
-        socket.once("close", () => finish(null));
-    });
+    return requestXacpxOrchestration(socketPath, request.method, request.params, {
+        timeoutMs,
+        maxResponseBytes: 16_384
+    }).catch(() => null);
 }
 
 async function readBody(request: IncomingMessage): Promise<string> {

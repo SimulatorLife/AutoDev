@@ -122,6 +122,7 @@ test("source declares each launch definition consistently", () => {
         ["$schema", "antigravity-cli", "claudecode", "claudedesktop", "codexcli", "copilotcli", "gatewayBackends", "mcpServers"].sort(compareStrings)
     );
     assert.deepEqual(Object.keys(shared).sort(compareStrings), [
+        "autodev",
         "cocoindex-code",
         "codegraphcontext",
         "commands",
@@ -181,7 +182,7 @@ test("source declares each launch definition consistently", () => {
         Object.keys(shared)
             .filter((name) => !Object.hasOwn(backends, name))
             .sort(compareStrings),
-        ["cocoindex-code", "codegraphcontext", "commands", "filesystem", "github", "lsp", "playtest", "playwright", "xacpx"]
+        ["autodev", "cocoindex-code", "codegraphcontext", "commands", "filesystem", "github", "lsp", "playtest", "playwright", "xacpx"]
     );
 });
 
@@ -268,7 +269,7 @@ test("standalone root clients project only orchestrator-granted MCP servers", ()
     const orchestrator = serverMap(roles.orchestrator);
     assert.ok(Array.isArray(orchestrator.mcp));
     const expectedOrchestratorServers = (orchestrator.mcp as string[]).slice().sort(compareStrings);
-    assert.deepEqual(expectedOrchestratorServers, ["cocoindex-code", "codegraphcontext", "commands", "filesystem", "lsp", "xacpx"]);
+    assert.deepEqual(expectedOrchestratorServers, ["autodev", "cocoindex-code", "codegraphcontext", "commands", "filesystem", "lsp", "xacpx"]);
     for (const target of ["claudecode", "claudedesktop", "copilotcli", "antigravity-cli"]) {
         assert.deepEqual(Object.keys(declared(target)).sort(compareStrings), expectedOrchestratorServers, target);
     }

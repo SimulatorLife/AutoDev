@@ -148,7 +148,9 @@ const partialPayload = {
                 { tool: "orchestrator.xacpx__task_list", calls: "5" },
                 { tool: "worker.xacpx__task_list", calls: "2" },
                 { tool: "xacpx__task_list", calls: "1" },
-                { tool: "orchestrator.filesystem__read_text_file", calls: "9" }
+                { tool: "orchestrator.filesystem__read_text_file", calls: "9" },
+                { tool: "local.orchestrator.filesystem__read_text_file", calls: "4" },
+                { tool: "orchestrator.playtest__playtest.readEpisode", calls: "1" }
             ],
             xAxis: "tool",
             yAxis: "calls"
@@ -453,10 +455,12 @@ test("OpenLITUsageClient sends typed URL filter state with server credentials", 
         { server: "lsp", role: null, count: 1 }
     ]);
     assert.equal(result.data.metrics.mcpCallsByServerPartial, false);
-    // One tool called under several admitted scopes is one row.
+    // One tool called under several admitted scopes, hosted or through a
+    // local bridge, is one row; a dotted tool name keeps its own dots.
     assert.deepEqual(result.data.metrics.callsByTool, [
-        { tool: "filesystem__read_text_file", count: 9 },
-        { tool: "xacpx__task_list", count: 8 }
+        { tool: "filesystem__read_text_file", count: 13 },
+        { tool: "xacpx__task_list", count: 8 },
+        { tool: "playtest__playtest.readEpisode", count: 1 }
     ]);
     assert.deepEqual(result.data.metrics.skillEventsByEvent, [{ event: "used", count: 4 }]);
     assert.equal(result.data.metrics.estimatedCostUsd, 0.0081);

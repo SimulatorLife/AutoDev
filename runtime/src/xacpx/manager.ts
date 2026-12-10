@@ -77,7 +77,7 @@ import { hasRoleContract, providerContract, roleContract } from "@simulatorlife/
 import { resolveChatgptMcpApp } from "@simulatorlife/autodev-runtime/shared/opencli-mcp-app";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { classifyCliLimit, LIMIT_SOURCE_REPORTED, type ProviderLimit } from "@simulatorlife/autodev-runtime/shared/provider-limits";
-import { COPILOT_DEFAULT_MODEL } from "@simulatorlife/autodev-runtime/shared/provider-model-ids";
+import { claudeModelAlias, COPILOT_DEFAULT_MODEL } from "@simulatorlife/autodev-runtime/shared/provider-model-ids";
 import { roleSystemPrompt } from "@simulatorlife/autodev-runtime/shared/role-subagents";
 import {
     isDisabledNativeDelegationTool,
@@ -102,6 +102,7 @@ import {
 import { OpencliCommandError } from "../providers/opencli-turn.ts";
 import { didSettleWithin, rejectAfter } from "../shared/bounded-wait.ts";
 import { openManagedTurnReceipt } from "../shared/managed-turn-receipt.ts";
+import type { ProviderPhaseTiming } from "../telemetry/provider-phases.ts";
 import { AcpCompactionCollector, type AcpCompactionObservation, type AcpCompactionUpdate } from "./compaction.ts";
 import {
     ACP_EXECUTOR_FAILURE_REASONS,
@@ -218,6 +219,11 @@ export type XacpxTurnEvent = {
           readonly stopReason: string;
           readonly usage: XacpxTurnUsage | null;
           /**
+    Where the turn spent its time, waiting for the provider and then on it,
+    or null when the transport measured neither.
+    */
+          readonly phases: ProviderPhaseTiming | null;
+          /**
     The model the provider confirmed for this turn's session, or null when
     it confirmed none. It is the provider's own model identity, which is
     not always the id the Router allocated.
@@ -227,6 +233,7 @@ export type XacpxTurnEvent = {
     | {
           readonly type: "turn_failed";
           readonly cancelled: boolean;
+          readonly phases: ProviderPhaseTiming | null;
           /**
     The model the provider confirmed for this turn's session, or null when
     it confirmed none.
@@ -276,7 +283,6 @@ const WHITESPACE_CHARACTER = /\s/u;
 const ACP_AUTHENTICATION_REQUIRED = /^Authentication required\.?$/iu;
 const LINE_BREAKS = /\r?\n/u;
 const MARKDOWN_FENCE_LINE = /^\s*```/u;
-const CLAUDE_MODEL_FAMILIES = ["opus", "sonnet", "haiku"] as const;
 const SAFE_CONVERSATION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u;
 const MCP_SERVER_NAME = /^[a-zA-Z0-9_-]+$/u;
 const MCP_TOOL_NAME = /^[a-zA-Z0-9_.-]+$/u;
@@ -476,18 +482,6 @@ message followed by end_turn. This is an observed provider failure, not
 a completed task. Match only the full, provider-specific banner; arbitrary
 agent prose, quoted errors and partial results are not CLI diagnostics.
 */
-function claudeModelAlias(model: string): (typeof CLAUDE_MODEL_FAMILIES)[number] | null {
-    for (const alias of CLAUDE_MODEL_FAMILIES) {
-        const family = `claude-${alias}`;
-        if (model === family) return alias;
-        const suffix = model.slice(family.length);
-        const hasSupportedSeparatorPrefix = suffix.startsWith("-") || suffix.startsWith("@");
-        const hasLineTerminator = suffix.includes("\r") || suffix.includes("\n") || suffix.includes("\u{2028}") || suffix.includes("\u{2029}");
-        if (hasSupportedSeparatorPrefix && !hasLineTerminator) return alias;
-    }
-    return null;
-}
-
 function isAntigravityQuotaBanner(text: string): boolean {
     const warningMarkerLength = text.startsWith("⚠\u{FE0F}") ? 2 : text.startsWith("⚠") ? 1 : 0;
     if (warningMarkerLength === 0) return false;
@@ -2037,6 +2031,7 @@ export class XacpxSessionManager {
                     type: "turn_completed",
                     stopReason: "end_turn",
                     usage: null,
+                    phases: result.phases,
                     // The browser-backed transport confirms no model: it runs
                     // the conversation the operator's own session carries.
                     servedModel: null
@@ -2141,6 +2136,7 @@ export class XacpxSessionManager {
                 type: "turn_completed",
                 stopReason: promptResponse.stopReason,
                 usage: reportedTurnUsage(promptResponse),
+                phases: null,
                 servedModel: handle.servedModel
             });
             return {
@@ -2183,6 +2179,7 @@ export class XacpxSessionManager {
                 ...turn,
                 type: "turn_failed",
                 cancelled,
+                phases: plan.kind === "opencli" && error instanceof OpencliCommandError ? error.phases : null,
                 started: isExecutorStarted,
                 detail,
                 failureClass: effectiveFailureClass,
@@ -2396,6 +2393,110 @@ export class XacpxSessionManager {
             pinned: this.pins.get(sessionId) ?? null,
             excluded
         });
+    }
+
+    updateProviderRouting(
+        provider: string,
+        update: {
+            readonly enabled?: boolean;
+            readonly scope?: "orchestrator" | "subagent";
+            readonly agentRole?: string;
+            readonly priority?: 1 | 2 | 3 | "auto" | "disabled";
+            readonly model?: string | null;
+            readonly reasoningEffort?: string | null;
+        },
+        inventoryRole: string
+    ) {
+        if (!this.policy.updateProviderSettings(provider, update)) throw new Error("The requested provider routing update is invalid or the provider is unknown.");
+        return this.providerInventory(inventoryRole);
+    }
+
+    providerInventory(role: string) {
+        const normalizedRole = role.trim().toLowerCase();
+        if (!hasRoleContract(normalizedRole)) throw new Error(`Unknown agent role '${role}'.`);
+        const scope = this.policy.scopeForRole(normalizedRole);
+        if (!scope) throw new Error(`Unknown agent role '${role}'.`);
+        const allocation = this.policy.allocationRoleVerdict(normalizedRole);
+        const candidates =
+            scope === "orchestrator" ? this.policy.orchestratorCandidates(() => 0) : this.policy.roleCandidates(normalizedRole, () => 0);
+        const candidateFor = (provider: string, model: string | null) =>
+            candidates.find((candidate) => candidate.provider === provider && candidate.model === model);
+        const selected = allocation.candidates.find((candidate) => candidate.status === "selected");
+        const selectedCandidate = selected ? candidateFor(selected.provider, selected.model) : undefined;
+        const allDiscoveredModels = this.policy.discoveredModels();
+
+        return {
+            observedAt: new Date().toISOString(),
+            role: normalizedRole,
+            scope,
+            roleEnabled: this.policy.isAgentEnabled(normalizedRole) !== false,
+            selection: selected
+                ? {
+                      provider: selected.provider,
+                      model: selected.model,
+                      reasoningEffort: selectedCandidate?.reasoningEffort ?? null
+                  }
+                : null,
+            providers: this.policy.providerIds().map((provider) => {
+                const priorityGroups = this.policy.providerScopePriorities(provider);
+                const priority = (tier: "orchestrator" | "subagent") => ({
+                    configured: this.policy.assignmentFor(provider, tier)?.priority ?? null,
+                    effectiveGroup: priorityGroups.find((entry) => entry.tier === tier)?.group ?? null
+                });
+                const assignment = this.policy.assignmentFor(provider, scope);
+                const namedRoleModel = normalizedRole === "orchestrator" ? undefined : this.policy.agentModelFor(provider, normalizedRole);
+                const decision = allocation.candidates.find((candidate) => candidate.provider === provider);
+                const effectiveCandidate = decision && decision.status !== "excluded" ? candidateFor(provider, decision.model) : undefined;
+                const modelApiHost = this.policy.modelApiHostFor(provider);
+                const discoveredModels = allDiscoveredModels
+                    .filter((model) => model.provider === provider)
+                    .map((model) => ({
+                        ...model,
+                        enabled: this.policy.isModelEnabled(provider, model.id)
+                    }));
+                return {
+                    id: provider,
+                    enabled: this.policy.isProviderEnabled(provider),
+                    enabledForScope: this.policy.isProviderEnabledForRole(provider, scope),
+                    priorities: {
+                        orchestrator: priority("orchestrator"),
+                        subagent: priority("subagent")
+                    },
+                    assigned: {
+                        model: namedRoleModel ?? assignment?.model ?? null,
+                        modelSource: namedRoleModel ? "named_role" : assignment?.model ? "scope" : "automatic",
+                        reasoningEffort: assignment?.reasoningEffort ?? null
+                    },
+                    effective: effectiveCandidate
+                        ? {
+                              model: effectiveCandidate.model,
+                              reasoningEffort: effectiveCandidate.reasoningEffort ?? null,
+                              selected: decision?.status === "selected"
+                          }
+                        : null,
+                    eligibility: decision
+                        ? { status: decision.status, reason: decision.reason, detail: decision.detail }
+                        : { status: "excluded", reason: "candidate_unavailable", detail: "No Router verdict is available for this role." },
+                    discovery: {
+                        status: this.policy.providerDiscoveryStatus(provider),
+                        models: discoveredModels
+                    },
+                    capacity: {
+                        maxConcurrentRequests: this.policy.providerRoute(provider)?.maxConcurrentRequests ?? null,
+                        limits: this.policy.limitsFor(provider) ?? null
+                    },
+                    modelApi: this.policy.modelApiFor(provider)
+                        ? {
+                              configuredHost: this.policy.chosenModelApiHost(provider),
+                              effectiveHost: modelApiHost
+                                  ? { id: modelApiHost.id, label: modelApiHost.label, executor: modelApiHost.executor }
+                                  : null,
+                              executor: this.policy.acpExecutorFor(provider)
+                          }
+                        : null
+                };
+            })
+        };
     }
 
     /**

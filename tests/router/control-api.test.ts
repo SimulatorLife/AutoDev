@@ -4263,6 +4263,11 @@ test("a provider role accepts a model no catalog declares, and keeps the effort 
             id: "sonnet",
             displayName: null,
             routeability: { status: "supported" as const }
+        },
+        {
+            id: "claude-sonnet-5-5",
+            displayName: null,
+            routeability: { status: "supported" as const }
         }
     ];
     try {
@@ -4294,6 +4299,15 @@ test("a provider role accepts a model no catalog declares, and keeps the effort 
         });
         assert.equal(catalogued.response.statusCode, 200);
         assert.deepEqual(catalogued.body.supportedReasoningLevels, ["low", "medium", "high"]);
+
+        // Claude's catalog names a family by its served alias, so a versioned id
+        // of that family reads the alias's levels.
+        const versioned = await call("PATCH", orchestratorPath, {
+            actor: "operator-a",
+            body: { priority: 1, model: "claude-sonnet-5-5", reasoningEffort: "high" }
+        });
+        assert.equal(versioned.response.statusCode, 200);
+        assert.deepEqual(versioned.body.supportedReasoningLevels, ["low", "medium", "high"]);
 
         // A model no catalog declares has unobserved levels, so the effort it
         // carries is kept rather than refused.

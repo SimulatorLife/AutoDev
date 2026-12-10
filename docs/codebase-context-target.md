@@ -31,6 +31,12 @@ Prefer CGC graph traversal over repeated step-by-step LSP/file traversal when th
 
 **Query discipline:** CGC find_code is identifier/keyword/content lookup, not natural-language semantic discovery: query a known symbol or a few distinctive terms. Use semantic search (currently CCC) for an unknown concept or behavior; use structural analysis for callers and dependencies only when the question requires it. An empty CGC result is not proof that the code does not exist; first confirm the repository path and use an exact known symbol when available.
 
+### Filesystem MCP — deterministic path discovery
+
+Use Filesystem for exact filenames, glob-based path enumeration, directory discovery, and unindexed files or assets. Its `search_files` matches paths, not file contents; `directory_tree` and `list_directory` inspect directory structure. CCC path filters restrict ranked indexed chunks and do not enumerate the filesystem. Keep both capabilities available.
+
+The global RuleSync agent baseline owns routine discovery and exclusion guidance. Use the existing native `excludePatterns` argument on recursive discovery calls; preserve explicit inspection of excluded locations when authorized and relevant. Do not add a search wrapper, fork, or gateway middleware for this instruction-level optimization. Revisit native server-wide defaults if upstream supports them.
+
 ### CocoIndex Code (CCC) — semantic discovery
 
 Use **CCC when the relevant code is not yet known by name/location**.
@@ -88,6 +94,7 @@ Select by information intent rather than imposing a fixed dependency order:
 
 | Need | Suitable capability |
 | --- | --- |
+| Exact filenames, globs, directories, unindexed paths | Deterministic filesystem discovery |
 | Unknown implementation or behavior | Semantic search; targeted text/source discovery if unavailable |
 | Callers, imports, dependencies, blast radius | Structural analysis; language-aware queries or targeted source inspection if unavailable |
 | Exact definitions, references, types, diagnostics | Language-aware analysis; targeted source and build/compiler evidence as appropriate |
@@ -181,6 +188,7 @@ May receive broader access, including overlapping tools, when independent verifi
 Prefer selecting among a few information intents using the existing exposed tool interfaces; the following is a conceptual mapping, not a proposed custom tool wrapper:
 
 ```text
+repo.paths       → Filesystem
 code.search      → CCC
 code.graph       → CGC
 code.precise     → LSP

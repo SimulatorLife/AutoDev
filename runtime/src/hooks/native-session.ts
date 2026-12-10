@@ -1,7 +1,8 @@
 /**
 Observe enrolled native host sessions without granting execution authority.
 */
-import { readFileSync } from "node:fs";
+import { closeSync, fstatSync, openSync, readFileSync, readSync } from "node:fs";
+import path from "node:path";
 
 import { nativeSessionClientFromMarker } from "@simulatorlife/autodev-core";
 
@@ -15,6 +16,62 @@ import {
 } from "../shared/native-session-observation.ts";
 import { postRuntimeObservation } from "../shared/runtime-observation.ts";
 import { extractHookContext, parseHookPayload } from "./hook-payload.ts";
+
+/**
+How much of the end of a host transcript a hook reads for the session's
+latest model and provider. The newest entries are at the end, so a bounded
+tail answers without reading a long session's whole history.
+*/
+const TRANSCRIPT_TAIL_BYTES = 512 * 1024;
+
+function transcriptTail(transcriptPath: unknown): string | null {
+    if (typeof transcriptPath !== "string" || !path.isAbsolute(transcriptPath) || !transcriptPath.endsWith(".jsonl")) return null;
+    let descriptor: number | null = null;
+    try {
+        descriptor = openSync(transcriptPath, "r");
+        const { size } = fstatSync(descriptor);
+        const length = Math.min(size, TRANSCRIPT_TAIL_BYTES);
+        const buffer = Buffer.alloc(length);
+        readSync(descriptor, buffer, 0, length, size - length);
+        return buffer.toString("utf8");
+    } catch {
+        return null;
+    } finally {
+        if (descriptor !== null) closeSync(descriptor);
+    }
+}
+
+/**
+The model and provider the host's own transcript last recorded for the
+session: Claude Code writes the served model on each assistant entry and the
+provider on each `api-request-route` entry. Only the hook payload's
+`transcript_path` is read; nothing is inferred from the client.
+*/
+export function transcriptServing(transcriptPath: unknown): { readonly model: string | null; readonly provider: string | null } {
+    const tail = transcriptTail(transcriptPath);
+    let model: string | null = null;
+    let provider: string | null = null;
+    if (tail === null) return { model, provider };
+    const lines = tail.split("\n");
+    for (let index = lines.length - 1; index >= 0 && (model === null || provider === null); index -= 1) {
+        let entry: unknown;
+        try {
+            entry = JSON.parse(lines[index] ?? "");
+        } catch {
+            continue;
+        }
+        if (!entry || typeof entry !== "object") continue;
+        const record = entry as Record<string, unknown>;
+        if (model === null && record.type === "assistant" && record.message && typeof record.message === "object") {
+            const served = (record.message as Record<string, unknown>).model;
+            model = typeof served === "string" ? observedLabel(served) : null;
+        }
+        if (provider === null && record.type === "api-request-route" && typeof record.provider === "string") {
+            provider = observedLabel(record.provider);
+        }
+    }
+    return { model, provider };
+}
 
 /**
 The client a host's own hook projection declares with `--client=<marker>`.
@@ -46,11 +103,15 @@ export function nativeHookObservation(
     }
     const client = declaredClient(arguments_) ?? (environment.CLAUDECODE === "1" || environment.CLAUDE_CODE_ENTRYPOINT ? "claude_code" : null);
     if (!client) return null;
+    // A payload names the model only on some events (Claude Code: session
+    // start), so the host's transcript supplies it on the others.
+    const served = transcriptServing(payload.transcript_path);
     const parsed = nativeSessionObservationSchema.safeParse({
         client,
         sessionId: context.sessionId,
         event,
-        model: observedLabel(context.model),
+        model: observedLabel(context.model) ?? served.model,
+        provider: served.provider,
         workspace: observedWorkspace(context.cwd)
     });
     return parsed.success ? parsed.data : null;

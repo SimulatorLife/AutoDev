@@ -35,7 +35,7 @@ import { LIST_PANEL_CLASS } from "../../components/layout/Panel.ts";
 import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
 import { gridRowClass, StatGrid } from "../../components/panels/DetailGrid.ts";
 import { SourceValidationIssues } from "../../components/status/SourceValidationIssues.ts";
-import { NOT_OBSERVED_LABEL, NOT_OBSERVED_STATUS, NOT_OBSERVED_VALUE, StatusBadge } from "../../components/status/StatusBadge.ts";
+import { NOT_OBSERVED_LABEL, NOT_OBSERVED_STATUS, NOT_OBSERVED_VALUE, StatusBadge, type StatusBadgeVariant } from "../../components/status/StatusBadge.ts";
 import { chipList } from "../../components/tables/Chips.ts";
 import { DataTable, type DataTableFeatures, type DataTableProperties } from "../../components/tables/DataTable.ts";
 import { liveSessionColumns, redactedSessionLabel, type UsageActiveSessionIdentity } from "../../components/tables/live-session-columns.ts";
@@ -45,7 +45,7 @@ import { formatDurationMs, formatSpanDuration } from "../../components/ui/durati
 import { FIELD_GROUP_CLASS, TEXT_CONTROL_CLASS } from "../../components/ui/field-classes.ts";
 import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
 import { ACTION_LINK_CLASS, MONO_ID_LINK_CLASS, MUTED_BODY_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
-import { McpNativeTaskEvidence, mcpNativeTasksSummaryLabel } from "../mcps/runtime-evidence.ts";
+import { mcpDefaultState, McpNativeTaskEvidence, mcpNativeTasksSummaryLabel } from "../mcps/runtime-evidence.ts";
 import { ChangeAttributionPanel } from "./ChangeAttributionPanel.ts";
 import { UsageFreshnessControls, type UsageFreshnessProperties } from "./UsageFreshnessControls.ts";
 
@@ -1480,6 +1480,11 @@ interface UsageMcpServerRow {
     */
     readonly usedByRoles: readonly string[] | null;
     readonly enabled: boolean | null;
+    /**
+    The declared default state as the MCPs page states it: enabled, disabled,
+    target-only, or not declared for a server only the gateway reported.
+    */
+    readonly defaultState: { readonly status: StatusBadgeVariant; readonly label: string };
     readonly usageState:
         | "used"
         | "used-with-errors"
@@ -1577,6 +1582,7 @@ function unobservedMcpRow(
         roles: server.roles,
         usedByRoles: rolesWhenRead(durableEvidence, durableEvidence.roles),
         enabled: server.enabled,
+        defaultState: mcpDefaultState(server, "Enabled", "Disabled"),
         usageState: MCP_USAGE_NOT_OBSERVED,
         rangeToolCalls: durableEvidence.calls,
         toolCalls: null,
@@ -1630,6 +1636,7 @@ function buildUsageMcpRows(
             roles: server.roles,
             usedByRoles: rolesWhenRead(durableEvidence, usedByRoles),
             enabled: server.enabled,
+        defaultState: mcpDefaultState(server, "Enabled", "Disabled"),
             usageState: mcpUsageState(server, observation, durableEvidence),
             rangeToolCalls: durableEvidence.calls,
             toolCalls,
@@ -1647,6 +1654,7 @@ function buildUsageMcpRows(
                 roles: [],
                 usedByRoles: [...new Set([...durableEvidence.roles, ...observedRoles(observed)])],
                 enabled: null,
+                defaultState: { status: "unavailable", label: "Not declared" },
                 usageState: observed.health === "stale" ? "stale" : "observed-unconfigured",
                 rangeToolCalls: durableEvidence.calls,
                 toolCalls: observed.toolCalls,
@@ -1783,10 +1791,7 @@ function renderMcpServersPanel(mcpInventory: UsageMcpInventory | undefined, dura
             id: "enabled",
             header: "Enabled",
             cell: ({ row: { original: server } }) =>
-                React.createElement(StatusBadge, {
-                    status: server.enabled === null ? NOT_OBSERVED_STATUS : "configured",
-                    label: server.enabled === null ? NOT_OBSERVED_LABEL : server.enabled ? "Enabled" : "Disabled"
-                }),
+                React.createElement(StatusBadge, server.defaultState),
             meta: { weight: 155 }
         },
         {
@@ -1876,6 +1881,8 @@ type UsageChartDatum = Readonly<{
 }>;
 
 type UsageChartPalette = (typeof CHART_PALETTE)[keyof typeof CHART_PALETTE];
+
+const MCP_TOOL_CHART_LIMIT = 20;
 
 function usageBreakdownData<Item extends Readonly<{ count: number }>>(
     rows: readonly Item[] | null | undefined,
@@ -2169,7 +2176,9 @@ function renderMcpToolActivity(metrics: UsageMetricsData, mcpInventory: UsageMcp
         subtitle: "Errored MCP tool calls"
     });
     const summary = React.createElement(StatGrid, { columns: 3 }, calls, duration, errors);
-    const data = usageBreakdownData(metrics.callsByTool, (item) => item.tool);
+    // The read returns every tool called in the range, most-called first, so a
+    // tool's own page can find its count; the chart shows the leading tools.
+    const data = usageBreakdownData(metrics.callsByTool?.slice(0, MCP_TOOL_CHART_LIMIT), (item) => item.tool);
     const toolChart = usageBarChartPanel(
         "MCP Calls by Tool Name",
         data,

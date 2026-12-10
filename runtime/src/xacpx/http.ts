@@ -213,6 +213,7 @@ function endTurnSpans(event: Extract<XacpxTurnEvent, { readonly type: "turn_comp
             status: "ok",
             finishReason: event.stopReason,
             usage: event.usage,
+            phases: event.phases,
             // The served model is what the provider confirmed for the
             // session, which is not always the id the Router allocated. It
             // stays absent when the provider confirmed none.
@@ -231,6 +232,7 @@ function endTurnSpans(event: Extract<XacpxTurnEvent, { readonly type: "turn_comp
     endAttemptSpan(open.attempt, {
         status: "error",
         errorType,
+        phases: event.phases,
         ...(event.servedModel !== null && { responseModel: event.servedModel })
     });
     endLogicalRequestSpan(open.logical, {

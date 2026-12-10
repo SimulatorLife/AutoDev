@@ -49,7 +49,7 @@ test("a session AutoDev runs is live while its turn runs", async () => {
         activityTracker: tracker,
         opencliRunner: async () => {
             await release.promise;
-            return { outputText: "done", exitCode: 0, conversationId: "chat-1" };
+            return { outputText: "done", exitCode: 0, conversationId: "chat-1", phases: null };
         }
     });
     const turn = manager.executeTurn({
@@ -95,7 +95,8 @@ test("a session records the client surface observed at its own ingress", async (
         opencliRunner: async () => ({
             outputText: "done",
             exitCode: 0,
-            conversationId: "chat-2"
+            conversationId: "chat-2",
+            phases: null
         })
     });
     await manager.executeTurn({
@@ -125,7 +126,8 @@ test("a delegated session inherits the client surface of the session that delega
         opencliRunner: async () => ({
             outputText: "done",
             exitCode: 0,
-            conversationId: "chat-4"
+            conversationId: "chat-4",
+            phases: null
         })
     });
     await manager.executeTurn({
@@ -161,7 +163,8 @@ test("a delegated session serves the client that started the conversation", asyn
         opencliRunner: async () => ({
             outputText: "done",
             exitCode: 0,
-            conversationId: "chat-3"
+            conversationId: "chat-3",
+            phases: null
         })
     });
     // The ChatGPT surface publishes its own coordinator session, so the client

@@ -23,6 +23,10 @@ import {
     type OpencliProvider,
     type OpencliSite
 } from "@simulatorlife/autodev-runtime/shared/provider-model-ids";
+import {
+    PROVIDER_PHASES_FIELD,
+    providerPhasesFromResponse,
+    type ProviderPhaseTiming} from "@simulatorlife/autodev-runtime/telemetry/provider-phases";
 import { z } from "zod";
 
 import {
@@ -96,6 +100,11 @@ export interface OpencliRunResult {
     readonly outputText: string;
     readonly exitCode: number;
     readonly conversationId: string;
+    /**
+  Where the turn spent its time -- waiting for a site tab, then on the site
+  -- as the browser service measured it, or null when it measured neither.
+  */
+    readonly phases: ProviderPhaseTiming | null;
 }
 
 export type OpencliRunner = (task: OpencliRoleTaskSpec, signal?: AbortSignal) => Promise<OpencliRunResult>;
@@ -221,6 +230,10 @@ const roleTurnErrorSchema = z.strictObject({
     code: z.string(),
     exitCode: z.number().int().nullable()
 });
+const phasesSchema = z.strictObject({
+    queued_ms: z.number().nonnegative(),
+    on_site_ms: z.number().nonnegative()
+});
 const responseSchema = z.discriminatedUnion("ok", [
     z.strictObject({
         ok: z.literal(true),
@@ -228,7 +241,8 @@ const responseSchema = z.discriminatedUnion("ok", [
         executionId: z.string().uuid().optional(),
         state: z.enum(OPENCLI_EXECUTION_STATES).optional(),
         settled: z.boolean().optional(),
-        settlementReason: z.enum(OPENCLI_SETTLEMENT_REASONS).nullable().optional()
+        settlementReason: z.enum(OPENCLI_SETTLEMENT_REASONS).nullable().optional(),
+        [PROVIDER_PHASES_FIELD]: phasesSchema.optional()
     }),
     z.strictObject({
         ok: z.literal(false),
@@ -236,7 +250,8 @@ const responseSchema = z.discriminatedUnion("ok", [
         state: z.enum(OPENCLI_EXECUTION_STATES).optional(),
         settled: z.boolean().optional(),
         settlementReason: z.enum(OPENCLI_SETTLEMENT_REASONS).nullable().optional(),
-        error: roleTurnErrorSchema
+        error: roleTurnErrorSchema,
+        [PROVIDER_PHASES_FIELD]: phasesSchema.optional()
     })
 ]);
 
@@ -457,7 +472,13 @@ async function runGeminiAsk(
 /**
 Execute the native site command only inside the existing browser owner.
 */
-export async function executeOpencliRoleTurn(task: RoleTurn, run: RunSite, signal: AbortSignal): Promise<OpencliRunResult> {
+/**
+The site's answer to one role turn. The browser service that runs it measures
+the turn's phases around it.
+*/
+export type OpencliSiteReply = Omit<OpencliRunResult, "phases">;
+
+export async function executeOpencliRoleTurn(task: RoleTurn, run: RunSite, signal: AbortSignal): Promise<OpencliSiteReply> {
     const parsed = opencliModel(task.model);
     if (!parsed || parsed.provider !== task.provider) {
         throw new OpencliCommandError("OpenCLI model does not match the pinned provider.", "INVALID_OUTPUT", null);
@@ -564,7 +585,9 @@ export async function runOpencliRoleTurn(task: OpencliRoleTaskSpec, signal?: Abo
         });
         if (!record) throw fallbackError;
         if (record.state === "completed" && record.result && !signal?.aborted) {
-            return record.result;
+            // A result recovered from the durable record lost the live
+            // response that measured the turn's phases.
+            return { ...record.result, phases: null };
         }
         const ErrorType = record.settlementReason === "rejected_before_start" ? OpencliRoleTurnRejected : OpencliCommandError;
         throw new ErrorType(
@@ -636,7 +659,8 @@ export async function runOpencliRoleTurn(task: OpencliRoleTaskSpec, signal?: Abo
         throw new OpencliCommandError(error.message, error.code, error.exitCode, {
             settled: parsed.data.settled === true,
             settlementReason: parsed.data.settlementReason ?? undefined,
-            executionId
+            executionId,
+            phases: providerPhasesFromResponse(parsed.data)
         });
     }
     if (!response.ok) {
@@ -647,5 +671,5 @@ export async function runOpencliRoleTurn(task: OpencliRoleTaskSpec, signal?: Abo
             })
         );
     }
-    return parsed.data.result;
+    return { ...parsed.data.result, phases: providerPhasesFromResponse(parsed.data) };
 }

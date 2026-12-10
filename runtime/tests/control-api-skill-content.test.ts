@@ -47,7 +47,7 @@ function request(method: string, url: string, body?: Record<string, unknown>, ro
     }) as IncomingMessage;
 }
 
-function harness(options: { readonly installed?: boolean } = {}): Harness {
+function harness(options: { readonly installed?: boolean; readonly projectCopy?: string } = {}): Harness {
     const root = mkdtempSync(path.join(tmpdir(), "autodev-skill-content-"));
     const repositoryRoot = path.join(root, "repo");
     const home = path.join(root, "home");
@@ -62,6 +62,13 @@ function harness(options: { readonly installed?: boolean } = {}): Harness {
         const installed = path.join(home, ".agents", "skills", SKILL_NAME);
         mkdirSync(path.dirname(installed), { recursive: true });
         symlinkSync(path.dirname(skillPath), installed, "dir");
+    }
+    // A repository-scoped skill is generated into the repository's own skills
+    // directory as a copy whose frontmatter RuleSync rewrites.
+    if (options.projectCopy !== undefined) {
+        const projected = path.join(repositoryRoot, ".agents", "skills", SKILL_NAME, "SKILL.md");
+        mkdirSync(path.dirname(projected), { recursive: true });
+        writeFileSync(projected, options.projectCopy, "utf8");
     }
     cpSync(path.resolve(import.meta.dirname, "../../rulesync.jsonc"), path.join(repositoryRoot, "rulesync.jsonc"));
     symlinkSync(path.resolve(import.meta.dirname, "../../node_modules"), path.join(repositoryRoot, "node_modules"), "dir");
@@ -210,5 +217,65 @@ test("the skill read reports the runtime's observation of the canonical source",
         assert.equal(status?.observedGeneration, null);
     } finally {
         missing.restore();
+    }
+});
+
+test("a repository-scoped skill is observed when its generated copy carries the canonical body", async () => {
+    const sourceUrl = `/control/skills/${SKILL_NAME}/content`;
+    resetOperationHistoryForTests();
+    const convergence = async (projectCopy: string): Promise<{ convergence?: string; observedGeneration?: string | null } | undefined> => {
+        const h = harness({ installed: false, projectCopy });
+        try {
+            const read = await h.call("GET", sourceUrl);
+            assert.equal(read.status, 200);
+            return (read.body?.reconciliation as { status?: { convergence?: string; observedGeneration?: string | null } })?.status;
+        } finally {
+            h.restore();
+        }
+    };
+    // RuleSync rewrites the frontmatter; the body is what the agent reads.
+    const generated = await convergence("---\nname: release-checklist\ndescription: >-\n  Steps for cutting a release.\n---\n# Release checklist\n\nCheck the release.\n");
+    assert.equal(generated?.convergence, "converged");
+    assert.notEqual(generated?.observedGeneration, null);
+    const stale = await convergence("---\nname: release-checklist\ndescription: Steps.\n---\n# Release checklist\n\nAn older body.\n");
+    assert.notEqual(stale?.convergence, "converged");
+    assert.equal(stale?.observedGeneration, null);
+});
+
+test("a prompt is observed live from its projection's body, not from a Console apply", async () => {
+    resetOperationHistoryForTests();
+    const h = harness();
+    const previousCodexHome = process.env.CODEX_HOME;
+    const codexHome = path.join(h.home, ".codex");
+    process.env.CODEX_HOME = codexHome;
+    try {
+        const command = path.join(h.repositoryRoot, ".rulesync", "commands", "ship-notes.md");
+        mkdirSync(path.dirname(command), { recursive: true });
+        writeFileSync(command, '---\ntargets: ["*"]\ndescription: Write the release notes.\n---\n\nWrite the release notes.', "utf8");
+        const projection = path.join(codexHome, "prompts", "ship-notes.md");
+        mkdirSync(path.dirname(projection), { recursive: true });
+        // The installer's projection: rewritten frontmatter, the same body.
+        writeFileSync(projection, "---\ndescription: >-\n  Write the release notes.\n---\nWrite the release notes.\n", "utf8");
+        type Status = { convergence?: string; observedGeneration?: string | null; lastApplyAt?: string | null; lastObservationAt?: string | null };
+        const read = async (): Promise<{ revision: unknown; status: Status | undefined }> => {
+            const response = await h.call("GET", "/control/prompts/ship-notes");
+            assert.equal(response.status, 200);
+            return { revision: response.body?.revision, status: (response.body?.reconciliation as { status?: Status })?.status };
+        };
+        const projected = await read();
+        assert.equal(projected.status?.convergence, "converged");
+        assert.equal(projected.status?.observedGeneration, projected.revision);
+        // The projection's write is the apply that reached the runtime.
+        assert.equal(typeof projected.status?.lastApplyAt, "string");
+        assert.equal(typeof projected.status?.lastObservationAt, "string");
+
+        writeFileSync(projection, "---\ndescription: Old.\n---\nAn older prompt.\n", "utf8");
+        const stale = await read();
+        assert.notEqual(stale.status?.convergence, "converged");
+        assert.equal(stale.status?.observedGeneration, null);
+    } finally {
+        if (previousCodexHome === undefined) delete process.env.CODEX_HOME;
+        else process.env.CODEX_HOME = previousCodexHome;
+        h.restore();
     }
 });

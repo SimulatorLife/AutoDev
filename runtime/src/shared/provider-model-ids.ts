@@ -28,6 +28,27 @@ beneath each matching route while leaving the report identity unchanged.
 
 import { ANTIGRAVITY_PROVIDERS, type AntigravityProvider, type ControlApiDiscoveredProviderModel } from "@simulatorlife/autodev-core";
 
+const CLAUDE_MODEL_FAMILIES = ["opus", "sonnet", "haiku"] as const;
+
+/**
+The family alias Claude serves a versioned model under (`claude-sonnet-5-5`
+is `sonnet`), or null for an id outside the Claude families. Claude ACP's
+model option and the Claude subscription catalog name a family by its alias
+rather than by a versioned id.
+*/
+export function claudeModelAlias(model: string): (typeof CLAUDE_MODEL_FAMILIES)[number] | null {
+    for (const alias of CLAUDE_MODEL_FAMILIES) {
+        const family = `claude-${alias}`;
+        if (model === family) return alias;
+        const suffix = model.slice(family.length);
+        if (!model.startsWith(family)) continue;
+        const hasSupportedSeparatorPrefix = suffix.startsWith("-") || suffix.startsWith("@");
+        const hasLineTerminator = suffix.includes("\r") || suffix.includes("\n") || suffix.includes("\u{2028}") || suffix.includes("\u{2029}");
+        if (hasSupportedSeparatorPrefix && !hasLineTerminator) return alias;
+    }
+    return null;
+}
+
 /**
 Syntactic bound on any provider-qualified model ID: non-empty, no `/`,
 so `<provider>/<model>` keys remain unambiguous.

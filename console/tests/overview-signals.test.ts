@@ -240,6 +240,39 @@ const OK_DATA: OverviewData = {
     qualification: { status: "ok", data: EMPTY_QUALIFICATION }
 };
 
+test("a host session the operator runs directly reads its role as not applicable, not unobserved", () => {
+    const activity = OK_DATA.liveActivity;
+    assert.equal(activity.status, "ok");
+    const data: OverviewData = {
+        ...OK_DATA,
+        liveActivity: {
+            status: "ok",
+            data: {
+                ...activity.data,
+                activeSessions: {
+                    ...activity.data.activeSessions,
+                    identifiedSessionCount: 1,
+                    sessionIdentities: [
+                        {
+                            sessionId: "native:claude_code:session-host",
+                            state: "user_wait",
+                            lastActivityAt: 30,
+                            provider: "anthropic",
+                            model: "claude-opus-5-5",
+                            role: null,
+                            clientSurface: "claude_code"
+                        }
+                    ]
+                }
+            }
+        }
+    };
+    const html = renderToStaticMarkup(React.createElement(OverviewSignals, { data }));
+    assert.match(html, /Not applicable \(unmanaged host\)/u);
+    assert.match(html, />anthropic</u);
+    assert.match(html, />claude-opus-5-5</u);
+});
+
 test("overview prioritizes unified live sessions and renders linked rows, verdicts, failures and telemetry", () => {
     const html = renderToStaticMarkup(React.createElement(OverviewSignals, { data: OK_DATA }));
     assert.match(html, /Sessions<\/dt><dd[^>]*>2\+</u);

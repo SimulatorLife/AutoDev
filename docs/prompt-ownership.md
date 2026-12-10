@@ -10,7 +10,7 @@ The **Prompts** Console resource is read-only: browse, inspect rendered Markdown
 
 ## Role prompts and the shared agent baseline
 
-Each AutoDev role's system prompt is the static body of its RuleSync subagent, `.rulesync/subagents/<role>.md`, and holds only what is specific to that role. Instructions every AutoDev agent shares live once in `.rulesync/global/rules/agent-baseline.md` and reach agents through each provider's user-level instruction surface. See [role declarations and shared agent instructions](autodev-console-target-state.md#role-declarations-and-shared-agent-instructions).
+Each AutoDev role's system prompt is the static body of its RuleSync subagent, `.rulesync/subagents/<role>.md`, and holds only what is specific to that role. Instructions every AutoDev agent shares live once in `.rulesync/global/rules/agent-baseline.md` and reach agents through each provider's applicable instruction surface. Repository rules (`.rulesync/rules/overview.md` in AutoDev) project to the repository's `AGENTS.md` and apply to both root and delegated agents working there; they are not an orchestrator prompt. Shared capability selection, including deterministic path discovery, belongs to the global baseline. Delegation belongs to the orchestrator role; leaf roles do not spawn children. Specialized tool operation belongs to the owning skill. See [role declarations and shared agent instructions](autodev-console-target-state.md#role-declarations-and-shared-agent-instructions).
 
 ## Repository-owned prompts
 

@@ -42,6 +42,7 @@ import { canProviderRouteModel, providerModelRouteability } from "@simulatorlife
 import { isKeychainSecretName, resolveManagedSecret } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
+import { providerRoutingUpdateSchema, type ProviderRoutingUpdateSettings } from "../shared/provider-routing-contract.ts";
 import { compareStrings } from "../shared/sorting.ts";
 import { COOLDOWNS } from "./cooldown/index.ts";
 import { QUOTA_POLL } from "./quota-poll.ts";
@@ -522,6 +523,62 @@ export class RoutingPolicy {
         this.runtime = runtime;
     }
 
+    private applyProviderEnablement(key: string, isEnabled: boolean): boolean {
+        if (this.isProviderEnabled(key) === isEnabled) return false;
+        if (isEnabled) this.disabledProviders.delete(key);
+        else this.disabledProviders.add(key);
+        return true;
+    }
+
+    private applyProviderScopeSettings(
+        key: string,
+        scope: ProviderRole,
+        priority: ProviderRoleAssignment["priority"] | undefined,
+        model: string | null | undefined,
+        reasoningEffort: string | null | undefined
+    ): boolean {
+        const current = this.assignmentFor(key, scope);
+        const nextPriority = priority ?? current?.priority ?? "auto";
+        let nextModel = current?.model ?? null;
+        if (model !== undefined) nextModel = model === null ? null : model.trim();
+        let nextEffort = current?.reasoningEffort;
+        if (reasoningEffort === null) nextEffort = undefined;
+        else if (reasoningEffort !== undefined) nextEffort = reasoningEffort.trim();
+
+        if (
+            current?.priority === nextPriority &&
+            (current?.model ?? null) === nextModel &&
+            current?.reasoningEffort === nextEffort
+        ) {
+            return false;
+        }
+
+        this.roleAssignments.set(key, {
+            ...this.roleAssignments.get(key),
+            [scope]: {
+                priority: nextPriority,
+                model: nextModel,
+                ...(nextEffort && { reasoningEffort: nextEffort })
+            }
+        });
+        return true;
+    }
+
+    private applyNamedAgentModel(key: string, agentRole: string, model: string | null): boolean {
+        const currentModel = this.agentModelFor(key, agentRole);
+        const nextModel = model === null ? undefined : model.trim();
+        if (currentModel === nextModel) return false;
+
+        const currentModels = this.agentModels.get(key);
+        const nextModels =
+            nextModel === undefined
+                ? Object.fromEntries(Object.entries(currentModels ?? {}).filter(([role]) => role !== agentRole))
+                : { ...currentModels, [agentRole]: nextModel };
+        if (Object.keys(nextModels).length === 0) this.agentModels.delete(key);
+        else this.agentModels.set(key, nextModels);
+        return true;
+    }
+
     private emitMutation(): void {
         if (!this.isApplyingRemoteSync) {
             this.mutationListener?.(this.runtimeState());
@@ -852,7 +909,11 @@ export class RoutingPolicy {
     private evaluateAllocationVerdictCandidates(
         role: string,
         candidates: readonly Candidate[],
-        constraints: { readonly provider?: string; readonly model?: string; readonly capability?: ProviderCapability },
+        constraints: {
+            readonly provider?: string;
+            readonly model?: string;
+            readonly capability?: ProviderCapability;
+        },
         excluded: ExcludedCandidates,
         now: number
     ): Map<string, AllocationCandidateVerdict> {
@@ -1268,6 +1329,39 @@ export class RoutingPolicy {
         if (isEnabled) this.disabledProviders.delete(key);
         else this.disabledProviders.add(key);
         this.emitMutation();
+    }
+
+    /**
+  Apply one canonical provider policy update and persist it as a single change.
+  A named subagent model inherits the subagent scope's priority and effort.
+  */
+    updateProviderSettings(provider: unknown, update: ProviderRoutingUpdateSettings): boolean {
+        const parsed = providerRoutingUpdateSchema.safeParse({ provider, ...update });
+        if (!parsed.success) return false;
+
+        const key = this.providerKey(parsed.data.provider);
+        if (!Object.hasOwn(this.config.providers, key)) return false;
+
+        const { enabled, scope: configuredScope, agentRole, priority, model, reasoningEffort } = parsed.data;
+        const normalizedAgentRole = agentRole?.toLowerCase();
+        if (normalizedAgentRole === "orchestrator") return false;
+        if (normalizedAgentRole && !hasRoleContract(normalizedAgentRole)) return false;
+        const scope = configuredScope ?? (normalizedAgentRole ? "subagent" : undefined);
+
+        let isChanged = false;
+        if (enabled !== undefined && this.applyProviderEnablement(key, enabled)) isChanged = true;
+
+        const hasScopedSetting =
+            priority !== undefined || reasoningEffort !== undefined || (model !== undefined && normalizedAgentRole === undefined);
+        if (scope && hasScopedSetting && this.applyProviderScopeSettings(key, scope, priority, model, reasoningEffort)) {
+            isChanged = true;
+        }
+        if (normalizedAgentRole && model !== undefined && this.applyNamedAgentModel(key, normalizedAgentRole, model)) {
+            isChanged = true;
+        }
+
+        if (isChanged) this.emitMutation();
+        return true;
     }
 
     resetDisabledProviders(): void {

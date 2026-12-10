@@ -1,0 +1,64 @@
+diff --git a/src/client/src/__tests__/lib/platform/datasource/clickhouse-adapter.test.ts b/src/client/src/__tests__/lib/platform/datasource/clickhouse-adapter.test.ts
+index 9fc8d3d..781331d 100644
+--- a/src/client/src/__tests__/lib/platform/datasource/clickhouse-adapter.test.ts
++++ b/src/client/src/__tests__/lib/platform/datasource/clickhouse-adapter.test.ts
+@@ -201,6 +201,25 @@ describe("ClickHouseAdapter", () => {
+ 		expect(args.query_params).toMatchObject({ autodev_filter_0: "gen_ai.request.model", autodev_filter_1: "gen_ai.usage.cost" });
+ 	});
+ 
++	it("aggregateSpans keeps the top groups when it limits a grouped read", async () => {
++		mockDataCollector.mockResolvedValue({ data: [] });
++		await adapter.aggregateSpans({
++			...baseQuery,
++			groupBy: ["gen_ai.tool.name", "autodev.agent.role"],
++			aggregations: [{ fn: "count", as: "calls" }],
++			limit: 20,
++		});
++		const args = mockDataCollector.mock.calls[0][0] as { query: string };
++		expect(args.query).toMatch(/GROUP BY g0, g1 ORDER BY calls DESC, g0, g1\s+LIMIT /);
++	});
++
++	it("aggregateSpans leaves an ungrouped total unordered", async () => {
++		mockDataCollector.mockResolvedValue({ data: [] });
++		await adapter.aggregateSpans({ ...baseQuery, aggregations: [{ fn: "count", as: "calls" }] });
++		const args = mockDataCollector.mock.calls[0][0] as { query: string };
++		expect(args.query).not.toContain("ORDER BY");
++	});
++
+ 	it("rejects SQL-shaped aggregation aliases", async () => {
+ 		await expect(
+ 			adapter.aggregateSpans({
+diff --git a/src/client/src/lib/platform/connectors/datasource/clickhouse/adapter.ts b/src/client/src/lib/platform/connectors/datasource/clickhouse/adapter.ts
+index b2d6898..eae48e0 100644
+--- a/src/client/src/lib/platform/connectors/datasource/clickhouse/adapter.ts
++++ b/src/client/src/lib/platform/connectors/datasource/clickhouse/adapter.ts
+@@ -252,16 +252,20 @@ export class ClickHouseAdapter implements DataSourceAdapter {
+ 		const groupExprs = (query.groupBy || []).map(
+ 			(g, i) => `${bindings.fieldExpression(g)} AS g${i}`
+ 		);
+-		const aggExprs = (query.aggregations || [{ fn: "count" as const }]).map(
+-			(a, i) => {
+-				const fn = AGG_FN_MAP[a.fn] || AGG_FN_MAP.count;
+-				const field = a.field ? bindings.fieldExpression(a.field) : "";
+-				return `${fn(field)} AS ${safeAlias(a.as, `agg${i}`)}`;
+-			}
+-		);
++		const aggregations = query.aggregations || [{ fn: "count" as const }];
++		const aggAliases = aggregations.map((a, i) => safeAlias(a.as, `agg${i}`));
++		const aggExprs = aggregations.map((a, i) => {
++			const fn = AGG_FN_MAP[a.fn] || AGG_FN_MAP.count;
++			const field = a.field ? bindings.fieldExpression(a.field) : "";
++			return `${fn(field)} AS ${aggAliases[i]}`;
++		});
+ 		const selects = [...groupExprs, ...aggExprs].join(", ");
+-		const groupBy = query.groupBy?.length
+-			? `GROUP BY ${query.groupBy.map((_, i) => `g${i}`).join(", ")}`
++		const groupKeys = (query.groupBy || []).map((_, i) => `g${i}`);
++		// A grouped read is a ranking: its first aggregation, largest first,
++		// with the group keys breaking ties. Without the order, a LIMIT keeps
++		// whichever groups ClickHouse happens to finish first, not the top ones.
++		const groupBy = groupKeys.length
++			? `GROUP BY ${groupKeys.join(", ")} ORDER BY ${aggAliases[0]} DESC, ${groupKeys.join(", ")}`
+ 			: "";
+ 		const where = bindings.where(query, tracesTable);
+ 		const requestedLimit = Number(query.limit);

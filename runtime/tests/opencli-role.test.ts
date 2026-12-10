@@ -17,6 +17,7 @@ import {
 } from "../src/providers/opencli-role.ts";
 import { OpencliCommandError, parseOpencliOutput } from "../src/providers/opencli-turn.ts";
 import type { OpencliBrowserBridgeReadiness } from "../src/shared/opencli-bridge-readiness.ts";
+import { providerPhasesFromResponse } from "../src/telemetry/provider-phases.ts";
 
 /**
 A stand-in for a Node child process. A real ChildProcess reports its lifecycle
@@ -121,7 +122,9 @@ test("delegation uses the authenticated browser owner with native role argv and 
     assert.deepEqual(await runOpencliRoleTurn(task), {
         outputText: "PONG",
         exitCode: 0,
-        conversationId: "test-conversation"
+        conversationId: "test-conversation",
+        // The fake adapter never reported submitting, so no phase was measured.
+        phases: null
     });
     assert.deepEqual(calls[0], [
         "chatgpt",
@@ -245,6 +248,81 @@ test("authorized Gemini turns publish the observed model list without a separate
     assert.equal(second.headers.get("x-autodev-model-observed-at"), first.headers.get("x-autodev-model-observed-at"));
     assert.equal(calls.length, 1);
     assert.equal(calls[0]?.[1], "ask");
+});
+
+test("a role turn reports the wait for a site tab apart from the time on the site", async (t) => {
+    const token = "fixture-phase-token";
+    const service = createOpencliHealthServer({
+        roleTurnToken: token,
+        run: async ({ onProgress }) => {
+            // The adapter holds a tab and has sent the prompt: the queue ends here.
+            await new Promise((resolve) => setTimeout(resolve, 30));
+            onProgress?.({ phase: "submitted", conversationId: "gem-123" });
+            await new Promise((resolve) => setTimeout(resolve, 30));
+            return [{ response: "💬 OK", url: "https://gemini.google.com/app/gem-123", models: [] }];
+        }
+    });
+    const server = createServer((request, response) => {
+        void service.handle(request, response);
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    t.after(async () => {
+        await service.close();
+        server.closeAllConnections();
+        server.close();
+    });
+    const response = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}${OPENCLI_ROLE_TURN_PATH}`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+            role: "github-worker",
+            provider: "opencli-gemini",
+            model: "opencli-gemini-3.1-pro",
+            conversationId: null,
+            mcpApp: null,
+            prompt: "Return OK.",
+            timeoutSeconds: 30
+        })
+    });
+    assert.equal(response.status, 200);
+    const phases = providerPhasesFromResponse(await response.json());
+    assert.ok(phases, "the response reports the turn's phases");
+    assert.ok(phases.queuedMs >= 25, `queued ${String(phases.queuedMs)}ms`);
+    assert.ok(phases.onSiteMs >= 25, `on site ${String(phases.onSiteMs)}ms`);
+});
+
+test("a role turn the adapter never submitted reports no phases rather than zero", async (t) => {
+    const token = "fixture-unsubmitted-token";
+    const service = createOpencliHealthServer({
+        roleTurnToken: token,
+        run: async () => [{ response: "💬 OK", url: "https://gemini.google.com/app/gem-123", models: [] }]
+    });
+    const server = createServer((request, response) => {
+        void service.handle(request, response);
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    t.after(async () => {
+        await service.close();
+        server.closeAllConnections();
+        server.close();
+    });
+    const response = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}${OPENCLI_ROLE_TURN_PATH}`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+            role: "github-worker",
+            provider: "opencli-gemini",
+            model: "opencli-gemini-3.1-pro",
+            conversationId: null,
+            mcpApp: null,
+            prompt: "Return OK.",
+            timeoutSeconds: 30
+        })
+    });
+    assert.equal(response.status, 200);
+    assert.equal(providerPhasesFromResponse(await response.json()), null);
 });
 
 test("Gemini role turns forward model and thinking level, handle fallbacks, strip prefix, and map quota errors", async () => {

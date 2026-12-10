@@ -7,6 +7,7 @@ import { type RoutingConfig, RoutingPolicy, validateRoutingConfig } from "@simul
 import {
     antigravityPartitionForDiscoveredModel,
     antigravityProvider,
+    claudeModelAlias,
     isProviderRequestModel
 } from "@simulatorlife/autodev-runtime/shared/provider-model-ids";
 
@@ -144,4 +145,13 @@ test("every Antigravity catalog model matches its provider route and has a displ
             assert.ok(model.display_name.trim().length > 0, `${model.slug} needs a display name`);
         }
     }
+});
+
+test("a versioned Claude id names its family alias; another id never borrows one", () => {
+    assert.equal(claudeModelAlias("claude-sonnet-5-5"), "sonnet");
+    assert.equal(claudeModelAlias("claude-opus-5-5"), "opus");
+    assert.equal(claudeModelAlias("claude-haiku"), "haiku");
+    // An id outside the families is not matched by length alone.
+    assert.equal(claudeModelAlias("claude-fable-5"), null);
+    assert.equal(claudeModelAlias("gpt-6.2-sol-x"), null);
 });

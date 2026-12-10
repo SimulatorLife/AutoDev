@@ -1,0 +1,71 @@
+import { z } from "zod";
+
+const providerRoutingUpdateShape = {
+    provider: z.string().trim().min(1),
+    enabled: z.boolean().optional(),
+    scope: z.enum(["orchestrator", "subagent"]).optional(),
+    agentRole: z.string().trim().min(1).optional(),
+    priority: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal("auto"), z.literal("disabled")]).optional(),
+    model: z.string().trim().min(1).nullable().optional(),
+    reasoningEffort: z.string().trim().min(1).nullable().optional()
+};
+
+interface ProviderRoutingSchemaValue {
+    readonly enabled?: boolean | undefined;
+    readonly scope?: "orchestrator" | "subagent" | undefined;
+    readonly agentRole?: string | undefined;
+    readonly priority?: 1 | 2 | 3 | "auto" | "disabled" | undefined;
+    readonly model?: string | null | undefined;
+    readonly reasoningEffort?: string | null | undefined;
+}
+
+function validateProviderRoutingUpdate(update: ProviderRoutingSchemaValue, context: z.RefinementCtx): void {
+    const hasScopedSetting =
+        update.priority !== undefined || update.reasoningEffort !== undefined || (update.model !== undefined && update.agentRole === undefined);
+    if (hasScopedSetting && update.scope === undefined) {
+        context.addIssue({
+            code: "custom",
+            path: ["scope"],
+            message: "Priority, scope model and reasoning effort updates require a scope."
+        });
+    }
+    if (update.agentRole !== undefined && (update.model === undefined || update.priority !== undefined || update.reasoningEffort !== undefined)) {
+        context.addIssue({
+            code: "custom",
+            path: ["agentRole"],
+            message: "A named agent role can only be used when setting its model."
+        });
+    }
+    if (update.scope === "orchestrator" && update.agentRole !== undefined) {
+        context.addIssue({
+            code: "custom",
+            path: ["agentRole"],
+            message: "A named agent model can only use the subagent scope."
+        });
+    }
+    if (update.enabled === undefined && update.priority === undefined && update.model === undefined && update.reasoningEffort === undefined) {
+        context.addIssue({
+            code: "custom",
+            message: "Provide at least one setting to update."
+        });
+    }
+}
+
+export const providerRoutingUpdateSchema = z.object(providerRoutingUpdateShape).strict().superRefine(validateProviderRoutingUpdate);
+
+export const providerRoutingUpdateRpcSchema = z
+    .object({
+        coordinatorSession: z.string().trim().min(1),
+        ...providerRoutingUpdateShape
+    })
+    .strict()
+    .superRefine(validateProviderRoutingUpdate);
+
+export interface ProviderRoutingUpdateSettings {
+    readonly enabled?: boolean;
+    readonly scope?: "orchestrator" | "subagent";
+    readonly agentRole?: string;
+    readonly priority?: 1 | 2 | 3 | "auto" | "disabled";
+    readonly model?: string | null;
+    readonly reasoningEffort?: string | null;
+}

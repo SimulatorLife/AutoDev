@@ -9,6 +9,19 @@ import { InstantDisplay } from "../ui/InstantDisplay.ts";
 import { ACTION_LINK_CLASS } from "../ui/text-classes.ts";
 import type { DataTableFeatures } from "./DataTable.ts";
 
+
+/**
+A host session the operator runs directly (Claude Code, MiniMax Code) is not
+launched under an AutoDev role, so its role is not applicable rather than
+unobserved. A ChatGPT conversation is enrolled under the orchestrator role.
+*/
+const UNMANAGED_HOST_ROLE_LABEL = "Not applicable (unmanaged host)";
+const UNMANAGED_HOST_CLIENTS: ReadonlySet<string> = new Set(["claude_code", "minimax_code"]);
+
+function isUnmanagedHostSession(session: { readonly sessionId: string; readonly clientSurface: string | null }): boolean {
+    return session.sessionId.startsWith("native:") && session.clientSurface !== null && UNMANAGED_HOST_CLIENTS.has(session.clientSurface);
+}
+
 export type UsageActiveSessionIdentity = NonNullable<UsageActiveSessions["sessionIdentities"]>[number];
 
 export function redactedSessionLabel(sessionId: string): string {
@@ -91,7 +104,7 @@ export function liveSessionColumns(
         {
             id: "role",
             header: "Role",
-            cell: ({ row: { original: session } }) => session.role ?? NOT_OBSERVED_VALUE,
+            cell: ({ row: { original: session } }) => session.role ?? (isUnmanagedHostSession(session) ? UNMANAGED_HOST_ROLE_LABEL : NOT_OBSERVED_VALUE),
             meta: { weight: 100, align: "tokens" }
         },
         {
