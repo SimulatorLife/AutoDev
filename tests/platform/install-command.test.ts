@@ -70,12 +70,17 @@ test("an unqualified Browser Bridge fails the install with the route to a qualif
     const previous = process.env.AUTODEV_HOME;
     try {
         delete process.env.AUTODEV_HOME;
-        const defaulted = qualifiedBrowserBridgeRemediation("/tmp/autodev-install-home");
+        const defaulted = qualifiedBrowserBridgeRemediation("/tmp/autodev-install-home", "extension_unqualified");
         assert.match(defaulted, /pnpm run opencli:bridge:build/u);
         assert.match(defaulted, /chrome:\/\/extensions/u);
         assert.match(defaulted, /\/tmp\/autodev-install-home\/\.autodev\/browser-bridge/u);
         process.env.AUTODEV_HOME = "/tmp/autodev-explicit-home";
-        assert.match(qualifiedBrowserBridgeRemediation("/tmp/autodev-install-home"), /\/tmp\/autodev-explicit-home\/browser-bridge/u);
+        assert.match(
+            qualifiedBrowserBridgeRemediation("/tmp/autodev-install-home", "extension_unqualified"),
+            /\/tmp\/autodev-explicit-home\/browser-bridge/u
+        );
+        assert.match(qualifiedBrowserBridgeRemediation("/tmp/autodev-install-home", "ambiguous_profile"), /exactly one Chrome profile/u);
+        assert.match(qualifiedBrowserBridgeRemediation("/tmp/autodev-install-home", "bridge_module"), /pnpm install/u);
     } finally {
         if (previous === undefined) delete process.env.AUTODEV_HOME;
         else process.env.AUTODEV_HOME = previous;

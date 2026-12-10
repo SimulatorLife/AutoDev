@@ -28,7 +28,7 @@ function daemon(health: Health, hasJournal = true): Daemon {
 
 test("bridge readiness distinguishes connectivity and command journal compatibility", async () => {
     assert.equal((await checkOpencliBrowserBridgeReadiness(daemon({ state: "stopped", status: null }))).state, "on_demand");
-    for (const state of ["no-extension", "profile-required", "profile-disconnected"] as const) {
+    for (const state of ["no-extension", "profile-disconnected"] as const) {
         assert.equal((await checkOpencliBrowserBridgeReadiness(daemon({ state, status }))).state, "not_connected");
     }
     assert.equal((await checkOpencliBrowserBridgeReadiness(daemon({ state: "ready", status }, false))).state, "incompatible");
@@ -39,6 +39,15 @@ test("bridge readiness distinguishes connectivity and command journal compatibil
         extensionVersion: "1.0.27"
     });
     assert.equal((await checkOpencliBrowserBridgeReadiness(daemon({ state: "ready", status }), "other-profile")).state, "not_connected");
+});
+
+test("two bridge profiles are an incompatibility the operator must resolve, not a closed Chrome", async () => {
+    const ambiguous = await checkOpencliBrowserBridgeReadiness(daemon({ state: "profile-required", status }));
+    assert.equal(ambiguous.state, "incompatible");
+    assert.equal(ambiguous.state === "incompatible" ? ambiguous.cause : null, "ambiguous_profile");
+    assert.match(ambiguous.detail, /exactly one/u);
+    const tooOld = await checkOpencliBrowserBridgeReadiness(daemon({ state: "ready", status }, false));
+    assert.equal(tooOld.state === "incompatible" ? tooOld.cause : null, "extension_too_old");
 });
 
 test("bridge readiness names the connected extension the operator can replace", async () => {

@@ -159,8 +159,14 @@ export function buildOpencliBridge(repositoryRoot: string, releaseRoot: string, 
 
 if (isEntryPoint(import.meta.url)) {
     const repositoryRoot = resolveRuntimeSourceRoot(import.meta.dirname);
-    const extension = buildOpencliBridge(repositoryRoot, path.join(autodevHome(), "browser-bridge"));
-    writeLine(`Browser Bridge built: ${extension}`);
+    const releaseRoot = path.join(autodevHome(), "browser-bridge");
+    // The builder publishes one release per patch digest and never overwrites
+    // one. A published release is the qualified extension, so the command
+    // reports where it is instead of failing the operator's way to it.
+    const source = opencliBridgeSource(repositoryRoot);
+    const published = path.join(opencliBridgeReleaseDirectory(releaseRoot, source), "extension");
+    const extension = existsSync(published) ? published : buildOpencliBridge(repositoryRoot, releaseRoot);
+    writeLine(existsSync(published) ? `Browser Bridge release already published: ${extension}` : `Browser Bridge built: ${extension}`);
     writeLine(
         "No Chrome changes were made. Follow the operator-approved installation and qualification instructions in docs/chatgpt-secure-mcp-tunnel.md."
     );

@@ -439,7 +439,11 @@ export async function checkChatgptBrowserBridgeReadiness(): Promise<OpencliBrows
     try {
         ({ daemon } = await loadOpenCliChatgpt());
     } catch (error) {
-        return { state: "incompatible", detail: error instanceof Error ? error.message : "The OpenCLI ChatGPT module could not be loaded." };
+        return {
+            state: "incompatible",
+            detail: error instanceof Error ? error.message : "The OpenCLI ChatGPT module could not be loaded.",
+            cause: "bridge_module"
+        };
     }
     const readiness = await checkOpencliBrowserBridgeReadiness(daemon);
     if (readiness.state !== "ready") return readiness;
@@ -453,6 +457,7 @@ export async function checkChatgptBrowserBridgeReadiness(): Promise<OpencliBrows
         return {
             state: "incompatible",
             detail: `${connected} does not implement explicit conversation binding and private enrollment proof; install the qualified extension.`,
+            cause: "extension_unqualified",
             ...(readiness.extensionVersion && { extensionVersion: readiness.extensionVersion })
         };
     }

@@ -6,9 +6,30 @@ import type * as daemonClient from "@jackwener/opencli/browser/daemon-client";
 
 type OpencliDaemon = typeof daemonClient;
 
+/**
+Why a connected browser integration cannot serve AutoDev. Each cause has its
+own route out, so the installer can name the one that applies instead of one
+generic remedy.
+*/
+export type OpencliBrowserBridgeIncompatibility =
+    // The pinned OpenCLI package could not be loaded at all.
+    | "bridge_module"
+    // The connected extension predates the command journal.
+    | "extension_too_old"
+    // The connected extension does not implement explicit conversation binding.
+    | "extension_unqualified"
+    // More than one Chrome profile runs the bridge, so identity is ambiguous.
+    | "ambiguous_profile";
+
 export type OpencliBrowserBridgeReadiness =
     | { readonly state: "ready"; readonly detail: string; readonly contextId: string; readonly extensionVersion?: string }
-    | { readonly state: "on_demand" | "not_connected" | "incompatible"; readonly detail: string; readonly extensionVersion?: string };
+    | { readonly state: "on_demand" | "not_connected"; readonly detail: string; readonly extensionVersion?: string }
+    | {
+          readonly state: "incompatible";
+          readonly detail: string;
+          readonly extensionVersion?: string;
+          readonly cause: OpencliBrowserBridgeIncompatibility;
+      };
 
 /**
 The extension version the daemon reported, when it reported one. The operator
@@ -56,13 +77,20 @@ export async function checkOpencliBrowserBridgeReadiness(
         return { state: "on_demand", detail: "The OpenCLI daemon starts with the gateway's first browser command." };
     }
     if (health.state !== "ready") {
-        const hint =
-            health.state === "profile-required"
-                ? "More than one Chrome profile runs the OpenCLI Browser Bridge; keep it enabled in exactly one."
-                : "Open Chrome with the OpenCLI Browser Bridge extension enabled.";
+        // Two profiles running the bridge is not a closed Chrome: the machine
+        // cannot name one browser identity, so it is an incompatibility the
+        // operator has to resolve, not a transient state to warn about.
+        if (health.state === "profile-required") {
+            return {
+                state: "incompatible",
+                detail: "More than one Chrome profile runs the OpenCLI Browser Bridge; keep it enabled in exactly one.",
+                cause: "ambiguous_profile",
+                ...observedExtensionVersion(health.status?.extensionVersion)
+            };
+        }
         return {
             state: "not_connected",
-            detail: `Browser Bridge ${health.state}. ${hint}`,
+            detail: `Browser Bridge ${health.state}. Open Chrome with the OpenCLI Browser Bridge extension enabled.`,
             ...observedExtensionVersion(health.status?.extensionVersion)
         };
     }
@@ -71,6 +99,7 @@ export async function checkOpencliBrowserBridgeReadiness(
         return {
             state: "incompatible",
             detail: `The Browser Bridge extension ${extensionVersion ?? "(unknown version)"} predates command journaling (${daemon.MIN_JOURNAL_EXTENSION_VERSION}); update it in Chrome.`,
+            cause: "extension_too_old",
             ...observedExtensionVersion(extensionVersion)
         };
     }

@@ -12,6 +12,7 @@ import { runCheckedCommandSync } from "@simulatorlife/autodev-runtime/shared/sub
 
 import { requireSupportedNodeRuntime } from "../config/node-runtime.ts";
 import { checkChatgptBrowserBridgeReadiness } from "../mcp/chatgpt-browser-turns.ts";
+import type { OpencliBrowserBridgeIncompatibility } from "../shared/opencli-bridge-readiness.ts";
 import { CHATGPT_TUNNEL_API_KEY_ENV, type ChatgptTunnelMode } from "./chatgpt-tunnel-install.ts";
 import { createCodexMcpSource } from "./codex-mcp-source.ts";
 import { APPROVE_COMMAND_CATALOGUE_FLAG } from "./command-catalogue-approval.ts";
@@ -218,7 +219,9 @@ the same guidance. Existing enrollments are never touched here.
 async function reportChatgptBrowserBridgeReadiness(home: string): Promise<void> {
     const readiness = await checkChatgptBrowserBridgeReadiness();
     if (readiness.state === "incompatible") {
-        throw new ConfigError(`OpenCLI Browser Bridge integration is incompatible: ${readiness.detail} ${qualifiedBrowserBridgeRemediation(home)}`);
+        throw new ConfigError(
+            `OpenCLI Browser Bridge integration is incompatible: ${readiness.detail} ${qualifiedBrowserBridgeRemediation(home, readiness.cause)}`
+        );
     }
     const line = `OpenCLI Browser Bridge integration: ${readiness.state} (${readiness.detail})`;
     if (readiness.state === "not_connected") writeErrorLine(`Warning: ${line}`);
@@ -227,12 +230,15 @@ async function reportChatgptBrowserBridgeReadiness(home: string): Promise<void> 
 
 /**
 The operator's way out of an unqualified bridge. The install fails closed, so
-the refusal has to name the route that qualifies it: the extension is built
-from the pinned upstream source and loaded unpacked in the operator's Chrome.
-The builder publishes one release per patch digest and prints the extension
-directory to load, so the operator never has to guess which one is qualified.
+the refusal has to name the route that qualifies it, and each cause has its
+own route: the extension is built from the pinned upstream source and loaded
+unpacked in the operator's Chrome, an ambiguous profile has to be narrowed to
+one, and a package that cannot load is a dependency problem.
 */
-export function qualifiedBrowserBridgeRemediation(home: string): string {
+export function qualifiedBrowserBridgeRemediation(home: string, cause: OpencliBrowserBridgeIncompatibility): string {
+    if (cause === "bridge_module")
+        return "Install the Runtime's pinned dependencies in the AutoDev checkout (pnpm install), then run the install again.";
+    if (cause === "ambiguous_profile") return "Keep the OpenCLI Browser Bridge enabled in exactly one Chrome profile, then run the install again.";
     const releaseRoot = path.join(autodevHome(process.env, home), "browser-bridge");
-    return `Build the qualified extension with "pnpm run opencli:bridge:build", then load the extension directory it publishes under ${releaseRoot} as an unpacked extension (chrome://extensions) in place of the stock OpenCLI extension, and run the install again.`;
+    return `Build the qualified extension with "pnpm run opencli:bridge:build" and load the extension directory it publishes under ${releaseRoot} as an unpacked extension (chrome://extensions) in place of the stock OpenCLI extension, then run the install again.`;
 }
