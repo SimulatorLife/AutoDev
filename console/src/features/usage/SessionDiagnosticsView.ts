@@ -62,6 +62,7 @@ import { measureRepresentations, type MeasureUnit } from "../../components/ui/me
 import { ACTION_LINK_CLASS, MUTED_BODY_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
 import { type UsageDetailScope, usageScopeHref } from "../../lib/routes.ts";
 import { ChangeAttributionPanel } from "./ChangeAttributionPanel.ts";
+import { spanTotals } from "./task-window.ts";
 
 /**
 The tabs the session-scoped page offers.
@@ -717,6 +718,54 @@ one, so it is used whenever the router saw the thread.
 function threadModelLabel(thread: SessionThreadTrace, summary: SessionRouterSummary | undefined): string {
     if (summary && summary.modelSequence.length > 0) return summary.modelSequence.join(" → ");
     return thread.model ?? NOT_OBSERVED_LABEL;
+}
+
+/**
+The tokens the router's spans carry for a session no Codex rollout measured.
+
+An ACP or OpenCLI worker has no rollout threads, so the rollout totals are
+not a measurement of it: its tokens are on the router's model-call spans.
+The totals cover the spans this page loaded; when those are not the whole
+session the card says the figure is a lower bound. A session whose spans
+carry no tokens reads as unobserved, not as zero.
+*/
+function spanTokenStats(spans: UsageSessionEvidence): React.JSX.Element {
+    const totals = spanTotals(spans.spans);
+    const isWhole = !spans.partial && !spans.hasMore && spans.total !== null && spans.total <= spans.spans.length;
+    const inputTokens = totals.inputTokens;
+    const cachedInputTokens = totals.cacheReadInputTokens;
+    const outputTokens = totals.outputTokens;
+    const totalTokens = inputTokens === null && outputTokens === null ? null : (inputTokens ?? 0) + (outputTokens ?? 0);
+    const newInputTokens = inputTokens === null ? null : inputTokens - (cachedInputTokens ?? 0);
+    const scope = isWhole ? "From the router's model-call spans" : "Loaded spans only (a lower bound)";
+    const cacheReadPct = cachedInputTokens !== null && inputTokens !== null && inputTokens > 0 ? Math.round((cachedInputTokens / inputTokens) * 1000) / 10 : null;
+    return React.createElement(
+        StatGrid,
+        { columns: 3 },
+        React.createElement(StatCard, {
+            title: "Total tokens",
+            value: tokens(totalTokens),
+            subtitle: `${count(newInputTokens)} new + ${count(cachedInputTokens)} cached in / ${count(outputTokens)} out`
+        }),
+        React.createElement(StatCard, {
+            title: "Cache-read rate",
+            value: percent(cacheReadPct),
+            subtitle: `${count(cachedInputTokens)} cached tokens`
+        }),
+        React.createElement(StatCard, {
+            title: "Source",
+            value: isWhole ? "Router spans" : "Router spans (partial)",
+            subtitle: scope
+        })
+    );
+}
+
+/**
+Rollout threads measure a Codex session; a session without any is measured
+by the router's spans instead.
+*/
+function sessionTokensFor(aggregates: SessionDiagnosticsReport["aggregates"], spans: UsageSessionEvidence | null): React.JSX.Element {
+    return spans && aggregates.threadCount === 0 ? spanTokenStats(spans) : sessionTokenStats(aggregates);
 }
 
 function sessionTokenStats(aggregates: SessionDiagnosticsReport["aggregates"]): React.JSX.Element {
@@ -1418,7 +1467,9 @@ function renderOverview(
                       })
                   )
                 : null,
-            isNativeWithoutRollouts ? null : panel("Session tokens", sessionTokenStats(aggregates)),
+            isNativeWithoutRollouts
+                ? null
+                : panel("Session tokens", sessionTokensFor(aggregates, spans)),
             report.changeAttribution
                 ? React.createElement(ChangeAttributionPanel, {
                       report: report.changeAttribution,

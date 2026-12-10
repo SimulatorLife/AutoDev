@@ -51,11 +51,7 @@ test("viewers receive the generated OpenAPI document but cannot mutate through t
             "x-autodev-actor": "viewer"
         });
         const specificationResponse = responseRecorder();
-        await didHandleControlApiRequest(
-            specificationRequest,
-            specificationResponse,
-            CONTROL_API_OPERATIONS_PATH + "/openapi.json"
-        );
+        await didHandleControlApiRequest(specificationRequest, specificationResponse, CONTROL_API_OPERATIONS_PATH + "/openapi.json");
         assert.equal(specificationResponse.statusCode, 200);
         assert.equal(typeof responseBody(specificationResponse)?.openapi, "string");
 
@@ -170,4 +166,81 @@ test("viewers are refused before a mutating Incur operation executes", async () 
     assert.equal(response.statusCode, 403);
     assert.equal(called, false);
     assert.equal(audit[0]?.outcome, "denied");
+});
+
+test("the Control API streams Incur MCP responses without buffering", async () => {
+    const route = CONTROL_API_OPERATIONS_PATH + "/mcp";
+    const incoming = makeRequest("POST", route);
+    Object.assign(incoming.headers, {
+        accept: "application/json, text/event-stream",
+        "x-autodev-actor": "operator"
+    });
+    const response = responseRecorder();
+    const encoder = new TextEncoder();
+    let releaseBody!: () => void;
+    const firstChunk = "event: message\n";
+    const secondChunk = 'data: {"jsonrpc":"2.0","id":1}\n\n';
+    const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+            controller.enqueue(encoder.encode(firstChunk));
+            void new Promise<void>((resolve) => {
+                releaseBody = resolve;
+            }).then(() => {
+                controller.enqueue(encoder.encode(secondChunk));
+                controller.close();
+            });
+        }
+    });
+
+    const pending = didHandleAutoDevelopmentOperationsRequest(
+        incoming,
+        response,
+        route,
+        { actor: "operator", role: "operator" },
+        { fetch: async () => new Response(body, { headers: { "content-type": "text/event-stream" } }) }
+    );
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    const bytesBeforeStreamClose = response.body;
+    releaseBody();
+    await pending;
+
+    assert.equal(response.statusCode, 200);
+    assert.equal(response.headers["content-type"], "text/event-stream");
+    assert.equal(bytesBeforeStreamClose, firstChunk, "the first event is forwarded before the MCP stream ends");
+    assert.equal(response.body, firstChunk + secondChunk);
+});
+
+test("the Control API aborts Incur execution when the client disconnects", async () => {
+    const route = CONTROL_API_OPERATIONS_PATH + "/update_provider_routing";
+    const incoming = makeRequest("PATCH", route, { provider: "codex", enabled: false });
+    const response = responseRecorder();
+    let forwardedSignal: AbortSignal | undefined;
+    let markRequestStarted!: () => void;
+    const requestStarted = new Promise<void>((resolve) => {
+        markRequestStarted = resolve;
+    });
+
+    const pending = didHandleAutoDevelopmentOperationsRequest(
+        incoming,
+        response,
+        route,
+        { actor: "operator", role: "operator" },
+        {
+            fetch: async (request) => {
+                forwardedSignal = request.signal;
+                markRequestStarted();
+                await new Promise<void>((resolve) => {
+                    request.signal.addEventListener("abort", () => resolve(), { once: true });
+                });
+                return Response.json({ ok: true });
+            }
+        }
+    );
+
+    await requestStarted;
+    response.emit("close");
+    await pending;
+
+    assert.equal(forwardedSignal?.aborted, true);
+    assert.equal(response.statusCode, 0, "the gateway does not write to a disconnected client");
 });

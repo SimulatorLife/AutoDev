@@ -1543,6 +1543,8 @@ test("providers v2 reports routes, credential presence, tier models, priorities,
             const groups = ROUTING_POLICY.effectiveScopeGroups()[tier as "orchestrator" | "subagent"];
             assert.ok(groups[group - 1]!.includes("claude"));
         }
+        const roleObservation = claude.roles.orchestrator.convergence;
+        assert.equal(typeof roleObservation.lastObservationAt, "string");
         assert.deepEqual(claude.roles.orchestrator, {
             priority: ROUTING_POLICY.isProviderEnabledForRole("claude", "orchestrator") ? "auto" : ("disabled" as const),
             model: null,
@@ -1556,19 +1558,19 @@ test("providers v2 reports routes, credential presence, tier models, priorities,
             // orchestrator whatever the switch says.
             canServe: true,
             cannotServeReason: null,
-            // The GET surface reports desired/observed generations but has no
-            // runtime observation for this resource, so convergence stays
-            // not-observed rather than inferring convergence from equal strings.
+            // The router serves this role's admission live, so the read observes it
+            // now; with no Control API write there is no apply to date.
             convergence: {
-                convergence: "not-observed",
+                convergence: "converged",
                 desiredGeneration: `orchestrator:enabled=${ROUTING_POLICY.isProviderEnabledForRole("claude", "orchestrator")}`,
                 observedGeneration: `orchestrator:enabled=${ROUTING_POLICY.isProviderEnabledForRole("claude", "orchestrator")}`,
                 lastApplyAt: null,
-                lastObservationAt: null,
+                lastObservationAt: roleObservation.lastObservationAt,
                 lastError: null,
-                explanation: "The runtime has not yet reported observed state for this resource; convergence is unknown."
+                explanation: roleObservation.explanation
             }
         });
+        assert.equal(roleObservation.explanation.includes("not yet reported"), false);
         assert.equal(claude.health, null, "no router evidence means unobserved");
 
         setControlApiProviderHealthSource(() => ({

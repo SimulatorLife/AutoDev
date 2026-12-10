@@ -164,7 +164,7 @@ async function connectMcp(cli: ReturnType<typeof createAutoDevelopmentCli>): Pro
     const initResponse = await cli.fetch(
         new Request("http://autodev.test/mcp", {
             method: "POST",
-            headers: { "content-type": "application/json" },
+            headers: { accept: "application/json, text/event-stream", "content-type": "application/json" },
             body: JSON.stringify({
                 jsonrpc: "2.0",
                 id: 1,
@@ -178,13 +178,14 @@ async function connectMcp(cli: ReturnType<typeof createAutoDevelopmentCli>): Pro
         })
     );
     assert.equal(initResponse.ok, true);
-    const initialized = await initResponse.json() as RpcResponse;
+    const initialized = (await initResponse.json()) as RpcResponse;
     const protocolVersion = initialized.result?.protocolVersion ?? "2025-03-26";
     const sessionId = initResponse.headers.get("mcp-session-id");
     await cli.fetch(
         new Request("http://autodev.test/mcp", {
             method: "POST",
             headers: {
+                accept: "application/json, text/event-stream",
                 "content-type": "application/json",
                 "mcp-protocol-version": protocolVersion,
                 ...(sessionId ? { "mcp-session-id": sessionId } : {})
@@ -199,6 +200,7 @@ async function connectMcp(cli: ReturnType<typeof createAutoDevelopmentCli>): Pro
                 new Request("http://autodev.test/mcp", {
                     method: "POST",
                     headers: {
+                        accept: "application/json, text/event-stream",
                         "content-type": "application/json",
                         "mcp-protocol-version": protocolVersion,
                         ...(sessionId ? { "mcp-session-id": sessionId } : {})
@@ -206,16 +208,12 @@ async function connectMcp(cli: ReturnType<typeof createAutoDevelopmentCli>): Pro
                     body: JSON.stringify({ jsonrpc: "2.0", id: nextId++, method, ...(params !== undefined && { params }) })
                 })
             );
-            return await response.json() as RpcResponse;
+            return (await response.json()) as RpcResponse;
         }
     };
 }
 
-async function mcpToolCall(
-    client: McpTestClient,
-    name: string,
-    args: Record<string, unknown>
-): Promise<RpcResponse["result"]> {
+async function mcpToolCall(client: McpTestClient, name: string, args: Record<string, unknown>): Promise<RpcResponse["result"]> {
     const response = await client.request("tools/call", { name, arguments: args });
     return response.result;
 }
@@ -289,7 +287,7 @@ test("Incur derives AutoDev MCP tools and validated results from the operation d
     const mcpOperationNames = listedTools?.tools?.map((tool) => tool.name).sort(TOOL_NAME_COLLATOR.compare) ?? [];
     const specificationResponse = await cli.fetch(new Request("http://autodev.test/openapi.json"));
     assert.equal(specificationResponse.status, 200);
-    const specification = await specificationResponse.json() as {
+    const specification = (await specificationResponse.json()) as {
         readonly paths?: Record<string, Record<string, unknown>>;
     };
     const httpOperationNames = Object.keys(specification.paths ?? {})
@@ -314,7 +312,7 @@ test("Incur derives AutoDev MCP tools and validated results from the operation d
 
     const apiRecent = await cli.fetch(new Request("http://autodev.test/list_recent_sessions?limit=3"));
     assert.equal(apiRecent.status, 200);
-    const apiEnvelope = await apiRecent.json() as { readonly data?: unknown };
+    const apiEnvelope = (await apiRecent.json()) as { readonly data?: unknown };
     assert.deepEqual(apiEnvelope.data, objectResult(recent), "the HTTP API returns the same operation result as MCP");
     assert.deepEqual(diagnosticQueries[2], { kind: "recent", limit: 3 });
 
@@ -381,10 +379,22 @@ test("Incur generates the HTTP API and OpenAPI contract from the operation defin
 
     const specificationResponse = await cli.fetch(new Request("http://autodev.test/openapi.json"));
     assert.equal(specificationResponse.status, 200);
-    const specification = await specificationResponse.json() as {
-        readonly paths?: Record<string, Record<string, {
-            readonly parameters?: readonly { readonly name: string; readonly schema?: { readonly default?: unknown } }[];
-        }>>;
+    const specification = (await specificationResponse.json()) as {
+        readonly paths?: Record<
+            string,
+            Record<
+                string,
+                {
+                    readonly requestBody?: {
+                        readonly content?: {
+                            "application/json"?: {
+                                readonly schema?: { readonly properties?: { readonly limit?: { readonly default?: unknown } } };
+                            };
+                        };
+                    };
+                }
+            >
+        >;
     };
     const client = await connectMcp(cli);
     const { result: toolInventory } = await client.request("tools/list");
@@ -403,13 +413,13 @@ test("Incur generates the HTTP API and OpenAPI contract from the operation defin
         ([route]) => route.split("/").filter(Boolean).at(-1) === "list_recent_sessions"
     )?.[1];
     const httpLimitDefault = Object.values(recentRoute ?? {})
-        .flatMap((operation) => operation.parameters ?? [])
-        .find((parameter) => parameter.name === "limit")?.schema?.default;
+        .map((operation) => operation.requestBody?.content?.["application/json"]?.schema?.properties?.limit?.default)
+        .find((defaultValue) => defaultValue !== undefined);
     assert.equal(httpLimitDefault, mcpLimitDefault, "OpenAPI carries the same default as the MCP tool schema");
 
     const recent = await cli.fetch(new Request("http://autodev.test/list_recent_sessions?limit=3"));
     assert.equal(recent.status, 200);
-    const envelope = await recent.json() as { readonly data?: { readonly limit?: number } };
+    const envelope = (await recent.json()) as { readonly data?: { readonly limit?: number } };
     assert.equal(envelope.data?.limit, 3);
     assert.deepEqual(diagnosticQueries, [{ kind: "recent", limit: 3 }]);
 

@@ -10,6 +10,7 @@ import {
     readlinkSync,
     realpathSync,
     rmSync,
+    statSync,
     unlinkSync
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -122,6 +123,7 @@ const RUNTIME_INSTALL_ROOTS = [
     "runtime/src/hooks/role-sandbox.ts",
     "runtime/vendor/jev-playtest-lab/src/core.js",
     "runtime/src/mcp/commands-main.ts",
+    "runtime/src/mcp/autodev-main.ts",
     "runtime/src/cli/command-choice.ts",
     "runtime/src/hooks/hook-roots.ts",
     "runtime/src/hooks/native-session.ts"
@@ -1103,7 +1105,8 @@ export function staleUserSkillLinks(skillsRoot: string, userSkills: string, user
 }
 
 /**
-Whether the runtime has this skill installed from this canonical source.
+Whether the runtime has this skill installed from this canonical source, and
+when that install was written; null when it is not installed from it.
 
 A skill is not projected into the runtime the way a command is: the
 installer links the canonical source into the user's skills directory, so
@@ -1120,12 +1123,27 @@ is installed from this source when that copy carries the canonical body.
 The layout of the skills directories is this module's to answer, so the
 Control API asks it rather than repeating the paths.
 */
-export function doesInstalledSkillMatch(arguments_: { readonly repositoryRoot: string; readonly home: string; readonly name: string }): boolean {
+export function installedSkillMatch(arguments_: {
+    readonly repositoryRoot: string;
+    readonly home: string;
+    readonly name: string;
+}): { readonly writtenAt: string } | null {
     const canonical = resolveUserLevelSkillSource(path.join(arguments_.repositoryRoot, ".rulesync", "skills"), arguments_.name);
-    return (
-        doesSkillLinkMatch(canonical, path.join(arguments_.home, ".agents", "skills", arguments_.name)) ||
-        doesSkillBodyMatch(canonical, path.join(arguments_.repositoryRoot, ".agents", "skills", arguments_.name))
-    );
+    const link = path.join(arguments_.home, ".agents", "skills", arguments_.name);
+    // The install's write time is when the link or the generated copy was laid
+    // down: the link's own time, not its target's.
+    if (doesSkillLinkMatch(canonical, link)) return writtenAt(() => lstatSync(link).mtime);
+    const copy = path.join(arguments_.repositoryRoot, ".agents", "skills", arguments_.name);
+    if (doesSkillBodyMatch(canonical, copy)) return writtenAt(() => statSync(path.join(copy, "SKILL.md")).mtime);
+    return null;
+}
+
+function writtenAt(read: () => Date): { readonly writtenAt: string } | null {
+    try {
+        return { writtenAt: read().toISOString() };
+    } catch {
+        return null;
+    }
 }
 
 function skillBody(directory: string): string | null {

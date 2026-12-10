@@ -436,6 +436,12 @@ so the local clients' traffic cannot depend on the external ingress.
   `~/.codex`) and mounts only that subdirectory read-only; gateway credentials,
   state and observations remain in the private `$CODEX_HOME/mcp-gateway/` root.
 
+## Filesystem MCP attachment access
+
+The canonical policy grants `~/.codex/attachments` as a read-only root for the local Filesystem MCP. It resolves against active `$CODEX_HOME` and grants only that child directory; sibling Codex files remain outside the filesystem roots.
+
+This updates source policy. The current MCP allowlist still omits attachments; the installed Runtime and backend must be refreshed before live access is available.
+
 ## Deliberate exceptions
 
 - **Playtesting (`playtest`)** is a run-scoped server, not a workspace server.

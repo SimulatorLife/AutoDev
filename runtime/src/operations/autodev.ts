@@ -57,10 +57,7 @@ export function resolveAutoDevelopmentMcpScope(environment: NodeJS.ProcessEnv = 
 export interface AutoDevelopmentOperationsOptions {
     readonly environment?: NodeJS.ProcessEnv;
     readonly request?: typeof requestXacpxOrchestration;
-    readonly diagnostics?: (
-        query: AutoDevelopmentDiagnosticsQuery,
-        options?: { readonly environment?: NodeJS.ProcessEnv }
-    ) => Promise<unknown>;
+    readonly diagnostics?: (query: AutoDevelopmentDiagnosticsQuery, options?: { readonly environment?: NodeJS.ProcessEnv }) => Promise<unknown>;
 }
 
 const nullableString = z.string().nullable();
@@ -84,10 +81,12 @@ const providerInventorySchema = z
                     id: z.string(),
                     enabled: z.boolean(),
                     enabledForScope: z.boolean(),
-                    priorities: z.object({
-                        orchestrator: z.object({ configured: providerPrioritySchema, effectiveGroup: z.number().nullable() }).strict(),
-                        subagent: z.object({ configured: providerPrioritySchema, effectiveGroup: z.number().nullable() }).strict()
-                    }).strict(),
+                    priorities: z
+                        .object({
+                            orchestrator: z.object({ configured: providerPrioritySchema, effectiveGroup: z.number().nullable() }).strict(),
+                            subagent: z.object({ configured: providerPrioritySchema, effectiveGroup: z.number().nullable() }).strict()
+                        })
+                        .strict(),
                     assigned: z
                         .object({
                             model: nullableString,
@@ -102,7 +101,7 @@ const providerInventorySchema = z
                             selected: z.boolean()
                         })
                         .nullable(),
-                    eligibility: z.object({ status: z.string(), reason: z.string(), detail: z.string() }).strict(),
+                    eligibility: z.object({ status: z.string(), reason: z.string().nullable(), detail: z.string().nullable() }).strict(),
                     discovery: z.object({ status: z.string(), models: z.array(z.record(z.string(), z.unknown())) }).strict(),
                     capacity: z
                         .object({
@@ -119,19 +118,23 @@ const providerInventorySchema = z
 
 const metricNames = ["toolCalls", "tokens", "filesRead", "repeatedReads", "searches", "repeatedSearches", "ccc", "cgc", "lsp"] as const;
 const metricNameSchema = z.enum(metricNames);
-const metricSummarySchema = z.object({
-    observed: z.number().int().nonnegative(),
-    missing: z.number().int().nonnegative(),
-    unavailableThreads: z.number().int().nonnegative(),
-    total: z.number().nullable(),
-    mean: z.number().nullable()
-}).strict();
-const investigationSummarySchema = z.object({
-    threads: z.number().int().nonnegative(),
-    observedThreads: z.number().int().nonnegative(),
-    unavailableThreads: z.number().int().nonnegative(),
-    metrics: z.record(metricNameSchema, metricSummarySchema)
-}).strict();
+const metricSummarySchema = z
+    .object({
+        observed: z.number().int().nonnegative(),
+        missing: z.number().int().nonnegative(),
+        unavailableThreads: z.number().int().nonnegative(),
+        total: z.number().nullable(),
+        mean: z.number().nullable()
+    })
+    .strict();
+const investigationSummarySchema = z
+    .object({
+        threads: z.number().int().nonnegative(),
+        observedThreads: z.number().int().nonnegative(),
+        unavailableThreads: z.number().int().nonnegative(),
+        metrics: z.record(metricNameSchema, metricSummarySchema)
+    })
+    .strict();
 const investigationComparisonSchema = z
     .object({
         note: z.string(),
@@ -184,10 +187,7 @@ export function createAutoDevelopmentCli({
         return request(socketPath, method, parameters);
     };
 
-    const readDiagnostics = async <T extends z.ZodType>(
-        query: AutoDevelopmentDiagnosticsQuery,
-        outputSchema: T
-    ): Promise<z.output<T>> => {
+    const readDiagnostics = async <T extends z.ZodType>(query: AutoDevelopmentDiagnosticsQuery, outputSchema: T): Promise<z.output<T>> => {
         resolveAutoDevelopmentMcpScope(environment);
         return outputSchema.parse(await diagnostics(query, { environment }));
     };
@@ -198,8 +198,10 @@ export function createAutoDevelopmentCli({
         mcp: { name: "autodev", stateless: true, tools: { discovery: "direct" } }
     })
         .command("list_model_providers", {
-            description:
-                "Read current AutoDev Router provider enablement, priorities, assigned and effective models and reasoning effort, discovered models, eligibility, capacity limits, and model-API host readiness for one role.",
+            description: [
+                "Read current AutoDev Router provider enablement, priorities, assigned and effective models and reasoning effort, discovered models,",
+                "eligibility, capacity limits, and model-API host readiness for one role."
+            ].join(" "),
             options: z.object({ role: z.string().trim().min(1).optional() }).strict(),
             output: providerInventorySchema,
             mcp: { title: "List AutoDev model providers" },
@@ -215,8 +217,10 @@ export function createAutoDevelopmentCli({
                 })
         })
         .command("update_provider_routing", {
-            description:
-                "Change canonical Router settings for one provider: global enablement, orchestrator or subagent priority, assigned model and reasoning effort, or a named subagent model. To direct a child task, update the routing policy first, then create and manage it with the XACPX tools.",
+            description: [
+                "Change canonical Router settings for one provider: global enablement, orchestrator or subagent priority, assigned model and reasoning effort,",
+                "or a named subagent model. To direct a child task, update the routing policy first, then create and manage it with the XACPX tools."
+            ].join(" "),
             options: providerRoutingUpdateSchema,
             output: providerInventorySchema,
             mcp: { title: "Update AutoDev provider routing" },
@@ -240,8 +244,10 @@ export function createAutoDevelopmentCli({
                 })
         })
         .command("get_session_diagnostics", {
-            description:
-                "Read a bounded, redacted diagnostics report for one session or thread from the canonical Runtime diagnostics API. Prompt bodies and credentials are not returned.",
+            description: [
+                "Read a bounded, redacted diagnostics report for one session or thread from the canonical Runtime diagnostics API.",
+                "Prompt bodies and credentials are not returned."
+            ].join(" "),
             options: z
                 .object({
                     sessionId: z.string().trim().min(1),
@@ -286,17 +292,17 @@ export function createAutoDevelopmentCli({
         })
         .command("list_hook_denials", {
             description: "Read the canonical PreToolUse denial summary for a bounded number of days.",
-            options: z
-                .object({ sinceDays: z.coerce.number().int().min(1).max(SESSION_HOOK_DENIAL_WINDOW_DAYS).default(7) })
-                .strict(),
+            options: z.object({ sinceDays: z.coerce.number().int().min(1).max(SESSION_HOOK_DENIAL_WINDOW_DAYS).default(7) }).strict(),
             output: sessionHookDenialsResponseSchema,
             mcp: { title: "List recent AutoDev hook denials" },
             run: ({ options, error }) =>
                 execute({ error }, () => readDiagnostics({ kind: "hooks", sinceDays: options.sinceDays }, sessionHookDenialsResponseSchema))
         })
         .command("compare_session_investigations", {
-            description:
-                "Compare observed tool-call, token, file-read, search, and code-context metrics for two sessions. Missing observations remain missing; the comparison is descriptive and does not establish causation.",
+            description: [
+                "Compare observed tool-call, token, file-read, search, and code-context metrics for two sessions.",
+                "Missing observations remain missing; the comparison is descriptive and does not establish causation."
+            ].join(" "),
             options: z
                 .object({
                     beforeSessionId: z.string().trim().min(1),
@@ -317,10 +323,7 @@ export function createAutoDevelopmentCli({
                     if (!beforeReport.success || !afterReport.success) {
                         throw new Error("The AutoDev diagnostics API returned an invalid session report.");
                     }
-                    return compareSessionInvestigations(
-                        beforeReport.data as SessionDiagnosticsReport,
-                        afterReport.data as SessionDiagnosticsReport
-                    );
+                    return compareSessionInvestigations(beforeReport.data as SessionDiagnosticsReport, afterReport.data as SessionDiagnosticsReport);
                 })
         });
 }

@@ -92,6 +92,7 @@ export async function runQualification(options: QualificationRunOptions): Promis
     const checks: QualificationEvidence[] = [];
 
     for (const check of selected) {
+        assertGenerationUnchanged(options.codexHome, generation);
         const reused = reusable.get(check.id);
         if (reused) {
             checks.push(reused);
@@ -99,6 +100,7 @@ export async function runQualification(options: QualificationRunOptions): Promis
             continue;
         }
         const evidence = await observeCheck(check, context, options.timeoutMs ?? QUALIFICATION_CHECK_TIMEOUT_MS, now);
+        assertGenerationUnchanged(options.codexHome, generation);
         checks.push(evidence);
         options.onEvidence?.(evidence);
         // The journal is written after every verdict, so an interrupted run
@@ -115,6 +117,7 @@ export async function runQualification(options: QualificationRunOptions): Promis
         });
     }
 
+    assertGenerationUnchanged(options.codexHome, generation);
     const statuses = checks.map((entry) => entry.status);
     const run: QualificationRun = {
         runId,
@@ -128,6 +131,12 @@ export async function runQualification(options: QualificationRunOptions): Promis
     };
     writeQualificationRun(options.stateHome, run);
     return run;
+}
+
+function assertGenerationUnchanged(codexHome: string, expected: string): void {
+    if (qualificationGeneration(codexHome) !== expected) {
+        throw new Error("Installed runtime generation changed during qualification. Run qualification again against the new generation.");
+    }
 }
 
 /**
@@ -237,7 +246,7 @@ async function withTimeout<T>(work: T | Promise<T>, timeoutMs: number): Promise<
             Promise.resolve(work),
             new Promise<never>((_resolve, reject) => {
                 timer = setTimeout(() => reject(new QualificationTimeout()), timeoutMs);
-                timer.unref?.();
+                // Keep the process alive until the blocked verdict can be persisted.
             })
         ]);
     } finally {

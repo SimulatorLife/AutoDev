@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { isSessionDiagnosticsReport, isSessionFleetScanResponse } from "@simulatorlife/autodev-core";
+import { isSessionDiagnosticsReport, isSessionFleetScanResponse, type UsageSessionEvidence } from "@simulatorlife/autodev-core";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
@@ -16,7 +16,8 @@ function render(
     tab: string,
     threadId?: string,
     report = sessionDiagnosticsReport(),
-    customRange?: SessionDiagnosticsViewState["customRange"]
+    customRange?: SessionDiagnosticsViewState["customRange"],
+    spans: UsageSessionEvidence | null = null
 ): string {
     assert.ok(isSessionDiagnosticsReport(report));
     const state: SessionDiagnosticsViewState = {
@@ -40,7 +41,7 @@ function render(
             state,
             report,
             diagnosticsFailure: null,
-            spans: null,
+            spans,
             spansFailure: null,
             spanHrefFor: () => "/usage"
         })
@@ -107,6 +108,48 @@ test("the session token card separates new input from cache re-reads", () => {
     const markup = render("overview");
     assert.match(markup, />Total tokens</);
     assert.match(markup, /6,000 new \+ 4,000 cached in \/ 2,000 out/);
+});
+
+test("a session no Codex rollout measured reads its tokens from the router's spans, not a zero", () => {
+    const base = sessionDiagnosticsReport();
+    assert.ok(isSessionDiagnosticsReport(base));
+    const workerReport = { ...base, threads: [], aggregates: { ...base.aggregates, threadCount: 0, totalTokens: 0, inputTokens: 0, cachedInputTokens: 0, outputTokens: 0 } };
+    assert.ok(isSessionDiagnosticsReport(workerReport));
+    const span = {
+        spanId: "a".repeat(16),
+        traceId: "b".repeat(32),
+        parentSpanId: null,
+        operationName: "chat",
+        timestamp: "2026-12-10T19:14:51.770Z",
+        durationNs: 10_000_000_000,
+        statusCode: "OK" as const,
+        provider: "minimax",
+        conversationId: null,
+        requestedModel: null,
+        role: "explorer",
+        workspace: null,
+        inputTokens: 65_290,
+        outputTokens: 71,
+        cacheReadInputTokens: 34_816,
+        costUsd: 0.0197
+    };
+    const evidence = (total: number): UsageSessionEvidence => ({
+        total,
+        limit: 50,
+        offset: 0,
+        hasMore: false,
+        partial: false,
+        estimatedCostUsd: 0.0197,
+        spans: [span] as unknown as UsageSessionEvidence["spans"],
+        toolCalls: { status: "unavailable" },
+        skillReads: { status: "unavailable" }
+    });
+    const whole = render("overview", undefined, workerReport, undefined, evidence(1));
+    assert.match(whole, /30,474 new \+ 34,816 cached in \/ 71 out/u);
+    assert.match(whole, /From the router&#x27;s model-call spans/u);
+    assert.doesNotMatch(whole, /0 new \+ 0 cached in \/ 0 out/u);
+    // A page that did not load every span says its figure is a lower bound.
+    assert.match(render("overview", undefined, workerReport, undefined, evidence(80)), /a lower bound/u);
 });
 
 test("model-window router matches are explicitly identified instead of called partial evidence", () => {

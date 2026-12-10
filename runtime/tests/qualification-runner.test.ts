@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
 import { runQualification } from "../src/qualification/runner.ts";
+import { readQualificationRun } from "../src/qualification/store.ts";
 import { passed, type QualificationCheck, type QualificationOutcome } from "../src/qualification/types.ts";
 
 /**
@@ -74,4 +75,49 @@ test("a check that never answers is blocked by the timeout", async () => {
     assert.ok(evidence);
     assert.equal(evidence.status, "blocked");
     assert.match(evidence.detail ?? "", /did not answer within 5ms/u);
+});
+
+
+test("a generation change during a check aborts qualification without publishing mixed evidence", async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "autodev-qualification-"));
+    const codexHome = path.join(root, "codex");
+    const stateHome = path.join(root, "state");
+    const generation = path.join(codexHome, ".src-first");
+    const replacement = path.join(codexHome, ".src-second");
+    const link = path.join(codexHome, "src");
+    try {
+        mkdirSync(generation, { recursive: true });
+        mkdirSync(replacement);
+        symlinkSync(generation, link, "junction");
+        await assert.rejects(
+            runQualification({
+                codexHome,
+                home: root,
+                stateHome,
+                repositoryRoot: root,
+                environment: {},
+                checks: [
+                    { id: "test.first", area: "runtime", title: "Before replacement", run: () => passed() },
+                    {
+                        id: "test.second",
+                        area: "runtime",
+                        title: "During replacement",
+                        run: () => {
+                            rmSync(link);
+                            symlinkSync(replacement, link, "junction");
+                            return passed();
+                        }
+                    }
+                ]
+            }),
+            /Installed runtime generation changed during qualification/u
+        );
+        const recorded = readQualificationRun(stateHome);
+        assert.equal(recorded.status, "recorded");
+        if (recorded.status !== "recorded") throw new Error("Missing journal");
+        assert.equal(recorded.run.completedAt, null);
+        assert.deepEqual(recorded.run.checks.map((check) => check.id), ["test.first"]);
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
 });

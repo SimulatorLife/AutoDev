@@ -1555,6 +1555,12 @@ test("the MCP gateway service reviews role surfaces, reconciles idempotently, an
         // The LaunchAgent runs the gateway from the resolved Runtime generation,
         // with interactive QoS for its sandboxed MCP children.
         const plist = readFileSync(plistFile, "utf8");
+        const logs = path.join(directory, "logs");
+        assert.equal(existsSync(logs), true);
+        assert.ok(plist.includes(path.join(logs, "stdout.log")));
+        assert.ok(plist.includes(path.join(logs, "stderr.log")));
+        assert.ok(!plist.includes(path.join(directory, "stdout.log")));
+        assert.ok(!plist.includes(path.join(directory, "stderr.log")));
         assert.ok(plist.includes(path.join(repository, "runtime", "src", "cli", "mcp-gateway-service.ts")));
         assert.match(plist, /<key>ProcessType<\/key>\s*<string>Interactive<\/string>/u);
         assert.deepEqual(Object.keys(first.grants).sort(compareStrings), ["cocoindex-code", "codegraphcontext", "filesystem", "lsp", "xacpx"]);

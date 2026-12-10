@@ -15,12 +15,7 @@ import { filesystemDirectoryArguments } from "../src/mcp/launcher.ts";
 const LAUNCHER = fileURLToPath(new URL("../src/mcp/launcher.ts", import.meta.url));
 
 test("a bridge's filesystem server runs the typed launcher, scoped to the turn", () => {
-    const writable = filesystemMcpServer({
-        workspace: "/work/repo",
-        readOnly: false,
-        codexHome: "/codex",
-        userHome: "/home/user"
-    });
+    const writable = filesystemMcpServer({ workspace: "/work/repo", readOnly: false, codexHome: "/codex", userHome: "/home/user" });
     assert.equal(writable.command, process.execPath);
     assert.deepEqual(writable.args, [LAUNCHER, "filesystem"]);
     assert.equal(writable.env.AUTODEV_MCP_WORKSPACE, "/work/repo");
@@ -28,10 +23,7 @@ test("a bridge's filesystem server runs the typed launcher, scoped to the turn",
     assert.equal(writable.env.HOME, "/home/user");
     assert.equal(writable.env.AUTODEV_MCP_READ_ONLY, undefined);
 
-    const readOnly = filesystemMcpServer({
-        workspace: "/work/repo",
-        readOnly: true
-    });
+    const readOnly = filesystemMcpServer({ workspace: "/work/repo", readOnly: true });
     assert.equal(readOnly.env.AUTODEV_MCP_READ_ONLY, "1");
 });
 
@@ -44,12 +36,16 @@ test("a Runtime generation reads provider directories from its bundled policy", 
     const runtimeSource = path.join(root.path, "release");
     const home = realpathSync(root.path);
     const plans = path.join(home, ".claude", "plans");
+    const attachments = path.join(home, ".codex", "attachments");
     const gatewayLogs = path.join(home, ".codex", "mcp-gateway", "logs");
     const alternateCodexHome = path.join(home, "codex-home");
+    const alternateAttachments = path.join(alternateCodexHome, "attachments");
     const alternateGatewayLogs = path.join(alternateCodexHome, "mcp-gateway", "logs");
     mkdirSync(path.join(runtimeSource, ".rulesync"), { recursive: true });
     mkdirSync(plans, { recursive: true });
+    mkdirSync(attachments, { recursive: true });
     mkdirSync(gatewayLogs, { recursive: true });
+    mkdirSync(alternateAttachments, { recursive: true });
     mkdirSync(alternateGatewayLogs, { recursive: true });
     mkdirSync(path.join(home, ".agy"));
     symlinkSync(plans, path.join(home, ".agy", "skills"));
@@ -57,12 +53,22 @@ test("a Runtime generation reads provider directories from its bundled policy", 
         path.join(runtimeSource, ".rulesync", "permissions.jsonc"),
         JSON.stringify({
             "autodev-filesystem": {
-                localReadOnlyDirectories: ["~/.claude/plans", "~/.agy/skills", "~/.minimax/plans", "~/.codex/mcp-gateway/logs"]
+                localReadOnlyDirectories: [
+                    "~/.claude/plans",
+                    "~/.agy/skills",
+                    "~/.minimax/plans",
+                    "~/.codex/attachments",
+                    "~/.codex/mcp-gateway/logs"
+                ]
             }
         })
     );
-    assert.deepEqual(localFilesystemReadOnlyDirectories(runtimeSource, home), [plans, gatewayLogs]);
-    assert.deepEqual(localFilesystemReadOnlyDirectories(runtimeSource, home, alternateCodexHome), [plans, alternateGatewayLogs]);
+    assert.deepEqual(localFilesystemReadOnlyDirectories(runtimeSource, home), [plans, attachments, gatewayLogs]);
+    assert.deepEqual(localFilesystemReadOnlyDirectories(runtimeSource, home, alternateCodexHome), [
+        plans,
+        alternateAttachments,
+        alternateGatewayLogs
+    ]);
 });
 
 test(
@@ -75,10 +81,13 @@ test(
         const workspace = path.join(physicalRoot, "work");
         const home = path.join(physicalRoot, "home");
         const plans = path.join(home, ".claude", "plans");
-        const gateway = path.join(home, ".codex", "mcp-gateway");
+        const codexHome = path.join(home, ".codex");
+        const attachments = path.join(codexHome, "attachments");
+        const gateway = path.join(codexHome, "mcp-gateway");
         const gatewayLogs = path.join(gateway, "logs");
         mkdirSync(workspace);
         mkdirSync(plans, { recursive: true });
+        mkdirSync(attachments, { recursive: true });
         mkdirSync(gatewayLogs, { recursive: true });
         const allowed = path.join(plans, "plan.md");
         const denied = path.join(home, ".claude", "credentials.json");
@@ -86,18 +95,21 @@ test(
         const gatewayLog = path.join(gatewayLogs, "stderr.log");
         const gatewayKey = path.join(gateway, "supergateway.key");
         const gatewayLink = path.join(gatewayLogs, "redirect.log");
+        const attachment = path.join(attachments, "pasted-text.txt");
+        const codexAuth = path.join(codexHome, "auth.json");
+        const attachmentLink = path.join(attachments, "redirect.txt");
         writeFileSync(allowed, "fixture plan");
         writeFileSync(denied, "fixture credentials");
         writeFileSync(gatewayLog, "fixture gateway stderr");
         writeFileSync(gatewayKey, "fixture gateway key");
+        writeFileSync(attachment, "fixture user attachment");
+        writeFileSync(codexAuth, "fixture Codex auth");
         symlinkSync(denied, link);
         symlinkSync(gatewayKey, gatewayLink);
+        symlinkSync(codexAuth, attachmentLink);
 
         for (const surface of ["local", "external"] as const) {
-            const backend = externalMcpBackend("filesystem", repository, workspace, process.execPath, home, undefined, {
-                surface,
-                skillRoots: []
-            });
+            const backend = externalMcpBackend("filesystem", repository, workspace, process.execPath, home, undefined, { surface, skillRoots: [] });
             const client = new Client({ name: "filesystem-policy-test", version: "1.0.0" });
             const transport = new StdioClientTransport(backend);
             try {
@@ -126,6 +138,28 @@ test(
                         "the local filesystem surface reads the gateway log content"
                     );
                 }
+                const attachmentRead = await client.callTool({ name: "read_text_file", arguments: { path: attachment } });
+                assert.equal(attachmentRead.isError === true, surface === "external", JSON.stringify(attachmentRead));
+                if (surface === "local") {
+                    const content = Array.isArray(attachmentRead.content) ? attachmentRead.content : [];
+                    assert.ok(
+                        content.some(
+                            (item: unknown) =>
+                                typeof item === "object" &&
+                                item !== null &&
+                                "type" in item &&
+                                item.type === "text" &&
+                                "text" in item &&
+                                typeof item.text === "string" &&
+                                item.text.includes("fixture user attachment")
+                        ),
+                        "the local filesystem surface reads user-provided attachments"
+                    );
+                }
+                const outsideCodex = await client.callTool({ name: "read_text_file", arguments: { path: codexAuth } });
+                assert.equal(outsideCodex.isError, true);
+                const redirectedAttachment = await client.callTool({ name: "read_text_file", arguments: { path: attachmentLink } });
+                assert.equal(redirectedAttachment.isError, true);
                 const outsideGateway = await client.callTool({ name: "read_text_file", arguments: { path: gatewayKey } });
                 assert.equal(outsideGateway.isError, true);
                 const gatewayRedirected = await client.callTool({ name: "read_text_file", arguments: { path: gatewayLink } });
@@ -134,6 +168,8 @@ test(
                 assert.equal(write.isError, true);
                 const writeLog = await client.callTool({ name: "write_file", arguments: { path: gatewayLog, content: "changed" } });
                 assert.equal(writeLog.isError, true);
+                const writeAttachment = await client.callTool({ name: "write_file", arguments: { path: attachment, content: "changed" } });
+                assert.equal(writeAttachment.isError, true);
             } finally {
                 await client.close();
             }
@@ -168,7 +204,7 @@ test("skill roots outside the workspace are read-only directories; ones inside i
     }
 });
 
-test("the gateway logs directory is a read-only MCP root without exposing its private parent", () => {
+test("Codex attachments and gateway logs are separate read-only MCP roots", () => {
     const temporary = mkdtempSync(path.join(tmpdir(), "fs-gateway-logs-"));
     const root = realpathSync(temporary);
     const savedHome = process.env.HOME;
@@ -178,14 +214,17 @@ test("the gateway logs directory is a read-only MCP root without exposing its pr
         const codexHome = path.join(root, "codex-home");
         const gateway = path.join(codexHome, "mcp-gateway");
         const logs = path.join(gateway, "logs");
+        const attachments = path.join(codexHome, "attachments");
         mkdirSync(home, { recursive: true });
         mkdirSync(workspace, { recursive: true });
         mkdirSync(logs, { recursive: true });
+        mkdirSync(attachments, { recursive: true });
         process.env.HOME = home;
 
         const arguments_ = filesystemDirectoryArguments(workspace, workspace, home, codexHome);
         const readOnly = arguments_.flatMap((argument, index) => (arguments_[index - 1] === "--read-only-dir" ? [argument] : []));
         assert.ok(readOnly.includes(logs));
+        assert.ok(readOnly.includes(attachments));
         assert.ok(!readOnly.includes(gateway));
         assert.ok(!readOnly.includes(path.join(home, ".codex")));
         assert.ok(!readOnly.includes(path.join(root, "codex-home")));

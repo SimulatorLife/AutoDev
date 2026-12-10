@@ -150,8 +150,8 @@ import {
     chatgptTunnelStatus,
     commandCatalogueHomes,
     dependencyEnvironment,
-    doesInstalledSkillMatch,
     ensureMcpGateway,
+    installedSkillMatch,
     isMcpGatewayReady,
     materializeCurrentMcpConfig,
     MCP_GATEWAY_LABEL,
@@ -870,11 +870,12 @@ function providerRoleConvergence(provider: string, role: ProviderRole): Reconcil
             desiredGeneration,
             observedGeneration,
             lastApplyAt: latest?.timestamp ?? null,
-            lastObservationAt: latest?.timestamp ?? null,
+            // The router serves this role's admission live, so it is observed now.
+            lastObservationAt: new Date().toISOString(),
             lastError: boundReconciliationError(latest?.reason ?? null)
         },
         history: historyForResource(resource),
-        hasObservation: latest !== null
+        hasObservation: true
     }).status;
 }
 
@@ -942,31 +943,25 @@ The reconciliation view for one provider.
 A provider's routing configuration is Runtime-owned: the router consults the
 live routing policy for every request, so there is no separate projection to
 refresh and nothing to restart between an apply and its effect. The desired
-generation is therefore the provider's configured routing state, and the
-observed generation is that same state read back from the policy the router
-serves.
-
-The two cannot drift apart on their own, so what the view really reports is
-*whether an apply has been observed*: a provider nobody has written through
-the Control API stays `not-observed`, and a provider whose last write failed
-reports that error. Both generations are still reported, because "what the
-operator asked for" and "what the runtime has observed" are two separate
-statements and the panel shows both.
+generation is the provider's configured routing state, and the observed
+generation is the state the router is serving, read now -- so the view is
+observed on every read, whether or not anything was ever written through the
+Control API. The last apply is the last Control API write, when there was
+one, and a provider whose last write failed reports that error.
 */
 function providerReconciliationView(provider: string): ReconciliationView {
     const desiredGeneration = providerConfigGeneration(provider);
     const latest = latestAuditEvidence(providerAuditEnvelopes(provider));
-    const isObserved = latest !== null;
     return buildReconciliationView({
         evidence: {
             desiredGeneration,
-            observedGeneration: isObserved ? desiredGeneration : null,
+            observedGeneration: desiredGeneration,
             lastApplyAt: latest?.timestamp ?? null,
-            lastObservationAt: latest?.timestamp ?? null,
+            lastObservationAt: new Date().toISOString(),
             lastError: boundReconciliationError(latest?.reason ?? null)
         },
         history: historyForProvider(provider),
-        hasObservation: isObserved
+        hasObservation: true
     });
 }
 
@@ -3444,26 +3439,26 @@ function skillReconciliationView(arguments_: {
     const resource = `${CONTROL_API_PATHS.skills}/${arguments_.name}/content`;
     const desiredGeneration = promptGeneration(arguments_.desiredRevision);
     const latest = findLatestAuditFor(resource);
-    const installed = doesInstalledSkillMatch({
+    const installed = installedSkillMatch({
         repositoryRoot: arguments_.repositoryRoot,
         home: arguments_.home,
         name: arguments_.name
     });
-    const observedGeneration = installed ? desiredGeneration : null;
+    const observedGeneration = installed === null ? null : desiredGeneration;
     const evidence: ReconciliationEvidence = {
         desiredGeneration,
         observedGeneration,
-        lastApplyAt: latest?.timestamp ?? null,
-        // The observation is the link, and the link is read now, so the time of
-        // the observation is the time of this read rather than the time of an
-        // apply that refreshed a copy.
+        // The install's write is the apply that reached the runtime.
+        lastApplyAt: installed?.writtenAt ?? latest?.timestamp ?? null,
+        // The observation is the install, read now, so the time of the
+        // observation is the time of this read.
         lastObservationAt: observedGeneration === null ? null : new Date().toISOString(),
         lastError: boundReconciliationError(latest?.reason ?? null)
     };
     return buildReconciliationView({
         evidence,
         history: historyForResource(resource),
-        hasObservation: installed,
+        hasObservation: installed !== null,
         restartRequired: false
     });
 }
@@ -6789,8 +6784,7 @@ export async function didHandleControlApiRequest(
     if (!actor) return true;
     if (pathname === CONTROL_API_OPERATIONS_PATH || pathname.startsWith(CONTROL_API_OPERATIONS_PATH + "/")) {
         const repositoryRoot = options.repositoryRoot ?? DEFAULT_REPO_ROOT;
-        const coordinatorSession =
-            "control-api-" + createHash("sha256").update(actor.actor).digest("hex").slice(0, 32);
+        const coordinatorSession = `control-api-${createHash("sha256").update(actor.actor).digest("hex").slice(0, 32)}`;
         const environment: NodeJS.ProcessEnv = {
             ...process.env,
             AUTODEV_AGENT_ROLE: "orchestrator",

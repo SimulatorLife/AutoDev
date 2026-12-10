@@ -58,7 +58,7 @@ function totalOf(spans: readonly UsageSessionSpanSummary[], read: (span: UsageSe
 /**
 The totals a set of spans carries.
 */
-function spanTotals(spans: readonly UsageSessionSpanSummary[]): {
+export function spanTotals(spans: readonly UsageSessionSpanSummary[]): {
     readonly inputTokens: number | null;
     readonly outputTokens: number | null;
     readonly cacheReadInputTokens: number | null;

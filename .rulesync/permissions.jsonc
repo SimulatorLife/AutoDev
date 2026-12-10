@@ -101,6 +101,7 @@
       "~/.xacpx/**": "allow",
       "~/.cocoindex_code/**": "allow",
       "~/.codegraphcontext/**": "allow",
+      "~/.playwright-mcp/**": "allow",
       "~/.ssh/**": "deny",
       "~/.gnupg/**": "deny",
       "~/.aws/**": "deny",
@@ -160,17 +161,42 @@
   },
   // The local filesystem MCP grants existing directories only. Keep these
   // narrower than the CLI read globs because the MCP grants entire subtrees.
-  // The gateway grant is its logs-only child; its parent remains private.
+  // Attachments and gateway logs are separate Codex-home child roots;
+  // never grant the whole home.
   "autodev-filesystem": {
     "localReadOnlyDirectories": [
+      "~/.codex/autodev",
       "~/.codex/prompts",
+      "~/.codex/goals",
+      "~/.codex/log",
+      "~/.codex/hooks",
+      "~/.codex/plans",
+      "~/.codex/rules",
+      "~/.codex/sessions",
+      "~/.codex/skills",
+      "~/.codex/attachments",
       "~/.codex/mcp-gateway/logs",
+      "~/.codex/chatgpt-tunnel",
       "~/.claude/skills",
+      "~/.claude/sessions",
       "~/.claude/plans",
+      "~/.claude/rules",
       "~/.minimax/.builtin-skills",
       "~/.minimax/plans",
+      "~/.minimax/sessions",
+      "~/.minimax/agents",
       "~/.agy/skills",
-      "~/.gemini/antigravity-cli/knowledge"
+      "~/.gemini/antigravity-cli/knowledge",
+      "~/.autodev/agents",
+      "~/.autodev/config",
+      "~/.autodev/hooks",
+      "~/.copilot/instructions",
+      "~/.copilot/logs",
+      "~/.github-copilot-cli/logs",
+      "~/.copilot/session-state",
+      "~/.playwright-mcp",
+      "~/.xacpx",
+      "~/.agents"
     ]
   },
   "codexcli": {

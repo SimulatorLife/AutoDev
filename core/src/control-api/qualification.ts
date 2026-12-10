@@ -167,6 +167,7 @@ evidence. `unsupported` only wins when nothing else did, because a host that
 supports none of the checked capabilities has not failed at them.
 */
 export function qualificationVerdict(statuses: readonly QualificationStatus[]): QualificationStatus {
+    if (statuses.length === 0) return "untested";
     if (statuses.includes("failed")) return "failed";
     if (statuses.includes("blocked")) return "blocked";
     if (statuses.includes("untested")) return "untested";

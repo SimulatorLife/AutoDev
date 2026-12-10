@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { Readable } from "node:stream";
+import { Readable, Writable } from "node:stream";
 
 /**
 The slice of `ServerResponse` a route actually touches, captured so a test can
@@ -12,19 +12,16 @@ export interface RecordedResponse extends ServerResponse {
 }
 
 /**
-A minimal writable stand-in for `ServerResponse`. Only the four members the
-JSON sender uses are implemented; anything else a route starts calling shows
-up here as a missing method, which is the point — a silent no-op would let a
-broken route pass.
+A writable stand-in for `ServerResponse` that records response bytes and
+headers while retaining Node stream behavior for gateway streaming tests.
 */
-class ResponseRecorder {
+class ResponseRecorder extends Writable {
     private readonly chunks: Buffer[] = [];
 
     statusCode = 0;
     headers: Record<string, string | number> = {};
     body = "";
     headersSent = false;
-    writableEnded = false;
 
     setHeader(name: string, value: string | number): this {
         this.headers[name.toLowerCase()] = value;
@@ -38,18 +35,10 @@ class ResponseRecorder {
         return this;
     }
 
-    write(chunk: string | Buffer): boolean {
-        this.chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-        return true;
-    }
-
-    end(chunk?: string | Buffer): this {
-        if (chunk) {
-            this.chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-        }
+    override _write(chunk: Buffer, _encoding: BufferEncoding, callback: (error?: Error | null) => void): void {
+        this.chunks.push(Buffer.from(chunk));
         this.body = Buffer.concat(this.chunks).toString("utf8");
-        this.writableEnded = true;
-        return this;
+        callback();
     }
 }
 

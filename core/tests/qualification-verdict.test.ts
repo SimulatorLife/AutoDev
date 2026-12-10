@@ -26,7 +26,7 @@ test("untested outranks unsupported, and unsupported outranks a pass", () => {
     assert.equal(qualificationVerdict(["passed", "unsupported"]), "unsupported");
 });
 
-test("a run that produced no failing verdict passes, including an empty one", () => {
+test("only observed passes qualify; an empty run is untested", () => {
     assert.equal(qualificationVerdict(["passed", "passed"]), "passed");
-    assert.equal(qualificationVerdict([]), "passed");
+    assert.equal(qualificationVerdict([]), "untested");
 });

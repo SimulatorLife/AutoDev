@@ -130,11 +130,12 @@ test("the providers read carries each provider's own reconciliation view", async
         assert.ok(providers.length > 0);
         for (const provider of providers) {
             const status = provider.reconciliation.status;
-            // Nobody has written to this provider yet, so the runtime has observed
-            // nothing: the verdict is "not observed" rather than a synthesized
-            // convergence.
-            assert.equal(status.convergence, "not-observed");
-            assert.equal(status.observedGeneration, null);
+            // Nobody has written to this provider, but the router serves its routing
+            // policy live, so the configuration it serves is observed on this read.
+            // There is no apply to date.
+            assert.equal(status.convergence, "converged");
+            assert.equal(status.observedGeneration, status.desiredGeneration);
+            assert.equal(typeof status.lastObservationAt, "string");
             assert.equal(status.lastApplyAt, null);
             // The desired generation is the identity of the provider's configured
             // routing state, so it is present even before anything is applied.
@@ -155,10 +156,10 @@ test("a refused provider write is recorded but is not an apply", async () => {
 
         const provider = await readProvider(h.call);
         const status = provider.reconciliation.status;
-        // A refusal changed nothing, so it is not evidence that the provider's
-        // configuration has been applied.
-        assert.equal(status.convergence, "not-observed");
-        assert.equal(status.observedGeneration, null);
+        // A refusal changed nothing and applied nothing; the configuration the
+        // router serves is still observed live.
+        assert.equal(status.lastApplyAt, null);
+        assert.equal(status.observedGeneration, status.desiredGeneration);
         // The refusal is still the operator's most recent operation.
         assert.equal(provider.reconciliation.history.length, 1);
         assert.equal(provider.reconciliation.history[0]?.outcome, "denied");

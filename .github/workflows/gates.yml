@@ -136,6 +136,16 @@ jobs:
       - name: Install AutoDev dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Test Incur operation parity on Linux
+        working-directory: runtime
+        run: >-
+          node
+          --import ./tests/support/isolate-autodev-state.ts
+          --test
+          tests/autodev-mcp.test.ts
+          tests/autodev-operations-cli.test.ts
+          tests/control-api-operations.test.ts
+
       - name: Test the container sandbox
         working-directory: runtime
         run: >-
