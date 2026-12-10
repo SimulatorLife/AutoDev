@@ -6,9 +6,13 @@ Define each first-party runtime operation once with Incur and Zod, then derive C
 
 ## Current baseline
 
-The current runtime/src/operations/autodev.ts defines seven Incur operations. A read-only source audit found that the wider Runtime still has roughly 45 CLI leaf operations, around 60 Control API route shapes, and at least 37 first-party MCP registrations outside that registry. Session diagnostics, recent sessions, fleet scan, and hook-denial behavior now execute through the canonical Incur handlers and an in-process diagnostics reader; their former dedicated Control API routes were removed. The Console uses generated OpenAPI types for these diagnostics reads, and CI checks that the generated type file is current. The authenticated gateway still needs qualification against canonical method and authorization policy, and long-lived Incur lifecycle state remains to be verified.
+The current Runtime registry in `runtime/src/operations/autodev.ts` contains 11 first-party Incur operations: provider listing and routing updates; session diagnostics, recent-session listing, fleet scan, hook denials, and session-investigation comparison; plus recovery diagnostics, delegated-task lookup, verified ChatGPT conversation lookup, and change attribution. This is the initial migration slice, not the full first-party inventory.
 
-These counts are discovery estimates; the operation inventory tests must become authoritative before cutover.
+Diagnostics now execute through those canonical handlers and the in-process Runtime readers. The former dedicated `/control/diagnostics/*` handlers and standalone diagnostics CLI parser/dispatcher are retired without aliases. The Console's generated `operations-openapi.ts` is derived from Incur's OpenAPI output and supplies typed operation methods and inputs.
+
+The authenticated Control API remains the HTTP gateway. It derives accepted methods from generated OpenAPI and viewer/operator mutation policy from the operation's MCP annotations, after the gateway authenticates the actor. It forwards streamed responses and connects request abort or client disconnect to Incur's cancellation signal. Incur's generic failure response does not carry AutoDev's established temporary-unavailability status, so the adapter maps the two retained lookup-store-unavailable codes to HTTP 503 while preserving their canonical error bodies.
+
+An earlier broad source audit estimated roughly 45 CLI leaf operations, around 60 Control API route shapes, and at least 37 first-party MCP registrations beyond this registry. Treat those as discovery estimates and refresh them as waves migrate. Inventory and focused parity coverage now exercise the initial 11-operation catalog; portable diagnostics/gateway tests run on the new Windows CI lane. Full transport and lifecycle qualification across supported operating systems and real gateway integrations remains open.
 
 ## Decisions and guardrails
 
@@ -20,13 +24,14 @@ These counts are discovery estimates; the operation inventory tests must become 
 
 ## Migration waves
 
-- [ ] **Gateway qualification:** derive method and read/write policy from the Incur definition; reject mismatched HTTP verbs; preserve status/error envelopes, authenticated actor identity, cancellation and response streaming; make long-lived Incur state and workspace scope valid across requests.
-- [ ] **Generated Console client:** consume generated OpenAPI types through openapi-fetch, retain the shared Control API credential, deadline, retry and cancellation policy, and enforce generated-file freshness in CI.
-- [ ] **Diagnostics:** move diagnostic behavior behind the canonical Incur handlers instead of loopback Control API reads; migrate Console callers; remove duplicate diagnostics routes/parsers and their schemas.
-- [ ] **Stateful Control API families:** migrate provider/router, agent, workspace, configuration, goal/conversation, MCP catalog and qualification operations with their existing authorization and reconciliation semantics.
-- [ ] **Playtesting and first-party MCP:** move first-party playtesting/workspace-control operations into the registry while retaining third-party MCP implementations and specialized admission/lease boundaries.
-- [ ] **CLI cleanup and inventory:** replace superseded first-party dispatchers with Incur commands, remove duplicate route/tool registrations, and classify truly local-only commands explicitly.
-- [ ] **Parity and platform gates:** compare operation inventory, input/output schemas, defaults, validation and handler effects across CLI/MCP/HTTP; run generated-spec checks and relevant integration qualification on every supported CI platform.
+- [x] **Initial operations and diagnostics retirement:** define the 11 current operations once in Incur/Zod; remove the diagnostics route handlers and standalone diagnostics parser/dispatcher; move Console reads onto the generated operation paths.
+- [x] **Authenticated HTTP adapter:** derive allowed methods from Incur's OpenAPI and viewer/operator mutation policy from canonical MCP annotations; reject unsupported verbs; preserve gateway authentication, audit, status bodies, streaming and request cancellation.
+- [x] **Generated Console input contract:** generate `operations-openapi.ts` from Incur's OpenAPI and use its method, path and input types in the Console client.
+- [x] **Initial parity coverage:** check CLI/MCP/HTTP inventory equality and focused operation execution/invalid-input parity, including the migrated diagnostics operations.
+- [ ] **Broader CLI migration:** migrate remaining first-party CLI leaves, remove their duplicate dispatchers, and classify genuinely local-only commands.
+- [ ] **Control API and MCP migration:** move the remaining stateful provider/router, agent, workspace, configuration, goal/conversation, MCP catalog, qualification, playtesting and first-party MCP operations while preserving reconciliation, authorization, admission and lease boundaries. The existing third-party XACPX implementation remains native.
+- [ ] **Full inventory and parity:** refresh the broad source audit, then require one-definition inventory, schema, defaults, validation and handler parity across every remaining first-party operation; keep generated OpenAPI/type freshness in CI.
+- [ ] **Platform and transport qualification:** qualify Runtime/gateway lifecycle, authenticated ingress, streaming, cancellation, workspaces and execution semantics across supported operating systems, architectures and real integration paths. Windows currently runs the portable diagnostics/gateway tests; that lane is not full platform qualification.
 
 ## Acceptance
 

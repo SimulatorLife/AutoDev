@@ -26,7 +26,7 @@ diff --git a/src/Openapi.ts b/src/Openapi.ts
 diff --git a/dist/Cli.js b/dist/Cli.js
 --- a/dist/Cli.js
 +++ b/dist/Cli.js
-@@ -1778,6 +1778,13 @@
+@@ -1778,6 +1778,14 @@
 -    let inputOptions = {};
 -    if (req.method === 'GET')
 -        for (const [key, value] of url.searchParams)

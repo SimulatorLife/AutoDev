@@ -1838,12 +1838,17 @@ export async function fetchChangeAttribution(
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
 ): Promise<ControlApiResult<SessionChangeAttributionReport>> {
+    const { workspace, role, provider, model, ...scalarQuery } = query;
+    const workspaceFilter = filterParameter(workspace);
+    const roleFilter = filterParameter(role);
+    const providerFilter = filterParameter(provider);
+    const modelFilter = filterParameter(model);
     const operationQuery: GeneratedChangeAttributionQuery = {
-        ...query,
-        workspace: filterParameter(query.workspace),
-        role: filterParameter(query.role),
-        provider: filterParameter(query.provider),
-        model: filterParameter(query.model)
+        ...scalarQuery,
+        ...(workspaceFilter !== undefined && { workspace: workspaceFilter }),
+        ...(roleFilter !== undefined && { role: roleFilter }),
+        ...(providerFilter !== undefined && { provider: providerFilter }),
+        ...(modelFilter !== undefined && { model: modelFilter })
     };
     const result = await fetchIncurOperation(
         (client, signal) => client.GET("/get-change-attribution", { params: { query: operationQuery }, signal }),

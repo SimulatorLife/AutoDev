@@ -171,6 +171,15 @@ function httpOperationPolicy(
     };
 }
 
+function allowedHttpMethods(catalog: CanonicalOperationCatalog, routePath: string): string[] {
+    const template = matchingOpenApiPath(routePath, catalog.paths);
+    if (!template) return [];
+    const methodNames = new Set(["delete", "get", "head", "options", "patch", "post", "put", "trace"]);
+    return Object.keys(catalog.paths[template] ?? {})
+        .filter((method) => methodNames.has(method))
+        .map((method) => method.toUpperCase());
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -271,6 +280,13 @@ export async function didHandleAutoDevelopmentOperationsRequest(
         ? mcpOperationPolicy(catalog, method, body)
         : httpOperationPolicy(catalog, routePath, method, pathname);
     const { mutation, operation } = policy;
+
+    if ((isMcpRoute && method !== "POST") || (!isMcpRoute && policy.knownPath && !policy.supportedMethod)) {
+        const allowed = isMcpRoute ? "POST" : allowedHttpMethods(catalog, routePath).join(", ");
+        if (allowed) response.setHeader("allow", allowed);
+        sendOperationError(response, 405, "autodev_control_api_method_not_allowed", "The request method is not supported for this operation.");
+        return true;
+    }
 
     if (mutation && actor.role !== "operator") {
         options.audit?.({ actor, operation, outcome: "denied" });

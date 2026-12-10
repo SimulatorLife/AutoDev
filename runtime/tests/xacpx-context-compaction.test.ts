@@ -32,10 +32,12 @@ import { RoutingPolicy } from "../src/router/routing.ts";
 import { ROUTING_POLICY } from "../src/router/routing-state.ts";
 import { getFinishedSpans, resetTelemetryExporter, setTelemetryExporter } from "../src/router/telemetry.ts";
 import { AcpCompactionCollector, type AcpCompactionUpdate } from "../src/xacpx/compaction.ts";
+import { workspaceTelemetryKey } from "../src/telemetry/workspace-identity.ts";
 import { XACPX_TURN_OBSERVATION } from "../src/xacpx/http.ts";
 import { XacpxSessionManager } from "../src/xacpx/manager.ts";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
+const UNAVAILABLE_WORKSPACE_CATALOG = { status: "unavailable" as const, workspaces: [], revision: null };
 
 /**
 A routing policy that knows which models the scripted providers offer, so the
@@ -262,7 +264,10 @@ test("the compaction the agent reported reaches the telemetry as a compaction of
     assert.equal(compaction.attributes["autodev.compaction.status"], "completed");
     assert.equal(compaction.attributes["autodev.compaction.id"], "cmp-turn-1");
     assert.equal(compaction.attributes["autodev.agent.role"], "worker");
-    assert.equal(compaction.attributes["autodev.workspace"], path.basename(REPO_ROOT));
+    assert.equal(
+        compaction.attributes["autodev.workspace"],
+        workspaceTelemetryKey(REPO_ROOT, { workspaceCatalog: UNAVAILABLE_WORKSPACE_CATALOG })
+    );
     assert.equal(compaction.attributes["autodev.session.id"], "child-worker-compaction-turn");
     assert.equal(compaction.attributes["autodev.compaction.summary_chars"], "the earlier conversation".length);
 

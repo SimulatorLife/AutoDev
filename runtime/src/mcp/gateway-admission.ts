@@ -16,10 +16,11 @@ import { lstatSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
-import { ConfigRepository, loadEffectiveConsumerConfig, readRepositoryWorkspaceId } from "@simulatorlife/autodev-data";
+import { ConfigRepository, loadEffectiveConsumerConfig } from "@simulatorlife/autodev-data";
 import { isPathWithin } from "@simulatorlife/autodev-data/files";
 
 import { autodevHome } from "../shared/autodev-home.ts";
+import { resolveAutoDevWorkspaceId, workspaceTelemetryKey } from "../telemetry/workspace-identity.ts";
 import { taskGoalAttribution } from "../shared/execution-context.ts";
 import { roleContract } from "../shared/execution-contract.ts";
 import { localAdmissionPaths, mcpGatewayDirectory, readLocalAdmission, readLocalAdmissionKey } from "../shared/local-admission.ts";
@@ -173,6 +174,16 @@ export function createGatewayAdmission(context: GatewayAdmissionContext): Gatewa
     // Resolve once, not on each lazy provision. An installer can repoint
     // the installed src symlink while this gateway is still serving traffic.
     const runtimeSource = realpathSync(context.runtimeSource);
+    const consumerEnvironment = {
+        ...process.env,
+        HOME: context.home,
+        CODEX_HOME: context.codexHome
+    };
+    const workspaceIdentityOptions = {
+        repositoryRoot: context.repositoryRoot,
+        environment: consumerEnvironment,
+        home: context.home
+    };
     const selection = {
         codexHome: context.codexHome,
         home: context.home,
@@ -238,6 +249,7 @@ export function createGatewayAdmission(context: GatewayAdmissionContext): Gatewa
     return {
         secret: admission.secret,
         catalogueWorkspace: context.catalogueWorkspace,
+        workspaceKey: (workspace: string) => workspaceTelemetryKey(workspace, workspaceIdentityOptions),
         resolveExternal,
         resolveDelegatedGoal,
         delegatedCommandWorkspaces(scope) {
@@ -308,42 +320,19 @@ export function createGatewayAdmission(context: GatewayAdmissionContext): Gatewa
                 context.codexHome,
                 { role, readOnly: isReadOnly, runtimeSource, surface }
             );
-            const consumerEnvironment = {
-                ...process.env,
-                HOME: context.home,
-                CODEX_HOME: context.codexHome
-            };
             const configRepository = new ConfigRepository(context.repositoryRoot, {
                 environment: consumerEnvironment,
                 home: context.home
             });
             const catalog = configRepository.readWorkspaceCatalog();
-            let resolvedWorkspaceId: string | null = null;
-            let commandProfile: string | null = null;
-            if (catalog.status === "valid") {
-                const registered = catalog.workspaces.find((entry) => {
-                    if (!entry.localPath) return false;
-                    try {
-                        return realpathSync(entry.localPath) === workspace;
-                    } catch {
-                        return path.resolve(entry.localPath) === workspace;
-                    }
-                });
-                if (registered) {
-                    resolvedWorkspaceId = registered.id;
-                    commandProfile = registered.commandProfile ?? null;
-                }
-            }
-            if (!resolvedWorkspaceId) {
-                const candidateRemoteId = readRepositoryWorkspaceId(workspace);
-                if (candidateRemoteId) {
-                    resolvedWorkspaceId = candidateRemoteId;
-                    if (catalog.status === "valid") {
-                        const registered = catalog.workspaces.find((entry) => entry.id === candidateRemoteId);
-                        if (registered?.commandProfile) commandProfile = registered.commandProfile;
-                    }
-                }
-            }
+            const resolvedWorkspaceId = resolveAutoDevWorkspaceId(workspace, {
+                ...workspaceIdentityOptions,
+                workspaceCatalog: catalog
+            });
+            let commandProfile =
+                catalog.status === "valid" && resolvedWorkspaceId
+                    ? (catalog.workspaces.find((entry) => entry.id === resolvedWorkspaceId)?.commandProfile ?? null)
+                    : null;
             if (!commandProfile) {
                 const consumer = loadEffectiveConsumerConfig({ environment: consumerEnvironment, home: context.home });
                 commandProfile = consumer.commandProfile;

@@ -104,6 +104,11 @@ test("catalogue discovery reuses the reviewed workspace, not the gateway secret 
     const reviewed = path.join(home, "reviewed");
     const adHoc = path.join(home, "ad-hoc");
     for (const directory of [codexHome, reviewed, adHoc]) mkdirSync(directory);
+    mkdirSync(path.join(adHoc, ".git"));
+    writeFileSync(
+        path.join(adHoc, ".git", "config"),
+        '[core]\n\trepositoryformatversion = 0\n\n[remote "origin"]\n\turl = https://github.com/acme/ad-hoc.git\n'
+    );
     ensureLocalAdmission(codexHome);
     const provisioned: string[] = [];
     const admission = createGatewayAdmission({
@@ -120,7 +125,10 @@ test("catalogue discovery reuses the reviewed workspace, not the gateway secret 
     });
     assert.equal(admission.catalogueWorkspace, reviewed);
     assert.equal(admission.provision("commands", "worker", reviewed).cwd, reviewed);
-    assert.equal(admission.provision("commands", "worker", adHoc).cwd, adHoc);
+    const adHocProvision = admission.provision("commands", "worker", adHoc);
+    assert.equal(adHocProvision.cwd, adHoc);
+    assert.equal(adHocProvision.env?.AUTODEV_MCP_WORKSPACE_ID, "acme/ad-hoc");
+    assert.equal(admission.workspaceKey(adHoc), "acme/ad-hoc");
     assert.deepEqual(provisioned, [reviewed, adHoc]);
 });
 
@@ -337,6 +345,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
                 admission: {
                     secret: SECRET,
                     catalogueWorkspace: base,
+                    workspaceKey: (workspace) => path.basename(workspace),
                     provision: (server, _role, workspace) => ({
                         server,
                         command: process.execPath,
@@ -491,6 +500,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
                 admission: {
                     secret: SECRET,
                     catalogueWorkspace: catalogue,
+                    workspaceKey: (workspace) => `acme/${path.basename(workspace)}`,
                     provision: (server, role, workspace, session) => {
                         provisioned.push(`${role}:${server}:${path.basename(workspace)}`);
                         return {
@@ -560,9 +570,9 @@ createInterface({ input: process.stdin }).on("line", (line) => {
             assert.equal(inAlpha.meta[SESSION_GRANT_META_KEY], undefined, "the grant never reaches the backend");
             assert.equal((await where(grantFor(beta))).cwd, beta);
             assert.equal((await where(grantFor(alpha))).cwd, alpha, "a workspace's backend is shared by its sessions");
-            // Each call's span names what its grant verified: the role, a bounded
-            // workspace label (never the path) and the session only when it is the
-            // Runtime's AutoDev session.
+            // Each call's span names the canonical workspace key resolved from
+            // the verified grant, and the session only when it is the Runtime's
+            // AutoDev session. The workspace path stays private to admission.
             await where(
                 issueSessionGrant(SECRET, {
                     workspace: beta,
@@ -581,25 +591,25 @@ createInterface({ input: process.stdin }).on("line", (line) => {
                 {
                     server: "fixture",
                     role: "worker",
-                    workspace: "alpha",
+                    workspace: "acme/alpha",
                     session: undefined
                 },
                 {
                     server: "fixture",
                     role: "worker",
-                    workspace: "beta",
+                    workspace: "acme/beta",
                     session: undefined
                 },
                 {
                     server: "fixture",
                     role: "worker",
-                    workspace: "alpha",
+                    workspace: "acme/alpha",
                     session: undefined
                 },
                 {
                     server: "fixture",
                     role: "worker",
-                    workspace: "beta",
+                    workspace: "acme/beta",
                     session: "runtime-session-1"
                 }
             ]);
@@ -663,6 +673,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
             admission: {
                 secret: SECRET,
                 catalogueWorkspace: workspace,
+                workspaceKey: (admittedWorkspace) => path.basename(admittedWorkspace),
                 provision: (server, role, admittedWorkspace, session) => {
                     provisioned.push(`${role}:${server}:${session ?? "none"}`);
                     return {
@@ -798,6 +809,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
                 admission: {
                     secret: SECRET,
                     catalogueWorkspace: base,
+                    workspaceKey: (workspace) => path.basename(workspace),
                     provision: (server, _role, workspace) => ({
                         server,
                         command: process.execPath,

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { Cli, z } from "incur";
+import { Cli, Openapi, z } from "incur";
 
 import {
     type AutoDevelopmentOperationAudit,
@@ -207,12 +207,12 @@ test("viewer MCP tool calls follow Incur readOnlyHint annotations", async () => 
     ]);
 });
 
-test("unsupported HTTP methods on generated routes reach Incur's method handling", async () => {
+test("unsupported HTTP methods on generated routes return their Incur-derived Allow method", async () => {
     const route = CONTROL_API_OPERATIONS_PATH + "/list-recent-sessions";
     const incoming = makeRequest("PATCH", route);
     const response = responseRecorder();
     const audit: AutoDevelopmentOperationAudit[] = [];
-    let received: Request | undefined;
+    let fetched = false;
 
     await didHandleAutoDevelopmentOperationsRequest(
         incoming,
@@ -221,19 +221,58 @@ test("unsupported HTTP methods on generated routes reach Incur's method handling
         { actor: "viewer", role: "viewer" },
         {
             cli: operationsCli,
-            fetch: async (request) => {
-                received = request;
+            fetch: async () => {
+                fetched = true;
                 return new Response(null, { status: 404 });
             },
             audit: (record) => audit.push(record)
         }
     );
 
-    assert.equal(received?.method, "PATCH");
-    assert.equal(response.statusCode, 404);
-    assert.deepEqual(audit, [], "an unsupported method is rejected by Incur instead of being classified as a mutation");
+    assert.equal(fetched, false, "unsupported methods are rejected at the gateway before an operation runs");
+    assert.equal(response.statusCode, 405);
+    assert.equal(response.headers.allow, "GET");
+    assert.deepEqual(audit, []);
 });
 
+test("Incur OpenAPI and HTTP handling use Zod input defaults and repeated query values", async () => {
+    const cli = Cli.create("query-contract").command("get-query", {
+        options: z
+            .object({
+                id: z.string(),
+                includeEfficiency: z.boolean().default(true),
+                tags: z.array(z.string()).optional()
+            })
+            .strict(),
+        run: ({ options }) => options
+    });
+    const operation = (Openapi.fromCli(cli).paths?.["/get-query"] as unknown as {
+        readonly get: {
+            readonly parameters: Array<{
+                readonly name: string;
+                readonly required?: boolean;
+                readonly schema?: { readonly type?: string; readonly default?: unknown };
+            }>;
+        };
+    }).get;
+    const parameters = new Map(operation.parameters.map((parameter) => [parameter.name, parameter]));
+
+    assert.equal(parameters.get("id")?.required, true);
+    assert.equal(parameters.get("includeEfficiency")?.required, undefined);
+    assert.equal(parameters.get("includeEfficiency")?.schema?.default, true);
+    assert.equal(parameters.get("tags")?.schema?.type, "array");
+
+    const response = await cli.fetch(new Request("http://127.0.0.1/get-query?id=session&tags=first&tags=second"));
+    assert.equal(response.status, 200);
+    assert.deepEqual((await response.json() as { data: unknown }).data, {
+        id: "session",
+        includeEfficiency: true,
+        tags: ["first", "second"]
+    });
+
+    const duplicateScalar = await cli.fetch(new Request("http://127.0.0.1/get-query?id=first&id=second"));
+    assert.equal(duplicateScalar.status, 400);
+});
 test("the Control API preserves temporary-unavailability HTTP statuses from canonical Incur errors", async () => {
     const route = CONTROL_API_OPERATIONS_PATH + "/list-recent-sessions";
     for (const code of ["autodev_task_lookup_unavailable", "autodev_chatgpt_lookup_store_unavailable"]) {

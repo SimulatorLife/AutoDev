@@ -523,20 +523,20 @@ export interface operations {
         parameters: {
             query: {
                 sessionId: string;
-                includeEfficiency: boolean;
-                includeFailures: boolean;
-                allFailures: boolean;
-                includeItems: boolean;
-                itemsLimit: number;
-                itemsOffset: number;
-                includeEvents: boolean;
-                eventsLimit: number;
-                eventsOffset: number;
-                changesLimit: number;
-                changesOffset: number;
+                includeEfficiency?: boolean | string;
+                includeFailures?: boolean | string;
+                allFailures?: boolean | string;
+                includeItems?: boolean | string;
+                itemsLimit?: number;
+                itemsOffset?: number;
+                includeEvents?: boolean | string;
+                eventsLimit?: number;
+                eventsOffset?: number;
+                changesLimit?: number;
+                changesOffset?: number;
                 threadId?: string;
                 taskScope?: string;
-                offline: boolean;
+                offline?: boolean | string;
             };
             header?: never;
             path?: never;
@@ -1250,8 +1250,8 @@ export interface operations {
     };
     getListRecentSessions: {
         parameters: {
-            query: {
-                limit: number;
+            query?: {
+                limit?: number;
             };
             header?: never;
             path?: never;
@@ -1350,8 +1350,8 @@ export interface operations {
     };
     getGetRecentSessionScan: {
         parameters: {
-            query: {
-                limit: number;
+            query?: {
+                limit?: number;
             };
             header?: never;
             path?: never;
@@ -1497,8 +1497,8 @@ export interface operations {
     };
     getListHookDenials: {
         parameters: {
-            query: {
-                sinceDays: number;
+            query?: {
+                sinceDays?: number;
             };
             header?: never;
             path?: never;
@@ -1610,8 +1610,8 @@ export interface operations {
     };
     getGetRecoveryDiagnostics: {
         parameters: {
-            query: {
-                dirtyOnly: boolean;
+            query?: {
+                dirtyOnly?: boolean | string;
             };
             header?: never;
             path?: never;
@@ -1917,18 +1917,18 @@ export interface operations {
     };
     getGetChangeAttribution: {
         parameters: {
-            query: {
+            query?: {
                 sessionId?: string;
                 taskId?: string;
                 goalId?: string;
-                workspace?: string[];
-                role?: string[];
-                provider?: string[];
-                model?: string[];
-                since: unknown;
-                until: unknown;
-                limit: number;
-                offset: number;
+                workspace?: string | string[];
+                role?: string | string[];
+                provider?: string | string[];
+                model?: string | string[];
+                since?: string;
+                until?: string;
+                limit?: number;
+                offset?: number;
             };
             header?: never;
             path?: never;
@@ -2215,7 +2215,7 @@ export interface operations {
     getGetChatgptConversationLookup: {
         parameters: {
             query: {
-                conversationId: unknown;
+                conversationId: string;
             };
             header?: never;
             path?: never;

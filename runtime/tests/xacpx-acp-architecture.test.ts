@@ -1019,14 +1019,14 @@ test("Codex ACP reports full error envelopes as failed turns, not quoted diagnos
     assert.doesNotThrow(() => verifyAcpTurnCompletion("claude", "end_turn", "Authentication required for the example."));
 });
 
-test("Codex ACP launch supplies the selected model and effort without inheriting global overrides", () => {
+test("Codex ACP disables native multi-agent tools and keeps XACPX available", () => {
     const spec = buildAcpProviderLaunchSpec({
         provider: "codex",
-        role: "explorer",
+        role: "orchestrator",
         model: "gpt-6-luna",
         reasoningEffort: "high",
         cwd: REPO_ROOT,
-        systemPrompt: "read only",
+        systemPrompt: "orchestrator",
         sessionId: "codex-allocation",
         env: {
             ...process.env,
@@ -1035,8 +1035,11 @@ test("Codex ACP launch supplies the selected model and effort without inheriting
     });
     assert.deepEqual(JSON.parse(spec.env.CODEX_CONFIG!), {
         model: "gpt-6-luna",
-        model_reasoning_effort: "high"
+        model_reasoning_effort: "high",
+        agents: { enabled: false },
+        features: { multi_agent_v2: false }
     });
+    assert.ok(spec.mcpServers.includes("xacpx"));
     assert.equal(spec.env.AUTODEV_MODEL, spec.model);
 });
 

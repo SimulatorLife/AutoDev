@@ -427,7 +427,10 @@ export function buildAcpProviderLaunchSpec(options: AcpProfileOptions): AcpProvi
                         model: options.model,
                         ...(options.reasoningEffort && {
                             model_reasoning_effort: options.reasoningEffort
-                        })
+                        }),
+                        // Keep native delegation disabled even if the model selects V2.
+                        agents: { enabled: false },
+                        features: { multi_agent_v2: false }
                     })
                 },
                 isolation: {
@@ -437,7 +440,7 @@ export function buildAcpProviderLaunchSpec(options: AcpProfileOptions): AcpProvi
                     nativeMcps: "runtime_permission_guard",
                     systemPromptInjection: "initial_turn",
                     gaps: [
-                        "codex-acp accepts no CLI tool/prompt isolation flags; AutoDev passes role-authorized MCP servers via ACP session/new and enforces role boundaries at ACP session/request_permission and initial turn"
+                        "codex-acp accepts no CLI tool/prompt isolation flags; CODEX_CONFIG disables native multi-agent tools with agents.enabled=false and features.multi_agent_v2=false, while AutoDev enforces remaining role boundaries at ACP session/request_permission and initial turn"
                     ]
                 }
             };

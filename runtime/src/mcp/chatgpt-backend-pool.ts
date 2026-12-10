@@ -766,6 +766,10 @@ export interface GatewayAdmission {
   */
     readonly catalogueWorkspace: string;
     /**
+  Resolve a verified execution path to its canonical workspace ID or bounded label.
+  */
+    workspaceKey(workspace: string): string | null;
+    /**
   Resolve and cryptographically verify an operator-authorized workspace grant
   for an external conversation digest and role. Returns null when unbound,
   revoked, expired, or forged.
@@ -4549,8 +4553,7 @@ function admitted(
                 correlation: {
                     server: spec.server,
                     role,
-                    // A bounded label, never the workspace path.
-                    workspace: path.basename(workspace) || "workspace",
+                    workspace: admission.workspaceKey(workspace),
                     sessionId: !isExternal && runtimeSession ? session : null,
                     ...(!isExternal && hostSkillReads === true && { hostObservesSkillReads: true })
                 },

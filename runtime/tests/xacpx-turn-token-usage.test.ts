@@ -18,7 +18,7 @@ tokens.
 */
 
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -98,11 +98,13 @@ async function withIsolatedAdmissionHome(run: () => Promise<void>): Promise<void
     }
 }
 
-async function attemptSpanOf(usage: unknown): Promise<{
+async function attemptSpanOf(usage: unknown, cwd: string = REPO_ROOT): Promise<{
     readonly input: unknown;
     readonly output: unknown;
     readonly cacheRead: unknown;
     readonly cacheWrite: unknown;
+    readonly workspace: unknown;
+    readonly logicalWorkspace: unknown;
 }> {
     resetTelemetryExporter();
     await withIsolatedAdmissionHome(async () => {
@@ -115,7 +117,7 @@ async function attemptSpanOf(usage: unknown): Promise<{
             await manager.executeTurn({
                 sessionId: "child-worker-token-usage",
                 role: "worker",
-                cwd: REPO_ROOT,
+                cwd,
                 systemPrompt: "Worker",
                 promptOrTask: "do the work"
             });
@@ -123,13 +125,18 @@ async function attemptSpanOf(usage: unknown): Promise<{
             await manager.closeAllSessions();
         }
     });
-    const attempt = getFinishedSpans().find((span) => span.name === "gen_ai.client_operation");
+    const spans = getFinishedSpans();
+    const attempt = spans.find((span) => span.name === "gen_ai.client_operation");
+    const logical = spans.find((span) => span.name === "autodev.routed_request");
     assert.ok(attempt, "the provider attempt span");
+    assert.ok(logical, "the logical request span");
     return {
         input: attempt.attributes["gen_ai.usage.input_tokens"],
         output: attempt.attributes["gen_ai.usage.output_tokens"],
         cacheRead: attempt.attributes["gen_ai.usage.cache_read.input_tokens"],
-        cacheWrite: attempt.attributes["gen_ai.usage.cache_creation.input_tokens"]
+        cacheWrite: attempt.attributes["gen_ai.usage.cache_creation.input_tokens"],
+        workspace: attempt.attributes["autodev.workspace"],
+        logicalWorkspace: logical.attributes["autodev.workspace"]
     };
 }
 
@@ -170,4 +177,24 @@ test("a turn whose agent reported no usage publishes no token counts", async () 
     assert.equal(published.output, undefined);
     assert.equal(published.cacheRead, undefined);
     assert.equal(published.cacheWrite, undefined);
+});
+
+test("XACPX request and attempt spans use the canonical repository identity", async () => {
+    const workspace = mkdtempSync(path.join(tmpdir(), "autodev-xacpx-workspace-"));
+    try {
+        mkdirSync(path.join(workspace, ".git"));
+        const cwd = path.join(workspace, "nested");
+        mkdirSync(cwd);
+        writeFileSync(
+            path.join(workspace, ".git", "config"),
+            '[core]\n\trepositoryformatversion = 0\n\n[remote "origin"]\n\turl = https://github.com/acme/xacpx-fixture.git\n'
+        );
+
+        const published = await attemptSpanOf(null, cwd);
+
+        assert.equal(published.workspace, "acme/xacpx-fixture");
+        assert.equal(published.logicalWorkspace, "acme/xacpx-fixture");
+    } finally {
+        rmSync(workspace, { recursive: true, force: true });
+    }
 });

@@ -96,12 +96,12 @@ type ApprovedMcpInventoryDiagnosticCode =
     | "live_inventory_failure";
 
 class ApprovedMcpInventoryError extends Error {
-    constructor(
-        readonly diagnosticCode: ApprovedMcpInventoryDiagnosticCode,
-        message: string
-    ) {
+    readonly diagnosticCode: ApprovedMcpInventoryDiagnosticCode;
+
+    constructor(diagnosticCode: ApprovedMcpInventoryDiagnosticCode, message: string) {
         super(message);
         this.name = "ApprovedMcpInventoryError";
+        this.diagnosticCode = diagnosticCode;
     }
 }
 
@@ -542,10 +542,10 @@ async function probeConfiguredSupergateway(
                     throw new Error("Supergateway failed to isolate Streamable HTTP session IDs");
                 }
 
-                const reportInventoryPhase = (step: string) => reportPhase(`external role ${label}: ${step}`);
+                reportPhase(`external role ${label}: tools/list and capability validation`);
                 await Promise.all([
-                    verifyApprovedMcpInventory(primary, expected, approvedWorkspacePrefix, reportInventoryPhase),
-                    verifyApprovedMcpInventory(secondary, expected, approvedWorkspacePrefix, reportInventoryPhase)
+                    verifyApprovedMcpInventory(primary, expected, approvedWorkspacePrefix),
+                    verifyApprovedMcpInventory(secondary, expected, approvedWorkspacePrefix)
                 ]);
             } finally {
                 await Promise.allSettled([primary.close(), secondary.close()]);
@@ -617,7 +617,22 @@ const SAFE_PREFLIGHT_ERROR_CODES = new Set([
     "ERR_UNSUPPORTED_ESM_URL_SCHEME"
 ]);
 
-const SAFE_PREFLIGHT_DIAGNOSTIC_CODES = new Set<ApprovedMcpInventoryDiagnosticCode>([
+const SAFE_PREFLIGHT_ERROR_NAMES = new Set([
+    "AbortError",
+    "AggregateError",
+    "ApprovedMcpInventoryError",
+    "Error",
+    "McpError",
+    "RangeError",
+    "ReferenceError",
+    "SyntaxError",
+    "TimeoutError",
+    "TypeError",
+    "URIError",
+    "ZodError"
+]);
+
+const SAFE_PREFLIGHT_DIAGNOSTIC_CODES = new Set<string>([
     "goal_input_schema_mismatch",
     "goal_output_schema_mismatch",
     "goal_ui_tool_metadata_mismatch",
@@ -680,7 +695,8 @@ const SAFE_PREFLIGHT_SOURCE_FILES = new Set([
     "consumer-config.ts",
     "external-project-policy.ts",
     "gateway-admission.ts",
-    "workspace-control.ts"
+    "workspace-control.ts",
+    "tool-discovery.ts"
 ]);
 
 function safePreflightSourceLocation(error: Error): string {
@@ -715,7 +731,7 @@ function safeZodIssueSummary(error: Error): string {
 }
 
 export function preflightFailureKind(error: unknown): string {
-    const name = error instanceof Error && /^[A-Za-z][A-Za-z0-9]*$/u.test(error.name) ? error.name : "UnknownError";
+    const name = error instanceof Error && SAFE_PREFLIGHT_ERROR_NAMES.has(error.name) ? error.name : "UnknownError";
     const source = error instanceof Error ? safePreflightSourceLocation(error) : "";
     if (name === "ZodError" && error instanceof Error) {
         const issues = safeZodIssueSummary(error);

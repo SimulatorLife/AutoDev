@@ -35,6 +35,7 @@ import {
     startAttemptSpan,
     startLogicalRequestSpan
 } from "../router/telemetry.ts";
+import { workspaceTelemetryKey } from "../telemetry/workspace-identity.ts";
 import { AcpPinLedgerPublisher, acpPinsFile } from "./pin-ledger.ts";
 
 const MAX_BODY_BYTES = 1_048_576;
@@ -156,6 +157,7 @@ async function handleSessionPromptRoute(
 interface OpenTurnSpans {
     readonly logical: Span;
     readonly attempt: Span;
+    readonly workspaceKey: string | null;
 }
 
 const openTurnSpans = new Map<string, OpenTurnSpans>();
@@ -174,10 +176,10 @@ nothing -- while the same model was published on the attempt. The served
 model stays a separate fact: it is what the provider reports back, and it is
 not inferred from the request.
 */
-function startTurnSpans(event: XacpxTurnEvent): void {
+function startTurnSpans(event: XacpxTurnEvent, workspaceKey: string | null): void {
     const context = {
         role: event.role,
-        workspace: { key: path.basename(event.cwd) },
+        workspace: workspaceKey ? { key: workspaceKey } : null,
         sessionId: event.sessionId
     };
     const logical = startLogicalRequestSpan({
@@ -201,7 +203,7 @@ function startTurnSpans(event: XacpxTurnEvent): void {
         attemptNumber: 1,
         parent: logical
     });
-    openTurnSpans.set(event.turnId, { logical, attempt });
+    openTurnSpans.set(event.turnId, { logical, attempt, workspaceKey });
 }
 
 function endTurnSpans(event: Extract<XacpxTurnEvent, { readonly type: "turn_completed" | "turn_failed" }>): void {
@@ -250,13 +252,13 @@ its own: counted as a routed request it would inflate the very total it
 happened inside of. The span hangs under the turn's provider attempt, so the
 compaction is where in the turn it happened.
 */
-function publishCompactionSpan(event: Extract<XacpxTurnEvent, { readonly type: "turn_compaction" }>): void {
+function publishCompactionSpan(event: Extract<XacpxTurnEvent, { readonly type: "turn_compaction" }>, workspaceKey: string | null): void {
     const open = openTurnSpans.get(event.turnId);
     recordContextCompaction({
         provider: event.provider,
         requestedModel: event.model,
         role: event.role,
-        workspace: { key: path.basename(event.cwd) },
+        workspace: workspaceKey ? { key: workspaceKey } : null,
         sessionId: event.sessionId,
         compactionId: event.compaction.compactionId,
         status: event.compaction.status,
@@ -267,7 +269,7 @@ function publishCompactionSpan(event: Extract<XacpxTurnEvent, { readonly type: "
     });
 }
 
-function recordTurnRouterEvent(event: XacpxTurnEvent): void {
+function recordTurnRouterEvent(event: XacpxTurnEvent, workspaceKey: string | null): void {
     if (event.type === "turn_compaction") return;
     const origin = event.parentSessionId ? "subagent" : event.role === "orchestrator" ? "orchestrator" : "direct";
     const shared = {
@@ -281,7 +283,7 @@ function recordTurnRouterEvent(event: XacpxTurnEvent): void {
         origin,
         provider: event.provider,
         model: event.model,
-        workspace: { key: path.basename(event.cwd), cwd: event.cwd },
+        workspace: { ...(workspaceKey && { key: workspaceKey }), cwd: event.cwd },
         ...(event.allocation !== undefined && { allocation: event.allocation })
     };
     if (event.type === "turn_started") {
@@ -313,18 +315,21 @@ function recordTurnRouterEvent(event: XacpxTurnEvent): void {
 Every agent turn now runs here rather than through the Router's routed
 `/responses` path, so this is where the Runtime observes it: one logical
 request with one provider attempt per turn, router health/usage events, and
-the turn's start and end as commit boundaries. The workspace is labelled the
-way XACPX labels it elsewhere (the directory's name); a commit's actor is
+the turn's start and end as commit boundaries. Each observation uses the
+registered workspace ID or repository remote when available, with a bounded
+directory label only when neither source identifies it; a commit's actor is
 read back from the commit, never from the session.
 */
 export const XACPX_TURN_OBSERVATION: XacpxTurnEventSink = {
     emit(event) {
-        recordTurnRouterEvent(event);
-        if (event.type === "turn_started") startTurnSpans(event);
-        else if (event.type === "turn_compaction") publishCompactionSpan(event);
+        const openTurn = openTurnSpans.get(event.turnId);
+        const workspaceKey = openTurn ? openTurn.workspaceKey : workspaceTelemetryKey(event.cwd);
+        recordTurnRouterEvent(event, workspaceKey);
+        if (event.type === "turn_started") startTurnSpans(event, workspaceKey);
+        else if (event.type === "turn_compaction") publishCompactionSpan(event, workspaceKey);
         else endTurnSpans(event);
         void observeRouterWorkspaceGitCommits({
-            workspaceKey: path.basename(event.cwd),
+            workspaceKey,
             workspacePath: event.cwd,
             routerInstanceId: ROUTER_INSTANCE_ID
         });

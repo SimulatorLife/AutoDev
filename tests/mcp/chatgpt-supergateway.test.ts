@@ -14,7 +14,7 @@ import {
     renderChatgptSupergatewayConfig
 } from "../../runtime/src/config/render-chatgpt-supergateway.ts";
 
-test("preflight failure diagnostics expose only an error class and safe code", () => {
+test("preflight failure diagnostics expose only allowlisted metadata", () => {
     const failure = Object.assign(new Error("token=must-not-be-printed"), { code: "ENOENT" });
     assert.equal(preflightFailureKind(failure), "Error ENOENT");
     assert.equal(preflightFailureKind(new Error("token=must-not-be-printed")), "Error");
@@ -26,6 +26,18 @@ test("preflight failure diagnostics expose only an error class and safe code", (
         "    at verifyListedMcpInventory (file:///private/.codex/.src-private/mcp/chatgpt-supergateway-probe.ts:202:15)"
     ].join("\n");
     assert.equal(preflightFailureKind(inventoryFailure), "Error at chatgpt-supergateway-probe.ts:202");
+    const contractFailure = Object.assign(new Error("private data must-not-be-printed"), {
+        name: "ApprovedMcpInventoryError",
+        diagnosticCode: "tool_inventory_mismatch",
+        stack: [
+            "ApprovedMcpInventoryError: private data must-not-be-printed",
+            "    at verifyListedMcpInventory (file:///private/.codex/.src-private/mcp/chatgpt-supergateway-probe.ts:202:15)"
+        ].join("\n")
+    });
+    assert.equal(
+        preflightFailureKind(contractFailure),
+        "ApprovedMcpInventoryError tool_inventory_mismatch at chatgpt-supergateway-probe.ts:202"
+    );
     const validationFailure = Object.assign(new Error("token=must-not-be-printed"), {
         name: "ZodError",
         stack: [
