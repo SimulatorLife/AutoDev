@@ -589,9 +589,13 @@ export class PlaytestAdapterClient {
             return this.sendRequest(method, parameters, deadline);
         }
         this.resetInFlight = true;
-        return this.sendRequest(method, parameters, deadline).finally(() => {
-            this.resetInFlight = false;
-        });
+        return (async () => {
+            try {
+                return await this.sendRequest(method, parameters, deadline);
+            } finally {
+                this.resetInFlight = false;
+            }
+        })();
     }
 
     /**

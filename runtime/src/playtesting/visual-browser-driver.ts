@@ -345,7 +345,18 @@ deadline, so a wedged browser costs the episode this much and no more.
 async function closeWithinDeadline(closeables: readonly ({ close(): Promise<unknown> } | null | undefined)[]): Promise<void> {
     const pending = closeables.filter((closeable): closeable is { close(): Promise<unknown> } => closeable != null);
     if (pending.length === 0) return;
-    await didSettleWithin(Promise.all(pending.map((closeable) => closeable.close().catch(() => undefined))), BROWSER_CLOSE_TIMEOUT_MS);
+    await didSettleWithin(
+        Promise.all(
+            pending.map(async (closeable) => {
+                try {
+                    await closeable.close();
+                } catch {
+                    // One closeable already failing must not reject the shared deadline.
+                }
+            })
+        ),
+        BROWSER_CLOSE_TIMEOUT_MS
+    );
 }
 
 /**
@@ -868,18 +879,21 @@ export class PlaytestVisualBrowserDriver implements PlaytestVisualEpisodeDriver 
   fail the read.
   */
     private async readPage(): Promise<RawPageRead> {
-        const [report, visibleText] = await Promise.all([
-            this.page.evaluate(readPageInBrowser, PAGE_READ_INPUT),
-            this.page
-                .locator("body")
-                // eslint-disable-next-line unicorn/prefer-dom-node-text-content -- Playwright reads the text the browser laid out, and textContent would count the text the player cannot see
-                .innerText()
-                .catch(() => "")
-        ]);
+        const [report, visibleText] = await Promise.all([this.page.evaluate(readPageInBrowser, PAGE_READ_INPUT), this.readVisibleText()]);
         return {
             ...report,
             sensitiveTextVisible: doesContainSensitiveText(visibleText)
         };
+    }
+
+    private async readVisibleText(): Promise<string> {
+        try {
+            // eslint-disable-next-line unicorn/prefer-dom-node-text-content -- Playwright reads the text the browser laid out, and textContent would count the text the player cannot see
+            return await this.page.locator("body").innerText();
+        } catch {
+            // A page without a body shows nothing, which is not a reason to fail the read.
+            return "";
+        }
     }
 
     /**
@@ -909,8 +923,12 @@ export class PlaytestVisualBrowserDriver implements PlaytestVisualEpisodeDriver 
                     break;
                 }
                 if (isRendered || this.now() >= deadline) break;
-                // eslint-disable-next-line no-await-in-loop -- the page is polled until it shows the game
-                await this.page.waitForTimeout(RENDER_WAIT_POLL_MS).catch(() => undefined);
+                try {
+                    // eslint-disable-next-line no-await-in-loop -- the page is polled until it shows the game
+                    await this.page.waitForTimeout(RENDER_WAIT_POLL_MS);
+                } catch {
+                    // A poll that cannot settle is retried; the deadline still bounds the wait.
+                }
             }
         } finally {
             this.rendered = true;
@@ -1320,8 +1338,16 @@ export class PlaytestVisualBrowserDriver implements PlaytestVisualEpisodeDriver 
         } catch {
             eventMissingReason = "event-window-unavailable";
         }
-        await this.context.close().catch(() => undefined);
-        await this.browser.close().catch(() => undefined);
+        try {
+            await this.context.close();
+        } catch {
+            // Best effort: a context that cannot close must not hide the browser close.
+        }
+        try {
+            await this.browser.close();
+        } catch {
+            // Best effort: the episode's own outcome is already recorded.
+        }
         try {
             rmSync(this.browserProfileRoot, { recursive: true, force: true });
         } catch {
