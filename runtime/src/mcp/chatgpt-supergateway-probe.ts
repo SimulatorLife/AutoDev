@@ -396,8 +396,8 @@ async function probeConfiguredSupergateway(
     xacpxCatalogueSocket?: string
 ): Promise<void> {
     const surfaces = Object.entries(config.mcpServers).flatMap(([name, surface]) => ("mcpServers" in surface ? [[name, surface] as const] : []));
-    const localSurfaces = Object.values(config.mcpServers).flatMap((surface) => ("mcpServers" in surface ? [] : [surface]));
     if (surfaces.length === 0) throw new Error("Supergateway publishes no role surface");
+    const localSurfaces = Object.values(config.mcpServers).flatMap((surface) => ("mcpServers" in surface ? [] : [surface]));
     const apiKeyFile = surfaces[0]![1].apiKeyFile.replaceAll("$$", "$");
     const token = readFileSync(apiKeyFile, "utf8").split("\n", 1)[0]?.trim();
     if (!token) throw new Error("Supergateway API key file is empty");

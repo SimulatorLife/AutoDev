@@ -312,6 +312,8 @@ A record this cannot read is one whose provenance is unknown, and a lease
 whose provenance is unknown is never reclaimed.
 */
 function readLeaseRecord(content: string): CommandLeaseRecord | null {
+    // A partial write is not a settlement record.
+    if (!content.endsWith("\n")) return null;
     let holder: number | null = null;
     let holderStart: string | null = null;
     let command: number | null = null;
@@ -321,8 +323,6 @@ function readLeaseRecord(content: string): CommandLeaseRecord | null {
     let isSupervisedSettled = false;
     let isSupervisedNotStarted = false;
     let isCleanupUncertain = false;
-    // A partial write is not a settlement record.
-    if (!content.endsWith("\n")) return null;
     for (const line of content.split("\n")) {
         if (line.length === 0) continue;
         const separator = line.indexOf("=");
@@ -636,10 +636,10 @@ export function createWorkspaceLease(
         },
         describeBlock(): string {
             if (!isSameDirectory(physicalRun, runIdentity)) return "Command state directory changed; execution refused.";
-            const snapshot = readLeaseSnapshot(lockPath);
-            const assessment = assessLease(snapshot?.record ?? null);
             if (hasLeaseRecoveryGuard(lockPath))
                 return "Workspace lease recovery is already in progress or was interrupted; inspect it with autodev lease list.";
+            const snapshot = readLeaseSnapshot(lockPath);
+            const assessment = assessLease(snapshot?.record ?? null);
             if (assessment.settlement === "uncertain")
                 return "Workspace command cleanup is uncertain; inspect the retained lease with autodev lease list.";
             const recoveryHint = "Inspect the guard with autodev lease list.";
