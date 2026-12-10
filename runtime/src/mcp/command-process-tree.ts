@@ -294,31 +294,32 @@ export function startProcessTreeObserver(
     let transientFailures = 0;
     let isPersistentlyFailed = false;
 
+    const observeOnce = async (): Promise<void> => {
+        try {
+            await tree.observe();
+            const prior = consecutiveFailures;
+            consecutiveFailures = 0;
+            if (prior > 0) options.onRecovered?.(prior);
+            options.onSuccess?.();
+        } catch {
+            consecutiveFailures += 1;
+            transientFailures += 1;
+            if (consecutiveFailures >= maxFailures) {
+                if (!isPersistentlyFailed) {
+                    isPersistentlyFailed = true;
+                    options.onPersistentFailure?.(consecutiveFailures);
+                }
+            } else {
+                options.onTransientFailure?.(consecutiveFailures);
+            }
+        } finally {
+            observing = undefined;
+        }
+    };
+
     const tick = (): void => {
         if (isStopped || observing || options.isActive?.() === false) return;
-        observing = tree
-            .observe()
-            .then(() => {
-                const prior = consecutiveFailures;
-                consecutiveFailures = 0;
-                if (prior > 0) options.onRecovered?.(prior);
-                options.onSuccess?.();
-            })
-            .catch(() => {
-                consecutiveFailures += 1;
-                transientFailures += 1;
-                if (consecutiveFailures >= maxFailures) {
-                    if (!isPersistentlyFailed) {
-                        isPersistentlyFailed = true;
-                        options.onPersistentFailure?.(consecutiveFailures);
-                    }
-                } else {
-                    options.onTransientFailure?.(consecutiveFailures);
-                }
-            })
-            .finally(() => {
-                observing = undefined;
-            });
+        observing = observeOnce();
     };
 
     const timer = setInterval(tick, intervalMs);
@@ -533,17 +534,17 @@ export class CommandProcessTree {
             // final descendants. Use its original observation phase for discovery
             // but exclude the reaped root from the returned signal targets.
             const rootExitedAtStart = this.rootExited;
-            this.pending = this.host
-                .snapshot()
-                .then((processes) => {
+            this.pending = (async () => {
+                try {
+                    const processes = await this.host.snapshot();
                     this.observerStart ??= processes.get(process.pid)?.started;
                     return this.ledger
                         .observe(processes, this.rootPid, process.pid, rootExitedAtStart)
                         .filter((node) => !this.rootExited || node.pid !== this.rootPid);
-                })
-                .finally(() => {
+                } finally {
                     this.pending = undefined;
-                });
+                }
+            })();
         }
         return this.pending;
     }
@@ -645,9 +646,15 @@ export class CommandProcessTree {
     }
 }
 
-if (isEntryPoint(import.meta.url) && process.argv[2] === EXECUTOR_GATE_ARGUMENT) {
+const runExecutorGateEntry = async (): Promise<void> => {
     // Fixed diagnostics only: the original launch may contain credentials.
-    await runExecutorGate().catch(() => {
+    try {
+        await runExecutorGate();
+    } catch {
         process.exitCode = 126;
-    });
+    }
+};
+
+if (isEntryPoint(import.meta.url) && process.argv[2] === EXECUTOR_GATE_ARGUMENT) {
+    await runExecutorGateEntry();
 }
