@@ -61,16 +61,16 @@ Parse the command's own arguments.
 */
 export function parseQualifyArguments(arguments_: readonly string[]): QualifyCommandOptions {
     const areas: QualificationArea[] = [];
-    let json = false;
-    let resume = true;
+    let isJson = false;
+    let shouldResume = true;
     for (let index = 0; index < arguments_.length; index += 1) {
         const argument = arguments_[index];
         if (argument === "--json") {
-            json = true;
+            isJson = true;
             continue;
         }
         if (argument === "--no-resume") {
-            resume = false;
+            shouldResume = false;
             continue;
         }
         if (argument === "--area") {
@@ -87,8 +87,8 @@ export function parseQualifyArguments(arguments_: readonly string[]): QualifyCom
     }
     return {
         ...(areas.length > 0 && { areas }),
-        resume,
-        json
+        resume: shouldResume,
+        json: isJson
     };
 }
 
