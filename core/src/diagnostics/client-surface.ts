@@ -98,6 +98,29 @@ export function nativeSessionHostId(value: string): string | null {
     return parseNativeSessionIdentity(value)?.hostSessionId ?? null;
 }
 
+/**
+The host-native identity a resolved session id names, when the id the operator
+typed is the host's own id for that session.
+
+A host shows its operator one id and AutoDev records the session under a
+namespaced identity, so a reader that needs the identity the session was
+*recorded under* -- the telemetry store's key, the session's own scope --
+reads it here instead of re-deriving the owning client from the shape of the
+typed id.
+
+It answers `null` for an id that is already the namespaced identity, for a
+session that is not host-native, and for a resolution that named a *different*
+session (a delegated child's report names its parent's identity). A caller
+therefore never redirects a lookup the engine did not resolve, and never guesses
+a client from the id's shape.
+*/
+export function nativeSessionIdentityForRequestedId(resolvedSessionId: string | null | undefined, requestedId: string): string | null {
+    if (typeof resolvedSessionId !== "string") return null;
+    const identity = parseNativeSessionIdentity(resolvedSessionId);
+    if (identity === null) return null;
+    return identity.hostSessionId === requestedId ? resolvedSessionId : null;
+}
+
 const CHATGPT_CONVERSATION_DIGEST_RE = /^[a-f0-9]{24}$/u;
 
 /**
@@ -146,6 +169,23 @@ export function nativeSessionClientFromMarker(marker: string | null | undefined)
 The lifecycle events a native session observation may carry.
 */
 export const NATIVE_SESSION_EVENTS = ["start", "prompt", "stop", "end", "tool_start", "tool_stop"] as const;
+
+/**
+How often the gateway re-reports `tool_start` while a native session has a
+tool call in flight. A `tool_start` older than a few of these is a call whose
+end was not observed, not one still running.
+*/
+export const NATIVE_TOOL_HEARTBEAT_MS = 15_000;
+
+/**
+Whether a native session's last observation says a tool call is in flight
+at `now`: its last event is a `tool_start` recent enough that the gateway's
+heartbeat would still be renewing it.
+*/
+export function isNativeToolCallInFlight(lastEvent: string | null | undefined, lastObservedAt: string, now: number): boolean {
+    const observed = Date.parse(lastObservedAt);
+    return lastEvent === "tool_start" && Number.isFinite(observed) && now - observed <= 3 * NATIVE_TOOL_HEARTBEAT_MS;
+}
 
 /**
 A native session lifecycle event.

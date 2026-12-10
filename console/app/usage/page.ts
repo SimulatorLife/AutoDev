@@ -6,11 +6,13 @@ import {
     exactGoalId,
     exactTaskId,
     isHistoricalUsageSelection,
+    nativeSessionIdentityForRequestedId,
     type SessionDiagnosticsReport,
     type UsageFilterSelection,
     type UsageHistoricalTimeRange,
     type UsageSessionEvidence,
-    type UsageSessionQuerySelection
+    type UsageSessionQuerySelection,
+    type UsageSessionSpanSortDirection
 } from "@simulatorlife/autodev-core";
 import type { Metadata } from "next";
 import React from "react";
@@ -235,9 +237,22 @@ function rejectedChatgptLookupMessage(reference: Extract<ChatgptConversationRefe
 
 type ChatgptAliasResolution = { readonly sessionId: string } | { readonly message: string; readonly unresolvedUuid?: string };
 
+/**
+What the session lookup found for an id that matched no session.
+
+A bare UUID is also the shape of a ChatGPT conversation id, so the id is read
+as one when the session lookup found nothing. The two answers are different
+facts and the page states both: nothing was observed under the id, and no
+retained ChatGPT mapping names it either.
+*/
+const NO_SESSION_OBSERVED = "No observed AutoDev session matches this id.";
+const NATIVE_OBSERVATION_NOTE =
+    "A host-native session is observed only where the host's own lifecycle hook reached AutoDev and the Runtime still retains the observation.";
+
 async function resolveChatgptAlias(
     reference: Extract<ChatgptConversationReference, { kind: "conversation" }>,
-    config: ControlApiConfig | null
+    config: ControlApiConfig | null,
+    hasSessionLookupRun: boolean
 ): Promise<ChatgptAliasResolution> {
     if (config === null) return { message: "ChatGPT conversation lookup is unavailable: the Control API credential is not configured." };
     const result = await fetchChatgptConversationLookup(reference.uuid, config);
@@ -245,13 +260,15 @@ async function resolveChatgptAlias(
         return { message: "ChatGPT conversation lookup is unavailable: " + controlApiFailure(result).message };
     }
     if (result.data.status === "resolved") return { sessionId: result.data.sessionId };
+    const sessionLookupNotice = hasSessionLookupRun ? NO_SESSION_OBSERVED + " " + NATIVE_OBSERVATION_NOTE + " " : "";
     if (result.data.status === "conflict") {
         return {
-            message: "Conflicting verified enrollment identities match this ChatGPT conversation. No session was selected."
+            message: sessionLookupNotice + "Conflicting verified enrollment identities match this ChatGPT conversation. No session was selected."
         };
     }
     return {
         message:
+            sessionLookupNotice +
             "No retained verified ChatGPT conversation mapping matches this UUID. It is unresolved, not an empty session. Open an observed native:chatgpt session from Active sessions or verify the browser conversation identity.",
         unresolvedUuid: reference.uuid
     };
@@ -375,56 +392,38 @@ async function renderTaskScopedPage(
         scope
     };
     const querySelection = sessionQuerySelection(state.selection);
-    const [diagnosticsResult, spansResult] = await Promise.all([
-        config === null
-            ? Promise.resolve({
-                  kind: "failed" as const,
-                  failure: diagnosticsFailure(
-                      "autodev_control_api_not_configured",
-                      "The Control API credential is not configured, so the task diagnostics cannot be read."
-                  )
-              })
-            : (async () => {
-                  const result = await fetchSessionDiagnostics(
-                      task.workerSession,
-                      {
-                          includeEfficiency: true,
-                          includeFailures: true,
-                          includeEvents: true,
-                          eventsLimit: viewState.eventsLimit,
-                          eventsOffset: viewState.eventsOffset,
-                          includeItems: true,
-                          itemsLimit: viewState.itemsLimit,
-                          itemsOffset: viewState.itemsOffset,
-                          ...(viewState.changesOffset !== undefined && { changesOffset: viewState.changesOffset }),
-                          taskScope: task.taskId,
-                          ...(viewState.threadId !== undefined && { threadId: viewState.threadId })
-                      },
-                      config
-                  );
-                  return result.kind === "ok"
-                      ? { kind: "ok" as const, report: result.data }
-                      : { kind: "failed" as const, failure: controlApiFailure(result) };
-              })(),
-        loadOpenLITSessionUsage(task.workerSession, querySelection, {
-            limit: viewState.spanLimit,
-            offset: viewState.spanOffset,
-            sortDirection: viewState.spanSort
-        })
-    ]);
+    const {
+        report,
+        diagnosticsFailure: diagnosticsFailureValue,
+        spans,
+        spansFailure: spansFailureValue
+    } = await readSessionEvidence(
+        {
+            sessionId: task.workerSession,
+            eventsLimit: viewState.eventsLimit,
+            eventsOffset: viewState.eventsOffset,
+            itemsLimit: viewState.itemsLimit,
+            itemsOffset: viewState.itemsOffset,
+            changesOffset: viewState.changesOffset,
+            threadId: viewState.threadId,
+            taskScope: task.taskId,
+            spanLimit: viewState.spanLimit,
+            spanOffset: viewState.spanOffset,
+            spanSort: viewState.spanSort,
+            querySelection
+        },
+        config
+    );
 
-    const report = diagnosticsResult.kind === "ok" ? diagnosticsResult.report : null;
-    const diagnosticsFailureValue = diagnosticsResult.kind === "ok" ? null : diagnosticsResult.failure;
     // The telemetry store answers per session, so a task's spans are the
     // spans of its worker session that fall inside the task's window.
     const spansEvidence =
-        spansResult.kind === "ok"
-            ? windowedSpanEvidence(spansResult.data, {
+        spans === null
+            ? null
+            : windowedSpanEvidence(spans, {
                   start: task.admittedAt ?? task.createdAt,
                   end: task.endedAt
-              })
-            : null;
-    const spansFailureValue = spansResult.kind === "ok" ? null : spansFailureFor(spansResult);
+              });
 
     return React.createElement(SessionDiagnosticsView, {
         state: viewState,
@@ -897,8 +896,15 @@ async function renderFleetView(
 /**
 The session-scoped page.
 
-The Control API's diagnostics read and the OpenLIT span page are read in
-parallel and degrade independently: a session whose spans the telemetry
+The session's own identity is read first, because it decides what the rest of
+the page is read for. A host id -- the UUID a Claude Code conversation is
+filed under, the `mvs_...` a MiniMax Code session shows -- is an *alias* for
+the namespaced identity AutoDev records the session under, and the telemetry
+store is keyed by that identity. Reading the diagnostics first resolves the
+alias, and the span page is then read for the session the operator asked for
+rather than for the text they pasted.
+
+The two reads still degrade independently: a session whose spans the telemetry
 store does not have still shows its rollouts, its router requests and its
 failures.
 */
@@ -1059,58 +1065,151 @@ async function loadLinkedChildUsage(
     };
 }
 
-async function readSessionScope(state: ReturnType<typeof usageViewStateFromSearchParameters>, sessionId: string, config: ControlApiConfig | null) {
-    const viewState = sessionViewState(state, sessionId);
-    const querySelection = sessionQuerySelection(state.selection);
-    // Diagnostics and the requested span page are independent and degrade
-    // separately. Thread provider attribution comes
-    // from the Runtime's per-thread router summary in the diagnostics report.
-    const [diagnosticsResult, spansResult] = await Promise.all([
-        config === null
-            ? Promise.resolve({
-                  kind: "failed" as const,
-                  failure: diagnosticsFailure(
-                      "autodev_control_api_not_configured",
-                      "The Control API credential is not configured, so the session diagnostics cannot be read."
-                  )
-              })
-            : (async () => {
-                  const result = await fetchSessionDiagnostics(
-                      sessionId,
-                      {
-                          includeEfficiency: true,
-                          includeFailures: true,
-                          includeEvents: true,
-                          eventsLimit: viewState.eventsLimit,
-                          eventsOffset: viewState.eventsOffset,
-                          includeItems: true,
-                          itemsLimit: viewState.itemsLimit,
-                          itemsOffset: viewState.itemsOffset,
-                          ...(viewState.changesOffset !== undefined && { changesOffset: viewState.changesOffset }),
-                          ...(viewState.threadId !== undefined && {
-                              threadId: viewState.threadId
-                          })
-                      },
-                      config
-                  );
-                  return result.kind === "ok"
-                      ? { kind: "ok" as const, report: result.data }
-                      : { kind: "failed" as const, failure: controlApiFailure(result) };
-              })(),
-        loadOpenLITSessionUsage(sessionId, querySelection, {
-            limit: viewState.spanLimit,
-            offset: viewState.spanOffset,
-            sortDirection: viewState.spanSort
-        })
-    ]);
+/**
+The evidence a session's page is read from.
 
+The session's own identity is read first, because it decides what the rest of
+the page is read for: a host id is an alias for the namespaced identity the
+session was recorded under, and the telemetry store is keyed by that identity.
+The diagnostics and the span page degrade independently -- a session whose
+spans the telemetry store does not have still shows its rollouts, its router
+requests and its failures.
+*/
+interface SessionEvidenceRequest {
+    readonly sessionId: string;
+    readonly eventsLimit: number;
+    readonly eventsOffset: number;
+    readonly itemsLimit: number;
+    readonly itemsOffset: number;
+    readonly changesOffset: number | undefined;
+    readonly threadId: string | undefined;
+    readonly taskScope: string | undefined;
+    readonly spanLimit: 50 | 100 | 200;
+    readonly spanOffset: number;
+    readonly spanSort: UsageSessionSpanSortDirection;
+    readonly querySelection: UsageSessionQuerySelection;
+}
+
+interface SessionEvidence {
+    /**
+    The identity the session was recorded under: the namespaced identity a
+    host id resolved to, and the id itself when it resolved to no other.
+    */
+    readonly recordedSessionId: string;
+    readonly report: SessionDiagnosticsReport | null;
+    readonly diagnosticsFailure: SessionDiagnosticsFailure | null;
+    readonly spans: UsageSessionEvidence | null;
+    readonly spansFailure: SessionDiagnosticsFailure | null;
+}
+
+/**
+The session's own diagnostics.
+
+Thread provider attribution comes from the Runtime's per-thread router summary
+in the report, so the report is read with the threads the page shows.
+*/
+type SessionDiagnosticsRead =
+    { readonly kind: "ok"; readonly report: SessionDiagnosticsReport } | { readonly kind: "failed"; readonly failure: SessionDiagnosticsFailure };
+
+async function readSessionDiagnosticsReport(
+    sessionId: string,
+    request: SessionEvidenceRequest,
+    config: ControlApiConfig | null
+): Promise<SessionDiagnosticsRead> {
+    if (config === null) {
+        return {
+            kind: "failed",
+            failure: diagnosticsFailure(
+                "autodev_control_api_not_configured",
+                "The Control API credential is not configured, so the session diagnostics cannot be read."
+            )
+        };
+    }
+    const result = await fetchSessionDiagnostics(
+        sessionId,
+        {
+            includeEfficiency: true,
+            includeFailures: true,
+            includeEvents: true,
+            eventsLimit: request.eventsLimit,
+            eventsOffset: request.eventsOffset,
+            includeItems: true,
+            itemsLimit: request.itemsLimit,
+            itemsOffset: request.itemsOffset,
+            ...(request.changesOffset !== undefined && { changesOffset: request.changesOffset }),
+            ...(request.taskScope !== undefined && { taskScope: request.taskScope }),
+            ...(request.threadId !== undefined && { threadId: request.threadId })
+        },
+        config
+    );
+    return result.kind === "ok" ? { kind: "ok", report: result.data } : { kind: "failed", failure: controlApiFailure(result) };
+}
+
+async function readSessionEvidence(request: SessionEvidenceRequest, config: ControlApiConfig | null): Promise<SessionEvidence> {
+    const diagnosticsResult = await readSessionDiagnosticsReport(request.sessionId, request, config);
     const report = diagnosticsResult.kind === "ok" ? diagnosticsResult.report : null;
-    const diagnosticsFailureValue = diagnosticsResult.kind === "ok" ? null : diagnosticsResult.failure;
-    const spansEvidence = spansResult.kind === "ok" ? spansResult.data : null;
-    const spansFailureValue = spansResult.kind === "ok" ? null : spansFailureFor(spansResult);
-    const childUsage = report === null || report.nativeSession === undefined ? null : await loadLinkedChildUsage(report, sessionId, querySelection);
+    const reportFailure = diagnosticsResult.kind === "ok" ? null : diagnosticsResult.failure;
+    // The identity the session was recorded under. A host id resolves to it
+    // against observed evidence; an id that is already that identity, and an
+    // id that resolved to no session, keep the id the operator typed.
+    const resolvedIdentity = nativeSessionIdentityForRequestedId(report?.rootSessionId ?? null, request.sessionId);
+    const recordedSessionId = resolvedIdentity ?? request.sessionId;
 
-    return { state, sessionId, viewState, report, diagnosticsFailureValue, spansEvidence, spansFailureValue, childUsage };
+    const spansResult = await loadOpenLITSessionUsage(recordedSessionId, request.querySelection, {
+        limit: request.spanLimit,
+        offset: request.spanOffset,
+        sortDirection: request.spanSort
+    });
+    return {
+        recordedSessionId,
+        report,
+        diagnosticsFailure: reportFailure,
+        spans: spansResult.kind === "ok" ? spansResult.data : null,
+        spansFailure: spansResult.kind === "ok" ? null : spansFailureFor(spansResult)
+    };
+}
+
+async function readSessionScope(state: ReturnType<typeof usageViewStateFromSearchParameters>, sessionId: string, config: ControlApiConfig | null) {
+    const querySelection = sessionQuerySelection(state.selection);
+    const {
+        recordedSessionId,
+        report,
+        diagnosticsFailure: diagnosticsFailureValue,
+        spans: spansEvidence,
+        spansFailure: spansFailureValue
+    } = await readSessionEvidence(
+        {
+            sessionId,
+            eventsLimit: state.eventsLimit,
+            eventsOffset: state.eventsOffset,
+            itemsLimit: state.itemsLimit,
+            itemsOffset: state.itemsOffset,
+            changesOffset: state.changesOffset,
+            threadId: state.threadId,
+            taskScope: undefined,
+            spanLimit: state.spanLimit,
+            spanOffset: state.spanOffset,
+            spanSort: state.spanSort,
+            querySelection
+        },
+        config
+    );
+    // The page is about the session under the identity it is recorded under.
+    const resolvedState = recordedSessionId === sessionId ? state : resolvedSessionState(state, recordedSessionId);
+    const viewState = sessionViewState(resolvedState, recordedSessionId);
+    const childUsage =
+        report === null || report.nativeSession === undefined ? null : await loadLinkedChildUsage(report, recordedSessionId, querySelection);
+
+    return {
+        state: resolvedState,
+        sessionId: recordedSessionId,
+        viewState,
+        report,
+        diagnosticsFailureValue,
+        spansEvidence,
+        spansFailureValue,
+        childUsage
+    };
 }
 
 type SessionScopeResolution = Awaited<ReturnType<typeof readSessionScope>> | { readonly message: string; readonly unresolvedUuid?: string };
@@ -1118,9 +1217,10 @@ type SessionScopeResolution = Awaited<ReturnType<typeof readSessionScope>> | { r
 async function readAliasScope(
     state: ReturnType<typeof usageViewStateFromSearchParameters>,
     reference: Extract<ChatgptConversationReference, { kind: "conversation" }>,
-    config: ControlApiConfig | null
+    config: ControlApiConfig | null,
+    hasSessionLookupRun: boolean
 ): Promise<SessionScopeResolution> {
-    const resolution = await resolveChatgptAlias(reference, config);
+    const resolution = await resolveChatgptAlias(reference, config, hasSessionLookupRun);
     if ("message" in resolution) return resolution;
     return readSessionScope(resolvedSessionState(state, resolution.sessionId), resolution.sessionId, config);
 }
@@ -1132,7 +1232,7 @@ async function resolveSessionScope(
     const reference = state.chatgptReference;
     if (reference?.kind === "rejected") return { message: rejectedChatgptLookupMessage(reference) };
     if (state.sessionId === null) {
-        if (reference?.kind === "conversation") return readAliasScope(state, reference, config);
+        if (reference?.kind === "conversation") return readAliasScope(state, reference, config, false);
         return {
             message:
                 "That session id is not a valid AutoDev session identity. It must start with a letter or digit and may contain letters, digits, dots, colons, dashes and underscores."
@@ -1143,7 +1243,7 @@ async function resolveSessionScope(
     // observed evidence; only then consider a challenge-verified alias.
     const exact = await readSessionScope(state, state.sessionId, config);
     if (reference?.kind !== "conversation" || exact.report?.found === true || (exact.spansEvidence?.total ?? 0) > 0) return exact;
-    const alias = await readAliasScope(state, reference, config);
+    const alias = await readAliasScope(state, reference, config, true);
     if ("message" in alias && (exact.diagnosticsFailureValue !== null || exact.spansFailureValue !== null)) {
         return { message: "Exact session evidence could not be fully checked. " + alias.message };
     }

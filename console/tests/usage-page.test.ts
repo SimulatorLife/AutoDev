@@ -518,6 +518,110 @@ test("a bare UUID with no exact session evidence resolves through verified enrol
     }
 });
 
+test("a host session id is read for the identity the session was recorded under", async (t) => {
+    const restore = withUsageConfig();
+    const restoreControl = withControlApiConfig();
+    try {
+        // The id a Claude Code conversation is filed under, and the namespaced
+        // identity AutoDev records that session under.
+        const hostId = "d6452fe9-3a51-4701-bc27-bb67cf607ff8";
+        const recordedId = `native:claude_code:${hostId}`;
+        const sessionIdsRead: string[] = [];
+        const diagnosticsRead: string[] = [];
+        t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+            const url = String(input);
+            const path = new URL(url).pathname;
+            if (path.startsWith("/control/diagnostics/sessions/")) {
+                diagnosticsRead.push(path);
+                return Response.json({
+                    ...diagnosticsReport,
+                    found: true,
+                    requestedId: hostId,
+                    rootSessionId: recordedId,
+                    clientSurface: "claude_code",
+                    threads: [],
+                    router: [],
+                    acpPins: [],
+                    delegatedTasks: [],
+                    nativeSession: {
+                        startedAt: "2026-12-10T03:34:06.604Z",
+                        lastObservedAt: "2026-12-10T03:44:53.731Z",
+                        endedAt: null,
+                        model: null,
+                        workspace: "AutoDev"
+                    }
+                });
+            }
+            if (url === "http://openlit.test/api/autodev/usage/session") {
+                const body = JSON.parse(String(init?.body)) as { limit: number; sessionId: string };
+                sessionIdsRead.push(body.sessionId);
+                return Response.json({ ...sessionUsageResponse, limit: body.limit });
+            }
+            throw new Error(`Unexpected request: ${url}`);
+        });
+
+        const markup = renderToStaticMarkup(await UsagePage({ searchParams: Promise.resolve({ sessionId: hostId }) }));
+
+        // The telemetry store is keyed by the identity the session was
+        // recorded under, so the span page is read for that identity and not
+        // for the text the operator pasted.
+        assert.deepEqual(sessionIdsRead, [recordedId]);
+        assert.ok(
+            diagnosticsRead.some((path) => path.endsWith(`/sessions/${hostId}`)),
+            "the diagnostics are read for the id the operator pasted"
+        );
+        assert.ok(
+            diagnosticsRead.every((path) => !path.endsWith(`/sessions/${encodeURIComponent(recordedId)}`)),
+            "the resolved identity needs no second diagnostics read"
+        );
+        // The page is about the session, under the identity it is recorded
+        // under.
+        assert.match(markup, new RegExp(`value="${recordedId}"`));
+        assert.match(markup, /Claude Code/u);
+        // The page's own links carry that identity, so a tab the operator
+        // opens is the same session.
+        assert.match(markup, new RegExp(`sessionId=${encodeURIComponent(recordedId)}`));
+    } finally {
+        restoreControl();
+        restore();
+    }
+});
+
+test("a host session id with no observed evidence says no session matched", async (t) => {
+    const restore = withUsageConfig();
+    const restoreControl = withControlApiConfig();
+    try {
+        const hostId = "06549874-b574-4153-9f4d-3d4cf1954dff";
+        t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+            const url = String(input);
+            if (new URL(url).pathname.endsWith(`/sessions/${hostId}`)) {
+                return Response.json({ ...diagnosticsReport, found: false, requestedId: hostId, rootSessionId: null });
+            }
+            if (url.endsWith(`/sessions/resolve-chatgpt?conversationId=${hostId}`)) {
+                return Response.json({ status: "unresolved" });
+            }
+            if (url === "http://openlit.test/api/autodev/usage/session") {
+                const body = JSON.parse(String(init?.body)) as { limit: number };
+                return Response.json({ ...sessionUsageResponse, total: 0, spans: [], limit: body.limit });
+            }
+            throw new Error(`Unexpected request: ${url}`);
+        });
+
+        const markup = renderToStaticMarkup(await UsagePage({ searchParams: Promise.resolve({ sessionId: hostId }) }));
+
+        // The page states the session lookup's own answer first: nothing was
+        // observed under this id. The ChatGPT mapping is offered as what else
+        // the id could name, not asserted to be what it is.
+        assert.match(markup, /No observed AutoDev session matches this id\./u);
+        assert.match(markup, /A host-native session is observed only where the host/u);
+        assert.match(markup, /No retained verified ChatGPT conversation mapping/u);
+        assert.match(markup, /Verify conversation identity/u);
+    } finally {
+        restoreControl();
+        restore();
+    }
+});
+
 test("an explicit ChatGPT URL resolves to the verified native session and preserves custom dates", async (t) => {
     const restore = withUsageConfig();
     const restoreControl = withControlApiConfig();

@@ -10,6 +10,7 @@ import {
     isClientSurface,
     nativeSessionClientFromMarker,
     nativeSessionHostId,
+    nativeSessionIdentityForRequestedId,
     parseNativeSessionIdentity
 } from "../src/diagnostics/index.ts";
 
@@ -86,4 +87,20 @@ test("recognises a gateway-observed ChatGPT session by its namespaced digest", (
     assert.equal(isChatgptObservedSessionId("native:chatgpt:not-a-digest"), false);
     assert.equal(isChatgptObservedSessionId("native:minimax_code:0123456789abcdef01234567"), false);
     assert.equal(isChatgptObservedSessionId("0123456789abcdef01234567"), false);
+});
+
+test("names the host-native identity a host id resolved to, and only that one", () => {
+    const hostId = "d6452fe9-3a51-4701-bc27-bb67cf607ff8";
+    const recordedId = `native:claude_code:${hostId}`;
+    // The operator pasted the host's own id and the session was recorded
+    // under its namespaced identity: that identity is the answer.
+    assert.equal(nativeSessionIdentityForRequestedId(recordedId, hostId), recordedId);
+    // An id that is already the namespaced identity needs no redirect.
+    assert.equal(nativeSessionIdentityForRequestedId(recordedId, recordedId), null);
+    // A resolution that named a different session is not this session's.
+    assert.equal(nativeSessionIdentityForRequestedId(recordedId, "06549874-b574-4153-9f4d-3d4cf1954dff"), null);
+    // A session that is not host-native keeps the id the operator typed.
+    assert.equal(nativeSessionIdentityForRequestedId("01a0ba14-d54c-78f2-9367-3f80e9a8f75f", hostId), null);
+    assert.equal(nativeSessionIdentityForRequestedId(null, hostId), null);
+    assert.equal(nativeSessionIdentityForRequestedId(undefined, hostId), null);
 });
