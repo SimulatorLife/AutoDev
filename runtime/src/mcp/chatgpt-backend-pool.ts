@@ -1249,25 +1249,28 @@ class PooledBackendController {
             const isHosted = this.hostedCommandTasks.values().toArray().includes(task.taskId);
             const hasResultPending = this.pending.values().some((entry) => entry.method === TASK_RESULT_METHOD && entry.taskId === task.taskId);
             if ((isHosted || pin.goalCommand || pin.changeCapture) && !hasResultPending && task.status !== "cancelled") {
-                pin.bgSettle = this.sendRawRequest(
-                    backend,
-                    TASK_RESULT_METHOD,
-                    { taskId: task.taskId },
-                    `bg-settle:${task.taskId}`,
-                    null,
-                    this.requestTimeoutMs,
-                    pin.owner,
-                    undefined,
-                    pin
-                )
-                    .then(async (reply) => {
+                pin.bgSettle = (async () => {
+                    try {
+                        const reply = await this.sendRawRequest(
+                            backend,
+                            TASK_RESULT_METHOD,
+                            { taskId: task.taskId },
+                            `bg-settle:${task.taskId}`,
+                            null,
+                            this.requestTimeoutMs,
+                            pin.owner,
+                            undefined,
+                            pin
+                        );
                         await pin.changeCaptureSettlement;
                         if (isHosted && isRecord(reply.result)) {
                             const index = this.hostedIndex();
                             if (index) this.persistHostedResult(index, backend, task.taskId, reply.result);
                         }
-                    })
-                    .catch(() => {});
+                    } catch {
+                        // A background settle must not fail the task that triggered it.
+                    }
+                })();
             }
         }
     }
@@ -4606,10 +4609,17 @@ function requestWorkspaceCoordinator(
     },
     timeoutMs: number
 ): Promise<unknown> {
-    return requestXacpxOrchestration(socketPath, request.method, request.params, {
+    const work = requestXacpxOrchestration(socketPath, request.method, request.params, {
         timeoutMs,
         maxResponseBytes: 16_384
-    }).catch(() => null);
+    });
+    return (async () => {
+        try {
+            return await work;
+        } catch {
+            return null;
+        }
+    })();
 }
 
 async function readBody(request: IncomingMessage): Promise<string> {

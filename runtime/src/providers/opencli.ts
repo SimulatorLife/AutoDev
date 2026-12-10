@@ -1027,7 +1027,13 @@ export function createOpencliHealthServer(options: OpencliHealthServerOptions): 
 
     async function close(): Promise<void> {
         discoveryShutdown.abort();
-        const pending: Promise<void>[] = [...modelRefreshes.values()].map((refresh) => refresh.then(() => undefined, () => undefined));
+        const pending: Promise<void>[] = [...modelRefreshes.values()].map(async (refresh) => {
+            try {
+                await refresh;
+            } catch {
+                // A failed model refresh must not hold the shutdown open.
+            }
+        });
         for (const [executionId, active] of activeExecutions) {
             active.shuttingDown = true;
             executionStore.markCancelling(executionId);
