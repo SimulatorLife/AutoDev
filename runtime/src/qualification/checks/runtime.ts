@@ -5,8 +5,7 @@ that serves it.
 These are the two facts every other area depends on. The source generation
 says which Runtime is installed; the ingress says which of them is serving.
 */
-import { readIngressControlSecret } from "@simulatorlife/autodev-runtime/platform/install-state";
-import { currentRuntimeSourceGeneration } from "@simulatorlife/autodev-runtime/platform/runtime-source-generation";
+import { currentRuntimeSourceGeneration, readIngressControlSecret } from "@simulatorlife/autodev-runtime/platform";
 import {
     ingressControlSocketPath,
     queryIngressStatus,
@@ -24,7 +23,10 @@ export const runtimeChecks: readonly QualificationCheck[] = [
         run: async (context) => {
             const generation = currentRuntimeSourceGeneration(context.codexHome);
             if (!generation) {
-                return failed("The installed Runtime source generation is not published.", "Install the Runtime so it publishes a source generation.");
+                return failed(
+                    "The installed Runtime source generation is not published.",
+                    "Install the Runtime so it publishes a source generation."
+                );
             }
             return passed(`The installed Runtime source generation is ${generation}.`);
         }
@@ -44,10 +46,7 @@ export const runtimeChecks: readonly QualificationCheck[] = [
             }
             const status = await queryIngressStatus(controlSocket, token);
             if (!status) {
-                return blocked(
-                    `The Router ingress is not answering on ${controlSocket}.`,
-                    "Start the Router, then qualify again."
-                );
+                return blocked(`The Router ingress is not answering on ${controlSocket}.`, "Start the Router, then qualify again.");
             }
             if (status.ingressContractVersion !== ROUTER_INGRESS_CONTRACT_VERSION) {
                 return failed(

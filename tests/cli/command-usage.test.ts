@@ -219,7 +219,7 @@ test("an unknown command lists the families instead of blaming a migration", () 
         (error: unknown) => {
             assert.equal(
                 messageOf(error),
-                "unsupported command: definitely-not-a-command (expected one of: check, config, workspaces, render, router, provider, hook, repo, diagnostics, playtest, install, lease, gateway, or xacpx)"
+                "unsupported command: definitely-not-a-command (expected one of: check, config, workspaces, render, router, provider, hook, repo, diagnostics, qualify, playtest, install, lease, gateway, or xacpx)"
             );
             return true;
         }
@@ -243,6 +243,7 @@ test("help advertises exactly what each command accepts", async () => {
         "hook",
         "repo",
         "diagnostics",
+        "qualify",
         "playtest",
         "install",
         "lease",

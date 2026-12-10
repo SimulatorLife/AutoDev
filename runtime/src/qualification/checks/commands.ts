@@ -8,10 +8,10 @@ failure, and it is never replayed. Freshness is separate: evidence that is
 stale says nothing about the current state, so it is untested rather than
 healthy.
 */
-import { readMcpGatewayRuntimeEvidence } from "../../platform/mcp-gateway-service.ts";
-import { collectRecoveryDiagnostics } from "../../router/recovery-diagnostics.ts";
+import { readMcpGatewayRuntimeEvidence } from "@simulatorlife/autodev-runtime/platform";
 
-import { blocked, failed, passed, untested, type QualificationCheck } from "../types.ts";
+import { collectRecoveryDiagnostics } from "../../router/recovery-diagnostics.ts";
+import { failed, passed, type QualificationCheck, untested } from "../types.ts";
 
 /**
 How old the gateway's published evidence may be before it stops describing
@@ -56,9 +56,7 @@ export const commandsChecks: readonly QualificationCheck[] = [
             }
             const age = context.now().getTime() - publishedAt;
             if (age > COMMAND_EVIDENCE_FRESHNESS_MS) {
-                return untested(
-                    `The gateway's published evidence is ${Math.round(age / 1000)}s old, so it does not describe the current state.`
-                );
+                return untested(`The gateway's published evidence is ${Math.round(age / 1000)}s old, so it does not describe the current state.`);
             }
             if (!evidence.commandScheduler) {
                 return untested("The gateway has published no command-scheduler evidence on this host.");

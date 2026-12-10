@@ -11,11 +11,12 @@ import {
     checkGatewayTaskListing,
     checkGatewayTools,
     type GatewayTaskListingReport,
-    type GatewayToolListingReport
-} from "../../platform/mcp-gateway-task-listing.ts";
-import { isMcpGatewayReady, readMcpGatewayState } from "../../platform/mcp-gateway-service.ts";
+    type GatewayToolListingReport,
+    isMcpGatewayReady,
+    readMcpGatewayState
+} from "@simulatorlife/autodev-runtime/platform";
 
-import { blocked, failed, passed, unsupported, type QualificationCheck } from "../types.ts";
+import { blocked, failed, passed, type QualificationCheck, unsupported } from "../types.ts";
 
 export const gatewayChecks: readonly QualificationCheck[] = [
     {
@@ -65,7 +66,9 @@ export const gatewayChecks: readonly QualificationCheck[] = [
             if (unadvertised.length === reports.length) {
                 return unsupported("No published gateway surface advertises task listing on this host.");
             }
-            return passed(`The gateway's task listing works for ${String(reports.length - unadvertised.length)} of ${String(reports.length)} surfaces.`);
+            return passed(
+                `The gateway's task listing works for ${String(reports.length - unadvertised.length)} of ${String(reports.length)} surfaces.`
+            );
         }
     },
     {
@@ -83,10 +86,7 @@ export const gatewayChecks: readonly QualificationCheck[] = [
                 return blocked("The gateway published no role surface to qualify.");
             }
             const broken = reports.filter(
-                (report) =>
-                    report.status !== "ok" &&
-                    report.status !== "delegation-unavailable" &&
-                    report.status !== "contract-incomplete"
+                (report) => report.status !== "ok" && report.status !== "delegation-unavailable" && report.status !== "contract-incomplete"
             );
             if (broken.length > 0) {
                 return failed(
@@ -98,7 +98,9 @@ export const gatewayChecks: readonly QualificationCheck[] = [
             if (incomplete.length === reports.length) {
                 return unsupported("No published gateway surface offers the full tool inventory on this host.");
             }
-            return passed(`The gateway's tool listing matches its declaration for ${String(reports.length - incomplete.length)} of ${String(reports.length)} surfaces.`);
+            return passed(
+                `The gateway's tool listing matches its declaration for ${String(reports.length - incomplete.length)} of ${String(reports.length)} surfaces.`
+            );
         }
     }
 ];

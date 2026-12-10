@@ -6,10 +6,10 @@ The admission check qualifies the real backend through a normally admitted
 local session rather than the discovery catalogue, so it observes the
 delegation path rather than its advertisement.
 */
-import { checkGatewayXacpx } from "../../platform/mcp-gateway-task-listing.ts";
-import { collectRecoveryDiagnostics } from "../../router/recovery-diagnostics.ts";
+import { checkGatewayXacpx } from "@simulatorlife/autodev-runtime/platform";
 
-import { blocked, failed, passed, unsupported, type QualificationCheck } from "../types.ts";
+import { collectRecoveryDiagnostics } from "../../router/recovery-diagnostics.ts";
+import { blocked, failed, passed, type QualificationCheck, unsupported } from "../types.ts";
 
 export const xacpxChecks: readonly QualificationCheck[] = [
     {
@@ -27,10 +27,7 @@ export const xacpxChecks: readonly QualificationCheck[] = [
                 return blocked("No published gateway surface could be qualified for XACPX delegation.");
             }
             const broken = reports.filter(
-                (report) =>
-                    report.status !== "ok" &&
-                    report.status !== "peer-capability-unavailable" &&
-                    report.status !== "unexpected-peer-list"
+                (report) => report.status !== "ok" && report.status !== "peer-capability-unavailable" && report.status !== "unexpected-peer-list"
             );
             if (broken.length > 0) {
                 return failed(

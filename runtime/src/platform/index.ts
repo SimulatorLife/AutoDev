@@ -20,6 +20,7 @@ export * from "./opencli-ensure.ts";
 export * from "./router-ensure.ts";
 export * from "./runtime-files.ts";
 export * from "./runtime-reconciliation.ts";
+export * from "./runtime-source-generation.ts";
 export * from "./service-restart.ts";
 export * from "./sleep.ts";
 export * from "./usage-stack.ts";

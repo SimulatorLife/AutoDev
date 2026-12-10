@@ -6,6 +6,7 @@ import { ConfigError } from "@simulatorlife/autodev-runtime/config";
 import { dispatchGatewayCommand } from "../../runtime/src/cli/gateway.ts";
 
 const ENROLLMENT = "00000000-0000-4000-8000-0000000000e1";
+const CONVERSATION = "3f6b2c10-9a44-4c2e-8f0a-6d1e2b3c4d5e";
 const TAB = {
     enrollmentId: ENROLLMENT,
     status: "revoked" as const,
@@ -38,6 +39,11 @@ test("gateway goal-tabs CLI validates its subcommands and flags", async () => {
     await assert.rejects(dispatchGatewayCommand("goal-tabs", [], backend()), /requires one of: list, enroll, or revoke/u);
     await assert.rejects(dispatchGatewayCommand("goal-tabs", ["list", "extra"], backend()), ConfigError);
     await assert.rejects(dispatchGatewayCommand("goal-tabs", ["enroll", "extra"], backend()), ConfigError);
+    // Enrollment names the conversation it enrolls into. A tab is enrolled
+    // against one explicitly selected conversation, never whichever tab happens
+    // to be open, so the command refuses to guess one.
+    await assert.rejects(dispatchGatewayCommand("goal-tabs", ["enroll"], backend()), /--conversation/u);
+    await assert.rejects(dispatchGatewayCommand("goal-tabs", ["enroll", "--conversation"], backend()), ConfigError);
     await assert.rejects(dispatchGatewayCommand("goal-tabs", ["revoke"], backend()), /--enrollment/u);
     await assert.rejects(dispatchGatewayCommand("goal-tabs", ["revoke", "--enrollment"], backend()), ConfigError);
     await assert.rejects(dispatchGatewayCommand("goal-tabs", ["revoke", "--tab", ENROLLMENT], backend()), ConfigError);
@@ -77,11 +83,27 @@ test("gateway goal-tabs list preserves the closed-tab decision and reason", asyn
 
 test("gateway goal-tabs CLI reports enrollment, revocation and failures through its exit code", async () => {
     assert.equal(await dispatchGatewayCommand("goal-tabs", ["list"], backend()), 0);
-    assert.equal(await dispatchGatewayCommand("goal-tabs", ["enroll"], backend()), 0);
+    // The named conversation reaches the enrollment, so the tab is enrolled
+    // against the conversation the operator chose.
+    let enrolled: string | undefined;
     assert.equal(
         await dispatchGatewayCommand(
             "goal-tabs",
-            ["enroll"],
+            ["enroll", "--conversation", CONVERSATION],
+            backend({
+                goalTabsEnroll: async (conversation: string) => {
+                    enrolled = conversation;
+                    return { enrollment: { ...TAB, status: "challenging" as const }, submitted: true };
+                }
+            })
+        ),
+        0
+    );
+    assert.equal(enrolled, CONVERSATION);
+    assert.equal(
+        await dispatchGatewayCommand(
+            "goal-tabs",
+            ["enroll", "--conversation", CONVERSATION],
             backend({
                 goalTabsEnroll: async () => ({ enrollment: TAB, submitted: false })
             })

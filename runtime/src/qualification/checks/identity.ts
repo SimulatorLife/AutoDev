@@ -5,12 +5,12 @@ asked to do anything, and the conversation identities it has proven.
 Identity here means "which secret, and whose". A secret that is present is
 not an identity, and neither is a lane name that nobody verified.
 */
-import { createChatgptConversationAliasStore } from "../../mcp/chatgpt-conversation-aliases.ts";
-import { checkRequiredKeychainSecrets, readIngressControlSecret } from "@simulatorlife/autodev-runtime/platform/install-state";
-import { mcpGatewayDirectory } from "../../shared/local-admission.ts";
+import { checkRequiredKeychainSecrets, readIngressControlSecret } from "@simulatorlife/autodev-runtime/platform";
 import { isKeychainAvailable } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
 
-import { blocked, failed, passed, unsupported, untested, type QualificationCheck } from "../types.ts";
+import { createChatgptConversationAliasStore } from "../../mcp/chatgpt-conversation-aliases.ts";
+import { mcpGatewayDirectory } from "../../shared/local-admission.ts";
+import { blocked, failed, passed, type QualificationCheck, unsupported, untested } from "../types.ts";
 
 export const identityChecks: readonly QualificationCheck[] = [
     {
@@ -37,10 +37,7 @@ export const identityChecks: readonly QualificationCheck[] = [
             }
             const missing = checkRequiredKeychainSecrets(undefined, context.environment);
             if (missing.length > 0) {
-                return failed(
-                    `The managed secrets are missing: ${missing.join(", ")}.`,
-                    "Store the managed secrets, then qualify again."
-                );
+                return failed(`The managed secrets are missing: ${missing.join(", ")}.`, "Store the managed secrets, then qualify again.");
             }
             return passed("Every managed secret is present.");
         }

@@ -6,7 +6,7 @@ read here rather than in the runner so that a reader of the recorded run --
 the Control API -- can bind the run it publishes to the generation that is
 installed now without loading the checks.
 */
-import { currentRuntimeSourceGeneration } from "../platform/runtime-source-generation.ts";
+import { currentRuntimeSourceGeneration } from "@simulatorlife/autodev-runtime/platform";
 
 /**
 The generation a run is bound to when nothing is installed.
