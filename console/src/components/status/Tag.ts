@@ -21,7 +21,9 @@ kind of thing in a dense table.
 */
 export const TAG_SHAPE = "block max-w-full min-w-0 whitespace-normal wrap-anywhere rounded border px-2 py-0.5 text-xs";
 
-/** Tags fit their content and wrap only if the enclosing layout cannot fit it. */
+/**
+Tags fit their content and wrap only if the enclosing layout cannot fit it.
+*/
 
 export interface TagProperties {
     /**

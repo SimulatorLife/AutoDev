@@ -9,7 +9,7 @@ import { LiveCountRefresh } from "../../components/navigation/LiveCountRefresh.t
 import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
 import { StatGrid } from "../../components/panels/DetailGrid.ts";
 import { SourceValidationIssues } from "../../components/status/SourceValidationIssues.ts";
-import { NOT_OBSERVED_VALUE, NOT_OBSERVED_STATUS, StatusBadge } from "../../components/status/StatusBadge.ts";
+import { NOT_OBSERVED_STATUS, NOT_OBSERVED_VALUE, StatusBadge } from "../../components/status/StatusBadge.ts";
 import { chipList, StatusChip } from "../../components/tables/Chips.ts";
 import { DataTable, type DataTableFeatures, type DataTableProperties } from "../../components/tables/DataTable.ts";
 import { MONO_ID_LINK_CLASS } from "../../components/ui/text-classes.ts";

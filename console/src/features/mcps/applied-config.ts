@@ -4,7 +4,7 @@ import React from "react";
 import { SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { FieldBox } from "../../components/panels/DetailGrid.ts";
 import { ReconciliationPanel } from "../../components/status/ConvergenceBadge.ts";
-import { NOT_OBSERVED_VALUE, NOT_OBSERVED_STATUS, StatusBadge } from "../../components/status/StatusBadge.ts";
+import { NOT_OBSERVED_STATUS, NOT_OBSERVED_VALUE, StatusBadge } from "../../components/status/StatusBadge.ts";
 import { MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
 
 /**

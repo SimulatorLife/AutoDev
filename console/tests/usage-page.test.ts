@@ -961,9 +961,15 @@ test("native ChatGPT session renders direct MCP activity, measured child usage, 
         );
         // The session's MCP activity is its whole breakdown, not the one
         // loaded span: 47 calls over three tools on two servers.
-        assert.match(overviewMarkup, /MCP tool activity/u);
-        assert.match(overviewMarkup, /MCP tool calls<\/[^>]+>(?:<[^>]+>)*47</u);
-        assert.match(overviewMarkup, /Distinct tools<\/[^>]+>(?:<[^>]+>)*3</u);
+        //
+        // The label and the value are read as text: the markup between them
+        // is tags, and a regex over "a label, then some tags, then a value"
+        // is the nested-quantifier shape `security/detect-unsafe-regex`
+        // refuses.
+        const overviewText = overviewMarkup.replaceAll(/<[^>]*>/gu, " ").replaceAll(/\s+/gu, " ");
+        assert.match(overviewText, /MCP tool activity/u);
+        assert.match(overviewText, /MCP tool calls 47/u);
+        assert.match(overviewText, /Distinct tools 3/u);
         assert.match(overviewMarkup, /Across 2 MCP server\(s\)/u);
         assert.match(overviewMarkup, /read_text_file/u);
         assert.match(overviewMarkup, /list_directory/u);

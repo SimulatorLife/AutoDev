@@ -21,8 +21,8 @@ import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
 import { DetailGrid, DetailValue } from "../../components/panels/DetailGrid.ts";
 import {
     NOT_OBSERVED_LABEL,
-    NOT_OBSERVED_VALUE,
     NOT_OBSERVED_STATUS,
+    NOT_OBSERVED_VALUE,
     StatusBadge,
     type StatusBadgeStatus
 } from "../../components/status/StatusBadge.ts";

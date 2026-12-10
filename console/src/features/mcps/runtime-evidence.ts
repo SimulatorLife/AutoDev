@@ -13,8 +13,8 @@ import { SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { FieldBox } from "../../components/panels/DetailGrid.ts";
 import {
     NOT_OBSERVED_LABEL,
-    NOT_OBSERVED_VALUE,
     NOT_OBSERVED_STATUS,
+    NOT_OBSERVED_VALUE,
     StatusBadge,
     type StatusBadgeVariant
 } from "../../components/status/StatusBadge.ts";

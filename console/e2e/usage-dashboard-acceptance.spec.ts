@@ -153,9 +153,7 @@ for (const width of [390, 768, 2048]) {
         await expect(chart.getByText("claude → antigravity-gemini", { exact: true })).toBeVisible();
         const rows = await chart.locator("li").evaluateAll((items) =>
             items.map((item) => {
-                const label = item.children[0]!;
-                const bar = item.children[1]!;
-                const value = item.children[2]!;
+                const [label, bar, value] = Array.from(item.children) as [HTMLElement, HTMLElement, HTMLElement];
                 const range = document.createRange();
                 range.selectNodeContents(label);
                 const rect = label.getBoundingClientRect();

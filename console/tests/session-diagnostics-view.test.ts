@@ -419,13 +419,17 @@ test("a ChatGPT session's header shows its observed activity instead of an unrep
     };
     const markup = render("overview", undefined, report);
     const header = markup.slice(0, markup.indexOf("Native session"));
+    // The label and the value are read as text: the markup between them is
+    // tags, and a regex over "a label, then some tags, then a value" is the
+    // nested-quantifier shape `security/detect-unsafe-regex` refuses.
+    const headerText = header.replaceAll(/<[^>]*>/gu, " ").replaceAll(/\s+/gu, " ");
     assert.match(header, /First observed activity/u);
     assert.match(header, /2026-12-09T17:31:26/u);
     assert.match(header, /Last observed activity; no end reported/u);
     assert.match(header, /2026-12-09T17:43:39/u);
-    assert.match(header, /Threads<\/[^>]+>(?:<[^>]+>)*Not applicable/u);
-    assert.match(header, /CLI version<\/[^>]+>(?:<[^>]+>)*Not applicable/u);
-    assert.match(header, /No tool call in flight/u);
+    assert.match(headerText, /Threads Not applicable/u);
+    assert.match(headerText, /CLI version Not applicable/u);
+    assert.match(headerText, /No tool call in flight/u);
 });
 
 test("a native session whose last tool_start is still being renewed reads as a tool call in flight", () => {

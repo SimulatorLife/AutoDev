@@ -7,7 +7,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 
 import { StatCard } from "../src/components/cards/StatCard.ts";
 import { DetailValue, FieldBox } from "../src/components/panels/DetailGrid.ts";
-import { NOT_OBSERVED_LABEL, NOT_OBSERVED_STATUS, NOT_OBSERVED_VALUE, StatusBadge, presentValue } from "../src/components/status/StatusBadge.ts";
+import { NOT_OBSERVED_LABEL, NOT_OBSERVED_STATUS, NOT_OBSERVED_VALUE, presentValue, StatusBadge } from "../src/components/status/StatusBadge.ts";
 import { DataTable, type DataTableFeatures } from "../src/components/tables/DataTable.ts";
 
 /**
@@ -43,7 +43,7 @@ The placeholder carries the word in both of those, so the visible part of a
 value slot is the dash alone -- and that is what these tests assert about.
 */
 function visibleMarkup(markup: string): string {
-    return markup.replace(/<span class="sr-only">[^<]*<\/span>/gu, "").replace(/title="[^"]*"/gu, "");
+    return markup.replaceAll(/<span class="sr-only">[^<]*<\/span>/gu, "").replaceAll(/title="[^"]*"/gu, "");
 }
 
 test("an absent value renders a muted en dash that still says what it stands for", () => {
